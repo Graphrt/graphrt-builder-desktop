@@ -207,3 +207,53 @@ async fn live_put_online_passes_the_choices() {
     assert_eq!(off.view.features, OnlineFeatures::default());
     println!("updated to {:?} with everything off", off.view.deployment.deployed_version_label);
 }
+
+/// Writes `<GRAPHRT_LIVE_DIR>/bundles/shop-assistant.grt`: an agent that remembers customers,
+/// asks a helper agent (`Stock checker`) and has a spending limit, as "My own server" and
+/// Put it online package it (Graphrt/graphrt#188). Serve it with a graphrt built from #188.
+#[test]
+#[ignore = "manual: writes an agent file with a helper and a limit for a real graphrt serve"]
+fn live_export_helpers_and_limits() {
+    let temp = tempfile::tempdir().unwrap();
+    let (service, db, _credentials, _agent) = live_service(&temp);
+    let helper = db
+        .create_agent(NewAgent {
+            name: "Stock checker".into(),
+            kind: AgentKind::Task,
+            description: "Checks whether a furniture product is in stock and its price".into(),
+            flow_yaml: include_str!("../../fixtures/flows/live_stock_checker.yaml").into(),
+        })
+        .unwrap();
+    let lead = db
+        .create_agent(NewAgent {
+            name: "Shop assistant".into(),
+            kind: AgentKind::Task,
+            description: "Answers the customers of a furniture shop".into(),
+            flow_yaml: include_str!("../../fixtures/flows/live_shop_assistant.yaml")
+                .replace("STOCK_CHECKER_ID", &helper.id),
+        })
+        .unwrap();
+    db.create_release(
+        &lead.id,
+        crate::storage::quality::NewRelease {
+            agent_version: lead.current_version,
+            notes: "live check".into(),
+            check_id: None,
+            passed: None,
+            total: None,
+            required_percent: 80,
+            override_reason: Some("live check of online helpers".into()),
+        },
+    )
+    .unwrap();
+    crate::engine::spending::save(
+        &db,
+        &lead.id,
+        crate::engine::spending::SpendingLimit { max_total_tokens: Some(30_000), max_cost_micros: Some(50_000) },
+    )
+    .unwrap();
+    let bundles = live_dir().join("bundles");
+    std::fs::create_dir_all(&bundles).unwrap();
+    let path = service.export_agent_file(&lead.id, &bundles.join("shop-assistant.grt")).unwrap();
+    println!("{}\nhelper id: {}", path.display(), helper.id);
+}

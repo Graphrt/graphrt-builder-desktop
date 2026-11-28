@@ -1,0 +1,27 @@
+version: "1"
+name: stock-checker
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: question, label: Question, type: paragraph, required: true }
+    - id: checker
+      type: agent
+      title: Check the stock list
+      model: { provider: openai, name: gpt-4o-mini }
+      instruction: |
+        You check the stock of a small furniture shop. The stock list today:
+        - Oak dining table: 3 in stock, Rp 4.500.000
+        - Rattan chair: sold out, back on 12 December
+        - Teak bookshelf: 1 in stock, Rp 2.900.000
+        Answer in one or two short sentences with only what the list says.
+      query: "{{#start.question#}}"
+      max_iterations: 2
+    - id: end
+      type: end
+      outputs:
+        - { variable: answer, value_selector: [checker, text], value_type: string }
+  edges:
+    - { source: start, target: checker }
+    - { source: checker, target: end }

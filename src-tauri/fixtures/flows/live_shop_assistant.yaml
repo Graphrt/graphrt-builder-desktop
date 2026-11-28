@@ -1,0 +1,31 @@
+version: "1"
+name: shop-assistant
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: question, label: Customer message, type: paragraph, required: true }
+    - id: assistant
+      type: agent
+      title: Answer the customer
+      model: { provider: openai, name: gpt-4o-mini }
+      instruction: |
+        You help the customers of Toko Kayu Jati, a small furniture shop.
+        When the customer tells you a lasting preference (how they want invoices, delivery times,
+        their name), save it with the remember tool.
+        For any question about whether a product is in stock or its price, ask the stock
+        checker agent; never guess stock yourself.
+        Reply in the customer's language, short and friendly.
+      query: "{{#start.question#}}"
+      max_iterations: 6
+      long_term_memory: auto
+      subagents:
+        - { workflow: STOCK_CHECKER_ID, description: "Stock checker: checks whether a furniture product is in stock and its price" }
+    - id: end
+      type: end
+      outputs:
+        - { variable: answer, value_selector: [assistant, text], value_type: string }
+  edges:
+    - { source: start, target: assistant }
+    - { source: assistant, target: end }
