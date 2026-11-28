@@ -755,6 +755,24 @@ fn read_memory_value(value: &Json) -> bool {
     !matches!(value, Json::Null | Json::Bool(false)) && value.as_str() != Some("off")
 }
 
+/// Paid models (`provider/model`) the model steps of `flow_yaml` use that the app has no price
+/// for: a money limit cannot count them.
+///
+/// # Errors
+/// `Workflow` when the document cannot be read.
+pub fn unpriced_models_in(flow_yaml: &str) -> AppResult<Vec<String>> {
+    let document = EditableDocument::parse(flow_yaml)?;
+    let model_steps: Vec<&Map<String, Json>> = document
+        .workflow
+        .graph
+        .nodes
+        .iter()
+        .filter(|node| node.kind == AGENT_STEP_KIND || node.kind == MODEL_STEP_KIND)
+        .map(|node| &node.config)
+        .collect();
+    Ok(unpriced_models(&model_steps))
+}
+
 /// Paid models the steps use that `engine::prices` has no price for.
 fn unpriced_models(model_steps: &[&Map<String, Json>]) -> Vec<String> {
     let mut unpriced: Vec<String> = Vec::new();

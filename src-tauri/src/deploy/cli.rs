@@ -306,6 +306,9 @@ pub struct CliAbilities {
     pub limits_in_bundle: bool,
     /// Whether each target keeps long term memory (graphrt#188).
     pub memory: TargetMemory,
+    /// The tools list `deploy capabilities` but its answer could not be read: what it would
+    /// say is unknown (not "older tools"), so it is asked again next time.
+    pub capabilities_unread: bool,
 }
 
 /// Runs `graphrt deploy --help` and reads what the tools can do. Nothing when the tools do
@@ -315,14 +318,22 @@ pub fn abilities(executable: &Path) -> CliAbilities {
         Some(help) => {
             // The machine-readable list wins; the help text speaks for tools that predate it.
             // Asked only from tools whose help lists the sub-command (older ones refuse it).
-            let declared = help
-                .contains("capabilities")
+            let lists_capabilities = help.contains("capabilities");
+            let read = lists_capabilities
                 .then(|| run_tool(executable, &["deploy", "capabilities", "--json"]))
                 .flatten()
                 .and_then(|output| last_json_object(&output))
                 .filter(|result| result.get("action").and_then(serde_json::Value::as_str) == Some("capabilities"))
-                .map(|result| declared_targets(&result))
-                .unwrap_or_default();
+                .map(|result| declared_targets(&result));
+            let capabilities_unread = lists_capabilities && read.is_none();
+            if capabilities_unread {
+                log::warn!(
+                    "`graphrt deploy capabilities --json` of {} gave no answer that could be read: helpers, \
+                     spending limits and memory online count as not supported until it answers",
+                    executable.display()
+                );
+            }
+            let declared = read.unwrap_or_default();
             let lambda = declared.lambda.unwrap_or_else(|| help_lists_lambda(&help));
             CliAbilities {
                 online_features: help_lists_online_features(&help),
@@ -334,6 +345,7 @@ pub fn abilities(executable: &Path) -> CliAbilities {
                 helpers_in_bundle: declared.helpers_in_bundle,
                 limits_in_bundle: declared.limits_in_bundle,
                 memory: declared.memory,
+                capabilities_unread,
             }
         }
         None => CliAbilities::default(),

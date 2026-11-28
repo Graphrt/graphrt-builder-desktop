@@ -79,11 +79,13 @@ const DEPLOY_PROJECT_KEY: &str = "deploy_project";
 const FIRST_CLOUD_RUN_RELEASE: (u64, u64, u64) = (0, 6, 4);
 
 /// Which abilities of the agent an online server has to support.
-fn abilities_in_use(db: &Database, agent_id: &str) -> AppResult<compatibility::AbilitiesInUse> {
+/// The abilities of the agent's online copy, whose workflow is `online_flow` (memory and
+/// helpers as they go online; the rest are the agent's settings).
+fn abilities_in_use(db: &Database, agent_id: &str, online_flow: &str) -> AppResult<compatibility::AbilitiesInUse> {
     let abilities = crate::agent_graph::abilities::agent_abilities(db, agent_id)?;
     Ok(compatibility::AbilitiesInUse {
-        memory: abilities.memory.enabled,
-        helpers: !abilities.helpers.agent_ids.is_empty(),
+        memory: crate::agent_graph::abilities::remembers_people(db, online_flow),
+        helpers: !crate::agent_graph::abilities::listed_helpers(online_flow)?.is_empty(),
         custom_long_conversations: abilities.context.mode != crate::agent_graph::abilities::ContextMode::Auto
             || abilities.context.max_tokens.is_some(),
         // A limit that cannot be read is still a limit the owner set.
@@ -534,8 +536,11 @@ impl DeployService {
             return known;
         }
         let abilities = cli::abilities(&executable);
-        if let Ok(mut cache) = self.cli_features.lock() {
-            cache.insert(executable, abilities);
+        // An unread answer is asked again rather than taken as older tools for good.
+        if !abilities.capabilities_unread {
+            if let Ok(mut cache) = self.cli_features.lock() {
+                cache.insert(executable, abilities);
+            }
         }
         abilities
     }
@@ -884,9 +889,12 @@ impl DeployService {
     /// The keys the online copy needs: the agent's and its helper agents' (they run in the
     /// same online copy and read the same secrets).
     fn keys_for(&self, agent: &Agent, requirements: &[PluginRequirement]) -> AppResult<Vec<KeyToCopy>> {
-        let mut summary = crate::flow::summarize_flow(&agent.flow_yaml)?;
-        // A helper that was deleted is named by the check and the deploy; it brings no keys.
-        for helper in self.bundled_helpers(agent).unwrap_or_default() {
+        let online = self.online_agent(agent)?;
+        let mut summary = crate::flow::summarize_flow(&online.flow_yaml)?;
+        // A helper the agent file cannot carry is named by the check and refused by the deploy;
+        // it brings no keys.
+        let (helpers, _) = self.helpers_or_problem(&online)?;
+        for helper in helpers {
             let helper_summary = crate::flow::summarize_flow(&helper.flow_yaml)?;
             for provider in helper_summary.model_providers {
                 if !summary.model_providers.contains(&provider) {
@@ -914,8 +922,20 @@ impl DeployService {
         requirements: &[PluginRequirement],
         whatsapp_cloud_available: bool,
     ) -> AppResult<CompatibilityReport> {
-        let summary = crate::flow::summarize_flow(&agent.flow_yaml)?;
+        let online_copy = self.online_agent(agent)?;
+        let summary = crate::flow::summarize_flow(&online_copy.flow_yaml)?;
+        let (helpers, helpers_problem) = self.helpers_or_problem(&online_copy)?;
+        // Helpers run in the same online copy: their models must run there too.
+        let mut helper_local_models = Vec::new();
+        for helper in &helpers {
+            for provider in crate::flow::summarize_flow(&helper.flow_yaml)?.model_providers {
+                if compatibility::is_local_model_provider(&provider) {
+                    helper_local_models.push((helper.name.clone(), provider));
+                }
+            }
+        }
         let keys = self.keys_for(agent, requirements)?;
+        let online = self.online_support();
         let mut connected_api_providers = Vec::new();
         if let Ok(choice) = crate::credentials::default_model(&self.credentials, &self.db) {
             if choice.provider.uses_api_key() {
@@ -948,10 +968,12 @@ impl DeployService {
                 .collect(),
             connected_api_providers,
             whatsapp_cloud_available,
-            abilities: abilities_in_use(&self.db, &agent.id)?,
-            online: self.online_support(),
-            helpers_with_knowledge: self.helpers_with_knowledge(agent)?,
-            helpers_problem: self.bundled_helpers(agent).err().map(|error| error.to_string()),
+            abilities: abilities_in_use(&self.db, &agent.id, &online_copy.flow_yaml)?,
+            online,
+            helpers_with_knowledge: self.helpers_with_knowledge(&helpers)?,
+            helpers_problem,
+            helper_local_models,
+            unpriced_models: self.unpriced_models(agent, &online_copy, &helpers)?,
         };
         Ok(compatibility::check_compatibility(&facts))
     }
@@ -966,16 +988,57 @@ impl DeployService {
         }
     }
 
-    /// The names of the helper agents (of any depth) that use knowledge.
-    fn helpers_with_knowledge(&self, agent: &Agent) -> AppResult<Vec<String>> {
+    /// The names of the `helpers` that use knowledge.
+    fn helpers_with_knowledge(&self, helpers: &[Agent]) -> AppResult<Vec<String>> {
         let mut names = Vec::new();
-        // A deleted helper is named when the agent goes online (the agent file needs it).
-        for helper in self.bundled_helpers(agent).unwrap_or_default() {
-            if crate::knowledge::bundle::uses_knowledge(&self.db, &helper)? {
-                names.push(helper.name);
+        for helper in helpers {
+            if crate::knowledge::bundle::uses_knowledge(&self.db, helper)? {
+                names.push(helper.name.clone());
             }
         }
         Ok(names)
+    }
+
+    /// With a money limit the online copy keeps: the paid models of the agent and its helpers
+    /// that have no price (the limit cannot count them). Empty otherwise.
+    fn unpriced_models(&self, agent: &Agent, online: &Agent, helpers: &[Agent]) -> AppResult<Vec<String>> {
+        // An unreadable limit is reported by the abilities; it has no models to name.
+        let Ok(limit) = crate::engine::spending::load(&self.db, &agent.id) else { return Ok(Vec::new()) };
+        if limit.max_cost_micros.is_none() || !self.cli_abilities().limits_in_bundle {
+            return Ok(Vec::new());
+        }
+        let mut unpriced: Vec<String> = Vec::new();
+        for flow in std::iter::once(online).chain(helpers).map(|agent| agent.flow_yaml.as_str()) {
+            for model in crate::agent_graph::abilities::unpriced_models_in(flow)? {
+                if !unpriced.contains(&model) {
+                    unpriced.push(model);
+                }
+            }
+        }
+        Ok(unpriced)
+    }
+
+    /// The helpers the agent file of `online` carries, or, when it cannot carry them (one was
+    /// deleted or paused, one asks the agent back, too many), none and why: the check names
+    /// that and the deploy refuses it. Other errors (the database) are errors.
+    fn helpers_or_problem(&self, online: &Agent) -> AppResult<(Vec<Agent>, Option<String>)> {
+        match self.bundled_helpers(online) {
+            Ok(helpers) => Ok((helpers, None)),
+            // The sentence alone: the check shows it to people.
+            Err(AppError::NotFound(problem) | AppError::InvalidInput(problem)) => Ok((Vec::new(), Some(problem))),
+            Err(other) => Err(other),
+        }
+    }
+
+    /// The workflows of the helpers `agent`'s online copy carries, for the plugins they need
+    /// (none when the helpers cannot go: the check says why).
+    ///
+    /// # Errors
+    /// The agent's workflow cannot be read, or the database fails.
+    pub fn helper_flows(&self, agent: &Agent) -> AppResult<Vec<String>> {
+        let online = self.online_agent(agent)?;
+        let (helpers, _) = self.helpers_or_problem(&online)?;
+        Ok(helpers.into_iter().map(|helper| helper.flow_yaml).collect())
     }
 
     /// Applies a model switch (a new agent version, undoable from History).
@@ -1055,8 +1118,8 @@ impl DeployService {
         let abilities = self.cli_abilities();
         let online = self.online_agent(agent)?;
         let helpers = match abilities.helpers_in_bundle {
-            // A deleted helper is named by the check before this screen.
-            true => self.bundled_helpers(&online).unwrap_or_default().into_iter().map(|helper| helper.name).collect(),
+            // A helper that cannot go is named by the check before this screen.
+            true => self.helpers_or_problem(&online)?.0.into_iter().map(|helper| helper.name).collect(),
             false => Vec::new(),
         };
         let limit = crate::engine::spending::load(&self.db, &agent.id)?;
@@ -1163,7 +1226,7 @@ impl DeployService {
             let mut arguments = features.deploy_arguments(self.chat_title(agent)?.as_deref());
             // An agent that remembers people keeps its notes on the store (graphrt#188): it
             // always needs one, whatever else is turned on.
-            let remembers = crate::agent_graph::abilities::remembers_people(&self.db, &agent.flow_yaml);
+            let remembers = self.remembers_online(agent)?;
             if !has_store || remembers {
                 // Nothing to drop where there is no store (and Lambda refuses the flag).
                 arguments.retain(|argument| argument != "--drop-store");
@@ -1535,10 +1598,18 @@ impl DeployService {
         record.status_checked_at = Some(now_rfc3339());
         self.db.save_deployment(&record)?;
         self.append_history(agent, &version)?;
-        let remembers = crate::agent_graph::abilities::remembers_people(&self.db, &agent.flow_yaml);
+        let remembers = self.remembers_online(agent)?;
         let memory_kept = serve.and_then(|serve| serve.memory).filter(|_| remembers);
-        if remembers && memory_kept == Some(false) {
-            log::warn!("the online copy of agent {} does not keep what it remembers", agent.id);
+        match memory_kept {
+            Some(false) if remembers => {
+                log::warn!("the online copy of agent {} does not keep what it remembers", agent.id);
+            }
+            // Tools that say where memory is kept also say it in the result.
+            None if remembers && self.cli_abilities().memory.is_known() => log::warn!(
+                "the deploy result of agent {} does not say whether its online copy keeps what it remembers",
+                agent.id
+            ),
+            _ => {}
         }
         Ok(DeployOutcome {
             view: self.view(&agent.id)?.ok_or_else(|| AppError::Internal("deployment lost".into()))?,
@@ -1977,6 +2048,11 @@ impl DeployService {
         self.forget_device_codes(&OnlineTarget::Server { server_id: server_id.to_owned() }, None)?;
         self.db.remove_own_server(server_id)?;
         self.credentials.delete_deploy_secret(&format!("server:{server_id}"))
+    }
+
+    /// Whether the online copy of `agent` (or one of its helpers) remembers people.
+    fn remembers_online(&self, agent: &Agent) -> AppResult<bool> {
+        Ok(crate::agent_graph::abilities::remembers_people(&self.db, &self.online_agent(agent)?.flow_yaml))
     }
 
     /// `agent` as it runs outside this app: a chatbot's setup of its version is part of the

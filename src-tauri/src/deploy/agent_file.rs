@@ -18,7 +18,7 @@ use crate::credentials::ModelProvider;
 use crate::engine::helpers::MAX_LINKED_AGENTS;
 use crate::engine::spending::SpendingLimit;
 use crate::error::{AppError, AppResult};
-use crate::storage::models::Agent;
+use crate::storage::models::{Agent, AgentStatus};
 use crate::storage::Database;
 
 /// Where a helper's workflow goes in the bundle.
@@ -31,7 +31,8 @@ pub fn helper_path(agent_id: &str) -> String {
 ///
 /// # Errors
 /// `NotFound` naming a helper that was deleted; `InvalidInput` for more helpers than a run
-/// links, or a helper that asks the lead back (a bundle's entry is no subagent).
+/// links, a paused helper (as here), or a helper that asks the lead back (a bundle's entry is
+/// no subagent).
 pub fn bundled_helpers(
     db: &Database,
     lead: &Agent,
@@ -56,17 +57,35 @@ pub fn bundled_helpers(
                 "this agent's helpers ask too many other agents (more than {MAX_LINKED_AGENTS})"
             )));
         }
-        let helper = db.get_agent(&helper_id).map_err(|error| match error {
-            AppError::NotFound(_) => {
-                AppError::NotFound(format!("a helper agent ({helper_id}): it was deleted, choose its helpers again"))
-            }
-            other => other,
-        })?;
+        let helper = helper_in_use(db, &helper_id)?;
+        if helper.status == AgentStatus::Paused {
+            return Err(AppError::InvalidInput(format!(
+                "{} is paused, so it cannot help other agents: resume it, or take it off the helpers",
+                helper.name
+            )));
+        }
         let helper = online(&helper)?;
         queue.extend(listed_helpers(&helper.flow_yaml)?);
         helpers.push(helper);
     }
     Ok(helpers)
+}
+
+/// The version of a helper that goes online: its release in use, as for the lead, or, for a
+/// helper never released, the version it runs as here (an agent asks its helpers' current
+/// version on this computer).
+fn helper_in_use(db: &Database, helper_id: &str) -> AppResult<Agent> {
+    let deleted = |error: AppError| match error {
+        AppError::NotFound(_) => {
+            AppError::NotFound(format!("a helper agent ({helper_id}): it was deleted, choose its helpers again"))
+        }
+        other => other,
+    };
+    match db.released_agent(helper_id) {
+        Ok(agent) => Ok(agent),
+        Err(AppError::NeedsRelease) => db.get_agent(helper_id).map_err(deleted),
+        Err(other) => Err(deleted(other)),
+    }
 }
 
 /// The manifest's `limits` for the agent's spending limit.
@@ -168,6 +187,19 @@ graph:
         db.update_agent_flow_from_version(&loops.id, 1, &asking(&[&back.id]), "asks back").unwrap();
         let refused = bundled_helpers(&db, &db.get_agent(&loops.id).unwrap(), &as_is);
         assert!(matches!(refused, Err(AppError::InvalidInput(message)) if message.contains("own helpers")));
+    }
+
+    #[test]
+    fn more_helpers_than_a_run_links_are_refused() {
+        let db = Database::open_in_memory().unwrap();
+        let ids: Vec<String> =
+            (0..=MAX_LINKED_AGENTS).map(|n| create(&db, &format!("Helper {n}"), LEAD).id).collect();
+        let names: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let fits = create(&db, "Fits", &asking(&names[..MAX_LINKED_AGENTS]));
+        assert_eq!(bundled_helpers(&db, &fits, &as_is).unwrap().len(), MAX_LINKED_AGENTS);
+        let lead = create(&db, "Lead", &asking(&names));
+        let refused = bundled_helpers(&db, &lead, &as_is);
+        assert!(matches!(refused, Err(AppError::InvalidInput(message)) if message.contains("too many")));
     }
 
     #[test]

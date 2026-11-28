@@ -66,10 +66,21 @@ function GoesWithSection({ goesWith, providerName }: { goesWith: GoesWith; provi
       <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
         {goesWith.helpers.length > 0 && <CreatedItem title={t.helpers} detail={goesWith.helpers.join(', ')} />}
         {goesWith.spending && <CreatedItem title={t.spending} detail={summarizeSpending(goesWith.spending)} />}
-        {goesWith.remembers && goesWith.memoryKept !== false && <CreatedItem title={t.memory} detail={t.memoryDetail} />}
+        {goesWith.remembers && goesWith.memoryKept === true && <CreatedItem title={t.memory} detail={t.memoryDetail} />}
+        {goesWith.remembers && goesWith.memoryKept === null && (
+          <li className="flex items-start gap-2.5">
+            <Icon name="info" size={15} className="mt-0.5 shrink-0 text-body" />
+            <span className="flex flex-col">
+              <span className="font-medium">{t.memory}</span>
+              <span className="text-[13px] text-body">{t.memoryUnknown}</span>
+            </span>
+          </li>
+        )}
         {goesWith.remembers && goesWith.memoryKept === false && (
-          <li role="note" className="rounded-[10px] border border-amber-line-2 bg-amber-tint px-3 py-2 text-[13px] leading-normal text-amber-deep">
-            {t.memoryNotKept(providerName)}
+          <li>
+            <div role="note" className="rounded-[10px] border border-amber-line-2 bg-amber-tint px-3 py-2 text-[13px] leading-normal text-amber-deep">
+              {t.memoryNotKept(providerName)}
+            </div>
           </li>
         )}
       </ul>

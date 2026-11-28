@@ -107,7 +107,7 @@ export function DeployDoneView({ agentId, agentName, outcome }: DeployDoneViewPr
         <span className="leading-normal text-body">{messages().deploy.itKeepsWorkingWhenYourComputer}</span>
         {outcome.memoryKept === true && <span className="leading-normal text-body">{messages().abilities.online.remembersOnline}</span>}
         {outcome.memoryKept === false && (
-          <span role="status" className="rounded-[10px] border border-amber-line-2 bg-amber-tint px-3 py-2 text-[13px] leading-normal text-amber-deep">
+          <span role="note" className="rounded-[10px] border border-amber-line-2 bg-amber-tint px-3 py-2 text-[13px] leading-normal text-amber-deep">
             {messages().abilities.online.forgetsOnline}
           </span>
         )}

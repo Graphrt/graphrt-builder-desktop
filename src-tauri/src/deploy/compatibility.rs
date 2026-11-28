@@ -59,6 +59,11 @@ pub struct CompatibilityFacts {
     /// Why the helper agents cannot be put in the agent file (one was deleted, one asks the
     /// agent back); `None` when they can.
     pub helpers_problem: Option<String>,
+    /// `(helper name, provider)` of the helpers' models that only exist on this computer.
+    pub helper_local_models: Vec<(String, String)>,
+    /// With a money limit: the paid models (`provider/model`) of the agent and its helpers
+    /// that have no price, which the online limit cannot count.
+    pub unpriced_models: Vec<String>,
 }
 
 /// What the online copy of an agent can do, as the installed graphrt tools declare it.
@@ -269,13 +274,13 @@ pub fn check_compatibility(facts: &CompatibilityFacts) -> CompatibilityReport {
         });
     }
     items.extend(facts.keys.iter().map(key_item));
-    items.extend(ability_items(facts.abilities, facts.online, &facts.helpers_with_knowledge));
+    items.extend(ability_items(facts));
     if let (true, Some(problem)) = (facts.abilities.helpers, &facts.helpers_problem) {
         items.push(CompatibilityItem {
             id: "ability:helpers-file".into(),
             level: CompatibilityLevel::Blocker,
             title: "Its helper agents can't go with it".into(),
-            detail: format!("{problem}."),
+            detail: sentence(problem),
             fix: None,
             fix_label: None,
         });
@@ -291,11 +296,8 @@ pub fn check_compatibility(facts: &CompatibilityFacts) -> CompatibilityReport {
 
 /// What the online version cannot do (yet) of the agent's abilities, as the installed tools
 /// declare it: helpers block when the agent file cannot carry them, the rest is information.
-fn ability_items(
-    abilities: AbilitiesInUse,
-    online: OnlineSupport,
-    helpers_with_knowledge: &[String],
-) -> Vec<CompatibilityItem> {
+fn ability_items(facts: &CompatibilityFacts) -> Vec<CompatibilityItem> {
+    let (abilities, online, helpers_with_knowledge) = (facts.abilities, facts.online, &facts.helpers_with_knowledge);
     let item = |id: &str, level, title: String, detail: String| CompatibilityItem {
         id: id.to_owned(),
         level,
@@ -313,6 +315,18 @@ fn ability_items(
             "The online version of Graphrt cannot start helper agents yet. Turn off \"Ask other agents for help\" in \
              the agent's abilities to put it online, or keep it on this computer."
                 .into(),
+        ));
+    }
+    for (position, (helper, provider)) in facts.helper_local_models.iter().enumerate().filter(|_| online.helpers) {
+        let local_name = local_provider_display_name(provider);
+        items.push(item(
+            &format!("ability:helper-model:{position}"),
+            CompatibilityLevel::Blocker,
+            format!("{helper} writes with {local_name}, which only works on this computer"),
+            format!(
+                "Helpers run in the online copy too. Open {helper} and choose an AI service you've connected for it, \
+                 or take it off \"Ask other agents for help\"."
+            ),
         ));
     }
     if abilities.helpers && online.helpers && !helpers_with_knowledge.is_empty() {
@@ -362,6 +376,16 @@ fn ability_items(
             "Online runs are not stopped at the limit yet. Your AI provider's own limits still apply.".into(),
         ));
     }
+    if abilities.spending_limit && online.limits && !facts.unpriced_models.is_empty() {
+        items.push(item(
+            "ability:spending-unpriced",
+            CompatibilityLevel::Info,
+            format!("The money limit can't count {}", facts.unpriced_models.join(", ")),
+            "The app has no price for these models, so online only the token limit stops their runs. Set a token \
+             limit too, or choose a model the app knows the price of."
+                .into(),
+        ));
+    }
     if abilities.custom_long_conversations && !online.runs_abilities() {
         items.push(item(
             "ability:context",
@@ -371,6 +395,19 @@ fn ability_items(
         ));
     }
     items
+}
+
+/// `text` as a sentence: a capital first letter and a full stop.
+fn sentence(text: &str) -> String {
+    let mut characters = text.trim().chars();
+    let mut sentence: String = match characters.next() {
+        Some(first) => first.to_uppercase().chain(characters).collect(),
+        None => String::new(),
+    };
+    if !sentence.ends_with('.') {
+        sentence.push('.');
+    }
+    sentence
 }
 
 /// The places (in people's words) that say they cannot keep memory.

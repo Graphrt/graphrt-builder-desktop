@@ -52,7 +52,7 @@ describe('DeployDoneView memory', () => {
 
   it('warns when the online copy does not keep what it remembers', () => {
     renderDone(false)
-    expect(screen.getByRole('status')).toHaveTextContent('does not keep what it remembers')
+    expect(screen.getByRole('note')).toHaveTextContent('does not keep what it remembers')
   })
 
   it('says nothing about memory for an agent that does not remember', () => {

@@ -138,6 +138,14 @@ describe('PutOnlinePage', () => {
     expect(screen.getByRole('note')).toHaveTextContent("Fly.io can't keep what it remembers")
   })
 
+  it('does not promise memory online when the tools do not say where it is kept', async () => {
+    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, remembers: true, memoryKept: null })
+    await openReview()
+    const section = screen.getByRole('region', { name: 'Goes online with it' })
+    expect(within(section).getByText(/Whether this place keeps what it remembers online is not known yet/)).toBeInTheDocument()
+    expect(within(section).queryByText(/Kept with the online copy/)).not.toBeInTheDocument()
+  })
+
   it('puts the chat page and the phone page online with the agent, once the tools are there', async () => {
     await openReview()
     // Before the tools are downloaded nothing can be chosen, and the page says what to do.
