@@ -50,9 +50,34 @@ pub struct CompatibilityFacts {
     pub whatsapp_cloud_available: bool,
     /// The agent's abilities (`agent_graph::abilities`) that online servers must support.
     pub abilities: AbilitiesInUse,
-    /// The graphrt tools that put the agent online run memory, helpers, long conversation
-    /// handling and spending limits (graphrt after 0.6.3).
-    pub online_runs_abilities: bool,
+    /// What the graphrt tools that put the agent online carry and run, from
+    /// `graphrt deploy capabilities` (never from a version number).
+    pub online: OnlineSupport,
+    /// Helper agents of this agent that use knowledge: an online copy carries only the
+    /// agent's own knowledge.
+    pub helpers_with_knowledge: Vec<String>,
+    /// Why the helper agents cannot be put in the agent file (one was deleted, one asks the
+    /// agent back); `None` when they can.
+    pub helpers_problem: Option<String>,
+}
+
+/// What the online copy of an agent can do, as the installed graphrt tools declare it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OnlineSupport {
+    /// The agent file brings the helper agents' workflows and the online copy runs them.
+    pub helpers: bool,
+    /// The agent file brings the spending limit of its runs.
+    pub limits: bool,
+    /// Whether each place keeps long term memory (unknown for older tools).
+    pub memory: crate::deploy::cli::TargetMemory,
+}
+
+impl OnlineSupport {
+    /// Tools new enough to run the agent's abilities online (graphrt#188 and later), which
+    /// also handle long conversations as this app does.
+    fn runs_abilities(&self) -> bool {
+        self.helpers || self.limits || self.memory.is_known()
+    }
 }
 
 /// Which of the agent's abilities it uses.
@@ -244,7 +269,17 @@ pub fn check_compatibility(facts: &CompatibilityFacts) -> CompatibilityReport {
         });
     }
     items.extend(facts.keys.iter().map(key_item));
-    items.extend(ability_items(facts.abilities, facts.online_runs_abilities));
+    items.extend(ability_items(facts.abilities, facts.online, &facts.helpers_with_knowledge));
+    if let (true, Some(problem)) = (facts.abilities.helpers, &facts.helpers_problem) {
+        items.push(CompatibilityItem {
+            id: "ability:helpers-file".into(),
+            level: CompatibilityLevel::Blocker,
+            title: "Its helper agents can't go with it".into(),
+            detail: format!("{problem}."),
+            fix: None,
+            fix_label: None,
+        });
+    }
     items.sort_by_key(|item| match item.level {
         CompatibilityLevel::Blocker => 0,
         CompatibilityLevel::Info => 1,
@@ -254,53 +289,96 @@ pub fn check_compatibility(facts: &CompatibilityFacts) -> CompatibilityReport {
     CompatibilityReport { ready, items }
 }
 
-/// What the online version cannot do yet of the agent's abilities. Helpers and the spending
-/// limit are named whatever the tools can do: putting an agent online sends neither the
-/// helper agents' workflows nor the limit (an agent setting, not part of the workflow) yet.
-fn ability_items(abilities: AbilitiesInUse, online_runs_abilities: bool) -> Vec<CompatibilityItem> {
-    let item = |id: &str, level, title: &str, detail: &str| CompatibilityItem {
+/// What the online version cannot do (yet) of the agent's abilities, as the installed tools
+/// declare it: helpers block when the agent file cannot carry them, the rest is information.
+fn ability_items(
+    abilities: AbilitiesInUse,
+    online: OnlineSupport,
+    helpers_with_knowledge: &[String],
+) -> Vec<CompatibilityItem> {
+    let item = |id: &str, level, title: String, detail: String| CompatibilityItem {
         id: id.to_owned(),
         level,
-        title: title.to_owned(),
-        detail: detail.to_owned(),
+        title,
+        detail,
         fix: None,
         fix_label: None,
     };
     let mut items = Vec::new();
-    if abilities.helpers {
+    if abilities.helpers && !online.helpers {
         items.push(item(
             "ability:helpers",
             CompatibilityLevel::Blocker,
-            "Asking other agents for help only works on this computer for now",
+            "Asking other agents for help only works on this computer for now".into(),
             "The online version of Graphrt cannot start helper agents yet. Turn off \"Ask other agents for help\" in \
-             the agent's abilities to put it online, or keep it on this computer.",
+             the agent's abilities to put it online, or keep it on this computer."
+                .into(),
         ));
     }
-    if abilities.memory && !online_runs_abilities {
+    if abilities.helpers && online.helpers && !helpers_with_knowledge.is_empty() {
         items.push(item(
-            "ability:memory",
-            CompatibilityLevel::Info,
-            "It will not remember customers online yet",
-            "Online, it answers without what it remembers here. What it remembers on this computer stays here.",
+            "ability:helper-knowledge",
+            CompatibilityLevel::Blocker,
+            format!("{} uses knowledge, which helpers can't take online yet", helpers_with_knowledge.join(", ")),
+            "Online, only this agent's own knowledge goes with it. Take that helper off \"Ask other agents for help\", \
+             or give the knowledge to this agent instead."
+                .into(),
         ));
     }
-    if abilities.spending_limit {
+    if abilities.memory {
+        let places_without_memory = places_without_memory(online.memory);
+        if !online.memory.is_known() {
+            items.push(item(
+                "ability:memory",
+                CompatibilityLevel::Info,
+                "It will not remember customers online yet".into(),
+                "Online, it answers without what it remembers here. What it remembers on this computer stays here."
+                    .into(),
+            ));
+        } else if !places_without_memory.is_empty() {
+            items.push(item(
+                "ability:memory",
+                CompatibilityLevel::Info,
+                format!("{} can't keep what it remembers", places_without_memory.join(" and ")),
+                "Choose another place to put it online if it should remember customers there. Online it starts its own \
+                 memory: what it remembers on this computer stays here."
+                    .into(),
+            ));
+        } else {
+            items.push(item(
+                "ability:memory",
+                CompatibilityLevel::Ok,
+                "It remembers customers online too".into(),
+                "Online it starts its own memory, kept with the online copy. What it remembers on this computer stays here."
+                    .into(),
+            ));
+        }
+    }
+    if abilities.spending_limit && !online.limits {
         items.push(item(
             "ability:spending",
             CompatibilityLevel::Info,
-            "The spending limit per run applies on this computer only for now",
-            "Online runs are not stopped at the limit yet. Your AI provider's own limits still apply.",
+            "The spending limit per run applies on this computer only for now".into(),
+            "Online runs are not stopped at the limit yet. Your AI provider's own limits still apply.".into(),
         ));
     }
-    if abilities.custom_long_conversations && !online_runs_abilities {
+    if abilities.custom_long_conversations && !online.runs_abilities() {
         items.push(item(
             "ability:context",
             CompatibilityLevel::Info,
-            "Long conversations are handled the standard way online",
-            "Your choice for long conversations applies on this computer only for now.",
+            "Long conversations are handled the standard way online".into(),
+            "Your choice for long conversations applies on this computer only for now.".into(),
         ));
     }
     items
+}
+
+/// The places (in people's words) that say they cannot keep memory.
+fn places_without_memory(memory: crate::deploy::cli::TargetMemory) -> Vec<&'static str> {
+    [(memory.fly, "Fly.io"), (memory.cloud_run, "Google Cloud"), (memory.lambda, "AWS Lambda")]
+        .into_iter()
+        .filter_map(|(kept, place)| (kept == Some(false)).then_some(place))
+        .collect()
 }
 
 #[cfg(test)]
@@ -326,9 +404,40 @@ mod tests {
         assert!(ids.contains(&("ability:spending", CompatibilityLevel::Info)), "{ids:?}");
         assert!(ids.contains(&("ability:context", CompatibilityLevel::Info)), "{ids:?}");
         // Newer tools run memory and long conversations; helpers and the limit are not sent yet.
-        let supported = CompatibilityFacts { abilities, online_runs_abilities: true, ..CompatibilityFacts::default() };
-        let left: Vec<_> = check_compatibility(&supported).items.into_iter().map(|item| item.id).collect();
-        assert_eq!(left, ["ability:helpers", "ability:spending"]);
+        // Tools that carry helpers and limits in the agent file and keep memory (graphrt#188).
+        let memory = crate::deploy::cli::TargetMemory { fly: Some(true), cloud_run: Some(true), lambda: Some(false) };
+        let online = OnlineSupport { helpers: true, limits: true, memory };
+        let supported = CompatibilityFacts { abilities, online, ..CompatibilityFacts::default() };
+        let report = check_compatibility(&supported);
+        assert!(report.ready, "nothing blocks: {:?}", report.items);
+        let left: Vec<_> =
+            report.items.iter().map(|item| (item.id.as_str(), item.level, item.title.as_str())).collect();
+        assert_eq!(left, [("ability:memory", CompatibilityLevel::Info, "AWS Lambda can't keep what it remembers")]);
+
+        let everywhere =
+            OnlineSupport { memory: crate::deploy::cli::TargetMemory { lambda: Some(true), ..memory }, ..online };
+        let report =
+            check_compatibility(&CompatibilityFacts { abilities, online: everywhere, ..CompatibilityFacts::default() });
+        assert_eq!(
+            report.items.iter().map(|item| (item.id.as_str(), item.level)).collect::<Vec<_>>(),
+            [("ability:memory", CompatibilityLevel::Ok)]
+        );
+    }
+
+    #[test]
+    fn a_helper_with_knowledge_blocks_even_when_helpers_go_online() {
+        let abilities = AbilitiesInUse { helpers: true, ..AbilitiesInUse::default() };
+        let online = OnlineSupport { helpers: true, limits: true, ..OnlineSupport::default() };
+        let facts = CompatibilityFacts {
+            abilities,
+            online,
+            helpers_with_knowledge: vec!["Menu expert".into()],
+            ..CompatibilityFacts::default()
+        };
+        let report = check_compatibility(&facts);
+        assert!(!report.ready);
+        assert_eq!(report.items[0].id, "ability:helper-knowledge");
+        assert!(report.items[0].title.starts_with("Menu expert uses knowledge"));
     }
 
     fn plugin(name: &str, needs_browser: bool, needs_session: bool) -> PluginFacts {

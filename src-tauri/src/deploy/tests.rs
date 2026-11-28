@@ -1434,3 +1434,214 @@ graph:
         }
     );
 }
+
+/// A lead whose agent step may ask `helper_id` and remembers people.
+fn lead_asking(helper_id: &str) -> String {
+    format!(
+        r#"
+name: shop
+graph:
+  nodes:
+    - {{ id: start, type: start, variables: [{{ variable: question, type: paragraph, required: true }}] }}
+    - id: assistant
+      type: agent
+      model: {{ provider: openai, name: gpt-4o-mini }}
+      query: "{{{{#start.question#}}}}"
+      long_term_memory: auto
+      subagents: [{{ workflow: {helper_id}, description: "Stock checker: checks stock" }}]
+    - {{ id: end, type: end, outputs: [{{ variable: answer, value_selector: [assistant, text], value_type: string }}] }}
+  edges:
+    - {{ source: start, target: assistant }}
+    - {{ source: assistant, target: end }}
+"#
+    )
+}
+
+const HELPER_FLOW: &str = r#"
+name: stock
+graph:
+  nodes:
+    - { id: start, type: start, variables: [{ variable: question, type: paragraph, required: true }] }
+    - { id: checker, type: agent, model: { provider: anthropic, name: claude-haiku-5-5 }, query: "{{#start.question#}}" }
+    - { id: end, type: end, outputs: [{ variable: answer, value_selector: [checker, text], value_type: string }] }
+  edges:
+    - { source: start, target: checker }
+    - { source: checker, target: end }
+"#;
+
+/// `graphrt deploy capabilities --json` of tools from graphrt#188 on (memory per target,
+/// helpers and limits carried in a bundle).
+const CAPABILITIES_188: &str = r#"{"type":"result","action":"capabilities","schema_version":1,"targets":[{"target":"fly","available":true,"memory":{"kept":true,"dir":"/data/memory"}},{"target":"cloud-run","available":true,"memory":{"kept":true,"dir":"/data/memory"}},{"target":"lambda","available":true,"memory":{"kept":false,"refused":"no file outlives a request"}}],"agent_file":{"subagents":{"in":"bundle","manifest_field":"workflows"},"limits":{"in":"bundle","manifest_field":"limits","combine":"lower"}}}"#;
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agent_with_helpers_and_a_limit_ships_a_bundle_that_carries_them() {
+    let mut harness = harness(FLOW);
+    let helper = harness
+        .db
+        .create_agent(NewAgent {
+            name: "Stock checker".into(),
+            kind: AgentKind::Task,
+            description: String::new(),
+            flow_yaml: HELPER_FLOW.into(),
+        })
+        .unwrap();
+    let lead = harness
+        .db
+        .create_agent(NewAgent {
+            name: "Shop".into(),
+            kind: AgentKind::Task,
+            description: String::new(),
+            flow_yaml: lead_asking(&helper.id),
+        })
+        .unwrap();
+    release_latest(&harness.db, &lead.id);
+    crate::engine::spending::save(
+        &harness.db,
+        &lead.id,
+        crate::engine::spending::SpendingLimit { max_total_tokens: Some(20_000), max_cost_micros: Some(50_000) },
+    )
+    .unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let shipped = folder.path().join("shipped");
+    let script = format!(
+        r#"for last in "$@"; do :; done
+case "$2" in
+  --help) echo 'capabilities  What each target offers' ;;
+  capabilities) echo '{capabilities}' ;;
+  *)
+    cp "$last" "{shipped}"
+    echo "$@" > "{shipped}.args"
+    echo '{{"type":"result","action":"deploy","url":"https://shop.fly.dev","version":"v1","app":"shop","workflow":"agent","api_key":"grk_once","serve":{{"chat":null,"cors_origins":[],"conversations":false,"monitor":false,"devices":false,"approvals":false,"expire_approvals":false,"push":false,"memory":true}},"store":null}}'
+    ;;
+esac"#,
+        capabilities = CAPABILITIES_188,
+        shipped = shipped.display()
+    );
+    harness.service = harness.service.with_cli_executable(fake_cli(folder.path(), &script));
+    harness.credentials.set_api_key(ModelProvider::Openai, "sk").unwrap();
+    harness.credentials.set_api_key(ModelProvider::Anthropic, "sk-ant").unwrap();
+    harness.credentials.set_deploy_secret("account:fly", r#"{"token":"t"}"#).unwrap();
+
+    // The check no longer blocks helpers, and says where memory is kept.
+    let report = harness.service.check_compatibility(&lead, &[], false).unwrap();
+    assert!(report.ready, "{:?}", report.items);
+    let memory = report.items.iter().find(|item| item.id == "ability:memory").unwrap();
+    assert_eq!(memory.title, "AWS Lambda can't keep what it remembers");
+    assert!(!report.items.iter().any(|item| item.id == "ability:spending" || item.id == "ability:helpers"));
+
+    let outcome = harness.service.deploy(&lead.id, fly_options(), &[], &ready_report()).await.unwrap();
+
+    assert_eq!(outcome.memory_kept, Some(true));
+    let args = std::fs::read_to_string(folder.path().join("shipped.args")).unwrap();
+    assert!(args.trim().ends_with("agent.grt"), "{args}");
+    // The helper's model key goes along: it runs in the same online copy.
+    assert!(args.contains("--secret ANTHROPIC_API_KEY") && args.contains("--secret OPENAI_API_KEY"), "{args}");
+    let bundle =
+        graphrt_bundle::Bundle::open(&std::fs::read(&shipped).unwrap(), &graphrt_bundle::OpenOptions::default())
+            .unwrap();
+    let manifest = bundle.manifest();
+    let helper_path = agent_file::helper_path(&helper.id);
+    assert_eq!(manifest.workflows, ["workflow.yaml".to_owned(), helper_path.clone()]);
+    assert_eq!(
+        manifest.subagent_workflows().map(|(name, _)| name.to_owned()).collect::<Vec<_>>(),
+        std::slice::from_ref(&helper.id)
+    );
+    assert_eq!(manifest.format_version, 2);
+    let limits = manifest.limits.unwrap();
+    assert_eq!((limits.max_total_tokens, limits.max_cost_micros), (Some(20_000), Some(50_000)));
+    let (_, providers) = bundle.providers_config().expect("prices go with a money limit");
+    assert!(
+        providers.contains("claude-haiku-5-5") && providers.contains("gpt-4o-mini") && !providers.contains("sk-"),
+        "{providers}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn older_tools_keep_helpers_blocked_and_ship_no_limits() {
+    let mut harness = harness(FLOW);
+    let helper = harness
+        .db
+        .create_agent(NewAgent {
+            name: "Stock checker".into(),
+            kind: AgentKind::Task,
+            description: String::new(),
+            flow_yaml: HELPER_FLOW.into(),
+        })
+        .unwrap();
+    let lead = harness
+        .db
+        .create_agent(NewAgent {
+            name: "Shop".into(),
+            kind: AgentKind::Task,
+            description: String::new(),
+            flow_yaml: lead_asking(&helper.id),
+        })
+        .unwrap();
+    crate::engine::spending::save(
+        &harness.db,
+        &lead.id,
+        crate::engine::spending::SpendingLimit { max_total_tokens: Some(20_000), max_cost_micros: None },
+    )
+    .unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    harness.service =
+        harness.service.with_cli_executable(fake_cli(folder.path(), "[ \"$2\" = --help ] && echo 'deploy'; true"));
+    harness.credentials.set_api_key(ModelProvider::Openai, "sk").unwrap();
+
+    let report = harness.service.check_compatibility(&lead, &[], false).unwrap();
+
+    assert!(!report.ready);
+    let ids: Vec<&str> = report.items.iter().map(|item| item.id.as_str()).collect();
+    assert!(
+        ids.contains(&"ability:helpers") && ids.contains(&"ability:spending") && ids.contains(&"ability:memory"),
+        "{ids:?}"
+    );
+
+    // A helper that was deleted is named before anything goes online.
+    harness.db.delete_agent(&helper.id).unwrap();
+    let report = harness.service.check_compatibility(&lead, &[], false).unwrap();
+    assert!(report.items.iter().any(|item| item.id == "ability:helpers-file"), "{:?}", report.items);
+}
+
+#[test]
+fn the_own_server_file_carries_helpers_and_limits_and_yaml_is_refused_for_helpers() {
+    let harness = harness(FLOW);
+    let helper = harness
+        .db
+        .create_agent(NewAgent {
+            name: "Stock checker".into(),
+            kind: AgentKind::Task,
+            description: String::new(),
+            flow_yaml: HELPER_FLOW.into(),
+        })
+        .unwrap();
+    let lead = harness
+        .db
+        .create_agent(NewAgent {
+            name: "Shop".into(),
+            kind: AgentKind::Task,
+            description: String::new(),
+            flow_yaml: lead_asking(&helper.id),
+        })
+        .unwrap();
+    release_latest(&harness.db, &lead.id);
+    crate::engine::spending::save(
+        &harness.db,
+        &lead.id,
+        crate::engine::spending::SpendingLimit { max_total_tokens: Some(30_000), max_cost_micros: None },
+    )
+    .unwrap();
+    let folder = tempfile::tempdir().unwrap();
+
+    let path = harness.service.export_agent_file(&lead.id, &folder.path().join("shop.grt")).unwrap();
+
+    let bundle =
+        graphrt_bundle::Bundle::open(&std::fs::read(path).unwrap(), &graphrt_bundle::OpenOptions::default()).unwrap();
+    assert_eq!(bundle.manifest().workflows.len(), 2);
+    assert_eq!(bundle.manifest().limits.map(|limits| limits.max_total_tokens), Some(Some(30_000)));
+    assert!(bundle.providers_config().is_none(), "no money limit, no prices");
+    let yaml = harness.service.export_agent_file(&lead.id, &folder.path().join("shop.yaml"));
+    assert!(matches!(yaml, Err(AppError::InvalidInput(message)) if message.contains(".grt")));
+}

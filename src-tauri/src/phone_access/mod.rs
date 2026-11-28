@@ -242,9 +242,10 @@ impl PhoneAccess {
         if let Some(stores) = stores.as_ref() {
             return Ok(Arc::clone(stores));
         }
+        let location = graphrt_cli::store::StoreLocation::Dir(self.dir.clone());
         let devices =
-            Devices::open(Some(&self.dir)).map_err(|error| AppError::Internal(format!("paired phones: {error}")))?;
-        let push = WebPush::open(Some(&self.dir), PUSH_CONTACT, false)
+            Devices::open(Some(&location)).map_err(|error| AppError::Internal(format!("paired phones: {error}")))?;
+        let push = WebPush::open(Some(&location), PUSH_CONTACT, false)
             .map_err(|error| AppError::Internal(format!("phone notifications: {error}")))?;
         let opened = Arc::new(Stores { devices: Arc::new(devices), push: Arc::new(push) });
         *stores = Some(Arc::clone(&opened));

@@ -227,6 +227,27 @@ pub struct DeclaredTargets {
     pub cloud_run: Option<bool>,
     pub lambda: Option<bool>,
     pub lambda_store: Option<bool>,
+    /// `agent_file.subagents.in == "bundle"`: a bundle brings the helper agents' workflows.
+    pub helpers_in_bundle: bool,
+    /// `agent_file.limits.in == "bundle"`: a bundle brings the budgets of its runs.
+    pub limits_in_bundle: bool,
+    /// `targets[].memory.kept` per target; `None` for tools older than the field.
+    pub memory: TargetMemory,
+}
+
+/// Whether each direct target keeps long term memory between instances (`targets[].memory.kept`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TargetMemory {
+    pub fly: Option<bool>,
+    pub cloud_run: Option<bool>,
+    pub lambda: Option<bool>,
+}
+
+impl TargetMemory {
+    /// Whether the tools say anything about memory (tools from graphrt#188 on).
+    pub fn is_known(&self) -> bool {
+        self.fly.is_some() || self.cloud_run.is_some() || self.lambda.is_some()
+    }
 }
 
 /// Reads the `capabilities` result (see [`DeclaredTargets`]).
@@ -244,7 +265,22 @@ pub fn declared_targets(capabilities: &serde_json::Value) -> DeclaredTargets {
         Some(serde_json::Value::Null) => Some(false),
         _ => None,
     });
-    DeclaredTargets { cloud_run: available("cloud-run"), lambda: available("lambda"), lambda_store }
+    let memory_kept = |name: &str| entry(name)?.get("memory")?.get("kept")?.as_bool();
+    let carried_in_bundle = |what: &str| {
+        capabilities.pointer(&format!("/agent_file/{what}/in")).and_then(serde_json::Value::as_str) == Some("bundle")
+    };
+    DeclaredTargets {
+        cloud_run: available("cloud-run"),
+        lambda: available("lambda"),
+        lambda_store,
+        helpers_in_bundle: carried_in_bundle("subagents"),
+        limits_in_bundle: carried_in_bundle("limits"),
+        memory: TargetMemory {
+            fly: memory_kept("fly"),
+            cloud_run: memory_kept("cloud-run"),
+            lambda: memory_kept("lambda"),
+        },
+    }
 }
 
 /// What the installed graphrt tools can put online, from one `graphrt deploy --help`.
@@ -263,6 +299,13 @@ pub struct CliAbilities {
     /// A Lambda deployment has a store, so the phone page, notifications and channels work
     /// there ([`declared_targets`], else [`help_lists_lambda_store`]).
     pub lambda_store: bool,
+    /// An agent file (bundle) brings the workflows of its helper agents, and the online copy
+    /// runs them (graphrt#188, from `capabilities`).
+    pub helpers_in_bundle: bool,
+    /// An agent file (bundle) brings the budgets of its runs (graphrt#188).
+    pub limits_in_bundle: bool,
+    /// Whether each target keeps long term memory (graphrt#188).
+    pub memory: TargetMemory,
 }
 
 /// Runs `graphrt deploy --help` and reads what the tools can do. Nothing when the tools do
@@ -288,6 +331,9 @@ pub fn abilities(executable: &Path) -> CliAbilities {
                 cloud_run: declared.cloud_run.unwrap_or_else(|| help_lists_cloud_run(&help)),
                 lambda,
                 lambda_store: lambda && declared.lambda_store.unwrap_or_else(|| help_lists_lambda_store(&help)),
+                helpers_in_bundle: declared.helpers_in_bundle,
+                limits_in_bundle: declared.limits_in_bundle,
+                memory: declared.memory,
             }
         }
         None => CliAbilities::default(),
@@ -373,6 +419,9 @@ pub enum CliEvent {
         /// Only on the deploy that created the key or with `--rotate-api-key`; `null` otherwise.
         #[serde(default)]
         api_key: Option<String>,
+        /// What the online copy serves (`serve` of the result); only what the app reads.
+        #[serde(default)]
+        serve: Option<ServeSummary>,
     },
     /// A deploy stored a new API key, then failed: printed once, right before the `error` line.
     ApiKey { api_key: String },
@@ -381,6 +430,14 @@ pub enum CliEvent {
         code: Option<String>,
         message: String,
     },
+}
+
+/// `serve` of a deploy result: what the online copy runs with.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct ServeSummary {
+    /// Long term memory is kept on the store (graphrt#188); `None` from older tools.
+    #[serde(default)]
+    pub memory: Option<bool>,
 }
 
 /// A parsed line: a known event, another JSON object (manage commands), or plain text.
@@ -742,7 +799,15 @@ mod tests {
                 { "target": "lambda", "available": true, "store": { "kind": "s3", "requires_feature": "store-s3", "available": false } }
             ]
         }));
-        assert_eq!(declared, DeclaredTargets { cloud_run: Some(false), lambda: Some(true), lambda_store: Some(false) });
+        assert_eq!(
+            declared,
+            DeclaredTargets {
+                cloud_run: Some(false),
+                lambda: Some(true),
+                lambda_store: Some(false),
+                ..DeclaredTargets::default()
+            }
+        );
         let with_store = declared_targets(&serde_json::json!({ "targets": [
             { "target": "lambda", "available": true, "store": { "kind": "s3", "available": true } }
         ] }));
@@ -752,6 +817,20 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn capabilities_of_graphrt_188_say_what_a_bundle_carries_and_where_memory_is_kept() {
+        // `graphrt deploy capabilities --json` of a build of Graphrt/graphrt#188.
+        let capabilities: serde_json::Value =
+            serde_json::from_str(include_str!("contract/fixtures/capabilities.json")).unwrap();
+        let declared = declared_targets(&capabilities);
+        assert!(declared.helpers_in_bundle && declared.limits_in_bundle);
+        assert_eq!(declared.memory, TargetMemory { fly: Some(true), cloud_run: Some(true), lambda: Some(false) });
+        // Tools older than the fields say nothing about them.
+        let older = serde_json::json!({"type":"result","action":"capabilities","schema_version":1,"targets":[{"target":"fly","available":true}]});
+        let declared = declared_targets(&older);
+        assert!(!declared.helpers_in_bundle && !declared.limits_in_bundle && !declared.memory.is_known());
+    }
+
     #[test]
     fn the_capabilities_command_wins_over_the_help_text() {
         let temp = tempfile::tempdir().unwrap();

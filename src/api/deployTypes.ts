@@ -296,6 +296,8 @@ export interface DeployOutcome {
   apiKey: string | null
   /** The name to call: `POST {url}/v1/workflows/{workflow}/runs`. */
   workflow: string | null
+  /** For an agent that remembers people: whether the online copy keeps what it remembers; null when it does not remember or the tools do not say. */
+  memoryKept: boolean | null
 }
 
 /** "Make a new key": shown once; the old key stops working. */

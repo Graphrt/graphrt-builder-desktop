@@ -186,6 +186,10 @@ export const abilities = defineMessages(
       noLimit: 'No spending limit',
       unavailable: 'What this run spent could not be worked out.',
     },
+    online: {
+      remembersOnline: 'It remembers customers online too. Its online memory starts fresh: what it remembers on this computer stays here.',
+      forgetsOnline: 'This online copy does not keep what it remembers, so every conversation starts fresh there. Put it online on Fly.io or Google Cloud to keep it.',
+    },
     narration: {
       helperAsked: (name: string) => `Asked ${name} for help…`,
       helperDone: (name: string) => `${name} helped`,
@@ -375,6 +379,10 @@ export const abilities = defineMessages(
       limitReached: 'Berhenti di batas biaya',
       noLimit: 'Tanpa batas biaya',
       unavailable: 'Pemakaian run ini tidak bisa dihitung.',
+    },
+    online: {
+      remembersOnline: 'Versi online juga mengingat pelanggan. Ingatan online mulai dari nol, yang diingat di komputer ini tetap di sini.',
+      forgetsOnline: 'Versi online ini tidak menyimpan yang diingat, jadi setiap percakapan di sana mulai dari nol. Taruh online di Fly.io atau Google Cloud supaya tetap ingat.',
     },
     narration: {
       helperAsked: (name: string) => `Minta bantuan ${name}…`,

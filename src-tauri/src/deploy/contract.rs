@@ -100,6 +100,9 @@ pub struct StatusResult {
     /// Fly.io only (Cloud Run reports `traffic` instead, which the app does not read).
     #[serde(default)]
     pub machines: Vec<RemoteMachine>,
+    /// The deployment's store (`null` without one); kept as given, the app does not read it.
+    #[serde(default)]
+    pub store: serde_json::Value,
 }
 
 /// One entry of `versions` (newest deploy first). Only these can be passed to `rollback`.
@@ -334,7 +337,8 @@ mod tests {
                 message: Some("Writing Fly secrets".into())
             })
         );
-        let CliLine::Event(CliEvent::Result { url, version, app, workflow, api_key }) = parsed.last().unwrap() else {
+        let CliLine::Event(CliEvent::Result { url, version, app, workflow, api_key, .. }) = parsed.last().unwrap()
+        else {
             panic!("the last line is the result: {parsed:?}");
         };
         assert_eq!(
