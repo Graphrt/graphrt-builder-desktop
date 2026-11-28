@@ -25,15 +25,39 @@ fn harness() -> Harness {
     Harness { _app_data: app_data, db, service, agent_id }
 }
 
-/// Saves a note the way a run does: through the store's write gate.
+/// Saves a note the way a run does: through the store's write gate, under the scoped id
+/// (`api/<id>`) a run of the app keeps it under.
 async fn remember(harness: &Harness, user: Option<&str>, text: &str, trust: MemoryTrust) -> String {
     let scope = match user {
-        Some(user) => MemoryScope::user(None, &harness.agent_id, user),
+        Some(user) => MemoryScope::user(None, &harness.agent_id, graphrt_core::memory::owner_named_user(user)),
         None => MemoryScope::agent(None, &harness.agent_id),
     };
+    remember_in(harness, &scope, text, trust).await
+}
+
+async fn remember_in(harness: &Harness, scope: &MemoryScope, text: &str, trust: MemoryTrust) -> String {
     let source = MemorySource { actor: "agent".into(), ..MemorySource::default() };
     let note = NewMemory::new(text, trust, source).policy(WritePolicy::Guarded);
-    harness.service.store.remember(&scope, note).await.unwrap().id
+    harness.service.store.remember(scope, note).await.unwrap().id
+}
+
+#[tokio::test]
+async fn notes_kept_before_ids_carried_their_source_are_taken_over_and_listed_once() {
+    let harness = harness();
+    customer(&harness, "telegram:42", "Dana");
+    // An app pinned before graphrt#188 kept the customer under the plain handle.
+    let old = MemoryScope::user(None, &harness.agent_id, "telegram:42");
+    remember_in(&harness, &old, "Prefers invoices as PDF", MemoryTrust::UserStated).await;
+
+    let overview = harness.service.overview(&harness.agent_id).await.unwrap();
+
+    let people: Vec<_> = overview.people.iter().map(|person| (person.user.as_str(), person.note_count)).collect();
+    assert_eq!(people, [("telegram:42", 1)]);
+    let notes = harness.service.notes(&harness.agent_id, Some("telegram:42")).await.unwrap();
+    assert_eq!(notes.iter().map(|note| note.text.as_str()).collect::<Vec<_>>(), ["Prefers invoices as PDF"]);
+    let scoped = MemoryScope::user(None, &harness.agent_id, "api/telegram:42");
+    let filter = graphrt_memory::ListFilter { status: None, query: None };
+    assert_eq!(harness.service.store.list(&scoped, &filter).await.unwrap().len(), 1, "moved where runs read it");
 }
 
 fn customer(harness: &Harness, handle: &str, name: &str) {

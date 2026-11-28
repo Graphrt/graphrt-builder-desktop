@@ -126,7 +126,8 @@ impl AgentTarget {
             .input(MESSAGE_INPUT, question)
             .sys("query", question)
             .sys("conversation_id", CHECK_CONVERSATION)
-            .sys("user_id", CHECK_CONVERSATION);
+            .sys("user_id", CHECK_CONVERSATION)
+            .sys(graphrt_core::memory::USER_SOURCE_VAR, crate::memory::USER_SOURCE);
         input.env = env;
         let mut assembler = ResponseAssembler::new(engine.graph());
         for (name, value) in &prepared.sys_values {

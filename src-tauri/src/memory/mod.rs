@@ -49,6 +49,11 @@ use crate::storage::Database;
 pub const MEMORY_DIR_NAME: &str = "memory";
 /// `sys.user_id` of runs started in the app (Test, Run now): the person at this computer.
 pub const APP_USER: &str = "desktop-owner";
+/// `sys.user_source` of every run that names a user: the app names its people itself, as the
+/// holder of a `graphrt serve` API key does, so graphrt keeps each one under `api/<id>`
+/// ([`graphrt_core::memory::owner_named_user`]). Naming it also moves notes kept before user
+/// ids carried their source to the scoped id, at the first run of that person.
+pub const USER_SOURCE: &str = "api";
 /// `sys.user_id` of the agent's tests and release checks (`quality::target`), where memory
 /// only reads; an id starting with it is never a customer.
 pub const CHECKS_USER: &str = crate::quality::target::CHECK_USER_ID;
@@ -84,7 +89,9 @@ impl MemoryService {
         let mut people = Vec::new();
         let (candidates, incomplete) = self.candidates(agent_id)?;
         for candidate in candidates {
-            let notes = self.list(&user_scope(agent_id, &candidate.user), None).await?;
+            let scope = user_scope(agent_id, &candidate.user);
+            self.take_over_old_notes(&scope).await;
+            let notes = self.list(&scope, None).await?;
             if notes.is_empty() {
                 continue;
             }
@@ -112,7 +119,9 @@ impl MemoryService {
     /// `NotFound` for an unknown agent; `InvalidInput` for a user id the store refuses.
     pub async fn notes(&self, agent_id: &str, user: Option<&str>) -> AppResult<Vec<MemoryNoteView>> {
         self.db.get_agent(agent_id)?;
-        let notes = self.list(&scope_of(agent_id, user), None).await?;
+        let scope = scope_of(agent_id, user);
+        self.take_over_old_notes(&scope).await;
+        let notes = self.list(&scope, None).await?;
         Ok(notes.iter().map(MemoryNoteView::from).collect())
     }
 
@@ -189,6 +198,19 @@ impl MemoryService {
         self.store.erase_user(&user_scope(agent_id, user), &owner_source()).await.map_err(memory_error)
     }
 
+    /// Moves the notes of a person kept before user ids carried their source (app versions
+    /// pinned before graphrt#188) to the scope runs use now, as a run of that person does. Every
+    /// id the app named was the owner's naming (`api`), so this never guesses whose they are. A
+    /// failure only leaves them for the next look or run.
+    async fn take_over_old_notes(&self, scope: &MemoryScope) {
+        if scope.user.is_none() {
+            return;
+        }
+        if let Err(error) = self.store.adopt(scope, &owner_source()).await {
+            log::warn!("could not move the older notes of a person of agent {}: {error}", scope.agent);
+        }
+    }
+
     async fn list(
         &self,
         scope: &MemoryScope,
@@ -217,7 +239,7 @@ impl MemoryService {
         }
         add(APP_USER.to_owned(), None, MemoryPersonKind::You);
         let scan = stored_users(&self.store.root().join("_").join(agent_id));
-        for user in scan.users {
+        for user in scan.users.iter().map(|user| app_user_id(user)) {
             let kind = if user.starts_with(CHECKS_USER) { MemoryPersonKind::Checks } else { MemoryPersonKind::Other };
             add(user, None, kind);
         }
@@ -233,8 +255,19 @@ struct Candidate {
     kind: MemoryPersonKind,
 }
 
+/// The scope of a person as runs keep it: `api/<id>` for the ids the app names (see
+/// [`USER_SOURCE`]), a scoped id (`channel/...`, `user/...`) as it is.
 fn user_scope(agent_id: &str, user: &str) -> MemoryScope {
-    MemoryScope::user(None, agent_id, user)
+    MemoryScope::user(None, agent_id, graphrt_core::memory::owner_named_user(user))
+}
+
+/// The id people are known by in the app for a user id found in the store: the id the app
+/// named for `api/<id>`, any other id as it is.
+fn app_user_id(stored: &str) -> String {
+    match graphrt_core::memory::UserSource::split(stored) {
+        Some((graphrt_core::memory::UserSource::Api, id)) => id.to_owned(),
+        _ => stored.to_owned(),
+    }
 }
 
 fn scope_of(agent_id: &str, user: Option<&str>) -> MemoryScope {
