@@ -1,3 +1,4 @@
+import type { SpendingLimit } from './abilitiesTypes'
 import { messages } from '@/i18n'
 /**
  * "Put it online" shapes, mirroring `src-tauri/src/deploy` (serde camelCase). Secrets never
@@ -242,6 +243,20 @@ export interface DeployReview {
   region: string | null
   /** The phone page, notifications and channels can go online with this provider (AWS Lambda needs newer graphrt tools for them). */
   storeFeatures: boolean
+  /** What of the agent's abilities goes online with it. */
+  goesWith: GoesWith
+}
+
+/** The agent's abilities that go online with it (Review). */
+export interface GoesWith {
+  /** Names of the helper agents its agent file carries. */
+  helpers: string[]
+  /** The spending limit the online copy keeps; null without one or with tools that cannot carry it. */
+  spending: SpendingLimit | null
+  /** The agent (or a helper) remembers people. */
+  remembers: boolean
+  /** Whether this provider keeps what it remembers; null when the tools do not say. */
+  memoryKept: boolean | null
 }
 
 export interface DeployOptions {

@@ -1507,7 +1507,7 @@ async fn an_agent_with_helpers_and_a_limit_ships_a_bundle_that_carries_them() {
     let script = format!(
         r#"for last in "$@"; do :; done
 case "$2" in
-  --help) echo 'capabilities  What each target offers' ;;
+  --help) echo 'capabilities  What each target offers --chat-access --monitor --push --expire-approvals --drop-store' ;;
   capabilities) echo '{capabilities}' ;;
   *)
     cp "$last" "{shipped}"
@@ -1535,6 +1535,8 @@ esac"#,
     assert_eq!(outcome.memory_kept, Some(true));
     let args = std::fs::read_to_string(folder.path().join("shipped.args")).unwrap();
     assert!(args.trim().ends_with("agent.grt"), "{args}");
+    // Its notes live on the store, so the store is never dropped (graphrt refuses that).
+    assert!(!args.contains("--drop-store"), "{args}");
     // The helper's model key goes along: it runs in the same online copy.
     assert!(args.contains("--secret ANTHROPIC_API_KEY") && args.contains("--secret OPENAI_API_KEY"), "{args}");
     let bundle =

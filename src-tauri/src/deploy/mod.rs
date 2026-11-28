@@ -256,6 +256,23 @@ pub struct DeployReview {
     /// The phone page, notifications and channels can go online with this provider (they need
     /// a store, which AWS Lambda gets with newer graphrt tools).
     pub store_features: bool,
+    /// What goes online with the agent beyond its own steps (its abilities).
+    pub goes_with: GoesWith,
+}
+
+/// The agent's abilities that go online with it, for the Review screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoesWith {
+    /// Names of the helper agents the agent file carries (helpers of helpers included).
+    pub helpers: Vec<String>,
+    /// The spending limit the online copy keeps; `None` without one, or with tools that
+    /// cannot carry it.
+    pub spending: Option<crate::engine::spending::SpendingLimit>,
+    /// The agent (or a helper) remembers people.
+    pub remembers: bool,
+    /// Whether this provider keeps what it remembers; `None` when the tools do not say.
+    pub memory_kept: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -1029,6 +1046,33 @@ impl DeployService {
                 .filter(|record| record.provider == DeployProvider::Aws)
                 .and_then(|record| record.region.clone()),
             store_features: self.has_store(provider),
+            goes_with: self.goes_with(agent, provider)?,
+        })
+    }
+
+    /// What of the agent's abilities goes online with it on `provider`.
+    fn goes_with(&self, agent: &Agent, provider: DeployProvider) -> AppResult<GoesWith> {
+        let abilities = self.cli_abilities();
+        let online = self.online_agent(agent)?;
+        let helpers = match abilities.helpers_in_bundle {
+            // A deleted helper is named by the check before this screen.
+            true => self.bundled_helpers(&online).unwrap_or_default().into_iter().map(|helper| helper.name).collect(),
+            false => Vec::new(),
+        };
+        let limit = crate::engine::spending::load(&self.db, &agent.id)?;
+        let spending =
+            (abilities.limits_in_bundle && limit != crate::engine::spending::SpendingLimit::default()).then_some(limit);
+        let memory_kept = match provider {
+            DeployProvider::Fly => abilities.memory.fly,
+            DeployProvider::GoogleCloud => abilities.memory.cloud_run,
+            DeployProvider::Aws => abilities.memory.lambda,
+            _ => None,
+        };
+        Ok(GoesWith {
+            helpers,
+            spending,
+            remembers: crate::agent_graph::abilities::remembers_people(&self.db, &online.flow_yaml),
+            memory_kept,
         })
     }
 
@@ -1117,7 +1161,10 @@ impl DeployService {
         }
         if self.cli_knows_online_features() {
             let mut arguments = features.deploy_arguments(self.chat_title(agent)?.as_deref());
-            if !has_store {
+            // An agent that remembers people keeps its notes on the store (graphrt#188): it
+            // always needs one, whatever else is turned on.
+            let remembers = crate::agent_graph::abilities::remembers_people(&self.db, &agent.flow_yaml);
+            if !has_store || remembers {
                 // Nothing to drop where there is no store (and Lambda refuses the flag).
                 arguments.retain(|argument| argument != "--drop-store");
             }

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { resetSampleAgents } from '@/api/sampleBackend/agents'
 import { getAgentDeployment } from '@/api/deploy'
-import { resetSampleDeploy, setSampleCliStatus, setSampleCompatibility, setSampleToolsKnowCloudRun, setSampleToolsKnowOnlineFeatures } from '@/api/sampleBackend/deploy'
+import { resetSampleDeploy, setSampleCliStatus, setSampleCompatibility, setSampleGoesWith, setSampleToolsKnowCloudRun, setSampleToolsKnowOnlineFeatures } from '@/api/sampleBackend/deploy'
 import { agentRoutePatterns, routePaths, sampleAgentId } from '@/routes'
 import { PutOnlinePage } from '../PutOnlinePage'
 
@@ -77,7 +77,7 @@ describe('PutOnlinePage', () => {
     expect(putOnline).toBeDisabled()
     await userEvent.click(screen.getByRole('button', { name: 'Allow download' }))
     await screen.findByText('Saves money')
-    await userEvent.selectOptions(screen.getByLabelText('Server location'), 'asia')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Server location' }), 'asia')
     await userEvent.click(screen.getByRole('checkbox', { name: 'I understand Fly.io bills me for this' }))
     await screen.findByRole('button', { name: 'Put it online' })
     expect(screen.getByRole('button', { name: 'Put it online' })).toBeEnabled()
@@ -122,6 +122,21 @@ describe('PutOnlinePage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Next' }))
     await screen.findByRole('heading', { name: 'Review' })
   }
+
+  it('says which helpers, spending limit and memory go online with the agent', async () => {
+    setSampleGoesWith(sampleAgentId, { helpers: ['Stock checker'], spending: { maxCostMicros: 50_000, maxTotalTokens: null }, remembers: true, memoryKept: true })
+    await openReview()
+    const section = screen.getByRole('region', { name: 'Goes online with it' })
+    expect(within(section).getByText('Stock checker')).toBeInTheDocument()
+    expect(within(section).getByText('Up to $0.05 per run')).toBeInTheDocument()
+    expect(within(section).getByText('What it remembers about customers')).toBeInTheDocument()
+  })
+
+  it('warns on the Review when the provider cannot keep what the agent remembers', async () => {
+    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, remembers: true, memoryKept: false })
+    await openReview()
+    expect(screen.getByRole('note')).toHaveTextContent("Fly.io can't keep what it remembers")
+  })
 
   it('puts the chat page and the phone page online with the agent, once the tools are there', async () => {
     await openReview()
@@ -207,7 +222,7 @@ describe('PutOnlinePage', () => {
     await screen.findByRole('option', { name: /Acme agents \(acme-agents\) · Billing on/ })
     expect(project).toHaveValue('acme-agents')
     expect(screen.getByLabelText('Region')).toHaveValue('asia-southeast2')
-    expect(screen.queryByLabelText('Server location')).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Server location' })).not.toBeInTheDocument()
 
     await userEvent.selectOptions(project, 'acme-sandbox-2')
     expect(screen.getByText(/needs a billing account on acme-sandbox-2/)).toBeInTheDocument()

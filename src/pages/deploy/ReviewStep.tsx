@@ -1,4 +1,6 @@
-import { useCallback, useState, type ReactNode } from 'react'
+import { useCallback, useId, useState, type ReactNode } from 'react'
+import type { GoesWith } from '@/api/deployTypes'
+import { summarizeSpending } from '@/pages/agent-builder/abilities/abilitiesDisplay'
 import { installGraphrtCli, openDeployLink, openGoogleCloudPage } from '@/api/deploy'
 import { deployProviderNames, noOnlineFeatures, type CliInfo, type CloudPlace, type DeployMode, type DeployReview, type OnlineFeatures, type ServerArea } from '@/api/deployTypes'
 import { Badge, Button, Icon, joinClassNames } from '@/components/ui'
@@ -32,9 +34,12 @@ interface ReviewStepProps {
 }
 
 function ReviewSection({ title, children }: { title: string; children: ReactNode }) {
+  const headingId = useId()
   return (
-    <section className="flex flex-col gap-2.5 rounded-[14px] border border-line bg-surface p-4">
-      <h3 className="m-0 text-[14px] font-semibold">{title}</h3>
+    <section aria-labelledby={headingId} className="flex flex-col gap-2.5 rounded-[14px] border border-line bg-surface p-4">
+      <h3 id={headingId} className="m-0 text-[14px] font-semibold">
+        {title}
+      </h3>
       {children}
     </section>
   )
@@ -49,6 +54,26 @@ function CreatedItem({ title, detail }: { title: string; detail: string }) {
         <span className="text-[13px] text-body">{detail}</span>
       </span>
     </li>
+  )
+}
+
+/** "Goes online with it": the helper agents, the spending limit and memory of the agent. */
+function GoesWithSection({ goesWith, providerName }: { goesWith: GoesWith; providerName: string }) {
+  const t = messages().abilities.online
+  if (goesWith.helpers.length === 0 && goesWith.spending === null && !goesWith.remembers) return null
+  return (
+    <ReviewSection title={t.goesWith}>
+      <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
+        {goesWith.helpers.length > 0 && <CreatedItem title={t.helpers} detail={goesWith.helpers.join(', ')} />}
+        {goesWith.spending && <CreatedItem title={t.spending} detail={summarizeSpending(goesWith.spending)} />}
+        {goesWith.remembers && goesWith.memoryKept !== false && <CreatedItem title={t.memory} detail={t.memoryDetail} />}
+        {goesWith.remembers && goesWith.memoryKept === false && (
+          <li role="note" className="rounded-[10px] border border-amber-line-2 bg-amber-tint px-3 py-2 text-[13px] leading-normal text-amber-deep">
+            {t.memoryNotKept(providerName)}
+          </li>
+        )}
+      </ul>
+    </ReviewSection>
   )
 }
 
@@ -144,6 +169,7 @@ export function ReviewStep({ agentName, review, isUpdate, onCliChanged, onBack, 
             <CreatedItem title={messages().deploy.aSmallStorageSpace} detail={isGoogleCloud ? googleWords.whatGetsCreated : isAws ? awsWords.whatGetsCreated : messages().deploy.keepsItsHistoryAndConversationsWaiting} />
           </ul>
         </ReviewSection>
+        <GoesWithSection goesWith={review.goesWith} providerName={providerName} />
         <ReviewSection title={messages().deploy.howItRuns}>
           <div role="radiogroup" aria-label={messages().deploy.howItRuns} className="flex flex-col gap-2">
             {(isAws ? awsModes : modes).map((option) => (
