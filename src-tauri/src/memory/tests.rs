@@ -287,3 +287,16 @@ async fn deleting_an_agent_removes_its_memory_folder() {
     harness.service.forget_agent(&harness.agent_id).unwrap();
     assert!(matches!(harness.service.forget_agent("../escape"), Err(AppError::InvalidInput(_))));
 }
+
+#[tokio::test]
+async fn forgetting_a_person_with_only_older_notes_removes_them_for_good() {
+    let harness = harness();
+    customer(&harness, "telegram:42", "Dana");
+    let old = MemoryScope::user(None, &harness.agent_id, "telegram:42");
+    remember_in(&harness, &old, "Prefers invoices as PDF", MemoryTrust::UserStated).await;
+
+    assert_eq!(harness.service.erase_person(&harness.agent_id, "telegram:42").await.unwrap(), 1);
+
+    assert!(harness.service.overview(&harness.agent_id).await.unwrap().people.is_empty());
+    assert!(harness.service.notes(&harness.agent_id, Some("telegram:42")).await.unwrap().is_empty());
+}

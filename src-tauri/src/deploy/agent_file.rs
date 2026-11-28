@@ -8,6 +8,10 @@
 //! - with a money limit, a providers file with the list prices of the models the workflows
 //!   use (`prices`, keys never: only the names of the variables that hold them).
 //!
+//!   graphrt layers this file over the providers the server builds from its environment and a
+//!   provider of the same name replaces that one (its `base_url` included): an own server that
+//!   reaches OpenAI through another address passes its own `--providers`, which wins.
+//!
 //! Memory needs nothing here: `long_term_memory` in a workflow makes the deploy keep it.
 
 use graphrt_bundle::BundleLimits;
@@ -64,8 +68,17 @@ pub fn bundled_helpers(
                 helper.name
             )));
         }
-        let helper = online(&helper)?;
-        queue.extend(listed_helpers(&helper.flow_yaml)?);
+        // A helper whose workflow (or chatbot setup) cannot be read is named, so the check
+        // lists it instead of failing as a whole.
+        let unreadable = |error: AppError| match error {
+            AppError::Workflow(why) => AppError::InvalidInput(format!(
+                "{}'s workflow can't be read ({why}): open it and save it again",
+                helper.name
+            )),
+            other => other,
+        };
+        let helper = online(&helper).map_err(unreadable)?;
+        queue.extend(listed_helpers(&helper.flow_yaml).map_err(unreadable)?);
         helpers.push(helper);
     }
     Ok(helpers)
@@ -75,16 +88,20 @@ pub fn bundled_helpers(
 /// helper never released, the version it runs as here (an agent asks its helpers' current
 /// version on this computer).
 fn helper_in_use(db: &Database, helper_id: &str) -> AppResult<Agent> {
-    let deleted = |error: AppError| match error {
+    let helper = db.get_agent(helper_id).map_err(|error| match error {
         AppError::NotFound(_) => {
             AppError::NotFound(format!("a helper agent ({helper_id}): it was deleted, choose its helpers again"))
         }
         other => other,
-    };
+    })?;
     match db.released_agent(helper_id) {
-        Ok(agent) => Ok(agent),
-        Err(AppError::NeedsRelease) => db.get_agent(helper_id).map_err(deleted),
-        Err(other) => Err(deleted(other)),
+        Ok(released) => Ok(released),
+        Err(AppError::NeedsRelease) => Ok(helper),
+        // The helper exists, its release does not read: say whose.
+        Err(AppError::NotFound(_)) => {
+            Err(AppError::InvalidInput(format!("the release {} uses can't be read: release it again", helper.name)))
+        }
+        Err(other) => Err(other),
     }
 }
 

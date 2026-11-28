@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { noOnlineFeatures, type DeployOutcome } from '@/api/deployTypes'
 import { DeployDoneView } from './DeployProgress'
 
-function outcome(memoryKept: boolean | null): DeployOutcome {
+function outcome(memoryKept: boolean | null, memoryUnconfirmed = false): DeployOutcome {
   return {
     view: {
       deployment: {
@@ -33,13 +33,14 @@ function outcome(memoryKept: boolean | null): DeployOutcome {
     apiKey: null,
     workflow: 'agent',
     memoryKept,
+    memoryUnconfirmed,
   }
 }
 
-function renderDone(memoryKept: boolean | null) {
+function renderDone(memoryKept: boolean | null, memoryUnconfirmed = false) {
   render(
     <MemoryRouter>
-      <DeployDoneView agentId="shop" agentName="Shop assistant" outcome={outcome(memoryKept)} />
+      <DeployDoneView agentId="shop" agentName="Shop assistant" outcome={outcome(memoryKept, memoryUnconfirmed)} />
     </MemoryRouter>,
   )
 }
@@ -53,6 +54,11 @@ describe('DeployDoneView memory', () => {
   it('warns when the online copy does not keep what it remembers', () => {
     renderDone(false)
     expect(screen.getByRole('note')).toHaveTextContent('does not keep what it remembers')
+  })
+
+  it('says when the online copy did not confirm that it keeps what it remembers', () => {
+    renderDone(null, true)
+    expect(screen.getByRole('note')).toHaveTextContent('did not say whether it keeps what it remembers')
   })
 
   it('says nothing about memory for an agent that does not remember', () => {

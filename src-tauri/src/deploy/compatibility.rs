@@ -75,6 +75,9 @@ pub struct OnlineSupport {
     pub limits: bool,
     /// Whether each place keeps long term memory (unknown for older tools).
     pub memory: crate::deploy::cli::TargetMemory,
+    /// The tools did not say what they carry (their answer could not be read): nothing about
+    /// the abilities can be told, which is not the same as older tools.
+    pub unread: bool,
 }
 
 impl OnlineSupport {
@@ -89,6 +92,8 @@ impl OnlineSupport {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AbilitiesInUse {
     pub memory: bool,
+    /// The stored spending limit cannot be read: runs here are refused until it is set again.
+    pub spending_unreadable: bool,
     pub helpers: bool,
     /// Long conversations are handled otherwise than graphrt's default.
     pub custom_long_conversations: bool,
@@ -307,6 +312,27 @@ fn ability_items(facts: &CompatibilityFacts) -> Vec<CompatibilityItem> {
         fix_label: None,
     };
     let mut items = Vec::new();
+    if abilities.spending_unreadable {
+        items.push(item(
+            "ability:spending-unreadable",
+            CompatibilityLevel::Blocker,
+            "Its spending limit per run can't be read".into(),
+            "Set the limit again in the agent's abilities, then check again.".into(),
+        ));
+    }
+    let uses_abilities =
+        abilities.helpers || abilities.memory || abilities.spending_limit || abilities.custom_long_conversations;
+    if online.unread && uses_abilities {
+        items.push(item(
+            "ability:tools-unread",
+            CompatibilityLevel::Blocker,
+            "The graphrt tools didn't say what they can put online".into(),
+            "So it can't be told whether its helpers, spending limit and memory go with it. Check again in a moment, \
+             or download the graphrt tools again in Settings."
+                .into(),
+        ));
+        return items;
+    }
     if abilities.helpers && !online.helpers {
         items.push(item(
             "ability:helpers",
@@ -424,8 +450,13 @@ mod tests {
 
     #[test]
     fn abilities_the_online_version_lacks_are_named_and_helpers_block() {
-        let abilities =
-            AbilitiesInUse { memory: true, helpers: true, custom_long_conversations: true, spending_limit: true };
+        let abilities = AbilitiesInUse {
+            memory: true,
+            helpers: true,
+            custom_long_conversations: true,
+            spending_limit: true,
+            spending_unreadable: false,
+        };
         let facts = CompatibilityFacts { abilities, ..CompatibilityFacts::default() };
         let report = check_compatibility(&facts);
         assert!(!report.ready);
@@ -443,7 +474,7 @@ mod tests {
         // Newer tools run memory and long conversations; helpers and the limit are not sent yet.
         // Tools that carry helpers and limits in the agent file and keep memory (graphrt#188).
         let memory = crate::deploy::cli::TargetMemory { fly: Some(true), cloud_run: Some(true), lambda: Some(false) };
-        let online = OnlineSupport { helpers: true, limits: true, memory };
+        let online = OnlineSupport { helpers: true, limits: true, memory, unread: false };
         let supported = CompatibilityFacts { abilities, online, ..CompatibilityFacts::default() };
         let report = check_compatibility(&supported);
         assert!(report.ready, "nothing blocks: {:?}", report.items);

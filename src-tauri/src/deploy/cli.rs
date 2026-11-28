@@ -348,7 +348,8 @@ pub fn abilities(executable: &Path) -> CliAbilities {
                 capabilities_unread,
             }
         }
-        None => CliAbilities::default(),
+        // Tools that do not start say nothing: asked again, not taken as older tools.
+        None => CliAbilities { capabilities_unread: true, ..CliAbilities::default() },
     }
 }
 
@@ -444,12 +445,17 @@ pub enum CliEvent {
     },
 }
 
-/// `serve` of a deploy result: what the online copy runs with.
+/// `serve` of a deploy result: what the online copy runs with. Read field by field, so a
+/// summary field of another shape never loses the result (and its one-time API key).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-pub struct ServeSummary {
+#[serde(transparent)]
+pub struct ServeSummary(serde_json::Value);
+
+impl ServeSummary {
     /// Long term memory is kept on the store (graphrt#188); `None` from older tools.
-    #[serde(default)]
-    pub memory: Option<bool>,
+    pub fn memory(&self) -> Option<bool> {
+        self.0.get("memory")?.as_bool()
+    }
 }
 
 /// A parsed line: a known event, another JSON object (manage commands), or plain text.

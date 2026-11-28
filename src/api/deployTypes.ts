@@ -313,6 +313,8 @@ export interface DeployOutcome {
   workflow: string | null
   /** For an agent that remembers people: whether the online copy keeps what it remembers; null when it does not remember or the tools do not say. */
   memoryKept: boolean | null
+  /** It remembers people, the tools say where memory is kept, but the result did not say whether this copy keeps it. */
+  memoryUnconfirmed: boolean
 }
 
 /** "Make a new key": shown once; the old key stops working. */

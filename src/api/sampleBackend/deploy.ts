@@ -459,7 +459,7 @@ async function deploy(agentId: string, options: DeployOptions): Promise<DeployOu
   if (image) state.images.set(agentId, image)
   else state.images.delete(agentId)
   // Like graphrt: the key only on the first deploy, null afterwards.
-  return { view, apiKey: previous ? null : 'grk_sample_preview_key', workflow: 'agent', memoryKept: null }
+  return { view, apiKey: previous ? null : 'grk_sample_preview_key', workflow: 'agent', memoryKept: null, memoryUnconfirmed: false }
 }
 
 async function rotateApiKey(agentId: string): Promise<RotatedApiKey> {

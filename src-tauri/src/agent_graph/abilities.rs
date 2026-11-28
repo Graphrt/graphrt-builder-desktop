@@ -337,6 +337,20 @@ pub fn remembers_people(db: &Database, flow_yaml: &str) -> bool {
     false
 }
 
+/// Whether an agent step of `flow_yaml` itself remembers people (not its helpers). A document
+/// that cannot be read counts as remembering: keeping a store for nothing costs less than
+/// losing what it remembers.
+pub fn flow_remembers(flow_yaml: &str) -> bool {
+    let Ok(document) = EditableDocument::parse(flow_yaml) else { return true };
+    document
+        .workflow
+        .graph
+        .nodes
+        .iter()
+        .filter(|node| node.kind == AGENT_STEP_KIND)
+        .any(|node| read_memory(&node.config).enabled)
+}
+
 /// `flow_yaml` with long term memory that only reads (`write: off`): tests and release checks
 /// recall what the agent knows but never save notes, so no check leaves anything behind.
 ///

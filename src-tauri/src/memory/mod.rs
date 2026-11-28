@@ -87,10 +87,11 @@ impl MemoryService {
     pub async fn overview(&self, agent_id: &str) -> AppResult<AgentMemory> {
         self.db.get_agent(agent_id)?;
         let mut people = Vec::new();
-        let (candidates, incomplete) = self.candidates(agent_id)?;
+        let (candidates, mut incomplete) = self.candidates(agent_id)?;
         for candidate in candidates {
             let scope = user_scope(agent_id, &candidate.user);
-            self.take_over_old_notes(&scope).await;
+            // The overview then says some people could not be read.
+            incomplete |= !self.take_over_old_notes(&scope).await;
             let notes = self.list(&scope, None).await?;
             if notes.is_empty() {
                 continue;
@@ -120,7 +121,9 @@ impl MemoryService {
     pub async fn notes(&self, agent_id: &str, user: Option<&str>) -> AppResult<Vec<MemoryNoteView>> {
         self.db.get_agent(agent_id)?;
         let scope = scope_of(agent_id, user);
-        self.take_over_old_notes(&scope).await;
+        if !self.take_over_old_notes(&scope).await {
+            return Err(AppError::Internal("some notes about this person could not be read: try again".into()));
+        }
         let notes = self.list(&scope, None).await?;
         Ok(notes.iter().map(MemoryNoteView::from).collect())
     }
@@ -200,14 +203,21 @@ impl MemoryService {
 
     /// Moves the notes of a person kept before user ids carried their source (app versions
     /// pinned before graphrt#188) to the scope runs use now, as a run of that person does. Every
-    /// id the app named was the owner's naming (`api`), so this never guesses whose they are. A
-    /// failure only leaves them for the next look or run.
-    async fn take_over_old_notes(&self, scope: &MemoryScope) {
-        if scope.user.is_none() {
-            return;
+    /// id the app named was the owner's naming (`api`), so this never guesses whose they are.
+    /// graphrt moves them only while the scoped id has no notes yet, and never merges.
+    /// Returns `false` when they could not be moved: the person's notes may then be missing,
+    /// which the caller says.
+    async fn take_over_old_notes(&self, scope: &MemoryScope) -> bool {
+        // A scope the store refuses is reported by the read that follows.
+        if scope.user.is_none() || scope.validate().is_err() {
+            return true;
         }
-        if let Err(error) = self.store.adopt(scope, &owner_source()).await {
-            log::warn!("could not move the older notes of a person of agent {}: {error}", scope.agent);
+        match self.store.adopt(scope, &owner_source()).await {
+            Ok(_) => true,
+            Err(error) => {
+                log::error!("could not move the older notes of a person of agent {}: {error}", scope.agent);
+                false
+            }
         }
     }
 

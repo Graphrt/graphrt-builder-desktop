@@ -196,6 +196,7 @@ export const abilities = defineMessages(
       memoryNotKept: (provider: string) => `${provider} can't keep what it remembers, so every conversation starts fresh there. Choose another place to keep it.`,
       remembersOnline: 'It remembers customers online too. Its online memory starts fresh: what it remembers on this computer stays here.',
       forgetsOnline: 'This online copy does not keep what it remembers, so every conversation starts fresh there. Put it online in another place to keep it.',
+      memoryUnconfirmed: 'It is online, but the online copy did not say whether it keeps what it remembers. Check its runs to see if it recalls customers.',
     },
     narration: {
       helperAsked: (name: string) => `Asked ${name} for help…`,
@@ -397,6 +398,7 @@ export const abilities = defineMessages(
       memoryNotKept: (provider: string) => `${provider} tidak bisa menyimpan yang diingat, jadi setiap percakapan di sana mulai dari nol. Pilih tempat lain supaya tetap ingat.`,
       remembersOnline: 'Versi online juga mengingat pelanggan. Ingatan online mulai dari nol, yang diingat di komputer ini tetap di sini.',
       forgetsOnline: 'Versi online ini tidak menyimpan yang diingat, jadi setiap percakapan di sana mulai dari nol. Jalankan online di tempat lain supaya tetap ingat.',
+      memoryUnconfirmed: 'Sudah online, tapi versi online tidak memberi tahu apakah yang diingat disimpan. Cek run-nya untuk melihat apakah pelanggan masih diingat.',
     },
     narration: {
       helperAsked: (name: string) => `Minta bantuan ${name}…`,
