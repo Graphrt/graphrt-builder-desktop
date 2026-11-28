@@ -1725,11 +1725,7 @@ fn the_check_names_what_helpers_bring_that_cannot_go_online() {
     assert!(!report.items.iter().any(|item| item.id.starts_with("model:")), "the lead's own model is fine");
 
     // A money limit cannot count a model without a price.
-    let unpriced = create_task(
-        &harness.db,
-        "Pricing",
-        &HELPER_FLOW.replace("claude-haiku-5-5", "claude-unknown-1"),
-    );
+    let unpriced = create_task(&harness.db, "Pricing", &HELPER_FLOW.replace("claude-haiku-5-5", "claude-unknown-1"));
     let priced_lead = create_task(&harness.db, "Priced shop", &lead_asking(&unpriced.id));
     harness.credentials.set_api_key(ModelProvider::Anthropic, "sk-ant").unwrap();
     crate::engine::spending::save(

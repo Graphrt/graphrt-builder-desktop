@@ -192,8 +192,7 @@ graph:
     #[test]
     fn more_helpers_than_a_run_links_are_refused() {
         let db = Database::open_in_memory().unwrap();
-        let ids: Vec<String> =
-            (0..=MAX_LINKED_AGENTS).map(|n| create(&db, &format!("Helper {n}"), LEAD).id).collect();
+        let ids: Vec<String> = (0..=MAX_LINKED_AGENTS).map(|n| create(&db, &format!("Helper {n}"), LEAD).id).collect();
         let names: Vec<&str> = ids.iter().map(String::as_str).collect();
         let fits = create(&db, "Fits", &asking(&names[..MAX_LINKED_AGENTS]));
         assert_eq!(bundled_helpers(&db, &fits, &as_is).unwrap().len(), MAX_LINKED_AGENTS);
