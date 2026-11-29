@@ -20,8 +20,9 @@ describe('aws', () => {
   })
 
   it('shows the minimum policy limited to graphrt- resources', () => {
-    const resources = graphrtAwsPolicy.Statement.map((statement) => statement.Resource)
+    const resources = graphrtAwsPolicy.Statement.flatMap((statement) => statement.Resource)
     expect(resources.filter((resource) => resource !== '*').every((resource) => resource.includes('graphrt-'))).toBe(true)
+    expect(graphrtAwsPolicy.Statement.some((statement) => statement.Sid === 'GraphrtStore')).toBe(true)
     expect(graphrtAwsPolicy.Statement.find((statement) => statement.Resource === '*')?.Action).toBe('ecr:GetAuthorizationToken')
   })
 

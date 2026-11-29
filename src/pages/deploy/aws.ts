@@ -50,7 +50,7 @@ export function awsRegionLabel(region: string): string {
 
 /**
  * The smallest IAM policy a deploying user needs (graphrt `docs/deploy-direct-aws.md`, IAM policy):
- * only resources named `graphrt-*`.
+ * only resources named `graphrt-*` (graphrt 0.6.4, with the store bucket).
  */
 export const graphrtAwsPolicy = {
   "Version": "2012-10-17",
@@ -117,7 +117,9 @@ export const graphrtAwsPolicy = {
         "iam:ListRoleTags",
         "iam:DeleteRole",
         "iam:AttachRolePolicy",
-        "iam:DetachRolePolicy"
+        "iam:DetachRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy"
       ],
       "Resource": "arn:aws:iam::*:role/graphrt-*"
     },
@@ -131,6 +133,21 @@ export const graphrtAwsPolicy = {
           "iam:PassedToService": "lambda.amazonaws.com"
         }
       }
+    },
+    {
+      "Sid": "GraphrtStore",
+      "Effect": "Allow",
+      "Action": [
+        "s3:CreateBucket",
+        "s3:PutBucketTagging",
+        "s3:ListBucket",
+        "s3:DeleteObject",
+        "s3:DeleteBucket"
+      ],
+      "Resource": [
+        "arn:aws:s3:::graphrt-*",
+        "arn:aws:s3:::graphrt-*/*"
+      ]
     },
     {
       "Sid": "GraphrtLogs",
