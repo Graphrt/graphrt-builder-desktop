@@ -1,5 +1,6 @@
 import { callBackend, isDesktopApp, listenToBackend } from './client'
 import { sampleAppSettingsBackend } from './sampleBackend/appSettings'
+import { getHost } from '@/host'
 import type { AppSettings, DeletionSummary, ExportSummary, OpenRunRequest } from './appSettingsTypes'
 
 /** Desktop preferences (Settings screen 22), export and delete-all, and notification clicks. */
@@ -42,8 +43,7 @@ export function deleteAllData(removeKeychainItems: boolean): Promise<DeletionSum
 export async function defaultExportPath(today: Date = new Date()): Promise<string> {
   const fileName = `graphrt-agents-${today.toISOString().slice(0, 10)}.json`
   if (__SAMPLE_BACKEND__ && !isDesktopApp()) return `~/Downloads/${fileName}`
-  const { downloadDir, join } = await import('@tauri-apps/api/path')
-  return join(await downloadDir(), fileName)
+  return getHost().paths.inDownloads(fileName)
 }
 
 /** Calls `onOpenRun` when a run notification is clicked. Returns an unsubscribe function. */

@@ -1,13 +1,13 @@
-import type { Update } from '@tauri-apps/plugin-updater'
 import { isDesktopApp } from './client'
 import { listRuns } from './runs'
 import { sampleAppInfoBackend } from './sampleBackend/appInfo'
+import { getHost, type HostUpdate } from '@/host'
 import { messages } from '@/i18n'
 
 /**
- * Auto-update through `tauri-plugin-updater` (signed bundles from the latest GitHub
- * release, see `src-tauri/src/desktop/updater.rs`) and the relaunch through
- * `tauri-plugin-process`. The update UI (`src/pages/updates`) talks only to this
+ * Auto-update through the host's updater: in the desktop app `tauri-plugin-updater` (signed
+ * bundles from the latest GitHub release, see `src-tauri/src/desktop/updater.rs`) and the
+ * relaunch through `tauri-plugin-process` (`src/host/tauri.ts`). The update UI (`src/pages/updates`) talks only to this
  * module, so tests replace it with `vi.mock('@/api/updates')`.
  *
  * The browser preview and tests without a mock have no updater: {@link isUpdaterAvailable}
@@ -34,7 +34,7 @@ export interface DownloadProgress {
 }
 
 /** The plugin's handle of the last update found; download and install act on it. */
-let foundUpdate: Update | null = null
+let foundUpdate: HostUpdate | null = null
 
 /** True in the desktop app; false in the browser preview, where nothing can be installed. */
 export function isUpdaterAvailable(): boolean {
@@ -44,8 +44,7 @@ export function isUpdaterAvailable(): boolean {
 /** The version running now (the sample version in the browser preview). */
 export async function getCurrentVersion(): Promise<string> {
   if (__SAMPLE_BACKEND__ && !isDesktopApp()) return (await sampleAppInfoBackend.getAppInfo()).version
-  const { getVersion } = await import('@tauri-apps/api/app')
-  return getVersion()
+  return getHost().app.version()
 }
 
 /**
@@ -55,8 +54,7 @@ export async function getCurrentVersion(): Promise<string> {
  * @throws Error - when the endpoint cannot be reached or its answer is invalid
  */
 export async function checkForUpdate(): Promise<AvailableUpdate | null> {
-  const { check } = await import('@tauri-apps/plugin-updater')
-  const update = await check()
+  const update = await getHost().updater.check()
   if (!update) return null
   await foundUpdate?.close().catch(() => undefined)
   foundUpdate = update
@@ -94,8 +92,7 @@ export async function downloadUpdate(onProgress: (progress: DownloadProgress) =>
  */
 export async function installUpdateAndRelaunch(): Promise<void> {
   await requireFoundUpdate().install()
-  const { relaunch } = await import('@tauri-apps/plugin-process')
-  await relaunch()
+  await getHost().updater.relaunch()
 }
 
 /** How many agent runs are in progress now (a restart would stop them). */
@@ -103,7 +100,7 @@ export async function countRunningRuns(): Promise<number> {
   return (await listRuns({ status: 'running' })).length
 }
 
-function requireFoundUpdate(): Update {
+function requireFoundUpdate(): HostUpdate {
   if (!foundUpdate) throw new Error(messages().lib.noUpdateWasFoundYetCheck)
   return foundUpdate
 }

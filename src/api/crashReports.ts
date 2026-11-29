@@ -1,6 +1,7 @@
 import { callBackend, isDesktopApp } from './client'
 import type { CrashNotice, CrashReportExportSummary, CrashReportSummary, FrontendErrorReport } from './crashReportTypes'
 import { sampleCrashReportsBackend } from './sampleBackend/crashReports'
+import { getHost } from '@/host'
 import { messages } from '@/i18n'
 
 /** Local crash reports: list, view, export, delete, the next-launch notice and the sharing opt-in. */
@@ -72,11 +73,10 @@ export function openCrashReportIssue(reportId: string): Promise<void> {
 export async function pickCrashReportExportPath(today: Date = new Date()): Promise<string | null> {
   const fileName = `graphrt-crash-reports-${today.toISOString().slice(0, 10)}.json`
   if (__SAMPLE_BACKEND__ && !isDesktopApp()) return `~/Downloads/${fileName}`
-  const [{ save }, { downloadDir, join }] = await Promise.all([import('@tauri-apps/plugin-dialog'), import('@tauri-apps/api/path')])
-  const chosenPath = await save({
+  const host = getHost()
+  return host.dialogs.save({
     title: messages().lib.exportCrashReports,
-    defaultPath: await join(await downloadDir(), fileName),
+    defaultPath: await host.paths.inDownloads(fileName),
     filters: [{ name: 'JSON', extensions: ['json'] }],
   })
-  return chosenPath ?? null
 }

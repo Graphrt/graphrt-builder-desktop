@@ -74,7 +74,11 @@ vi.mock('@/api/client', async (importOriginal) => {
   }
 })
 
-vi.mock('@tauri-apps/api/app', () => ({ getVersion: async () => '0.1.0' }))
+vi.mock('@/host', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/host')>()
+  const desktopHost = { ...original.tauriHost, app: { version: async () => '0.1.0' } }
+  return { ...original, getHost: () => desktopHost }
+})
 
 function renderSettingsPage() {
   return render(

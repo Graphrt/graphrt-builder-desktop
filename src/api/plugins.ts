@@ -17,6 +17,7 @@ import {
 } from './pluginTypes'
 import type { PluginRequirement, PluginSessionState } from './pluginRequirementTypes'
 import { samplePluginsBackend, subscribeToSampleBrowserRuntimeEvents, subscribeToSamplePluginEvents } from './sampleBackend/plugins'
+import { getHost } from '@/host'
 import { messages } from '@/i18n'
 import type { Agent } from './types'
 
@@ -103,12 +104,12 @@ export type LocalPluginPickKind = 'folder' | 'archive'
  */
 export async function pickLocalPluginPath(kind: LocalPluginPickKind): Promise<string | null> {
   if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.pickLocalPluginPath(kind)
-  const { open } = await import('@tauri-apps/plugin-dialog')
-  const picked =
+  const { dialogs } = getHost()
+  const [picked = null] =
     kind === 'folder'
-      ? await open({ title: messages().lib.chooseAPluginFolder, directory: true, multiple: false })
-      : await open({ title: messages().lib.chooseAPluginArchive, multiple: false, filters: [{ name: messages().lib.pluginArchiveFilter, extensions: ['gz', 'tgz'] }] })
-  return typeof picked === 'string' ? picked : null
+      ? await dialogs.open({ title: messages().lib.chooseAPluginFolder, directory: true, multiple: false })
+      : await dialogs.open({ title: messages().lib.chooseAPluginArchive, multiple: false, filters: [{ name: messages().lib.pluginArchiveFilter, extensions: ['gz', 'tgz'] }] })
+  return picked
 }
 
 /**
@@ -121,9 +122,8 @@ export async function pickLocalPluginPath(kind: LocalPluginPickKind): Promise<st
  */
 export async function pickPluginSettingPath(kind: 'folder' | 'file', title: string): Promise<string | null> {
   if (__SAMPLE_BACKEND__ && !isDesktopApp()) return kind === 'folder' ? '/home/sample/Documents/Invoices' : '/home/sample/Documents/letterhead.pdf'
-  const { open } = await import('@tauri-apps/plugin-dialog')
-  const picked = await open({ title, directory: kind === 'folder', multiple: false, canCreateDirectories: true })
-  return typeof picked === 'string' ? picked : null
+  const [picked = null] = await getHost().dialogs.open({ title, directory: kind === 'folder', multiple: false, canCreateDirectories: true })
+  return picked
 }
 
 /**

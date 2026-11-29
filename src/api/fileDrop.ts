@@ -1,12 +1,13 @@
 import { isDesktopApp } from './client'
+import { getHost } from '@/host'
 import type { WindowDragDropEvent } from '@/lib/fileDropRouter'
 
 /**
  * Files dragged onto the desktop window and the generic file picker.
  *
- * In the desktop app Tauri reports drags for the whole webview with real filesystem paths;
- * {@link subscribeToWindowDragDrop} converts its physical pixel positions to CSS pixels so the
- * drop zone router can hit-test elements. The browser preview has no such events (zones use
+ * In the desktop app the host reports drags for the whole webview with real filesystem paths
+ * and positions in CSS pixels, so the drop zone router can hit-test elements (see
+ * `src/host/tauri.ts`). The browser preview has no such events (zones use
  * HTML drag and drop there), so the subscription does nothing.
  */
 
@@ -18,17 +19,7 @@ import type { WindowDragDropEvent } from '@/lib/fileDropRouter'
  */
 export async function subscribeToWindowDragDrop(onEvent: (event: WindowDragDropEvent) => void): Promise<() => void> {
   if (!isDesktopApp()) return () => {}
-  const { getCurrentWebview } = await import('@tauri-apps/api/webview')
-  return getCurrentWebview().onDragDropEvent(({ payload }) => {
-    if (payload.type === 'leave') {
-      onEvent({ type: 'leave' })
-      return
-    }
-    const scale = window.devicePixelRatio || 1
-    const position = { x: payload.position.x / scale, y: payload.position.y / scale }
-    if (payload.type === 'over') onEvent({ type: 'over', position })
-    else onEvent({ type: payload.type, paths: payload.paths, position })
-  })
+  return getHost().onWindowDragDrop(onEvent)
 }
 
 /**
@@ -39,8 +30,5 @@ export async function subscribeToWindowDragDrop(onEvent: (event: WindowDragDropE
  * @returns Absolute paths, empty when the picker was closed (string[])
  */
 export async function pickFilePaths(title: string, multiple: boolean): Promise<string[]> {
-  const { open } = await import('@tauri-apps/plugin-dialog')
-  const picked = await open({ title, multiple, directory: false })
-  if (!picked) return []
-  return Array.isArray(picked) ? picked : [picked]
+  return getHost().dialogs.open({ title, multiple, directory: false })
 }

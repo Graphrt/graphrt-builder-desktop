@@ -130,7 +130,8 @@ that run is green.
 src/components/ui/      shared primitives (Logo, Icon, Button, Badge, StatusDot, Card)
 src/components/layout/  AppShell and Sidebar used by every in-app screen
 src/pages/              one page per screen, with a sub-folder for its parts
-src/api/                typed Tauri command wrappers; only they may import api/sampleBackend/
+src/api/                typed backend command wrappers; only they may import api/sampleBackend/
+src/host/               the window the app runs in (Tauri or the browser preview); only it may import @tauri-apps/*
 src/api/sampleBackend/  browser-preview and test backend with its fixtures (not in the desktop build)
 src/lib/                shared logic and app config
 src/routes.ts           the route of every screen
