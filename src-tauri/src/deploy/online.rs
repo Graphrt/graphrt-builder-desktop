@@ -262,6 +262,9 @@ pub struct OwnServerInstructions {
     pub whatsapp_webhook: Option<String>,
     /// The messaging endpoint to enter in the Azure Bot, for a chatbot in Teams.
     pub teams_endpoint: Option<String>,
+    /// The settings the agent (and its helpers) declare, which the server gives the agent file
+    /// by name (`GRAPHRT_BUNDLE_ENV`): a server gives an agent file no setting it does not name.
+    pub bundle_env: Vec<String>,
 }
 
 /// The newest graphrt release that does NOT have the chat page, the phone page and their
@@ -306,11 +309,15 @@ pub fn agent_file_stem(agent_name: &str) -> String {
 /// @param file_name - the agent file's name without extension, also the name it is served under (&str)
 /// @param features - checked choices (&OnlineFeatures)
 /// @param model_key_names - the variables of the keys the agent needs, e.g. `OPENAI_API_KEY` (&[String])
+/// @param bundle_env - the variables the agent's workflows declare, named for the agent file
+///   (`GRAPHRT_BUNDLE_ENV`, graphrt#194: a server gives a bundle none it does not name; older
+///   servers ignore the variable) (&[String])
 pub fn own_server_instructions(
     file_name: &str,
     features: &OnlineFeatures,
     model_key_names: &[String],
     chat_title: Option<&str>,
+    bundle_env: &[String],
 ) -> OwnServerInstructions {
     let mut lines = vec![format!("docker run -d --name {file_name} -p 8080:8080 \\")];
     lines.push("  -v \"$PWD/bundles:/workflows:ro\" \\".to_owned());
@@ -320,6 +327,9 @@ pub fn own_server_instructions(
     lines.push("  -e GRAPHRT_API_KEY=<generate one> \\".to_owned());
     for name in model_key_names {
         lines.push(format!("  -e {name}=<your key> \\"));
+    }
+    if !bundle_env.is_empty() {
+        lines.push(format!("  -e GRAPHRT_BUNDLE_ENV={} \\", bundle_env.join(",")));
     }
     for (name, value) in features.serve_environment(file_name, chat_title) {
         let needs_quotes = value.contains(['<', ' ']);
@@ -367,6 +377,7 @@ pub fn own_server_instructions(
         teams_endpoint: features
             .teams
             .then(|| "https://<the address of this server>/v1/channels/teams/webhook".to_owned()),
+        bundle_env: bundle_env.to_vec(),
     }
 }
 
@@ -482,14 +493,20 @@ mod tests {
 
     #[test]
     fn own_server_instructions_carry_the_choices_as_environment_variables() {
-        let plain =
-            own_server_instructions("menu-chatbot", &OnlineFeatures::default(), &["OPENAI_API_KEY".to_owned()], None);
+        let plain = own_server_instructions(
+            "menu-chatbot",
+            &OnlineFeatures::default(),
+            &["OPENAI_API_KEY".to_owned()],
+            None,
+            &[],
+        );
         assert!(plain.command.ends_with("ghcr.io/graphrt/graphrt"), "{}", plain.command);
         assert!(plain.command.contains("-e OPENAI_API_KEY=<your key>"));
         assert!(!plain.command.contains("GRAPHRT_CHAT") && !plain.command.contains("-store:"));
         assert_eq!((plain.needs_graphrt_newer_than, plain.chat_address, plain.phone_address), (None, None, None));
 
-        let full = own_server_instructions("menu-chatbot", &everything().checked().unwrap(), &[], Some("Toko Roti"));
+        let full =
+            own_server_instructions("menu-chatbot", &everything().checked().unwrap(), &[], Some("Toko Roti"), &[]);
         for expected in [
             "-v menu-chatbot-store:/data",
             "-e GRAPHRT_CHAT=menu-chatbot",

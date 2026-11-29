@@ -195,7 +195,7 @@ fn teams_goes_online_as_a_channel_with_its_values_as_secrets() {
     let arguments = features.deploy_arguments(None);
     assert!(arguments.windows(2).any(|pair| pair == ["--channel", "teams"]), "{arguments:?}");
     let both = OnlineFeatures { teams: true, whatsapp: true, ..OnlineFeatures::default() };
-    let instructions = own_server_instructions("toko-kue", &both, &[], None);
+    let instructions = own_server_instructions("toko-kue", &both, &[], None, &[]);
     assert!(
         instructions.command.contains("--channel whatsapp=toko-kue --channel teams=toko-kue"),
         "{}",

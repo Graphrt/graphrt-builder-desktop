@@ -2207,3 +2207,30 @@ esac"#;
     let unread = report.items.iter().find(|item| item.id == "ability:tools-unread").expect("blocks");
     assert!(unread.detail.contains("Update the app"), "{}", unread.detail);
 }
+
+#[test]
+fn own_server_instructions_name_the_settings_of_the_agent_and_its_helpers_for_the_agent_file() {
+    let harness = harness(FLOW);
+    let helper_flow =
+        HELPER_FLOW.replace("name: stock\n", "name: stock\nenv:\n  - { name: STOCK_API_TOKEN, type: secret }\n");
+    let helper = create_task(&harness.db, "Stock checker", &helper_flow);
+    let lead_flow =
+        lead_asking(&helper.id).replacen("graph:\n", "env:\n  - { name: SHOP_REGION, type: string }\ngraph:\n", 1);
+    let lead = create_task(&harness.db, "Shop", &lead_flow);
+    release_latest(&harness.db, &lead.id);
+    let agent = harness.db.released_agent(&lead.id).unwrap();
+
+    let instructions = harness.service.own_server_instructions(&agent, &[], &OnlineFeatures::default()).unwrap();
+
+    assert_eq!(instructions.bundle_env, ["SHOP_REGION".to_owned(), "STOCK_API_TOKEN".to_owned()]);
+    assert!(
+        instructions.command.contains("-e GRAPHRT_BUNDLE_ENV=SHOP_REGION,STOCK_API_TOKEN \\"),
+        "{}",
+        instructions.command
+    );
+    // Model keys are the server's own: never named for the agent file.
+    assert!(!instructions.command.contains("GRAPHRT_BUNDLE_ENV=OPENAI"), "{}", instructions.command);
+
+    let plain = harness.service.own_server_instructions(&harness.agent, &[], &OnlineFeatures::default()).unwrap();
+    assert!(plain.bundle_env.is_empty() && !plain.command.contains("GRAPHRT_BUNDLE_ENV"), "{}", plain.command);
+}

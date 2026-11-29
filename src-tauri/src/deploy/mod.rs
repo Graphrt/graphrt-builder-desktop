@@ -1345,7 +1345,25 @@ impl DeployService {
             &features.checked()?,
             &key_names,
             title.as_deref(),
+            &self.bundle_env_names(agent)?,
         ))
+    }
+
+    /// The variables the workflows of `agent`'s agent file declare (its own and its helpers'),
+    /// each once: what a server names for the agent file (graphrt#194). Model keys are not
+    /// among them: the server's own providers read those.
+    fn bundle_env_names(&self, agent: &Agent) -> AppResult<Vec<String>> {
+        let online = self.online_agent(agent)?;
+        let (helpers, _) = self.helpers_or_problem(&online)?;
+        let mut names: Vec<String> = Vec::new();
+        for flow in std::iter::once(&online).chain(&helpers) {
+            for variable in crate::flow::summarize_flow(&flow.flow_yaml)?.env {
+                if !names.contains(&variable.name) {
+                    names.push(variable.name);
+                }
+            }
+        }
+        Ok(names)
     }
 
     fn deploy_image(&self, agent_id: &str) -> AppResult<Option<String>> {

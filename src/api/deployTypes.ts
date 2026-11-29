@@ -224,6 +224,8 @@ export interface OwnServerInstructions {
   whatsappWebhook: string | null
   /** The messaging endpoint to enter in the Azure Bot, for a chatbot in Teams. */
   teamsEndpoint: string | null
+  /** The settings the agent and its helpers read, which the server names for the agent file (GRAPHRT_BUNDLE_ENV). */
+  bundleEnv: string[]
 }
 
 export interface DeployReview {
