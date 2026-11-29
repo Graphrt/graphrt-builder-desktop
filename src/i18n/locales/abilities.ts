@@ -394,7 +394,7 @@ export const abilities = defineMessages(
       helpers: 'Agent pembantunya',
       spending: 'Batas biaya per run',
       memory: 'Yang diingat tentang pelanggan',
-      memoryDetail: 'Versi online menyimpan ingatannya sendiri. Mulai dari kosong: yang diingat di komputer ini tetap di sini.',
+      memoryDetail: 'Versi online menyimpan ingatannya sendiri dan mulai dari kosong. Yang diingat di komputer ini tetap di sini.',
       moneyStays: 'Untuk sementara batas uang hanya berlaku di komputer ini.',
       memoryUnknown: 'Agent ini mengingat pelanggan di sini. Belum diketahui apakah tempat ini menyimpan yang diingat saat online.',
       memoryNotKept: (provider: string) => `${provider} tidak bisa menyimpan yang diingat, jadi setiap percakapan di sana mulai dari nol. Supaya tetap ingat, kembali dan pilih tempat lain.`,
