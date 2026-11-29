@@ -10,12 +10,5 @@ ignore = [
     # its own. The app never calls `glib::VariantStrIter`. Drop this once Tauri moves to
     # a newer gtk-rs.
     "RUSTSEC-2024-0429",
-    # curve25519-dalek 4.1.3: the AVX-512 backend miscomputes some scalar multiplications
-    # (fixed in 5.1.0, no 4.x release). It comes in through ed25519-dalek 2 of graphrt-bundle
-    # (agent file signatures). On 4.0.0 to 4.1.3 that backend exists only in nightly builds;
-    # this app, its CI and its releases build with stable Rust, so the code is never in it.
-    # Worst case where it is: a valid signature reads as invalid. Drop this once graphrt moves
-    # to ed25519-dalek 3 / curve25519-dalek 5.1.
-    "RUSTSEC-2026-0620",
 ]
 

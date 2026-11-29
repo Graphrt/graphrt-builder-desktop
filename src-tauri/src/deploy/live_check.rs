@@ -365,3 +365,69 @@ graph:
     let instructions = service.own_server_instructions(&released, &[], &OnlineFeatures::default()).unwrap();
     println!("{}", instructions.command);
 }
+
+/// Gives the agent `GRAPHRT_LIVE_AGENT_ID` of the app data folder `GRAPHRT_LIVE_APP_DATA` (the
+/// app stopped) a knowledge base embedded with OpenAI from `GRAPHRT_LIVE_KNOWLEDGE_FILE`, looked
+/// up before its agent step, and releases that version. Needs `GRAPHRT_LIVE_OPENAI_KEY_FILE`
+/// (read from the file, never printed) to embed the passages.
+#[tokio::test]
+#[ignore = "manual: changes a real app data folder and embeds with OpenAI"]
+async fn live_seed_openai_knowledge_into_an_app() {
+    use crate::knowledge::models::{EmbeddingChoice, KnowledgeSettings, SourceKind};
+    let data = PathBuf::from(required("GRAPHRT_LIVE_APP_DATA"));
+    let agent_id = required("GRAPHRT_LIVE_AGENT_ID");
+    let db = Arc::new(Database::open(&data.join("graphrt.db")).unwrap());
+    let credentials = Arc::new(CredentialStore::in_memory());
+    let key = std::fs::read_to_string(required("GRAPHRT_LIVE_OPENAI_KEY_FILE")).unwrap();
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, key.trim()).unwrap();
+    let knowledge = crate::knowledge::KnowledgeService::new(
+        db.clone(),
+        credentials,
+        data.join(crate::knowledge::KNOWLEDGE_DIR_NAME),
+        Arc::new(crate::knowledge::events::DiscardKnowledgeEvents),
+    );
+    let base = knowledge.create_knowledge_base("Shop policies", "Warranty, returns, delivery and care").unwrap();
+    knowledge.add_source(&base.id, SourceKind::File, &required("GRAPHRT_LIVE_KNOWLEDGE_FILE")).unwrap();
+    knowledge
+        .update_settings(&base.id, KnowledgeSettings { embedding: EmbeddingChoice::Openai, ..base.settings.clone() })
+        .await
+        .unwrap();
+    knowledge.sync_knowledge_base(&base.id).await.unwrap();
+    let agent = db.get_agent(&agent_id).unwrap();
+    let flow = agent
+        .flow_yaml
+        .replacen(
+            "  - id: assistant\n",
+            &format!(
+                "  - id: look_up\n    type: knowledge-retrieval\n    title: Look up the shop policies\n    \
+                 query_variable_selector: [start, question]\n    dataset_ids: [\"{}\"]\n    \
+                 multiple_retrieval_config: {{ top_k: 2 }}\n  - id: assistant\n",
+                base.id
+            ),
+            1,
+        )
+        .replace(
+            "    query: \"{{#start.question#}}\"\n",
+            "    query: \"{{#start.question#}}\\n\\nShop policies that may answer it:\\n{{#look_up.result#}}\"\n",
+        )
+        .replace(
+            "  - source: start\n    target: assistant\n",
+            "  - source: start\n    target: look_up\n  - source: look_up\n    target: assistant\n",
+        );
+    assert!(flow.contains("look_up") && flow.contains("target: look_up"), "{flow}");
+    let updated = db.update_agent_flow(&agent.id, &flow, "Looks up the shop policies first").unwrap();
+    db.create_release(
+        &agent.id,
+        crate::storage::quality::NewRelease {
+            agent_version: updated.current_version,
+            notes: "Shop policies knowledge".into(),
+            check_id: None,
+            passed: None,
+            total: None,
+            required_percent: 80,
+            override_reason: Some("live check of knowledge online".into()),
+        },
+    )
+    .unwrap();
+    println!("knowledge base {} · agent version {}", base.id, updated.current_version);
+}

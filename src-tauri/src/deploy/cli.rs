@@ -934,8 +934,8 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn capabilities_of_graphrt_188_say_what_a_bundle_carries_and_where_memory_is_kept() {
-        // `graphrt deploy capabilities --json` of a build of Graphrt/graphrt#188.
+    fn capabilities_of_graphrt_0_6_5_say_what_a_bundle_carries_and_where_memory_is_kept() {
+        // `graphrt deploy capabilities --json` of graphrt 0.6.5.
         let capabilities: serde_json::Value =
             serde_json::from_str(include_str!("contract/fixtures/capabilities.json")).unwrap();
         let declared = declared_targets(&capabilities);
@@ -946,11 +946,13 @@ mod tests {
         let mut without = capabilities.clone();
         without["agent_file"]["prices"] = serde_json::json!({"in": "bundle", "file": "providers"});
         assert!(!declared_targets(&without).prices_only);
-        // An OpenAI embedder by its kind goes only to tools that say so (graphrt#194).
-        assert!(!declared.host_openai_embedder);
-        let mut host_embedders = capabilities.clone();
-        host_embedders["agent_file"]["knowledge"] = serde_json::json!({"in": "bundle", "host_embedders": ["openai"]});
-        assert!(declared_targets(&host_embedders).host_openai_embedder);
+        // An OpenAI embedder by its kind goes only to tools that say so (graphrt#194, in 0.6.5),
+        // and they say which settings are their credentials.
+        assert!(declared.host_openai_embedder);
+        assert!(declared.credentials.covers("OPENAI_API_KEY") && !declared.credentials.covers("SHOP_REGION"));
+        let mut older = capabilities.clone();
+        older["agent_file"]["knowledge"] = serde_json::json!({"in": "bundle"});
+        assert!(!declared_targets(&older).host_openai_embedder);
         let rules = CredentialRules { prefixes: vec!["GITHUB_".into()], names: vec!["HOME".into()] };
         assert!(rules.covers("GITHUB_TOKEN") && rules.covers("HOME") && !rules.covers("SHOP_TOKEN"));
         // Tools older than the fields say nothing about them.
