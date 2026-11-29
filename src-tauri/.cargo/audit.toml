@@ -1,0 +1,14 @@
+# cargo audit (run from src-tauri/, as the `audit` job in .github/workflows/ci.yml does).
+# The job runs `cargo audit --deny unsound --deny yanked`: a vulnerability, an unsound
+# crate or a yanked crate fails it. Unmaintained crates are reported and do not fail it.
+
+[advisories]
+ignore = [
+    # glib 0.18: `VariantStrIter` iterator impls are unsound (fixed in glib 0.20). glib
+    # comes in only through Tauri's Linux stack (tao, wry, webkit2gtk 2.0, muda and the
+    # tray icon), which is built on the gtk-rs 0.18 family, so it cannot move to 0.20 on
+    # its own. The app never calls `glib::VariantStrIter`. Drop this once Tauri moves to
+    # a newer gtk-rs.
+    "RUSTSEC-2024-0429",
+]
+

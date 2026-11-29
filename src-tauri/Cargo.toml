@@ -4,7 +4,7 @@ version = "0.2.1"
 description = "graphrt desktop: build, test and run automation agents on your computer (macOS, Windows, Linux)"
 edition = "2021"
 license = "Apache-2.0"
-repository = "https://github.com/BimaPangestu28/graphrt-builder-desktop"
+repository = "https://github.com/Graphrt/graphrt-builder-desktop"
 publish = false
 # Tauri 2.12 and its plugins need Rust 1.90 (graphrt itself needs 1.85)
 rust-version = "1.90"
