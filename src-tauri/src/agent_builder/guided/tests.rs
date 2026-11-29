@@ -584,3 +584,80 @@ async fn a_chatbot_never_looks_up_the_chat_channel_it_is_reached_through() {
     assert!(super::is_chat_channel("web.whatsapp.com") && super::is_chat_channel("wa.me"));
     assert!(!super::is_chat_channel("notwa.me") && !super::is_chat_channel("example.com"));
 }
+
+#[tokio::test]
+async fn a_job_on_text_the_person_gives_reads_no_site_it_never_names() {
+    let db = Database::open_in_memory().unwrap();
+    // As llama3.2 planned "summarize the notes I paste, then email it": a lookup out of nowhere.
+    let guessed = format!(
+        r#"{{"looks_up_the_web": true, "summary": "Sums up meeting notes.", "name": "Notes", "inputs": [{{"name": "notes", "label": "Meeting notes", "long_text": true, "value": ""}}],
+            "steps": [{{"kind": "write", "title": "Sum up", "instruction": "Sum up the meeting notes.", "url": ""}},
+                      {{"kind": "lookup", "title": "Get the mail", "instruction": "", "url": "https://api.mailservice.io/v1/messages"}}],
+            {NO_SCHEDULE}, "job_words": {{"given": "meeting notes I paste"}}}}"#
+    );
+    let (_mock, builder) = local_builder(&[&guessed]);
+    let build =
+        BuildRequest { description: "Summarize the meeting notes I paste in three bullet points".into(), kind: None };
+
+    let agent = build_agent_with_model(&db, &builder, build, &|_| {}).await.unwrap();
+
+    assert!(!agent.flow_yaml.contains("mailservice"), "{}", agent.flow_yaml);
+    assert!(!agent.flow_yaml.contains("type: http-request"), "{}", agent.flow_yaml);
+}
+
+#[tokio::test]
+async fn a_plan_with_an_input_for_the_recipient_sends_even_without_quoted_words() {
+    let _catalog = PublishedCatalog::publish().await;
+    let db = Database::open_in_memory().unwrap();
+    // As llama3.2 planned "summarize my notes, then send the summary by email to the address I
+    // fill in": an email input, a writing step, and no quoted words that send.
+    let plan = format!(
+        r#"{{"looks_up_the_web": false, "summary": "Mails the meeting summary.", "name": "Notes", "inputs": [{{"name": "alamat_email", "label": "Alamat Email", "long_text": false, "value": ""}}, {{"name": "notes", "label": "Meeting notes", "long_text": true, "value": ""}}],
+            "steps": [{{"kind": "write", "title": "Sum up", "instruction": "Sum up the meeting notes.", "url": ""}}], {NO_SCHEDULE}}}"#
+    );
+    let (_mock, builder) = local_builder(&[&plan, MAIL_FIELDS]);
+    let description = "Sum up the meeting notes I paste, then mail the summary to the address I fill in";
+
+    let agent = build_agent_with_model(&db, &builder, request(description), &|_| {}).await.unwrap();
+
+    let send = agent.flow_yaml.find("type: fixture-mail.send_mail").unwrap_or_else(|| panic!("{}", agent.flow_yaml));
+    let approval = agent.flow_yaml.find("type: human-input").unwrap_or_else(|| panic!("{}", agent.flow_yaml));
+    assert!(approval < send, "asked before sending: {}", agent.flow_yaml);
+}
+
+#[tokio::test]
+async fn a_step_that_sends_needs_words_of_the_job_or_a_recipient() {
+    let _catalog = PublishedCatalog::publish().await;
+    let db = Database::open_in_memory().unwrap();
+    // A plan that mails something for a job that only reads and summarizes.
+    let plan = format!(
+        r#"{{"looks_up_the_web": false, "summary": "Summarizes notes.", "name": "Notes", "inputs": [{{"name": "notes", "label": "Meeting notes", "long_text": true, "value": ""}}],
+            "steps": [{{"kind": "write", "title": "Sum up", "instruction": "Sum up the notes.", "url": ""}},
+                      {{"kind": "use", "title": "Mail it", "instruction": "Mail the summary", "url": "", "operation": "fixture-mail.send_mail"}}], {NO_SCHEDULE}}}"#
+    );
+    let (_mock, builder) = local_builder(&[&plan]);
+    let agent =
+        build_agent_with_model(&db, &builder, request("Sum up the meeting notes I paste, for my mail list"), &|_| {})
+            .await
+            .unwrap();
+    assert!(!agent.flow_yaml.contains("fixture-mail.send_mail"), "{}", agent.flow_yaml);
+}
+
+#[tokio::test]
+async fn a_sending_step_without_an_input_for_the_recipient_gets_one() {
+    let _catalog = PublishedCatalog::publish().await;
+    let db = Database::open_in_memory().unwrap();
+    // As llama3.2 planned "send it by email to the address I give": no input for the address.
+    let plan = MAIL_PLAN
+        .replace(r#"[{"name": "address", "label": "Mail address", "long_text": false, "value": ""}]"#, "[]")
+        .replace(r#""schedule""#, r#""job_words": {"send": "send it by mail"}, "schedule""#);
+    assert!(plan.contains(r#""inputs": []"#), "{plan}");
+    let fields = r#"{"to": "budi@example.com", "subject": "Thank you", "body": "{step_1}"}"#;
+    let (_mock, builder) = local_builder(&[&plan, fields]);
+    let description = "Write a thank-you note and send it by mail to the address I give";
+
+    let agent = build_agent_with_model(&db, &builder, request(description), &|_| {}).await.unwrap();
+
+    assert!(agent.flow_yaml.contains("{{#start.to_address#}}"), "the recipient is the person's: {}", agent.flow_yaml);
+    assert!(!agent.flow_yaml.contains("budi@example.com"), "{}", agent.flow_yaml);
+}

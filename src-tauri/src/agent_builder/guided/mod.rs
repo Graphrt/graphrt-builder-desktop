@@ -367,6 +367,23 @@ impl Planning<'_> {
         let mut plan = plan::normalize(plan::parse(reply)?, rules)?;
         coverage::verify_job_words(&mut plan.job_words, self.request);
         prefer_offered_reading(&mut plan, &self.operations, self.request, self.kind == AgentKind::Chatbot);
+        // A step that sends or changes something needs evidence that the job does: its own
+        // words, or an input for whom to send to. llama3.2 planned `computer-control.click_at`
+        // (offered for "bullet points": "Click at point") as a step of "read the web page at a
+        // link I give and summarize it".
+        if plan.job_words.send.is_empty() && plan::address_input(&plan).is_none() {
+            let operations = &self.operations;
+            plan.steps.retain(|step| match step {
+                PlanStep::Use { operation, .. } => {
+                    let sends = operations.iter().any(|offered| &offered.kind == operation && offered.sends);
+                    if sends {
+                        log::info!("the step {operation} is left out: the job says nothing about sending");
+                    }
+                    !sends
+                }
+                _ => true,
+            });
+        }
         // The fixed message of a chatbot is its given text already.
         if rules.fixed_input.is_none() {
             if let Some(input) = coverage::input_for_given_text(&plan) {
@@ -383,6 +400,14 @@ impl Planning<'_> {
         };
         if self.description.is_some() {
             let sends = |kind: &str| self.operations.iter().any(|operation| operation.kind == kind && operation.sends);
+            // An input for the address to send to is evidence too: llama3.2 planned an
+            // "Alamat Email" input for "... lalu kirim ringkasannya lewat email ke alamat yang
+            // saya isi" but quoted no words that send, so its plan only wrote.
+            let has_sending_step =
+                plan.steps.iter().any(|step| matches!(step, PlanStep::Use { operation, .. } if sends(operation)));
+            if plan.job_words.send.is_empty() && !has_sending_step && plan::recipient_input(&plan).is_some() {
+                self.add_offered_sending_step(&mut plan, rules);
+            }
             if let Some(problem) = coverage::missing_action(&plan, sends) {
                 // A small model rarely adds the step when asked again; the app adds the
                 // sending operation offered for the job (best match first) itself.
@@ -425,6 +450,15 @@ impl Planning<'_> {
             let Some(offered) = self.operations.iter().find(|offered| &offered.kind == operation) else {
                 return Ok(Err(format!("`{operation}` is not one of the operations")));
             };
+            // A step that sends to someone needs an input for whom: the recipient is always the
+            // person's to fill in (llama3.2 planned "send it by email to the address I give"
+            // without one, so "to" could not be filled and the plan was sent back three times).
+            if offered.sends && !plan::has_address_like_input(&plan) {
+                if let Some(input) = plan::recipient_input_for(offered) {
+                    log::info!("the plan gets an input for the recipient of {}", offered.kind);
+                    plan.inputs.push(input);
+                }
+            }
             let fields = match self.kept_fields(&plan, index) {
                 Some(kept) => kept,
                 None => match self.ask_for_fields(offered, &plan, index, stage, stage_message).await? {
@@ -622,6 +656,15 @@ fn prefer_offered_reading(plan: &mut Plan, operations: &[OfferedOperation], job:
         let plugin_service = labels
             .iter()
             .any(|label| plugin_names.iter().any(|plugin| plugin == label || plugin.starts_with(&format!("{label}-"))));
+        // A job that works on text the person gives reads nothing on a site it never names:
+        // llama3.2 planned a lookup for "summarize the notes I paste, then email the summary",
+        // the app made it `email.list_messages`, and that step failed before the run reached
+        // the question before sending.
+        if !plan.job_words.given.is_empty() && !named && has_other_result(&plan.steps, index) {
+            log::info!("the lookup on {host} is left out: the job works on the text the person gives");
+            plan.steps.remove(index);
+            continue;
+        }
         if let Some(operation) = reading.filter(|_| !is_chatbot && (!named || plugin_service)) {
             log::info!("the lookup on {host} becomes the offered operation {}", operation.kind);
             let instruction = if summary.is_empty() { title.clone() } else { summary.clone() };
