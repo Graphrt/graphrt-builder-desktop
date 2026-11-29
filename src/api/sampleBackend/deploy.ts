@@ -505,8 +505,8 @@ function onlineRuns(): OnlineRuns {
   const runs = [...state.deployments.values()].flatMap((view, index) => {
     const sourceName = names.get(view.deployment.agentId) ?? view.deployment.deploymentName
     return [
-      { agentId: view.deployment.agentId, sourceName, place: view.providerName, run: { id: `online-${index}-1`, workflow: view.deployment.deploymentName, status: 'succeeded', startedAt: '2026-11-24T12:41:00Z', finishedAt: '2026-11-24T12:41:02Z', error: null } },
-      { agentId: view.deployment.agentId, sourceName, place: view.providerName, run: { id: `online-${index}-2`, workflow: view.deployment.deploymentName, status: 'failed', startedAt: '2026-11-24T09:12:00Z', finishedAt: '2026-11-24T09:12:05Z', error: 'The AI service was busy. It will try again' } },
+      { agentId: view.deployment.agentId, sourceName, place: view.providerName, run: { id: `online-${index}-1`, workflow: view.deployment.deploymentName, status: 'succeeded', startedAt: '2026-11-24T12:41:00Z', finishedAt: '2026-11-24T12:41:02Z', error: null, errorType: null } },
+      { agentId: view.deployment.agentId, sourceName, place: view.providerName, run: { id: `online-${index}-2`, workflow: view.deployment.deploymentName, status: 'failed', startedAt: '2026-11-24T09:12:00Z', finishedAt: '2026-11-24T09:12:05Z', error: 'The AI service was busy. It will try again', errorType: 'model_rate_limit' } },
     ]
   })
   return { runs, problems: [] }

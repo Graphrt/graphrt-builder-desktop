@@ -2,6 +2,7 @@ import type { OnlineRun } from '@/api/deployTypes'
 import type { RunRecord, RunStatus } from './runRecordTypes'
 import { formatDurationMs } from '@/pages/agent-run/runResultSummary'
 import { intlTag, messages } from '@/i18n'
+import { formatTokens, formatUsd } from '@/pages/agent-builder/abilities/abilitiesDisplay'
 
 /** Runs filter: everything, only this computer, or only online agents and servers. */
 export type RunsPlaceFilter = 'all' | 'local' | 'online'
@@ -62,6 +63,25 @@ function describeDuration(run: OnlineRun['run']): string | null {
 }
 
 /**
+ * A run graphrt stopped at its spending limit, in plain words: graphrt says
+ * `token budget of 1000 exceeded (2229 used)` or `cost budget of 1000 micro units exceeded (1689 used)`
+ * with `error_type: limit_exceeded`. Any other error stays as the server said it.
+ *
+ * @example
+ * describeOnlineError({ error: 'token budget of 1000 exceeded (2229 used)', errorType: 'limit_exceeded' })
+ * // "Stopped at its token limit per run: 2,229 tokens used of 1,000"
+ */
+export function describeOnlineError(run: Pick<OnlineRun['run'], 'error' | 'errorType'>): string | null {
+  if (run.error === null || run.errorType !== 'limit_exceeded') return run.error
+  const t = messages().runs
+  const tokens = /^token budget of (\d+) exceeded \((\d+) used\)/.exec(run.error)
+  if (tokens) return t.stoppedAtTokenLimit(formatTokens(Number(tokens[2])), formatTokens(Number(tokens[1])))
+  const money = /^cost budget of (\d+) micro units exceeded \((\d+) used\)/.exec(run.error)
+  if (money) return t.stoppedAtMoneyLimit(formatUsd(Number(money[2])), formatUsd(Number(money[1])))
+  return run.error
+}
+
+/**
  * One online run as a Runs row: the agent's name, "Online", and a plain result.
  *
  * @example
@@ -72,7 +92,7 @@ export function toOnlineRunRecord(onlineRun: OnlineRun, now: Date = new Date()):
   const durationSeconds = readDurationSeconds(run)
   const status = statusByCloudStatus[run.status.toLowerCase()] ?? 'done'
   const t = messages().runs
-  const result = run.error ?? (status === 'running' ? t.runningOnline : status === 'needsYou' ? t.waitingApproval : t.finishedOnline)
+  const result = describeOnlineError(run) ?? (status === 'running' ? t.runningOnline : status === 'needsYou' ? t.waitingApproval : t.finishedOnline)
   const timing = [formatWhen(run.startedAt, now), describeDuration(run), t.ranOnlineOn(onlineRun.place)].filter(Boolean).join(' · ')
   return {
     id: `online:${onlineRun.place}:${run.id}`,
