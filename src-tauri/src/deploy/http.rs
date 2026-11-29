@@ -200,7 +200,18 @@ pub struct CloudRun {
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
     pub error: Option<String>,
+    /// graphrt's kind of error (`limit_exceeded` for a run stopped at its token or money limit).
+    pub error_type: Option<String>,
 }
+
+/// A time in milliseconds since 1970 (graphrt's `created_ms` / `updated_ms`) as RFC 3339.
+fn millis_field(value: &serde_json::Value, name: &str) -> Option<String> {
+    let millis = i64::try_from(value.get(name)?.as_u64()?).ok()?;
+    Some(chrono::DateTime::from_timestamp_millis(millis)?.to_rfc3339())
+}
+
+/// Statuses after which a run changes no more (its last update is when it finished).
+const ENDED_STATUSES: &[&str] = &["succeeded", "failed", "aborted", "cancelled", "canceled", "completed", "error"];
 
 fn text_field(value: &serde_json::Value, names: &[&str]) -> Option<String> {
     names.iter().find_map(|name| match value.get(*name)? {
@@ -225,13 +236,19 @@ pub fn parse_cloud_runs(body: &str) -> AppResult<Vec<CloudRun>> {
     Ok(entries
         .iter()
         .filter_map(|entry| {
+            let status = text_field(entry, &["status", "state"]).unwrap_or_else(|| "unknown".into());
+            // graphrt serve says when in milliseconds (`created_ms`, `updated_ms`).
+            let ended = ENDED_STATUSES.contains(&status.to_ascii_lowercase().as_str());
             Some(CloudRun {
                 id: text_field(entry, &["id", "run_id", "runId"])?,
                 workflow: text_field(entry, &["workflow", "workflow_name", "workflowName"]),
-                status: text_field(entry, &["status", "state"]).unwrap_or_else(|| "unknown".into()),
-                started_at: text_field(entry, &["started_at", "startedAt", "created_at", "createdAt"]),
-                finished_at: text_field(entry, &["finished_at", "finishedAt", "ended_at"]),
+                started_at: text_field(entry, &["started_at", "startedAt", "created_at", "createdAt"])
+                    .or_else(|| millis_field(entry, "created_ms")),
+                finished_at: text_field(entry, &["finished_at", "finishedAt", "ended_at"])
+                    .or_else(|| ended.then(|| millis_field(entry, "updated_ms")).flatten()),
                 error: text_field(entry, &["error", "error_message", "errorMessage"]),
+                error_type: text_field(entry, &["error_type", "errorType"]),
+                status,
             })
         })
         .collect())
@@ -336,6 +353,21 @@ pub(crate) mod tests {
         let wrapped = r#"{"runs":[{"runId":"r2","state":"failed","error":"busy"}]}"#;
         assert_eq!(parse_cloud_runs(wrapped).unwrap()[0].error.as_deref(), Some("busy"));
         assert!(parse_cloud_runs("<html>").is_err());
+    }
+
+    #[test]
+    fn reads_the_runs_of_graphrt_serve_with_their_times_and_budget_stops() {
+        // `GET /v1/runs` of graphrt serve (graphrt e387a2e): times in milliseconds.
+        let body = r#"{"runs":[
+            {"run_id":"run-1","workflow":"agent","status":"failed","created_ms":1795958668000,"updated_ms":1795958669818,
+             "error":"cost budget of 1000 micro units exceeded (1689 used)","error_type":"limit_exceeded"},
+            {"run_id":"run-2","workflow":"agent","status":"running","created_ms":1795958670000,"updated_ms":1795958671000}
+        ],"next_cursor":null}"#;
+        let runs = parse_cloud_runs(body).unwrap();
+        assert_eq!(runs[0].started_at.as_deref(), Some("2026-11-29T13:24:28+00:00"));
+        assert_eq!(runs[0].finished_at.as_deref(), Some("2026-11-29T13:24:29.818+00:00"));
+        assert_eq!(runs[0].error_type.as_deref(), Some("limit_exceeded"));
+        assert_eq!(runs[1].finished_at, None, "a running run has not finished");
     }
 
     #[tokio::test]

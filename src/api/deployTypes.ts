@@ -362,6 +362,8 @@ export interface CloudRun {
   startedAt: string | null
   finishedAt: string | null
   error: string | null
+  /** graphrt's kind of error: `limit_exceeded` for a run stopped at its token or money limit. */
+  errorType: string | null
 }
 
 export interface OnlineRun {

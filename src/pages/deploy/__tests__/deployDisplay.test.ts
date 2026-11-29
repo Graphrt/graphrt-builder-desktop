@@ -1,5 +1,5 @@
 import { applyDeployEvent, currentDeployStep, deployProgressPercent, describeCliNeed, describeDeploymentStatus, describeTimeAgo, plainErrorMessage } from '../deployDisplay'
-import { mergeRunsByPlace, toOnlineRunRecord, toPlaceFilter } from '@/pages/runs/onlineRuns'
+import { describeOnlineError, mergeRunsByPlace, toOnlineRunRecord, toPlaceFilter } from '@/pages/runs/onlineRuns'
 
 describe('deploy progress', () => {
   it('moves the bar per step and names the running one', () => {
@@ -26,12 +26,23 @@ describe('plain words', () => {
 })
 
 describe('online runs', () => {
-  const onlineRun = { agentId: 'a1', sourceName: 'Menu chatbot', place: 'Fly.io', run: { id: 'r1', workflow: 'menu', status: 'failed', startedAt: '2026-11-24T09:12:00Z', finishedAt: '2026-11-24T09:12:05Z', error: 'The AI service was busy' } }
+  const onlineRun = { agentId: 'a1', sourceName: 'Menu chatbot', place: 'Fly.io', run: { id: 'r1', workflow: 'menu', status: 'failed', startedAt: '2026-11-24T09:12:00Z', finishedAt: '2026-11-24T09:12:05Z', error: 'The AI service was busy', errorType: null } }
 
   it('maps a cloud run to an Online row', () => {
     const record = toOnlineRunRecord(onlineRun, new Date('2026-11-24T12:00:00Z'))
     expect(record).toMatchObject({ place: 'online', status: 'failed', result: 'The AI service was busy', agentName: 'Menu chatbot' })
     expect(record.timing).toContain('ran online on Fly.io')
+  })
+
+  it('says in plain words when a run stopped at its spending limit', () => {
+    expect(describeOnlineError({ error: 'token budget of 1000 exceeded (2229 used)', errorType: 'limit_exceeded' })).toBe('Stopped at its token limit per run: 2,229 tokens used of 1,000')
+    expect(describeOnlineError({ error: 'cost budget of 1000 micro units exceeded (1689 used)', errorType: 'limit_exceeded' })).toBe('Stopped at its money limit per run: about $0.0017 used of $0.001')
+    // Other limits and other errors stay as the server said them.
+    expect(describeOnlineError({ error: 'step limit of 50 exceeded', errorType: 'limit_exceeded' })).toBe('step limit of 50 exceeded')
+    expect(describeOnlineError({ error: 'token budget of 1000 exceeded (2229 used)', errorType: null })).toBe('token budget of 1000 exceeded (2229 used)')
+    expect(describeOnlineError({ error: null, errorType: null })).toBeNull()
+    const stopped = toOnlineRunRecord({ ...onlineRun, run: { ...onlineRun.run, error: 'cost budget of 1000 micro units exceeded (1689 used)', errorType: 'limit_exceeded' } })
+    expect(stopped.result).toBe('Stopped at its money limit per run: about $0.0017 used of $0.001')
   })
 
   it('filters by place and merges newest first', () => {
