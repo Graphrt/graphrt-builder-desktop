@@ -78,7 +78,12 @@
           }
         },
         "prices": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "prices_only": {
+              "type": "boolean"
+            }
+          }
         },
         "memory": {
           "type": "object"

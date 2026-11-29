@@ -56,6 +56,7 @@ use self::phone::OnlineTarget;
 use self::plan::{KeyToCopy, KeyToCopyView, PluginSettings};
 use self::providers::{DeployAccountInput, DeployProvider, ALL_DEPLOY_PROVIDERS};
 use crate::credentials::CredentialStore;
+use crate::engine::spending::SpendingLimit;
 use crate::error::{AppError, AppResult};
 use crate::plugins::download::Downloader;
 use crate::plugins::requirements::PluginRequirement;
@@ -98,6 +99,7 @@ fn abilities_in_use(
         spending_limit: abilities.spending_unreadable
             || abilities.spending != crate::engine::spending::SpendingLimit::default(),
         spending_unreadable: abilities.spending_unreadable,
+        money_limit: abilities.spending.max_cost_micros.is_some(),
     })
 }
 /// Whether the online copy of `online` with `helpers` remembers people.
@@ -1018,6 +1020,7 @@ impl DeployService {
         OnlineSupport {
             helpers: abilities.helpers_in_bundle,
             limits: abilities.limits_in_bundle,
+            prices: abilities.prices_only,
             memory: abilities.memory,
             unread: abilities.capabilities_unread,
         }
@@ -1040,7 +1043,8 @@ impl DeployService {
         // An unreadable limit blocks the check on its own (`ability:spending-unreadable`); it
         // has no models to name.
         let Ok(limit) = crate::engine::spending::load(&self.db, &agent.id) else { return Ok(Vec::new()) };
-        if limit.max_cost_micros.is_none() || !self.cli_abilities().limits_in_bundle {
+        let abilities = self.cli_abilities();
+        if limit.max_cost_micros.is_none() || !abilities.limits_in_bundle || !abilities.prices_only {
             return Ok(Vec::new());
         }
         let mut unpriced: Vec<String> = Vec::new();
@@ -1160,9 +1164,7 @@ impl DeployService {
             true => bundled.into_iter().map(|helper| helper.name).collect(),
             false => Vec::new(),
         };
-        let limit = crate::engine::spending::load_for_run(&self.db, &agent.id)?;
-        let spending =
-            (abilities.limits_in_bundle && limit != crate::engine::spending::SpendingLimit::default()).then_some(limit);
+        let spending = self.limit_in_agent_file(&agent.id, abilities.limits_in_bundle)?;
         let memory_kept = match provider {
             DeployProvider::Fly => abilities.memory.fly,
             DeployProvider::GoogleCloud => abilities.memory.cloud_run,
@@ -2167,9 +2169,9 @@ impl DeployService {
     /// The agent as a `.grt` bundle: its workflow plus, when it uses knowledge, the knowledge
     /// bases (passages and chunking settings), so `graphrt serve` searches and indexes the
     /// same way as this app; the helper agents it may ask (see [`agent_file`]); and, with
-    /// `with_limits`, its spending limit and the prices it is counted with. Every path that
-    /// packages an agent goes through here.
-    fn agent_bundle(&self, agent: &Agent, with_limits: bool) -> AppResult<Vec<u8>> {
+    /// `limit` (see [`Self::limit_in_agent_file`]), that spending limit and, with a money limit,
+    /// the prices it is counted with. Every path that packages an agent goes through here.
+    fn agent_bundle(&self, agent: &Agent, limit: Option<SpendingLimit>) -> AppResult<Vec<u8>> {
         let knowledge = crate::knowledge::bundle::knowledge_for_bundle(&self.db, agent)?;
         let helpers = self.bundled_helpers(agent)?;
         let bundle_error =
@@ -2187,19 +2189,33 @@ impl DeployService {
         if let Some(knowledge) = &knowledge {
             builder = builder.knowledge(&knowledge.config_json, knowledge.directory.path()).map_err(bundle_error)?;
         }
-        let limit = crate::engine::spending::load_for_run(&self.db, &agent.id)?;
-        if with_limits && limit != crate::engine::spending::SpendingLimit::default() {
+        if let Some(limit) = limit {
             builder = builder.limits(agent_file::bundle_limits(limit));
             if limit.max_cost_micros.is_some() {
                 let flows: Vec<&str> = std::iter::once(agent.flow_yaml.as_str())
                     .chain(helpers.iter().map(|helper| helper.flow_yaml.as_str()))
                     .collect();
-                if let Some(providers) = agent_file::providers_with_prices(&flows)? {
-                    builder = builder.providers(&providers).map_err(bundle_error)?;
+                if let Some(prices) = agent_file::prices_file(&flows)? {
+                    builder = builder.providers(&prices).map_err(bundle_error)?;
                 }
             }
         }
         builder.build().map_err(bundle_error)
+    }
+
+    /// The spending limit the agent file carries: `None` without one, or when `carried` is
+    /// false (tools that cannot carry limits). The money part goes only to tools that take
+    /// prices alone (`prices_only`): any other providers file would replace the server's own
+    /// providers, so older tools get the token limit only.
+    fn limit_in_agent_file(&self, agent_id: &str, carried: bool) -> AppResult<Option<SpendingLimit>> {
+        if !carried {
+            return Ok(None);
+        }
+        let mut limit = crate::engine::spending::load_for_run(&self.db, agent_id)?;
+        if !self.cli_abilities().prices_only {
+            limit.max_cost_micros = None;
+        }
+        Ok((limit != SpendingLimit::default()).then_some(limit))
     }
 
     /// The helper agents the agent file of `agent` carries, as they run online.
@@ -2219,11 +2235,9 @@ impl DeployService {
         let abilities = self.cli_abilities();
         let uses_knowledge = crate::knowledge::bundle::uses_knowledge(&self.db, agent)?;
         let has_helpers = !crate::agent_graph::abilities::listed_helpers(&agent.flow_yaml)?.is_empty();
-        let with_limits = abilities.limits_in_bundle
-            && crate::engine::spending::load_for_run(&self.db, &agent.id)?
-                != crate::engine::spending::SpendingLimit::default();
-        let (file_name, bytes) = if uses_knowledge || has_helpers || with_limits {
-            let bytes = self.agent_bundle(agent, with_limits)?;
+        let limit = self.limit_in_agent_file(&agent.id, abilities.limits_in_bundle)?;
+        let (file_name, bytes) = if uses_knowledge || has_helpers || limit.is_some() {
+            let bytes = self.agent_bundle(agent, limit)?;
             if bytes.len() > MAX_DEPLOY_FILE_BYTES && !abilities.large_agents {
                 return Err(AppError::InvalidInput(knowledge_too_large_message(bytes.len())));
             }
@@ -2267,7 +2281,7 @@ impl DeployService {
             }
             agent.flow_yaml.clone().into_bytes()
         } else {
-            self.agent_bundle(&agent, true)?
+            self.agent_bundle(&agent, self.limit_in_agent_file(&agent.id, true)?)?
         };
         std::fs::write(path, bytes)
             .map_err(|error| AppError::Internal(format!("could not save {}: {error}", path.display())))?;

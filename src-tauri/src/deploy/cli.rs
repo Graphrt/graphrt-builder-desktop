@@ -231,6 +231,9 @@ pub struct DeclaredTargets {
     pub helpers_in_bundle: bool,
     /// `agent_file.limits.in == "bundle"`: a bundle brings the budgets of its runs.
     pub limits_in_bundle: bool,
+    /// `agent_file.prices.prices_only == true`: a bundle's providers file may bring prices
+    /// alone, which never replace the online server's own providers (their endpoints).
+    pub prices_only: bool,
     /// `targets[].memory.kept` per target; `None` for tools older than the field.
     pub memory: TargetMemory,
 }
@@ -275,6 +278,8 @@ pub fn declared_targets(capabilities: &serde_json::Value) -> DeclaredTargets {
         lambda_store,
         helpers_in_bundle: carried_in_bundle("subagents"),
         limits_in_bundle: carried_in_bundle("limits"),
+        prices_only: capabilities.pointer("/agent_file/prices/prices_only").and_then(serde_json::Value::as_bool)
+            == Some(true),
         memory: TargetMemory {
             fly: memory_kept("fly"),
             cloud_run: memory_kept("cloud-run"),
@@ -304,6 +309,10 @@ pub struct CliAbilities {
     pub helpers_in_bundle: bool,
     /// An agent file (bundle) brings the budgets of its runs (graphrt#188).
     pub limits_in_bundle: bool,
+    /// An agent file can bring the prices a money limit counts with, and nothing else of the
+    /// providers (graphrt#188, `agent_file.prices.prices_only`). Without it a money limit
+    /// stays on this computer: a providers entry would replace the server's own provider.
+    pub prices_only: bool,
     /// Whether each target keeps long term memory (graphrt#188).
     pub memory: TargetMemory,
     /// The tools list `deploy capabilities` but its answer could not be read: what it would
@@ -344,6 +353,7 @@ pub fn abilities(executable: &Path) -> CliAbilities {
                 lambda_store: lambda && declared.lambda_store.unwrap_or_else(|| help_lists_lambda_store(&help)),
                 helpers_in_bundle: declared.helpers_in_bundle,
                 limits_in_bundle: declared.limits_in_bundle,
+                prices_only: declared.prices_only,
                 memory: declared.memory,
                 capabilities_unread,
             }
@@ -843,10 +853,20 @@ mod tests {
         let declared = declared_targets(&capabilities);
         assert!(declared.helpers_in_bundle && declared.limits_in_bundle);
         assert_eq!(declared.memory, TargetMemory { fly: Some(true), cloud_run: Some(true), lambda: Some(false) });
+        // Prices alone go only to tools that say so: a provider entry replaces the server's own.
+        assert!(!declared.prices_only);
+        let mut prices_only = capabilities.clone();
+        prices_only["agent_file"]["prices"]["prices_only"] = serde_json::Value::Bool(true);
+        assert!(declared_targets(&prices_only).prices_only);
         // Tools older than the fields say nothing about them.
         let older = serde_json::json!({"type":"result","action":"capabilities","schema_version":1,"targets":[{"target":"fly","available":true}]});
         let declared = declared_targets(&older);
-        assert!(!declared.helpers_in_bundle && !declared.limits_in_bundle && !declared.memory.is_known());
+        assert!(
+            !declared.helpers_in_bundle
+                && !declared.limits_in_bundle
+                && !declared.prices_only
+                && !declared.memory.is_known()
+        );
     }
 
     #[test]

@@ -73,6 +73,8 @@ pub struct OnlineSupport {
     pub helpers: bool,
     /// The agent file brings the spending limit of its runs.
     pub limits: bool,
+    /// The agent file can bring the prices a money limit counts with, and only them.
+    pub prices: bool,
     /// Whether each place keeps long term memory (unknown for older tools).
     pub memory: crate::deploy::cli::TargetMemory,
     /// The tools did not say what they carry (their answer could not be read): nothing about
@@ -98,6 +100,8 @@ pub struct AbilitiesInUse {
     /// Long conversations are handled otherwise than graphrt's default.
     pub custom_long_conversations: bool,
     pub spending_limit: bool,
+    /// The spending limit has a money part (not only tokens).
+    pub money_limit: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -402,7 +406,17 @@ fn ability_items(facts: &CompatibilityFacts) -> Vec<CompatibilityItem> {
             "Online runs are not stopped at the limit yet. Your AI provider's own limits still apply.".into(),
         ));
     }
-    if abilities.spending_limit && online.limits && !facts.unpriced_models.is_empty() {
+    if abilities.money_limit && online.limits && !online.prices {
+        items.push(item(
+            "ability:spending-money",
+            CompatibilityLevel::Info,
+            "The money limit applies on this computer only for now".into(),
+            "Online runs are stopped at the token limit, not at the money limit yet. Set a token limit under \
+             Advanced to cap online runs too. Your AI provider's own limits still apply."
+                .into(),
+        ));
+    }
+    if abilities.spending_limit && online.limits && online.prices && !facts.unpriced_models.is_empty() {
         items.push(item(
             "ability:spending-unpriced",
             CompatibilityLevel::Info,
@@ -456,6 +470,7 @@ mod tests {
             custom_long_conversations: true,
             spending_limit: true,
             spending_unreadable: false,
+            money_limit: true,
         };
         let facts = CompatibilityFacts { abilities, ..CompatibilityFacts::default() };
         let report = check_compatibility(&facts);
@@ -474,7 +489,7 @@ mod tests {
         // Newer tools run memory and long conversations; helpers and the limit are not sent yet.
         // Tools that carry helpers and limits in the agent file and keep memory (graphrt#188).
         let memory = crate::deploy::cli::TargetMemory { fly: Some(true), cloud_run: Some(true), lambda: Some(false) };
-        let online = OnlineSupport { helpers: true, limits: true, memory, unread: false };
+        let online = OnlineSupport { helpers: true, limits: true, prices: true, memory, unread: false };
         let supported = CompatibilityFacts { abilities, online, ..CompatibilityFacts::default() };
         let report = check_compatibility(&supported);
         assert!(report.ready, "nothing blocks: {:?}", report.items);
@@ -490,6 +505,38 @@ mod tests {
             report.items.iter().map(|item| (item.id.as_str(), item.level)).collect::<Vec<_>>(),
             [("ability:memory", CompatibilityLevel::Ok)]
         );
+    }
+
+    #[test]
+    fn a_money_limit_stays_here_with_tools_that_cannot_take_prices_alone() {
+        let abilities = AbilitiesInUse { spending_limit: true, money_limit: true, ..AbilitiesInUse::default() };
+        let online = OnlineSupport { helpers: true, limits: true, prices: false, ..OnlineSupport::default() };
+        let facts = CompatibilityFacts {
+            abilities,
+            online,
+            // Not counted against a limit that does not go online.
+            unpriced_models: vec!["openai/gpt-9".into()],
+            ..CompatibilityFacts::default()
+        };
+        let report = check_compatibility(&facts);
+        assert!(report.ready, "information only: {:?}", report.items);
+        let ids: Vec<_> = report.items.iter().map(|item| (item.id.as_str(), item.level)).collect();
+        assert_eq!(ids, [("ability:spending-money", CompatibilityLevel::Info)]);
+
+        // A token limit alone goes online in full.
+        let tokens_only = CompatibilityFacts {
+            abilities: AbilitiesInUse { money_limit: false, ..abilities },
+            online,
+            ..CompatibilityFacts::default()
+        };
+        assert!(check_compatibility(&tokens_only).items.is_empty());
+        // Tools that take prices alone carry the money limit too.
+        let with_prices = CompatibilityFacts {
+            abilities,
+            online: OnlineSupport { prices: true, ..online },
+            ..CompatibilityFacts::default()
+        };
+        assert!(check_compatibility(&with_prices).items.is_empty());
     }
 
     #[test]

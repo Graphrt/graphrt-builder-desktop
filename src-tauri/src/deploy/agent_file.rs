@@ -5,12 +5,12 @@
 //!   app lists helpers by agent id;
 //! - the agent's spending limit as the manifest's `limits` (a bundle with limits is format 2,
 //!   so a runtime that cannot enforce them refuses it instead of ignoring them);
-//! - with a money limit, a providers file with the list prices of the models the workflows
-//!   use (`prices`, keys never: only the names of the variables that hold them).
-//!
-//!   graphrt layers this file over the providers the server builds from its environment and a
-//!   provider of the same name replaces that one (its `base_url` included): an own server that
-//!   reaches OpenAI through another address passes its own `--providers`, which wins.
+//! - with a money limit, the list prices of the models the workflows use, as a providers file
+//!   with prices only (`{"providers": [], "prices": {provider: {model: price}}}`). graphrt
+//!   layers a bundle's providers over the server's own and a provider entry of the same name
+//!   replaces the server's (its `base_url` included), so the app never sends provider entries:
+//!   only tools that take prices alone (`agent_file.prices.prices_only`) get a money limit,
+//!   older ones the token limit only.
 //!
 //! Memory needs nothing here: `long_term_memory` in a workflow makes the deploy keep it.
 
@@ -18,7 +18,6 @@ use graphrt_bundle::BundleLimits;
 use serde_json::{json, Value as Json};
 
 use crate::agent_graph::abilities::listed_helpers;
-use crate::credentials::ModelProvider;
 use crate::engine::helpers::MAX_LINKED_AGENTS;
 use crate::engine::spending::SpendingLimit;
 use crate::error::{AppError, AppResult};
@@ -110,12 +109,14 @@ pub fn bundle_limits(limit: SpendingLimit) -> BundleLimits {
     BundleLimits { max_total_tokens: limit.max_total_tokens, max_cost_micros: limit.max_cost_micros }
 }
 
-/// A providers file with the list prices of the paid providers `flows` use, for a money limit
-/// online. `None` when no flow uses a provider the app has prices for.
+/// A providers file with only the list prices of the paid models' providers `flows` use, for
+/// a money limit online: `{"providers": [], "prices": {"openai": {"gpt-4o-mini": {..}}}}`. It
+/// names no provider, so the server keeps its own (endpoints and keys). `None` when no flow
+/// uses a provider the app has prices for.
 ///
 /// # Errors
 /// `Workflow` when a flow cannot be read.
-pub fn providers_with_prices(flows: &[&str]) -> AppResult<Option<String>> {
+pub fn prices_file(flows: &[&str]) -> AppResult<Option<String>> {
     let mut providers: Vec<String> = Vec::new();
     for flow_yaml in flows {
         for provider in crate::flow::summarize_flow(flow_yaml)?.model_providers {
@@ -124,24 +125,22 @@ pub fn providers_with_prices(flows: &[&str]) -> AppResult<Option<String>> {
             }
         }
     }
-    let entries: Vec<Json> = providers
-        .iter()
-        .filter_map(|name| {
-            let provider = serde_json::from_value::<ModelProvider>(json!(name)).ok()?;
-            let key_env = super::plan::provider_key_env_name(provider)?;
-            let prices: serde_json::Map<String, Json> = crate::engine::prices::list_prices_of(name)
-                .into_iter()
-                .map(|(model, input, output)| {
-                    (model.to_owned(), json!({"input_per_million": input, "output_per_million": output}))
-                })
-                .collect();
-            (!prices.is_empty()).then(|| json!({"name": name, "kind": name, "api_key_env": key_env, "prices": prices}))
-        })
-        .collect();
-    if entries.is_empty() {
+    let mut prices = serde_json::Map::new();
+    for provider in &providers {
+        let models: serde_json::Map<String, Json> = crate::engine::prices::list_prices_of(provider)
+            .into_iter()
+            .map(|(model, input, output)| {
+                (model.to_owned(), json!({"input_per_million": input, "output_per_million": output}))
+            })
+            .collect();
+        if !models.is_empty() {
+            prices.insert(provider.clone(), Json::Object(models));
+        }
+    }
+    if prices.is_empty() {
         return Ok(None);
     }
-    Ok(Some(serde_json::to_string_pretty(&json!({ "providers": entries }))?))
+    Ok(Some(serde_json::to_string_pretty(&json!({ "providers": [], "prices": prices }))?))
 }
 
 #[cfg(test)]
@@ -228,24 +227,17 @@ graph:
     }
 
     #[test]
-    fn prices_go_with_the_providers_the_flows_use_and_never_a_key() {
+    fn only_prices_go_never_a_provider_or_a_key() {
         let local = LEAD.replace("provider: openai, name: gpt-4o-mini", "provider: ollama, name: llama3.2");
-        let text = providers_with_prices(&[LEAD, &local]).unwrap().unwrap();
+        let text = prices_file(&[LEAD, &local]).unwrap().unwrap();
         let file: Json = serde_json::from_str(&text).unwrap();
-        assert_eq!(file["providers"].as_array().unwrap().len(), 1, "a model on this computer has no price");
-        let openai = &file["providers"][0];
-        assert_eq!(
-            (openai["name"].as_str(), openai["kind"].as_str(), openai["api_key_env"].as_str()),
-            (Some("openai"), Some("openai"), Some("OPENAI_API_KEY"))
-        );
-        assert_eq!(openai["prices"]["gpt-4o-mini"], json!({"input_per_million": 0.15, "output_per_million": 0.6}));
-        assert_eq!(providers_with_prices(&[&local]).unwrap(), None);
-        // graphrt's bundle builder takes it (it refuses inline keys and unknown fields).
-        graphrt_bundle::BundleBuilder::new("lead", "1.0.0")
-            .workflow("workflow.yaml", LEAD)
-            .unwrap()
-            .providers(&text)
-            .unwrap();
+        // No provider entry: it would replace the server's own (its address and key).
+        assert_eq!(file["providers"], json!([]));
+        let prices = file["prices"].as_object().unwrap();
+        assert_eq!(prices.keys().collect::<Vec<_>>(), ["openai"], "a model on this computer has no price");
+        assert_eq!(prices["openai"]["gpt-4o-mini"], json!({"input_per_million": 0.15, "output_per_million": 0.6}));
+        assert!(!text.contains("api_key") && !text.contains("base_url"), "{text}");
+        assert_eq!(prices_file(&[&local]).unwrap(), None);
     }
 
     #[test]

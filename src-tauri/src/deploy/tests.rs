@@ -1433,6 +1433,7 @@ graph:
             custom_long_conversations: true,
             spending_limit: true,
             spending_unreadable: false,
+            money_limit: false,
         }
     );
 }
@@ -1472,8 +1473,57 @@ graph:
 "#;
 
 /// `graphrt deploy capabilities --json` of tools from graphrt#188 on (memory per target,
-/// helpers and limits carried in a bundle).
-const CAPABILITIES_188: &str = r#"{"type":"result","action":"capabilities","schema_version":1,"targets":[{"target":"fly","available":true,"memory":{"kept":true,"dir":"/data/memory"}},{"target":"cloud-run","available":true,"memory":{"kept":true,"dir":"/data/memory"}},{"target":"lambda","available":true,"memory":{"kept":false,"refused":"no file outlives a request"}}],"agent_file":{"subagents":{"in":"bundle","manifest_field":"workflows"},"limits":{"in":"bundle","manifest_field":"limits","combine":"lower"}}}"#;
+/// helpers, limits and prices alone carried in a bundle).
+const CAPABILITIES_188: &str = r#"{"type":"result","action":"capabilities","schema_version":1,"targets":[{"target":"fly","available":true,"memory":{"kept":true,"dir":"/data/memory"}},{"target":"cloud-run","available":true,"memory":{"kept":true,"dir":"/data/memory"}},{"target":"lambda","available":true,"memory":{"kept":false,"refused":"no file outlives a request"}}],"agent_file":{"subagents":{"in":"bundle","manifest_field":"workflows"},"limits":{"in":"bundle","manifest_field":"limits","combine":"lower"},"prices":{"in":"bundle","prices_only":true}}}"#;
+
+/// The same tools before prices could go alone: a providers file would replace the server's
+/// own providers, so only the token limit goes.
+const CAPABILITIES_WITHOUT_PRICES_ONLY: &str = r#"{"type":"result","action":"capabilities","schema_version":1,"targets":[{"target":"fly","available":true,"memory":{"kept":true,"dir":"/data/memory"}}],"agent_file":{"subagents":{"in":"bundle","manifest_field":"workflows"},"limits":{"in":"bundle","manifest_field":"limits","combine":"lower"},"prices":{"in":"bundle","file":"providers"}}}"#;
+
+#[cfg(unix)]
+#[tokio::test]
+async fn without_prices_alone_the_money_limit_stays_here_and_no_providers_go() {
+    let mut harness = harness(FLOW);
+    let lead = create_task(&harness.db, "Shop", FLOW);
+    release_latest(&harness.db, &lead.id);
+    crate::engine::spending::save(
+        &harness.db,
+        &lead.id,
+        crate::engine::spending::SpendingLimit { max_total_tokens: Some(20_000), max_cost_micros: Some(50_000) },
+    )
+    .unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let shipped = folder.path().join("shipped");
+    let script = format!(
+        r#"for last in "$@"; do :; done
+case "$2" in
+  --help) echo 'capabilities  What each target offers --chat-access --monitor --push --expire-approvals --drop-store' ;;
+  capabilities) echo '{capabilities}' ;;
+  *)
+    cp "$last" "{shipped}"
+    echo '{{"type":"result","action":"deploy","url":"https://shop.fly.dev","version":"v1","app":"shop","workflow":"agent","api_key":"grk_once","serve":{{"chat":null,"cors_origins":[],"conversations":false,"monitor":false,"devices":false,"approvals":false,"expire_approvals":false,"push":false,"memory":false}},"store":null}}'
+    ;;
+esac"#,
+        capabilities = CAPABILITIES_WITHOUT_PRICES_ONLY,
+        shipped = shipped.display()
+    );
+    harness.service = harness.service.with_cli_executable(fake_cli(folder.path(), &script));
+    harness.credentials.set_api_key(ModelProvider::Openai, "sk").unwrap();
+    harness.credentials.set_deploy_secret("account:fly", r#"{"token":"t"}"#).unwrap();
+
+    let report = harness.service.check_compatibility(&lead, &[], false).unwrap();
+    assert!(report.ready, "{:?}", report.items);
+    assert!(report.items.iter().any(|item| item.id == "ability:spending-money"), "{:?}", report.items);
+
+    harness.service.deploy(&lead.id, fly_options(), &[], &ready_report()).await.unwrap();
+
+    let bundle =
+        graphrt_bundle::Bundle::open(&std::fs::read(&shipped).unwrap(), &graphrt_bundle::OpenOptions::default())
+            .unwrap();
+    let limits = bundle.manifest().limits.unwrap();
+    assert_eq!((limits.max_total_tokens, limits.max_cost_micros), (Some(20_000), None));
+    assert!(bundle.providers_config().is_none(), "a providers entry would replace the server's own");
+}
 
 #[cfg(unix)]
 #[tokio::test]
@@ -1559,6 +1609,9 @@ esac"#,
         providers.contains("claude-haiku-5-5") && providers.contains("gpt-4o-mini") && !providers.contains("sk-"),
         "{providers}"
     );
+    // Prices only: no provider entry replaces the server's own (its address and key).
+    let providers: serde_json::Value = serde_json::from_str(providers).unwrap();
+    assert_eq!(providers["providers"], serde_json::json!([]), "{providers}");
 }
 
 #[cfg(unix)]
