@@ -11,6 +11,7 @@
 //! - `bundle`: the knowledge config and store snapshots inside exported `.grt` bundles.
 //! - `sync`: background indexing with progress events.
 //! - `retrieval`: search for the UI and the `knowledge-retrieval` node in runs.
+//! - `retrieval_preview`: "Test retrieval", the passages an agent would get, explained.
 //! - `events`: the `knowledge-event` Tauri event.
 //!
 //! Embeddings: a knowledge base uses OpenAI `text-embedding-3-small` when an
@@ -31,6 +32,7 @@ pub mod events;
 pub mod models;
 pub mod records;
 pub mod retrieval;
+pub mod retrieval_preview;
 pub mod sources;
 pub mod stores;
 mod sync;

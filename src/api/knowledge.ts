@@ -10,6 +10,7 @@ import type {
   KnowledgeSettings,
   KnowledgeSource,
   KnowledgeSourceKind,
+  RetrievalPreview,
 } from './knowledgeTypes'
 import { getHost } from '@/host'
 import { messages } from '@/i18n'
@@ -108,10 +109,29 @@ export const KNOWLEDGE_CHUNK_PAGE_SIZE = 20
  * @param filter - Only passages containing every word (case-insensitive); empty for all
  * @param offset - Index among the matching passages of the first one returned
  * @param limit - Passages per page (1 to 100)
+ * @param focusChunkId - Return the page holding this passage instead (offset is then ignored)
  */
-export function listKnowledgeChunks(sourceId: string, documentId: string, filter = '', offset = 0, limit = KNOWLEDGE_CHUNK_PAGE_SIZE): Promise<KnowledgeChunkPage> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeBackend.listKnowledgeChunks(sourceId, documentId, filter, offset, limit)
-  return callBackend('list_knowledge_chunks', { sourceId, documentId, filter, offset, limit })
+export function listKnowledgeChunks(
+  sourceId: string,
+  documentId: string,
+  filter = '',
+  offset = 0,
+  limit = KNOWLEDGE_CHUNK_PAGE_SIZE,
+  focusChunkId: string | null = null,
+): Promise<KnowledgeChunkPage> {
+  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeBackend.listKnowledgeChunks(sourceId, documentId, filter, offset, limit, focusChunkId)
+  return callBackend('list_knowledge_chunks', { sourceId, documentId, filter, offset, limit, focusChunkId })
+}
+
+/**
+ * "Test retrieval": the passages an agent would get from one knowledge base, searched with the
+ * same store, embedder, hybrid weights, keyword fallback and threshold as agent runs.
+ *
+ * @param topK - Passages to show (1 to 50); the knowledge base's "Passages per answer" when null
+ */
+export function previewKnowledgeRetrieval(knowledgeBaseId: string, query: string, topK: number | null = null): Promise<RetrievalPreview> {
+  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeBackend.previewKnowledgeRetrieval(knowledgeBaseId, query, topK)
+  return callBackend('preview_knowledge_retrieval', { knowledgeBaseId, query, topK })
 }
 
 /** Listens to sync progress. Returns an unsubscribe function. */

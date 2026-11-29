@@ -501,6 +501,7 @@ pub fn run() {
             commands::knowledge::sign_in_knowledge_connector,
             commands::knowledge::list_knowledge_documents,
             commands::knowledge::list_knowledge_chunks,
+            commands::knowledge::preview_knowledge_retrieval,
             commands::app_settings::get_app_settings,
             commands::app_settings::update_app_settings,
             commands::app_settings::export_agents,

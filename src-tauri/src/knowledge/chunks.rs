@@ -84,36 +84,38 @@ fn matches_filter(chunk: &KnowledgeChunk, words: &[String]) -> bool {
 }
 
 /// The page of `chunks` (already in document order) at `offset`, filtered. Positions
-/// count every stored passage, so a filtered passage keeps its number.
+/// count every stored passage, so a filtered passage keeps its number. With `focus`
+/// (a passage id among the matching ones), the page holding that passage is returned
+/// instead of the one at `offset`.
 pub(super) fn page_of(
     document: KnowledgeDocument,
     chunks: Vec<StoredChunk>,
     filter: &str,
     offset: usize,
     limit: usize,
+    focus: Option<&str>,
 ) -> KnowledgeChunkPage {
     let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
     let total = chunks.len();
     let (mut total_chars, mut total_tokens) = (0u64, 0u64);
-    let mut matching = 0usize;
-    let mut page = Vec::new();
+    let mut matching = Vec::new();
     let limit = limit.clamp(1, MAX_CHUNK_PAGE);
     for chunk in chunks.into_iter().enumerate().map(|(position, chunk)| to_chunk(position, chunk)) {
         total_chars = total_chars.saturating_add(chunk.char_count);
         total_tokens = total_tokens.saturating_add(chunk.token_count);
-        if !matches_filter(&chunk, &words) {
-            continue;
+        if matches_filter(&chunk, &words) {
+            matching.push(chunk);
         }
-        if matching >= offset && page.len() < limit {
-            page.push(chunk);
-        }
-        matching += 1;
     }
+    let focused = focus.and_then(|id| matching.iter().position(|chunk| chunk.id == id));
+    let offset = focused.map_or(offset, |index| index - index % limit).min(matching.len());
+    let matching_count = matching.len();
+    let page: Vec<KnowledgeChunk> = matching.into_iter().skip(offset).take(limit).collect();
     KnowledgeChunkPage {
         document,
         total: to_u64(total),
-        matching: to_u64(matching),
-        offset: to_u64(offset.min(matching)),
+        matching: to_u64(matching_count),
+        offset: to_u64(offset),
         chunks: page,
         total_chars,
         total_tokens,
@@ -139,7 +141,7 @@ impl KnowledgeService {
     }
 
     /// One page of a document's passages, in document order, optionally only
-    /// those containing every word of `filter`.
+    /// those containing every word of `filter`, or the page holding passage `focus`.
     ///
     /// # Errors
     /// `NotFound` for an unknown source or document, `Internal` when the store cannot be read.
@@ -150,6 +152,7 @@ impl KnowledgeService {
         filter: &str,
         offset: usize,
         limit: usize,
+        focus: Option<&str>,
     ) -> AppResult<KnowledgeChunkPage> {
         let document = self
             .list_source_documents(source_id)?
@@ -164,7 +167,7 @@ impl KnowledgeService {
             .await
             .map_err(|error| AppError::Internal(format!("could not read the passages: {error}")))?;
         chunks.sort_by_key(|chunk| metadata_u64(chunk, "chunk_index").unwrap_or(u64::MAX));
-        Ok(page_of(document, chunks, filter, offset, limit))
+        Ok(page_of(document, chunks, filter, offset, limit, focus))
     }
 }
 
@@ -204,7 +207,7 @@ mod tests {
     #[test]
     fn pages_through_chunks_and_counts_the_whole_document() {
         let chunks: Vec<StoredChunk> = (0..5).map(|index| stored_chunk(index, "abcdefgh")).collect();
-        let page = page_of(document(), chunks, "", 2, 2);
+        let page = page_of(document(), chunks, "", 2, 2, None);
         assert_eq!((page.total, page.matching, page.offset), (5, 5, 2));
         assert_eq!(page.chunks.iter().map(|chunk| chunk.index).collect::<Vec<_>>(), vec![2, 3]);
         assert_eq!((page.total_chars, page.total_tokens), (40, 10));
@@ -220,7 +223,7 @@ mod tests {
             stored_chunk(1, "Opening hours"),
             stored_chunk(2, "Free DELIVERY on Sundays"),
         ];
-        let page = page_of(document(), chunks, "  free delivery ", 0, 10);
+        let page = page_of(document(), chunks, "  free delivery ", 0, 10, None);
         assert_eq!((page.total, page.matching), (3, 2));
         assert_eq!(page.chunks.iter().map(|chunk| chunk.index).collect::<Vec<_>>(), vec![0, 2]);
     }
@@ -229,16 +232,26 @@ mod tests {
     fn positions_have_no_gaps_when_chunk_indexes_do() {
         // graphrt drops cuts that only held a page marker, so stored indexes can skip numbers.
         let chunks = vec![stored_chunk(1, "Pasal 1"), stored_chunk(2, "Pasal 2"), stored_chunk(4, "Pasal 3")];
-        let page = page_of(document(), chunks, "", 0, 10);
+        let page = page_of(document(), chunks, "", 0, 10, None);
         assert_eq!(page.chunks.iter().map(|chunk| chunk.position).collect::<Vec<_>>(), vec![1, 2, 3]);
         assert_eq!(page.chunks.iter().map(|chunk| chunk.index).collect::<Vec<_>>(), vec![1, 2, 4]);
-        let filtered = page_of(document(), vec![stored_chunk(1, "a"), stored_chunk(3, "b")], "b", 0, 10);
+        let filtered = page_of(document(), vec![stored_chunk(1, "a"), stored_chunk(3, "b")], "b", 0, 10, None);
         assert_eq!(filtered.chunks[0].position, 2, "a filtered passage keeps its number");
     }
 
     #[test]
+    fn focus_returns_the_page_holding_the_passage() {
+        let chunks: Vec<StoredChunk> = (0..45).map(|index| stored_chunk(index, "abc")).collect();
+        let page = page_of(document(), chunks.clone(), "", 0, 20, Some("kb:doc:27"));
+        assert_eq!(page.offset, 20);
+        assert!(page.chunks.iter().any(|chunk| chunk.id == "kb:doc:27"));
+        let unknown = page_of(document(), chunks, "", 40, 20, Some("kb:doc:missing"));
+        assert_eq!(unknown.offset, 40, "an unknown passage keeps the asked offset");
+    }
+
+    #[test]
     fn offset_past_the_end_returns_an_empty_page() {
-        let page = page_of(document(), vec![stored_chunk(0, "one")], "", 10, 500);
+        let page = page_of(document(), vec![stored_chunk(0, "one")], "", 10, 500, None);
         assert!(page.chunks.is_empty());
         assert_eq!(page.offset, 1);
     }

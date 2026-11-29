@@ -62,8 +62,9 @@ export interface KnowledgeChunksState {
  * @param filter - Words every passage must contain (string)
  * @param offset - First passage among the matching ones (number)
  * @param refreshKey - Changes when the document was indexed again (string)
+ * @param focusChunkId - Load the page holding this passage instead of `offset` (string | null)
  */
-export function useKnowledgeChunks(document: KnowledgeDocument | null, filter: string, offset: number, refreshKey: string): KnowledgeChunksState {
+export function useKnowledgeChunks(document: KnowledgeDocument | null, filter: string, offset: number, refreshKey: string, focusChunkId: string | null = null): KnowledgeChunksState {
   const [state, setState] = useState<KnowledgeChunksState>({ page: null, isLoading: false, error: null })
   const sourceId = document?.sourceId ?? null
   const documentId = document?.documentId ?? null
@@ -77,7 +78,7 @@ export function useKnowledgeChunks(document: KnowledgeDocument | null, filter: s
     setState((current) => ({ ...current, isLoading: true }))
     const timer = setTimeout(
       () => {
-        listKnowledgeChunks(sourceId, documentId, filter.trim(), offset, KNOWLEDGE_CHUNK_PAGE_SIZE)
+        listKnowledgeChunks(sourceId, documentId, filter.trim(), offset, KNOWLEDGE_CHUNK_PAGE_SIZE, focusChunkId)
           .then((page) => {
             if (isCurrent) setState({ page, isLoading: false, error: null })
           })
@@ -91,7 +92,7 @@ export function useKnowledgeChunks(document: KnowledgeDocument | null, filter: s
       isCurrent = false
       clearTimeout(timer)
     }
-  }, [sourceId, documentId, filter, offset, refreshKey])
+  }, [sourceId, documentId, filter, offset, refreshKey, focusChunkId])
 
   return state
 }

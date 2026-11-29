@@ -40,7 +40,63 @@ pub struct KnowledgeBaseRetriever {
     min_score: Option<f32>,
 }
 
+/// How a search ranked passages: by words (BM25), by meaning (vectors), or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchMode {
+    Keyword,
+    Vector,
+    Hybrid,
+}
+
+impl SearchMode {
+    /// The mode graphrt's [`StoreRetriever`] runs for `weights` (vector search
+    /// when neither weight is positive).
+    pub fn of(weights: HybridWeights) -> Self {
+        match (weights.vector > 0.0, weights.keyword > 0.0) {
+            (true, true) => Self::Hybrid,
+            (_, false) => Self::Vector,
+            (false, true) => Self::Keyword,
+        }
+    }
+}
+
+/// Why a search that should have used vectors ranked by keywords only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeywordFallback {
+    /// The embedding provider has no key (or the keychain could not be read).
+    NoKey,
+    /// The embedding provider refused or could not be reached.
+    EmbeddingUnavailable,
+}
+
+/// Hits of one knowledge base search, with how they were ranked.
+#[derive(Debug)]
+pub struct RetrievalOutcome {
+    pub hits: Vec<Hit>,
+    /// Weights the store searched with (keyword only after a fallback).
+    pub weights: HybridWeights,
+    pub fallback: Option<KeywordFallback>,
+}
+
 impl KnowledgeBaseRetriever {
+    /// The retriever agent runs use for `knowledge_base` (`apply_min_score`), or the app's
+    /// search (weak matches kept).
+    ///
+    /// # Errors
+    /// `Internal` when the embedder cannot be built.
+    pub fn new(knowledge_base: &StoredKnowledgeBase, keys: &EmbeddingKeys, apply_min_score: bool) -> AppResult<Self> {
+        let min_score = knowledge_base.settings.min_score;
+        Ok(Self {
+            knowledge_base_id: knowledge_base.id.clone(),
+            store_path: PathBuf::from(&knowledge_base.store_path),
+            setup: keys.setup_for(knowledge_base.settings.embedding)?,
+            // Scores are f32 in graphrt; the setting is stored as f64 (0 to 1).
+            min_score: (apply_min_score && min_score > 0.0).then_some(min_score as f32),
+        })
+    }
+
     async fn retrieve_with(&self, request: &RetrievalRequest, weights: HybridWeights) -> Result<Vec<Hit>, RagError> {
         let store = open_store(&self.store_path).map_err(|error| RagError::Store(error.to_string()))?;
         let pipeline = StoreRetriever::new(store, self.setup.embedder_or_placeholder());
@@ -53,6 +109,31 @@ impl KnowledgeBaseRetriever {
         };
         pipeline.retrieve(&request).await
     }
+
+    /// Searches like [`Retriever::retrieve`] and also says how the passages were ranked.
+    ///
+    /// # Errors
+    /// What the store or (without a keyword fallback) the embedder returns.
+    pub async fn retrieve_reporting(&self, request: &RetrievalRequest) -> Result<RetrievalOutcome, RagError> {
+        let weights = self.setup.effective_weights(request.weights);
+        let no_key = self.setup.embedder.is_none() && self.setup.default_weights.vector > 0.0;
+        let mut outcome = match self.retrieve_with(request, weights).await {
+            Err(error) if weights.vector > 0.0 && is_embedding_unavailable(&error) => {
+                log::warn!("knowledge search fell back to keywords only: {error}");
+                let keyword_only = HybridWeights { vector: 0.0, keyword: 1.0 };
+                RetrievalOutcome {
+                    hits: self.retrieve_with(request, keyword_only).await?,
+                    weights: keyword_only,
+                    fallback: Some(KeywordFallback::EmbeddingUnavailable),
+                }
+            }
+            other => RetrievalOutcome { hits: other?, weights, fallback: no_key.then_some(KeywordFallback::NoKey) },
+        };
+        if let Some(min_score) = self.min_score {
+            outcome.hits.retain(|hit| hit.score >= min_score);
+        }
+        Ok(outcome)
+    }
 }
 
 /// Failures of the embedding provider, after which keyword search still works.
@@ -62,20 +143,7 @@ fn is_embedding_unavailable(error: &RagError) -> bool {
 
 impl Retriever for KnowledgeBaseRetriever {
     fn retrieve<'a>(&'a self, request: &'a RetrievalRequest) -> BoxFuture<'a, Result<Vec<Hit>, RagError>> {
-        Box::pin(async move {
-            let weights = self.setup.effective_weights(request.weights);
-            let mut hits = match self.retrieve_with(request, weights).await {
-                Err(error) if weights.vector > 0.0 && is_embedding_unavailable(&error) => {
-                    log::warn!("knowledge search fell back to keywords only: {error}");
-                    self.retrieve_with(request, HybridWeights { vector: 0.0, keyword: 1.0 }).await?
-                }
-                other => other?,
-            };
-            if let Some(min_score) = self.min_score {
-                hits.retain(|hit| hit.score >= min_score);
-            }
-            Ok(hits)
-        })
+        Box::pin(async move { Ok(self.retrieve_reporting(request).await?.hits) })
     }
 }
 
@@ -90,14 +158,8 @@ pub fn build_knowledge_service(
 ) -> AppResult<graphrt_rag::KnowledgeBase> {
     let mut service = graphrt_rag::KnowledgeBase::new();
     for knowledge_base in knowledge_bases {
-        let min_score = knowledge_base.settings.min_score;
-        let retriever: Arc<dyn Retriever> = Arc::new(KnowledgeBaseRetriever {
-            knowledge_base_id: knowledge_base.id.clone(),
-            store_path: PathBuf::from(&knowledge_base.store_path),
-            setup: keys.setup_for(knowledge_base.settings.embedding)?,
-            // Scores are f32 in graphrt; the setting is stored as f64 (0 to 1).
-            min_score: (apply_min_score && min_score > 0.0).then_some(min_score as f32),
-        });
+        let retriever: Arc<dyn Retriever> =
+            Arc::new(KnowledgeBaseRetriever::new(knowledge_base, keys, apply_min_score)?);
         let info = DatasetInfo {
             id: knowledge_base.id.clone(),
             name: knowledge_base.name.clone(),
@@ -123,14 +185,19 @@ pub fn knowledge_service_for_runs(
     credentials: &CredentialStore,
 ) -> AppResult<graphrt_rag::KnowledgeBase> {
     let knowledge_bases = records::list_knowledge_bases(db)?;
-    let keys = match EmbeddingKeys::load(credentials, knowledge_bases.iter().map(|base| base.settings.embedding)) {
+    let keys = keys_for_runs(credentials, &knowledge_bases);
+    build_knowledge_service(&knowledge_bases, &keys, true)
+}
+
+/// Embedding keys as agent runs read them: an unreadable keychain means keyword search.
+pub(super) fn keys_for_runs(credentials: &CredentialStore, knowledge_bases: &[StoredKnowledgeBase]) -> EmbeddingKeys {
+    match EmbeddingKeys::load(credentials, knowledge_bases.iter().map(|base| base.settings.embedding)) {
         Ok(keys) => keys,
         Err(error) => {
             log::warn!("could not read the embedding key, knowledge search will use keywords only: {error}");
             EmbeddingKeys::default()
         }
-    };
-    build_knowledge_service(&knowledge_bases, &keys, true)
+    }
 }
 
 /// PDF pages a passage comes from (graphrt-rag `page` / `pages` metadata),

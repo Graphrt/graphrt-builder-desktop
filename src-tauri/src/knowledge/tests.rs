@@ -403,7 +403,8 @@ async fn new_chunking_is_saved_flagged_and_applied_by_the_next_sync() {
 
     let documents = harness.service.list_source_documents(&source_id).unwrap();
     assert!(documents[0].indexed_at.is_some() && !documents[0].needs_reindex);
-    let page = harness.service.list_document_chunks(&source_id, &documents[0].document_id, "", 0, 20).await.unwrap();
+    let page =
+        harness.service.list_document_chunks(&source_id, &documents[0].document_id, "", 0, 20, None).await.unwrap();
     assert_eq!(page.total, after.passage_count);
     assert_eq!(page.chunks.len(), 3);
     assert!(page.chunks.iter().all(|chunk| chunk.char_count <= 200 && chunk.heading.is_none()));
@@ -412,7 +413,7 @@ async fn new_chunking_is_saved_flagged_and_applied_by_the_next_sync() {
 
     let filtered = harness
         .service
-        .list_document_chunks(&source_id, &documents[0].document_id, "BANK transfer", 0, 50)
+        .list_document_chunks(&source_id, &documents[0].document_id, "BANK transfer", 0, 50, None)
         .await
         .unwrap();
     assert!(filtered.matching >= 1 && filtered.matching < filtered.total);
@@ -434,6 +435,65 @@ async fn unusable_chunking_is_refused() {
     let settings = KnowledgeSettings { chunking, ..knowledge_base.settings.clone() };
     let refused = harness.service.update_settings(&knowledge_base.id, settings).await;
     assert!(matches!(refused, Err(AppError::InvalidInput(_))), "{refused:?}");
-    let unknown = harness.service.list_document_chunks("src_missing", "doc", "", 0, 10).await;
+    let unknown = harness.service.list_document_chunks("src_missing", "doc", "", 0, 10, None).await;
     assert!(matches!(unknown, Err(AppError::NotFound(_))));
+}
+
+#[tokio::test]
+async fn retrieval_preview_shows_what_agent_runs_get() {
+    let harness = harness();
+    let (knowledge_base_id, source_id) = knowledge_base_with_faq(&harness).await;
+    let stored = records::get_knowledge_base(&harness.db, &knowledge_base_id).unwrap();
+    let tuned = KnowledgeSettings { passages_per_answer: 2, min_score: 0.5, ..stored.settings };
+    harness.service.update_settings(&knowledge_base_id, tuned).await.unwrap();
+    let question = "delivery fee for small orders";
+
+    let preview = harness.service.preview_retrieval(&knowledge_base_id, question, None).await.unwrap();
+    assert_eq!(preview.mode, retrieval::SearchMode::Hybrid, "local embeddings blend vectors and keywords");
+    assert_eq!(preview.weights, retrieval_preview::WeightShares { vector: 40, keyword: 60 });
+    assert_eq!(preview.fallback, None);
+    assert_eq!((preview.top_k, preview.agent_top_k), (2, 2));
+    assert!(!preview.needs_reindex);
+    let best = &preview.passages[0];
+    assert!(best.text.contains("delivery fee"), "{best:?}");
+    assert_eq!(best.source_id.as_deref(), Some(source_id.as_str()));
+    assert_eq!(best.document_name, "catering-faq.md");
+    assert_eq!(best.heading.as_deref(), Some("Catering FAQ > Delivery"));
+    assert!(best.matched_terms.contains(&"delivery".to_owned()));
+    assert!(best.char_start.is_some() && best.char_end.is_some());
+
+    // Exactly the passages an agent run gets: same search, then "Ignore matches below".
+    let runs = knowledge_service_for_runs(&harness.db, &harness.credentials).unwrap();
+    let request = graphrt_rag::RetrievalRequest::new(question, vec![knowledge_base_id.clone()]).top_k(2);
+    let agent_ids: Vec<String> = runs.retrieve(&request).await.unwrap().into_iter().map(|hit| hit.id).collect();
+    let shown_ids: Vec<String> =
+        preview.passages.iter().filter(|passage| !passage.below_threshold).map(|passage| passage.id.clone()).collect();
+    assert_eq!(shown_ids, agent_ids);
+
+    let wider = harness.service.preview_retrieval(&knowledge_base_id, question, Some(3)).await.unwrap();
+    assert_eq!(wider.passages.len(), 3);
+    assert!(wider.passages[2].beyond_agent_limit);
+}
+
+#[tokio::test]
+async fn retrieval_preview_says_when_it_fell_back_to_keywords_and_when_chunking_changed() {
+    let harness = harness();
+    let (knowledge_base_id, _) = knowledge_base_with_faq(&harness).await;
+    let mut stored = records::get_knowledge_base(&harness.db, &knowledge_base_id).unwrap();
+    stored.settings.embedding = EmbeddingChoice::Openai;
+    stored.settings.chunking.max_tokens = 64;
+    records::update_settings(&harness.db, &knowledge_base_id, &stored.settings).unwrap();
+
+    let preview = harness.service.preview_retrieval(&knowledge_base_id, "bank transfer", None).await.unwrap();
+    assert_eq!(preview.mode, retrieval::SearchMode::Keyword);
+    assert_eq!(preview.fallback, Some(retrieval::KeywordFallback::NoKey));
+    assert!(preview.needs_reindex);
+    assert!(preview.passages[0].document_needs_reindex);
+    assert!(preview.passages[0].text.contains("bank transfer"));
+
+    let nothing = harness.service.preview_retrieval(&knowledge_base_id, "zzqx", None).await.unwrap();
+    assert!(nothing.passages.is_empty());
+    let blank = harness.service.preview_retrieval(&knowledge_base_id, "   ", None).await.unwrap();
+    assert!(blank.passages.is_empty());
+    assert!(matches!(harness.service.preview_retrieval("kb_missing", "bank", None).await, Err(AppError::NotFound(_))));
 }

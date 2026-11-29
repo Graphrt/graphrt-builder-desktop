@@ -173,6 +173,54 @@ export interface KnowledgePassage {
   score: number
 }
 
+/** How a search ranked passages: by words (BM25), by meaning (vectors) or both. */
+export type RetrievalMode = 'keyword' | 'vector' | 'hybrid'
+
+/** Why a search that should use vectors ranked by keywords only. */
+export type RetrievalFallback = 'no_key' | 'embedding_unavailable'
+
+/** One passage of "Test retrieval", best first (`knowledge/retrieval_preview.rs`). */
+export interface RetrievalPreviewPassage {
+  /** 1 for the best match. */
+  rank: number
+  id: string
+  score: number
+  /** Scores under "Ignore matches below": agents never get it. */
+  belowThreshold: boolean
+  /** Ranked after the passages agents get ("Passages per answer"). */
+  beyondAgentLimit: boolean
+  sourceId: string | null
+  documentId: string
+  documentName: string
+  /** The document was cut with older chunking settings. */
+  documentNeedsReindex: boolean
+  heading: string | null
+  pages: number[]
+  charStart: number | null
+  charEnd: number | null
+  chunkIndex: number | null
+  text: string
+  /** Words of the question found in the passage, lower case, as the keyword index splits them. */
+  matchedTerms: string[]
+}
+
+/** What "Test retrieval" found, searched exactly as agent runs search. */
+export interface RetrievalPreview {
+  knowledgeBaseId: string
+  query: string
+  mode: RetrievalMode
+  /** Share of each signal in percent (sums to 100). */
+  weights: { vector: number; keyword: number }
+  fallback: RetrievalFallback | null
+  topK: number
+  /** "Passages per answer". */
+  agentTopK: number
+  minScore: number
+  needsReindex: boolean
+  passageCount: number
+  passages: RetrievalPreviewPassage[]
+}
+
 /** Payload of the `knowledge-event` backend event. */
 export type KnowledgeEvent =
   | { type: 'sync_started'; knowledgeBaseId: string }

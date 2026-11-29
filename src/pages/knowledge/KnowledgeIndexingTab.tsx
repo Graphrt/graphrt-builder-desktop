@@ -57,21 +57,29 @@ function ReindexBanner({ detail, onReindex }: ReindexBannerProps) {
   )
 }
 
+/** A passage to open: its document (`<source id>\n<document id>`) and, when known, the passage id. */
+export interface IndexingFocus {
+  documentKey: string
+  chunkId: string | null
+}
+
 interface KnowledgeIndexingTabProps {
   detail: KnowledgeBaseDetail
   onReindex: () => void
   onSaveChunking: (chunking: ChunkingSettings) => Promise<boolean>
+  /** Opens this document at the page holding the passage ("Show in Indexing results"). */
+  focus?: IndexingFocus | null
 }
 
 /**
  * The "Indexing results" tab of screen 18: totals, the documents and their passages
  * (paged, filterable), and the chunking settings under "Advanced settings".
  */
-export function KnowledgeIndexingTab({ detail, onReindex, onSaveChunking }: KnowledgeIndexingTabProps) {
+export function KnowledgeIndexingTab({ detail, onReindex, onSaveChunking, focus = null }: KnowledgeIndexingTabProps) {
   const t = useT().knowledgeIndexing
   const { knowledgeBase, sources } = detail
   const { documents, isLoading, error } = useKnowledgeDocuments(sources)
-  const [chosenId, setChosenId] = useState<string | null>(null)
+  const [chosenId, setChosenId] = useState<string | null>(focus?.documentKey ?? null)
   const chosen = documents.find((document) => `${document.sourceId}\n${document.documentId}` === chosenId) ?? documents[0] ?? null
   const embedding = knowledgeBase.settings.embedding === 'openai' ? t.embeddingOpenai : t.embeddingLocal
   const refreshKey = `${knowledgeBase.lastSyncedAt ?? ''}:${chosen?.indexedAt ?? ''}:${chosen?.passageCount ?? 0}`
@@ -132,7 +140,14 @@ export function KnowledgeIndexingTab({ detail, onReindex, onSaveChunking }: Know
               })}
             </ul>
           </section>
-          {chosen && <ChunkViewer key={`${chosen.sourceId}\n${chosen.documentId}`} document={chosen} refreshKey={refreshKey} />}
+          {chosen && (
+            <ChunkViewer
+              key={`${chosen.sourceId}\n${chosen.documentId}`}
+              document={chosen}
+              refreshKey={refreshKey}
+              focusChunkId={focus && focus.documentKey === `${chosen.sourceId}\n${chosen.documentId}` ? focus.chunkId : null}
+            />
+          )}
         </div>
       )}
       <p className="m-0 text-[12px] text-muted">

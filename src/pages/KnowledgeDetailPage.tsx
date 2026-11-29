@@ -19,6 +19,7 @@ import { ConnectSourceCard } from './knowledge/connectors/ConnectorWizard'
 import { syncKnowledgeSource } from '@/api/knowledgeConnectors'
 import { SectionHeading, compactButtonClassNames } from './knowledge/FormControls'
 import { KnowledgeIndexingTab } from './knowledge/KnowledgeIndexingTab'
+import { RetrievalTestTab } from './knowledge/RetrievalTestTab'
 import { KnowledgeSettingsPanel } from './knowledge/KnowledgeSettingsPanel'
 import { KnowledgeSourcesTable } from './knowledge/KnowledgeSourcesTable'
 import { TestQuestionSection, parseMatchThreshold } from './knowledge/TestQuestionSection'
@@ -130,13 +131,18 @@ function useKnowledgeBaseActions(knowledgeBaseId: string, live: ReturnType<typeo
   }
 }
 
-type DetailView = 'sources' | 'indexing'
+type DetailView = 'sources' | 'indexing' | 'retrieval'
+
+function parseView(value: string | null): DetailView {
+  return value === 'indexing' || value === 'retrieval' ? value : 'sources'
+}
 
 function DetailTabs({ view, onChange, needsReindex }: { view: DetailView; onChange: (view: DetailView) => void; needsReindex: boolean }) {
   const t = useT().knowledgeIndexing
   const tabs: { id: DetailView; label: string }[] = [
     { id: 'sources', label: t.tabSources },
     { id: 'indexing', label: t.tabIndexing },
+    { id: 'retrieval', label: messages().knowledgeRetrievalTest.tab },
   ]
   return (
     <div role="tablist" aria-label={t.tabsLabel} className="flex flex-wrap gap-2 border-b border-line px-8 py-3">
@@ -159,7 +165,9 @@ function DetailTabs({ view, onChange, needsReindex }: { view: DetailView; onChan
  * Sources with live status (reading → ready / failed, from `knowledge-event`), adding files,
  * a folder or a link, removing sources, "Sync now", "Test a question" searched by the backend,
  * the agents whose workflow uses this knowledge base, and retrieval settings. The "Indexing results"
- * tab (`?view=indexing`) shows each document's passages and the chunking settings.
+ * tab (`?view=indexing`, optionally `&doc=<source id>\n<document id>&chunk=<passage id>`) shows each
+ * document's passages and the chunking settings; "Test retrieval" (`?view=retrieval`) shows the
+ * passages an agent would get for a question.
  */
 export function KnowledgeDetailPage() {
   const t = useT().knowledge
@@ -175,13 +183,18 @@ export function KnowledgeDetailPage() {
   )
   const knowledgeBase = detail?.knowledgeBase
   const [searchParams, setSearchParams] = useSearchParams()
-  const view: DetailView = searchParams.get('view') === 'indexing' ? 'indexing' : 'sources'
+  const view = parseView(searchParams.get('view'))
+  // "Show in Indexing results" from the retrieval test: the document and passage to open.
+  const focusDocument = searchParams.get('doc')
+  const focusChunkId = searchParams.get('chunk')
   const showView = (next: DetailView) =>
     setSearchParams(
       (current) => {
         const params = new URLSearchParams(current)
-        if (next === 'indexing') params.set('view', 'indexing')
-        else params.delete('view')
+        if (next === 'sources') params.delete('view')
+        else params.set('view', next)
+        params.delete('doc')
+        params.delete('chunk')
         return params
       },
       { replace: true },
@@ -222,7 +235,23 @@ export function KnowledgeDetailPage() {
               {actions.actionError}
             </p>
           )}
-          <KnowledgeIndexingTab detail={detail} onReindex={() => void actions.syncNow()} onSaveChunking={actions.saveChunking} />
+          <KnowledgeIndexingTab
+            key={`${focusDocument ?? ''}\n${focusChunkId ?? ''}`}
+            detail={detail}
+            onReindex={() => void actions.syncNow()}
+            onSaveChunking={actions.saveChunking}
+            focus={focusDocument ? { documentKey: focusDocument, chunkId: focusChunkId } : null}
+          />
+        </div>
+      )}
+      {detail && knowledgeBase && view === 'retrieval' && (
+        <div role="tabpanel" id="panel-retrieval" aria-labelledby="tab-retrieval" className="box-border flex min-w-0 flex-col gap-5 px-8 py-7">
+          {actions.actionError && (
+            <p role="alert" className="m-0 rounded-[10px] border border-danger-line bg-danger-tint px-3.5 py-3 text-[13px] text-danger">
+              {actions.actionError}
+            </p>
+          )}
+          <RetrievalTestTab knowledgeBase={knowledgeBase} onReindex={() => void actions.syncNow()} />
         </div>
       )}
       {detail && knowledgeBase && view === 'sources' && (
