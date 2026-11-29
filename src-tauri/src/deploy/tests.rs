@@ -1475,10 +1475,12 @@ graph:
 
 /// `graphrt deploy capabilities --json` of tools from graphrt#188 on (memory per target,
 /// helpers, limits and prices alone carried in a bundle).
+#[cfg(unix)]
 const CAPABILITIES_188: &str = r#"{"type":"result","action":"capabilities","schema_version":1,"targets":[{"target":"fly","available":true,"memory":{"kept":true,"dir":"/data/memory"}},{"target":"cloud-run","available":true,"memory":{"kept":true,"dir":"/data/memory"}},{"target":"lambda","available":true,"memory":{"kept":false,"refused":"no file outlives a request"}}],"agent_file":{"subagents":{"in":"bundle","manifest_field":"workflows"},"limits":{"in":"bundle","manifest_field":"limits","combine":"lower"},"prices":{"in":"bundle","prices_only":true}}}"#;
 
 /// The same tools before prices could go alone: a providers file would replace the server's
 /// own providers, so only the token limit goes.
+#[cfg(unix)]
 const CAPABILITIES_WITHOUT_PRICES_ONLY: &str = r#"{"type":"result","action":"capabilities","schema_version":1,"targets":[{"target":"fly","available":true,"memory":{"kept":true,"dir":"/data/memory"}}],"agent_file":{"subagents":{"in":"bundle","manifest_field":"workflows"},"limits":{"in":"bundle","manifest_field":"limits","combine":"lower"},"prices":{"in":"bundle","file":"providers"}}}"#;
 
 #[cfg(unix)]
@@ -1882,6 +1884,7 @@ esac"#,
     fake_cli(folder, &script)
 }
 
+#[cfg(unix)]
 const RESULT_KEEPS_MEMORY: &str = r#"{"type":"result","action":"deploy","url":"https://shop.fly.dev","version":"v1","app":"shop","workflow":"agent","api_key":"grk_once","serve":{"memory":true},"store":null}"#;
 
 #[cfg(unix)]
