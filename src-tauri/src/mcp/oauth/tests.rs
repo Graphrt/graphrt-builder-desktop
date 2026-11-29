@@ -405,14 +405,58 @@ async fn sign_in_registers_a_public_client_and_exchanges_the_code_with_pkce() {
     assert!(access.expires_at.is_some());
 }
 
+/// A loopback port held by this test until it drops the listener, chosen below every OS's
+/// ephemeral range (Linux 32768-60999, Windows and macOS 49152-65535). Everything else in the
+/// test binary binds port 0, so the port cannot be handed to another test meanwhile; each port
+/// is given out once per process.
+fn held_port() -> std::net::TcpListener {
+    static GIVEN: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+    let mut given = GIVEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let held = (20_000u16..32_000)
+        .filter(|port| !given.contains(port))
+        .find_map(|port| std::net::TcpListener::bind(("127.0.0.1", port)).ok())
+        .expect("a free loopback port below the ephemeral range");
+    given.push(held.local_addr().expect("addr").port());
+    held
+}
+
+/// Signs in once, then moves the stored registration to a [`held_port`] (as if the first
+/// sign-in had listened there). The first sign-in listens on an ephemeral port, which any
+/// parallel test may take before the second sign-in: the app then rightly registers again.
+async fn signed_in_on_held_port() -> (String, Shared, Arc<CredentialStore>, std::net::TcpListener) {
+    let (url, state, credentials) = signed_in(|_| {}).await;
+    let held = held_port();
+    let mut session = store::load_session(&credentials, &server()).expect("read").expect("stored");
+    session.redirect_uri = format!("http://127.0.0.1:{}/callback", held.local_addr().expect("addr").port());
+    store::save_session(&credentials, &server(), &session).expect("save");
+    (url, state, credentials, held)
+}
+
 #[tokio::test]
 async fn signing_in_again_reuses_the_registered_client() {
-    let (url, state, credentials) = signed_in(|_| {}).await;
+    let (url, state, credentials, held) = signed_in_on_held_port().await;
+    let port = held.local_addr().expect("addr").port();
+    drop(held);
     let open = browser(state.clone(), true);
     let options = SignInOptions { http: &http_client(), open_browser: &open, timeout: Duration::from_secs(10) };
     sign_in(&credentials, &server(), &url, options).await.expect("second sign-in");
     assert_eq!(lock(&state).registrations.len(), 1, "no second registration");
-    assert_eq!(lock(&state).authorize_params.len(), 2);
+    let second = lock(&state).authorize_params[1].clone();
+    assert_eq!(second.get("client_id").map(String::as_str), Some("client-1"));
+    assert_eq!(second.get("redirect_uri"), Some(&format!("http://127.0.0.1:{port}/callback")));
+}
+
+#[tokio::test]
+async fn signing_in_again_registers_again_when_the_registered_port_is_taken() {
+    let (url, state, credentials, held) = signed_in_on_held_port().await;
+    let open = browser(state.clone(), true);
+    let options = SignInOptions { http: &http_client(), open_browser: &open, timeout: Duration::from_secs(10) };
+    sign_in(&credentials, &server(), &url, options).await.expect("second sign-in");
+    drop(held);
+    assert_eq!(lock(&state).registrations.len(), 2, "the redirect URI changed, so the client is registered again");
+    let session = store::load_session(&credentials, &server()).expect("read").expect("stored");
+    assert_eq!(session.client_id, "client-2");
+    assert_eq!(lock(&state).authorize_params[1].get("redirect_uri"), Some(&session.redirect_uri));
 }
 
 #[tokio::test]
