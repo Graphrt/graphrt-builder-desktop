@@ -966,6 +966,13 @@ impl DeployService {
     fn keys_for(&self, agent: &Agent, requirements: &[PluginRequirement]) -> AppResult<Vec<KeyToCopy>> {
         let online = self.online_agent(agent)?;
         let mut summary = crate::flow::summarize_flow(&online.flow_yaml)?;
+        // Knowledge embedded with OpenAI is searched with the server's OpenAI key.
+        let openai = "openai".to_owned();
+        if crate::knowledge::bundle::uses_openai_embeddings(&self.db, &online)?
+            && !summary.model_providers.contains(&openai)
+        {
+            summary.model_providers.push(openai);
+        }
         // A helper the agent file cannot carry is named by the check and refused by the deploy;
         // it brings no keys.
         let (helpers, _) = self.helpers_or_problem(&online)?;

@@ -113,6 +113,17 @@ pub fn uses_knowledge(db: &Database, agent: &Agent) -> AppResult<bool> {
     Ok(!used_knowledge_bases(db, agent)?.is_empty())
 }
 
+/// Whether a knowledge base the agent uses is embedded with OpenAI: the server then needs the
+/// OpenAI key (its own provider's) to search it.
+///
+/// # Errors
+/// `Database` when the knowledge bases cannot be read.
+pub fn uses_openai_embeddings(db: &Database, agent: &Agent) -> AppResult<bool> {
+    Ok(used_knowledge_bases(db, agent)?
+        .iter()
+        .any(|knowledge_base| knowledge_base.settings.embedding == EmbeddingChoice::Openai))
+}
+
 /// The knowledge the agent uses, ready for a bundle; `None` when it uses none. With
 /// `host_openai` (the server takes an OpenAI embedder by its kind), OpenAI embeddings name no
 /// address and no key variable.
