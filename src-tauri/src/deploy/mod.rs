@@ -2320,7 +2320,8 @@ impl DeployService {
     /// `limit` (see [`Self::limit_in_agent_file`]), that spending limit and, with a money limit,
     /// the prices it is counted with. Every path that packages an agent goes through here.
     fn agent_bundle(&self, agent: &Agent, limit: Option<SpendingLimit>) -> AppResult<Vec<u8>> {
-        let knowledge = crate::knowledge::bundle::knowledge_for_bundle(&self.db, agent)?;
+        let knowledge =
+            crate::knowledge::bundle::knowledge_for_bundle(&self.db, agent, self.cli_abilities().host_openai_embedder)?;
         let helpers = self.bundled_helpers(agent)?;
         let bundle_error =
             |error: graphrt_bundle::BundleError| AppError::Workflow(format!("could not build the agent file: {error}"));

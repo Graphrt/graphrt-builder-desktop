@@ -4,7 +4,9 @@
 //! Every knowledge base the agent uses becomes one dataset of the bundle's
 //! knowledge config (id = knowledge base id, the same id its workflow names),
 //! with a snapshot of its passage store and its chunking settings. Keys are
-//! never inside: OpenAI embeddings read `OPENAI_API_KEY` on the server.
+//! never inside: OpenAI embeddings read `OPENAI_API_KEY` on the server. Servers that take
+//! an embedder by its kind (graphrt#194, `agent_file.knowledge.host_embedders`) get no
+//! address and no key variable at all: they use their own OpenAI provider.
 
 use std::path::Path;
 
@@ -51,10 +53,12 @@ fn embedder_name(choice: EmbeddingChoice) -> &'static str {
     }
 }
 
-fn embedder_config(choice: EmbeddingChoice) -> Value {
+fn embedder_config(choice: EmbeddingChoice, host_openai: bool) -> Value {
     match choice {
         // Must match `stores::LOCAL_EMBEDDING_DIMENSIONS`, or stored vectors cannot be compared.
         EmbeddingChoice::Local => json!({ "type": "hash", "dimensions": super::stores::LOCAL_EMBEDDING_DIMENSIONS }),
+        // The server's own OpenAI provider gives the address and the key.
+        EmbeddingChoice::Openai if host_openai => json!({ "type": "openai", "model": OPENAI_EMBEDDING_MODEL }),
         EmbeddingChoice::Openai => json!({
             "type": "openai",
             "base_url": super::stores::OPENAI_BASE_URL,
@@ -65,13 +69,13 @@ fn embedder_config(choice: EmbeddingChoice) -> Value {
 }
 
 /// The knowledge config for `knowledge_bases`, writing their store snapshots into `directory`.
-fn build_config(knowledge_bases: &[StoredKnowledgeBase], directory: &Path) -> AppResult<Value> {
+fn build_config(knowledge_bases: &[StoredKnowledgeBase], directory: &Path, host_openai: bool) -> AppResult<Value> {
     let mut embedders = Map::new();
     let mut stores = Map::new();
     let mut datasets = Vec::new();
     for knowledge_base in knowledge_bases {
         let embedding = knowledge_base.settings.embedding;
-        embedders.insert(embedder_name(embedding).to_owned(), embedder_config(embedding));
+        embedders.insert(embedder_name(embedding).to_owned(), embedder_config(embedding, host_openai));
         let file_name = format!("{}.sqlite", knowledge_base.id);
         let store_path = Path::new(&knowledge_base.store_path);
         if store_path.is_file() {
@@ -109,18 +113,20 @@ pub fn uses_knowledge(db: &Database, agent: &Agent) -> AppResult<bool> {
     Ok(!used_knowledge_bases(db, agent)?.is_empty())
 }
 
-/// The knowledge the agent uses, ready for a bundle; `None` when it uses none.
+/// The knowledge the agent uses, ready for a bundle; `None` when it uses none. With
+/// `host_openai` (the server takes an OpenAI embedder by its kind), OpenAI embeddings name no
+/// address and no key variable.
 ///
 /// # Errors
 /// `Database` when the knowledge bases cannot be read, `Internal` when a store cannot be copied.
-pub fn knowledge_for_bundle(db: &Database, agent: &Agent) -> AppResult<Option<KnowledgeBundle>> {
+pub fn knowledge_for_bundle(db: &Database, agent: &Agent, host_openai: bool) -> AppResult<Option<KnowledgeBundle>> {
     let used = used_knowledge_bases(db, agent)?;
     if used.is_empty() {
         return Ok(None);
     }
     let directory = tempfile::tempdir()
         .map_err(|error| AppError::Internal(format!("could not create a temporary folder: {error}")))?;
-    let config = build_config(&used, directory.path())?;
+    let config = build_config(&used, directory.path(), host_openai)?;
     let config_json = serde_json::to_string_pretty(&config)
         .map_err(|error| AppError::Internal(format!("could not write the knowledge config: {error}")))?;
     Ok(Some(KnowledgeBundle { config_json, directory }))
@@ -154,6 +160,7 @@ mod tests {
                 knowledge_base("kb_b", EmbeddingChoice::Openai, small),
             ],
             directory.path(),
+            false,
         )
         .unwrap();
         assert_eq!(config["datasets"][0]["id"], "kb_a");
@@ -171,5 +178,19 @@ mod tests {
         }
         let built = parsed.build_with_env(&|name| (name == OPENAI_KEY_ENV).then(|| "sk-test".to_owned())).unwrap();
         assert_eq!(built.chunking("kb_b").map(|chunking| chunking.max_chars), Some(400));
+    }
+
+    #[test]
+    fn servers_that_take_an_embedder_by_its_kind_get_no_address_and_no_key_variable() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = build_config(
+            &[knowledge_base("kb_b", EmbeddingChoice::Openai, ChunkingSettings::default())],
+            directory.path(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(config["embedders"]["openai"], json!({ "type": "openai", "model": OPENAI_EMBEDDING_MODEL }));
+        let text = config.to_string();
+        assert!(!text.contains("base_url") && !text.contains("_env") && !text.contains("${"), "{text}");
     }
 }

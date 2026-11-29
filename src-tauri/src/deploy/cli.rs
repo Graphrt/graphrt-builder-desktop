@@ -234,6 +234,9 @@ pub struct DeclaredTargets {
     /// `agent_file.prices.prices_only == true`: a bundle's providers file may bring prices
     /// alone, which never replace the online server's own providers (their endpoints).
     pub prices_only: bool,
+    /// `agent_file.knowledge.host_embedders` lists `openai`: a bundle names an OpenAI
+    /// embedder by its kind and the server gives the address and the key (graphrt#194).
+    pub host_openai_embedder: bool,
     /// `targets[].memory.kept` per target; `None` for tools older than the field.
     pub memory: TargetMemory,
 }
@@ -292,6 +295,10 @@ pub fn declared_targets(capabilities: &serde_json::Value) -> DeclaredTargets {
         limits_in_bundle: carried_in_bundle("limits"),
         prices_only: capabilities.pointer("/agent_file/prices/prices_only").and_then(serde_json::Value::as_bool)
             == Some(true),
+        host_openai_embedder: capabilities
+            .pointer("/agent_file/knowledge/host_embedders")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|kinds| kinds.iter().any(|kind| kind.as_str() == Some("openai"))),
         memory: TargetMemory {
             fly: memory_kept("fly"),
             cloud_run: memory_kept("cloud-run"),
@@ -325,6 +332,9 @@ pub struct CliAbilities {
     /// providers (graphrt#188, `agent_file.prices.prices_only`). Without it a money limit
     /// stays on this computer: a providers entry would replace the server's own provider.
     pub prices_only: bool,
+    /// The server takes an OpenAI embedder by its kind (no address or key variable in the
+    /// agent file), see [`DeclaredTargets::host_openai_embedder`].
+    pub host_openai_embedder: bool,
     /// Whether each target keeps long term memory (graphrt#188).
     pub memory: TargetMemory,
     /// The tools list `deploy capabilities` but its answer could not be read: what it would
@@ -384,6 +394,7 @@ pub fn abilities(executable: &Path) -> CliAbilities {
                 helpers_in_bundle: declared.helpers_in_bundle,
                 limits_in_bundle: declared.limits_in_bundle,
                 prices_only: declared.prices_only,
+                host_openai_embedder: declared.host_openai_embedder,
                 memory: declared.memory,
                 capabilities_unread,
                 not_installed: false,
@@ -899,6 +910,11 @@ mod tests {
         let mut without = capabilities.clone();
         without["agent_file"]["prices"] = serde_json::json!({"in": "bundle", "file": "providers"});
         assert!(!declared_targets(&without).prices_only);
+        // An OpenAI embedder by its kind goes only to tools that say so (graphrt#194).
+        assert!(!declared.host_openai_embedder);
+        let mut host_embedders = capabilities.clone();
+        host_embedders["agent_file"]["knowledge"] = serde_json::json!({"in": "bundle", "host_embedders": ["openai"]});
+        assert!(declared_targets(&host_embedders).host_openai_embedder);
         // Tools older than the fields say nothing about them.
         let older = serde_json::json!({"type":"result","action":"capabilities","schema_version":1,"targets":[{"target":"fly","available":true}]});
         let declared = declared_targets(&older);
