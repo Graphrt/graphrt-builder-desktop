@@ -341,6 +341,26 @@ graph:
         assert_eq!(prices["openai"]["gpt-4o-mini"], json!({"input_per_million": 0.15, "output_per_million": 0.6}));
         assert!(!text.contains("api_key") && !text.contains("base_url"), "{text}");
         assert_eq!(prices_file(&[&local]).unwrap(), None);
+
+        // graphrt reads it as prices only: the server's own OpenAI (its address) stays, priced.
+        graphrt_llm::providers::ProvidersConfig::from_json(&text).unwrap();
+        let vars = [
+            ("OPENAI_API_KEY".to_owned(), "sk-test".to_owned()),
+            ("OPENAI_BASE_URL".to_owned(), "http://host.test/v1".to_owned()),
+        ];
+        let mut models = graphrt_llm::ModelRegistry::from_vars(&vars).unwrap();
+        let names: Vec<String> = models.names().map(str::to_owned).collect();
+        let report = models.place_guest_prices(&file).unwrap();
+        assert!(report.ignored.is_empty(), "nothing to ignore: {:?}", report.ignored);
+        assert_eq!(models.names().map(str::to_owned).collect::<Vec<_>>(), names, "no provider added or replaced");
+        assert!(models.price("openai", "gpt-4o-mini").is_some());
+        let endpoint = format!("{:?}", models.get("openai").unwrap());
+        assert!(endpoint.contains("http://host.test/v1"), "{endpoint}");
+        graphrt_bundle::BundleBuilder::new("lead", "1.0.0")
+            .workflow("workflow.yaml", LEAD)
+            .unwrap()
+            .providers(&text)
+            .unwrap();
     }
 
     #[test]

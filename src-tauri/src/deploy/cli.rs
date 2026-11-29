@@ -894,11 +894,11 @@ mod tests {
         let declared = declared_targets(&capabilities);
         assert!(declared.helpers_in_bundle && declared.limits_in_bundle);
         assert_eq!(declared.memory, TargetMemory { fly: Some(true), cloud_run: Some(true), lambda: Some(false) });
-        // Prices alone go only to tools that say so: a provider entry replaces the server's own.
-        assert!(!declared.prices_only);
-        let mut prices_only = capabilities.clone();
-        prices_only["agent_file"]["prices"]["prices_only"] = serde_json::Value::Bool(true);
-        assert!(declared_targets(&prices_only).prices_only);
+        // Prices alone go only to tools that say so (graphrt#188 at 9255a06 on).
+        assert!(declared.prices_only);
+        let mut without = capabilities.clone();
+        without["agent_file"]["prices"] = serde_json::json!({"in": "bundle", "file": "providers"});
+        assert!(!declared_targets(&without).prices_only);
         // Tools older than the fields say nothing about them.
         let older = serde_json::json!({"type":"result","action":"capabilities","schema_version":1,"targets":[{"target":"fly","available":true}]});
         let declared = declared_targets(&older);

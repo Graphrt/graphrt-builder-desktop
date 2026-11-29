@@ -249,11 +249,27 @@ fn live_export_helpers_and_limits() {
     crate::engine::spending::save(
         &db,
         &lead.id,
-        crate::engine::spending::SpendingLimit { max_total_tokens: Some(30_000), max_cost_micros: Some(50_000) },
+        crate::engine::spending::SpendingLimit {
+            // GRAPHRT_LIVE_MAX_TOKENS: a small limit shows the online copy stopping at it.
+            max_total_tokens: Some(
+                std::env::var("GRAPHRT_LIVE_MAX_TOKENS").ok().and_then(|n| n.parse().ok()).unwrap_or(30_000),
+            ),
+            // GRAPHRT_LIVE_MAX_COST_MICROS: a small money limit shows it stopping at it.
+            max_cost_micros: Some(
+                std::env::var("GRAPHRT_LIVE_MAX_COST_MICROS").ok().and_then(|n| n.parse().ok()).unwrap_or(50_000),
+            ),
+        },
     )
     .unwrap();
     let bundles = live_dir().join("bundles");
     std::fs::create_dir_all(&bundles).unwrap();
     let path = service.export_agent_file(&lead.id, &bundles.join("shop-assistant.grt")).unwrap();
     println!("{}\nhelper id: {}", path.display(), helper.id);
+    // What Put it online ships with the tools at GRAPHRT_LIVE_CLI (their capabilities decide).
+    if let Ok(cli) = std::env::var("GRAPHRT_LIVE_CLI") {
+        let service = service.with_cli_executable(PathBuf::from(cli));
+        let released = db.released_agent(&lead.id).unwrap();
+        let shipped = service.write_deploy_file(&released, &bundles).unwrap();
+        println!("put online as {}", shipped.display());
+    }
 }
