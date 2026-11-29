@@ -72,8 +72,14 @@ function describeDuration(run: OnlineRun['run']): string | null {
  * // "Stopped at its token limit per run: 2,229 tokens used of 1,000"
  */
 export function describeOnlineError(run: Pick<OnlineRun['run'], 'error' | 'errorType'>): string | null {
-  if (run.error === null || run.errorType !== 'limit_exceeded') return run.error
+  if (run.error === null) return null
   const t = messages().runs
+  // graphrt#194: `the workflow needs env `X`, which the host does not give it (X, Y): <how>`.
+  if (run.errorType === 'env_refused') {
+    const names = /does not give it \(([^)]+)\)/.exec(run.error)
+    return names ? t.settingNotGiven(names[1]) : run.error
+  }
+  if (run.errorType !== 'limit_exceeded') return run.error
   const tokens = /^token budget of (\d+) exceeded \((\d+) used\)/.exec(run.error)
   if (tokens) return t.stoppedAtTokenLimit(formatTokens(Number(tokens[2])), formatTokens(Number(tokens[1])))
   const money = /^cost budget of (\d+) micro units exceeded \((\d+) used\)/.exec(run.error)

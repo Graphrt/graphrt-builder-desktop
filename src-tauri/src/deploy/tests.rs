@@ -2207,3 +2207,65 @@ esac"#;
     let unread = report.items.iter().find(|item| item.id == "ability:tools-unread").expect("blocks");
     assert!(unread.detail.contains("Update the app"), "{}", unread.detail);
 }
+
+#[test]
+fn own_server_instructions_name_the_settings_of_the_agent_and_its_helpers_for_the_agent_file() {
+    let harness = harness(FLOW);
+    let helper_flow =
+        HELPER_FLOW.replace("name: stock\n", "name: stock\nenv:\n  - { name: STOCK_API_TOKEN, type: secret }\n");
+    let helper = create_task(&harness.db, "Stock checker", &helper_flow);
+    let lead_flow =
+        lead_asking(&helper.id).replacen("graph:\n", "env:\n  - { name: SHOP_REGION, type: string }\ngraph:\n", 1);
+    let lead = create_task(&harness.db, "Shop", &lead_flow);
+    release_latest(&harness.db, &lead.id);
+    let agent = harness.db.released_agent(&lead.id).unwrap();
+
+    let instructions = harness.service.own_server_instructions(&agent, &[], &OnlineFeatures::default()).unwrap();
+
+    assert_eq!(instructions.bundle_env, ["SHOP_REGION".to_owned(), "STOCK_API_TOKEN".to_owned()]);
+    assert!(
+        instructions.command.contains("-e GRAPHRT_BUNDLE_ENV=SHOP_REGION,STOCK_API_TOKEN \\"),
+        "{}",
+        instructions.command
+    );
+    // Model keys are the server's own: never named for the agent file.
+    assert!(!instructions.command.contains("GRAPHRT_BUNDLE_ENV=OPENAI"), "{}", instructions.command);
+
+    let plain = harness.service.own_server_instructions(&harness.agent, &[], &OnlineFeatures::default()).unwrap();
+    assert!(plain.bundle_env.is_empty() && !plain.command.contains("GRAPHRT_BUNDLE_ENV"), "{}", plain.command);
+}
+
+#[tokio::test]
+async fn knowledge_embedded_with_openai_takes_the_openai_key_along() {
+    let harness = harness(FLOW);
+    let (_, knowledge_base_id) = agent_with_knowledge(&harness, &faq_fixture()).await;
+    // Looks its question up and answers with the passages: no model of its own.
+    let flow = format!(
+        r#"
+name: faq
+graph:
+  nodes:
+    - {{ id: start, type: start, variables: [{{ variable: question, type: paragraph, required: true }}] }}
+    - {{ id: look_up, type: knowledge-retrieval, query_variable_selector: [start, question], dataset_ids: ["{knowledge_base_id}"] }}
+    - {{ id: end, type: end, outputs: [{{ variable: passages, value_selector: [look_up, result] }}] }}
+  edges:
+    - {{ source: start, target: look_up }}
+    - {{ source: look_up, target: end }}
+"#
+    );
+    let agent = create_task(&harness.db, "FAQ", &flow);
+    release_latest(&harness.db, &agent.id);
+    let agent = harness.db.released_agent(&agent.id).unwrap();
+    let plain = harness.service.own_server_instructions(&agent, &[], &OnlineFeatures::default()).unwrap();
+    assert!(!plain.command.contains("OPENAI_API_KEY"), "local embeddings need no key: {}", plain.command);
+
+    let stored = crate::knowledge::records::get_knowledge_base(&harness.db, &knowledge_base_id).unwrap();
+    let settings = crate::knowledge::models::KnowledgeSettings {
+        embedding: crate::knowledge::models::EmbeddingChoice::Openai,
+        ..stored.settings
+    };
+    crate::knowledge::records::update_settings(&harness.db, &knowledge_base_id, &settings).unwrap();
+
+    let instructions = harness.service.own_server_instructions(&agent, &[], &OnlineFeatures::default()).unwrap();
+    assert!(instructions.command.contains("-e OPENAI_API_KEY=<your key>"), "{}", instructions.command);
+}

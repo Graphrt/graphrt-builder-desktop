@@ -274,3 +274,94 @@ fn live_export_helpers_and_limits() {
         println!("put online as {}", shipped.display());
     }
 }
+
+/// Writes `<GRAPHRT_LIVE_DIR>/bundles/faq.grt` ("My own server") and, with `GRAPHRT_LIVE_CLI`,
+/// `bundles/agent.grt` (what Put it online ships with those tools): an agent that looks its
+/// question up in a knowledge base embedded with OpenAI and declares a setting it needs
+/// (`SHOP_REGION`, graphrt#194). Needs `GRAPHRT_LIVE_OPENAI_KEY_FILE` (the key is read from the
+/// file, never printed) to embed the passages. Prints the own server instructions.
+#[tokio::test]
+#[ignore = "manual: embeds with OpenAI and writes agent files for a real graphrt serve"]
+async fn live_export_openai_knowledge_and_settings() {
+    use crate::knowledge::models::{EmbeddingChoice, KnowledgeSettings, SourceKind};
+    let temp = tempfile::tempdir().unwrap();
+    let (service, db, credentials, _agent) = live_service(&temp);
+    let key = std::fs::read_to_string(required("GRAPHRT_LIVE_OPENAI_KEY_FILE")).unwrap();
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, key.trim()).unwrap();
+    let knowledge = crate::knowledge::KnowledgeService::new(
+        db.clone(),
+        credentials.clone(),
+        temp.path().join("knowledge"),
+        Arc::new(crate::knowledge::events::DiscardKnowledgeEvents),
+    );
+    let base = knowledge.create_knowledge_base("Catering FAQ", "").unwrap();
+    let faq = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/knowledge/catering-faq.md");
+    knowledge.add_source(&base.id, SourceKind::File, &faq.display().to_string()).unwrap();
+    knowledge
+        .update_settings(&base.id, KnowledgeSettings { embedding: EmbeddingChoice::Openai, ..base.settings.clone() })
+        .await
+        .unwrap();
+    knowledge.sync_knowledge_base(&base.id).await.unwrap();
+    let flow = format!(
+        r#"version: "1"
+name: faq
+env:
+  - {{ name: SHOP_REGION, type: string }}
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - {{ variable: question, type: text-input, required: true }}
+    - id: look_up
+      type: knowledge-retrieval
+      query_variable_selector: [start, question]
+      dataset_ids: ["{id}"]
+      multiple_retrieval_config: {{ top_k: 1 }}
+    - id: end
+      type: end
+      outputs:
+        - {{ variable: passages, value_selector: [look_up, result] }}
+        - {{ variable: region, value_selector: [env, SHOP_REGION] }}
+  edges:
+    - {{ source: start, target: look_up }}
+    - {{ source: look_up, target: end }}
+"#,
+        id = base.id
+    );
+    let agent = db
+        .create_agent(NewAgent {
+            name: "FAQ".into(),
+            kind: AgentKind::Task,
+            description: "Looks up the catering FAQ".into(),
+            flow_yaml: flow,
+        })
+        .unwrap();
+    db.create_release(
+        &agent.id,
+        crate::storage::quality::NewRelease {
+            agent_version: agent.current_version,
+            notes: "live check".into(),
+            check_id: None,
+            passed: None,
+            total: None,
+            required_percent: 80,
+            override_reason: Some("live check of knowledge and settings".into()),
+        },
+    )
+    .unwrap();
+    let bundles = live_dir().join("bundles");
+    std::fs::create_dir_all(&bundles).unwrap();
+    #[cfg(unix)]
+    let service = match std::env::var("GRAPHRT_LIVE_CLI") {
+        Ok(cli) => service.with_cli_executable(PathBuf::from(cli)),
+        Err(_) => service,
+    };
+    let released = db.released_agent(&agent.id).unwrap();
+    let path = service.export_agent_file(&agent.id, &bundles.join("faq.grt")).unwrap();
+    println!("{}", path.display());
+    let shipped = service.write_deploy_file(&released, &bundles).unwrap();
+    println!("put online as {}", shipped.display());
+    let instructions = service.own_server_instructions(&released, &[], &OnlineFeatures::default()).unwrap();
+    println!("{}", instructions.command);
+}

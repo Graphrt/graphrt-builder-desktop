@@ -72,6 +72,8 @@ function ServerInstructions({ agentId }: { agentId: string }) {
             {isCopied ? text.copied : text.copyInstructions}
           </Button>
           {instructions.needsGraphrtNewerThan && <span>{text.needsNewerGraphrt(instructions.needsGraphrtNewerThan)}</span>}
+          {instructions.bundleEnv.length > 0 && <span className="[overflow-wrap:anywhere]">{text.bundleEnv(instructions.bundleEnv.join(', '))}</span>}
+          {instructions.bundleEnvCredentials.length > 0 && <span className="[overflow-wrap:anywhere]">{text.bundleEnvCredentials(instructions.bundleEnvCredentials.join(', '))}</span>}
           {instructions.chatAddress && (
             <span>
               {text.chatAddress} <code className="break-all">{instructions.chatAddress}</code>

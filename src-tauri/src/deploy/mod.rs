@@ -605,7 +605,7 @@ impl DeployService {
         let Some(executable) = self.installed_cli() else {
             return cli::CliAbilities { not_installed: true, ..cli::CliAbilities::default() };
         };
-        let cached = self.cli_features.lock().ok().and_then(|cache| cache.get(&executable).copied());
+        let cached = self.cli_features.lock().ok().and_then(|cache| cache.get(&executable).cloned());
         if let Some((known, asked)) = cached {
             if !known.capabilities_unread || asked.elapsed() < UNREAD_ABILITIES_TTL {
                 return known;
@@ -613,7 +613,7 @@ impl DeployService {
         }
         let abilities = cli::abilities(&executable);
         if let Ok(mut cache) = self.cli_features.lock() {
-            cache.insert(executable, (abilities, std::time::Instant::now()));
+            cache.insert(executable, (abilities.clone(), std::time::Instant::now()));
         }
         abilities
     }
@@ -966,6 +966,13 @@ impl DeployService {
     fn keys_for(&self, agent: &Agent, requirements: &[PluginRequirement]) -> AppResult<Vec<KeyToCopy>> {
         let online = self.online_agent(agent)?;
         let mut summary = crate::flow::summarize_flow(&online.flow_yaml)?;
+        // Knowledge embedded with OpenAI is searched with the server's OpenAI key.
+        let openai = "openai".to_owned();
+        if crate::knowledge::bundle::uses_openai_embeddings(&self.db, &online)?
+            && !summary.model_providers.contains(&openai)
+        {
+            summary.model_providers.push(openai);
+        }
         // A helper the agent file cannot carry is named by the check and refused by the deploy;
         // it brings no keys.
         let (helpers, _) = self.helpers_or_problem(&online)?;
@@ -1340,12 +1347,34 @@ impl DeployService {
     ) -> AppResult<OwnServerInstructions> {
         let key_names: Vec<String> = self.keys_for(agent, requirements)?.into_iter().map(|key| key.env_name).collect();
         let title = self.chat_title(agent)?;
+        let bundle_env = self.bundle_env_names(agent)?;
+        let rules = self.cli_abilities().credentials;
+        let credentials: Vec<String> = bundle_env.iter().filter(|name| rules.covers(name)).cloned().collect();
         Ok(online::own_server_instructions(
             &online::agent_file_stem(&agent.name),
             &features.checked()?,
             &key_names,
             title.as_deref(),
+            &bundle_env,
+            &credentials,
         ))
+    }
+
+    /// The variables the workflows of `agent`'s agent file declare (its own and its helpers'),
+    /// each once: what a server names for the agent file (graphrt#194). Model keys are not
+    /// among them: the server's own providers read those.
+    fn bundle_env_names(&self, agent: &Agent) -> AppResult<Vec<String>> {
+        let online = self.online_agent(agent)?;
+        let (helpers, _) = self.helpers_or_problem(&online)?;
+        let mut names: Vec<String> = Vec::new();
+        for flow in std::iter::once(&online).chain(&helpers) {
+            for variable in crate::flow::summarize_flow(&flow.flow_yaml)?.env {
+                if !names.contains(&variable.name) {
+                    names.push(variable.name);
+                }
+            }
+        }
+        Ok(names)
     }
 
     fn deploy_image(&self, agent_id: &str) -> AppResult<Option<String>> {
@@ -2302,7 +2331,8 @@ impl DeployService {
     /// `limit` (see [`Self::limit_in_agent_file`]), that spending limit and, with a money limit,
     /// the prices it is counted with. Every path that packages an agent goes through here.
     fn agent_bundle(&self, agent: &Agent, limit: Option<SpendingLimit>) -> AppResult<Vec<u8>> {
-        let knowledge = crate::knowledge::bundle::knowledge_for_bundle(&self.db, agent)?;
+        let knowledge =
+            crate::knowledge::bundle::knowledge_for_bundle(&self.db, agent, self.cli_abilities().host_openai_embedder)?;
         let helpers = self.bundled_helpers(agent)?;
         let bundle_error =
             |error: graphrt_bundle::BundleError| AppError::Workflow(format!("could not build the agent file: {error}"));

@@ -320,7 +320,7 @@ fn whatsapp_business_goes_online_as_a_channel_with_its_values_as_secrets() {
     assert!(arguments.windows(2).any(|pair| pair == ["--channel", "whatsapp"]), "{arguments:?}");
     assert!(!arguments.contains(&"--drop-store".to_owned()));
 
-    let instructions = own_server_instructions("toko-kue", &features, &[], None);
+    let instructions = own_server_instructions("toko-kue", &features, &[], None, &[], &[]);
     assert!(instructions.command.contains("--channel whatsapp=toko-kue"), "{}", instructions.command);
     for name in ["WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_APP_SECRET", "WHATSAPP_VERIFY_TOKEN"] {
         assert!(instructions.command.contains(&format!("-e {name}=<from the WhatsApp step>")), "{name}");

@@ -41,6 +41,8 @@ describe('online runs', () => {
     expect(describeOnlineError({ error: 'step limit of 50 exceeded', errorType: 'limit_exceeded' })).toBe('step limit of 50 exceeded')
     expect(describeOnlineError({ error: 'token budget of 1000 exceeded (2229 used)', errorType: null })).toBe('token budget of 1000 exceeded (2229 used)')
     expect(describeOnlineError({ error: null, errorType: null })).toBeNull()
+    // A server that does not give the agent file a setting it reads (graphrt#194).
+    expect(describeOnlineError({ error: 'the workflow needs env `SHOP_TOKEN`, which the host does not give it (SHOP_TOKEN, SHOP_REGION): the server gives a bundle env with --bundle-env SHOP_TOKEN', errorType: 'env_refused' })).toBe("Didn't start: the server doesn't give it SHOP_TOKEN, SHOP_REGION. Ask your IT team to add it to GRAPHRT_BUNDLE_ENV.")
     const stopped = toOnlineRunRecord({ ...onlineRun, run: { ...onlineRun.run, error: 'cost budget of 1000 micro units exceeded (1689 used)', errorType: 'limit_exceeded' } })
     expect(stopped.result).toBe('Stopped at its money limit per run: about $0.0017 used of $0.001')
   })

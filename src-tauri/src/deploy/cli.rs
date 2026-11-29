@@ -222,7 +222,7 @@ pub fn help_lists_lambda_store(deploy_help: &str) -> bool {
 /// `{"type":"result","action":"capabilities","schema_version":1,"targets":[{"target":"lambda",
 /// "available":true,"store":{"kind":"s3","available":false,...},...},...]}`; fields are only
 /// ever added). `None` for what it does not say.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeclaredTargets {
     pub cloud_run: Option<bool>,
     pub lambda: Option<bool>,
@@ -234,6 +234,13 @@ pub struct DeclaredTargets {
     /// `agent_file.prices.prices_only == true`: a bundle's providers file may bring prices
     /// alone, which never replace the online server's own providers (their endpoints).
     pub prices_only: bool,
+    /// `agent_file.knowledge.host_embedders` lists `openai`: a bundle names an OpenAI
+    /// embedder by its kind and the server gives the address and the key (graphrt#194).
+    pub host_openai_embedder: bool,
+    /// Which variables a server never gives a bundle unless also allowed as credentials
+    /// (`agent_file.env.credential_prefixes` / `credential_names`, graphrt#194); empty for
+    /// tools that do not say.
+    pub credentials: CredentialRules,
     /// `targets[].memory.kept` per target; `None` for tools older than the field.
     pub memory: TargetMemory,
 }
@@ -265,6 +272,31 @@ impl TargetMemory {
     }
 }
 
+/// Names a server treats as its own credentials (graphrt#194): a bundle gets one only when the
+/// host also passes `--bundle-env-allow-credential NAME`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CredentialRules {
+    pub prefixes: Vec<String>,
+    pub names: Vec<String>,
+}
+
+impl CredentialRules {
+    /// Whether `name` is a credential of the server by these rules.
+    pub fn covers(&self, name: &str) -> bool {
+        self.prefixes.iter().any(|prefix| name.starts_with(prefix.as_str()))
+            || self.names.iter().any(|known| known == name)
+    }
+}
+
+/// The strings of the array at `pointer` (none when it is missing or not an array).
+fn strings_at(value: &serde_json::Value, pointer: &str) -> Vec<String> {
+    value
+        .pointer(pointer)
+        .and_then(serde_json::Value::as_array)
+        .map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_owned)).collect())
+        .unwrap_or_default()
+}
+
 /// Reads the `capabilities` result (see [`DeclaredTargets`]).
 pub fn declared_targets(capabilities: &serde_json::Value) -> DeclaredTargets {
     let targets = capabilities.get("targets").and_then(serde_json::Value::as_array);
@@ -292,6 +324,14 @@ pub fn declared_targets(capabilities: &serde_json::Value) -> DeclaredTargets {
         limits_in_bundle: carried_in_bundle("limits"),
         prices_only: capabilities.pointer("/agent_file/prices/prices_only").and_then(serde_json::Value::as_bool)
             == Some(true),
+        host_openai_embedder: capabilities
+            .pointer("/agent_file/knowledge/host_embedders")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|kinds| kinds.iter().any(|kind| kind.as_str() == Some("openai"))),
+        credentials: CredentialRules {
+            prefixes: strings_at(capabilities, "/agent_file/env/credential_prefixes"),
+            names: strings_at(capabilities, "/agent_file/env/credential_names"),
+        },
         memory: TargetMemory {
             fly: memory_kept("fly"),
             cloud_run: memory_kept("cloud-run"),
@@ -301,7 +341,7 @@ pub fn declared_targets(capabilities: &serde_json::Value) -> DeclaredTargets {
 }
 
 /// What the installed graphrt tools can put online, from one `graphrt deploy --help`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CliAbilities {
     /// The chat page, the phone page and the rest of [`help_lists_online_features`].
     pub online_features: bool,
@@ -325,6 +365,11 @@ pub struct CliAbilities {
     /// providers (graphrt#188, `agent_file.prices.prices_only`). Without it a money limit
     /// stays on this computer: a providers entry would replace the server's own provider.
     pub prices_only: bool,
+    /// The server takes an OpenAI embedder by its kind (no address or key variable in the
+    /// agent file), see [`DeclaredTargets::host_openai_embedder`].
+    pub host_openai_embedder: bool,
+    /// See [`DeclaredTargets::credentials`].
+    pub credentials: CredentialRules,
     /// Whether each target keeps long term memory (graphrt#188).
     pub memory: TargetMemory,
     /// The tools list `deploy capabilities` but its answer could not be read: what it would
@@ -384,6 +429,8 @@ pub fn abilities(executable: &Path) -> CliAbilities {
                 helpers_in_bundle: declared.helpers_in_bundle,
                 limits_in_bundle: declared.limits_in_bundle,
                 prices_only: declared.prices_only,
+                host_openai_embedder: declared.host_openai_embedder,
+                credentials: declared.credentials,
                 memory: declared.memory,
                 capabilities_unread,
                 not_installed: false,
@@ -899,6 +946,13 @@ mod tests {
         let mut without = capabilities.clone();
         without["agent_file"]["prices"] = serde_json::json!({"in": "bundle", "file": "providers"});
         assert!(!declared_targets(&without).prices_only);
+        // An OpenAI embedder by its kind goes only to tools that say so (graphrt#194).
+        assert!(!declared.host_openai_embedder);
+        let mut host_embedders = capabilities.clone();
+        host_embedders["agent_file"]["knowledge"] = serde_json::json!({"in": "bundle", "host_embedders": ["openai"]});
+        assert!(declared_targets(&host_embedders).host_openai_embedder);
+        let rules = CredentialRules { prefixes: vec!["GITHUB_".into()], names: vec!["HOME".into()] };
+        assert!(rules.covers("GITHUB_TOKEN") && rules.covers("HOME") && !rules.covers("SHOP_TOKEN"));
         // Tools older than the fields say nothing about them.
         let older = serde_json::json!({"type":"result","action":"capabilities","schema_version":1,"targets":[{"target":"fly","available":true}]});
         let declared = declared_targets(&older);
