@@ -236,9 +236,17 @@ export function PutOnlinePage() {
               review={review}
               isUpdate={isUpdate}
               onCliChanged={(cli) => {
-                setReview({ ...review, cli })
-                // What goes online with it depends on the tools: ask again once they are here.
-                if (cli.status === 'installed') loadReview(review.provider).catch((error: unknown) => setLoadError(plainErrorMessage(error)))
+                // What goes online with it depends on the tools: the Review is read again once
+                // they are here, and stays without them (so it cannot be confirmed) until it is.
+                if (cli.status !== 'installed') {
+                  setReview({ ...review, cli })
+                  return
+                }
+                setLoadError(null)
+                loadReview(review.provider).catch((error: unknown) => {
+                  if (isBackendErrorWithCode(error, 'needs_release')) setNeedsRelease(true)
+                  else setLoadError(plainErrorMessage(error))
+                })
               }}
               onBack={() => (isUpdate && searchParams.get('screen') === 'review' ? navigate(agentPath('builder', agentId)) : setScreen('provider'))}
               onConfirm={(choice) => void confirm(choice)}

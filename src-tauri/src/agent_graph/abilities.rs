@@ -787,6 +787,33 @@ pub fn unpriced_models_in(flow_yaml: &str) -> AppResult<Vec<String>> {
     Ok(unpriced_models(&model_steps))
 }
 
+/// Every model (`provider/model`, each once) the model steps of `flow_yaml` use that the app
+/// has no price for, models on this computer and every other provider included (classifiers
+/// and extractors too): what an agent file cannot price. graphrt refuses each of them under a
+/// money limit, where this app counts models on this computer as free.
+///
+/// # Errors
+/// `Workflow` when the document cannot be read.
+pub fn models_without_price_in(flow_yaml: &str) -> AppResult<Vec<String>> {
+    let document = EditableDocument::parse(flow_yaml)?;
+    let mut found: Vec<String> = Vec::new();
+    for node in
+        document.workflow.graph.nodes.iter().filter(|node| crate::flow::MODEL_KINDS.contains(&node.kind.as_str()))
+    {
+        let Some(model) = node.config.get("model") else { continue };
+        let (Some(provider), Some(name)) =
+            (model.get("provider").and_then(Json::as_str), model.get("name").and_then(Json::as_str))
+        else {
+            continue;
+        };
+        let key = format!("{provider}/{name}");
+        if !crate::engine::prices::has_list_price(provider, name) && !found.contains(&key) {
+            found.push(key);
+        }
+    }
+    Ok(found)
+}
+
 /// Paid models the steps use that `engine::prices` has no price for.
 fn unpriced_models(model_steps: &[&Map<String, Json>]) -> Vec<String> {
     let mut unpriced: Vec<String> = Vec::new();

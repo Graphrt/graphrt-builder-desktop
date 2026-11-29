@@ -2,7 +2,7 @@ import { useCallback, useId, useState, type ReactNode } from 'react'
 import type { GoesWith } from '@/api/deployTypes'
 import { summarizeSpending } from '@/pages/agent-builder/abilities/abilitiesDisplay'
 import { installGraphrtCli, openDeployLink, openGoogleCloudPage } from '@/api/deploy'
-import { deployProviderNames, noOnlineFeatures, type CliInfo, type CloudPlace, type DeployMode, type DeployReview, type OnlineFeatures, type ServerArea } from '@/api/deployTypes'
+import { deployPlaceNames, deployProviderNames, noOnlineFeatures, type CliInfo, type CloudPlace, type DeployMode, type DeployReview, type OnlineFeatures, type ServerArea } from '@/api/deployTypes'
 import { Badge, Button, Icon, joinClassNames } from '@/components/ui'
 import { DevelopersDetails } from './DeployDialog'
 import { deployModeLabels, describeCliNeed, plainErrorMessage, serverAreaLabels } from './deployDisplay'
@@ -63,24 +63,28 @@ export function memoryRefused(goesWith: GoesWith): boolean {
 }
 
 /** "Goes online with it": the helper agents, the spending limit and memory of the agent. */
-function GoesWithSection({ goesWith, placeName }: { goesWith: GoesWith; placeName: string }) {
+function GoesWithSection({ goesWith, placeName, isUpdate }: { goesWith: GoesWith; placeName: string; isUpdate: boolean }) {
   const t = messages().abilities.online
-  if (goesWith.helpers.length === 0 && goesWith.spending === null && !goesWith.moneyLimitStays && !goesWith.remembers) return null
+  if (goesWith.helpers.length === 0 && goesWith.spending === null && !goesWith.limitStaysHere && !goesWith.remembers) return null
   const spendingDetail = goesWith.spending ? summarizeSpending(goesWith.spending) : null
   return (
     <ReviewSection title={t.goesWith}>
       <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
         {goesWith.helpers.length > 0 && <CreatedItem title={t.helpers} detail={goesWith.helpers.join(', ')} />}
-        {spendingDetail !== null && <CreatedItem title={t.spending} detail={goesWith.moneyLimitStays ? `${spendingDetail} ${t.moneyStays}` : spendingDetail} />}
-        {spendingDetail === null && goesWith.moneyLimitStays && <CreatedItem icon="info" title={t.spending} detail={t.moneyStays} />}
+        {spendingDetail !== null && !goesWith.moneyLimitStays && <CreatedItem title={t.spending} detail={spendingDetail} />}
+        {spendingDetail !== null && goesWith.moneyLimitStays && <CreatedItem icon="info" title={t.spending} detail={t.moneyStays(spendingDetail)} />}
+        {goesWith.limitStaysHere && <CreatedItem icon="info" title={t.spending} detail={t.limitStays} />}
         {goesWith.remembers && goesWith.memoryKept === true && <CreatedItem title={t.memory} detail={t.memoryDetail} />}
         {goesWith.remembers && goesWith.memoryKept === null && <CreatedItem icon="info" title={t.memory} detail={t.memoryUnknown} />}
         {memoryRefused(goesWith) && (
-          <li className="flex flex-col gap-1.5">
-            <span className="font-medium">{t.memory}</span>
-            <div role="note" className="rounded-[10px] border border-amber-line-2 bg-amber-tint px-3 py-2 text-[13px] leading-normal text-amber-deep">
-              {t.memoryNotKept(placeName)}
-            </div>
+          <li className="flex items-start gap-2.5">
+            <Icon name="alert" size={15} className="mt-0.5 shrink-0 text-amber-deep" />
+            <span className="flex min-w-0 flex-1 flex-col gap-1.5 [overflow-wrap:anywhere]">
+              <span className="font-medium">{t.memory}</span>
+              <span role="note" className="rounded-[10px] border border-amber-line-2 bg-amber-tint px-3 py-2 text-[13px] leading-normal text-amber-deep">
+                {isUpdate ? t.memoryNotKeptUpdate(placeName) : t.memoryNotKept(placeName)}
+              </span>
+            </span>
           </li>
         )}
       </ul>
@@ -161,7 +165,9 @@ export function ReviewStep({ agentName, review, isUpdate, onCliChanged, onBack, 
       ? messages().deploy.connectProvidernameFirst(providerName)
       : needsPlace
         ? googleWords.pickProjectFirst
-        : null
+        : memoryRefused(review.goesWith)
+          ? messages().abilities.online.memoryRefusedReason
+          : null
   const canConfirm = review.canDeploy && review.providerConnected && review.cli.status === 'installed' && acceptsBilling && !needsPlace && !memoryRefused(review.goesWith)
 
   return (
@@ -180,7 +186,7 @@ export function ReviewStep({ agentName, review, isUpdate, onCliChanged, onBack, 
             <CreatedItem title={messages().deploy.aSmallStorageSpace} detail={isGoogleCloud ? googleWords.whatGetsCreated : isAws ? awsWords.whatGetsCreated : messages().deploy.keepsItsHistoryAndConversationsWaiting} />
           </ul>
         </ReviewSection>
-        <GoesWithSection goesWith={review.goesWith} placeName={isAws ? 'AWS Lambda' : providerName} />
+        <GoesWithSection goesWith={review.goesWith} placeName={deployPlaceNames[review.provider]} isUpdate={isUpdate} />
         <ReviewSection title={messages().deploy.howItRuns}>
           <div role="radiogroup" aria-label={messages().deploy.howItRuns} className="flex flex-col gap-2">
             {(isAws ? awsModes : modes).map((option) => (

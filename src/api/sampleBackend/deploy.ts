@@ -288,7 +288,7 @@ function review(agentId: string, provider: DeployProvider): DeployReview {
     cloudPlace: existing?.deployment.provider === 'google_cloud' ? existing.place : null,
     region: existing?.deployment.provider === 'aws' ? existing.deployment.region : null,
     storeFeatures: provider !== 'aws' || state.lambdaStore,
-    goesWith: state.goesWith.get(agentId) ?? { helpers: [], spending: null, moneyLimitStays: false, remembers: false, memoryKept: null },
+    goesWith: state.goesWith.get(agentId) ?? { helpers: [], spending: null, moneyLimitStays: false, limitStaysHere: false, remembers: false, memoryKept: null },
   }
 }
 

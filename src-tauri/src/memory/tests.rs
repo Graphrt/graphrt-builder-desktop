@@ -326,3 +326,28 @@ fn a_stored_id_always_leads_back_to_its_own_scope() {
     }
     assert_eq!(super::app_user_id("api/telegram:42"), "telegram:42");
 }
+
+#[tokio::test]
+async fn older_notes_of_an_id_that_reads_scoped_are_not_someone_elses_scope() {
+    let harness = harness();
+    // Scoped notes of the signed in `user/bob`, and older notes the app kept for the id
+    // `user/bob` before ids carried their source (its folder is the plain hash of the id).
+    let signed_in = MemoryScope::user(None, &harness.agent_id, "user/bob");
+    remember_in(&harness, &signed_in, "Signed in Bob's note", MemoryTrust::UserStated).await;
+    let plain = MemoryScope::user(None, &harness.agent_id, "older-bob");
+    remember_in(&harness, &plain, "Older note", MemoryTrust::UserStated).await;
+    let users = harness.service.store.root().join("_").join(&harness.agent_id).join("users");
+    let older = users.join(crate::plugins::archive::sha256_hex(b"user/bob"));
+    std::fs::rename(users.join(crate::plugins::archive::sha256_hex(b"older-bob")), &older).unwrap();
+    let notes_path = older.join("notes.json");
+    let mut notes: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&notes_path).unwrap()).unwrap();
+    notes["user"] = serde_json::json!("user/bob");
+    std::fs::write(&notes_path, serde_json::to_string(&notes).unwrap()).unwrap();
+
+    let found = stored_users(&harness.service.store.root().join("_").join(&harness.agent_id));
+
+    let mut ids = found.users.clone();
+    ids.sort();
+    assert_eq!(ids, ["api/user/bob", "user/bob"], "the older id is the app's own, the scoped one stays");
+    assert_eq!(app_user_id("api/user/bob"), "api/user/bob");
+}

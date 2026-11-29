@@ -124,7 +124,7 @@ describe('PutOnlinePage', () => {
   }
 
   it('says which helpers, spending limit and memory go online with the agent', async () => {
-    setSampleGoesWith(sampleAgentId, { helpers: ['Stock checker'], spending: { maxCostMicros: 50_000, maxTotalTokens: null }, moneyLimitStays: false, remembers: true, memoryKept: true })
+    setSampleGoesWith(sampleAgentId, { helpers: ['Stock checker'], spending: { maxCostMicros: 50_000, maxTotalTokens: null }, moneyLimitStays: false, limitStaysHere: false, remembers: true, memoryKept: true })
     await openReview()
     const section = screen.getByRole('region', { name: 'Goes online with it' })
     expect(within(section).getByText('Stock checker')).toBeInTheDocument()
@@ -133,28 +133,40 @@ describe('PutOnlinePage', () => {
   })
 
   it('warns on the Review and does not put it online when the provider cannot keep what the agent remembers', async () => {
-    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, moneyLimitStays: false, remembers: true, memoryKept: false })
+    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, moneyLimitStays: false, limitStaysHere: false, remembers: true, memoryKept: false })
     await openReview()
     expect(screen.getByRole('note')).toHaveTextContent("Fly.io can't keep what it remembers")
     expect(screen.getByRole('button', { name: 'Put it online' })).toBeDisabled()
   })
 
   it('says when the money limit stays on this computer and only the token limit goes', async () => {
-    setSampleGoesWith(sampleAgentId, { helpers: [], spending: { maxCostMicros: null, maxTotalTokens: 20_000 }, moneyLimitStays: true, remembers: false, memoryKept: null })
+    setSampleGoesWith(sampleAgentId, { helpers: [], spending: { maxCostMicros: null, maxTotalTokens: 20_000 }, moneyLimitStays: true, limitStaysHere: false, remembers: false, memoryKept: null })
     await openReview()
     const section = screen.getByRole('region', { name: 'Goes online with it' })
-    expect(within(section).getByText(/The money limit applies on this computer only for now/)).toBeInTheDocument()
+    expect(within(section).getByText('Up to 20,000 tokens per run. Online, runs stop at the token limit: the money limit applies on this computer only.')).toBeInTheDocument()
   })
 
-  it('says a money-only limit stays on this computer', async () => {
-    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, moneyLimitStays: true, remembers: false, memoryKept: null })
+  it('says when none of the spending limit goes, so online runs have no limit', async () => {
+    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, moneyLimitStays: false, limitStaysHere: true, remembers: false, memoryKept: null })
     await openReview()
     const section = screen.getByRole('region', { name: 'Goes online with it' })
-    expect(within(section).getByText('The money limit applies on this computer only for now.')).toBeInTheDocument()
+    expect(within(section).getByText(/online runs have no limit/)).toBeInTheDocument()
+  })
+
+  it('reads the Review again once the tools are downloaded', async () => {
+    setSampleCliStatus({ status: 'not_installed', version: '0.9.0', downloadSizeBytes: 9_400_000, onlineFeatures: false })
+    await openReview()
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    // What the downloaded tools say: this place cannot keep what it remembers.
+    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, moneyLimitStays: false, limitStaysHere: false, remembers: true, memoryKept: false })
+    await userEvent.click(screen.getByRole('button', { name: 'Allow download' }))
+    expect(await screen.findByRole('note')).toHaveTextContent("Fly.io can't keep what it remembers")
+    expect(screen.getByRole('button', { name: 'Put it online' })).toBeDisabled()
+    expect(screen.getByText(/It can't go online here while it remembers customers/)).toBeInTheDocument()
   })
 
   it('does not promise memory online when the tools do not say where it is kept', async () => {
-    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, moneyLimitStays: false, remembers: true, memoryKept: null })
+    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, moneyLimitStays: false, limitStaysHere: false, remembers: true, memoryKept: null })
     await openReview()
     const section = screen.getByRole('region', { name: 'Goes online with it' })
     expect(within(section).getByText(/Whether this place keeps what it remembers online is not known yet/)).toBeInTheDocument()

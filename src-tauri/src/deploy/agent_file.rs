@@ -72,7 +72,10 @@ pub fn bundled_helpers(
         let unreadable = |error: AppError| match error {
             AppError::Workflow(why) => {
                 log::warn!("the workflow of helper agent {} can't be read: {why}", helper.id);
-                AppError::InvalidInput(format!("{} can't be read: open it and save it again", helper.name))
+                AppError::InvalidInput(format!(
+                    "The helper agent {} can't be read: open it and save it again",
+                    helper.name
+                ))
             }
             other => other,
         };
@@ -89,7 +92,8 @@ pub fn bundled_helpers(
 fn helper_in_use(db: &Database, helper_id: &str) -> AppResult<Agent> {
     let helper = db.get_agent(helper_id).map_err(|error| match error {
         AppError::NotFound(_) => {
-            AppError::NotFound("one of its helper agents was deleted: choose its helpers again".to_owned())
+            log::warn!("helper agent {helper_id} was deleted");
+            AppError::NotFound("One of its helper agents was deleted: choose its helpers again".to_owned())
         }
         other => other,
     })?;
@@ -123,11 +127,12 @@ pub fn file_remembers(path: &std::path::Path) -> AppResult<bool> {
     }
     let bundle = graphrt_bundle::Bundle::open(&bytes, &graphrt_bundle::OpenOptions::default())
         .map_err(|error| AppError::Internal(format!("could not open the agent file that went online: {error}")))?;
+    // A workflow that cannot be read counts as remembering: the store (and its notes) stays.
     Ok(bundle.manifest().workflows.iter().any(|workflow| {
         bundle
             .file(workflow)
             .and_then(|text| std::str::from_utf8(text).ok())
-            .is_some_and(crate::agent_graph::abilities::flow_remembers)
+            .is_none_or(crate::agent_graph::abilities::flow_remembers)
     }))
 }
 
@@ -143,14 +148,15 @@ pub fn limit_for_agent_file(stored: SpendingLimit, money_goes: bool, unpriced: &
     (limit != SpendingLimit::default()).then_some(limit)
 }
 
-/// The paid models of `flows` the app has no price for (`provider/model`, each once).
+/// The models of `flows` an agent file has no price for (`provider/model`, each once), see
+/// [`crate::agent_graph::abilities::models_without_price_in`].
 ///
 /// # Errors
 /// `Workflow` when a flow cannot be read.
 pub fn unpriced_models(flows: &[&str]) -> AppResult<Vec<String>> {
     let mut unpriced: Vec<String> = Vec::new();
     for flow in flows {
-        for model in crate::agent_graph::abilities::unpriced_models_in(flow)? {
+        for model in crate::agent_graph::abilities::models_without_price_in(flow)? {
             if !unpriced.contains(&model) {
                 unpriced.push(model);
             }
@@ -288,6 +294,24 @@ graph:
         assert!(
             matches!(bundled_helpers(&db, &lead, &as_is), Err(AppError::NotFound(message)) if message.contains("helper agent"))
         );
+    }
+
+    #[test]
+    fn a_bundle_remembers_when_only_a_helper_does() {
+        let remembering = LEAD
+            .replace("query: \"{{#start.question#}}\" }", "query: \"{{#start.question#}}\", long_term_memory: auto }");
+        assert!(crate::agent_graph::abilities::flow_remembers(&remembering), "the fixture remembers");
+        let bytes = graphrt_bundle::BundleBuilder::new("lead", "1.0.0")
+            .workflow("workflow.yaml", LEAD)
+            .unwrap()
+            .workflow(&helper_path("helper-1"), remembering)
+            .unwrap()
+            .build()
+            .unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("agent.grt");
+        std::fs::write(&path, bytes).unwrap();
+        assert!(file_remembers(&path).unwrap());
     }
 
     #[test]

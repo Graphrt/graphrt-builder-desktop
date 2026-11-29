@@ -347,18 +347,7 @@ fn ability_items(facts: &CompatibilityFacts) -> Vec<CompatibilityItem> {
         ));
         return items;
     }
-    if online.tools_missing && uses_abilities {
-        items.push(item(
-            "ability:tools-later",
-            CompatibilityLevel::Info,
-            "What goes online with it is checked once the graphrt tools are downloaded".into(),
-            "The next step downloads them. If its helpers, spending limit or memory can't go online, Put it online \
-             says so before anything is created."
-                .into(),
-        ));
-        return items;
-    }
-    if abilities.helpers && !online.helpers {
+    if abilities.helpers && !online.helpers && !online.tools_missing {
         items.push(item(
             "ability:helpers",
             CompatibilityLevel::Blocker,
@@ -368,7 +357,10 @@ fn ability_items(facts: &CompatibilityFacts) -> Vec<CompatibilityItem> {
                 .into(),
         ));
     }
-    for (position, (helper, provider)) in facts.helper_local_models.iter().enumerate().filter(|_| online.helpers) {
+    // Without downloaded tools, helpers are judged as tools that carry them would: what they
+    // bring that cannot go online blocks now, not after the download.
+    let helpers_go = online.helpers || online.tools_missing;
+    for (position, (helper, provider)) in facts.helper_local_models.iter().enumerate().filter(|_| helpers_go) {
         let local_name = local_provider_display_name(provider);
         items.push(item(
             &format!("ability:helper-model:{position}"),
@@ -380,7 +372,7 @@ fn ability_items(facts: &CompatibilityFacts) -> Vec<CompatibilityItem> {
             ),
         ));
     }
-    if abilities.helpers && online.helpers && !helpers_with_knowledge.is_empty() {
+    if abilities.helpers && helpers_go && !helpers_with_knowledge.is_empty() {
         items.push(item(
             "ability:helper-knowledge",
             CompatibilityLevel::Blocker,
@@ -394,6 +386,17 @@ fn ability_items(facts: &CompatibilityFacts) -> Vec<CompatibilityItem> {
                 if helpers_with_knowledge.len() == 1 { "that helper" } else { "them" }
             ),
         ));
+    }
+    if online.tools_missing && uses_abilities {
+        items.push(item(
+            "ability:tools-later",
+            CompatibilityLevel::Info,
+            "What goes online with it is checked once the graphrt tools are downloaded".into(),
+            "The next step downloads them. The Review then says what goes online with it, and Graphrt says what \
+             can't before anything is created."
+                .into(),
+        ));
+        return items;
     }
     if abilities.memory {
         let places_without_memory = places_without_memory(online.memory);
@@ -419,7 +422,7 @@ fn ability_items(facts: &CompatibilityFacts) -> Vec<CompatibilityItem> {
             items.push(item(
                 "ability:memory",
                 CompatibilityLevel::Info,
-                format!("It's not known whether {} keeps what it remembers", places_not_saying.join(" or ")),
+                format!("It's not known whether {} keeps what it remembers", either_list(&places_not_saying)),
                 "The graphrt tools don't say. Online it starts its own memory: what it remembers on this computer \
                  stays here."
                     .into(),
@@ -446,7 +449,8 @@ fn ability_items(facts: &CompatibilityFacts) -> Vec<CompatibilityItem> {
     let token_cap = if abilities.token_limit {
         "Online runs stop at its token limit."
     } else {
-        "Online runs are not stopped by it yet: set a token limit under Advanced to cap them too."
+        "Online runs are not stopped by the money limit yet: set a token limit under Advanced in its spending \
+         limit to cap them too."
     };
     if abilities.money_limit && online.limits && !online.prices {
         items.push(item(
@@ -462,8 +466,8 @@ fn ability_items(facts: &CompatibilityFacts) -> Vec<CompatibilityItem> {
             CompatibilityLevel::Info,
             format!("The money limit can't count {}", facts.unpriced_models.join(", ")),
             format!(
-                "The app has no price for these models, so the money limit stays on this computer. {token_cap} Or \
-                 choose a model the app knows the price of."
+                "The app has no price for these models, so the money limit stays on this computer. {token_cap} \
+                 Choose models the app knows the price of to keep the money limit online too."
             ),
         ));
     }
@@ -500,6 +504,15 @@ fn places_not_saying(memory: crate::deploy::cli::TargetMemory) -> Vec<&'static s
         .into_iter()
         .filter_map(|(kept, place)| kept.is_none().then_some(place))
         .collect()
+}
+
+/// "A, B or C".
+fn either_list(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+    }
 }
 
 /// "A, B and C".
@@ -584,6 +597,24 @@ mod tests {
     }
 
     #[test]
+    fn without_downloaded_tools_what_helpers_bring_that_cannot_go_still_blocks() {
+        let abilities = AbilitiesInUse { helpers: true, ..AbilitiesInUse::default() };
+        let online = OnlineSupport { tools_missing: true, ..OnlineSupport::default() };
+        let facts = CompatibilityFacts {
+            abilities,
+            online,
+            helpers_with_knowledge: vec!["Menu".into()],
+            helper_local_models: vec![("Stock".into(), "ollama".into())],
+            ..CompatibilityFacts::default()
+        };
+        let report = check_compatibility(&facts);
+        assert!(!report.ready);
+        let ids: Vec<&str> = report.items.iter().map(|item| item.id.as_str()).collect();
+        assert!(ids.contains(&"ability:helper-knowledge") && ids.contains(&"ability:helper-model:0"), "{ids:?}");
+        assert!(ids.contains(&"ability:tools-later") && !ids.contains(&"ability:helpers"), "{ids:?}");
+    }
+
+    #[test]
     fn places_whose_tools_say_nothing_about_memory_are_named() {
         let abilities = AbilitiesInUse { memory: true, ..AbilitiesInUse::default() };
         let memory = crate::deploy::cli::TargetMemory { fly: Some(true), cloud_run: None, lambda: None };
@@ -592,6 +623,7 @@ mod tests {
         let memory_item = report.items.iter().find(|item| item.id == "ability:memory").unwrap();
         assert_eq!(memory_item.level, CompatibilityLevel::Info);
         assert_eq!(memory_item.title, "It's not known whether Google Cloud or AWS Lambda keeps what it remembers");
+        assert_eq!(either_list(&["Fly.io", "Google Cloud", "AWS Lambda"]), "Fly.io, Google Cloud or AWS Lambda");
     }
 
     #[test]
@@ -625,7 +657,11 @@ mod tests {
         assert!(report.ready, "information only: {:?}", report.items);
         let ids: Vec<_> = report.items.iter().map(|item| (item.id.as_str(), item.level)).collect();
         assert_eq!(ids, [("ability:spending-money", CompatibilityLevel::Info)]);
-        assert!(report.items[0].detail.starts_with("Online runs are not stopped by it yet"), "{:?}", report.items);
+        assert!(
+            report.items[0].detail.starts_with("Online runs are not stopped by the money limit yet"),
+            "{:?}",
+            report.items
+        );
         let with_tokens = CompatibilityFacts {
             abilities: AbilitiesInUse { token_limit: true, ..abilities },
             online,

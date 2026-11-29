@@ -15,6 +15,9 @@ export const deployProviderNames: Record<DeployProvider, string> = {
   kubernetes: 'Kubernetes',
 }
 
+/** The place each provider runs agents, in people's words (mirrors `place_name` in `src-tauri/src/deploy`). */
+export const deployPlaceNames: Record<DeployProvider, string> = { ...deployProviderNames, aws: 'AWS Lambda' }
+
 /**
  * Why online deploy can't be used yet (mirrors `NOT_AVAILABLE_MESSAGE` in `src-tauri/src/deploy`):
  * no graphrt release with `deploy --direct` and its server image is pinned in this app build.
@@ -253,8 +256,10 @@ export interface GoesWith {
   helpers: string[]
   /** The spending limit the online copy keeps; null without one or with tools that cannot carry it. */
   spending: SpendingLimit | null
-  /** The agent has a money limit that stays on this computer: online only its token part, if any, stops runs. */
+  /** The money part of its limit stays on this computer; the token part (`spending`) goes. */
   moneyLimitStays: boolean
+  /** It has a spending limit and none of it goes: online runs have no limit. */
+  limitStaysHere: boolean
   /** The agent (or a helper) remembers people. */
   remembers: boolean
   /** Whether this provider keeps what it remembers; null when the tools do not say. */

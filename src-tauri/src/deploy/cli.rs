@@ -349,15 +349,18 @@ pub fn abilities(executable: &Path) -> CliAbilities {
                 .and_then(|output| last_json_object(&output))
                 .filter(|result| result.get("action").and_then(serde_json::Value::as_str) == Some("capabilities"));
             let schema = answer.as_ref().and_then(|result| result.get("schema_version")?.as_u64());
-            if let Some(version) = schema.filter(|version| *version > 1) {
-                // Fields are only ever added within a schema: a newer one may have moved some.
-                log::warn!(
-                    "`graphrt deploy capabilities` of {} answers in schema {version}: only the fields of schema 1 \
-                     are read",
-                    executable.display()
-                );
-            }
-            let read = answer.map(|result| declared_targets(&result));
+            // Fields are only ever added within a schema: a newer one may have moved some, so
+            // its answer is not read (an unread answer, not older tools).
+            let read = match schema {
+                Some(version) if version > 1 => {
+                    log::warn!(
+                        "`graphrt deploy capabilities` of {} answers in schema {version}, this app reads schema 1",
+                        executable.display()
+                    );
+                    None
+                }
+                _ => answer.map(|result| declared_targets(&result)),
+            };
             let capabilities_unread = lists_capabilities && read.is_none();
             if capabilities_unread {
                 log::warn!(

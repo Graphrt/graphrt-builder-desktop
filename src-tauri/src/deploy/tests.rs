@@ -1949,17 +1949,24 @@ async fn memory_follows_the_helper_release_that_goes_online_and_a_new_key_ships_
     assert_eq!((outcome.memory_kept, outcome.memory_unconfirmed), (Some(false), false));
     assert!(!std::fs::read_to_string(calls.join("args-0")).unwrap().contains("--drop-store"));
 
-    // A paused helper does not keep a leaked key online: the new key redeploys the file that
-    // went online.
+    // A helper released since without memory, then paused, does not keep a leaked key online
+    // nor drop the store: the new key redeploys the file that went online, which remembers.
+    release_latest(&harness.db, &helper.id);
     harness.db.set_agent_status(&helper.id, crate::storage::models::AgentStatus::Paused).unwrap();
     let rotated = harness.service.rotate_api_key(&lead.id).await.unwrap();
     assert_eq!(rotated.problem, None);
-    assert!(std::fs::read_to_string(calls.join("args-1")).unwrap().contains("--rotate-api-key"));
+    let rotate_args = std::fs::read_to_string(calls.join("args-1")).unwrap();
+    assert!(rotate_args.contains("--rotate-api-key") && !rotate_args.contains("--drop-store"), "{rotate_args}");
     assert_eq!(std::fs::read(calls.join("shipped-1")).unwrap(), std::fs::read(calls.join("shipped-0")).unwrap());
 
-    // Taken offline, its agent files go.
+    // Taken offline, its agent files go. Until then only this user reads them.
     let shipped = harness.service.shipped_file(&lead.id, "v1");
     assert!(shipped.is_some());
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = harness.service.shipped_files_of(&lead.id).unwrap().join("v1");
+        assert_eq!(std::fs::metadata(folder).unwrap().permissions().mode() & 0o077, 0);
+    }
     harness.service.forget_shipped_files(&lead.id);
     assert!(harness.service.shipped_file(&lead.id, "v1").is_none());
 }
@@ -2088,4 +2095,71 @@ fn a_kept_file_says_whether_it_remembers_whatever_the_helpers_do_today() {
     std::fs::write(&plain, FLOW).unwrap();
     assert!(!agent_file::file_remembers(&plain).unwrap());
     assert!(agent_file::file_remembers(&folder.path().join("missing.grt")).is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_money_limit_never_counts_a_model_without_a_price_online() {
+    let mut harness = harness(FLOW);
+    let unpriced_flow = FLOW.replace("gpt-4o-mini", "gpt-9");
+    let lead = create_task(&harness.db, "Shop", &unpriced_flow);
+    release_latest(&harness.db, &lead.id);
+    let both = crate::engine::spending::SpendingLimit { max_total_tokens: Some(20_000), max_cost_micros: Some(50_000) };
+    crate::engine::spending::save(&harness.db, &lead.id, both).unwrap();
+    harness.credentials.set_api_key(ModelProvider::Openai, "sk").unwrap();
+    harness.credentials.set_deploy_secret("account:fly", r#"{"token":"t"}"#).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let calls = folder.path().join("calls");
+    harness.service =
+        harness.service.with_cli_executable(recording_tools_188(folder.path(), &calls, RESULT_KEEPS_MEMORY));
+
+    let report = harness.service.check_compatibility(&lead, &[], false).unwrap();
+    let ids: Vec<&str> = report.items.iter().map(|item| item.id.as_str()).collect();
+    assert!(ids.contains(&"ability:spending-unpriced") && !ids.contains(&"ability:spending-money"), "{ids:?}");
+    let goes_with = harness.service.review(&lead, &[], DeployProvider::Fly).unwrap().goes_with;
+    assert!(goes_with.money_limit_stays && !goes_with.limit_stays_here, "{goes_with:?}");
+
+    harness.service.deploy(&lead.id, fly_options(), &[], &ready_report()).await.unwrap();
+
+    let bundle = graphrt_bundle::Bundle::open(
+        &std::fs::read(calls.join("shipped-0")).unwrap(),
+        &graphrt_bundle::OpenOptions::default(),
+    )
+    .unwrap();
+    let limits = bundle.manifest().limits.unwrap();
+    assert_eq!((limits.max_total_tokens, limits.max_cost_micros), (Some(20_000), None));
+    assert!(bundle.providers_config().is_none(), "no money limit, no prices");
+
+    // A money limit alone: nothing of it goes, and the Review says so.
+    let money = crate::engine::spending::SpendingLimit { max_total_tokens: None, max_cost_micros: Some(50_000) };
+    crate::engine::spending::save(&harness.db, &lead.id, money).unwrap();
+    let goes_with = harness.service.review(&lead, &[], DeployProvider::Fly).unwrap().goes_with;
+    assert!(
+        goes_with.limit_stays_here && !goes_with.money_limit_stays && goes_with.spending.is_none(),
+        "{goes_with:?}"
+    );
+}
+
+#[test]
+fn a_classifier_on_a_model_without_a_price_is_named_and_local_models_count_for_agent_files() {
+    let yaml = r#"
+version: "1"
+name: sort
+graph:
+  nodes:
+    - { id: start, type: start, variables: [{ variable: question, type: paragraph, required: true }] }
+    - id: sort
+      type: question-classifier
+      model: { provider: openai, name: gpt-9 }
+      query_variable_selector: [start, question]
+      classes: [{ id: a, name: A }]
+    - { id: local, type: llm, model: { provider: ollama, name: llama3.2 }, prompt_template: [{ role: user, text: hi }] }
+    - { id: end, type: end, outputs: [] }
+  edges:
+    - { source: start, target: sort }
+    - { source: sort, target: local }
+    - { source: local, target: end }
+"#;
+    let found = crate::agent_graph::abilities::models_without_price_in(yaml).unwrap();
+    assert_eq!(found, ["openai/gpt-9", "ollama/llama3.2"]);
 }

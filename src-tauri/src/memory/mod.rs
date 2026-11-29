@@ -340,7 +340,9 @@ fn stored_users(agent_dir: &Path) -> StoredUsers {
             }
         };
         match serde_json::from_str::<NotesFile>(&text) {
-            Ok(NotesFile { user: Some(user) }) => found.users.push(user),
+            Ok(NotesFile { user: Some(user) }) => {
+                found.users.push(kept_user_id(&user, &entry.file_name().to_string_lossy()));
+            }
             Ok(NotesFile { user: None }) => {
                 log::warn!("{} names no person", notes_path.display());
                 found.incomplete = true;
@@ -352,6 +354,21 @@ fn stored_users(agent_dir: &Path) -> StoredUsers {
         }
     }
     found
+}
+
+/// The scoped id of a person whose notes are in the folder `folder` and name `user`.
+/// graphrt-memory names a scoped id's folder `sha256("scoped\0" + id)` and an id kept before
+/// ids carried their source `sha256(id)`. An older id that reads like a scoped one (`user/bob`,
+/// named by the app) is the older id of `api/user/bob`, never the scope `user/bob` of someone
+/// else: it is listed as that, so its notes are reached and erased where they are.
+fn kept_user_id(user: &str, folder: &str) -> String {
+    let older_folder = crate::plugins::archive::sha256_hex(user.as_bytes());
+    let reads_scoped = graphrt_core::memory::UserSource::split(user).is_some();
+    if reads_scoped && folder == older_folder {
+        graphrt_core::memory::UserSource::Api.scoped(user)
+    } else {
+        user.to_owned()
+    }
 }
 
 /// The people found in the store's folder; `incomplete` when some could not be read.

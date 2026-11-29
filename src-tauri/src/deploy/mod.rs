@@ -327,9 +327,11 @@ pub struct GoesWith {
     /// The spending limit the online copy keeps; `None` without one, or with tools that
     /// cannot carry it.
     pub spending: Option<crate::engine::spending::SpendingLimit>,
-    /// The agent has a money limit that stays on this computer (the tools take no prices
-    /// alone, or a model has no price): online only the token part, if any, stops runs.
+    /// The money part of the agent's limit stays on this computer (the tools take no prices
+    /// alone, or a model has no price); its token part (`spending`) goes.
     pub money_limit_stays: bool,
+    /// The agent has a spending limit and none of it goes: online runs have no limit.
+    pub limit_stays_here: bool,
     /// The agent (or a helper) remembers people.
     pub remembers: bool,
     /// Whether this provider keeps what it remembers; `None` when the tools do not say.
@@ -1197,11 +1199,11 @@ impl DeployService {
         let helpers = bundled.iter().map(|helper| helper.name.clone()).collect();
         let stored = crate::engine::spending::load_for_run(&self.db, &agent.id)?;
         let spending = self.limit_in_agent_file(&online, &bundled, &abilities, abilities.limits_in_bundle)?;
-        let money_limit_stays = stored.max_cost_micros.is_some()
-            && abilities.limits_in_bundle
-            && spending.is_none_or(|limit| limit.max_cost_micros.is_none());
+        let money_limit_stays =
+            stored.max_cost_micros.is_some() && spending.is_some_and(|limit| limit.max_cost_micros.is_none());
+        let limit_stays_here = stored != SpendingLimit::default() && spending.is_none();
         let memory_kept = abilities.memory.of(provider);
-        Ok(GoesWith { helpers, spending, money_limit_stays, remembers, memory_kept })
+        Ok(GoesWith { helpers, spending, money_limit_stays, limit_stays_here, remembers, memory_kept })
     }
 
     /// Whether deployments with `provider` have a store (AWS Lambda only with tools that say so).
@@ -1435,7 +1437,7 @@ impl DeployService {
                 .collect();
             return Err(AppError::InvalidInput(match blockers.as_slice() {
                 [] => "Fix the items in the checklist before putting it online".to_owned(),
-                titles => format!("Fix these first, then put it online: {}", titles.join(". ")),
+                titles => format!("Fix these first, then put it online: {}.", titles.join(". ")),
             }));
         }
         let options = DeployOptions {
@@ -1731,16 +1733,22 @@ impl DeployService {
         // The file that went online with this version: today's helpers, limit and checks do not
         // change what a new key redeploys. Versions put online before files were kept are
         // made again.
-        let (agent_file, remembers) = match self.shipped_file(agent_id, &version_label) {
-            // Whether it remembers is read from the file itself, not from today's helpers.
-            Some(path) => {
-                let remembers = agent_file::file_remembers(&path)?;
-                (path, remembers)
-            }
+        // Whether it remembers is read from the file itself, not from today's helpers.
+        let kept =
+            self.shipped_file(agent_id, &version_label).and_then(|path| match agent_file::file_remembers(&path) {
+                Ok(remembers) => Some((path, remembers)),
+                Err(error) => {
+                    log::warn!("the kept agent file of {agent_id} {version_label} can't be read ({error}): made again");
+                    None
+                }
+            });
+        let (agent_file, remembers) = match kept {
+            Some(kept) => kept,
             None => {
                 log::info!(
                     "the agent file of {agent_id} {version_label} was not kept: a new key puts it online made again"
                 );
+                self.rebuild_for_new_key(&agent, record.provider)?;
                 (self.write_deploy_file(&agent, work_dir.path())?, self.remembers_online(&agent)?)
             }
         };
@@ -2209,6 +2217,26 @@ impl DeployService {
         }
     }
 
+    /// Before a new key puts an agent file made again online (the one that went was not kept):
+    /// it must go as a deploy would, with all of its spending limit, or not at all, so a new
+    /// key never takes a limit away unsaid.
+    fn rebuild_for_new_key(&self, agent: &Agent, provider: DeployProvider) -> AppResult<()> {
+        self.refuse_what_cannot_go(agent, provider)?;
+        let abilities = self.cli_abilities();
+        let online = self.online_agent(agent)?;
+        let helpers = self.bundled_helpers(&online)?;
+        let stored = crate::engine::spending::load_for_run(&self.db, &agent.id)?;
+        let carried = self.limit_in_agent_file(&online, &helpers, &abilities, abilities.limits_in_bundle)?;
+        if stored != SpendingLimit::default() && carried != Some(stored) {
+            return Err(AppError::InvalidInput(
+                "A new key would put it online without all of its spending limit: put it online again first, \
+                 then make a new key"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// What the installed tools cannot put online, checked again when it goes (the check ran
     /// before Review downloaded the tools, or an update skipped it): helpers the agent file
     /// cannot carry, and memory where the place refuses it.
@@ -2216,6 +2244,14 @@ impl DeployService {
         let abilities = self.cli_abilities();
         let online = self.online_agent(agent)?;
         let asks_helpers = !crate::agent_graph::abilities::listed_helpers(&online.flow_yaml)?.is_empty();
+        let uses_abilities = asks_helpers
+            || self.remembers_online(agent)?
+            || crate::engine::spending::load_for_run(&self.db, &agent.id)? != SpendingLimit::default();
+        if abilities.capabilities_unread && uses_abilities {
+            return Err(AppError::InvalidInput(
+                "The graphrt tools didn't say what they can put online: try again in a moment".into(),
+            ));
+        }
         if asks_helpers && !abilities.helpers_in_bundle {
             return Err(AppError::InvalidInput(
                 "The installed graphrt tools can't start helper agents online yet: turn off \"Ask other agents for \
