@@ -930,6 +930,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_capabilities_command_wins_over_the_help_text() {
         let temp = tempfile::tempdir().unwrap();

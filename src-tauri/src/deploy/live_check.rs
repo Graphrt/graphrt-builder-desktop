@@ -266,6 +266,7 @@ fn live_export_helpers_and_limits() {
     let path = service.export_agent_file(&lead.id, &bundles.join("shop-assistant.grt")).unwrap();
     println!("{}\nhelper id: {}", path.display(), helper.id);
     // What Put it online ships with the tools at GRAPHRT_LIVE_CLI (their capabilities decide).
+    #[cfg(unix)]
     if let Ok(cli) = std::env::var("GRAPHRT_LIVE_CLI") {
         let service = service.with_cli_executable(PathBuf::from(cli));
         let released = db.released_agent(&lead.id).unwrap();
