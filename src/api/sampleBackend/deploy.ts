@@ -397,6 +397,7 @@ function ownServerInstructions(agentId: string, requested: OnlineFeatures): OwnS
     whatsappWebhook: features.whatsapp ? 'https://<the address of this server>/v1/channels/whatsapp/webhook' : null,
     teamsEndpoint: features.teams ? 'https://<the address of this server>/v1/channels/teams/webhook' : null,
     bundleEnv: [],
+    bundleEnvCredentials: [],
   }
 }
 

@@ -265,6 +265,9 @@ pub struct OwnServerInstructions {
     /// The settings the agent (and its helpers) declare, which the server gives the agent file
     /// by name (`GRAPHRT_BUNDLE_ENV`): a server gives an agent file no setting it does not name.
     pub bundle_env: Vec<String>,
+    /// Those of [`Self::bundle_env`] the server counts as its own credentials, which the command
+    /// also allows (`--bundle-env-allow-credential`): the agent file can send them anywhere.
+    pub bundle_env_credentials: Vec<String>,
 }
 
 /// The newest graphrt release that does NOT have the chat page, the phone page and their
@@ -312,12 +315,15 @@ pub fn agent_file_stem(agent_name: &str) -> String {
 /// @param bundle_env - the variables the agent's workflows declare, named for the agent file
 ///   (`GRAPHRT_BUNDLE_ENV`, graphrt#194: a server gives a bundle none it does not name; older
 ///   servers ignore the variable) (&[String])
+/// @param bundle_env_credentials - those the server counts as its credentials, allowed by a flag
+///   only servers from graphrt#194 on know (empty for tools that do not say) (&[String])
 pub fn own_server_instructions(
     file_name: &str,
     features: &OnlineFeatures,
     model_key_names: &[String],
     chat_title: Option<&str>,
     bundle_env: &[String],
+    bundle_env_credentials: &[String],
 ) -> OwnServerInstructions {
     let mut lines = vec![format!("docker run -d --name {file_name} -p 8080:8080 \\")];
     lines.push("  -v \"$PWD/bundles:/workflows:ro\" \\".to_owned());
@@ -355,16 +361,17 @@ pub fn own_server_instructions(
     } else {
         GRAPHRT_IMAGE.to_owned()
     };
-    let channels: Vec<String> = [("whatsapp", features.whatsapp), ("teams", features.teams)]
+    let mut flags: Vec<String> = [("whatsapp", features.whatsapp), ("teams", features.teams)]
         .iter()
         .filter(|(_, on)| *on)
         .map(|(kind, _)| format!(" --channel {kind}={file_name}"))
         .collect();
-    lines.push(if channels.is_empty() {
+    flags.extend(bundle_env_credentials.iter().map(|name| format!(" --bundle-env-allow-credential {name}")));
+    lines.push(if flags.is_empty() {
         image
     } else {
-        // The image's own command, plus the channels (`graphrt serve` reads them from no variable).
-        format!("{image} \\\n  serve /workflows --addr 0.0.0.0:8080{}", channels.concat())
+        // The image's own command, plus what `graphrt serve` reads from no variable.
+        format!("{image} \\\n  serve /workflows --addr 0.0.0.0:8080{}", flags.concat())
     });
     OwnServerInstructions {
         command: lines.join("\n"),
@@ -378,12 +385,39 @@ pub fn own_server_instructions(
             .teams
             .then(|| "https://<the address of this server>/v1/channels/teams/webhook".to_owned()),
         bundle_env: bundle_env.to_vec(),
+        bundle_env_credentials: bundle_env_credentials.to_vec(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_the_server_counts_as_its_credentials_are_allowed_by_name_in_the_command() {
+        let names = ["SHOP_REGION".to_owned(), "GITHUB_TOKEN".to_owned()];
+        let instructions = own_server_instructions(
+            "shop",
+            &OnlineFeatures::default(),
+            &[],
+            None,
+            &names,
+            &["GITHUB_TOKEN".to_owned()],
+        );
+        assert!(
+            instructions.command.contains("-e GRAPHRT_BUNDLE_ENV=SHOP_REGION,GITHUB_TOKEN \\"),
+            "{}",
+            instructions.command
+        );
+        assert!(
+            instructions
+                .command
+                .ends_with("serve /workflows --addr 0.0.0.0:8080 --bundle-env-allow-credential GITHUB_TOKEN"),
+            "{}",
+            instructions.command
+        );
+        assert_eq!(instructions.bundle_env_credentials, ["GITHUB_TOKEN".to_owned()]);
+    }
 
     fn everything() -> OnlineFeatures {
         OnlineFeatures {
@@ -499,6 +533,7 @@ mod tests {
             &["OPENAI_API_KEY".to_owned()],
             None,
             &[],
+            &[],
         );
         assert!(plain.command.ends_with("ghcr.io/graphrt/graphrt"), "{}", plain.command);
         assert!(plain.command.contains("-e OPENAI_API_KEY=<your key>"));
@@ -506,7 +541,7 @@ mod tests {
         assert_eq!((plain.needs_graphrt_newer_than, plain.chat_address, plain.phone_address), (None, None, None));
 
         let full =
-            own_server_instructions("menu-chatbot", &everything().checked().unwrap(), &[], Some("Toko Roti"), &[]);
+            own_server_instructions("menu-chatbot", &everything().checked().unwrap(), &[], Some("Toko Roti"), &[], &[]);
         for expected in [
             "-v menu-chatbot-store:/data",
             "-e GRAPHRT_CHAT=menu-chatbot",

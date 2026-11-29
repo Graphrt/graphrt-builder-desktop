@@ -226,6 +226,8 @@ export interface OwnServerInstructions {
   teamsEndpoint: string | null
   /** The settings the agent and its helpers read, which the server names for the agent file (GRAPHRT_BUNDLE_ENV). */
   bundleEnv: string[]
+  /** Those of `bundleEnv` the server counts as its credentials, also allowed by name in the command. */
+  bundleEnvCredentials: string[]
 }
 
 export interface DeployReview {

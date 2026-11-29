@@ -605,7 +605,7 @@ impl DeployService {
         let Some(executable) = self.installed_cli() else {
             return cli::CliAbilities { not_installed: true, ..cli::CliAbilities::default() };
         };
-        let cached = self.cli_features.lock().ok().and_then(|cache| cache.get(&executable).copied());
+        let cached = self.cli_features.lock().ok().and_then(|cache| cache.get(&executable).cloned());
         if let Some((known, asked)) = cached {
             if !known.capabilities_unread || asked.elapsed() < UNREAD_ABILITIES_TTL {
                 return known;
@@ -613,7 +613,7 @@ impl DeployService {
         }
         let abilities = cli::abilities(&executable);
         if let Ok(mut cache) = self.cli_features.lock() {
-            cache.insert(executable, (abilities, std::time::Instant::now()));
+            cache.insert(executable, (abilities.clone(), std::time::Instant::now()));
         }
         abilities
     }
@@ -1340,12 +1340,16 @@ impl DeployService {
     ) -> AppResult<OwnServerInstructions> {
         let key_names: Vec<String> = self.keys_for(agent, requirements)?.into_iter().map(|key| key.env_name).collect();
         let title = self.chat_title(agent)?;
+        let bundle_env = self.bundle_env_names(agent)?;
+        let rules = self.cli_abilities().credentials;
+        let credentials: Vec<String> = bundle_env.iter().filter(|name| rules.covers(name)).cloned().collect();
         Ok(online::own_server_instructions(
             &online::agent_file_stem(&agent.name),
             &features.checked()?,
             &key_names,
             title.as_deref(),
-            &self.bundle_env_names(agent)?,
+            &bundle_env,
+            &credentials,
         ))
     }
 
