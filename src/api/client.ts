@@ -1,3 +1,4 @@
+import { getHost, isTauriWindow, type ProgressChannel } from '@/host'
 import { messages } from '@/i18n'
 import { genericErrorMessage } from '@/lib/errors'
 import type { GraphProblem } from './agentGraphTypes'
@@ -7,7 +8,7 @@ import type { BackendErrorCode } from './types'
 /**
  * Low-level bridge to the Rust backend.
  *
- * In the desktop app every call goes through Tauri `invoke`. In the browser
+ * Every call goes through the host (`src/host`): Tauri `invoke` in the desktop app. In the browser
  * (`pnpm dev`) and in tests there is no backend, so feature modules fall back to
  * sample data: they check `__SAMPLE_BACKEND__ && !isDesktopApp()` and return mocks
  * instead. `__SAMPLE_BACKEND__` is a build-time constant (see vite.config.ts), false in
@@ -16,7 +17,7 @@ import type { BackendErrorCode } from './types'
 
 /** True inside the Tauri window; false in a plain browser or jsdom. */
 export function isDesktopApp(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+  return isTauriWindow()
 }
 
 /** `version_conflict`: the edit was made on `baseVersion`, the agent is at `latestVersion` now. */
@@ -224,15 +225,14 @@ export function toBackendError(rawError: unknown): BackendError {
 }
 
 /**
- * Calls a Tauri command. Argument keys are camelCase (Tauri converts them to the
- * Rust snake_case parameters).
+ * Calls a backend command through the host. Argument keys are camelCase (Tauri converts
+ * them to the Rust snake_case parameters).
  *
  * @throws BackendError - with the command's error code
  */
 export async function callBackend<Result>(command: string, commandArguments?: Record<string, unknown>): Promise<Result> {
-  const { invoke } = await import('@tauri-apps/api/core')
   try {
-    return await invoke<Result>(command, commandArguments)
+    return await getHost().invoke<Result>(command, commandArguments)
   } catch (rawError) {
     throw toBackendError(rawError)
   }
@@ -244,14 +244,10 @@ export async function callBackend<Result>(command: string, commandArguments?: Re
  */
 export async function listenToBackend<Payload>(eventName: string, onPayload: (payload: Payload) => void): Promise<() => void> {
   if (__SAMPLE_BACKEND__ && !isDesktopApp()) return () => {}
-  const { listen } = await import('@tauri-apps/api/event')
-  return listen<Payload>(eventName, (event) => onPayload(event.payload))
+  return getHost().listen<Payload>(eventName, onPayload)
 }
 
-/** Creates a Tauri channel for per-call progress (e.g. building an agent). */
-export async function createProgressChannel<Message>(onMessage: (message: Message) => void) {
-  const { Channel } = await import('@tauri-apps/api/core')
-  const channel = new Channel<Message>()
-  channel.onmessage = onMessage
-  return channel
+/** Creates a channel for per-call progress (e.g. building an agent). */
+export function createProgressChannel<Message>(onMessage: (message: Message) => void): Promise<ProgressChannel<Message>> {
+  return getHost().createProgressChannel(onMessage)
 }

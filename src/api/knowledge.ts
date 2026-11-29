@@ -11,6 +11,7 @@ import type {
   KnowledgeSource,
   KnowledgeSourceKind,
 } from './knowledgeTypes'
+import { getHost } from '@/host'
 import { messages } from '@/i18n'
 
 /**
@@ -125,14 +126,11 @@ export function subscribeToKnowledgeEvents(onKnowledgeEvent: (event: KnowledgeEv
  * @returns Absolute paths, empty when the picker was closed
  */
 export async function pickKnowledgeFiles(title: string): Promise<string[]> {
-  const { open } = await import('@tauri-apps/plugin-dialog')
-  const picked = await open({
+  return getHost().dialogs.open({
     title,
     multiple: true,
     filters: [{ name: messages().lib.documentsFilter, extensions: [...SUPPORTED_KNOWLEDGE_EXTENSIONS] }],
   })
-  if (!picked) return []
-  return Array.isArray(picked) ? picked : [picked]
 }
 
 /**
@@ -141,9 +139,8 @@ export async function pickKnowledgeFiles(title: string): Promise<string[]> {
  * @returns The absolute path, or null when the picker was closed
  */
 export async function pickKnowledgeFolder(title: string): Promise<string | null> {
-  const { open } = await import('@tauri-apps/plugin-dialog')
-  const picked = await open({ title, directory: true, multiple: false, recursive: true })
-  return typeof picked === 'string' ? picked : null
+  const [picked = null] = await getHost().dialogs.open({ title, directory: true, multiple: false, recursive: true })
+  return picked
 }
 
 /** True for text that looks like an http(s) link. */

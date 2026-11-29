@@ -30,6 +30,7 @@ import type {
 import { sampleDeployBackend, subscribeToSampleDeployEvents } from './sampleBackend/deploy'
 import { samplePhoneAccessBackend } from './sampleBackend/phoneAccess'
 import type { Agent } from './types'
+import { getHost } from '@/host'
 import { messages } from '@/i18n'
 
 /**
@@ -221,16 +222,15 @@ export function revokePairedDevice(target: OnlineTarget, deviceId: string): Prom
 /** Asks where to save the agent file (desktop); a sample path in the preview. */
 export async function pickAgentFileSavePath(suggestedName: string): Promise<string | null> {
   if (useSample()) return `~/Downloads/${suggestedName}.grt`
-  const [{ save }, { downloadDir, join }] = await Promise.all([import('@tauri-apps/plugin-dialog'), import('@tauri-apps/api/path')])
-  const chosenPath = await save({
+  const host = getHost()
+  return host.dialogs.save({
     title: messages().lib.saveAgentFile,
-    defaultPath: await join(await downloadDir(), `${suggestedName}.grt`),
+    defaultPath: await host.paths.inDownloads(`${suggestedName}.grt`),
     filters: [
       { name: messages().lib.agentFileFilter, extensions: ['grt'] },
       { name: 'YAML', extensions: ['yaml'] },
     ],
   })
-  return chosenPath ?? null
 }
 
 export function openDeployLink(link: DeployLink): Promise<void> {
