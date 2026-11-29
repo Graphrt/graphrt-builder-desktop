@@ -39,7 +39,7 @@ function HighlightedText({ text, terms }: { text: string; terms: string[] }) {
     <>
       {splitMatches(text, terms).map((part, index) =>
         part.isMatch ? (
-          <mark key={index} className="rounded-[3px] bg-amber-soft px-0.5 text-ink">
+          <mark key={index} className="rounded-[3px] bg-amber-soft text-ink [box-decoration-break:clone]">
             {part.text}
           </mark>
         ) : (
