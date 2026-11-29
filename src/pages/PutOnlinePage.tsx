@@ -243,7 +243,11 @@ export function PutOnlinePage() {
                   return
                 }
                 setLoadError(null)
+                // Still "installing" (no second download) while it is read again.
+                setReview({ ...review, cli: { ...cli, status: 'installing' } })
                 loadReview(review.provider).catch((error: unknown) => {
+                  // Back as it was: the download can be asked again, the old Review not confirmed.
+                  setReview(review)
                   if (isBackendErrorWithCode(error, 'needs_release')) setNeedsRelease(true)
                   else setLoadError(plainErrorMessage(error))
                 })

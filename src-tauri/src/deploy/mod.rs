@@ -124,6 +124,7 @@ fn online_support(abilities: &cli::CliAbilities) -> OnlineSupport {
         prices: abilities.prices_only,
         memory: abilities.memory,
         unread: abilities.capabilities_unread,
+        newer: abilities.capabilities_newer,
         tools_missing: abilities.not_installed,
     }
 }
@@ -1201,7 +1202,9 @@ impl DeployService {
         let spending = self.limit_in_agent_file(&online, &bundled, &abilities, abilities.limits_in_bundle)?;
         let money_limit_stays =
             stored.max_cost_micros.is_some() && spending.is_some_and(|limit| limit.max_cost_micros.is_none());
-        let limit_stays_here = stored != SpendingLimit::default() && spending.is_none();
+        // Said only once the tools answered: before, the Review is read again after the download.
+        let known = !abilities.not_installed && !abilities.capabilities_unread;
+        let limit_stays_here = known && stored != SpendingLimit::default() && spending.is_none();
         let memory_kept = abilities.memory.of(provider);
         Ok(GoesWith { helpers, spending, money_limit_stays, limit_stays_here, remembers, memory_kept })
     }
@@ -1742,14 +1745,14 @@ impl DeployService {
                     None
                 }
             });
-        let (agent_file, remembers) = match kept {
-            Some(kept) => kept,
+        let (agent_file, remembers, rebuilt_note) = match kept {
+            Some((path, remembers)) => (path, remembers, None),
             None => {
                 log::info!(
                     "the agent file of {agent_id} {version_label} was not kept: a new key puts it online made again"
                 );
-                self.rebuild_for_new_key(&agent, record.provider)?;
-                (self.write_deploy_file(&agent, work_dir.path())?, self.remembers_online(&agent)?)
+                let note = self.rebuild_for_new_key(&agent, record.provider)?;
+                (self.write_deploy_file(&agent, work_dir.path())?, self.remembers_online(&agent)?, note)
             }
         };
         let request = DeployRequest {
@@ -1807,6 +1810,11 @@ impl DeployService {
         };
         self.save_api_key(agent_id, &api_key)?;
         let view = self.view(agent_id)?.ok_or_else(|| AppError::Internal("deployment lost".into()))?;
+        // A file made again goes as a deploy would today: say what of the limit stays here.
+        let problem = match (problem, rebuilt_note) {
+            (Some(problem), Some(note)) => Some(format!("{problem} {note}")),
+            (problem, note) => problem.or(note),
+        };
         Ok(RotatedApiKey { view, api_key, problem })
     }
 
@@ -2218,23 +2226,22 @@ impl DeployService {
     }
 
     /// Before a new key puts an agent file made again online (the one that went was not kept):
-    /// it must go as a deploy would, with all of its spending limit, or not at all, so a new
-    /// key never takes a limit away unsaid.
-    fn rebuild_for_new_key(&self, agent: &Agent, provider: DeployProvider) -> AppResult<()> {
+    /// it goes as a deploy would today, refused where a deploy is. The note says what of the
+    /// spending limit stays on this computer, if any, so a new key never changes it unsaid.
+    fn rebuild_for_new_key(&self, agent: &Agent, provider: DeployProvider) -> AppResult<Option<String>> {
         self.refuse_what_cannot_go(agent, provider)?;
         let abilities = self.cli_abilities();
         let online = self.online_agent(agent)?;
         let helpers = self.bundled_helpers(&online)?;
         let stored = crate::engine::spending::load_for_run(&self.db, &agent.id)?;
         let carried = self.limit_in_agent_file(&online, &helpers, &abilities, abilities.limits_in_bundle)?;
-        if stored != SpendingLimit::default() && carried != Some(stored) {
-            return Err(AppError::InvalidInput(
-                "A new key would put it online without all of its spending limit: put it online again first, \
-                 then make a new key"
-                    .into(),
-            ));
+        if stored == SpendingLimit::default() || carried == Some(stored) {
+            return Ok(None);
         }
-        Ok(())
+        Ok(Some(match carried {
+            Some(_) => "Online, runs stop at its token limit: its money limit applies on this computer only.".into(),
+            None => "Its spending limit applies on this computer only, so online runs have no limit.".into(),
+        }))
     }
 
     /// What the installed tools cannot put online, checked again when it goes (the check ran
@@ -2248,9 +2255,11 @@ impl DeployService {
             || self.remembers_online(agent)?
             || crate::engine::spending::load_for_run(&self.db, &agent.id)? != SpendingLimit::default();
         if abilities.capabilities_unread && uses_abilities {
-            return Err(AppError::InvalidInput(
-                "The graphrt tools didn't say what they can put online: try again in a moment".into(),
-            ));
+            return Err(AppError::InvalidInput(if abilities.capabilities_newer {
+                "The graphrt tools are newer than this app reads: update the app, then put it online".into()
+            } else {
+                "The graphrt tools didn't say what they can put online: try again in a moment".into()
+            }));
         }
         if asks_helpers && !abilities.helpers_in_bundle {
             return Err(AppError::InvalidInput(

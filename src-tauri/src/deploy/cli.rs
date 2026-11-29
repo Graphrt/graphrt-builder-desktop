@@ -333,6 +333,8 @@ pub struct CliAbilities {
     /// No graphrt tools are downloaded yet (Review downloads them): what they can put online
     /// is not known, which is not the same as older tools.
     pub not_installed: bool,
+    /// The capabilities answer is in a newer schema than this app reads (so `capabilities_unread`).
+    pub capabilities_newer: bool,
 }
 
 /// Runs `graphrt deploy --help` and reads what the tools can do. Nothing when the tools do
@@ -361,6 +363,7 @@ pub fn abilities(executable: &Path) -> CliAbilities {
                 }
                 _ => answer.map(|result| declared_targets(&result)),
             };
+            let capabilities_newer = schema.is_some_and(|version| version > 1);
             let capabilities_unread = lists_capabilities && read.is_none();
             if capabilities_unread {
                 log::warn!(
@@ -384,6 +387,7 @@ pub fn abilities(executable: &Path) -> CliAbilities {
                 memory: declared.memory,
                 capabilities_unread,
                 not_installed: false,
+                capabilities_newer,
             }
         }
         // Tools that do not start say nothing: asked again, not taken as older tools.

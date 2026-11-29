@@ -112,8 +112,8 @@ function CliDownload({ cli, onCliChanged }: { cli: CliInfo; onCliChanged: (cli: 
     <div className={joinClassNames('flex flex-wrap items-center gap-3 rounded-[12px] border px-4 py-3', cli.status === 'not_available' ? 'border-line bg-subtle' : 'border-brand-line bg-brand-tint')}>
       <span className="min-w-0 flex-[1_1_280px] text-[13px] leading-normal text-ink-2">{describeCliNeed(cli)}</span>
       {cli.status !== 'not_available' && (
-        <Button size="sm" variant="secondary" onClick={() => void install()} disabled={isInstalling}>
-          {isInstalling ? messages().deploy.downloading : messages().deploy.allowDownload}
+        <Button size="sm" variant="secondary" onClick={() => void install()} disabled={isInstalling || cli.status === 'installing'}>
+          {isInstalling || cli.status === 'installing' ? messages().deploy.downloading : messages().deploy.allowDownload}
         </Button>
       )}
       {errorMessage && (

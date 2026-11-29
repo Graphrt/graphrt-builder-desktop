@@ -1527,6 +1527,12 @@ esac"#,
     let limits = bundle.manifest().limits.unwrap();
     assert_eq!((limits.max_total_tokens, limits.max_cost_micros), (Some(20_000), None));
     assert!(bundle.providers_config().is_none(), "a providers entry would replace the server's own");
+
+    // A new key whose file was not kept makes it again as a deploy would, and says so.
+    harness.service.forget_shipped_files(&lead.id);
+    let rotated = harness.service.rotate_api_key(&lead.id).await.unwrap();
+    let note = rotated.problem.expect("what stays here is said");
+    assert!(note.contains("money limit applies on this computer only"), "{note}");
 }
 
 #[cfg(unix)]
@@ -2162,4 +2168,39 @@ graph:
 "#;
     let found = crate::agent_graph::abilities::models_without_price_in(yaml).unwrap();
     assert_eq!(found, ["openai/gpt-9", "ollama/llama3.2"]);
+}
+
+#[test]
+fn before_the_tools_download_the_review_does_not_say_the_limit_stays_here() {
+    let harness = harness(FLOW);
+    let lead = create_task(&harness.db, "Shop", FLOW);
+    let limit = crate::engine::spending::SpendingLimit { max_total_tokens: Some(20_000), max_cost_micros: None };
+    crate::engine::spending::save(&harness.db, &lead.id, limit).unwrap();
+
+    let goes_with = harness.service.review(&lead, &[], DeployProvider::Fly).unwrap().goes_with;
+
+    assert!(
+        !goes_with.limit_stays_here && !goes_with.money_limit_stays && goes_with.spending.is_none(),
+        "{goes_with:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn tools_newer_than_the_app_reads_ask_for_an_app_update() {
+    let mut harness = harness(FLOW);
+    let folder = tempfile::tempdir().unwrap();
+    let script = r#"case "$2" in
+  --help) echo 'capabilities  What each target offers' ;;
+  capabilities) echo '{"type":"result","action":"capabilities","schema_version":2,"targets":[]}' ;;
+esac"#;
+    harness.service = harness.service.with_cli_executable(fake_cli(folder.path(), script));
+    harness.credentials.set_api_key(ModelProvider::Openai, "sk").unwrap();
+    let helper = create_task(&harness.db, "Stock checker", HELPER_FLOW);
+    let lead = create_task(&harness.db, "Shop", &lead_asking(&helper.id));
+
+    let report = harness.service.check_compatibility(&lead, &[], false).unwrap();
+
+    let unread = report.items.iter().find(|item| item.id == "ability:tools-unread").expect("blocks");
+    assert!(unread.detail.contains("Update the app"), "{}", unread.detail);
 }

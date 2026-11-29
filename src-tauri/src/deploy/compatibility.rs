@@ -80,6 +80,8 @@ pub struct OnlineSupport {
     /// The tools did not say what they carry (their answer could not be read): nothing about
     /// the abilities can be told, which is not the same as older tools.
     pub unread: bool,
+    /// The answer is in a newer schema than this app reads (with `unread`): updating the app helps.
+    pub newer: bool,
     /// No graphrt tools are downloaded yet: what they carry is known after Review downloads
     /// them, and the deploy checks it again.
     pub tools_missing: bool,
@@ -341,9 +343,15 @@ fn ability_items(facts: &CompatibilityFacts) -> Vec<CompatibilityItem> {
             "ability:tools-unread",
             CompatibilityLevel::Blocker,
             "The graphrt tools didn't say what they can put online".into(),
-            "So it can't be told whether its helpers, spending limit and memory go with it. Check again in a moment, \
-             or download the graphrt tools again in Settings."
-                .into(),
+            if online.newer {
+                "They are newer than this app reads, so it can't be told whether its helpers, spending limit and \
+                 memory go with it. Update the app, then check again."
+                    .into()
+            } else {
+                "So it can't be told whether its helpers, spending limit and memory go with it. Check again in a \
+                 moment, or download the graphrt tools again in Settings."
+                    .into()
+            },
         ));
         return items;
     }
