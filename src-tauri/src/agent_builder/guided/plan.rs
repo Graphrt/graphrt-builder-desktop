@@ -500,10 +500,69 @@ pub(super) fn normalize(raw: RawPlan, rules: &PlanRules<'_>) -> Result<Plan, Str
             continue;
         }
         let title = if title.is_empty() { "Write the result".to_owned() } else { title };
-        steps.push(PlanStep::Write { title, instruction });
+        // A writing step that names an offered operation that sends (`"kind": "write",
+        // "operation": "email.send_email"`, llama3.2) sends what it wrote, after the person
+        // approves it. Only sending counts: the plan schema has an `operation` in every step, and
+        // llama3.2 also filled it with an offered reading operation it never meant to run
+        // (`computer-control.click_at` for "read the web page at a link I give").
+        // And only when the job's own words say it sends: llama3.2 also put `computer-control.
+        // click_at` (a click counts as changing something) in the steps of "read the web page at
+        // a link I give and summarize it".
+        let says_it_sends = raw.job_words.send.chars().filter(|character| character.is_alphanumeric()).count() >= 3;
+        let named =
+            operation.filter(|operation| kind == "write" && operation.sends && rules.allows_approvals && says_it_sends);
+        steps.push(PlanStep::Write { title, instruction: instruction.clone() });
+        if let Some(operation) = named {
+            steps.push(PlanStep::Use {
+                title: operation.title.clone(),
+                instruction: format!("{}: send what was written", operation.title),
+                operation: operation.kind.clone(),
+                fields: BTreeMap::new(),
+            });
+        }
     }
     // The model says the job needs facts from outside and planned no step that gets them
     // (it would write them from memory): the best offered operation that reads gets them.
+    // The same operation twice in a row (a writing step named it and the plan's own next step
+    // runs it) runs once.
+    steps.dedup_by(|later, earlier| {
+        matches!((&*later, &*earlier), (PlanStep::Use { operation: a, .. }, PlanStep::Use { operation: b, .. }) if a == b)
+    });
+    // A writing step whose instruction names an offered operation ("Get the latest rate from
+    // https://currency-rates.get_latest_rates") gets that operation's step before it: llama3.2
+    // wrote the operation into the instruction and planned no step that runs it.
+    let mut index = 0;
+    while index < steps.len() {
+        let named = match &steps[index] {
+            PlanStep::Write { instruction, .. } => {
+                let lowered = instruction.to_lowercase();
+                rules.operations.iter().find(|operation| {
+                    !operation.sends
+                        && lowered.contains(&operation.kind.to_lowercase())
+                        && may_read_for(operation, &raw.job_words, &inputs)
+                })
+            }
+            _ => None,
+        };
+        let already_runs = named.is_some_and(|operation| {
+            steps.iter().any(|step| matches!(step, PlanStep::Use { operation: used, .. } if used == &operation.kind))
+        });
+        if let (Some(operation), false) = (named, already_runs) {
+            let instruction = plain_text(&raw.summary);
+            let instruction = if instruction.is_empty() { operation.title.clone() } else { instruction };
+            steps.insert(
+                index,
+                PlanStep::Use {
+                    title: operation.title.clone(),
+                    instruction,
+                    operation: operation.kind.clone(),
+                    fields: BTreeMap::new(),
+                },
+            );
+            index += 1;
+        }
+        index += 1;
+    }
     // Not when the job's own words say the person gives the text to work on: llama3.2 said
     // "looks up the web" for "summarize the meeting notes I paste, then send it by email",
     // and the best reading operation offered was `email.list_messages`.
@@ -559,6 +618,16 @@ pub(super) fn normalize(raw: RawPlan, rules: &PlanRules<'_>) -> Result<Plan, Str
         job_words,
         job: String::new(),
     })
+}
+
+/// Whether the app may add a step that reads with `operation` for a plan: not when the job's
+/// own words say the person gives the text, nor when an input already holds what it reads
+/// (the meeting notes a person pastes are not a recording to fetch; llama3.2 named
+/// `meeting-notes.transcribe` for "summarize the meeting notes I paste" and the step asked
+/// for a meeting id).
+fn may_read_for(operation: &OfferedOperation, job_words: &JobWords, inputs: &[PlanInput]) -> bool {
+    let text_is_given = job_words.given.chars().filter(|character| character.is_alphanumeric()).count() >= 3;
+    !text_is_given && !reads_what_an_input_holds(operation, inputs)
 }
 
 /// Whether the plan must end on a writing step it does not have: when what it found last
@@ -620,7 +689,25 @@ pub(super) fn normalize_fields(
         serde_json::from_str(json_object(reply)?).map_err(|error| format!("the reply was not valid JSON ({error})"))?;
     let mut fields = BTreeMap::new();
     for field in &operation.fields {
+        // A placeholder that names neither an input nor an earlier step never reaches the
+        // agent: the model is asked again (a recipient is the app's choice anyway).
+        let decides_itself = operation.sends
+            && [RECIPIENT_FIELDS, MESSAGE_FIELDS, SINGLE_LINE_FIELDS]
+                .iter()
+                .any(|names| names.contains(&field.name.as_str()));
+        if let (false, Some(serde_json::Value::String(text))) = (decides_itself, given.get(&field.name)) {
+            if let Some(unknown) = unresolved_placeholder(text, plan, step_index) {
+                let known: Vec<String> = plan.inputs.iter().map(|input| format!("{{{}}}", input.name)).collect();
+                let known = if known.is_empty() { "none".to_owned() } else { known.join(", ") };
+                return Err(format!(
+                    "the field \"{}\" names {{{unknown}}}, which is neither an input nor an earlier step; write the \
+                     value itself or use an input ({known})",
+                    field.name
+                ));
+            }
+        }
         let value = given.get(&field.name).and_then(|value| typed_value(value, field.field_type, plan, step_index));
+        let value = value.map(|value| one_code(value, field, plan));
         let value = value.map(|value| without_copied_description(value, &field.description));
         let value = if operation.sends { guarded_sending_value(field, value, plan, step_index) } else { value };
         match value {
@@ -833,18 +920,68 @@ fn guarded_sending_value(
     value
 }
 
+/// The input a sending step's required recipient field reads, for a plan that has none:
+/// `None` when the operation has no required recipient field.
+pub(super) fn recipient_input_for(operation: &OfferedOperation) -> Option<PlanInput> {
+    let field =
+        operation.fields.iter().find(|field| field.required && RECIPIENT_FIELDS.contains(&field.name.as_str()))?;
+    Some(PlanInput {
+        name: format!("{}_address", field.name),
+        label: "Send to (address)".to_owned(),
+        long_text: false,
+        value: String::new(),
+    })
+}
+
+/// The one input whose name or label says it holds whom to send to (an email address, a phone
+/// number, a recipient), unlike a place's address or a number to work with.
+pub(super) fn recipient_input(plan: &Plan) -> Option<&str> {
+    match plan.inputs.iter().filter(|input| names_a_recipient(input)).collect::<Vec<_>>().as_slice() {
+        [only] => Some(only.name.as_str()),
+        _ => None,
+    }
+}
+
 /// The one input that holds an address or a number to send to, by its name or label.
-fn address_input(plan: &Plan) -> Option<&str> {
+pub(super) fn address_input(plan: &Plan) -> Option<&str> {
     let holds_an_address = |input: &&PlanInput| {
         format!("{} {}", input.name, input.label)
             .to_lowercase()
             .split(|character: char| !character.is_alphanumeric())
             .any(|word| ADDRESS_INPUT_WORDS.contains(&word))
     };
-    match plan.inputs.iter().filter(holds_an_address).collect::<Vec<_>>().as_slice() {
+    let candidates: Vec<&PlanInput> = plan.inputs.iter().filter(holds_an_address).collect();
+    // Several: an address is one line, and an input that names a recipient (email, phone)
+    // wins over one that only says "address" (llama3.2's "the address I give" text input).
+    let short: Vec<&PlanInput> = candidates.iter().copied().filter(|input| !input.long_text).collect();
+    match short.as_slice() {
+        [only] => return Some(only.name.as_str()),
+        [] => return None,
+        _ => {}
+    }
+    let named_recipients: Vec<&&PlanInput> = short.iter().filter(|input| names_a_recipient(input)).collect();
+    match named_recipients.as_slice() {
         [only] => Some(only.name.as_str()),
         _ => None,
     }
+}
+
+/// Whether any input of `plan` may hold an address or a number to send to.
+pub(super) fn has_address_like_input(plan: &Plan) -> bool {
+    plan.inputs.iter().any(|input| {
+        format!("{} {}", input.name, input.label)
+            .to_lowercase()
+            .split(|character: char| !character.is_alphanumeric())
+            .any(|word| ADDRESS_INPUT_WORDS.contains(&word))
+    })
+}
+
+fn names_a_recipient(input: &PlanInput) -> bool {
+    const RECIPIENT_WORDS: &[&str] = &["email", "mail", "surel", "phone", "whatsapp", "recipient", "penerima"];
+    format!("{} {}", input.name, input.label)
+        .to_lowercase()
+        .split(|character: char| !character.is_alphanumeric())
+        .any(|word| RECIPIENT_WORDS.contains(&word))
 }
 
 /// `value` as the field's type, or `None` when it is empty or not that type.
@@ -917,6 +1054,64 @@ fn step_number(placeholder: &str) -> Option<usize> {
 }
 
 /// Makes every `{placeholder}` of a field name an input or an earlier step with a result.
+/// The first placeholder of `text` that [`repair_placeholders`] cannot read as an input or an
+/// earlier result.
+fn unresolved_placeholder(text: &str, plan: &Plan, step_index: usize) -> Option<String> {
+    let single_braces = text.replace("{{#start.", "{").replace("#}}", "}").replace("{{", "{").replace("}}", "}");
+    let earlier_results = (0..step_index.min(plan.steps.len())).filter(|index| plan.steps[*index].has_result()).count();
+    placeholder_parts(&single_braces).into_iter().find_map(|part| match part {
+        UrlPart::Placeholder(written) => {
+            let as_input = input_name(written).is_some_and(|name| plan.inputs.iter().any(|input| input.name == name));
+            let as_step = step_number(written).is_some_and(|number| number >= 1 && number <= step_index);
+            (!as_input && !as_step && earlier_results != 1).then(|| written.to_owned())
+        }
+        UrlPart::Text(_) => None,
+    })
+}
+
+/// A field whose description shows one short code ("Base currency, e.g. USD") holding an
+/// input and a code together: llama3.2 wrote `base: "{target_currency}/USD"`, which ran as
+/// `USD/USD`. The input named after the field (`{base_currency}` for `base`) is what was
+/// meant; without one, a pair keeps its first part (a pair names its base first).
+fn one_code(value: serde_json::Value, field: &OperationField, plan: &Plan) -> serde_json::Value {
+    let serde_json::Value::String(text) = &value else { return value };
+    if !example_is_a_code(&field.description) || !text.contains('{') {
+        return value;
+    }
+    let parts = field_parts(text, plan);
+    let inputs: Vec<&str> = parts
+        .iter()
+        .filter_map(|part| match part {
+            FieldPart::Input(name) => Some(*name),
+            _ => None,
+        })
+        .collect();
+    if inputs.len() == 1 && parts.len() == 1 {
+        return value;
+    }
+    let field_word = field.name.to_lowercase();
+    let named_after_field = plan
+        .inputs
+        .iter()
+        .find(|input| input.name.split('_').any(|word| word == field_word))
+        .map(|input| input.name.clone());
+    if let Some(name) = named_after_field {
+        return json!(format!("{{{name}}}"));
+    }
+    match parts.first() {
+        Some(FieldPart::Input(name)) => json!(format!("{{{name}}}")),
+        Some(FieldPart::Text(text)) => {
+            let first = text.split(['/', '-', ' ']).find(|word| !word.is_empty()).unwrap_or_default();
+            if first.is_empty() {
+                value
+            } else {
+                json!(first)
+            }
+        }
+        _ => value,
+    }
+}
+
 fn repair_placeholders(text: &str, plan: &Plan, step_index: usize) -> String {
     let single_braces = text.replace("{{#start.", "{").replace("#}}", "}").replace("{{", "{").replace("}}", "}");
     let earlier_results: Vec<usize> =
@@ -1811,6 +2006,44 @@ mod tests {
         assert!(problem.contains("\"to\" is required"), "{problem}");
     }
 
+    fn rate_operation() -> OfferedOperation {
+        let field = |name: &str, description: &str| OperationField {
+            name: name.to_owned(),
+            description: description.to_owned(),
+            field_type: FieldType::Text,
+            required: false,
+        };
+        OfferedOperation {
+            kind: "currency-rates.get_latest_rates".to_owned(),
+            plugin: "currency-rates".to_owned(),
+            title: "Latest rates".to_owned(),
+            description: String::new(),
+            installed: true,
+            sends: false,
+            needs_setup: false,
+            fields: vec![field("base", "Base currency, e.g. USD (default EUR)"), field("date", "Date, YYYY-MM-DD")],
+        }
+    }
+
+    #[test]
+    fn a_placeholder_that_names_nothing_is_sent_back_and_an_input_with_a_code_becomes_one_code() {
+        let mut plan = sending_plan();
+        plan.inputs = vec![input("base_currency", "Base currency"), input("target_currency", "Target currency")];
+        plan.steps = vec![write_step("Write", "Write about the rate.")];
+        // `{currency}` names no input; the model is told which inputs there are.
+        let problem = normalize_fields(&rate_operation(), r#"{"base": "{currency}"}"#, &plan, 0).unwrap_err();
+        assert!(problem.contains("{currency}") && problem.contains("{base_currency}"), "{problem}");
+        // What llama3.2 wrote: an input and a code together; the input named after the field is meant.
+        let fields = normalize_fields(&rate_operation(), r#"{"base": "{target_currency}/USD"}"#, &plan, 0).unwrap();
+        assert_eq!(fields["base"], json!("{base_currency}"));
+        // Without an input named after the field, the pair's first part.
+        plan.inputs = vec![input("target_currency", "Target currency")];
+        let fields = normalize_fields(&rate_operation(), r#"{"base": "USD/{target_currency}"}"#, &plan, 0).unwrap();
+        assert_eq!(fields["base"], json!("USD"));
+        let fields = normalize_fields(&rate_operation(), r#"{"base": "{target_currency}"}"#, &plan, 0).unwrap();
+        assert_eq!(fields["base"], json!("{target_currency}"));
+    }
+
     #[test]
     fn a_pair_of_codes_in_a_field_for_one_code_keeps_the_one_it_names() {
         let field = |name: &str, description: &str| OperationField {
@@ -1888,6 +2121,106 @@ mod tests {
         .unwrap();
         let plan = normalize(given, &rules).unwrap();
         assert!(plan.steps.iter().all(|step| matches!(step, PlanStep::Write { .. })), "{plan:?}");
+    }
+
+    #[test]
+    fn a_writing_step_that_names_a_sending_operation_sends_what_it_wrote() {
+        let operations = [send_email_operation(), list_messages_operation()];
+        let rules = task_rules(&operations);
+        // What llama3.2 planned for "write a thank-you note and send it by email".
+        let raw = parse(
+            r#"{"summary": "Thanks a customer.", "inputs": [],
+                "steps": [{"kind": "write", "title": "Write the note", "instruction": "Write a short thank-you note.", "operation": "email.send_email"}],
+                "job_words": {"send": "send it by email"}}"#,
+        )
+        .unwrap();
+        let plan = normalize(raw, &rules).unwrap();
+        assert!(matches!(&plan.steps[0], PlanStep::Write { .. }), "{plan:?}");
+        assert!(
+            matches!(&plan.steps[1], PlanStep::Use { operation, .. } if operation == "email.send_email"),
+            "{plan:?}"
+        );
+        assert_eq!(plan.steps.len(), 2);
+        // A plan that also has the sending step sends once.
+        let raw = parse(
+            r#"{"summary": "Thanks a customer.", "inputs": [],
+                "steps": [{"kind": "write", "title": "Write the note", "instruction": "Write a short thank-you note.", "operation": "email.send_email"},
+                          {"kind": "use", "title": "Send", "instruction": "Send it", "operation": "email.send_email"}],
+                "job_words": {"send": "send it by email"}}"#,
+        )
+        .unwrap();
+        assert_eq!(normalize(raw, &rules).unwrap().steps.len(), 2);
+        // Without words of the job that send, the operation a writing step names is not run.
+        let raw = parse(
+            r#"{"summary": "Summarizes a page.", "inputs": [],
+                "steps": [{"kind": "write", "title": "Summarize", "instruction": "Three bullet points.", "operation": "email.send_email"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(normalize(raw, &rules).unwrap().steps.len(), 1);
+    }
+
+    #[test]
+    fn the_address_to_send_to_is_the_one_short_input_that_holds_one() {
+        let mut plan = sending_plan();
+        let long = |name: &str, label: &str| PlanInput {
+            name: name.into(),
+            label: label.into(),
+            long_text: true,
+            value: String::new(),
+        };
+        // llama3.2's "the address I give" turned into a text input next to the real one.
+        plan.inputs = vec![input("address", "Address to send to"), long("text_", "the address I give")];
+        assert_eq!(address_input(&plan), Some("address"));
+        plan.inputs = vec![input("address", "Address"), input("email", "Email address")];
+        assert_eq!(address_input(&plan), Some("email"), "the one that names a recipient");
+        plan.inputs = vec![input("email", "Email"), input("phone", "Phone number")];
+        assert_eq!(address_input(&plan), None, "two recipients: the app does not guess");
+        assert!(has_address_like_input(&plan));
+    }
+
+    #[test]
+    fn a_writing_step_on_text_the_person_gives_gets_no_reading_step() {
+        let mut transcribe = list_messages_operation();
+        transcribe.kind = "meeting-notes.transcribe".to_owned();
+        let operations = [transcribe];
+        let rules = task_rules(&operations);
+        // What llama3.2 planned for "summarize the meeting notes I paste, then translate it".
+        let raw = parse(
+            r#"{"summary": "Summarizes notes.", "inputs": [{"name": "notes", "label": "Meeting notes", "long_text": true, "value": ""}],
+                "steps": [{"kind": "write", "title": "Summarize", "instruction": "Summarize the notes with meeting-notes.transcribe", "operation": "meeting-notes.transcribe"}],
+                "job_words": {"given": "the meeting notes I paste"}}"#,
+        )
+        .unwrap();
+        let plan = normalize(raw, &rules).unwrap();
+        assert!(plan.steps.iter().all(|step| matches!(step, PlanStep::Write { .. })), "{plan:?}");
+    }
+
+    #[test]
+    fn a_writing_step_that_names_an_operation_gets_its_step() {
+        let operations = [OfferedOperation {
+            kind: "currency-rates.get_latest_rates".to_owned(),
+            plugin: "currency-rates".to_owned(),
+            title: "Latest rates".to_owned(),
+            description: String::new(),
+            installed: true,
+            sends: false,
+            needs_setup: false,
+            fields: Vec::new(),
+        }];
+        let rules = task_rules(&operations);
+        // What llama3.2 planned for "get the latest USD to IDR rate and write one sentence".
+        let raw = parse(
+            r#"{"summary": "Latest USD to IDR exchange rate", "inputs": [],
+                "steps": [{"kind": "write", "title": "Get latest exchange rate", "instruction": "Get the latest USD to IDR exchange rate from https://currency-rates.get_latest_rates"}]}"#,
+        )
+        .unwrap();
+        let plan = normalize(raw, &rules).unwrap();
+        assert!(
+            matches!(&plan.steps[0], PlanStep::Use { operation, .. } if operation == "currency-rates.get_latest_rates"),
+            "{plan:?}"
+        );
+        assert!(matches!(&plan.steps[1], PlanStep::Write { .. }), "{plan:?}");
+        assert_eq!(plan.steps.len(), 2);
     }
 
     #[test]

@@ -142,8 +142,8 @@ pub(super) fn verify_job_words(words: &mut JobWords, job: &str) {
         &mut words.hand_over,
     ] {
         let wanted = comparable(quote);
-        let holds_it =
-            wanted.chars().filter(|character| character.is_alphanumeric()).count() >= 3 && job.contains(&wanted);
+        let holds_it = wanted.chars().filter(|character| character.is_alphanumeric()).count() >= 3
+            && (job.contains(&wanted) || holds_in_order(&job, &wanted));
         if !holds_it {
             quote.clear();
         }
@@ -220,6 +220,31 @@ pub(super) fn input_for_given_text(plan: &Plan) -> Option<PlanInput> {
 }
 
 /// Lowercase words of `text` joined by single spaces, without punctuation.
+/// Most words of the job between two words of a quote that leaves them out: llama3.2 quoted
+/// "kirim lewat email" from "kirim ringkasannya lewat email".
+const MAX_WORDS_LEFT_OUT: usize = 2;
+
+/// Whether every word of `quote` is a whole word of `job`, in the quote's order, with at most
+/// [`MAX_WORDS_LEFT_OUT`] other words between two of them (both already [`comparable`]).
+fn holds_in_order(job: &str, quote: &str) -> bool {
+    let job_words: Vec<&str> = job.split(' ').collect();
+    let quote_words: Vec<&str> = quote.split(' ').filter(|word| !word.is_empty()).collect();
+    let Some((first, rest)) = quote_words.split_first() else { return false };
+    job_words.iter().enumerate().filter(|(_, word)| *word == first).any(|(start, _)| {
+        let mut at = start;
+        rest.iter().all(|wanted| {
+            let window = job_words.iter().enumerate().skip(at + 1).take(MAX_WORDS_LEFT_OUT + 1);
+            match window.into_iter().find(|(_, word)| *word == wanted) {
+                Some((found, _)) => {
+                    at = found;
+                    true
+                }
+                None => false,
+            }
+        })
+    })
+}
+
 fn comparable(text: &str) -> String {
     text.to_lowercase()
         .split(|character: char| !character.is_alphanumeric())
@@ -316,6 +341,22 @@ mod tests {
             given: String::new(),
             hand_over: String::new(),
         }
+    }
+
+    #[test]
+    fn a_quote_that_leaves_out_a_word_or_two_of_the_job_still_counts() {
+        let job = "Ringkas catatan rapat yang saya tempel lalu kirim ringkasannya lewat email ke alamat yang saya isi";
+        let mut words =
+            JobWords { send: "kirim lewat email".into(), when: "setiap hari".into(), ..JobWords::default() };
+        verify_job_words(&mut words, job);
+        assert_eq!(words.send, "kirim lewat email", "\"ringkasannya\" left out");
+        assert!(words.when.is_empty(), "never in the job");
+        let mut too_far = JobWords { send: "ringkas email".into(), ..JobWords::default() };
+        verify_job_words(&mut too_far, job);
+        assert!(too_far.send.is_empty(), "six words apart is not one phrase");
+        let mut reordered = JobWords { send: "email kirim".into(), ..JobWords::default() };
+        verify_job_words(&mut reordered, job);
+        assert!(reordered.send.is_empty());
     }
 
     #[test]
