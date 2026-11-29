@@ -104,11 +104,12 @@ fn metadata_u64(hit: &Hit, key: &str) -> Option<u64> {
     hit.metadata.get(key).and_then(serde_json::Value::as_u64)
 }
 
-/// Words of `query` that occur in `text`, tokenized like graphrt's BM25 index, in question order.
+/// Words of `query` that occur in `text`, in question order: the terms graphrt's keyword search
+/// looks up (tokenized like its BM25 index, without stopwords such as "the" or "tidak").
 pub(super) fn matched_terms(query: &str, text: &str) -> Vec<String> {
     let in_text: HashSet<String> = graphrt_rag::tokenize(text).into_iter().collect();
     let mut seen = HashSet::new();
-    graphrt_rag::tokenize(query)
+    graphrt_rag::keyword_terms(query)
         .into_iter()
         .filter(|term| in_text.contains(term) && seen.insert(term.clone()))
         .collect()
@@ -244,6 +245,11 @@ mod tests {
             vec!["ongkir", "pesanan", "kecil"]
         );
         assert!(matched_terms("refund", "Pembayaran lewat transfer").is_empty());
+        assert_eq!(
+            matched_terms("Is the food permissible?", "Our team leaves once the food is served"),
+            vec!["food"],
+            "stopwords are not keyword matches"
+        );
     }
 
     #[test]
