@@ -235,7 +235,11 @@ export function PutOnlinePage() {
               agentName={agentName}
               review={review}
               isUpdate={isUpdate}
-              onCliChanged={(cli) => setReview({ ...review, cli })}
+              onCliChanged={(cli) => {
+                setReview({ ...review, cli })
+                // What goes online with it depends on the tools: ask again once they are here.
+                if (cli.status === 'installed') loadReview(review.provider).catch((error: unknown) => setLoadError(plainErrorMessage(error)))
+              }}
               onBack={() => (isUpdate && searchParams.get('screen') === 'review' ? navigate(agentPath('builder', agentId)) : setScreen('provider'))}
               onConfirm={(choice) => void confirm(choice)}
             />

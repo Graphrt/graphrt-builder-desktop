@@ -251,6 +251,18 @@ impl TargetMemory {
     pub fn is_known(&self) -> bool {
         self.fly.is_some() || self.cloud_run.is_some() || self.lambda.is_some()
     }
+
+    /// Whether the place `provider` puts agents keeps memory (`None`: the tools do not say, or
+    /// the provider has no direct target).
+    pub fn of(&self, provider: super::providers::DeployProvider) -> Option<bool> {
+        use super::providers::DeployProvider;
+        match provider {
+            DeployProvider::Fly => self.fly,
+            DeployProvider::GoogleCloud => self.cloud_run,
+            DeployProvider::Aws => self.lambda,
+            _ => None,
+        }
+    }
 }
 
 /// Reads the `capabilities` result (see [`DeclaredTargets`]).
@@ -318,6 +330,9 @@ pub struct CliAbilities {
     /// The tools list `deploy capabilities` but its answer could not be read: what it would
     /// say is unknown (not "older tools"), so it is asked again next time.
     pub capabilities_unread: bool,
+    /// No graphrt tools are downloaded yet (Review downloads them): what they can put online
+    /// is not known, which is not the same as older tools.
+    pub not_installed: bool,
 }
 
 /// Runs `graphrt deploy --help` and reads what the tools can do. Nothing when the tools do
@@ -328,12 +343,21 @@ pub fn abilities(executable: &Path) -> CliAbilities {
             // The machine-readable list wins; the help text speaks for tools that predate it.
             // Asked only from tools whose help lists the sub-command (older ones refuse it).
             let lists_capabilities = help.contains("capabilities");
-            let read = lists_capabilities
+            let answer = lists_capabilities
                 .then(|| run_tool(executable, &["deploy", "capabilities", "--json"]))
                 .flatten()
                 .and_then(|output| last_json_object(&output))
-                .filter(|result| result.get("action").and_then(serde_json::Value::as_str) == Some("capabilities"))
-                .map(|result| declared_targets(&result));
+                .filter(|result| result.get("action").and_then(serde_json::Value::as_str) == Some("capabilities"));
+            let schema = answer.as_ref().and_then(|result| result.get("schema_version")?.as_u64());
+            if let Some(version) = schema.filter(|version| *version > 1) {
+                // Fields are only ever added within a schema: a newer one may have moved some.
+                log::warn!(
+                    "`graphrt deploy capabilities` of {} answers in schema {version}: only the fields of schema 1 \
+                     are read",
+                    executable.display()
+                );
+            }
+            let read = answer.map(|result| declared_targets(&result));
             let capabilities_unread = lists_capabilities && read.is_none();
             if capabilities_unread {
                 log::warn!(
@@ -356,6 +380,7 @@ pub fn abilities(executable: &Path) -> CliAbilities {
                 prices_only: declared.prices_only,
                 memory: declared.memory,
                 capabilities_unread,
+                not_installed: false,
             }
         }
         // Tools that do not start say nothing: asked again, not taken as older tools.
@@ -384,7 +409,7 @@ fn deploy_help(executable: &Path) -> Option<String> {
 /// Stdout of a short, read-only graphrt call (`None` when it fails or does not start).
 fn run_tool(executable: &Path, arguments: &[&str]) -> Option<String> {
     let mut command = std::process::Command::new(executable);
-    command.args(arguments).env_clear().stdin(Stdio::null()).stderr(Stdio::null());
+    command.args(arguments).env_clear().stdin(Stdio::null()).stderr(Stdio::piped());
     for name in PASSTHROUGH_ENV {
         if let Ok(value) = std::env::var(name) {
             command.env(name, value);
@@ -398,7 +423,16 @@ fn run_tool(executable: &Path, arguments: &[&str]) -> Option<String> {
     }
     match command.output() {
         Ok(output) if output.status.success() => Some(String::from_utf8_lossy(&output.stdout).into_owned()),
-        Ok(_) | Err(_) => None,
+        Ok(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let tail: String = stderr.chars().rev().take(400).collect::<Vec<_>>().into_iter().rev().collect();
+            log::warn!("`graphrt {}` ended with {}: {}", arguments.join(" "), output.status, tail.trim());
+            None
+        }
+        Err(error) => {
+            log::warn!("`graphrt {}` did not start: {error}", arguments.join(" "));
+            None
+        }
     }
 }
 

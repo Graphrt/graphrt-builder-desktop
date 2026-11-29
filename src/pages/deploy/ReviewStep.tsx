@@ -45,11 +45,11 @@ function ReviewSection({ title, children }: { title: string; children: ReactNode
   )
 }
 
-function CreatedItem({ title, detail }: { title: string; detail: string }) {
+function CreatedItem({ title, detail, icon = 'check' }: { title: string; detail: string; icon?: 'check' | 'info' }) {
   return (
     <li className="flex items-start gap-2.5">
-      <Icon name="check" size={15} className="mt-0.5 shrink-0 text-ok" />
-      <span className="flex flex-col">
+      <Icon name={icon} size={15} className={joinClassNames('mt-0.5 shrink-0', icon === 'check' ? 'text-ok' : 'text-brand')} />
+      <span className="flex min-w-0 flex-col [overflow-wrap:anywhere]">
         <span className="font-medium">{title}</span>
         <span className="text-[13px] text-body">{detail}</span>
       </span>
@@ -57,29 +57,29 @@ function CreatedItem({ title, detail }: { title: string; detail: string }) {
   )
 }
 
+/** Whether Review must stop: the agent remembers people and the chosen place cannot keep it. */
+export function memoryRefused(goesWith: GoesWith): boolean {
+  return goesWith.remembers && goesWith.memoryKept === false
+}
+
 /** "Goes online with it": the helper agents, the spending limit and memory of the agent. */
-function GoesWithSection({ goesWith, providerName }: { goesWith: GoesWith; providerName: string }) {
+function GoesWithSection({ goesWith, placeName }: { goesWith: GoesWith; placeName: string }) {
   const t = messages().abilities.online
-  if (goesWith.helpers.length === 0 && goesWith.spending === null && !goesWith.remembers) return null
+  if (goesWith.helpers.length === 0 && goesWith.spending === null && !goesWith.moneyLimitStays && !goesWith.remembers) return null
+  const spendingDetail = goesWith.spending ? summarizeSpending(goesWith.spending) : null
   return (
     <ReviewSection title={t.goesWith}>
       <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
         {goesWith.helpers.length > 0 && <CreatedItem title={t.helpers} detail={goesWith.helpers.join(', ')} />}
-        {goesWith.spending && <CreatedItem title={t.spending} detail={summarizeSpending(goesWith.spending)} />}
+        {spendingDetail !== null && <CreatedItem title={t.spending} detail={goesWith.moneyLimitStays ? `${spendingDetail} ${t.moneyStays}` : spendingDetail} />}
+        {spendingDetail === null && goesWith.moneyLimitStays && <CreatedItem icon="info" title={t.spending} detail={t.moneyStays} />}
         {goesWith.remembers && goesWith.memoryKept === true && <CreatedItem title={t.memory} detail={t.memoryDetail} />}
-        {goesWith.remembers && goesWith.memoryKept === null && (
-          <li className="flex items-start gap-2.5">
-            <Icon name="info" size={15} className="mt-0.5 shrink-0 text-body" />
-            <span className="flex flex-col">
-              <span className="font-medium">{t.memory}</span>
-              <span className="text-[13px] text-body">{t.memoryUnknown}</span>
-            </span>
-          </li>
-        )}
-        {goesWith.remembers && goesWith.memoryKept === false && (
-          <li>
+        {goesWith.remembers && goesWith.memoryKept === null && <CreatedItem icon="info" title={t.memory} detail={t.memoryUnknown} />}
+        {memoryRefused(goesWith) && (
+          <li className="flex flex-col gap-1.5">
+            <span className="font-medium">{t.memory}</span>
             <div role="note" className="rounded-[10px] border border-amber-line-2 bg-amber-tint px-3 py-2 text-[13px] leading-normal text-amber-deep">
-              {t.memoryNotKept(providerName)}
+              {t.memoryNotKept(placeName)}
             </div>
           </li>
         )}
@@ -162,7 +162,7 @@ export function ReviewStep({ agentName, review, isUpdate, onCliChanged, onBack, 
       : needsPlace
         ? googleWords.pickProjectFirst
         : null
-  const canConfirm = review.canDeploy && review.providerConnected && review.cli.status === 'installed' && acceptsBilling && !needsPlace
+  const canConfirm = review.canDeploy && review.providerConnected && review.cli.status === 'installed' && acceptsBilling && !needsPlace && !memoryRefused(review.goesWith)
 
   return (
     <section aria-label={messages().deploy.review} className="flex flex-col gap-4">
@@ -180,7 +180,7 @@ export function ReviewStep({ agentName, review, isUpdate, onCliChanged, onBack, 
             <CreatedItem title={messages().deploy.aSmallStorageSpace} detail={isGoogleCloud ? googleWords.whatGetsCreated : isAws ? awsWords.whatGetsCreated : messages().deploy.keepsItsHistoryAndConversationsWaiting} />
           </ul>
         </ReviewSection>
-        <GoesWithSection goesWith={review.goesWith} providerName={providerName} />
+        <GoesWithSection goesWith={review.goesWith} placeName={isAws ? 'AWS Lambda' : providerName} />
         <ReviewSection title={messages().deploy.howItRuns}>
           <div role="radiogroup" aria-label={messages().deploy.howItRuns} className="flex flex-col gap-2">
             {(isAws ? awsModes : modes).map((option) => (

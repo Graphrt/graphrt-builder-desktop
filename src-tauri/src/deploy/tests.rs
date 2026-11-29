@@ -1434,6 +1434,7 @@ graph:
             spending_limit: true,
             spending_unreadable: false,
             money_limit: false,
+            token_limit: true,
         }
     );
 }
@@ -1514,6 +1515,9 @@ esac"#,
     let report = harness.service.check_compatibility(&lead, &[], false).unwrap();
     assert!(report.ready, "{:?}", report.items);
     assert!(report.items.iter().any(|item| item.id == "ability:spending-money"), "{:?}", report.items);
+    let goes_with = harness.service.review(&lead, &[], DeployProvider::Fly).unwrap().goes_with;
+    assert!(goes_with.money_limit_stays, "{goes_with:?}");
+    assert_eq!(goes_with.spending.and_then(|limit| limit.max_total_tokens), Some(20_000));
 
     harness.service.deploy(&lead.id, fly_options(), &[], &ready_report()).await.unwrap();
 
@@ -1822,6 +1826,7 @@ fn the_review_says_what_goes_online_only_with_tools_that_carry_it() {
     let fly = harness.service.review(&lead, &[], DeployProvider::Fly).unwrap().goes_with;
     assert_eq!(fly.helpers, ["Stock checker".to_owned()]);
     assert_eq!((fly.spending, fly.memory_kept), (Some(limit), Some(true)));
+    assert!(!fly.money_limit_stays, "a token limit goes in full");
     let lambda = harness.service.review(&lead, &[], DeployProvider::Aws).unwrap().goes_with;
     assert_eq!(lambda.memory_kept, Some(false));
 }
@@ -2000,4 +2005,87 @@ fn an_unreadable_limit_blocks_and_a_yaml_file_cannot_carry_a_limit() {
     let folder = tempfile::tempdir().unwrap();
     let yaml = harness.service.export_agent_file(&harness.agent.id, &folder.path().join("menu.yaml"));
     assert!(matches!(yaml, Err(AppError::InvalidInput(message)) if message.contains("spending limit")));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_deploy_refuses_helpers_and_lambda_memory_the_tools_cannot_take_before_anything_is_saved() {
+    let mut harness = harness(FLOW);
+    let helper = create_task(&harness.db, "Stock checker", HELPER_FLOW);
+    let lead = create_task(&harness.db, "Shop", &lead_asking(&helper.id));
+    release_latest(&harness.db, &lead.id);
+    let folder = tempfile::tempdir().unwrap();
+    let called = folder.path().join("deployed");
+    // Older tools: help only, and any deploy leaves a mark.
+    let script = format!("[ \"$2\" = --help ] && {{ echo 'deploy'; exit 0; }}; touch '{}'", called.display());
+    harness.service = harness.service.with_cli_executable(fake_cli(folder.path(), &script));
+    harness.credentials.set_api_key(ModelProvider::Openai, "sk").unwrap();
+    harness.credentials.set_api_key(ModelProvider::Anthropic, "sk-ant").unwrap();
+    harness.credentials.set_deploy_secret("account:fly", r#"{"token":"t"}"#).unwrap();
+
+    // A report made before the tools were downloaded said ready.
+    let refused = harness.service.deploy(&lead.id, fly_options(), &[], &ready_report()).await;
+
+    assert!(
+        matches!(&refused, Err(AppError::InvalidInput(message)) if message.contains("helper agents online")),
+        "{refused:?}"
+    );
+    assert!(harness.db.get_deployment(&lead.id).unwrap().is_none(), "nothing waits in Deploying");
+    assert!(!called.exists(), "the tools were not asked to deploy");
+
+    // Newer tools take helpers, but AWS Lambda keeps no memory.
+    let newer = tempfile::tempdir().unwrap();
+    harness.service = harness.service.with_cli_executable(tools_188(newer.path(), "{}"));
+    let released = harness.db.released_agent(&lead.id).unwrap();
+    harness.service.refuse_what_cannot_go(&released, DeployProvider::Fly).unwrap();
+    let refused = harness.service.refuse_what_cannot_go(&released, DeployProvider::Aws);
+    assert!(
+        matches!(&refused, Err(AppError::InvalidInput(message)) if message.starts_with("AWS Lambda can't keep")),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn an_own_server_file_keeps_the_money_limit_with_prices_alone_and_refuses_unpriced_models() {
+    let harness = harness(FLOW);
+    let lead = create_task(&harness.db, "Shop", FLOW);
+    release_latest(&harness.db, &lead.id);
+    let money = crate::engine::spending::SpendingLimit { max_total_tokens: None, max_cost_micros: Some(50_000) };
+    crate::engine::spending::save(&harness.db, &lead.id, money).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+
+    // No graphrt tools here: what an own server runs is not theirs to say.
+    let path = harness.service.export_agent_file(&lead.id, &folder.path().join("shop.grt")).unwrap();
+
+    let bundle =
+        graphrt_bundle::Bundle::open(&std::fs::read(path).unwrap(), &graphrt_bundle::OpenOptions::default()).unwrap();
+    assert_eq!(bundle.manifest().limits.map(|limits| limits.max_cost_micros), Some(Some(50_000)));
+    let (_, prices) = bundle.providers_config().expect("prices go with a money limit");
+    let prices: serde_json::Value = serde_json::from_str(prices).unwrap();
+    assert_eq!(prices["providers"], serde_json::json!([]), "{prices}");
+    assert!(prices["prices"]["openai"]["gpt-4o-mini"].is_object(), "{prices}");
+
+    let unpriced = create_task(&harness.db, "Unpriced", &FLOW.replace("gpt-4o-mini", "gpt-9"));
+    release_latest(&harness.db, &unpriced.id);
+    crate::engine::spending::save(&harness.db, &unpriced.id, money).unwrap();
+    let refused = harness.service.export_agent_file(&unpriced.id, &folder.path().join("unpriced.grt"));
+    assert!(
+        matches!(&refused, Err(AppError::InvalidInput(message)) if message.contains("openai/gpt-9")),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_kept_file_says_whether_it_remembers_whatever_the_helpers_do_today() {
+    let harness = harness(FLOW);
+    let helper = create_task(&harness.db, "Stock checker", HELPER_FLOW);
+    let lead = create_task(&harness.db, "Shop", &lead_asking(&helper.id));
+    release_latest(&harness.db, &lead.id);
+    let folder = tempfile::tempdir().unwrap();
+    let path = harness.service.export_agent_file(&lead.id, &folder.path().join("shop.grt")).unwrap();
+    assert!(agent_file::file_remembers(&path).unwrap());
+    let plain = folder.path().join("plain.yaml");
+    std::fs::write(&plain, FLOW).unwrap();
+    assert!(!agent_file::file_remembers(&plain).unwrap());
+    assert!(agent_file::file_remembers(&folder.path().join("missing.grt")).is_err());
 }

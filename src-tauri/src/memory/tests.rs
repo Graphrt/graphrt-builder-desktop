@@ -300,3 +300,20 @@ async fn forgetting_a_person_with_only_older_notes_removes_them_for_good() {
     assert!(harness.service.overview(&harness.agent_id).await.unwrap().people.is_empty());
     assert!(harness.service.notes(&harness.agent_id, Some("telegram:42")).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn forgetting_a_person_with_older_and_newer_notes_removes_both_copies() {
+    let harness = harness();
+    customer(&harness, "telegram:42", "Dana");
+    let old = MemoryScope::user(None, &harness.agent_id, "telegram:42");
+    remember_in(&harness, &old, "Prefers invoices as PDF", MemoryTrust::UserStated).await;
+    remember(&harness, Some("telegram:42"), "Orders oak tables", MemoryTrust::UserStated).await;
+
+    let overview = harness.service.overview(&harness.agent_id).await.unwrap();
+    assert_eq!(overview.people.iter().filter(|person| person.user == "telegram:42").count(), 1, "listed once");
+    assert_eq!(harness.service.erase_person(&harness.agent_id, "telegram:42").await.unwrap(), 2);
+
+    // Nothing comes back on the next look: the older copy is gone too.
+    assert!(harness.service.overview(&harness.agent_id).await.unwrap().people.is_empty());
+    assert!(harness.service.notes(&harness.agent_id, Some("telegram:42")).await.unwrap().is_empty());
+}

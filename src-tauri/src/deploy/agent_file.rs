@@ -70,10 +70,10 @@ pub fn bundled_helpers(
         // A helper whose workflow (or chatbot setup) cannot be read is named, so the check
         // lists it instead of failing as a whole.
         let unreadable = |error: AppError| match error {
-            AppError::Workflow(why) => AppError::InvalidInput(format!(
-                "{}'s workflow can't be read ({why}): open it and save it again",
-                helper.name
-            )),
+            AppError::Workflow(why) => {
+                log::warn!("the workflow of helper agent {} can't be read: {why}", helper.id);
+                AppError::InvalidInput(format!("{} can't be read: open it and save it again", helper.name))
+            }
             other => other,
         };
         let helper = online(&helper).map_err(unreadable)?;
@@ -89,7 +89,7 @@ pub fn bundled_helpers(
 fn helper_in_use(db: &Database, helper_id: &str) -> AppResult<Agent> {
     let helper = db.get_agent(helper_id).map_err(|error| match error {
         AppError::NotFound(_) => {
-            AppError::NotFound(format!("a helper agent ({helper_id}): it was deleted, choose its helpers again"))
+            AppError::NotFound("one of its helper agents was deleted: choose its helpers again".to_owned())
         }
         other => other,
     })?;
@@ -98,7 +98,7 @@ fn helper_in_use(db: &Database, helper_id: &str) -> AppResult<Agent> {
         Err(AppError::NeedsRelease) => Ok(helper),
         // The helper exists, its release does not read: say whose.
         Err(AppError::NotFound(_)) => {
-            Err(AppError::InvalidInput(format!("the release {} uses can't be read: release it again", helper.name)))
+            Err(AppError::InvalidInput(format!("{}'s released version can't be read: release it again", helper.name)))
         }
         Err(other) => Err(other),
     }
@@ -107,6 +107,56 @@ fn helper_in_use(db: &Database, helper_id: &str) -> AppResult<Agent> {
 /// The manifest's `limits` for the agent's spending limit.
 pub fn bundle_limits(limit: SpendingLimit) -> BundleLimits {
     BundleLimits { max_total_tokens: limit.max_total_tokens, max_cost_micros: limit.max_cost_micros }
+}
+
+/// Whether the agent file at `path` (a `.grt` bundle or one workflow file) remembers people:
+/// one of its workflows has `long_term_memory`. Read from the file that went online, so a new
+/// key keeps its store whatever its helpers do today.
+///
+/// # Errors
+/// `Internal` when the file cannot be read or opened.
+pub fn file_remembers(path: &std::path::Path) -> AppResult<bool> {
+    let bytes = std::fs::read(path)
+        .map_err(|error| AppError::Internal(format!("could not read the agent file that went online: {error}")))?;
+    if path.extension().and_then(|extension| extension.to_str()) != Some("grt") {
+        return Ok(crate::agent_graph::abilities::flow_remembers(&String::from_utf8_lossy(&bytes)));
+    }
+    let bundle = graphrt_bundle::Bundle::open(&bytes, &graphrt_bundle::OpenOptions::default())
+        .map_err(|error| AppError::Internal(format!("could not open the agent file that went online: {error}")))?;
+    Ok(bundle.manifest().workflows.iter().any(|workflow| {
+        bundle
+            .file(workflow)
+            .and_then(|text| std::str::from_utf8(text).ok())
+            .is_some_and(crate::agent_graph::abilities::flow_remembers)
+    }))
+}
+
+/// The spending limit an agent file carries, from the `stored` one: its money part only when
+/// prices go with it (`money_goes`) and every paid model of the agent and its helpers has a
+/// price (`unpriced` empty): graphrt refuses a model without a price under a money limit, so
+/// one unpriced model would stop every run. `None` when nothing is left.
+pub fn limit_for_agent_file(stored: SpendingLimit, money_goes: bool, unpriced: &[String]) -> Option<SpendingLimit> {
+    let mut limit = stored;
+    if !money_goes || !unpriced.is_empty() {
+        limit.max_cost_micros = None;
+    }
+    (limit != SpendingLimit::default()).then_some(limit)
+}
+
+/// The paid models of `flows` the app has no price for (`provider/model`, each once).
+///
+/// # Errors
+/// `Workflow` when a flow cannot be read.
+pub fn unpriced_models(flows: &[&str]) -> AppResult<Vec<String>> {
+    let mut unpriced: Vec<String> = Vec::new();
+    for flow in flows {
+        for model in crate::agent_graph::abilities::unpriced_models_in(flow)? {
+            if !unpriced.contains(&model) {
+                unpriced.push(model);
+            }
+        }
+    }
+    Ok(unpriced)
 }
 
 /// A providers file with only the list prices of the paid models' providers `flows` use, for
@@ -224,6 +274,21 @@ graph:
         assert!(
             matches!(bundled_helpers(&db, &lead, &as_is), Err(AppError::NotFound(message)) if message.contains("helper agent"))
         );
+    }
+
+    #[test]
+    fn the_money_part_goes_only_with_prices_for_every_model() {
+        let both = SpendingLimit { max_total_tokens: Some(20_000), max_cost_micros: Some(50_000) };
+        let money = SpendingLimit { max_total_tokens: None, max_cost_micros: Some(50_000) };
+        let tokens = SpendingLimit { max_cost_micros: None, ..both };
+        assert_eq!(limit_for_agent_file(both, true, &[]), Some(both));
+        assert_eq!(limit_for_agent_file(both, false, &[]), Some(tokens));
+        assert_eq!(limit_for_agent_file(both, true, &["openai/gpt-9".into()]), Some(tokens));
+        assert_eq!(limit_for_agent_file(money, false, &[]), None);
+        assert_eq!(limit_for_agent_file(money, true, &["openai/gpt-9".into()]), None);
+        assert_eq!(limit_for_agent_file(SpendingLimit::default(), true, &[]), None);
+        let unpriced = LEAD.replace("gpt-4o-mini", "gpt-9");
+        assert_eq!(unpriced_models(&[LEAD, &unpriced, &unpriced]).unwrap(), ["openai/gpt-9"]);
     }
 
     #[test]

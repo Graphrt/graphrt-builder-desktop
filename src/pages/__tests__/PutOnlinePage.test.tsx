@@ -124,7 +124,7 @@ describe('PutOnlinePage', () => {
   }
 
   it('says which helpers, spending limit and memory go online with the agent', async () => {
-    setSampleGoesWith(sampleAgentId, { helpers: ['Stock checker'], spending: { maxCostMicros: 50_000, maxTotalTokens: null }, remembers: true, memoryKept: true })
+    setSampleGoesWith(sampleAgentId, { helpers: ['Stock checker'], spending: { maxCostMicros: 50_000, maxTotalTokens: null }, moneyLimitStays: false, remembers: true, memoryKept: true })
     await openReview()
     const section = screen.getByRole('region', { name: 'Goes online with it' })
     expect(within(section).getByText('Stock checker')).toBeInTheDocument()
@@ -132,18 +132,33 @@ describe('PutOnlinePage', () => {
     expect(within(section).getByText('What it remembers about customers')).toBeInTheDocument()
   })
 
-  it('warns on the Review when the provider cannot keep what the agent remembers', async () => {
-    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, remembers: true, memoryKept: false })
+  it('warns on the Review and does not put it online when the provider cannot keep what the agent remembers', async () => {
+    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, moneyLimitStays: false, remembers: true, memoryKept: false })
     await openReview()
     expect(screen.getByRole('note')).toHaveTextContent("Fly.io can't keep what it remembers")
+    expect(screen.getByRole('button', { name: 'Put it online' })).toBeDisabled()
+  })
+
+  it('says when the money limit stays on this computer and only the token limit goes', async () => {
+    setSampleGoesWith(sampleAgentId, { helpers: [], spending: { maxCostMicros: null, maxTotalTokens: 20_000 }, moneyLimitStays: true, remembers: false, memoryKept: null })
+    await openReview()
+    const section = screen.getByRole('region', { name: 'Goes online with it' })
+    expect(within(section).getByText(/The money limit applies on this computer only for now/)).toBeInTheDocument()
+  })
+
+  it('says a money-only limit stays on this computer', async () => {
+    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, moneyLimitStays: true, remembers: false, memoryKept: null })
+    await openReview()
+    const section = screen.getByRole('region', { name: 'Goes online with it' })
+    expect(within(section).getByText('The money limit applies on this computer only for now.')).toBeInTheDocument()
   })
 
   it('does not promise memory online when the tools do not say where it is kept', async () => {
-    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, remembers: true, memoryKept: null })
+    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, moneyLimitStays: false, remembers: true, memoryKept: null })
     await openReview()
     const section = screen.getByRole('region', { name: 'Goes online with it' })
     expect(within(section).getByText(/Whether this place keeps what it remembers online is not known yet/)).toBeInTheDocument()
-    expect(within(section).queryByText(/Kept with the online copy/)).not.toBeInTheDocument()
+    expect(within(section).queryByText(/The online copy keeps its own memory/)).not.toBeInTheDocument()
   })
 
   it('puts the chat page and the phone page online with the agent, once the tools are there', async () => {

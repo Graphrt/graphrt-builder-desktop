@@ -253,6 +253,8 @@ export interface GoesWith {
   helpers: string[]
   /** The spending limit the online copy keeps; null without one or with tools that cannot carry it. */
   spending: SpendingLimit | null
+  /** The agent has a money limit that stays on this computer: online only its token part, if any, stops runs. */
+  moneyLimitStays: boolean
   /** The agent (or a helper) remembers people. */
   remembers: boolean
   /** Whether this provider keeps what it remembers; null when the tools do not say. */
