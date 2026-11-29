@@ -317,3 +317,12 @@ async fn forgetting_a_person_with_older_and_newer_notes_removes_both_copies() {
     assert!(harness.service.overview(&harness.agent_id).await.unwrap().people.is_empty());
     assert!(harness.service.notes(&harness.agent_id, Some("telegram:42")).await.unwrap().is_empty());
 }
+
+#[test]
+fn a_stored_id_always_leads_back_to_its_own_scope() {
+    for stored in ["api/telegram:42", "api/user/x", "api/api/x", "api/channel/shop:1", "channel/shop:1", "user/bob"] {
+        let shown = super::app_user_id(stored);
+        assert_eq!(graphrt_core::memory::owner_named_user(&shown), stored, "{stored} shown as {shown}");
+    }
+    assert_eq!(super::app_user_id("api/telegram:42"), "telegram:42");
+}

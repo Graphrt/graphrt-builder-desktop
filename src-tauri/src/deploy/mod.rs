@@ -103,6 +103,19 @@ fn abilities_in_use(
         token_limit: abilities.spending.max_total_tokens.is_some(),
     })
 }
+/// Creates `path` and its missing parents, readable by this user only on Unix (kept agent
+/// files hold workflows and knowledge passages).
+fn create_private_dir_all(path: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(path)
+}
+
 /// What the installed graphrt tools say the online copy carries and runs.
 fn online_support(abilities: &cli::CliAbilities) -> OnlineSupport {
     OnlineSupport {
@@ -2158,7 +2171,7 @@ impl DeployService {
             return;
         }
         let target = folder.join(version);
-        let kept = std::fs::create_dir_all(&target).and_then(|()| std::fs::copy(file, target.join(name)));
+        let kept = create_private_dir_all(&target).and_then(|()| std::fs::copy(file, target.join(name)));
         if let Err(error) = kept {
             log::warn!("could not keep the agent file of {agent_id} {version}: {error}");
             return;
@@ -2185,8 +2198,9 @@ impl DeployService {
         ["agent.grt", "agent.yaml"].into_iter().map(|name| folder.join(name)).find(|path| path.is_file())
     }
 
-    /// Forgets the agent files of an agent taken offline.
-    fn forget_shipped_files(&self, agent_id: &str) {
+    /// Forgets the agent files of an agent taken offline or deleted (they hold its workflows
+    /// and knowledge passages).
+    pub fn forget_shipped_files(&self, agent_id: &str) {
         let Some(folder) = self.shipped_files_of(agent_id) else { return };
         match std::fs::remove_dir_all(&folder) {
             Ok(()) => {}

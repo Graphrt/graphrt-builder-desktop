@@ -256,6 +256,20 @@ graph:
     }
 
     #[test]
+    fn two_helpers_that_ask_each_other_are_carried_once_each() {
+        let db = Database::open_in_memory().unwrap();
+        let first = create(&db, "First", LEAD);
+        let second = create(&db, "Second", &asking(&[&first.id]));
+        db.update_agent_flow_from_version(&first.id, 1, &asking(&[&second.id]), "asks second").unwrap();
+        let lead = create(&db, "Lead", &asking(&[&first.id]));
+
+        let helpers = bundled_helpers(&db, &lead, &as_is).unwrap();
+
+        let ids: Vec<&str> = helpers.iter().map(|helper| helper.id.as_str()).collect();
+        assert_eq!(ids, [first.id.as_str(), second.id.as_str()]);
+    }
+
+    #[test]
     fn more_helpers_than_a_run_links_are_refused() {
         let db = Database::open_in_memory().unwrap();
         let ids: Vec<String> = (0..=MAX_LINKED_AGENTS).map(|n| create(&db, &format!("Helper {n}"), LEAD).id).collect();

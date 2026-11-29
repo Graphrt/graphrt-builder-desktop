@@ -272,10 +272,14 @@ fn user_scope(agent_id: &str, user: &str) -> MemoryScope {
 }
 
 /// The id people are known by in the app for a user id found in the store: the id the app
-/// named for `api/<id>`, any other id as it is.
+/// named for `api/<id>`, any other id as it is. Only ids that lead back to the same scope
+/// ([`user_scope`]) lose their source: `api/user/x` stays as it is, or it would show (and
+/// erase) the scope `user/x` of someone else.
 fn app_user_id(stored: &str) -> String {
     match graphrt_core::memory::UserSource::split(stored) {
-        Some((graphrt_core::memory::UserSource::Api, id)) => id.to_owned(),
+        Some((graphrt_core::memory::UserSource::Api, id)) if graphrt_core::memory::owner_named_user(id) == stored => {
+            id.to_owned()
+        }
         _ => stored.to_owned(),
     }
 }

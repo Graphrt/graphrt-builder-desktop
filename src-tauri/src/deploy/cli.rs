@@ -904,6 +904,26 @@ mod tests {
     }
 
     #[test]
+    fn a_result_keeps_its_key_whatever_shape_serve_has() {
+        let line = |serve: &str| {
+            format!(
+                r#"{{"type":"result","action":"deploy","url":"https://x.fly.dev","version":"v1","api_key":"grk_once","serve":{serve}}}"#
+            )
+        };
+        for (serve, memory) in
+            [(r#"{"memory":true}"#, Some(true)), ("{}", None), (r#"{"memory":"yes"}"#, None), ("[]", None)]
+        {
+            match parse_line(&line(serve)) {
+                CliLine::Event(CliEvent::Result { api_key, serve: Some(summary), .. }) => {
+                    assert_eq!(api_key.as_deref(), Some("grk_once"), "{serve}");
+                    assert_eq!(summary.memory(), memory, "{serve}");
+                }
+                other => panic!("{serve}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn the_capabilities_command_wins_over_the_help_text() {
         let temp = tempfile::tempdir().unwrap();
         let tool = temp.path().join("graphrt");
