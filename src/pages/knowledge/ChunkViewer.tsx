@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { KnowledgeChunk, KnowledgeDocument } from '@/api/knowledgeTypes'
 import { KNOWLEDGE_CHUNK_PAGE_SIZE } from '@/api/knowledge'
 import { useKnowledgeChunks } from '@/hooks/useKnowledgeChunks'
@@ -18,13 +18,23 @@ function chunkFacts(chunk: KnowledgeChunk, t: ReturnType<typeof useT>['knowledge
 }
 
 /** One passage card: number, size, where it is, and its text (shortened until expanded). */
-function ChunkCard({ chunk }: { chunk: KnowledgeChunk }) {
+function ChunkCard({ chunk, isFocused = false }: { chunk: KnowledgeChunk; isFocused?: boolean }) {
   const t = useT().knowledgeIndexing
-  const [isExpanded, setIsExpanded] = useState(false)
+  const [isExpanded, setIsExpanded] = useState(isFocused)
+  const cardRef = useRef<HTMLLIElement>(null)
+  useEffect(() => {
+    // jsdom has no scrollIntoView.
+    if (isFocused) cardRef.current?.scrollIntoView?.({ block: 'center' })
+  }, [isFocused])
   const isLong = chunk.text.length > PREVIEW_CHARS
   const shownText = isExpanded || !isLong ? chunk.text : `${chunk.text.slice(0, PREVIEW_CHARS).trimEnd()}…`
   return (
-    <li className="flex min-w-0 flex-col gap-2 rounded-xl border border-line bg-surface p-4" aria-label={t.passageLabel(formatNumber(chunk.position))}>
+    <li
+      ref={cardRef}
+      aria-current={isFocused ? 'true' : undefined}
+      className={joinClassNames('flex min-w-0 flex-col gap-2 rounded-xl border bg-surface p-4', isFocused ? 'border-brand ring-2 ring-brand-soft' : 'border-line')}
+      aria-label={t.passageLabel(formatNumber(chunk.position))}
+    >
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-inverse">#{formatNumber(chunk.position)}</span>
         {chunk.heading && <span className="min-w-0 truncate text-[12px] font-medium text-ink-2" title={chunk.heading}>{chunk.heading}</span>}
@@ -50,17 +60,25 @@ interface ChunkViewerProps {
   document: KnowledgeDocument
   /** Changes when the knowledge base was indexed again, to reload the passages. */
   refreshKey: string
+  /** Opens at the page holding this passage and marks it ("Show in Indexing results"). */
+  focusChunkId?: string | null
 }
 
 /**
  * The passages of one document, a page of {@link KNOWLEDGE_CHUNK_PAGE_SIZE} at a time, with a word
  * filter. Only the visible page is loaded, so documents with thousands of passages stay fast.
  */
-export function ChunkViewer({ document, refreshKey }: ChunkViewerProps) {
+export function ChunkViewer({ document, refreshKey, focusChunkId = null }: ChunkViewerProps) {
   const t = useT().knowledgeIndexing
   const [filter, setFilter] = useState('')
   const [offset, setOffset] = useState(0)
-  const { page, isLoading, error } = useKnowledgeChunks(document, filter, offset, refreshKey)
+  // The first load asks for the page holding the focused passage; paging then goes on from there.
+  const [pendingFocus, setPendingFocus] = useState(focusChunkId)
+  const { page, isLoading, error } = useKnowledgeChunks(document, filter, offset, refreshKey, pendingFocus)
+  if (pendingFocus && page && !isLoading) {
+    setOffset(page.offset)
+    setPendingFocus(null)
+  }
   const matching = page?.matching ?? 0
   const firstShown = matching === 0 ? 0 : (page?.offset ?? 0) + 1
   const lastShown = (page?.offset ?? 0) + (page?.chunks.length ?? 0)
@@ -84,6 +102,7 @@ export function ChunkViewer({ document, refreshKey }: ChunkViewerProps) {
             onChange={(event) => {
               setFilter(event.target.value)
               setOffset(0)
+              setPendingFocus(null)
             }}
             className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-ink outline-none"
           />
@@ -99,7 +118,7 @@ export function ChunkViewer({ document, refreshKey }: ChunkViewerProps) {
       {page && page.chunks.length > 0 && (
         <ol className={joinClassNames('m-0 grid list-none grid-cols-1 items-start gap-3 p-0 xl:grid-cols-2', isLoading && 'opacity-60')}>
           {page.chunks.map((chunk) => (
-            <ChunkCard key={chunk.id} chunk={chunk} />
+            <ChunkCard key={chunk.id} chunk={chunk} isFocused={chunk.id === focusChunkId} />
           ))}
         </ol>
       )}

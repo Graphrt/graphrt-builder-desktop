@@ -8,6 +8,7 @@ use crate::knowledge::models::{
     KnowledgeBase, KnowledgeBaseDetail, KnowledgeChunkPage, KnowledgeDocument, KnowledgePassage, KnowledgeSettings,
     KnowledgeSource, SourceKind,
 };
+use crate::knowledge::retrieval_preview::RetrievalPreview;
 use crate::state::AppState;
 
 /// Passages returned when the caller does not say.
@@ -175,7 +176,8 @@ pub fn list_knowledge_documents(state: State<'_, AppState>, source_id: String) -
     state.knowledge.list_source_documents(&source_id)
 }
 
-/// One page of a document's passages in document order, optionally filtered by words.
+/// One page of a document's passages in document order, optionally filtered by words,
+/// or the page holding passage `focus_chunk_id` ("Show in Indexing results").
 #[tauri::command]
 pub async fn list_knowledge_chunks(
     state: State<'_, AppState>,
@@ -184,6 +186,7 @@ pub async fn list_knowledge_chunks(
     filter: Option<String>,
     offset: Option<usize>,
     limit: Option<usize>,
+    focus_chunk_id: Option<String>,
 ) -> AppResult<KnowledgeChunkPage> {
     state
         .knowledge
@@ -193,6 +196,19 @@ pub async fn list_knowledge_chunks(
             filter.as_deref().unwrap_or_default(),
             offset.unwrap_or(0),
             limit.unwrap_or(DEFAULT_CHUNK_PAGE),
+            focus_chunk_id.as_deref(),
         )
         .await
+}
+
+/// "Test retrieval": the passages an agent would get from one knowledge base for
+/// `query`, ranked, with the search mode used. `top_k` defaults to "Passages per answer".
+#[tauri::command]
+pub async fn preview_knowledge_retrieval(
+    state: State<'_, AppState>,
+    knowledge_base_id: String,
+    query: String,
+    top_k: Option<usize>,
+) -> AppResult<RetrievalPreview> {
+    state.knowledge.preview_retrieval(&knowledge_base_id, &query, top_k).await
 }

@@ -53,7 +53,7 @@ describe('Knowledge indexing tab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     expect(await screen.findByText('21–40 of 186')).toBeInTheDocument()
     expect(screen.getByRole('listitem', { name: 'Passage 21' })).toBeInTheDocument()
-    expect(chunksSpy).toHaveBeenLastCalledWith('menu-november', 'menu-november', '', 20, 20)
+    expect(chunksSpy).toHaveBeenLastCalledWith('menu-november', 'menu-november', '', 20, 20, null)
   })
 
   it('filters passages by words', async () => {
@@ -62,7 +62,7 @@ describe('Knowledge indexing tab', () => {
     await screen.findByText('1–20 of 186')
     const filter = screen.getByRole('searchbox', { name: 'Find in passages' })
     fireEvent.change(filter, { target: { value: 'Vegetarian' } })
-    await waitFor(() => expect(chunksSpy).toHaveBeenLastCalledWith('menu-november', 'menu-november', 'Vegetarian', 0, 20))
+    await waitFor(() => expect(chunksSpy).toHaveBeenLastCalledWith('menu-november', 'menu-november', 'Vegetarian', 0, 20, null))
     expect(await screen.findByText(/of 186 passages match/)).toBeInTheDocument()
     fireEvent.change(filter, { target: { value: 'durian' } })
     expect(await screen.findByText('No passage of this document contains these words')).toBeInTheDocument()

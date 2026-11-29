@@ -21,6 +21,7 @@ import { quality } from './locales/quality'
 import { knowledge } from './locales/knowledge'
 import { knowledgeConnectors } from './locales/knowledgeConnectors'
 import { knowledgeIndexing } from './locales/knowledgeIndexing'
+import { knowledgeRetrievalTest } from './locales/knowledgeRetrievalTest'
 import { home } from './locales/home'
 import { settings } from './locales/settings'
 import { common } from './locales/common'
@@ -60,6 +61,7 @@ const english = {
   knowledge: knowledge.en,
   knowledgeConnectors: knowledgeConnectors.en,
   knowledgeIndexing: knowledgeIndexing.en,
+  knowledgeRetrievalTest: knowledgeRetrievalTest.en,
   home: home.en,
   settings: settings.en,
   common: common.en,
@@ -98,6 +100,7 @@ const indonesian: Messages = {
   knowledge: knowledge.id,
   knowledgeConnectors: knowledgeConnectors.id,
   knowledgeIndexing: knowledgeIndexing.id,
+  knowledgeRetrievalTest: knowledgeRetrievalTest.id,
   home: home.id,
   settings: settings.id,
   common: common.id,

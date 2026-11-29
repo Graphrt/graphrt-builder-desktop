@@ -11,6 +11,7 @@ import type {
   KnowledgeSettings,
   KnowledgeSource,
   KnowledgeSourceKind,
+  RetrievalPreview,
 } from '../knowledgeTypes'
 import { knowledgePassages, searchKnowledgePassages, type KnowledgePassage as SamplePassage } from '@/api/sampleBackend/fixtures/knowledgePassages'
 import { requireText, respondWith } from './sampleResponse'
@@ -350,6 +351,62 @@ function toPassage(samplePassage: SamplePassage): KnowledgePassage {
   }
 }
 
+/** Lower-cased words, split like graphrt's keyword index (letters and digits). */
+function sampleTerms(text: string): string[] {
+  return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+}
+
+/** Keyword-style ranking over the sample passages of every document of the knowledge base. */
+function previewSampleRetrieval(knowledgeBase: KnowledgeBase, query: string, topK: number | null): RetrievalPreview {
+  const { settings } = knowledgeBase
+  const agentTopK = settings.passagesPerAnswer
+  const shown = Math.min(Math.max(topK ?? agentTopK, 1), 50)
+  const queryTerms = [...new Set(sampleTerms(query))]
+  const indexedWith = indexedChunking.get(knowledgeBase.id)
+  const chunking = indexedWith ? (JSON.parse(indexedWith) as ChunkingSettings) : defaultChunking()
+  const candidates = storedSources
+    .filter((source) => source.knowledgeBaseId === knowledgeBase.id)
+    .flatMap((source) => documentsOf(source).flatMap((document) => sampleChunks(document, chunking).map((chunk) => ({ document, chunk }))))
+    .map(({ document, chunk }) => {
+      const words = new Set(sampleTerms(`${chunk.heading ?? ''} ${chunk.text}`))
+      const matchedTerms = queryTerms.filter((term) => words.has(term))
+      return { document, chunk, matchedTerms, score: queryTerms.length === 0 ? 0 : matchedTerms.length / queryTerms.length }
+    })
+    .filter((candidate) => candidate.score > 0)
+    .sort((first, second) => second.score - first.score)
+    .slice(0, shown)
+  return {
+    knowledgeBaseId: knowledgeBase.id,
+    query: query.trim(),
+    mode: 'hybrid',
+    weights: settings.embedding === 'openai' ? { vector: 70, keyword: 30 } : { vector: 40, keyword: 60 },
+    fallback: null,
+    topK: shown,
+    agentTopK,
+    minScore: settings.minScore,
+    needsReindex: needsReindex(knowledgeBase),
+    passageCount: knowledgeBase.passageCount,
+    passages: candidates.map(({ document, chunk, matchedTerms, score }, index) => ({
+      rank: index + 1,
+      id: chunk.id,
+      score,
+      belowThreshold: score < settings.minScore,
+      beyondAgentLimit: index >= agentTopK,
+      sourceId: document.sourceId,
+      documentId: document.documentId,
+      documentName: document.name,
+      documentNeedsReindex: document.needsReindex,
+      heading: chunk.heading,
+      pages: chunk.pages,
+      charStart: chunk.charStart,
+      charEnd: chunk.charEnd,
+      chunkIndex: chunk.index,
+      text: chunk.text,
+      matchedTerms,
+    })),
+  }
+}
+
 export const sampleKnowledgeBackend = {
   listKnowledgeBases: (): Promise<KnowledgeBase[]> =>
     respondWith(() => storedKnowledgeBases.map((knowledgeBase) => ({ ...knowledgeBase, needsReindex: needsReindex(knowledgeBase) }))),
@@ -465,7 +522,7 @@ export const sampleKnowledgeBackend = {
       return documentsOf(source)
     }),
 
-  listKnowledgeChunks: (sourceId: string, documentId: string, filter: string, offset: number, limit: number): Promise<KnowledgeChunkPage> =>
+  listKnowledgeChunks: (sourceId: string, documentId: string, filter: string, offset: number, limit: number, focusChunkId: string | null = null): Promise<KnowledgeChunkPage> =>
     respondWith(() => {
       const source = storedSources.find((candidate) => candidate.id === sourceId)
       const document = source ? documentsOf(source).find((candidate) => candidate.documentId === documentId) : undefined
@@ -476,12 +533,14 @@ export const sampleKnowledgeBackend = {
       const words = filter.toLowerCase().split(/\s+/).filter(Boolean)
       const matching = chunks.filter((chunk) => words.every((word) => `${chunk.heading ?? ''} ${chunk.text}`.toLowerCase().includes(word)))
       const pageSize = Math.min(Math.max(limit, 1), 100)
+      const focused = focusChunkId ? matching.findIndex((chunk) => chunk.id === focusChunkId) : -1
+      const start = Math.min(focused >= 0 ? focused - (focused % pageSize) : offset, matching.length)
       return {
         document,
         total: chunks.length,
         matching: matching.length,
-        offset: Math.min(offset, matching.length),
-        chunks: matching.slice(offset, offset + pageSize),
+        offset: start,
+        chunks: matching.slice(start, start + pageSize),
         totalChars: chunks.reduce((total, chunk) => total + chunk.charCount, 0),
         totalTokens: chunks.reduce((total, chunk) => total + chunk.tokenCount, 0),
       }
@@ -494,6 +553,9 @@ export const sampleKnowledgeBackend = {
       if (!includesSampleBase) return []
       return searchKnowledgePassages(query, knowledgePassages).slice(0, limit).map(toPassage)
     }),
+
+  previewKnowledgeRetrieval: (knowledgeBaseId: string, query: string, topK: number | null): Promise<RetrievalPreview> =>
+    respondWith(() => previewSampleRetrieval(findKnowledgeBase(knowledgeBaseId), query, topK)),
 
   subscribeToKnowledgeEvents: (onKnowledgeEvent: (event: KnowledgeEvent) => void): Promise<() => void> => {
     // One wrapper per subscription: React's strict mode subscribes the same callback twice, and
