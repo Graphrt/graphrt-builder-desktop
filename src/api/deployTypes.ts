@@ -1,3 +1,4 @@
+import type { SpendingLimit } from './abilitiesTypes'
 import { messages } from '@/i18n'
 /**
  * "Put it online" shapes, mirroring `src-tauri/src/deploy` (serde camelCase). Secrets never
@@ -13,6 +14,9 @@ export const deployProviderNames: Record<DeployProvider, string> = {
   azure: 'Microsoft Azure',
   kubernetes: 'Kubernetes',
 }
+
+/** The place each provider runs agents, in people's words (mirrors `place_name` in `src-tauri/src/deploy`). */
+export const deployPlaceNames: Record<DeployProvider, string> = { ...deployProviderNames, aws: 'AWS Lambda' }
 
 /**
  * Why online deploy can't be used yet (mirrors `NOT_AVAILABLE_MESSAGE` in `src-tauri/src/deploy`):
@@ -242,6 +246,24 @@ export interface DeployReview {
   region: string | null
   /** The phone page, notifications and channels can go online with this provider (AWS Lambda needs newer graphrt tools for them). */
   storeFeatures: boolean
+  /** What of the agent's abilities goes online with it. */
+  goesWith: GoesWith
+}
+
+/** The agent's abilities that go online with it (Review). */
+export interface GoesWith {
+  /** Names of the helper agents its agent file carries. */
+  helpers: string[]
+  /** The spending limit the online copy keeps; null without one or with tools that cannot carry it. */
+  spending: SpendingLimit | null
+  /** The money part of its limit stays on this computer; the token part (`spending`) goes. */
+  moneyLimitStays: boolean
+  /** It has a spending limit and none of it goes: online runs have no limit. */
+  limitStaysHere: boolean
+  /** The agent (or a helper) remembers people. */
+  remembers: boolean
+  /** Whether this provider keeps what it remembers; null when the tools do not say. */
+  memoryKept: boolean | null
 }
 
 export interface DeployOptions {
@@ -296,6 +318,10 @@ export interface DeployOutcome {
   apiKey: string | null
   /** The name to call: `POST {url}/v1/workflows/{workflow}/runs`. */
   workflow: string | null
+  /** For an agent that remembers people: whether the online copy keeps what it remembers; null when it does not remember or the tools do not say. */
+  memoryKept: boolean | null
+  /** It remembers people, the tools say where memory is kept, but the result did not say whether this copy keeps it. */
+  memoryUnconfirmed: boolean
 }
 
 /** "Make a new key": shown once; the old key stops working. */

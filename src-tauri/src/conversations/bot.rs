@@ -238,7 +238,8 @@ fn build_run_input(
         .input(MESSAGE_INPUT, message_text)
         .sys("query", message_text)
         .sys("conversation_id", conversation.id.as_str())
-        .sys("user_id", conversation.customer_handle.as_str());
+        .sys("user_id", conversation.customer_handle.as_str())
+        .sys(graphrt_core::memory::USER_SOURCE_VAR, crate::memory::USER_SOURCE);
     run_input.env = env;
     // Untrusted JSON conversion: stored values can never forge file references.
     run_input.conversation =

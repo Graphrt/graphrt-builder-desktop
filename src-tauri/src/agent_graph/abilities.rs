@@ -337,6 +337,20 @@ pub fn remembers_people(db: &Database, flow_yaml: &str) -> bool {
     false
 }
 
+/// Whether an agent step of `flow_yaml` itself remembers people (not its helpers). A document
+/// that cannot be read counts as remembering: keeping a store for nothing costs less than
+/// losing what it remembers.
+pub fn flow_remembers(flow_yaml: &str) -> bool {
+    let Ok(document) = EditableDocument::parse(flow_yaml) else { return true };
+    document
+        .workflow
+        .graph
+        .nodes
+        .iter()
+        .filter(|node| node.kind == AGENT_STEP_KIND)
+        .any(|node| read_memory(&node.config).enabled)
+}
+
 /// `flow_yaml` with long term memory that only reads (`write: off`): tests and release checks
 /// recall what the agent knows but never save notes, so no check leaves anything behind.
 ///
@@ -753,6 +767,51 @@ pub fn check_memory_scope(flow_yaml: &str, agent_id: Option<&str>) -> AppResult<
 /// Whether a `long_term_memory` value turns memory on.
 fn read_memory_value(value: &Json) -> bool {
     !matches!(value, Json::Null | Json::Bool(false)) && value.as_str() != Some("off")
+}
+
+/// Paid models (`provider/model`) the model steps of `flow_yaml` use that the app has no price
+/// for: a money limit cannot count them.
+///
+/// # Errors
+/// `Workflow` when the document cannot be read.
+pub fn unpriced_models_in(flow_yaml: &str) -> AppResult<Vec<String>> {
+    let document = EditableDocument::parse(flow_yaml)?;
+    let model_steps: Vec<&Map<String, Json>> = document
+        .workflow
+        .graph
+        .nodes
+        .iter()
+        .filter(|node| node.kind == AGENT_STEP_KIND || node.kind == MODEL_STEP_KIND)
+        .map(|node| &node.config)
+        .collect();
+    Ok(unpriced_models(&model_steps))
+}
+
+/// Every model (`provider/model`, each once) the model steps of `flow_yaml` use that the app
+/// has no price for, models on this computer and every other provider included (classifiers
+/// and extractors too): what an agent file cannot price. graphrt refuses each of them under a
+/// money limit, where this app counts models on this computer as free.
+///
+/// # Errors
+/// `Workflow` when the document cannot be read.
+pub fn models_without_price_in(flow_yaml: &str) -> AppResult<Vec<String>> {
+    let document = EditableDocument::parse(flow_yaml)?;
+    let mut found: Vec<String> = Vec::new();
+    for node in
+        document.workflow.graph.nodes.iter().filter(|node| crate::flow::MODEL_KINDS.contains(&node.kind.as_str()))
+    {
+        let Some(model) = node.config.get("model") else { continue };
+        let (Some(provider), Some(name)) =
+            (model.get("provider").and_then(Json::as_str), model.get("name").and_then(Json::as_str))
+        else {
+            continue;
+        };
+        let key = format!("{provider}/{name}");
+        if !crate::engine::prices::has_list_price(provider, name) && !found.contains(&key) {
+            found.push(key);
+        }
+    }
+    Ok(found)
 }
 
 /// Paid models the steps use that `engine::prices` has no price for.

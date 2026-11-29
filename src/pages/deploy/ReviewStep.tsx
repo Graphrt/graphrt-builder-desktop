@@ -1,6 +1,8 @@
-import { useCallback, useState, type ReactNode } from 'react'
+import { useCallback, useId, useState, type ReactNode } from 'react'
+import type { GoesWith } from '@/api/deployTypes'
+import { summarizeSpending } from '@/pages/agent-builder/abilities/abilitiesDisplay'
 import { installGraphrtCli, openDeployLink, openGoogleCloudPage } from '@/api/deploy'
-import { deployProviderNames, noOnlineFeatures, type CliInfo, type CloudPlace, type DeployMode, type DeployReview, type OnlineFeatures, type ServerArea } from '@/api/deployTypes'
+import { deployPlaceNames, deployProviderNames, noOnlineFeatures, type CliInfo, type CloudPlace, type DeployMode, type DeployReview, type OnlineFeatures, type ServerArea } from '@/api/deployTypes'
 import { Badge, Button, Icon, joinClassNames } from '@/components/ui'
 import { DevelopersDetails } from './DeployDialog'
 import { deployModeLabels, describeCliNeed, plainErrorMessage, serverAreaLabels } from './deployDisplay'
@@ -32,23 +34,61 @@ interface ReviewStepProps {
 }
 
 function ReviewSection({ title, children }: { title: string; children: ReactNode }) {
+  const headingId = useId()
   return (
-    <section className="flex flex-col gap-2.5 rounded-[14px] border border-line bg-surface p-4">
-      <h3 className="m-0 text-[14px] font-semibold">{title}</h3>
+    <section aria-labelledby={headingId} className="flex flex-col gap-2.5 rounded-[14px] border border-line bg-surface p-4">
+      <h3 id={headingId} className="m-0 text-[14px] font-semibold">
+        {title}
+      </h3>
       {children}
     </section>
   )
 }
 
-function CreatedItem({ title, detail }: { title: string; detail: string }) {
+function CreatedItem({ title, detail, icon = 'check' }: { title: string; detail: string; icon?: 'check' | 'info' }) {
   return (
     <li className="flex items-start gap-2.5">
-      <Icon name="check" size={15} className="mt-0.5 shrink-0 text-ok" />
-      <span className="flex flex-col">
+      <Icon name={icon} size={15} className={joinClassNames('mt-0.5 shrink-0', icon === 'check' ? 'text-ok' : 'text-brand')} />
+      <span className="flex min-w-0 flex-col [overflow-wrap:anywhere]">
         <span className="font-medium">{title}</span>
         <span className="text-[13px] text-body">{detail}</span>
       </span>
     </li>
+  )
+}
+
+/** Whether Review must stop: the agent remembers people and the chosen place cannot keep it. */
+export function memoryRefused(goesWith: GoesWith): boolean {
+  return goesWith.remembers && goesWith.memoryKept === false
+}
+
+/** "Goes online with it": the helper agents, the spending limit and memory of the agent. */
+function GoesWithSection({ goesWith, placeName, isUpdate }: { goesWith: GoesWith; placeName: string; isUpdate: boolean }) {
+  const t = messages().abilities.online
+  if (goesWith.helpers.length === 0 && goesWith.spending === null && !goesWith.limitStaysHere && !goesWith.remembers) return null
+  const spendingDetail = goesWith.spending ? summarizeSpending(goesWith.spending) : null
+  return (
+    <ReviewSection title={t.goesWith}>
+      <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
+        {goesWith.helpers.length > 0 && <CreatedItem title={t.helpers} detail={goesWith.helpers.join(', ')} />}
+        {spendingDetail !== null && !goesWith.moneyLimitStays && <CreatedItem title={t.spending} detail={spendingDetail} />}
+        {spendingDetail !== null && goesWith.moneyLimitStays && <CreatedItem icon="info" title={t.spending} detail={t.moneyStays(spendingDetail)} />}
+        {goesWith.limitStaysHere && <CreatedItem icon="info" title={t.spending} detail={t.limitStays} />}
+        {goesWith.remembers && goesWith.memoryKept === true && <CreatedItem title={t.memory} detail={t.memoryDetail} />}
+        {goesWith.remembers && goesWith.memoryKept === null && <CreatedItem icon="info" title={t.memory} detail={t.memoryUnknown} />}
+        {memoryRefused(goesWith) && (
+          <li className="flex items-start gap-2.5">
+            <Icon name="alert" size={15} className="mt-0.5 shrink-0 text-amber-deep" />
+            <span className="flex min-w-0 flex-1 flex-col gap-1.5 [overflow-wrap:anywhere]">
+              <span className="font-medium">{t.memory}</span>
+              <span role="note" className="rounded-[10px] border border-amber-line-2 bg-amber-tint px-3 py-2 text-[13px] leading-normal text-amber-deep">
+                {isUpdate ? t.memoryNotKeptUpdate(placeName) : t.memoryNotKept(placeName)}
+              </span>
+            </span>
+          </li>
+        )}
+      </ul>
+    </ReviewSection>
   )
 }
 
@@ -72,8 +112,8 @@ function CliDownload({ cli, onCliChanged }: { cli: CliInfo; onCliChanged: (cli: 
     <div className={joinClassNames('flex flex-wrap items-center gap-3 rounded-[12px] border px-4 py-3', cli.status === 'not_available' ? 'border-line bg-subtle' : 'border-brand-line bg-brand-tint')}>
       <span className="min-w-0 flex-[1_1_280px] text-[13px] leading-normal text-ink-2">{describeCliNeed(cli)}</span>
       {cli.status !== 'not_available' && (
-        <Button size="sm" variant="secondary" onClick={() => void install()} disabled={isInstalling}>
-          {isInstalling ? messages().deploy.downloading : messages().deploy.allowDownload}
+        <Button size="sm" variant="secondary" onClick={() => void install()} disabled={isInstalling || cli.status === 'installing'}>
+          {isInstalling || cli.status === 'installing' ? messages().deploy.downloading : messages().deploy.allowDownload}
         </Button>
       )}
       {errorMessage && (
@@ -125,8 +165,10 @@ export function ReviewStep({ agentName, review, isUpdate, onCliChanged, onBack, 
       ? messages().deploy.connectProvidernameFirst(providerName)
       : needsPlace
         ? googleWords.pickProjectFirst
-        : null
-  const canConfirm = review.canDeploy && review.providerConnected && review.cli.status === 'installed' && acceptsBilling && !needsPlace
+        : memoryRefused(review.goesWith)
+          ? messages().abilities.online.memoryRefusedReason
+          : null
+  const canConfirm = review.canDeploy && review.providerConnected && review.cli.status === 'installed' && acceptsBilling && !needsPlace && !memoryRefused(review.goesWith)
 
   return (
     <section aria-label={messages().deploy.review} className="flex flex-col gap-4">
@@ -144,6 +186,7 @@ export function ReviewStep({ agentName, review, isUpdate, onCliChanged, onBack, 
             <CreatedItem title={messages().deploy.aSmallStorageSpace} detail={isGoogleCloud ? googleWords.whatGetsCreated : isAws ? awsWords.whatGetsCreated : messages().deploy.keepsItsHistoryAndConversationsWaiting} />
           </ul>
         </ReviewSection>
+        <GoesWithSection goesWith={review.goesWith} placeName={deployPlaceNames[review.provider]} isUpdate={isUpdate} />
         <ReviewSection title={messages().deploy.howItRuns}>
           <div role="radiogroup" aria-label={messages().deploy.howItRuns} className="flex flex-col gap-2">
             {(isAws ? awsModes : modes).map((option) => (

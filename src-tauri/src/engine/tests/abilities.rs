@@ -112,6 +112,16 @@ async fn a_test_run_asks_its_helper_agent_and_remembers_what_the_owner_said() {
     let last_request = format!("{:?}", model_script.requests().last().unwrap());
     assert!(last_request.contains("Is the oak table in stock?"), "{last_request}");
 
+    // The run itself keeps it under the scoped id the Remembered tab reads (`api/<id>`), not
+    // only after the tab moved older notes over.
+    let users_dir = app_data.path().join(crate::memory::MEMORY_DIR_NAME).join("_").join(&lead.id).join("users");
+    let stored: Vec<String> = std::fs::read_dir(&users_dir)
+        .unwrap()
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path().join("notes.json")).unwrap())
+        .collect();
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    assert!(stored[0].contains(&format!("\"user\":\"api/{APP_USER}\"")), "{}", stored[0]);
+
     // What the owner said in a test run is kept under the owner, in use at once.
     let notes = memory.notes(&lead.id, Some(APP_USER)).await.unwrap();
     assert_eq!(notes.iter().map(|note| note.text.as_str()).collect::<Vec<_>>(), ["Prefers invoices as PDF"]);

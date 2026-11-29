@@ -19,6 +19,7 @@
 //! `device:agent:<agent id>:<device id>` / `device:server:<id>:<device id>` (a paired phone's
 //! pairing link).
 
+pub mod agent_file;
 pub mod aws;
 pub mod cli;
 pub mod cli_release;
@@ -45,7 +46,9 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 use self::cli::{CliEvent, CliLine, DeployRequest, DeployStep, ManageAction, ManagePlace, StepStatus};
-use self::compatibility::{CompatibilityFacts, CompatibilityFix, CompatibilityReport, KeyFacts, PluginFacts};
+use self::compatibility::{
+    CompatibilityFacts, CompatibilityFix, CompatibilityLevel, CompatibilityReport, KeyFacts, OnlineSupport, PluginFacts,
+};
 use self::google_cloud::{CloudPlace, GoogleProject, GoogleSignIn};
 use self::http::{CloudRun, DeployHttp, HealthCheck};
 use self::online::{OnlineFeatures, OwnServerInstructions, ONLINE_FEATURES_KEY};
@@ -53,6 +56,7 @@ use self::phone::OnlineTarget;
 use self::plan::{KeyToCopy, KeyToCopyView, PluginSettings};
 use self::providers::{DeployAccountInput, DeployProvider, ALL_DEPLOY_PROVIDERS};
 use crate::credentials::CredentialStore;
+use crate::engine::spending::SpendingLimit;
 use crate::error::{AppError, AppResult};
 use crate::plugins::download::Downloader;
 use crate::plugins::requirements::PluginRequirement;
@@ -74,23 +78,78 @@ const DEPLOY_PROJECT_KEY: &str = "deploy_project";
 /// tools are installed, whether Google Cloud can be picked is told from the pinned release;
 /// once they are, from the tools themselves (`graphrt deploy --help`).
 const FIRST_CLOUD_RUN_RELEASE: (u64, u64, u64) = (0, 6, 4);
-/// The first graphrt release whose servers run long term memory, helper agents, long
-/// conversation handling and spending limits (graphrt main after 0.6.3, PRs #147 to #182).
-const FIRST_AGENT_ABILITIES_RELEASE: (u64, u64, u64) = (0, 6, 4);
 
 /// Which abilities of the agent an online server has to support.
-fn abilities_in_use(db: &Database, agent_id: &str) -> AppResult<compatibility::AbilitiesInUse> {
+/// The abilities of the agent's online copy, whose workflow is `online_flow` and which
+/// remembers people when `remembers` (memory and helpers as they go online; the rest are the
+/// agent's settings).
+fn abilities_in_use(
+    db: &Database,
+    agent_id: &str,
+    online_flow: &str,
+    remembers: bool,
+) -> AppResult<compatibility::AbilitiesInUse> {
     let abilities = crate::agent_graph::abilities::agent_abilities(db, agent_id)?;
     Ok(compatibility::AbilitiesInUse {
-        memory: abilities.memory.enabled,
-        helpers: !abilities.helpers.agent_ids.is_empty(),
+        memory: remembers,
+        helpers: !crate::agent_graph::abilities::listed_helpers(online_flow)?.is_empty(),
         custom_long_conversations: abilities.context.mode != crate::agent_graph::abilities::ContextMode::Auto
             || abilities.context.max_tokens.is_some(),
         // A limit that cannot be read is still a limit the owner set.
         spending_limit: abilities.spending_unreadable
             || abilities.spending != crate::engine::spending::SpendingLimit::default(),
+        spending_unreadable: abilities.spending_unreadable,
+        money_limit: abilities.spending.max_cost_micros.is_some(),
+        token_limit: abilities.spending.max_total_tokens.is_some(),
     })
 }
+/// Creates `path` and its missing parents, readable by this user only on Unix (kept agent
+/// files hold workflows and knowledge passages).
+fn create_private_dir_all(path: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(path)
+}
+
+/// What the installed graphrt tools say the online copy carries and runs.
+fn online_support(abilities: &cli::CliAbilities) -> OnlineSupport {
+    OnlineSupport {
+        helpers: abilities.helpers_in_bundle,
+        limits: abilities.limits_in_bundle,
+        prices: abilities.prices_only,
+        memory: abilities.memory,
+        unread: abilities.capabilities_unread,
+        newer: abilities.capabilities_newer,
+        tools_missing: abilities.not_installed,
+    }
+}
+
+/// The place a provider runs agents, in people's words (AWS runs them on Lambda).
+fn place_name(provider: DeployProvider) -> &'static str {
+    match provider {
+        DeployProvider::Aws => "AWS Lambda",
+        other => other.display_name(),
+    }
+}
+
+/// Whether the online copy of `online` with `helpers` remembers people.
+fn remembers_with(online: &Agent, helpers: &[Agent]) -> bool {
+    std::iter::once(online).chain(helpers).any(|agent| crate::agent_graph::abilities::flow_remembers(&agent.flow_yaml))
+}
+
+/// How long an answer of the graphrt tools that could not be read stands before it is asked again.
+const UNREAD_ABILITIES_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+/// Folder (in the app data folder) of the agent files that went online.
+const SHIPPED_FILES_DIR: &str = "online-agent-files";
+/// Versions whose agent file is kept per agent (the online version and the ones a roll back
+/// most likely returns to).
+const SHIPPED_FILES_KEPT: usize = 5;
+
 /// Longest `--image` reference accepted.
 const MAX_IMAGE_REFERENCE_CHARS: usize = 255;
 /// Why online deploy cannot be used in this app build (no graphrt release is pinned).
@@ -256,6 +315,28 @@ pub struct DeployReview {
     /// The phone page, notifications and channels can go online with this provider (they need
     /// a store, which AWS Lambda gets with newer graphrt tools).
     pub store_features: bool,
+    /// What goes online with the agent beyond its own steps (its abilities).
+    pub goes_with: GoesWith,
+}
+
+/// The agent's abilities that go online with it, for the Review screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoesWith {
+    /// Names of the helper agents the agent file carries (helpers of helpers included).
+    pub helpers: Vec<String>,
+    /// The spending limit the online copy keeps; `None` without one, or with tools that
+    /// cannot carry it.
+    pub spending: Option<crate::engine::spending::SpendingLimit>,
+    /// The money part of the agent's limit stays on this computer (the tools take no prices
+    /// alone, or a model has no price); its token part (`spending`) goes.
+    pub money_limit_stays: bool,
+    /// The agent has a spending limit and none of it goes: online runs have no limit.
+    pub limit_stays_here: bool,
+    /// The agent (or a helper) remembers people.
+    pub remembers: bool,
+    /// Whether this provider keeps what it remembers; `None` when the tools do not say.
+    pub memory_kept: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -305,6 +386,13 @@ pub struct DeployOutcome {
     pub api_key: Option<String>,
     /// The name to call: `POST {url}/v1/workflows/{workflow}/runs`.
     pub workflow: Option<String>,
+    /// For an agent that remembers people: whether its online copy keeps what it remembers
+    /// (`serve.memory` of the result). `None` when it does not remember, or the tools are too
+    /// old to say.
+    pub memory_kept: Option<bool>,
+    /// It remembers people and the tools say where memory is kept, but the result did not say
+    /// whether this online copy keeps it.
+    pub memory_unconfirmed: bool,
 }
 
 /// "Make a new key": the new key, shown once. The old one stops working.
@@ -368,6 +456,9 @@ pub struct DeployServiceConfig {
 /// See the module docs. Cheap to share (`Arc<DeployService>`).
 pub struct DeployService {
     runtime_dir: PathBuf,
+    /// The agent files that went online, per agent and version label, so "Make a new key"
+    /// redeploys exactly what is online ([`Self::shipped_file`]).
+    shipped_dir: PathBuf,
     db: Arc<Database>,
     credentials: Arc<CredentialStore>,
     downloader: Option<Arc<dyn Downloader>>,
@@ -380,7 +471,7 @@ pub struct DeployService {
     /// One cancel signal per agent with a deploy running.
     running_deploys: Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
     /// Whether each graphrt executable asked so far knows the chat and phone flags.
-    cli_features: Mutex<HashMap<PathBuf, cli::CliAbilities>>,
+    cli_features: Mutex<HashMap<PathBuf, (cli::CliAbilities, std::time::Instant)>>,
     /// The Google Cloud access token, refreshed before it runs out.
     google_token: google_cloud::TokenCache,
 }
@@ -459,6 +550,7 @@ impl DeployService {
             .filter(|path| path.is_file());
         Self {
             runtime_dir: config.app_data_dir.join(crate::node_runtime::release::RUNTIME_DIR_NAME),
+            shipped_dir: config.app_data_dir.join(SHIPPED_FILES_DIR),
             db: config.db,
             credentials: config.credentials,
             downloader: config.downloader,
@@ -506,15 +598,22 @@ impl DeployService {
         self.cli_abilities().online_features
     }
 
-    /// What the installed graphrt tools can put online (asked once per executable).
+    /// What the installed graphrt tools can put online (asked once per executable; an answer
+    /// that could not be read is asked again after [`UNREAD_ABILITIES_TTL`], so one hiccup is
+    /// neither taken as older tools for good nor asked on every call of one check).
     fn cli_abilities(&self) -> cli::CliAbilities {
-        let Some(executable) = self.installed_cli() else { return cli::CliAbilities::default() };
-        if let Some(known) = self.cli_features.lock().ok().and_then(|cache| cache.get(&executable).copied()) {
-            return known;
+        let Some(executable) = self.installed_cli() else {
+            return cli::CliAbilities { not_installed: true, ..cli::CliAbilities::default() };
+        };
+        let cached = self.cli_features.lock().ok().and_then(|cache| cache.get(&executable).copied());
+        if let Some((known, asked)) = cached {
+            if !known.capabilities_unread || asked.elapsed() < UNREAD_ABILITIES_TTL {
+                return known;
+            }
         }
         let abilities = cli::abilities(&executable);
         if let Ok(mut cache) = self.cli_features.lock() {
-            cache.insert(executable, abilities);
+            cache.insert(executable, (abilities, std::time::Instant::now()));
         }
         abilities
     }
@@ -860,8 +959,27 @@ impl DeployService {
             .collect()
     }
 
+    /// The keys the online copy needs: the agent's and its helper agents' (they run in the
+    /// same online copy and read the same secrets).
     fn keys_for(&self, agent: &Agent, requirements: &[PluginRequirement]) -> AppResult<Vec<KeyToCopy>> {
-        let summary = crate::flow::summarize_flow(&agent.flow_yaml)?;
+        let online = self.online_agent(agent)?;
+        let mut summary = crate::flow::summarize_flow(&online.flow_yaml)?;
+        // A helper the agent file cannot carry is named by the check and refused by the deploy;
+        // it brings no keys.
+        let (helpers, _) = self.helpers_or_problem(&online)?;
+        for helper in helpers {
+            let helper_summary = crate::flow::summarize_flow(&helper.flow_yaml)?;
+            for provider in helper_summary.model_providers {
+                if !summary.model_providers.contains(&provider) {
+                    summary.model_providers.push(provider);
+                }
+            }
+            for variable in helper_summary.env {
+                if !summary.env.iter().any(|known| known.name == variable.name) {
+                    summary.env.push(variable);
+                }
+            }
+        }
         plan::keys_to_copy(
             &self.credentials,
             &summary.model_providers,
@@ -877,8 +995,22 @@ impl DeployService {
         requirements: &[PluginRequirement],
         whatsapp_cloud_available: bool,
     ) -> AppResult<CompatibilityReport> {
-        let summary = crate::flow::summarize_flow(&agent.flow_yaml)?;
+        let online_copy = self.online_agent(agent)?;
+        let summary = crate::flow::summarize_flow(&online_copy.flow_yaml)?;
+        let (helpers, helpers_problem) = self.helpers_or_problem(&online_copy)?;
+        // Helpers run in the same online copy: their models must run there too.
+        let mut helper_local_models = Vec::new();
+        for helper in &helpers {
+            for provider in crate::flow::summarize_flow(&helper.flow_yaml)?.model_providers {
+                if compatibility::is_local_model_provider(&provider) {
+                    helper_local_models.push((helper.name.clone(), provider));
+                }
+            }
+        }
         let keys = self.keys_for(agent, requirements)?;
+        // Asked once: an unread answer is asked again later, and one check tells one answer.
+        let cli_abilities = self.cli_abilities();
+        let online = online_support(&cli_abilities);
         let mut connected_api_providers = Vec::new();
         if let Ok(choice) = crate::credentials::default_model(&self.credentials, &self.db) {
             if choice.provider.uses_api_key() {
@@ -911,11 +1043,77 @@ impl DeployService {
                 .collect(),
             connected_api_providers,
             whatsapp_cloud_available,
-            abilities: abilities_in_use(&self.db, &agent.id)?,
-            online_runs_abilities: cli_release::GRAPHRT_CLI_VERSION
-                .is_some_and(|version| release_at_least(version, FIRST_AGENT_ABILITIES_RELEASE)),
+            abilities: abilities_in_use(
+                &self.db,
+                &agent.id,
+                &online_copy.flow_yaml,
+                remembers_with(&online_copy, &helpers),
+            )?,
+            online,
+            helpers_with_knowledge: self.helpers_with_knowledge(&helpers)?,
+            helpers_problem,
+            helper_local_models,
+            unpriced_models: self.unpriced_models(agent, &online_copy, &helpers, online)?,
         };
         Ok(compatibility::check_compatibility(&facts))
+    }
+
+    /// The names of the `helpers` that use knowledge.
+    fn helpers_with_knowledge(&self, helpers: &[Agent]) -> AppResult<Vec<String>> {
+        let mut names = Vec::new();
+        for helper in helpers {
+            if crate::knowledge::bundle::uses_knowledge(&self.db, helper)? {
+                names.push(helper.name.clone());
+            }
+        }
+        Ok(names)
+    }
+
+    /// With a money limit that can go online: the paid models of the agent and its helpers that
+    /// have no price (the limit cannot count them, so it stays here). Empty otherwise.
+    fn unpriced_models(
+        &self,
+        agent: &Agent,
+        online_copy: &Agent,
+        helpers: &[Agent],
+        online: OnlineSupport,
+    ) -> AppResult<Vec<String>> {
+        let limit = match crate::engine::spending::load(&self.db, &agent.id) {
+            Ok(limit) => limit,
+            // An unreadable limit blocks the check on its own (`ability:spending-unreadable`);
+            // it has no models to name.
+            Err(AppError::Serialization(_)) => return Ok(Vec::new()),
+            Err(other) => return Err(other),
+        };
+        if limit.max_cost_micros.is_none() || !online.money_limit_goes() {
+            return Ok(Vec::new());
+        }
+        let flows: Vec<&str> =
+            std::iter::once(online_copy).chain(helpers).map(|agent| agent.flow_yaml.as_str()).collect();
+        agent_file::unpriced_models(&flows)
+    }
+
+    /// The helpers the agent file of `online` carries, or, when it cannot carry them (one was
+    /// deleted or paused, one asks the agent back, too many), none and why: the check names
+    /// that and the deploy refuses it. Other errors (the database) are errors.
+    fn helpers_or_problem(&self, online: &Agent) -> AppResult<(Vec<Agent>, Option<String>)> {
+        match self.bundled_helpers(online) {
+            Ok(helpers) => Ok((helpers, None)),
+            // The sentence alone: the check shows it to people.
+            Err(AppError::NotFound(problem) | AppError::InvalidInput(problem)) => Ok((Vec::new(), Some(problem))),
+            Err(other) => Err(other),
+        }
+    }
+
+    /// The workflows of the helpers `agent`'s online copy carries, for the plugins they need
+    /// (none when the helpers cannot go: the check says why).
+    ///
+    /// # Errors
+    /// The agent's workflow cannot be read, or the database fails.
+    pub fn helper_flows(&self, agent: &Agent) -> AppResult<Vec<String>> {
+        let online = self.online_agent(agent)?;
+        let (helpers, _) = self.helpers_or_problem(&online)?;
+        Ok(helpers.into_iter().map(|helper| helper.flow_yaml).collect())
     }
 
     /// Applies a model switch (a new agent version, undoable from History).
@@ -986,7 +1184,29 @@ impl DeployService {
                 .filter(|record| record.provider == DeployProvider::Aws)
                 .and_then(|record| record.region.clone()),
             store_features: self.has_store(provider),
+            goes_with: self.goes_with(agent, provider)?,
         })
+    }
+
+    /// What of the agent's abilities goes online with it on `provider`.
+    fn goes_with(&self, agent: &Agent, provider: DeployProvider) -> AppResult<GoesWith> {
+        let abilities = self.cli_abilities();
+        let online = self.online_agent(agent)?;
+        // A helper that cannot go is named by the check before this screen.
+        let (bundled, _) = self.helpers_or_problem(&online)?;
+        // Helpers the tools cannot carry do not go, nor does what they remember.
+        let bundled = if abilities.helpers_in_bundle { bundled } else { Vec::new() };
+        let remembers = remembers_with(&online, &bundled);
+        let helpers = bundled.iter().map(|helper| helper.name.clone()).collect();
+        let stored = crate::engine::spending::load_for_run(&self.db, &agent.id)?;
+        let spending = self.limit_in_agent_file(&online, &bundled, &abilities, abilities.limits_in_bundle)?;
+        let money_limit_stays =
+            stored.max_cost_micros.is_some() && spending.is_some_and(|limit| limit.max_cost_micros.is_none());
+        // Said only once the tools answered: before, the Review is read again after the download.
+        let known = !abilities.not_installed && !abilities.capabilities_unread;
+        let limit_stays_here = known && stored != SpendingLimit::default() && spending.is_none();
+        let memory_kept = abilities.memory.of(provider);
+        Ok(GoesWith { helpers, spending, money_limit_stays, limit_stays_here, remembers, memory_kept })
     }
 
     /// Whether deployments with `provider` have a store (AWS Lambda only with tools that say so).
@@ -1064,6 +1284,7 @@ impl DeployService {
         agent: &Agent,
         provider: DeployProvider,
         features: &OnlineFeatures,
+        remembers: bool,
     ) -> AppResult<Vec<String>> {
         let has_store = self.has_store(provider);
         if !has_store && features.needs_storage() {
@@ -1074,7 +1295,9 @@ impl DeployService {
         }
         if self.cli_knows_online_features() {
             let mut arguments = features.deploy_arguments(self.chat_title(agent)?.as_deref());
-            if !has_store {
+            // An agent that remembers people keeps its notes on the store (graphrt#188): it
+            // always needs one, whatever else is turned on.
+            if !has_store || remembers {
                 // Nothing to drop where there is no store (and Lambda refuses the flag).
                 arguments.retain(|argument| argument != "--drop-store");
             }
@@ -1209,7 +1432,16 @@ impl DeployService {
             )));
         }
         if !report.ready {
-            return Err(AppError::InvalidInput("Fix the items in the checklist before putting it online".into()));
+            let blockers: Vec<&str> = report
+                .items
+                .iter()
+                .filter(|item| item.level == CompatibilityLevel::Blocker)
+                .map(|item| item.title.as_str())
+                .collect();
+            return Err(AppError::InvalidInput(match blockers.as_slice() {
+                [] => "Fix the items in the checklist before putting it online".to_owned(),
+                titles => format!("Fix these first, then put it online: {}.", titles.join(". ")),
+            }));
         }
         let options = DeployOptions {
             image: checked_image_reference(options.image.as_deref())?,
@@ -1321,8 +1553,10 @@ impl DeployService {
         environment: &[(String, String)],
         cancel: Arc<tokio::sync::Notify>,
     ) -> AppResult<DeployOutcome> {
-        // Before anything is written or sent: tools too old for a chosen page refuse here.
-        let feature_arguments = self.feature_arguments(agent, options.provider, &options.features)?;
+        // Before anything is written or sent: what cannot go online refuses here.
+        self.refuse_what_cannot_go(agent, options.provider)?;
+        let feature_arguments =
+            self.feature_arguments(agent, options.provider, &options.features, self.remembers_online(agent)?)?;
         let previous = self.db.get_deployment(&agent.id)?;
         let is_first = previous.as_ref().is_none_or(|record| record.status == DeploymentStatus::Failed);
         // After the highest label ever deployed, not the one serving: after a roll back to v1, v2
@@ -1360,14 +1594,18 @@ impl DeployService {
         if is_first {
             record.status = DeploymentStatus::Deploying;
         }
+        // The agent file is made before anything is recorded: when it cannot be made, nothing
+        // online changed and no deployment waits in "Deploying".
+        let work_dir =
+            tempfile::tempdir().map_err(|error| AppError::Internal(format!("no temporary folder: {error}")))?;
+        let agent_file = self.write_deploy_file(agent, work_dir.path())?;
+        let agent_file_path = agent_file.clone();
+        // Known before the deploy: nothing after a deploy that worked may fail.
+        let remembers = self.remembers_online(agent)?;
         self.db.save_deployment(&record)?;
         // Saved before the deploy: a half-made deployment can then still be removed.
         let project = options.cloud_place.as_ref().map(|place| serde_json::json!(place.project));
         self.db.set_agent_setting(&agent.id, DEPLOY_PROJECT_KEY, &project.unwrap_or(serde_json::Value::Null))?;
-
-        let work_dir =
-            tempfile::tempdir().map_err(|error| AppError::Internal(format!("no temporary folder: {error}")))?;
-        let agent_file = self.write_deploy_file(agent, work_dir.path())?;
         let request = DeployRequest {
             target: options.provider,
             deployment: record.deployment_name.clone(),
@@ -1399,7 +1637,7 @@ impl DeployService {
                 return Err(error);
             }
         };
-        let Some(CliEvent::Result { url, version, app, workflow, api_key }) = output.result().cloned() else {
+        let Some(CliEvent::Result { url, version, app, workflow, api_key, serve }) = output.result().cloned() else {
             let mut error = self
                 .cli_problem(options.provider, &output, options.cloud_place.as_ref(), record.region.as_deref())
                 .unwrap_or_else(|| {
@@ -1445,10 +1683,26 @@ impl DeployService {
         record.status_checked_at = Some(now_rfc3339());
         self.db.save_deployment(&record)?;
         self.append_history(agent, &version)?;
+        self.keep_shipped_file(&agent.id, &version, &agent_file_path);
+        let memory_kept = serve.as_ref().and_then(cli::ServeSummary::memory).filter(|_| remembers);
+        let memory_unconfirmed = remembers && memory_kept.is_none() && self.cli_abilities().memory.is_known();
+        match memory_kept {
+            Some(false) if remembers => {
+                log::warn!("the online copy of agent {} does not keep what it remembers", agent.id);
+            }
+            // Tools that say where memory is kept also say it in the result.
+            None if memory_unconfirmed => log::warn!(
+                "the deploy result of agent {} does not say whether its online copy keeps what it remembers",
+                agent.id
+            ),
+            _ => {}
+        }
         Ok(DeployOutcome {
             view: self.view(&agent.id)?.ok_or_else(|| AppError::Internal("deployment lost".into()))?,
             api_key,
             workflow,
+            memory_kept,
+            memory_unconfirmed,
         })
     }
 
@@ -1479,7 +1733,28 @@ impl DeployService {
         }
         let work_dir =
             tempfile::tempdir().map_err(|error| AppError::Internal(format!("no temporary folder: {error}")))?;
-        let agent_file = self.write_deploy_file(&agent, work_dir.path())?;
+        // The file that went online with this version: today's helpers, limit and checks do not
+        // change what a new key redeploys. Versions put online before files were kept are
+        // made again.
+        // Whether it remembers is read from the file itself, not from today's helpers.
+        let kept =
+            self.shipped_file(agent_id, &version_label).and_then(|path| match agent_file::file_remembers(&path) {
+                Ok(remembers) => Some((path, remembers)),
+                Err(error) => {
+                    log::warn!("the kept agent file of {agent_id} {version_label} can't be read ({error}): made again");
+                    None
+                }
+            });
+        let (agent_file, remembers, rebuilt_note) = match kept {
+            Some((path, remembers)) => (path, remembers, None),
+            None => {
+                log::info!(
+                    "the agent file of {agent_id} {version_label} was not kept: a new key puts it online made again"
+                );
+                let note = self.rebuild_for_new_key(&agent, record.provider)?;
+                (self.write_deploy_file(&agent, work_dir.path())?, self.remembers_online(&agent)?, note)
+            }
+        };
         let request = DeployRequest {
             target: record.provider,
             deployment: record.deployment_name.clone(),
@@ -1492,7 +1767,12 @@ impl DeployService {
             image: self.deploy_image(agent_id)?,
             rotate_api_key: true,
             // A deploy turns off what it does not name: keep what is on.
-            feature_arguments: self.feature_arguments(&agent, record.provider, &self.online_features(agent_id)?)?,
+            feature_arguments: self.feature_arguments(
+                &agent,
+                record.provider,
+                &self.online_features(agent_id)?,
+                remembers,
+            )?,
             agent_file,
         };
         let cancel = self.start_tracking_deploy(agent_id)?;
@@ -1530,6 +1810,11 @@ impl DeployService {
         };
         self.save_api_key(agent_id, &api_key)?;
         let view = self.view(agent_id)?.ok_or_else(|| AppError::Internal("deployment lost".into()))?;
+        // A file made again goes as a deploy would today: say what of the limit stays here.
+        let problem = match (problem, rebuilt_note) {
+            (Some(problem), Some(note)) => Some(format!("{problem} {note}")),
+            (problem, note) => problem.or(note),
+        };
         Ok(RotatedApiKey { view, api_key, problem })
     }
 
@@ -1656,6 +1941,7 @@ impl DeployService {
             }
             ManageAction::Remove => {
                 self.db.delete_deployment(agent_id)?;
+                self.forget_shipped_files(agent_id);
                 self.credentials.delete_deploy_secret(&format!("key:{agent_id}"))?;
                 self.db.set_agent_setting(agent_id, DEPLOY_HISTORY_KEY, &serde_json::json!([]))?;
                 self.db.set_agent_setting(agent_id, ONLINE_FEATURES_KEY, &serde_json::Value::Null)?;
@@ -1883,6 +2169,122 @@ impl DeployService {
         self.credentials.delete_deploy_secret(&format!("server:{server_id}"))
     }
 
+    /// The folder of the agent files of `agent_id` that went online (`None` for an id that is
+    /// no plain name, which never comes from the database).
+    fn shipped_files_of(&self, agent_id: &str) -> Option<PathBuf> {
+        let plain = |name: &str| {
+            !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        };
+        plain(agent_id).then(|| self.shipped_dir.join(agent_id))
+    }
+
+    /// Keeps the agent file that went online as `version`, and the files of the few versions
+    /// before it. A file that cannot be kept only means a new key makes it again.
+    fn keep_shipped_file(&self, agent_id: &str, version: &str, file: &Path) {
+        let (Some(folder), Some(name)) = (self.shipped_files_of(agent_id), file.file_name()) else { return };
+        if version.is_empty() || !version.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
+            log::warn!("the agent file of {agent_id} is not kept: `{version}` is no plain version label");
+            return;
+        }
+        let target = folder.join(version);
+        let kept = create_private_dir_all(&target).and_then(|()| std::fs::copy(file, target.join(name)));
+        if let Err(error) = kept {
+            log::warn!("could not keep the agent file of {agent_id} {version}: {error}");
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(&folder) else { return };
+        let mut versions: Vec<(std::time::SystemTime, PathBuf)> = entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+            .collect();
+        versions.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+        for (_, old) in versions.into_iter().skip(SHIPPED_FILES_KEPT) {
+            if let Err(error) = std::fs::remove_dir_all(&old) {
+                log::warn!("could not remove the old agent file {}: {error}", old.display());
+            }
+        }
+    }
+
+    /// The agent file that went online as `version` of `agent_id`, when it was kept.
+    fn shipped_file(&self, agent_id: &str, version: &str) -> Option<PathBuf> {
+        if version.is_empty() || !version.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
+            return None;
+        }
+        let folder = self.shipped_files_of(agent_id)?.join(version);
+        ["agent.grt", "agent.yaml"].into_iter().map(|name| folder.join(name)).find(|path| path.is_file())
+    }
+
+    /// Forgets the agent files of an agent taken offline or deleted (they hold its workflows
+    /// and knowledge passages).
+    pub fn forget_shipped_files(&self, agent_id: &str) {
+        let Some(folder) = self.shipped_files_of(agent_id) else { return };
+        match std::fs::remove_dir_all(&folder) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => log::warn!("could not remove the agent files of {agent_id}: {error}"),
+        }
+    }
+
+    /// Before a new key puts an agent file made again online (the one that went was not kept):
+    /// it goes as a deploy would today, refused where a deploy is. The note says what of the
+    /// spending limit stays on this computer, if any, so a new key never changes it unsaid.
+    fn rebuild_for_new_key(&self, agent: &Agent, provider: DeployProvider) -> AppResult<Option<String>> {
+        self.refuse_what_cannot_go(agent, provider)?;
+        let abilities = self.cli_abilities();
+        let online = self.online_agent(agent)?;
+        let helpers = self.bundled_helpers(&online)?;
+        let stored = crate::engine::spending::load_for_run(&self.db, &agent.id)?;
+        let carried = self.limit_in_agent_file(&online, &helpers, &abilities, abilities.limits_in_bundle)?;
+        if stored == SpendingLimit::default() || carried == Some(stored) {
+            return Ok(None);
+        }
+        Ok(Some(match carried {
+            Some(_) => "Online, runs stop at its token limit: its money limit applies on this computer only.".into(),
+            None => "Its spending limit applies on this computer only, so online runs have no limit.".into(),
+        }))
+    }
+
+    /// What the installed tools cannot put online, checked again when it goes (the check ran
+    /// before Review downloaded the tools, or an update skipped it): helpers the agent file
+    /// cannot carry, and memory where the place refuses it.
+    fn refuse_what_cannot_go(&self, agent: &Agent, provider: DeployProvider) -> AppResult<()> {
+        let abilities = self.cli_abilities();
+        let online = self.online_agent(agent)?;
+        let asks_helpers = !crate::agent_graph::abilities::listed_helpers(&online.flow_yaml)?.is_empty();
+        let uses_abilities = asks_helpers
+            || self.remembers_online(agent)?
+            || crate::engine::spending::load_for_run(&self.db, &agent.id)? != SpendingLimit::default();
+        if abilities.capabilities_unread && uses_abilities {
+            return Err(AppError::InvalidInput(if abilities.capabilities_newer {
+                "The graphrt tools are newer than this app reads: update the app, then put it online".into()
+            } else {
+                "The graphrt tools didn't say what they can put online: try again in a moment".into()
+            }));
+        }
+        if asks_helpers && !abilities.helpers_in_bundle {
+            return Err(AppError::InvalidInput(
+                "The installed graphrt tools can't start helper agents online yet: turn off \"Ask other agents for \
+                 help\" in the agent's abilities, or keep it on this computer"
+                    .into(),
+            ));
+        }
+        if abilities.memory.of(provider) == Some(false) && self.remembers_online(agent)? {
+            return Err(AppError::InvalidInput(format!(
+                "{} can't keep what this agent remembers: choose another place to put it online",
+                place_name(provider)
+            )));
+        }
+        Ok(())
+    }
+
+    /// Whether the online copy of `agent` remembers people: its workflow or one of the helpers
+    /// its agent file carries, in the versions that go online.
+    fn remembers_online(&self, agent: &Agent) -> AppResult<bool> {
+        let online = self.online_agent(agent)?;
+        let (helpers, _) = self.helpers_or_problem(&online)?;
+        Ok(remembers_with(&online, &helpers))
+    }
+
     /// `agent` as it runs outside this app: a chatbot's setup of its version is part of the
     /// workflow ([`crate::chatbot_setup::flow_for_online`]), so the online copy and agent files
     /// answer as the checked and released version did here.
@@ -1894,9 +2296,12 @@ impl DeployService {
 
     /// The agent as a `.grt` bundle: its workflow plus, when it uses knowledge, the knowledge
     /// bases (passages and chunking settings), so `graphrt serve` searches and indexes the
-    /// same way as this app. Every path that packages an agent goes through here.
-    fn agent_bundle(&self, agent: &Agent) -> AppResult<Vec<u8>> {
+    /// same way as this app; the helper agents it may ask (see [`agent_file`]); and, with
+    /// `limit` (see [`Self::limit_in_agent_file`]), that spending limit and, with a money limit,
+    /// the prices it is counted with. Every path that packages an agent goes through here.
+    fn agent_bundle(&self, agent: &Agent, limit: Option<SpendingLimit>) -> AppResult<Vec<u8>> {
         let knowledge = crate::knowledge::bundle::knowledge_for_bundle(&self.db, agent)?;
+        let helpers = self.bundled_helpers(agent)?;
         let bundle_error =
             |error: graphrt_bundle::BundleError| AppError::Workflow(format!("could not build the agent file: {error}"));
         let mut builder =
@@ -1904,25 +2309,69 @@ impl DeployService {
                 .description(agent.description.clone())
                 .workflow("workflow.yaml", agent.flow_yaml.clone())
                 .map_err(bundle_error)?;
+        for helper in &helpers {
+            builder = builder
+                .workflow(&agent_file::helper_path(&helper.id), helper.flow_yaml.clone())
+                .map_err(bundle_error)?;
+        }
         if let Some(knowledge) = &knowledge {
             builder = builder.knowledge(&knowledge.config_json, knowledge.directory.path()).map_err(bundle_error)?;
+        }
+        if let Some(limit) = limit {
+            builder = builder.limits(agent_file::bundle_limits(limit));
+            if limit.max_cost_micros.is_some() {
+                let flows: Vec<&str> = std::iter::once(agent.flow_yaml.as_str())
+                    .chain(helpers.iter().map(|helper| helper.flow_yaml.as_str()))
+                    .collect();
+                if let Some(prices) = agent_file::prices_file(&flows)? {
+                    builder = builder.providers(&prices).map_err(bundle_error)?;
+                }
+            }
         }
         builder.build().map_err(bundle_error)
     }
 
+    /// The spending limit the agent file of `online` with `helpers` carries: `None` without
+    /// one, or when `carried` is false (tools that cannot carry limits). See
+    /// [`agent_file::limit_for_agent_file`] for its money part, which goes only with tools that
+    /// take prices alone (any providers entry would replace the server's own provider).
+    fn limit_in_agent_file(
+        &self,
+        online: &Agent,
+        helpers: &[Agent],
+        abilities: &cli::CliAbilities,
+        carried: bool,
+    ) -> AppResult<Option<SpendingLimit>> {
+        if !carried {
+            return Ok(None);
+        }
+        let stored = crate::engine::spending::load_for_run(&self.db, &online.id)?;
+        let flows: Vec<&str> = std::iter::once(online).chain(helpers).map(|agent| agent.flow_yaml.as_str()).collect();
+        Ok(agent_file::limit_for_agent_file(stored, abilities.prices_only, &agent_file::unpriced_models(&flows)?))
+    }
+
+    /// The helper agents the agent file of `agent` carries, as they run online.
+    fn bundled_helpers(&self, agent: &Agent) -> AppResult<Vec<Agent>> {
+        agent_file::bundled_helpers(&self.db, agent, &|helper| self.online_agent(helper))
+    }
+
     /// Writes the file `graphrt deploy` ships into `work_dir`: a `.grt` bundle when the agent
-    /// uses knowledge (so the online copy has the same passages and chunking), plain YAML
-    /// otherwise.
+    /// uses knowledge, asks helper agents, or has a spending limit the online copy can keep
+    /// (so the online copy runs as it does here), plain YAML otherwise.
     ///
     /// # Errors
-    /// `InvalidInput` with a plain sentence when the knowledge is larger than the installed
+    /// `InvalidInput` with a plain sentence when the agent file is larger than the installed
     /// graphrt tools put online (tools that predate large agents).
     fn write_deploy_file(&self, agent: &Agent, work_dir: &Path) -> AppResult<PathBuf> {
         let agent = &self.online_agent(agent)?;
+        let abilities = self.cli_abilities();
         let uses_knowledge = crate::knowledge::bundle::uses_knowledge(&self.db, agent)?;
-        let (file_name, bytes) = if uses_knowledge {
-            let bytes = self.agent_bundle(agent)?;
-            if bytes.len() > MAX_DEPLOY_FILE_BYTES && !self.cli_abilities().large_agents {
+        let has_helpers = !crate::agent_graph::abilities::listed_helpers(&agent.flow_yaml)?.is_empty();
+        let helpers = self.bundled_helpers(agent)?;
+        let limit = self.limit_in_agent_file(agent, &helpers, &abilities, abilities.limits_in_bundle)?;
+        let (file_name, bytes) = if uses_knowledge || has_helpers || limit.is_some() {
+            let bytes = self.agent_bundle(agent, limit)?;
+            if bytes.len() > MAX_DEPLOY_FILE_BYTES && !abilities.large_agents {
                 return Err(AppError::InvalidInput(knowledge_too_large_message(bytes.len())));
             }
             ("agent.grt", bytes)
@@ -1936,20 +2385,61 @@ impl DeployService {
     }
 
     /// Writes the agent's release in use as a `.grt` bundle (or plain YAML when `path` ends in `.yaml` / `.yml`).
-    /// A bundle carries the knowledge bases the agent uses (passages and chunking settings).
-    /// Keys are never inside: the IT team adds them on the server.
+    /// A bundle carries the knowledge bases the agent uses (passages and chunking settings), its
+    /// helper agents and its spending limit (format 2: a server too old to keep the limit
+    /// refuses it instead of running without it). Keys are never inside: the IT team adds
+    /// them on the server.
+    ///
+    /// # Errors
+    /// `InvalidInput` asking for a bundle when the agent asks helpers and `path` is YAML (one
+    /// workflow file cannot carry them).
     pub fn export_agent_file(&self, agent_id: &str, path: &Path) -> AppResult<PathBuf> {
         let agent = self.online_agent(&self.db.released_agent(agent_id)?)?;
         let extension =
             path.extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_ascii_lowercase();
         let bytes = if extension == "yaml" || extension == "yml" {
+            if !crate::agent_graph::abilities::listed_helpers(&agent.flow_yaml)?.is_empty() {
+                return Err(AppError::InvalidInput(
+                    "This agent asks other agents for help, which only a .grt agent file carries: save it as .grt"
+                        .into(),
+                ));
+            }
+            if crate::engine::spending::load_for_run(&self.db, &agent.id)?
+                != crate::engine::spending::SpendingLimit::default()
+            {
+                return Err(AppError::InvalidInput(
+                    "This agent has a spending limit per run, which only a .grt agent file carries: save it as .grt"
+                        .into(),
+                ));
+            }
             agent.flow_yaml.clone().into_bytes()
         } else {
-            self.agent_bundle(&agent)?
+            self.agent_bundle(&agent, self.exported_limit(&agent)?)?
         };
         std::fs::write(path, bytes)
             .map_err(|error| AppError::Internal(format!("could not save {}: {error}", path.display())))?;
         Ok(path.to_path_buf())
+    }
+
+    /// The spending limit of an agent file for an own server: all of it, prices alone with a
+    /// money limit (the file is format 2, so a server too old to keep limits refuses it).
+    ///
+    /// # Errors
+    /// `InvalidInput` naming the models without a price when there is a money limit: graphrt
+    /// would refuse them, and dropping the money part unsaid would let runs spend more.
+    fn exported_limit(&self, agent: &Agent) -> AppResult<Option<SpendingLimit>> {
+        let stored = crate::engine::spending::load_for_run(&self.db, &agent.id)?;
+        let helpers = self.bundled_helpers(agent)?;
+        let flows: Vec<&str> = std::iter::once(agent).chain(&helpers).map(|agent| agent.flow_yaml.as_str()).collect();
+        let unpriced = agent_file::unpriced_models(&flows)?;
+        if stored.max_cost_micros.is_some() && !unpriced.is_empty() {
+            return Err(AppError::InvalidInput(format!(
+                "The money limit can't count {}, which the app has no price for: choose a model it knows the price \
+                 of, or keep only a token limit",
+                unpriced.join(", ")
+            )));
+        }
+        Ok(agent_file::limit_for_agent_file(stored, true, &[]))
     }
 
     /// Delete all data: forgets every deploy credential in the keychain (before the rows go).

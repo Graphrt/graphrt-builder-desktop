@@ -3,7 +3,7 @@
 {"type":"step","step":"secrets","status":"running","message":"Writing Fly secrets"}
 {"type":"step","step":"secrets","status":"done","message":"set GRAPHRT_API_KEY, OPENAI_API_KEY"}
 {"type":"step","step":"starting","status":"running","message":"Starting version v1"}
-{"type":"step","step":"starting","status":"done","message":"created Machine 148e… and booted it"}
+{"type":"step","step":"starting","status":"done","message":"created Machine 148e\u2026 and booted it"}
 {"type":"step","step":"checking","status":"running","message":"Waiting for GET /readyz to pass"}
 {"type":"step","step":"checking","status":"done","message":"version v1 is live; 0 version(s) demoted, 0 pruned"}
-{"type":"result","action":"deploy","url":"https://support-bot.fly.dev","version":"v1","app":"support-bot","workflow":"support","api_key":"grk_0123456789abcdef0123456789abcdef0123456789abcdef"}
+{"type":"result","action":"deploy","url":"https://support-bot.fly.dev","version":"v1","app":"support-bot","workflow":"support","api_key":"grk_0123456789abcdef0123456789abcdef0123456789abcdef","serve":{"chat":null,"cors_origins":[],"conversations":false,"monitor":false,"devices":false,"approvals":false,"expire_approvals":false,"push":false,"memory":true},"store":{"volume":"vol_123abc","size_gb":1,"region":"sin","in_use":true}}

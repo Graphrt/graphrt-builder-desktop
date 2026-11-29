@@ -9,6 +9,7 @@ mod placeholders;
 mod references;
 mod sending;
 mod summary;
+pub(crate) use summary::MODEL_KINDS;
 mod template_checks;
 #[cfg(test)]
 pub(crate) mod test_fixtures;

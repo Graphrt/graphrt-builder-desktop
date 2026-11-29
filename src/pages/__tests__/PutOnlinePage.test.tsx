@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { resetSampleAgents } from '@/api/sampleBackend/agents'
 import { getAgentDeployment } from '@/api/deploy'
-import { resetSampleDeploy, setSampleCliStatus, setSampleCompatibility, setSampleToolsKnowCloudRun, setSampleToolsKnowOnlineFeatures } from '@/api/sampleBackend/deploy'
+import { resetSampleDeploy, setSampleCliStatus, setSampleCompatibility, setSampleGoesWith, setSampleToolsKnowCloudRun, setSampleToolsKnowOnlineFeatures } from '@/api/sampleBackend/deploy'
 import { agentRoutePatterns, routePaths, sampleAgentId } from '@/routes'
 import { PutOnlinePage } from '../PutOnlinePage'
 
@@ -77,7 +77,7 @@ describe('PutOnlinePage', () => {
     expect(putOnline).toBeDisabled()
     await userEvent.click(screen.getByRole('button', { name: 'Allow download' }))
     await screen.findByText('Saves money')
-    await userEvent.selectOptions(screen.getByLabelText('Server location'), 'asia')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Server location' }), 'asia')
     await userEvent.click(screen.getByRole('checkbox', { name: 'I understand Fly.io bills me for this' }))
     await screen.findByRole('button', { name: 'Put it online' })
     expect(screen.getByRole('button', { name: 'Put it online' })).toBeEnabled()
@@ -122,6 +122,56 @@ describe('PutOnlinePage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Next' }))
     await screen.findByRole('heading', { name: 'Review' })
   }
+
+  it('says which helpers, spending limit and memory go online with the agent', async () => {
+    setSampleGoesWith(sampleAgentId, { helpers: ['Stock checker'], spending: { maxCostMicros: 50_000, maxTotalTokens: null }, moneyLimitStays: false, limitStaysHere: false, remembers: true, memoryKept: true })
+    await openReview()
+    const section = screen.getByRole('region', { name: 'Goes online with it' })
+    expect(within(section).getByText('Stock checker')).toBeInTheDocument()
+    expect(within(section).getByText('Up to $0.05 per run')).toBeInTheDocument()
+    expect(within(section).getByText('What it remembers about customers')).toBeInTheDocument()
+  })
+
+  it('warns on the Review and does not put it online when the provider cannot keep what the agent remembers', async () => {
+    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, moneyLimitStays: false, limitStaysHere: false, remembers: true, memoryKept: false })
+    await openReview()
+    expect(screen.getByRole('note')).toHaveTextContent("Fly.io can't keep what it remembers")
+    expect(screen.getByRole('button', { name: 'Put it online' })).toBeDisabled()
+  })
+
+  it('says when the money limit stays on this computer and only the token limit goes', async () => {
+    setSampleGoesWith(sampleAgentId, { helpers: [], spending: { maxCostMicros: null, maxTotalTokens: 20_000 }, moneyLimitStays: true, limitStaysHere: false, remembers: false, memoryKept: null })
+    await openReview()
+    const section = screen.getByRole('region', { name: 'Goes online with it' })
+    expect(within(section).getByText('Up to 20,000 tokens per run. Online, runs stop at the token limit: the money limit applies on this computer only.')).toBeInTheDocument()
+  })
+
+  it('says when none of the spending limit goes, so online runs have no limit', async () => {
+    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, moneyLimitStays: false, limitStaysHere: true, remembers: false, memoryKept: null })
+    await openReview()
+    const section = screen.getByRole('region', { name: 'Goes online with it' })
+    expect(within(section).getByText(/online runs have no limit/)).toBeInTheDocument()
+  })
+
+  it('reads the Review again once the tools are downloaded', async () => {
+    setSampleCliStatus({ status: 'not_installed', version: '0.9.0', downloadSizeBytes: 9_400_000, onlineFeatures: false })
+    await openReview()
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    // What the downloaded tools say: this place cannot keep what it remembers.
+    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, moneyLimitStays: false, limitStaysHere: false, remembers: true, memoryKept: false })
+    await userEvent.click(screen.getByRole('button', { name: 'Allow download' }))
+    expect(await screen.findByRole('note')).toHaveTextContent("Fly.io can't keep what it remembers")
+    expect(screen.getByRole('button', { name: 'Put it online' })).toBeDisabled()
+    expect(screen.getByText(/It can't go online here while it remembers customers/)).toBeInTheDocument()
+  })
+
+  it('does not promise memory online when the tools do not say where it is kept', async () => {
+    setSampleGoesWith(sampleAgentId, { helpers: [], spending: null, moneyLimitStays: false, limitStaysHere: false, remembers: true, memoryKept: null })
+    await openReview()
+    const section = screen.getByRole('region', { name: 'Goes online with it' })
+    expect(within(section).getByText(/Whether this place keeps what it remembers online is not known yet/)).toBeInTheDocument()
+    expect(within(section).queryByText(/The online copy keeps its own memory/)).not.toBeInTheDocument()
+  })
 
   it('puts the chat page and the phone page online with the agent, once the tools are there', async () => {
     await openReview()
@@ -207,7 +257,7 @@ describe('PutOnlinePage', () => {
     await screen.findByRole('option', { name: /Acme agents \(acme-agents\) · Billing on/ })
     expect(project).toHaveValue('acme-agents')
     expect(screen.getByLabelText('Region')).toHaveValue('asia-southeast2')
-    expect(screen.queryByLabelText('Server location')).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Server location' })).not.toBeInTheDocument()
 
     await userEvent.selectOptions(project, 'acme-sandbox-2')
     expect(screen.getByText(/needs a billing account on acme-sandbox-2/)).toBeInTheDocument()

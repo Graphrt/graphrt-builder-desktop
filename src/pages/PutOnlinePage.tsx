@@ -235,7 +235,23 @@ export function PutOnlinePage() {
               agentName={agentName}
               review={review}
               isUpdate={isUpdate}
-              onCliChanged={(cli) => setReview({ ...review, cli })}
+              onCliChanged={(cli) => {
+                // What goes online with it depends on the tools: the Review is read again once
+                // they are here, and stays without them (so it cannot be confirmed) until it is.
+                if (cli.status !== 'installed') {
+                  setReview({ ...review, cli })
+                  return
+                }
+                setLoadError(null)
+                // Still "installing" (no second download) while it is read again.
+                setReview({ ...review, cli: { ...cli, status: 'installing' } })
+                loadReview(review.provider).catch((error: unknown) => {
+                  // Back as it was: the download can be asked again, the old Review not confirmed.
+                  setReview(review)
+                  if (isBackendErrorWithCode(error, 'needs_release')) setNeedsRelease(true)
+                  else setLoadError(plainErrorMessage(error))
+                })
+              }}
               onBack={() => (isUpdate && searchParams.get('screen') === 'review' ? navigate(agentPath('builder', agentId)) : setScreen('provider'))}
               onConfirm={(choice) => void confirm(choice)}
             />

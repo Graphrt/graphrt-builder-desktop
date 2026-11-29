@@ -25,15 +25,39 @@ fn harness() -> Harness {
     Harness { _app_data: app_data, db, service, agent_id }
 }
 
-/// Saves a note the way a run does: through the store's write gate.
+/// Saves a note the way a run does: through the store's write gate, under the scoped id
+/// (`api/<id>`) a run of the app keeps it under.
 async fn remember(harness: &Harness, user: Option<&str>, text: &str, trust: MemoryTrust) -> String {
     let scope = match user {
-        Some(user) => MemoryScope::user(None, &harness.agent_id, user),
+        Some(user) => MemoryScope::user(None, &harness.agent_id, graphrt_core::memory::owner_named_user(user)),
         None => MemoryScope::agent(None, &harness.agent_id),
     };
+    remember_in(harness, &scope, text, trust).await
+}
+
+async fn remember_in(harness: &Harness, scope: &MemoryScope, text: &str, trust: MemoryTrust) -> String {
     let source = MemorySource { actor: "agent".into(), ..MemorySource::default() };
     let note = NewMemory::new(text, trust, source).policy(WritePolicy::Guarded);
-    harness.service.store.remember(&scope, note).await.unwrap().id
+    harness.service.store.remember(scope, note).await.unwrap().id
+}
+
+#[tokio::test]
+async fn notes_kept_before_ids_carried_their_source_are_taken_over_and_listed_once() {
+    let harness = harness();
+    customer(&harness, "telegram:42", "Dana");
+    // An app pinned before graphrt#188 kept the customer under the plain handle.
+    let old = MemoryScope::user(None, &harness.agent_id, "telegram:42");
+    remember_in(&harness, &old, "Prefers invoices as PDF", MemoryTrust::UserStated).await;
+
+    let overview = harness.service.overview(&harness.agent_id).await.unwrap();
+
+    let people: Vec<_> = overview.people.iter().map(|person| (person.user.as_str(), person.note_count)).collect();
+    assert_eq!(people, [("telegram:42", 1)]);
+    let notes = harness.service.notes(&harness.agent_id, Some("telegram:42")).await.unwrap();
+    assert_eq!(notes.iter().map(|note| note.text.as_str()).collect::<Vec<_>>(), ["Prefers invoices as PDF"]);
+    let scoped = MemoryScope::user(None, &harness.agent_id, "api/telegram:42");
+    let filter = graphrt_memory::ListFilter { status: None, query: None };
+    assert_eq!(harness.service.store.list(&scoped, &filter).await.unwrap().len(), 1, "moved where runs read it");
 }
 
 fn customer(harness: &Harness, handle: &str, name: &str) {
@@ -262,4 +286,68 @@ async fn deleting_an_agent_removes_its_memory_folder() {
     assert!(!agent_dir.exists());
     harness.service.forget_agent(&harness.agent_id).unwrap();
     assert!(matches!(harness.service.forget_agent("../escape"), Err(AppError::InvalidInput(_))));
+}
+
+#[tokio::test]
+async fn forgetting_a_person_with_only_older_notes_removes_them_for_good() {
+    let harness = harness();
+    customer(&harness, "telegram:42", "Dana");
+    let old = MemoryScope::user(None, &harness.agent_id, "telegram:42");
+    remember_in(&harness, &old, "Prefers invoices as PDF", MemoryTrust::UserStated).await;
+
+    assert_eq!(harness.service.erase_person(&harness.agent_id, "telegram:42").await.unwrap(), 1);
+
+    assert!(harness.service.overview(&harness.agent_id).await.unwrap().people.is_empty());
+    assert!(harness.service.notes(&harness.agent_id, Some("telegram:42")).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn forgetting_a_person_with_older_and_newer_notes_removes_both_copies() {
+    let harness = harness();
+    customer(&harness, "telegram:42", "Dana");
+    let old = MemoryScope::user(None, &harness.agent_id, "telegram:42");
+    remember_in(&harness, &old, "Prefers invoices as PDF", MemoryTrust::UserStated).await;
+    remember(&harness, Some("telegram:42"), "Orders oak tables", MemoryTrust::UserStated).await;
+
+    let overview = harness.service.overview(&harness.agent_id).await.unwrap();
+    assert_eq!(overview.people.iter().filter(|person| person.user == "telegram:42").count(), 1, "listed once");
+    assert_eq!(harness.service.erase_person(&harness.agent_id, "telegram:42").await.unwrap(), 2);
+
+    // Nothing comes back on the next look: the older copy is gone too.
+    assert!(harness.service.overview(&harness.agent_id).await.unwrap().people.is_empty());
+    assert!(harness.service.notes(&harness.agent_id, Some("telegram:42")).await.unwrap().is_empty());
+}
+
+#[test]
+fn a_stored_id_always_leads_back_to_its_own_scope() {
+    for stored in ["api/telegram:42", "api/user/x", "api/api/x", "api/channel/shop:1", "channel/shop:1", "user/bob"] {
+        let shown = super::app_user_id(stored);
+        assert_eq!(graphrt_core::memory::owner_named_user(&shown), stored, "{stored} shown as {shown}");
+    }
+    assert_eq!(super::app_user_id("api/telegram:42"), "telegram:42");
+}
+
+#[tokio::test]
+async fn older_notes_of_an_id_that_reads_scoped_are_not_someone_elses_scope() {
+    let harness = harness();
+    // Scoped notes of the signed in `user/bob`, and older notes the app kept for the id
+    // `user/bob` before ids carried their source (its folder is the plain hash of the id).
+    let signed_in = MemoryScope::user(None, &harness.agent_id, "user/bob");
+    remember_in(&harness, &signed_in, "Signed in Bob's note", MemoryTrust::UserStated).await;
+    let plain = MemoryScope::user(None, &harness.agent_id, "older-bob");
+    remember_in(&harness, &plain, "Older note", MemoryTrust::UserStated).await;
+    let users = harness.service.store.root().join("_").join(&harness.agent_id).join("users");
+    let older = users.join(crate::plugins::archive::sha256_hex(b"user/bob"));
+    std::fs::rename(users.join(crate::plugins::archive::sha256_hex(b"older-bob")), &older).unwrap();
+    let notes_path = older.join("notes.json");
+    let mut notes: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&notes_path).unwrap()).unwrap();
+    notes["user"] = serde_json::json!("user/bob");
+    std::fs::write(&notes_path, serde_json::to_string(&notes).unwrap()).unwrap();
+
+    let found = stored_users(&harness.service.store.root().join("_").join(&harness.agent_id));
+
+    let mut ids = found.users.clone();
+    ids.sort();
+    assert_eq!(ids, ["api/user/bob", "user/bob"], "the older id is the app's own, the scoped one stays");
+    assert_eq!(app_user_id("api/user/bob"), "api/user/bob");
 }

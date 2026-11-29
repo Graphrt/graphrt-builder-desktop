@@ -47,6 +47,8 @@ pub fn delete_agent(state: State<'_, AppState>, agent_id: String) -> AppResult<(
     if let Err(error) = state.memory.forget_agent(&agent_id) {
         log::warn!("could not remove the memory of deleted agent {agent_id}: {error}");
     }
+    // And the agent files that went online with it.
+    state.deploy.forget_shipped_files(&agent_id);
     // Agents that asked it for help stop listing it, so their runs keep working.
     let registry = crate::flow::draft_node_registry();
     let runnable_kinds = crate::agent_graph::registry_kinds(&crate::flow::node_registry());

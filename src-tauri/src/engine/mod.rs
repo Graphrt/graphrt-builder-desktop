@@ -288,7 +288,9 @@ impl RunManager {
         // Runs started in the app are the owner's: an agent that remembers people keeps
         // what they say under the owner (schedules and chains run for nobody in particular).
         if matches!(trigger, RunTrigger::Test | RunTrigger::Manual) {
-            run_input = run_input.sys("user_id", crate::memory::APP_USER);
+            run_input = run_input
+                .sys("user_id", crate::memory::APP_USER)
+                .sys(graphrt_core::memory::USER_SOURCE_VAR, crate::memory::USER_SOURCE);
         }
         let stored_inputs = inputs.clone();
         run_input.inputs = preparation::json_object_to_value_map(inputs, "run inputs")?;

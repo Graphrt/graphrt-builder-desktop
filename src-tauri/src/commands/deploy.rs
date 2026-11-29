@@ -21,8 +21,18 @@ use crate::plugins::requirements::PluginRequirement;
 use crate::state::AppState;
 use crate::storage::models::Agent;
 
+/// The plugins the agent's online copy needs: its own and its helper agents' (they run in the
+/// same online copy, so their plugins and plugin settings go with it).
 fn plugin_requirements(state: &AppState, agent: &Agent) -> AppResult<Vec<PluginRequirement>> {
-    state.plugins.requirements(&agent.flow_yaml)
+    let mut requirements = state.plugins.requirements(&agent.flow_yaml)?;
+    for helper_flow in state.deploy.helper_flows(agent)? {
+        for requirement in state.plugins.requirements(&helper_flow)? {
+            if !requirements.iter().any(|known| known.name == requirement.name) {
+                requirements.push(requirement);
+            }
+        }
+    }
+    Ok(requirements)
 }
 
 fn compatibility_for(state: &AppState, agent: &Agent) -> AppResult<(CompatibilityReport, Vec<PluginRequirement>)> {

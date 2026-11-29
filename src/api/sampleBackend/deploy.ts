@@ -27,6 +27,7 @@ import type {
   OwnServerView,
   PairedDevice,
   RotatedApiKey,
+  GoesWith,
 } from '../deployTypes'
 import { deployProviderNames, noOnlineFeatures, onlineDeployNotAvailableMessage, onlineFeaturesNeedNewerToolsMessage } from '../deployTypes'
 import type { Agent } from '../types'
@@ -49,6 +50,7 @@ interface SampleDeployState {
   servers: OwnServerView[]
   cli: CliInfo
   compatibility: Map<string, CompatibilityReport>
+  goesWith: Map<string, GoesWith>
   fixedAgents: Set<string>
   images: Map<string, string>
   keyNumber: number
@@ -83,6 +85,7 @@ function freshState(): SampleDeployState {
     servers: [],
     cli: { status: 'not_installed', version: '0.9.0', downloadSizeBytes: 9_400_000, onlineFeatures: false },
     compatibility: new Map(),
+    goesWith: new Map(),
     fixedAgents: new Set(),
     images: new Map(),
     keyNumber: 0,
@@ -135,6 +138,11 @@ export function setSampleServerFeatures(serverId: string, features: OnlineFeatur
 /** Forces the checklist of one agent (tests and screenshots). */
 export function setSampleCompatibility(agentId: string, report: CompatibilityReport): void {
   state.compatibility.set(agentId, report)
+}
+
+/** What goes online with an agent on the Review screen (its helpers, limit and memory). */
+export function setSampleGoesWith(agentId: string, goesWith: GoesWith): void {
+  state.goesWith.set(agentId, goesWith)
 }
 
 /** Puts an agent online without a deploy (screenshots of the deployed state). */
@@ -280,6 +288,7 @@ function review(agentId: string, provider: DeployProvider): DeployReview {
     cloudPlace: existing?.deployment.provider === 'google_cloud' ? existing.place : null,
     region: existing?.deployment.provider === 'aws' ? existing.deployment.region : null,
     storeFeatures: provider !== 'aws' || state.lambdaStore,
+    goesWith: state.goesWith.get(agentId) ?? { helpers: [], spending: null, moneyLimitStays: false, limitStaysHere: false, remembers: false, memoryKept: null },
   }
 }
 
@@ -450,7 +459,7 @@ async function deploy(agentId: string, options: DeployOptions): Promise<DeployOu
   if (image) state.images.set(agentId, image)
   else state.images.delete(agentId)
   // Like graphrt: the key only on the first deploy, null afterwards.
-  return { view, apiKey: previous ? null : 'grk_sample_preview_key', workflow: 'agent' }
+  return { view, apiKey: previous ? null : 'grk_sample_preview_key', workflow: 'agent', memoryKept: null, memoryUnconfirmed: false }
 }
 
 async function rotateApiKey(agentId: string): Promise<RotatedApiKey> {

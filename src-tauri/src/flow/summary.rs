@@ -16,7 +16,7 @@ use super::{FlowEnvVar, FlowInput, FlowStep, FlowSummary};
 /// Bookkeeping node kinds that are not shown as steps.
 const HIDDEN_KINDS: &[&str] = &["start", "end", "iteration-start", "loop-start", "loop-end"];
 /// Kinds that read a `model: {provider, name}` block.
-const MODEL_KINDS: &[&str] = &["llm", "agent", "question-classifier", "parameter-extractor"];
+pub(crate) const MODEL_KINDS: &[&str] = &["llm", "agent", "question-classifier", "parameter-extractor"];
 /// Maximum length of a prompt excerpt, in characters.
 const EXCERPT_CHARS: usize = 80;
 

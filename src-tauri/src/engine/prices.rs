@@ -51,6 +51,15 @@ pub(crate) fn add_list_prices(registry: &mut ModelRegistry) {
     }
 }
 
+/// The list prices of `provider`'s models: `(model, input per million, output per million)`.
+pub fn list_prices_of(provider: &str) -> Vec<(&'static str, f64, f64)> {
+    LIST_PRICES
+        .iter()
+        .filter(|(known_provider, _, _, _)| *known_provider == provider)
+        .map(|(_, model, input, output)| (*model, *input, *output))
+        .collect()
+}
+
 /// Whether the app knows the price of `provider/model` (the run view and the spending card
 /// say when a cost limit cannot count a model).
 pub fn has_list_price(provider: &str, model: &str) -> bool {
