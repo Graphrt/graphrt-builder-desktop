@@ -630,6 +630,8 @@ impl DeployService {
             // graphrt 0.6.4 brings both Cloud Run and Lambda direct deploys.
             cloud_run: pinned_is_newer,
             lambda: pinned_is_newer,
+            // 0.6.4 gives Lambda deployments a store (an S3 bucket).
+            lambda_store: pinned_is_newer,
             ..cli::CliAbilities::default()
         }
     }

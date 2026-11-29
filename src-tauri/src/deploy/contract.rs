@@ -172,10 +172,10 @@ mod tests {
     const STATUS_OFFLINE: &str = include_str!("contract/fixtures/status-offline.json");
     const LIST_VERSIONS: &str = include_str!("contract/fixtures/list-versions.json");
     const MANAGE_RESULTS: &str = include_str!("contract/fixtures/manage-results.jsonl");
-    /// graphrt `docs/schemas/deploy-direct-cloud-run.schema.json` at `90e0109` (Graphrt/graphrt#174).
+    /// graphrt `docs/schemas/deploy-direct-cloud-run.schema.json` at `v0.6.4`.
     const CLOUD_RUN_SCHEMA: &str = include_str!("contract/deploy-direct-cloud-run.schema.json");
     const CLOUD_RUN: &str = include_str!("contract/fixtures/cloud-run.jsonl");
-    /// graphrt `docs/schemas/deploy-direct-aws.schema.json` at `7bb26aa` (Graphrt/graphrt#177).
+    /// graphrt `docs/schemas/deploy-direct-aws.schema.json` at `v0.6.4` (with the S3 store).
     const LAMBDA_SCHEMA: &str = include_str!("contract/deploy-direct-aws.schema.json");
     const LAMBDA: &str = include_str!("contract/fixtures/lambda.jsonl");
 
