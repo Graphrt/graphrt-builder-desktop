@@ -237,6 +237,9 @@ pub struct DeclaredTargets {
     /// `agent_file.knowledge.host_embedders` lists `openai`: a bundle names an OpenAI
     /// embedder by its kind and the server gives the address and the key (graphrt#194).
     pub host_openai_embedder: bool,
+    /// `agent_file.knowledge.host_embedders` lists `azure-openai`: a bundle names an Azure OpenAI
+    /// embedding deployment and the server gives the endpoint and the key (graphrt#221).
+    pub host_azure_openai_embedder: bool,
     /// Which variables a server never gives a bundle unless also allowed as credentials
     /// (`agent_file.env.credential_prefixes` / `credential_names`, graphrt#194); empty for
     /// tools that do not say.
@@ -331,6 +334,10 @@ pub fn declared_targets(capabilities: &serde_json::Value) -> DeclaredTargets {
             .pointer("/agent_file/knowledge/host_embedders")
             .and_then(serde_json::Value::as_array)
             .is_some_and(|kinds| kinds.iter().any(|kind| kind.as_str() == Some("openai"))),
+        host_azure_openai_embedder: capabilities
+            .pointer("/agent_file/knowledge/host_embedders")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|kinds| kinds.iter().any(|kind| kind.as_str() == Some("azure-openai"))),
         credentials: CredentialRules {
             prefixes: strings_at(capabilities, "/agent_file/env/credential_prefixes"),
             names: strings_at(capabilities, "/agent_file/env/credential_names"),
@@ -378,6 +385,8 @@ pub struct CliAbilities {
     /// The server takes an OpenAI embedder by its kind (no address or key variable in the
     /// agent file), see [`DeclaredTargets::host_openai_embedder`].
     pub host_openai_embedder: bool,
+    /// See [`DeclaredTargets::host_azure_openai_embedder`].
+    pub host_azure_openai_embedder: bool,
     /// See [`DeclaredTargets::credentials`].
     pub credentials: CredentialRules,
     /// Whether each target keeps long term memory (graphrt#188).
@@ -442,6 +451,7 @@ pub fn abilities(executable: &Path) -> CliAbilities {
                 limits_in_bundle: declared.limits_in_bundle,
                 prices_only: declared.prices_only,
                 host_openai_embedder: declared.host_openai_embedder,
+                host_azure_openai_embedder: declared.host_azure_openai_embedder,
                 credentials: declared.credentials,
                 memory: declared.memory,
                 env_model_providers: declared.env_model_providers,
@@ -977,6 +987,10 @@ mod tests {
             }
         ]);
         assert_eq!(declared_targets(&newer).env_model_providers, ["openai", "azure-openai"]);
+        assert!(!declared.host_azure_openai_embedder, "0.6.5 fills no Azure OpenAI embedder");
+        newer["agent_file"]["knowledge"]["host_embedders"] =
+            serde_json::json!(["openai", "openai-compatible", "azure-openai"]);
+        assert!(declared_targets(&newer).host_azure_openai_embedder);
         let mut older = capabilities.clone();
         older["agent_file"]["knowledge"] = serde_json::json!({"in": "bundle"});
         assert!(!declared_targets(&older).host_openai_embedder);

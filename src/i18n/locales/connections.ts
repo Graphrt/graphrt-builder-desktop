@@ -212,6 +212,8 @@ export const connections = defineMessages(
     azureDeployments: 'Deployments',
     azureDeploymentsHint: 'One per line. Each one becomes a model your steps can pick.',
     azureDeploymentsPlaceholder: 'gpt-4o-prod\no4-mini',
+    azureEmbeddingDeployment: 'Embedding deployment (optional)',
+    azureEmbeddingDeploymentHint: 'An embedding model deployment, e.g. text-embedding-3-small. Knowledge bases can then search with Azure OpenAI.',
     azureAdvanced: 'Advanced',
     azureApiVersion: 'API version (optional)',
     azureApiVersionHint: 'Leave empty. Only for preview features, e.g. preview.',
@@ -226,6 +228,8 @@ export const connections = defineMessages(
       keyRejected: 'Azure did not accept this key. Copy KEY 1 or KEY 2 of this same resource and paste it again.',
       deploymentNotFound: (deployment: string) => `There is no deployment called "${deployment}" in this resource. Check the exact name in Azure AI Foundry › Deployments.`,
       notAChatDeployment: (deployment: string) => `"${deployment}" exists, but it cannot write answers (it is an embedding or image model). Pick a chat model deployment.`,
+      notAnEmbeddingDeployment: (deployment: string) =>
+        `"${deployment}" exists, but it cannot search knowledge (it is not an embedding model). Pick an embedding deployment such as text-embedding-3-small.`,
       unexpected: (status: number, message: string) => `Azure answered with an error (${status})${message ? `: ${message}` : ''}. Try again in a moment.`,
       unexpectedFor: (deployment: string, status: number, message: string) =>
         `"${deployment}": Azure answered with an error (${status})${message ? `: ${message}` : ''}.`,
@@ -487,6 +491,8 @@ export const connections = defineMessages(
     azureDeployments: 'Deployment',
     azureDeploymentsHint: 'Satu per baris. Tiap deployment jadi model yang bisa dipilih di step.',
     azureDeploymentsPlaceholder: 'gpt-4o-prod\no4-mini',
+    azureEmbeddingDeployment: 'Deployment embedding (opsional)',
+    azureEmbeddingDeploymentHint: 'Deployment model embedding, misalnya text-embedding-3-small. Knowledge base lalu bisa mencari dengan Azure OpenAI.',
     azureAdvanced: 'Lanjutan',
     azureApiVersion: 'Versi API (opsional)',
     azureApiVersionHint: 'Biarkan kosong. Hanya untuk fitur preview, misalnya preview.',
@@ -501,6 +507,8 @@ export const connections = defineMessages(
       keyRejected: 'Azure tidak menerima key ini. Salin KEY 1 atau KEY 2 dari resource yang sama, lalu tempel lagi.',
       deploymentNotFound: (deployment) => `Tidak ada deployment bernama "${deployment}" di resource ini. Cek nama persisnya di Azure AI Foundry › Deployments.`,
       notAChatDeployment: (deployment) => `"${deployment}" ada, tapi tidak bisa menulis jawaban (itu model embedding atau gambar). Pilih deployment model chat.`,
+      notAnEmbeddingDeployment: (deployment) =>
+        `"${deployment}" ada, tapi tidak bisa dipakai mencari knowledge (bukan model embedding). Pilih deployment embedding seperti text-embedding-3-small.`,
       unexpected: (status, message) => `Azure menjawab dengan error ${status}${message ? ` (${message})` : ''}. Coba lagi sebentar lagi.`,
       unexpectedFor: (deployment, status, message) => `"${deployment}" dijawab Azure dengan error ${status}${message ? ` (${message})` : ''}.`,
     },

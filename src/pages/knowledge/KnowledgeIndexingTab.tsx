@@ -81,7 +81,7 @@ export function KnowledgeIndexingTab({ detail, onReindex, onSaveChunking, focus 
   const { documents, isLoading, error } = useKnowledgeDocuments(sources)
   const [chosenId, setChosenId] = useState<string | null>(focus?.documentKey ?? null)
   const chosen = documents.find((document) => `${document.sourceId}\n${document.documentId}` === chosenId) ?? documents[0] ?? null
-  const embedding = knowledgeBase.settings.embedding === 'openai' ? t.embeddingOpenai : t.embeddingLocal
+  const embedding = { openai: t.embeddingOpenai, azure_openai: t.embeddingAzureOpenai, local: t.embeddingLocal }[knowledgeBase.settings.embedding]
   const refreshKey = `${knowledgeBase.lastSyncedAt ?? ''}:${chosen?.indexedAt ?? ''}:${chosen?.passageCount ?? 0}`
 
   return (

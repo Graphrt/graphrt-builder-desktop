@@ -8,6 +8,7 @@ function listEmbeddingOptions(): { value: EmbeddingChoice; label: string }[] {
   return [
     { value: 'local', label: messages().knowledge.embeddingLocal },
     { value: 'openai', label: 'OpenAI text-embedding-3-small' },
+    { value: 'azure_openai', label: messages().knowledge.embeddingAzureOpenai },
   ]
 }
 const passagesPerAnswerOptions = [2, 4, 6, 8, 10]

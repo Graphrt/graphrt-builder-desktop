@@ -27,6 +27,7 @@ use crate::storage::Database;
 pub const SETTING_ENDPOINT: &str = "azure_openai_endpoint";
 pub const SETTING_DEPLOYMENTS: &str = "azure_openai_deployments";
 pub const SETTING_API_VERSION: &str = "azure_openai_api_version";
+pub const SETTING_EMBEDDING_DEPLOYMENT: &str = "azure_openai_embedding_deployment";
 
 /// The variables a deployed `graphrt serve` reads Azure OpenAI from.
 pub const ENDPOINT_ENV: &str = "AZURE_OPENAI_ENDPOINT";
@@ -53,6 +54,9 @@ pub struct AzureOpenAiSettings {
     pub endpoint: String,
     pub deployments: Vec<String>,
     pub api_version: Option<String>,
+    /// The deployment of an embedding model knowledge bases can use (`EmbeddingChoice::AzureOpenai`).
+    #[serde(default)]
+    pub embedding_deployment: Option<String>,
 }
 
 impl AzureOpenAiSettings {
@@ -62,12 +66,38 @@ impl AzureOpenAiSettings {
     /// # Errors
     /// `InvalidInput` in plain words for an endpoint that is not an `https` address, no
     /// deployment, a deployment name Azure would not accept, or an odd `api-version`.
-    pub fn from_input(endpoint: &str, deployments: &[String], api_version: Option<&str>) -> AppResult<Self> {
+    pub fn from_input(
+        endpoint: &str,
+        deployments: &[String],
+        api_version: Option<&str>,
+        embedding_deployment: Option<&str>,
+    ) -> AppResult<Self> {
+        let embedding_deployment = match embedding_deployment.map(str::trim).filter(|name| !name.is_empty()) {
+            Some(name) if is_valid_deployment_name(name) => Some(name.to_owned()),
+            Some(name) => {
+                return Err(AppError::InvalidInput(format!(
+                    "\"{name}\" is not a deployment name: use the name from Azure AI Foundry › Deployments (letters, \
+                     digits, - _ and .)"
+                )))
+            }
+            None => None,
+        };
         Ok(Self {
             endpoint: normalize_endpoint(endpoint)?,
             deployments: normalize_deployments(deployments)?,
             api_version: normalize_api_version(api_version)?,
+            embedding_deployment,
         })
+    }
+
+    /// The embeddings client of `embedding_deployment` for knowledge bases: the v1 API, the key
+    /// in the `api-key` header (graphrt-rag's OpenAI-protocol embedder). `None` without one.
+    pub fn embedder_config(&self, api_key: graphrt_rag::Secret) -> Option<graphrt_rag::OpenAiEmbedderConfig> {
+        let deployment = self.embedding_deployment.as_deref()?;
+        let mut config = graphrt_rag::OpenAiEmbedderConfig::new(self.base_url(), deployment);
+        config.http.api_key = api_key;
+        config.http.api_key_header = Some("api-key".to_owned());
+        Some(config)
     }
 
     /// The v1 API root, e.g. `https://acme.openai.azure.com/openai/v1`.
@@ -176,7 +206,12 @@ pub fn load(db: &Database) -> Option<AzureOpenAiSettings> {
     if deployments.is_empty() {
         return None;
     }
-    Some(AzureOpenAiSettings { endpoint, deployments, api_version: read(SETTING_API_VERSION) })
+    Some(AzureOpenAiSettings {
+        endpoint,
+        deployments,
+        api_version: read(SETTING_API_VERSION),
+        embedding_deployment: read(SETTING_EMBEDDING_DEPLOYMENT),
+    })
 }
 
 /// Saves the connection (not the key).
@@ -187,6 +222,7 @@ pub fn save(db: &Database, settings: &AzureOpenAiSettings) -> AppResult<()> {
     db.set_setting(SETTING_ENDPOINT, &settings.endpoint)?;
     db.set_setting(SETTING_DEPLOYMENTS, &serde_json::to_string(&settings.deployments)?)?;
     db.set_setting(SETTING_API_VERSION, settings.api_version.as_deref().unwrap_or_default())?;
+    db.set_setting(SETTING_EMBEDDING_DEPLOYMENT, settings.embedding_deployment.as_deref().unwrap_or_default())?;
     Ok(())
 }
 
@@ -195,7 +231,7 @@ pub fn save(db: &Database, settings: &AzureOpenAiSettings) -> AppResult<()> {
 /// # Errors
 /// Settings failures.
 pub fn clear(db: &Database) -> AppResult<()> {
-    for key in [SETTING_ENDPOINT, SETTING_DEPLOYMENTS, SETTING_API_VERSION] {
+    for key in [SETTING_ENDPOINT, SETTING_DEPLOYMENTS, SETTING_API_VERSION, SETTING_EMBEDDING_DEPLOYMENT] {
         db.set_setting(key, "")?;
     }
     Ok(())
@@ -216,6 +252,8 @@ pub enum AzureProblem {
     DeploymentNotFound { deployment: String },
     /// The deployment exists but cannot chat (an embeddings or image model).
     NotAChatDeployment { deployment: String },
+    /// The embedding deployment exists but cannot make embeddings (a chat or image model).
+    NotAnEmbeddingDeployment { deployment: String },
     /// Azure answered something else; `message` is Azure's own (never the key).
     Unexpected { status: u16, message: String, deployment: Option<String> },
 }
@@ -269,6 +307,14 @@ pub async fn check(settings: &AzureOpenAiSettings, api_key: &str) -> AzureCheck 
             Some(problem @ (AzureProblem::KeyRejected | AzureProblem::EndpointUnreachable)) => {
                 return AzureCheck { ok: false, problems: vec![problem], reachable_deployments: reachable };
             }
+            Some(problem) => problems.push(problem),
+        }
+    }
+    if let Some(deployment) = &settings.embedding_deployment {
+        let body = json!({ "model": deployment, "input": ["OK"] });
+        let reply = send(&client, settings, api_key, "embeddings", Some(&body)).await;
+        match classify_embedding(deployment, reply) {
+            None => reachable.push(deployment.clone()),
             Some(problem) => problems.push(problem),
         }
     }
@@ -340,6 +386,14 @@ fn classify_list(reply: Option<Reply>) -> Option<AzureProblem> {
             let (_, message) = azure_error(&reply.body);
             Some(AzureProblem::Unexpected { status, message, deployment: None })
         }
+    }
+}
+
+/// The embedding deployment's one-word request: a chat model there cannot make embeddings.
+fn classify_embedding(deployment: &str, reply: Option<Reply>) -> Option<AzureProblem> {
+    match classify_chat(deployment, reply)? {
+        AzureProblem::NotAChatDeployment { deployment } => Some(AzureProblem::NotAnEmbeddingDeployment { deployment }),
+        other => Some(other),
     }
 }
 

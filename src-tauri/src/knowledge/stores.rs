@@ -121,30 +121,50 @@ impl EmbeddingSetup {
     }
 }
 
-/// The OpenAI key, read once per sync, search or run.
+/// The OpenAI key and the Azure OpenAI connection, read once per sync, search or run.
 #[derive(Clone, Default)]
 pub struct EmbeddingKeys {
     openai_api_key: Option<Secret>,
+    /// The Azure OpenAI embeddings client, when Azure OpenAI is connected with an embedding deployment.
+    azure_openai: Option<OpenAiEmbedderConfig>,
 }
 
 impl std::fmt::Debug for EmbeddingKeys {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("EmbeddingKeys").field("openai_configured", &self.openai_api_key.is_some()).finish()
+        formatter
+            .debug_struct("EmbeddingKeys")
+            .field("openai_configured", &self.openai_api_key.is_some())
+            .field("azure_openai_configured", &self.azure_openai.is_some())
+            .finish()
     }
 }
 
 impl EmbeddingKeys {
-    /// Reads the OpenAI key only when one of `choices` needs it.
+    /// Reads the OpenAI key, and the Azure OpenAI connection from `db`, only when one of
+    /// `choices` needs it.
     ///
     /// # Errors
     /// `Credentials` when the keychain cannot be read.
-    pub fn load(credentials: &CredentialStore, choices: impl IntoIterator<Item = EmbeddingChoice>) -> AppResult<Self> {
-        let needs_openai = choices.into_iter().any(|choice| choice == EmbeddingChoice::Openai);
-        if !needs_openai {
-            return Ok(Self::default());
+    pub fn load(
+        credentials: &CredentialStore,
+        db: &crate::storage::Database,
+        choices: impl IntoIterator<Item = EmbeddingChoice>,
+    ) -> AppResult<Self> {
+        let choices: Vec<EmbeddingChoice> = choices.into_iter().collect();
+        let mut keys = Self::default();
+        if choices.contains(&EmbeddingChoice::Openai) {
+            keys.openai_api_key = credentials.read_api_key(ModelProvider::Openai)?.map(Secret::new);
         }
-        let openai_api_key = credentials.read_api_key(ModelProvider::Openai)?.map(Secret::new);
-        Ok(Self { openai_api_key })
+        if choices.contains(&EmbeddingChoice::AzureOpenai) {
+            keys.azure_openai = crate::credentials::azure_openai_connection(credentials, db)?
+                .and_then(|(settings, api_key)| settings.embedder_config(Secret::new(api_key)));
+        }
+        Ok(keys)
+    }
+
+    /// Whether Azure OpenAI is connected with an embedding deployment.
+    pub fn has_azure_openai(&self) -> bool {
+        self.azure_openai.is_some()
     }
 
     /// Whether an OpenAI key is available.
@@ -173,6 +193,15 @@ impl EmbeddingKeys {
                         })?;
                         Some(Arc::new(embedder))
                     }
+                    None => None,
+                };
+                Ok(EmbeddingSetup { embedder, default_weights: HybridWeights { vector: 0.7, keyword: 0.3 } })
+            }
+            EmbeddingChoice::AzureOpenai => {
+                let embedder: Option<Arc<dyn Embedder>> = match &self.azure_openai {
+                    Some(config) => Some(Arc::new(OpenAiEmbedder::new(config.clone()).map_err(|error| {
+                        AppError::Internal(format!("could not set up Azure OpenAI embeddings: {error}"))
+                    })?)),
                     None => None,
                 };
                 Ok(EmbeddingSetup { embedder, default_weights: HybridWeights { vector: 0.7, keyword: 0.3 } })

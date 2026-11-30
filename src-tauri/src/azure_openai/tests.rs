@@ -11,7 +11,7 @@ fn names(names: &[&str]) -> Vec<String> {
 }
 
 fn settings_for(server: &FakeServer, deployments: &[&str]) -> AzureOpenAiSettings {
-    AzureOpenAiSettings::from_input(&server.base_url, &names(deployments), None).unwrap()
+    AzureOpenAiSettings::from_input(&server.base_url, &names(deployments), None, None).unwrap()
 }
 
 #[test]
@@ -26,12 +26,12 @@ fn the_endpoint_becomes_the_resource_root_whatever_people_paste() {
         ),
         ("https://acme.cognitiveservices.azure.com/", "https://acme.cognitiveservices.azure.com"),
     ] {
-        let settings = AzureOpenAiSettings::from_input(pasted, &names(&["gpt-4o"]), None).unwrap();
+        let settings = AzureOpenAiSettings::from_input(pasted, &names(&["gpt-4o"]), None, None).unwrap();
         assert_eq!(settings.endpoint, root, "{pasted}");
         assert_eq!(settings.base_url(), format!("{root}/openai/v1"));
     }
     for pasted in ["", "acme.openai.azure.com", "http://acme.openai.azure.com", "https://"] {
-        let result = AzureOpenAiSettings::from_input(pasted, &names(&["gpt-4o"]), None);
+        let result = AzureOpenAiSettings::from_input(pasted, &names(&["gpt-4o"]), None, None);
         assert!(matches!(result, Err(AppError::InvalidInput(_))), "{pasted:?} accepted");
     }
 }
@@ -42,21 +42,23 @@ fn deployments_are_trimmed_kept_once_in_order_and_checked() {
         "https://acme.openai.azure.com",
         &names(&[" gpt-4o-prod ", "", "o4-mini.eu_2", "gpt-4o-prod"]),
         Some("  "),
+        None,
     )
     .unwrap();
     assert_eq!(settings.deployments, ["gpt-4o-prod", "o4-mini.eu_2"]);
     assert_eq!(settings.api_version, None);
     assert_eq!(settings.first_deployment(), Some("gpt-4o-prod"));
     for bad in [names(&[]), names(&["  "]), names(&["gpt 4o"]), names(&["gpt/4o"]), vec!["x".repeat(65)]] {
-        let result = AzureOpenAiSettings::from_input("https://acme.openai.azure.com", &bad, None);
+        let result = AzureOpenAiSettings::from_input("https://acme.openai.azure.com", &bad, None, None);
         assert!(matches!(result, Err(AppError::InvalidInput(_))), "{bad:?} accepted");
     }
     let too_many: Vec<String> = (0..=MAX_DEPLOYMENTS).map(|index| format!("d{index}")).collect();
-    assert!(AzureOpenAiSettings::from_input("https://acme.openai.azure.com", &too_many, None).is_err());
-    let preview = AzureOpenAiSettings::from_input("https://acme.openai.azure.com", &names(&["d"]), Some(" preview "));
+    assert!(AzureOpenAiSettings::from_input("https://acme.openai.azure.com", &too_many, None, None).is_err());
+    let preview =
+        AzureOpenAiSettings::from_input("https://acme.openai.azure.com", &names(&["d"]), Some(" preview "), None);
     assert_eq!(preview.unwrap().api_version.as_deref(), Some("preview"));
     for bad in ["2024 06", "x&y=1", "preview?"] {
-        let result = AzureOpenAiSettings::from_input("https://acme.openai.azure.com", &names(&["d"]), Some(bad));
+        let result = AzureOpenAiSettings::from_input("https://acme.openai.azure.com", &names(&["d"]), Some(bad), None);
         assert!(matches!(result, Err(AppError::InvalidInput(_))), "{bad:?} accepted");
     }
 }
@@ -69,6 +71,7 @@ fn settings_round_trip_through_the_database_and_clear() {
         endpoint: "https://acme.openai.azure.com".into(),
         deployments: names(&["gpt-4o-prod", "o4-mini"]),
         api_version: Some("preview".into()),
+        embedding_deployment: Some("embed-small".into()),
     };
     save(&db, &settings).unwrap();
     assert_eq!(load(&db), Some(settings.clone()));
@@ -76,7 +79,7 @@ fn settings_round_trip_through_the_database_and_clear() {
     let sent = serde_json::to_value(&settings).unwrap();
     assert_eq!(
         sent,
-        json!({"endpoint": "https://acme.openai.azure.com", "deployments": ["gpt-4o-prod", "o4-mini"], "apiVersion": "preview"})
+        json!({"endpoint": "https://acme.openai.azure.com", "deployments": ["gpt-4o-prod", "o4-mini"], "apiVersion": "preview", "embeddingDeployment": "embed-small"})
     );
     clear(&db).unwrap();
     assert_eq!(load(&db), None);
@@ -156,13 +159,30 @@ fn fake_azure(request: &FakeRequest) -> FakeResponse {
     }
     let path = request.path.split('?').next().unwrap_or_default();
     match (request.method.as_str(), path) {
+        ("POST", "/openai/v1/embeddings") => match request.json()["model"].as_str() {
+            Some("embed-small" | "embed-large") => {
+                let count = request.json()["input"].as_array().map_or(1, Vec::len);
+                let data: Vec<_> = (0..count)
+                    .map(|index| json!({"index": index, "embedding": [0.1, 0.2, 0.3, index as f32]}))
+                    .collect();
+                FakeResponse::json(200, &json!({"data": data}))
+            }
+            Some("gpt-4o-prod" | "o4-mini") => FakeResponse::json(
+                400,
+                &json!({"error": {"code": "OperationNotSupported", "message": "The embeddings operation does not work with the specified model."}}),
+            ),
+            _ => FakeResponse::json(
+                404,
+                &json!({"error": {"code": "DeploymentNotFound", "message": "The API deployment for this resource does not exist."}}),
+            ),
+        },
         ("GET", "/openai/v1/models") => FakeResponse::json(200, &json!({"object": "list", "data": [{"id": "gpt-4o"}]})),
         ("POST", "/openai/v1/chat/completions") => match request.json()["model"].as_str() {
             Some("gpt-4o-prod" | "o4-mini") => FakeResponse::json(
                 200,
                 &json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": "OK"}, "finish_reason": "stop"}]}),
             ),
-            Some("embed-small") => FakeResponse::json(
+            Some("embed-small" | "embed-large") => FakeResponse::json(
                 400,
                 &json!({"error": {"code": "OperationNotSupported", "message": "The chatCompletion operation does not work with the specified model."}}),
             ),
@@ -197,7 +217,7 @@ async fn the_check_sends_the_key_as_api_key_and_each_deployment_as_the_model() {
 async fn the_check_sends_the_api_version_people_set() {
     let server = FakeServer::start(fake_azure).await;
     let settings =
-        AzureOpenAiSettings::from_input(&server.base_url, &names(&["gpt-4o-prod"]), Some("preview")).unwrap();
+        AzureOpenAiSettings::from_input(&server.base_url, &names(&["gpt-4o-prod"]), Some("preview"), None).unwrap();
     assert!(check(&settings, KEY).await.ok);
     for request in server.requests() {
         assert!(request.path.ends_with("?api-version=preview"), "{}", request.path);
@@ -243,7 +263,8 @@ async fn the_check_tells_a_wrong_or_silent_endpoint_apart() {
         listener.local_addr().unwrap().port()
     };
     let settings =
-        AzureOpenAiSettings::from_input(&format!("http://127.0.0.1:{closed}"), &names(&["gpt-4o-prod"]), None).unwrap();
+        AzureOpenAiSettings::from_input(&format!("http://127.0.0.1:{closed}"), &names(&["gpt-4o-prod"]), None, None)
+            .unwrap();
     assert_eq!(check(&settings, KEY).await.problems, [AzureProblem::EndpointUnreachable]);
 }
 
@@ -288,9 +309,13 @@ fn azure_openai_is_the_default_with_its_first_deployment_when_nothing_else_is_co
     let store = CredentialStore::in_memory();
     store.set_api_key(ModelProvider::AzureOpenai, KEY).unwrap();
     assert!(credentials::default_model(&store, &db).is_err(), "no endpoint yet");
-    let settings =
-        AzureOpenAiSettings::from_input("https://acme.openai.azure.com", &names(&["gpt-4o-prod", "o4-mini"]), None)
-            .unwrap();
+    let settings = AzureOpenAiSettings::from_input(
+        "https://acme.openai.azure.com",
+        &names(&["gpt-4o-prod", "o4-mini"]),
+        None,
+        None,
+    )
+    .unwrap();
     save(&db, &settings).unwrap();
     let choice = credentials::default_model(&store, &db).unwrap();
     assert_eq!((choice.provider, choice.name.as_str()), (ModelProvider::AzureOpenai, "gpt-4o-prod"));
@@ -309,4 +334,59 @@ fn azure_openai_is_the_default_with_its_first_deployment_when_nothing_else_is_co
     assert!(azure.configured);
     assert_eq!(azure.azure_openai.as_ref().map(|settings| settings.deployments.clone()), Some(names(&["gpt-4o-prod"])));
     assert!(!serde_json::to_string(&statuses).unwrap().contains(KEY));
+}
+
+#[tokio::test]
+async fn the_check_proves_the_embedding_deployment_can_make_embeddings() {
+    let server = FakeServer::start(fake_azure).await;
+    let with = |embedding: &str| {
+        AzureOpenAiSettings::from_input(&server.base_url, &names(&["gpt-4o-prod"]), None, Some(embedding)).unwrap()
+    };
+    let good = check(&with("embed-small"), KEY).await;
+    assert!(good.ok, "{good:?}");
+    assert_eq!(good.reachable_deployments, ["gpt-4o-prod", "embed-small"]);
+    let embedding_request = server.requests_to("/openai/v1/embeddings").pop().unwrap();
+    assert_eq!(embedding_request.header("api-key"), Some(KEY));
+    assert_eq!(embedding_request.json()["model"], "embed-small");
+
+    let chat_model = check(&with("o4-mini"), KEY).await;
+    assert_eq!(chat_model.problems, [AzureProblem::NotAnEmbeddingDeployment { deployment: "o4-mini".into() }]);
+    let missing = check(&with("embed-typo"), KEY).await;
+    assert_eq!(missing.problems, [AzureProblem::DeploymentNotFound { deployment: "embed-typo".into() }]);
+    let bad = AzureOpenAiSettings::from_input(&server.base_url, &names(&["d"]), None, Some("embed small"));
+    assert!(matches!(bad, Err(AppError::InvalidInput(_))));
+}
+
+#[tokio::test]
+async fn knowledge_embedded_with_azure_openai_asks_the_embedding_deployment() {
+    use crate::knowledge::models::EmbeddingChoice;
+    use crate::knowledge::stores::EmbeddingKeys;
+
+    let server = FakeServer::start(fake_azure).await;
+    let db = Database::open_in_memory().unwrap();
+    let store = CredentialStore::in_memory();
+    // Not connected: keyword search, no embedder.
+    let keys = EmbeddingKeys::load(&store, &db, [EmbeddingChoice::AzureOpenai]).unwrap();
+    assert!(!keys.has_azure_openai());
+    assert!(keys.setup_for(EmbeddingChoice::AzureOpenai).unwrap().embedder.is_none());
+
+    store.set_api_key(ModelProvider::AzureOpenai, KEY).unwrap();
+    let mut settings = settings_for(&server, &["gpt-4o-prod"]);
+    save(&db, &settings).unwrap();
+    let keys = EmbeddingKeys::load(&store, &db, [EmbeddingChoice::AzureOpenai]).unwrap();
+    assert!(!keys.has_azure_openai(), "no embedding deployment yet");
+
+    settings.embedding_deployment = Some("embed-small".into());
+    save(&db, &settings).unwrap();
+    let keys = EmbeddingKeys::load(&store, &db, [EmbeddingChoice::AzureOpenai]).unwrap();
+    assert!(keys.has_azure_openai());
+    assert!(!format!("{keys:?}").contains(KEY));
+    let embedder = keys.setup_for(EmbeddingChoice::AzureOpenai).unwrap().embedder.unwrap();
+    let vectors = embedder.embed_documents(&["first".to_owned(), "second".to_owned()]).await.unwrap();
+    assert_eq!(vectors.len(), 2);
+    let request = server.requests_to("/openai/v1/embeddings").pop().unwrap();
+    assert_eq!(request.path, "/openai/v1/embeddings");
+    assert_eq!(request.header("api-key"), Some(KEY));
+    assert_eq!(request.header("authorization"), None);
+    assert_eq!(request.json()["model"], "embed-small");
 }

@@ -29,6 +29,8 @@ export function describeAzureProblem(problem: AzureProblem): string {
       return t.deploymentNotFound(problem.deployment)
     case 'not_a_chat_deployment':
       return t.notAChatDeployment(problem.deployment)
+    case 'not_an_embedding_deployment':
+      return t.notAnEmbeddingDeployment(problem.deployment)
     case 'unexpected':
       return problem.deployment ? t.unexpectedFor(problem.deployment, problem.status, problem.message) : t.unexpected(problem.status, problem.message)
   }
@@ -73,6 +75,7 @@ export function AzureOpenAiForm({ saved, onConnected, onCancel }: AzureOpenAiFor
   const [apiKey, setApiKey] = useState('')
   const [deploymentText, setDeploymentText] = useState(saved?.deployments.join('\n') ?? '')
   const [apiVersion, setApiVersion] = useState(saved?.apiVersion ?? '')
+  const [embeddingDeployment, setEmbeddingDeployment] = useState(saved?.embeddingDeployment ?? '')
   const [isChecking, setIsChecking] = useState(false)
   const [problems, setProblems] = useState<string[]>([])
   const deployments = parseDeploymentNames(deploymentText)
@@ -90,6 +93,7 @@ export function AzureOpenAiForm({ saved, onConnected, onCancel }: AzureOpenAiFor
         apiKey: apiKey.trim() || null,
         deployments,
         apiVersion: apiVersion.trim() || null,
+        embeddingDeployment: embeddingDeployment.trim() || null,
       })
       if (check.ok) {
         await onConnected()
@@ -141,6 +145,11 @@ export function AzureOpenAiForm({ saved, onConnected, onCancel }: AzureOpenAiFor
           className="box-border rounded-[9px] border border-line-strong bg-surface px-3 py-2 font-mono text-[13px] text-ink outline-none focus:border-ink"
         />
         <span className="font-normal text-muted">{t.azureDeploymentsHint}</span>
+      </label>
+      <label className="flex flex-col gap-1 text-[12px] font-medium text-body">
+        {t.azureEmbeddingDeployment}
+        <input type="text" value={embeddingDeployment} placeholder="text-embedding-3-small" onChange={(event) => setEmbeddingDeployment(event.target.value)} className={inputClassNames} />
+        <span className="font-normal text-muted">{t.azureEmbeddingDeploymentHint}</span>
       </label>
       <details className="text-[12px]" open={Boolean(saved?.apiVersion)}>
         <summary className="cursor-pointer text-muted">{t.azureAdvanced}</summary>

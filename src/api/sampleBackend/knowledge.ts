@@ -379,7 +379,7 @@ function previewSampleRetrieval(knowledgeBase: KnowledgeBase, query: string, top
     knowledgeBaseId: knowledgeBase.id,
     query: query.trim(),
     mode: 'hybrid',
-    weights: settings.embedding === 'openai' ? { vector: 70, keyword: 30 } : { vector: 40, keyword: 60 },
+    weights: settings.embedding === 'local' ? { vector: 40, keyword: 60 } : { vector: 70, keyword: 30 },
     fallback: null,
     topK: shown,
     agentTopK,

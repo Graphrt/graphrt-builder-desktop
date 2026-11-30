@@ -82,6 +82,9 @@ pub enum EmbeddingChoice {
     /// OpenAI `text-embedding-3-small` with the key from Settings, blended with
     /// BM25. Falls back to keyword-only search when the key is removed.
     Openai,
+    /// The embedding deployment of the connected Azure OpenAI resource (`azure_openai`), blended
+    /// with BM25. Falls back to keyword-only search when Azure OpenAI is disconnected.
+    AzureOpenai,
 }
 
 impl EmbeddingChoice {
@@ -89,6 +92,7 @@ impl EmbeddingChoice {
         match self {
             Self::Local => "local",
             Self::Openai => "openai",
+            Self::AzureOpenai => "azure_openai",
         }
     }
 
@@ -96,6 +100,7 @@ impl EmbeddingChoice {
         match value {
             "local" => Ok(Self::Local),
             "openai" => Ok(Self::Openai),
+            "azure_openai" => Ok(Self::AzureOpenai),
             other => Err(AppError::Internal(format!("unknown embedding choice `{other}`"))),
         }
     }

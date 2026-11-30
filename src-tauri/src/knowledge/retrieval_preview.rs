@@ -196,7 +196,7 @@ impl KnowledgeService {
         let agent_limit = usize::try_from(agent_top_k).unwrap_or(1);
         let top_k = top_k.unwrap_or(agent_limit).clamp(1, MAX_PREVIEW_PASSAGES);
         let query = query.trim();
-        let keys = keys_for_runs(&self.credentials, std::slice::from_ref(&stored));
+        let keys = keys_for_runs(&self.credentials, &self.db, std::slice::from_ref(&stored));
         // Without the threshold: weak passages come back flagged (agent runs drop them after
         // the same top-k, so the passages agents get are exactly the unflagged ones).
         let retriever = KnowledgeBaseRetriever::new(&stored, &keys, false)?;

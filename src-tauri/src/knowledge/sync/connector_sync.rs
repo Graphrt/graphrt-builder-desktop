@@ -123,7 +123,7 @@ impl KnowledgeService {
             .into_iter()
             .filter(|source| only.contains(source.id.as_str()))
             .collect();
-        let keys = EmbeddingKeys::load(&self.credentials, [knowledge_base.settings.embedding])?;
+        let keys = EmbeddingKeys::load(&self.credentials, &self.db, [knowledge_base.settings.embedding])?;
         let context = SyncContext::new(&knowledge_base, &keys)?;
         let total = u32::try_from(sources.len()).unwrap_or(u32::MAX);
         self.tracker.set_progress(knowledge_base_id, SyncProgress { done: 0, total });
