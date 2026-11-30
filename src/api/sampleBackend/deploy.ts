@@ -28,6 +28,7 @@ import type {
   PairedDevice,
   RotatedApiKey,
   GoesWith,
+  ImageNeeds,
 } from '../deployTypes'
 import { deployProviderNames, noOnlineFeatures, onlineDeployNotAvailableMessage, onlineFeaturesNeedNewerToolsMessage } from '../deployTypes'
 import type { Agent } from '../types'
@@ -51,6 +52,7 @@ interface SampleDeployState {
   cli: CliInfo
   compatibility: Map<string, CompatibilityReport>
   goesWith: Map<string, GoesWith>
+  imageNeeds: Map<string, ImageNeeds>
   fixedAgents: Set<string>
   images: Map<string, string>
   keyNumber: number
@@ -86,6 +88,7 @@ function freshState(): SampleDeployState {
     cli: { status: 'not_installed', version: '0.9.0', downloadSizeBytes: 9_400_000, onlineFeatures: false },
     compatibility: new Map(),
     goesWith: new Map(),
+    imageNeeds: new Map(),
     fixedAgents: new Set(),
     images: new Map(),
     keyNumber: 0,
@@ -143,6 +146,13 @@ export function setSampleCompatibility(agentId: string, report: CompatibilityRep
 /** What goes online with an agent on the Review screen (its helpers, limit and memory). */
 export function setSampleGoesWith(agentId: string, goesWith: GoesWith): void {
   state.goesWith.set(agentId, goesWith)
+}
+
+/** Tests: what of the agent a server image must run, and the image saved for it. */
+export function setSampleImageNeeds(agentId: string, needs: ImageNeeds, image: string | null): void {
+  state.imageNeeds.set(agentId, needs)
+  if (image === null) state.images.delete(agentId)
+  else state.images.set(agentId, image)
 }
 
 /** Puts an agent online without a deploy (screenshots of the deployed state). */
@@ -289,6 +299,7 @@ function review(agentId: string, provider: DeployProvider): DeployReview {
     region: existing?.deployment.provider === 'aws' ? existing.deployment.region : null,
     storeFeatures: provider !== 'aws' || state.lambdaStore,
     goesWith: state.goesWith.get(agentId) ?? { helpers: [], spending: null, moneyLimitStays: false, limitStaysHere: false, remembers: false, memoryKept: null },
+    imageNeeds: state.imageNeeds.get(agentId) ?? { features: [], version: null },
   }
 }
 

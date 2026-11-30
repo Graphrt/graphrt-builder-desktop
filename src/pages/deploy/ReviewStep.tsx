@@ -10,6 +10,7 @@ import type { FeaturesAvailability } from './onlineFeatures'
 import { AwsRegionPicker } from './AwsRegionPicker'
 import { GoogleCloudPlacePicker } from './GoogleCloudPlacePicker'
 import { OnlineFeaturesForm } from './OnlineFeaturesForm'
+import { describeImageSupport, imageSupport } from './imageSupport'
 import { messages } from '@/i18n'
 
 /** What Review sends to the deploy: how and where it runs, the Advanced image (null: graphrt's own) and what people can use. */
@@ -159,6 +160,8 @@ export function ReviewStep({ agentName, review, isUpdate, onCliChanged, onBack, 
   const onAwsRegionChange = useCallback((region: string) => setAwsRegion(region), [])
   const googleWords = messages().deploy.googleCloud
   const needsPlace = (isGoogleCloud && cloudPlace === null) || (isAws && !awsRegion)
+  const support = imageSupport(image, review.imageNeeds)
+  const imageWarning = describeImageSupport(support, review.imageNeeds)
   const blockedReason = !review.canDeploy
     ? messages().deploy.puttingAgentsOnlineWithProvidernameIs(providerName)
     : !review.providerConnected
@@ -167,8 +170,10 @@ export function ReviewStep({ agentName, review, isUpdate, onCliChanged, onBack, 
         ? googleWords.pickProjectFirst
         : memoryRefused(review.goesWith)
           ? messages().abilities.online.memoryRefusedReason
-          : null
-  const canConfirm = review.canDeploy && review.providerConnected && review.cli.status === 'installed' && acceptsBilling && !needsPlace && !memoryRefused(review.goesWith)
+          : support.kind === 'too_old'
+            ? imageWarning
+            : null
+  const canConfirm = review.canDeploy && review.providerConnected && review.cli.status === 'installed' && acceptsBilling && !needsPlace && !memoryRefused(review.goesWith) && support.kind !== 'too_old'
 
   return (
     <section aria-label={messages().deploy.review} className="flex flex-col gap-4">
@@ -277,8 +282,13 @@ export function ReviewStep({ agentName, review, isUpdate, onCliChanged, onBack, 
       </ReviewSection>
       <CliDownload cli={review.cli} onCliChanged={onCliChanged} />
       {blockedReason && (
-        <p role="status" className="m-0 rounded-[12px] border border-line bg-subtle px-4 py-3 text-[13px] text-ink-2">
+        <p role="status" className="m-0 rounded-[12px] border border-line bg-subtle px-4 py-3 text-[13px] leading-normal text-ink-2">
           {blockedReason}
+        </p>
+      )}
+      {support.kind === 'unknown' && imageWarning && (
+        <p role="note" className="m-0 rounded-[12px] border border-amber-line-2 bg-amber-tint px-4 py-3 text-[13px] leading-normal text-amber-deep [overflow-wrap:anywhere]">
+          {imageWarning}
         </p>
       )}
       <label className="flex items-center gap-2.5">
