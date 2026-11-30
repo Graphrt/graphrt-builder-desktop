@@ -10,6 +10,8 @@
 //! - Other plugins that need a browser or a linked session on this computer block, no fix.
 //! - Keys the agent needs but that are not saved block (the person adds them in Connections).
 //! - Knowledge is information only: a copy is taken now. Other plugins and saved keys are fine.
+//! - Backup models the online copy cannot ask (on this computer, or tools that do not read
+//!   them) are left out of it: information, never a blocker (the main model still answers).
 
 use serde::{Deserialize, Serialize};
 
@@ -70,6 +72,9 @@ pub struct CompatibilityFacts {
     pub uses_deepseek: bool,
     /// A knowledge base the agent uses is embedded with Azure OpenAI.
     pub uses_azure_openai_embeddings: bool,
+    /// Backup models (`provider/model`) of the agent and its helpers that the online copy
+    /// leaves out ([`fallback_runs_online`]).
+    pub fallbacks_left_here: Vec<String>,
 }
 
 /// What the online copy of an agent can do, as the installed graphrt tools declare it.
@@ -100,6 +105,22 @@ pub struct OnlineSupport {
     /// The online copy fills an Azure OpenAI embedder of the agent's knowledge from its own
     /// Azure resource (`host_embedders` lists `azure-openai`, graphrt#221).
     pub azure_openai_embedder: bool,
+    /// The online copy asks a model step's backup models when its provider is down
+    /// (`model_fallbacks`, graphrt#223).
+    pub model_fallbacks: bool,
+}
+
+/// Whether the online copy keeps a backup model on `provider`: the tools read backups, the
+/// model is not on this computer, and the tools build its provider.
+pub fn fallback_runs_online(provider: &str, online: OnlineSupport) -> bool {
+    if !online.model_fallbacks || is_local_model_provider(provider) {
+        return false;
+    }
+    match provider {
+        p if p == ModelProvider::AzureOpenai.registry_name() => online.azure_openai,
+        p if p == ModelProvider::Deepseek.registry_name() => online.deepseek,
+        _ => true,
+    }
 }
 
 impl OnlineSupport {
@@ -314,6 +335,7 @@ pub fn check_compatibility(facts: &CompatibilityFacts) -> CompatibilityReport {
     items.extend(azure_openai_item(facts));
     items.extend(deepseek_item(facts));
     items.extend(azure_openai_embeddings_item(facts));
+    items.extend(fallbacks_item(facts));
     items.extend(ability_items(facts));
     if let (true, Some(problem)) = (facts.abilities.helpers, &facts.helpers_problem) {
         items.push(CompatibilityItem {
@@ -397,6 +419,30 @@ fn deepseek_item(facts: &CompatibilityFacts) -> Option<CompatibilityItem> {
              AI steps to another AI service you've connected.",
             "Whether DeepSeek works online is checked once the graphrt tools are downloaded",
         )
+    })
+}
+
+/// Backup models left on this computer: the online copy answers with its main models only.
+fn fallbacks_item(facts: &CompatibilityFacts) -> Option<CompatibilityItem> {
+    if facts.fallbacks_left_here.is_empty() {
+        return None;
+    }
+    let models = facts.fallbacks_left_here.join(", ");
+    let detail = if facts.online.model_fallbacks {
+        format!("{models} only work on this computer. Online, your agent uses its other models.")
+    } else {
+        format!(
+            "The installed graphrt tools can't switch to backup models online yet ({models}). Online, your agent \
+             uses its main model only."
+        )
+    };
+    Some(CompatibilityItem {
+        id: "model:fallbacks".into(),
+        level: CompatibilityLevel::Info,
+        title: "Some backup models stay on this computer".into(),
+        detail,
+        fix: None,
+        fix_label: None,
     })
 }
 
@@ -961,5 +1007,38 @@ mod tests {
             ..knowledge
         };
         assert!(levels(&supported, "knowledge:azure-openai").is_empty());
+    }
+
+    #[test]
+    fn backup_models_go_online_only_where_they_can_answer() {
+        let newer = OnlineSupport { model_fallbacks: true, azure_openai: true, ..OnlineSupport::default() };
+        assert!(fallback_runs_online("anthropic", newer));
+        assert!(fallback_runs_online("azure-openai", newer));
+        assert!(!fallback_runs_online("deepseek", newer), "tools that build no DeepSeek");
+        assert!(!fallback_runs_online("ollama", newer));
+        assert!(!fallback_runs_online("claude-code-cli", newer));
+        assert!(!fallback_runs_online("anthropic", OnlineSupport::default()), "older tools read no backups");
+
+        let left = CompatibilityFacts {
+            fallbacks_left_here: vec!["ollama/llama3.2".into()],
+            online: newer,
+            ..CompatibilityFacts::default()
+        };
+        let report = check_compatibility(&left);
+        assert!(report.ready, "a backup left here never blocks");
+        let item = report.items.iter().find(|item| item.id == "model:fallbacks").unwrap();
+        assert_eq!(item.level, CompatibilityLevel::Info);
+        assert!(item.detail.contains("ollama/llama3.2"), "{}", item.detail);
+        let older = CompatibilityFacts {
+            fallbacks_left_here: vec!["anthropic/claude-haiku-4-5".into()],
+            ..CompatibilityFacts::default()
+        };
+        let report = check_compatibility(&older);
+        let item = report.items.iter().find(|item| item.id == "model:fallbacks").unwrap();
+        assert!(item.detail.contains("graphrt tools"), "{}", item.detail);
+        assert!(check_compatibility(&CompatibilityFacts::default())
+            .items
+            .iter()
+            .all(|item| item.id != "model:fallbacks"));
     }
 }

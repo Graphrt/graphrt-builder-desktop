@@ -2,6 +2,7 @@ import { useId } from 'react'
 import { useAvailableModels } from '@/hooks/useAvailableModels'
 import { useProviderStatuses } from '@/hooks/useProviderStatuses'
 import { buildModelOptionGroups, describeModelName, modelChoiceKey } from '@/lib/modelChoices'
+import { BackupModelsField } from './BackupModelsField'
 import { readConfigNumber, readConfigObject, readConfigText, type ConfigPath } from './configPaths'
 import { Field, inputClassName, NumberInput } from './fields'
 import { useInspector } from './InspectorContext'
@@ -11,6 +12,7 @@ import { messages } from '@/i18n'
  * The model of a model step (`model: {provider, name, completion_params}`), picked from
  * the same choices as the rest of the app: every connected provider's chat models, the
  * default model first. A model the agent names that is not connected stays selectable.
+ * Below it, the step's backup models (`model.fallbacks`, see BackupModelsField).
  */
 
 interface ModelFieldProps {
@@ -67,6 +69,7 @@ export function ModelField({ path = ['model'], showParams = false }: ModelFieldP
           ))}
         </select>
       </Field>
+      {currentKey && <BackupModelsField path={path} model={model} groups={groups} />}
       {showParams && (
         <div className="grid grid-cols-2 gap-2">
           <Field label={messages().nodes.temperature}>

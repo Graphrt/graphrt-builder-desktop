@@ -249,6 +249,9 @@ pub struct DeclaredTargets {
     /// `model_providers[].provider`: the model providers a deployed server builds from its
     /// environment (graphrt#219), e.g. `azure-openai`; empty for older tools.
     pub env_model_providers: Vec<String>,
+    /// `model_fallbacks: true`: a server asks a model step's backup models when its provider
+    /// is down (`model.fallbacks`); older tools do not read the list.
+    pub model_fallbacks: bool,
 }
 
 /// Whether each direct target keeps long term memory between instances (`targets[].memory.kept`).
@@ -354,6 +357,7 @@ pub fn declared_targets(capabilities: &serde_json::Value) -> DeclaredTargets {
                 providers.iter().filter_map(|provider| provider.get("provider")?.as_str().map(str::to_owned)).collect()
             })
             .unwrap_or_default(),
+        model_fallbacks: capabilities.get("model_fallbacks").and_then(serde_json::Value::as_bool).unwrap_or(false),
     }
 }
 
@@ -393,6 +397,8 @@ pub struct CliAbilities {
     pub memory: TargetMemory,
     /// See [`DeclaredTargets::env_model_providers`].
     pub env_model_providers: Vec<String>,
+    /// See [`DeclaredTargets::model_fallbacks`].
+    pub model_fallbacks: bool,
     /// The tools list `deploy capabilities` but its answer could not be read: what it would
     /// say is unknown (not "older tools"), so it is asked again next time.
     pub capabilities_unread: bool,
@@ -455,6 +461,7 @@ pub fn abilities(executable: &Path) -> CliAbilities {
                 credentials: declared.credentials,
                 memory: declared.memory,
                 env_model_providers: declared.env_model_providers,
+                model_fallbacks: declared.model_fallbacks,
                 capabilities_unread,
                 not_installed: false,
                 capabilities_newer,
@@ -987,6 +994,10 @@ mod tests {
             }
         ]);
         assert_eq!(declared_targets(&newer).env_model_providers, ["openai", "azure-openai"]);
+        // Backup models of a model step run online only with tools that say so.
+        assert!(!declared.model_fallbacks, "0.6.5 does not read `model.fallbacks`");
+        newer["model_fallbacks"] = serde_json::json!(true);
+        assert!(declared_targets(&newer).model_fallbacks);
         assert!(!declared.host_azure_openai_embedder, "0.6.5 fills no Azure OpenAI embedder");
         newer["agent_file"]["knowledge"]["host_embedders"] =
             serde_json::json!(["openai", "openai-compatible", "azure-openai"]);

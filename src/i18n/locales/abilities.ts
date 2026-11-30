@@ -214,6 +214,7 @@ export const abilities = defineMessages(
       memorySaved: 'Remembered something for next time',
       checkpointRestored: 'Picked up where it stopped',
       budget: 'Close to the spending limit, so it answers with what it has',
+      usedBackupModel: (model: string, failed: string) => `${failed} did not answer, so the backup model ${model} answered`,
     },
   },
   {
@@ -423,6 +424,7 @@ export const abilities = defineMessages(
       memorySaved: 'Mengingat sesuatu untuk lain kali',
       checkpointRestored: 'Melanjutkan dari titik berhenti',
       budget: 'Batas biaya hampir habis, jadi agent menjawab dengan yang sudah ada',
+      usedBackupModel: (model: string, failed: string) => `${failed} tidak menjawab, jadi model cadangan ${model} yang menjawab`,
     },
   },
 )

@@ -175,7 +175,8 @@ pub fn unpriced_models(flows: &[&str]) -> AppResult<Vec<String>> {
 pub fn prices_file(flows: &[&str]) -> AppResult<Option<String>> {
     let mut providers: Vec<String> = Vec::new();
     for flow_yaml in flows {
-        for provider in crate::flow::summarize_flow(flow_yaml)?.model_providers {
+        let backups = crate::model_fallbacks::fallback_providers(flow_yaml)?;
+        for provider in crate::flow::summarize_flow(flow_yaml)?.model_providers.into_iter().chain(backups) {
             if !providers.contains(&provider) {
                 providers.push(provider);
             }

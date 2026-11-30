@@ -203,6 +203,17 @@ function handleAbilityProgress(state: NarrationState, record: RunEventRecord, fr
     setLine(state, `memory:${frame}|${nodeId}`, t.memorySaved)
     return true
   }
+  if (name === 'model_failover') {
+    // graphrt: `{provider, model, failed: [{provider, model, reason}]}` when a backup answered,
+    // `{skipped: [...]}` when a backup could not be used (that one stays in the raw events).
+    const record = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
+    const failed = Array.isArray(record.failed) ? record.failed : []
+    const first = failed[0] && typeof failed[0] === 'object' ? (failed[0] as Record<string, unknown>) : null
+    if (typeof record.model === 'string' && first && typeof first.model === 'string') {
+      setLine(state, `failover:${frame}|${nodeId}`, t.usedBackupModel(record.model, first.model), { tone: 'amber' })
+    }
+    return true
+  }
   return false
 }
 
