@@ -42,6 +42,36 @@ describe('ConnectProviderDialog', () => {
     expect(onConnected).toHaveBeenCalledWith(expect.objectContaining({ provider: 'google_cloud', connected: true, canDeploy: true }))
   })
 
+  it('cancels a Google sign in that waits for the browser', async () => {
+    const api = await import('@/api/deploy')
+    // The sign in waits for the browser until Cancel ends it, like the backend does.
+    let endSignIn: (error: Error) => void = () => undefined
+    const signIn = vi.spyOn(api, 'signInGoogleCloud').mockImplementation(() => new Promise((_, reject) => (endSignIn = reject)))
+    const cancel = vi.spyOn(api, 'cancelGoogleCloudSignIn').mockImplementation(async () => endSignIn(new Error('Google sign in was cancelled')))
+    const { onClose, onConnected } = renderDialog('google_cloud')
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in with Google' }))
+    expect(screen.getByRole('button', { name: 'Waiting for you in the browser…' })).toBeDisabled()
+    const cancelButton = screen.getByRole('button', { name: 'Cancel' })
+    expect(cancelButton).toBeEnabled()
+    await userEvent.click(cancelButton)
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onConnected).not.toHaveBeenCalled()
+    signIn.mockRestore()
+    cancel.mockRestore()
+  })
+
+  it('does not cancel anything when the Google dialog is closed before signing in', async () => {
+    const api = await import('@/api/deploy')
+    const cancel = vi.spyOn(api, 'cancelGoogleCloudSignIn')
+    const { onClose } = renderDialog('google_cloud')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(cancel).not.toHaveBeenCalled()
+    cancel.mockRestore()
+  })
+
   it('lets Azure use a client secret instead of a certificate', async () => {
     renderDialog('azure')
     fireEvent.change(screen.getByLabelText('Tenant ID'), { target: { value: '72f988bf-86f1-41af-91ab-2d7cd011db47' } })

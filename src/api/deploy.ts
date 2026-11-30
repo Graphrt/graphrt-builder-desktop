@@ -78,6 +78,11 @@ export function signInGoogleCloud(): Promise<DeployAccount> {
   return useSample() ? sampleDeployBackend.signInGoogleCloud() : callBackend('sign_in_google_cloud')
 }
 
+/** "Cancel" while "Sign in with Google" waits for the browser: the pending sign in fails. */
+export function cancelGoogleCloudSignIn(): Promise<void> {
+  return useSample() ? sampleDeployBackend.cancelGoogleCloudSignIn() : callBackend('cancel_google_cloud_sign_in')
+}
+
 /** The signed-in Google account's active projects, with billing on first. */
 export function listGoogleCloudProjects(): Promise<GoogleProject[]> {
   return useSample() ? sampleDeployBackend.listGoogleCloudProjects() : callBackend('list_google_cloud_projects')

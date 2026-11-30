@@ -197,18 +197,18 @@ pub async fn sign_in(
     http: &dyn DeployHttp,
     open_browser: &(dyn Fn(&str) -> Result<(), String> + Send + Sync),
     timeout: Duration,
+    cancel: &SignInCancel,
 ) -> AppResult<(GoogleSignIn, CachedToken)> {
     let secret = client_secret()?;
+    // Subscribed before the browser opens, so a Cancel pressed right away still counts.
+    let mut cancelled = cancel.subscribe();
     let listener = CallbackListener::bind(None).await.map_err(oauth_error)?;
     let redirect_uri = listener.redirect_uri();
     let verifier = Verifier::generate().map_err(oauth_error)?;
     let state = random_state().map_err(oauth_error)?;
     let url = authorization_url(CLIENT_ID, &redirect_uri, &verifier, &state);
     open_browser(&url).map_err(|error| AppError::Internal(format!("could not open the browser: {error}")))?;
-    let code = tokio::time::timeout(timeout, listener.wait_for_code(&state, ISSUER))
-        .await
-        .map_err(|_| oauth_error(OAuthError::TimedOut))?
-        .map_err(oauth_error)?;
+    let code = wait_for_code(listener, &state, timeout, &mut cancelled).await?;
     let reply = token_request(
         http,
         form(&[
@@ -234,6 +234,46 @@ pub async fn sign_in(
     let email = reply.id_token.as_deref().and_then(email_from_id_token);
     Ok((GoogleSignIn::new(refresh_token, email), CachedToken::from_reply(&reply)))
 }
+
+/// Lets "Cancel" stop a sign in that waits for the browser. Each [`SignInCancel::cancel`]
+/// ends the sign ins that were waiting at that moment; later ones are not affected.
+#[derive(Debug)]
+pub struct SignInCancel(tokio::sync::watch::Sender<u64>);
+
+impl Default for SignInCancel {
+    fn default() -> Self {
+        Self(tokio::sync::watch::Sender::new(0))
+    }
+}
+
+impl SignInCancel {
+    pub fn cancel(&self) {
+        self.0.send_modify(|count| *count = count.wrapping_add(1));
+    }
+
+    fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.0.subscribe()
+    }
+}
+
+/// The code from the loopback callback, unless the wait times out or is cancelled. The
+/// listener is dropped on return, so the callback port is closed either way.
+async fn wait_for_code(
+    listener: CallbackListener,
+    state: &str,
+    timeout: Duration,
+    cancelled: &mut tokio::sync::watch::Receiver<u64>,
+) -> AppResult<String> {
+    tokio::select! {
+        waited = tokio::time::timeout(timeout, listener.wait_for_code(state, ISSUER)) => {
+            waited.map_err(|_| oauth_error(OAuthError::TimedOut))?.map_err(oauth_error)
+        }
+        _ = cancelled.changed() => Err(AppError::InvalidInput(SIGN_IN_CANCELLED.into())),
+    }
+}
+
+/// The error of a sign in stopped with "Cancel".
+pub const SIGN_IN_CANCELLED: &str = "Google sign in was cancelled";
 
 /// Forgets the sign-in at Google too (best effort: the keychain entry goes either way).
 pub async fn revoke(http: &dyn DeployHttp, refresh_token: &str) {
@@ -708,6 +748,50 @@ pub fn problem_for(code: Option<&str>, message: &str, place: Option<&CloudPlace>
 mod tests {
     use super::*;
     use crate::deploy::http::tests::FakeHttp;
+
+    #[tokio::test]
+    async fn cancel_stops_waiting_for_the_browser_and_closes_the_callback_port() {
+        let cancel = SignInCancel::default();
+        let mut cancelled = cancel.subscribe();
+        let listener = CallbackListener::bind(None).await.expect("bound");
+        let port = crate::mcp::oauth::loopback::port_of(&listener.redirect_uri()).expect("a port");
+        let waiting = wait_for_code(listener, "st", Duration::from_secs(60), &mut cancelled);
+        let cancelling = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            cancel.cancel();
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(waiting, cancelling) })
+            .await
+            .expect("cancel ends the wait");
+        let error = result.expect_err("cancelled");
+        assert!(matches!(&error, AppError::InvalidInput(message) if message == SIGN_IN_CANCELLED), "{error:?}");
+        assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err(), "the callback port is closed");
+    }
+
+    #[tokio::test]
+    async fn a_cancel_before_a_sign_in_starts_does_not_stop_it() {
+        let cancel = SignInCancel::default();
+        cancel.cancel();
+        let mut cancelled = cancel.subscribe();
+        let listener = CallbackListener::bind(None).await.expect("bound");
+        let callback = format!("{}?code=the-code&state=st", listener.redirect_uri());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let _ignored = reqwest::get(callback).await;
+        });
+        let code = wait_for_code(listener, "st", Duration::from_secs(5), &mut cancelled).await;
+        assert_eq!(code.expect("the code"), "the-code");
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_nobody_finishes_times_out() {
+        let cancel = SignInCancel::default();
+        let mut cancelled = cancel.subscribe();
+        let listener = CallbackListener::bind(None).await.expect("bound");
+        let error =
+            wait_for_code(listener, "st", Duration::from_millis(50), &mut cancelled).await.expect_err("timed out");
+        assert!(!matches!(&error, AppError::InvalidInput(message) if message == SIGN_IN_CANCELLED), "{error:?}");
+    }
 
     #[test]
     fn the_sign_in_address_asks_for_offline_cloud_access_with_pkce() {
