@@ -434,6 +434,7 @@ async fn live_seed_openai_knowledge_into_an_app() {
 
 /// A laundry chatbot whose model step was told things the owner never said (a builder model
 /// can write such a prompt): the online copy must still answer only from the owner's words.
+#[cfg(unix)]
 const LAUNDRY_FLOW: &str = r#"
 version: "1"
 name: laundry
