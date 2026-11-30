@@ -33,11 +33,12 @@ pub const SETTING_WELCOME_CHOICE: &str = "welcome_choice";
 const DEFAULT_OLLAMA_BASE_URL: &str = "http://localhost:11434";
 
 /// Every provider, in the order the UI lists them.
-const ALL_PROVIDERS: [ModelProvider; 12] = [
+const ALL_PROVIDERS: [ModelProvider; 13] = [
     ModelProvider::Openai,
     ModelProvider::Anthropic,
     ModelProvider::Gemini,
     ModelProvider::Deepseek,
+    ModelProvider::AzureOpenai,
     ModelProvider::Ollama,
     ModelProvider::ClaudeCodeCli,
     ModelProvider::CodexCli,
@@ -70,6 +71,9 @@ pub enum ModelProvider {
     Gemini,
     /// DeepSeek through its OpenAI-compatible API.
     Deepseek,
+    /// Azure OpenAI: the company's own resource, its deployments as models (see `azure_openai`).
+    #[serde(rename = "azure-openai")]
+    AzureOpenai,
     /// Local Ollama server; needs no key.
     Ollama,
     /// The user's own Claude Code CLI and its sign-in (Experimental, opt-in).
@@ -103,6 +107,7 @@ impl ModelProvider {
             Self::Anthropic => "anthropic",
             Self::Gemini => "gemini",
             Self::Deepseek => "deepseek",
+            Self::AzureOpenai => "azure-openai",
             Self::Ollama => "ollama",
             Self::ClaudeCodeCli => "claude-code-cli",
             Self::CodexCli => "codex-cli",
@@ -120,7 +125,7 @@ impl ModelProvider {
     }
 
     /// Every provider the app knows.
-    pub(crate) fn all() -> [ModelProvider; 12] {
+    pub(crate) fn all() -> [ModelProvider; 13] {
         ALL_PROVIDERS
     }
 
@@ -148,6 +153,8 @@ pub struct ProviderStatus {
     pub configured: bool,
     /// Only for Ollama.
     pub base_url: Option<String>,
+    /// Only for Azure OpenAI, once connected: the endpoint and deployments (never the key).
+    pub azure_openai: Option<crate::azure_openai::AzureOpenAiSettings>,
     /// Only for the local CLIs: detection and whether the user turned it on.
     pub local_cli: Option<LocalCliStatus>,
 }
@@ -399,6 +406,10 @@ impl CredentialStore {
         if let Some(cli) = provider.local_cli() {
             return Ok(local_cli::is_enabled(cli, db) && local_cli::detect::cached(cli, false).binary.is_some());
         }
+        // Azure OpenAI needs its endpoint and a deployment besides the key.
+        if provider == ModelProvider::AzureOpenai && crate::azure_openai::load(db).is_none() {
+            return Ok(false);
+        }
         Ok(self.read_api_key(provider)?.is_some())
     }
 
@@ -457,18 +468,18 @@ impl CredentialStore {
             .map(|provider| {
                 let base_url = (provider == ModelProvider::Ollama).then(|| ollama_base_url(db));
                 let Some(cli) = provider.local_cli() else {
-                    return Ok(ProviderStatus {
-                        provider,
-                        configured: self.is_configured(provider, db)?,
-                        base_url,
-                        local_cli: None,
-                    });
+                    let configured = self.is_configured(provider, db)?;
+                    let azure_openai = (provider == ModelProvider::AzureOpenai && configured)
+                        .then(|| crate::azure_openai::load(db))
+                        .flatten();
+                    return Ok(ProviderStatus { provider, configured, base_url, azure_openai, local_cli: None });
                 };
                 let status = local_cli::status(cli, db);
                 Ok(ProviderStatus {
                     provider,
                     configured: status.enabled && status.installed,
                     base_url,
+                    azure_openai: None,
                     local_cli: Some(status),
                 })
             })
@@ -981,6 +992,9 @@ fn build_keyed_model(provider: ModelProvider, api_key: String) -> AppResult<Arc<
             let config = OpenAiConfig::new(DEEPSEEK_BASE_URL, Some(api_key));
             Arc::new(OpenAiModel::new(config).map_err(|error| model_error(provider, &error))?)
         }
+        ModelProvider::AzureOpenai => {
+            return Err(AppError::Internal("Azure OpenAI is built from its connection (azure_openai)".into()))
+        }
         ModelProvider::Ollama
         | ModelProvider::ClaudeCodeCli
         | ModelProvider::CodexCli
@@ -1012,9 +1026,34 @@ pub fn build_model_registry(store: &CredentialStore, db: &Database) -> AppResult
             registry.add(provider.registry_name(), build_keyed_model(provider, api_key)?);
         }
     }
+    if let Some((settings, api_key)) = azure_openai_connection(store, db)? {
+        registry.add(ModelProvider::AzureOpenai.registry_name(), settings.chat_model(api_key)?);
+    }
     registry.add(ModelProvider::Ollama.registry_name(), build_ollama_model(&ollama_base_url(db))?);
     add_local_cli_models(&mut registry, db, |cli| local_cli::detect::cached(cli, false));
     Ok(registry)
+}
+
+/// The Azure OpenAI connection and its key, when both are saved.
+///
+/// # Errors
+/// `Credentials` when the keychain cannot be read.
+pub(crate) fn azure_openai_connection(
+    store: &CredentialStore,
+    db: &Database,
+) -> AppResult<Option<(crate::azure_openai::AzureOpenAiSettings, String)>> {
+    let Some(settings) = crate::azure_openai::load(db) else { return Ok(None) };
+    Ok(store.read_api_key(ModelProvider::AzureOpenai)?.map(|api_key| (settings, api_key)))
+}
+
+/// The model to switch to or start with on `provider`: its recommended small model, or for
+/// Azure OpenAI the first deployment people connected. `None` for providers without one
+/// (Ollama, the local CLIs) or an Azure OpenAI that is not connected.
+pub fn recommended_model(db: &Database, provider: ModelProvider) -> Option<String> {
+    if provider == ModelProvider::AzureOpenai {
+        return crate::azure_openai::load(db).and_then(|settings| settings.first_deployment().map(str::to_owned));
+    }
+    RECOMMENDED_MODELS.iter().find(|(known, _)| *known == provider).map(|(_, name)| (*name).to_owned())
 }
 
 /// Adds every local CLI the user turned on and that is installed. `detect` gives the
@@ -1049,13 +1088,22 @@ fn model_from_settings(db: &Database) -> Option<ModelChoice> {
 /// settings, since it may not be running. `MissingCredentials` if none is usable.
 pub fn default_model(store: &CredentialStore, db: &Database) -> AppResult<ModelChoice> {
     if let Some(choice) = model_from_settings(db) {
-        if store.is_configured(choice.provider, db)? {
+        // An Azure OpenAI deployment that was taken off the connection is no default any more.
+        let still_listed = choice.provider != ModelProvider::AzureOpenai
+            || crate::azure_openai::load(db).is_some_and(|settings| settings.deployments.contains(&choice.name));
+        if still_listed && store.is_configured(choice.provider, db)? {
             return Ok(choice);
         }
     }
     for (provider, model_name) in RECOMMENDED_MODELS {
         if store.is_configured(provider, db)? {
             return Ok(ModelChoice { provider, name: model_name.to_owned() });
+        }
+    }
+    // The company's own Azure OpenAI, with its first deployment.
+    if store.is_configured(ModelProvider::AzureOpenai, db)? {
+        if let Some(name) = recommended_model(db, ModelProvider::AzureOpenai) {
+            return Ok(ModelChoice { provider: ModelProvider::AzureOpenai, name });
         }
     }
     // A local CLI the user turned on, with its own default model, before giving up.
@@ -1170,12 +1218,16 @@ mod tests {
         let providers: Vec<ModelProvider> = statuses.iter().map(|status| status.provider).collect();
         assert_eq!(providers, ALL_PROVIDERS.to_vec());
         let configured: Vec<bool> = statuses.iter().map(|status| status.configured).collect();
-        assert_eq!(configured, vec![false, true, false, false, true, false, false, false, false, false, false, false]);
-        assert!(statuses[5..].iter().all(|status| status.local_cli.is_some()), "every local CLI reports its detection");
-        assert_eq!(statuses[4].base_url.as_deref(), Some(DEFAULT_OLLAMA_BASE_URL));
-        assert!(statuses[..4].iter().all(|status| status.base_url.is_none()));
-        assert!(statuses[..5].iter().all(|status| status.local_cli.is_none()));
-        let claude_code = statuses[5].local_cli.as_ref().expect("local CLI providers report their detection");
+        assert_eq!(
+            configured,
+            vec![false, true, false, false, false, true, false, false, false, false, false, false, false]
+        );
+        assert!(statuses[6..].iter().all(|status| status.local_cli.is_some()), "every local CLI reports its detection");
+        assert_eq!(statuses[5].base_url.as_deref(), Some(DEFAULT_OLLAMA_BASE_URL));
+        assert!(statuses[..5].iter().all(|status| status.base_url.is_none()));
+        assert!(statuses[..6].iter().all(|status| status.local_cli.is_none()));
+        assert!(statuses.iter().all(|status| status.azure_openai.is_none()), "Azure OpenAI is not connected");
+        let claude_code = statuses[6].local_cli.as_ref().expect("local CLI providers report their detection");
         assert!(!claude_code.enabled);
         assert_eq!(claude_code.install_url, "https://docs.claude.com/en/docs/claude-code/setup");
     }

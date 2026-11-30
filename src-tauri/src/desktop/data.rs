@@ -25,8 +25,13 @@ pub const EXPORT_FORMAT: &str = "graphrt-agents";
 pub const EXPORT_FORMAT_VERSION: u32 = 1;
 
 /// Providers whose key may be in the keychain.
-const KEYED_PROVIDERS: [ModelProvider; 4] =
-    [ModelProvider::Openai, ModelProvider::Anthropic, ModelProvider::Gemini, ModelProvider::Deepseek];
+const KEYED_PROVIDERS: [ModelProvider; 5] = [
+    ModelProvider::Openai,
+    ModelProvider::Anthropic,
+    ModelProvider::Gemini,
+    ModelProvider::Deepseek,
+    ModelProvider::AzureOpenai,
+];
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

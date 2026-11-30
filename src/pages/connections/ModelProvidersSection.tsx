@@ -15,6 +15,7 @@ import { MoreLocalCliSection } from './MoreLocalCliSection'
 import { countConnectedModels, type ModelConnection } from './modelConnections'
 import { OllamaCard } from './OllamaCard'
 import { ProviderKeyForm } from './ProviderKeyForm'
+import { AzureOpenAiForm } from './AzureOpenAiForm'
 import { messages } from '@/i18n'
 
 /** Same column rule as the Apps grid, so cards line up across tabs. */
@@ -22,6 +23,8 @@ export const connectionCardGridClassNames = 'grid grid-cols-[repeat(auto-fill,mi
 
 interface KeyActionsProps {
   connection: ModelConnection
+  /** Instead of "Replace key": Azure OpenAI edits its whole connection ("Edit"). */
+  replaceLabel?: string
   isRemoving: boolean
   isMakingDefault: boolean
   onReplace: () => void
@@ -34,7 +37,7 @@ interface KeyActionsProps {
  * default model's provider, "Replace key", and "Remove" pushed to the right, when it has a
  * key in the keychain. The default card's badge already says it is the default.
  */
-function KeyActions({ connection, isRemoving, isMakingDefault, onReplace, onRemove, onMakeDefault }: KeyActionsProps) {
+function KeyActions({ connection, replaceLabel, isRemoving, isMakingDefault, onReplace, onRemove, onMakeDefault }: KeyActionsProps) {
   const canMakeDefault = connection.state === 'connected'
   return (
     <>
@@ -45,8 +48,8 @@ function KeyActions({ connection, isRemoving, isMakingDefault, onReplace, onRemo
       )}
       {connection.usesApiKey && (
         <span className="ml-auto flex items-center gap-1">
-          <Button size="sm" variant="ghost" aria-label={messages().connections.replaceKeyName(connection.name)} onClick={onReplace}>
-            {messages().connections.replaceKey}
+          <Button size="sm" variant="ghost" aria-label={replaceLabel ? `${replaceLabel} ${connection.name}` : messages().connections.replaceKeyName(connection.name)} onClick={onReplace}>
+            {replaceLabel ?? messages().connections.replaceKey}
           </Button>
           <Button size="sm" variant="ghost" aria-label={messages().connections.removeKeyName(connection.name)} onClick={onRemove} disabled={isRemoving} className="!text-danger hover:!bg-danger-tint">
             {isRemoving ? messages().connections.removing : messages().connections.remove}
@@ -106,7 +109,7 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
     setDefaultingProvider(connection.provider)
     setRemoveErrorMessage(null)
     try {
-      await setDefaultModel(recommendedModelFor(connection.provider))
+      await setDefaultModel(recommendedModelFor(connection.provider, connection.azureOpenai))
       await onKeysChanged()
     } catch (defaultError) {
       setRemoveErrorMessage(messages().connections.couldNotMakeNameTheDefault(connection.name, describeError(defaultError)))
@@ -118,6 +121,13 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
   async function saveKey(provider: ModelProvider, apiKey: string) {
     await setApiKey(provider, apiKey)
     await onKeysChanged()
+    setEditingProvider(null)
+  }
+
+  /** After Azure OpenAI was connected or edited: its deployments are new models to pick. */
+  async function saveAzureConnection() {
+    await onKeysChanged()
+    await availableModelsState.reload()
     setEditingProvider(null)
   }
 
@@ -136,6 +146,9 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
 
   function renderCard(connection: ModelConnection) {
     if (connection.provider === 'ollama') return <OllamaCard key={connection.id} connection={connection} defaultModel={defaultModel} onChanged={onKeysChanged} />
+    if (editingProvider === connection.provider && connection.provider === 'azure-openai') {
+      return <AzureOpenAiForm key={connection.id} saved={connection.azureOpenai} onConnected={() => saveAzureConnection()} onCancel={() => setEditingProvider(null)} />
+    }
     if (editingProvider === connection.provider) {
       return (
         <ProviderKeyForm
@@ -152,6 +165,7 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
     const footer = hasActions ? (
       <KeyActions
         connection={connection}
+        replaceLabel={connection.provider === 'azure-openai' ? messages().connections.azureEditDeployments : undefined}
         isRemoving={removingProvider === connection.provider}
         isMakingDefault={defaultingProvider === connection.provider}
         onReplace={() => setEditingProvider(connection.provider)}

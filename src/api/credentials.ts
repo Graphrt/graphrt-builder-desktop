@@ -3,6 +3,8 @@ import type { NewWorkflowSecret, WorkflowSecretOverview } from './connectionType
 import type { ProviderModels } from './modelCatalogTypes'
 import { sampleCredentialsBackend } from './sampleBackend/credentials'
 import type {
+  AzureCheck,
+  AzureOpenAiInput,
   OllamaCheck,
   InstallableModelProvider,
   LocalCliCheckResult,
@@ -24,6 +26,19 @@ export function setApiKey(provider: ModelProvider, apiKey: string): Promise<void
 export function deleteApiKey(provider: ModelProvider): Promise<void> {
   if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.deleteApiKey(provider)
   return callBackend('delete_api_key', { provider })
+}
+
+/**
+ * "Connect" on the Azure OpenAI card: the backend checks the endpoint, the key and every
+ * deployment with Azure, and saves them only when all answer (the key goes to the keychain).
+ *
+ * @param input - Endpoint, key (null keeps the saved one), deployment names, optional API version (AzureOpenAiInput)
+ * @returns What Azure said, `ok` when saved (Promise<AzureCheck>)
+ * @throws BackendError - `invalid_input` for an endpoint, deployment name or API version that cannot be used, or no key
+ */
+export function connectAzureOpenAi(input: AzureOpenAiInput): Promise<AzureCheck> {
+  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.connectAzureOpenAi(input)
+  return callBackend('connect_azure_openai', { input })
 }
 
 /**

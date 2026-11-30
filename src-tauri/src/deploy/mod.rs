@@ -122,7 +122,9 @@ fn create_private_dir_all(path: &Path) -> std::io::Result<()> {
 
 /// What the installed graphrt tools say the online copy carries and runs.
 fn online_support(abilities: &cli::CliAbilities) -> OnlineSupport {
+    let azure_openai = crate::credentials::ModelProvider::AzureOpenai.registry_name();
     OnlineSupport {
+        azure_openai: abilities.env_model_providers.iter().any(|provider| provider == azure_openai),
         helpers: abilities.helpers_in_bundle,
         limits: abilities.limits_in_bundle,
         prices: abilities.prices_only,
@@ -132,6 +134,11 @@ fn online_support(abilities: &cli::CliAbilities) -> OnlineSupport {
         tools_missing: abilities.not_installed,
     }
 }
+
+/// Why an agent that writes with Azure OpenAI cannot go online with the installed tools.
+pub(crate) const AZURE_OPENAI_NEEDS_NEWER_TOOLS: &str =
+    "The installed graphrt tools can't use Azure OpenAI online yet: keep this agent on this computer, or switch its \
+     AI steps to another connected AI service";
 
 /// The place a provider runs agents, in people's words (AWS runs them on Lambda).
 fn place_name(provider: DeployProvider) -> &'static str {
@@ -1145,6 +1152,7 @@ impl DeployService {
             &summary.model_providers,
             &summary.env,
             &Self::plugin_settings(requirements),
+            crate::azure_openai::load(&self.db).as_ref(),
         )
     }
 
@@ -1184,6 +1192,18 @@ impl DeployService {
                 connected_api_providers.push(provider);
             }
         }
+        // Azure OpenAI is a switch target only where the online copy can build it.
+        let azure = crate::credentials::ModelProvider::AzureOpenai;
+        if online.azure_openai
+            && !connected_api_providers.contains(&azure)
+            && crate::credentials::is_provider_ready(&self.credentials, &self.db, azure)?
+        {
+            connected_api_providers.push(azure);
+        }
+        // ... and not at all where it cannot.
+        if !online.azure_openai {
+            connected_api_providers.retain(|provider| *provider != azure);
+        }
         let facts = CompatibilityFacts {
             model_providers: summary.model_providers.clone(),
             plugins: requirements
@@ -1214,6 +1234,7 @@ impl DeployService {
             helpers_problem,
             helper_local_models,
             unpriced_models: self.unpriced_models(agent, &online_copy, &helpers, online)?,
+            uses_azure_openai: self.uses_azure_openai(&online_copy)?,
         };
         Ok(compatibility::check_compatibility(&facts))
     }
@@ -1284,10 +1305,7 @@ impl DeployService {
         let CompatibilityFix::SwitchModel { from_provider, to_provider, to_provider_name } = fix else {
             return Err(AppError::InvalidInput("this fix is made in the builder chat".into()));
         };
-        let model_name = crate::credentials::RECOMMENDED_MODELS
-            .iter()
-            .find(|(provider, _)| provider == to_provider)
-            .map(|(_, name)| (*name).to_owned())
+        let model_name = crate::credentials::recommended_model(&self.db, *to_provider)
             .or_else(|| {
                 crate::credentials::default_model(&self.credentials, &self.db)
                     .ok()
@@ -2494,6 +2512,9 @@ impl DeployService {
                     .into(),
             ));
         }
+        if !online_support(&abilities).azure_openai && !abilities.not_installed && self.uses_azure_openai(&online)? {
+            return Err(AppError::InvalidInput(AZURE_OPENAI_NEEDS_NEWER_TOOLS.into()));
+        }
         if abilities.memory.of(provider) == Some(false) && self.remembers_online(agent)? {
             return Err(AppError::InvalidInput(format!(
                 "{} can't keep what this agent remembers: choose another place to put it online",
@@ -2501,6 +2522,18 @@ impl DeployService {
             )));
         }
         Ok(())
+    }
+
+    /// Whether the online copy `online` (or a helper its agent file carries) writes with Azure OpenAI.
+    fn uses_azure_openai(&self, online: &Agent) -> AppResult<bool> {
+        let (helpers, _) = self.helpers_or_problem(online)?;
+        let azure = crate::credentials::ModelProvider::AzureOpenai.registry_name();
+        for agent in std::iter::once(online).chain(&helpers) {
+            if crate::flow::summarize_flow(&agent.flow_yaml)?.model_providers.iter().any(|provider| provider == azure) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Whether the online copy of `agent` remembers people: its workflow or one of the helpers

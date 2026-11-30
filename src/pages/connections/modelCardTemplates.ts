@@ -63,6 +63,16 @@ export function listModelCardTemplates(): Connection[] {
     setupActionLabel: messages().connections.addKey,
   },
   {
+    id: 'azure-openai',
+    name: 'Azure OpenAI',
+    category: 'models',
+    state: 'available',
+    connectedLabel: messages().connections.connected,
+    connectedDescription: messages().connections.keyInCredentialstoreshortnameNotUsedYet(getCredentialStoreShortName()),
+    availableDescription: messages().connections.azureOpenaiModels,
+    setupActionLabel: messages().connections.connect,
+  },
+  {
     id: 'claude-code-cli',
     name: 'Claude Code (on this computer)',
     category: 'models',

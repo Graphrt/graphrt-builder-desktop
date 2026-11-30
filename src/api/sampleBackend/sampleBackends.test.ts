@@ -152,6 +152,7 @@ describe('sample credentials backend', () => {
       { provider: 'anthropic', configured: false, baseUrl: null, localCli: null },
       { provider: 'gemini', configured: false, baseUrl: null, localCli: null },
       { provider: 'deepseek', configured: false, baseUrl: null, localCli: null },
+      { provider: 'azure-openai', configured: false, baseUrl: null, azureOpenai: null, localCli: null },
       { provider: 'ollama', configured: true, baseUrl: 'http://localhost:11434', localCli: null },
       {
         provider: 'claude-code-cli',
