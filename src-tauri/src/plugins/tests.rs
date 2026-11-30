@@ -893,6 +893,32 @@ async fn actions_run_the_plugin_with_keychain_settings_only() {
         eprintln!("skipping: node is not on PATH");
         return;
     }
+    // EXPERIMENT (not for merge): time each step many times on CI.
+    let mut timings = Vec::new();
+    let mut failures = Vec::new();
+    for round in 0..40 {
+        let started = std::time::Instant::now();
+        let fixture = installed_fixture().await;
+        let installed_ms = started.elapsed().as_millis();
+        trust(&fixture.service, PLUGIN).await.unwrap();
+        let trusted_ms = started.elapsed().as_millis();
+        let first = fixture.service.run_action(PLUGIN, "fixture-echo.echo", serde_json::json!({ "text": "hello" })).await;
+        let first_ms = started.elapsed().as_millis();
+        let second = fixture.service.run_action(PLUGIN, "fixture-echo.echo", serde_json::json!({ "text": "again" })).await;
+        let second_ms = started.elapsed().as_millis();
+        let line = format!(
+            "ROUND {round}: install {installed_ms} trust {trusted_ms} first {first_ms} ({}) second {second_ms} ({})",
+            first.as_ref().map_or_else(|e| format!("ERR {e:?}"), |_| "ok".into()),
+            second.as_ref().map_or_else(|e| format!("ERR {e:?}"), |_| "ok".into()),
+        );
+        eprintln!("{line}");
+        if first.is_err() || second.is_err() {
+            failures.push(line.clone());
+        }
+        timings.push(line);
+    }
+    eprintln!("TIMINGS\n{}", timings.join("\n"));
+    assert!(failures.is_empty(), "FAILURES\n{}", failures.join("\n"));
     let fixture = installed_fixture().await;
     trust(&fixture.service, PLUGIN).await.unwrap();
 
