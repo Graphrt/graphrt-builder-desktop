@@ -12,8 +12,9 @@ use std::sync::Arc;
 
 use graphrt_rag::{ChunkerConfig, Document, Embedder, Ingestor, Metadata, SqliteStore, VectorStore};
 
+use super::chunking::KEY_OF_DOCUMENTS_WITHOUT_ONE;
 use super::events::KnowledgeEvent;
-use super::models::{ChunkingSettings, KnowledgeSource, SourceKind, SourceStatus, SyncProgress, SyncReport};
+use super::models::{KnowledgeSource, SourceKind, SourceStatus, SyncProgress, SyncReport};
 use super::records::{self, SourceOutcome, StoredDocument, StoredKnowledgeBase};
 use super::retrieval::{METADATA_SOURCE_ID, METADATA_SOURCE_NAME};
 use super::sources::{self, SourceEntry};
@@ -50,10 +51,8 @@ struct SyncContext<'a> {
     setup: EmbeddingSetup,
     /// The knowledge base's chunking when the sync started.
     chunker: ChunkerConfig,
-    /// [`ChunkingSettings::key`] of that chunking.
+    /// [`super::chunking::ChunkingSettings::key`] of that chunking.
     chunking_key: String,
-    /// Key of the default chunking, which documents without a key were indexed with.
-    default_chunking_key: String,
 }
 
 impl<'a> SyncContext<'a> {
@@ -65,13 +64,12 @@ impl<'a> SyncContext<'a> {
             setup: keys.setup_for(knowledge_base.settings.embedding)?,
             chunker: knowledge_base.settings.chunking.to_chunker_config(),
             chunking_key: knowledge_base.settings.chunking.key()?,
-            default_chunking_key: ChunkingSettings::default().key()?,
         })
     }
 
     /// Whether `previous` was cut with the current chunking settings.
     fn same_chunking(&self, previous: &StoredDocument) -> bool {
-        previous.chunking_key.as_deref().unwrap_or(&self.default_chunking_key) == self.chunking_key
+        previous.chunking_key.as_deref().unwrap_or(KEY_OF_DOCUMENTS_WITHOUT_ONE) == self.chunking_key
     }
 
     /// Whether `previous` was indexed from the same bytes with the same chunking.

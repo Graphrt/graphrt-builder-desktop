@@ -86,11 +86,11 @@ describe('Knowledge indexing tab', () => {
     await waitFor(() =>
       expect(settingsSpy).toHaveBeenCalledWith('menu-and-prices', expect.objectContaining({ chunking: expect.objectContaining({ maxTokens: 500, splitPages: true }) })),
     )
-    expect(await screen.findByText('New chunking settings are saved')).toBeInTheDocument()
+    expect(await screen.findByText('Passages need indexing again')).toBeInTheDocument()
     expect(screen.getByText('Customized')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Index again' }))
-    await waitFor(() => expect(screen.queryByText('New chunking settings are saved')).not.toBeInTheDocument(), { timeout: 5000 })
+    await waitFor(() => expect(screen.queryByText('Passages need indexing again')).not.toBeInTheDocument(), { timeout: 5000 })
     // Bigger passages: fewer of them.
     expect(await screen.findByText('1–20 of 88')).toBeInTheDocument()
   })

@@ -1274,6 +1274,31 @@ async fn bundles_carry_the_knowledge_the_agent_uses_with_its_chunking() {
     assert!(plain.knowledge_config().is_none());
 }
 
+/// An agent file saved before the graphrt tools are downloaded is made for the pinned release:
+/// from 0.6.5 on, its OpenAI embedder names no endpoint and no key variable, so a server whose
+/// own OpenAI endpoint is another one (a proxy, a company gateway) does not refuse it.
+#[tokio::test]
+async fn an_agent_file_saved_before_the_tools_are_downloaded_lets_the_server_fill_openai() {
+    let Some(version) = cli_release::GRAPHRT_CLI_VERSION else { return };
+    let harness = harness(FLOW);
+    let (agent, knowledge_base_id) = agent_with_knowledge(&harness, &faq_fixture()).await;
+    let stored = crate::knowledge::records::get_knowledge_base(&harness.db, &knowledge_base_id).unwrap();
+    let settings = crate::knowledge::models::KnowledgeSettings {
+        embedding: crate::knowledge::models::EmbeddingChoice::Openai,
+        ..stored.settings
+    };
+    crate::knowledge::records::update_settings(&harness.db, &knowledge_base_id, &settings).unwrap();
+
+    let folder = tempfile::tempdir().unwrap();
+    let bytes =
+        std::fs::read(harness.service.export_agent_file(&agent.id, &folder.path().join("faq.grt")).unwrap()).unwrap();
+    let (_, config) = bundle_knowledge(&bytes);
+    let openai = &config["embedders"]["openai"];
+    assert_eq!(openai["type"], "openai");
+    let host_form = release_at_least(version, FIRST_HOST_EMBEDDERS_RELEASE);
+    assert_eq!(openai.get("base_url").is_none() && openai.get("api_key_env").is_none(), host_form, "{openai}");
+}
+
 #[tokio::test]
 async fn a_chatbot_whose_flow_has_no_retrieval_step_ships_its_attached_knowledge_and_looks_it_up() {
     let harness = harness(FLOW);

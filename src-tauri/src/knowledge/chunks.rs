@@ -5,9 +5,8 @@ use std::path::Path;
 
 use graphrt_rag::{estimate_tokens, StoredChunk, VectorStore, CHAR_END_KEY, CHAR_START_KEY};
 
-use super::models::{
-    ChunkingSettings, KnowledgeChunk, KnowledgeChunkPage, KnowledgeDocument, KnowledgeSource, SourceKind,
-};
+use super::chunking::KEY_OF_DOCUMENTS_WITHOUT_ONE;
+use super::models::{KnowledgeChunk, KnowledgeChunkPage, KnowledgeDocument, KnowledgeSource, SourceKind};
 use super::records::{self, StoredDocument};
 use super::retrieval::passage_pages;
 use super::{stores, KnowledgeService};
@@ -32,13 +31,8 @@ fn document_name(source: &KnowledgeSource, document_id: &str) -> String {
     }
 }
 
-fn to_document(
-    source: &KnowledgeSource,
-    stored: StoredDocument,
-    current_key: &str,
-    default_key: &str,
-) -> KnowledgeDocument {
-    let indexed_with = stored.chunking_key.as_deref().unwrap_or(default_key);
+fn to_document(source: &KnowledgeSource, stored: StoredDocument, current_key: &str) -> KnowledgeDocument {
+    let indexed_with = stored.chunking_key.as_deref().unwrap_or(KEY_OF_DOCUMENTS_WITHOUT_ONE);
     KnowledgeDocument {
         source_id: source.id.clone(),
         name: document_name(source, &stored.document_id),
@@ -131,10 +125,9 @@ impl KnowledgeService {
         let source = records::get_source(&self.db, source_id)?;
         let knowledge_base = records::get_knowledge_base(&self.db, &source.knowledge_base_id)?;
         let current_key = knowledge_base.settings.chunking.key()?;
-        let default_key = ChunkingSettings::default().key()?;
         let mut documents: Vec<KnowledgeDocument> = records::list_documents(&self.db, source_id)?
             .into_iter()
-            .map(|stored| to_document(&source, stored, &current_key, &default_key))
+            .map(|stored| to_document(&source, stored, &current_key))
             .collect();
         documents.sort_by_key(|document| document.name.to_lowercase());
         Ok(documents)
