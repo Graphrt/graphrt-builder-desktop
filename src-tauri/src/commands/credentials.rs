@@ -53,6 +53,9 @@ pub struct AzureOpenAiInput {
     pub deployments: Vec<String>,
     #[serde(default)]
     pub api_version: Option<String>,
+    /// The deployment of an embedding model for knowledge bases (optional).
+    #[serde(default)]
+    pub embedding_deployment: Option<String>,
 }
 
 /// "Connect" on the Azure OpenAI card: checks the endpoint, the key and every deployment with
@@ -72,6 +75,7 @@ pub async fn connect_azure_openai(
         &input.endpoint,
         &input.deployments,
         input.api_version.as_deref(),
+        input.embedding_deployment.as_deref(),
     )?;
     let pasted_key = input.api_key.map(|key| key.trim().to_owned()).filter(|key| !key.is_empty());
     let api_key = match &pasted_key {

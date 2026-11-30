@@ -10,7 +10,7 @@ export type KnowledgeSourceKind = 'file' | 'folder' | 'url'
 export type KnowledgeSourceStatus = 'pending' | 'reading' | 'indexed' | 'failed'
 
 /** `local`: offline embeddings plus keyword search. `openai`: text-embedding-3-small with the OpenAI key. */
-export type EmbeddingChoice = 'local' | 'openai'
+export type EmbeddingChoice = 'local' | 'openai' | 'azure_openai'
 
 export type KnowledgeBaseStatus = 'empty' | 'syncing' | 'up_to_date' | 'needs_attention'
 

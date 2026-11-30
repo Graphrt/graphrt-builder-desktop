@@ -6,7 +6,9 @@
 //! with a snapshot of its passage store and its chunking settings. Keys are
 //! never inside: OpenAI embeddings read `OPENAI_API_KEY` on the server. Servers that take
 //! an embedder by its kind (graphrt#194, `agent_file.knowledge.host_embedders`) get no
-//! address and no key variable at all: they use their own OpenAI provider.
+//! address and no key variable at all: they use their own OpenAI provider. Azure OpenAI
+//! embeddings name only the embedding deployment (`azure-openai`): the server fills the endpoint
+//! and key from `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY` (graphrt#221).
 
 use std::path::Path;
 
@@ -23,6 +25,7 @@ use crate::storage::Database;
 pub const OPENAI_KEY_ENV: &str = "OPENAI_API_KEY";
 const LOCAL_EMBEDDER: &str = "local";
 const OPENAI_EMBEDDER: &str = "openai";
+const AZURE_OPENAI_EMBEDDER: &str = "azure-openai";
 
 /// A knowledge config and the folder holding the store snapshots it names
 /// (deleted when this value is dropped).
@@ -50,11 +53,17 @@ fn embedder_name(choice: EmbeddingChoice) -> &'static str {
     match choice {
         EmbeddingChoice::Local => LOCAL_EMBEDDER,
         EmbeddingChoice::Openai => OPENAI_EMBEDDER,
+        EmbeddingChoice::AzureOpenai => AZURE_OPENAI_EMBEDDER,
     }
 }
 
-fn embedder_config(choice: EmbeddingChoice, host_openai: bool) -> Value {
-    match choice {
+/// `azure_embedding_deployment`: the embedding deployment of the connected Azure OpenAI resource.
+fn embedder_config(
+    choice: EmbeddingChoice,
+    host_openai: bool,
+    azure_embedding_deployment: Option<&str>,
+) -> AppResult<Value> {
+    Ok(match choice {
         // Must match `stores::LOCAL_EMBEDDING_DIMENSIONS`, or stored vectors cannot be compared.
         EmbeddingChoice::Local => json!({ "type": "hash", "dimensions": super::stores::LOCAL_EMBEDDING_DIMENSIONS }),
         // The server's own OpenAI provider gives the address and the key.
@@ -65,17 +74,36 @@ fn embedder_config(choice: EmbeddingChoice, host_openai: bool) -> Value {
             "model": OPENAI_EMBEDDING_MODEL,
             "api_key_env": OPENAI_KEY_ENV,
         }),
-    }
+        // There is no older form: only servers that fill it from their own Azure resource read it.
+        EmbeddingChoice::AzureOpenai => {
+            let deployment = azure_embedding_deployment.ok_or_else(|| {
+                AppError::InvalidInput(
+                    "A knowledge base uses Azure OpenAI embeddings, but Azure OpenAI has no embedding deployment: \
+                     add one in Connections › AI models"
+                        .into(),
+                )
+            })?;
+            json!({ "type": AZURE_OPENAI_EMBEDDER, "model": deployment })
+        }
+    })
 }
 
 /// The knowledge config for `knowledge_bases`, writing their store snapshots into `directory`.
-fn build_config(knowledge_bases: &[StoredKnowledgeBase], directory: &Path, host_openai: bool) -> AppResult<Value> {
+fn build_config(
+    knowledge_bases: &[StoredKnowledgeBase],
+    directory: &Path,
+    host_openai: bool,
+    azure_embedding_deployment: Option<&str>,
+) -> AppResult<Value> {
     let mut embedders = Map::new();
     let mut stores = Map::new();
     let mut datasets = Vec::new();
     for knowledge_base in knowledge_bases {
         let embedding = knowledge_base.settings.embedding;
-        embedders.insert(embedder_name(embedding).to_owned(), embedder_config(embedding, host_openai));
+        embedders.insert(
+            embedder_name(embedding).to_owned(),
+            embedder_config(embedding, host_openai, azure_embedding_deployment)?,
+        );
         let file_name = format!("{}.sqlite", knowledge_base.id);
         let store_path = Path::new(&knowledge_base.store_path);
         if store_path.is_file() {
@@ -124,6 +152,17 @@ pub fn uses_openai_embeddings(db: &Database, agent: &Agent) -> AppResult<bool> {
         .any(|knowledge_base| knowledge_base.settings.embedding == EmbeddingChoice::Openai))
 }
 
+/// Whether a knowledge base the agent uses is embedded with Azure OpenAI: the server then needs
+/// the Azure OpenAI endpoint and key to search it, and must fill an `azure-openai` embedder.
+///
+/// # Errors
+/// `Database` when the knowledge bases cannot be read.
+pub fn uses_azure_openai_embeddings(db: &Database, agent: &Agent) -> AppResult<bool> {
+    Ok(used_knowledge_bases(db, agent)?
+        .iter()
+        .any(|knowledge_base| knowledge_base.settings.embedding == EmbeddingChoice::AzureOpenai))
+}
+
 /// The knowledge the agent uses, ready for a bundle; `None` when it uses none. With
 /// `host_openai` (the server takes an OpenAI embedder by its kind), OpenAI embeddings name no
 /// address and no key variable.
@@ -137,7 +176,9 @@ pub fn knowledge_for_bundle(db: &Database, agent: &Agent, host_openai: bool) -> 
     }
     let directory = tempfile::tempdir()
         .map_err(|error| AppError::Internal(format!("could not create a temporary folder: {error}")))?;
-    let config = build_config(&used, directory.path(), host_openai)?;
+    let azure = crate::azure_openai::load(db);
+    let azure_embedding_deployment = azure.as_ref().and_then(|settings| settings.embedding_deployment.as_deref());
+    let config = build_config(&used, directory.path(), host_openai, azure_embedding_deployment)?;
     let config_json = serde_json::to_string_pretty(&config)
         .map_err(|error| AppError::Internal(format!("could not write the knowledge config: {error}")))?;
     Ok(Some(KnowledgeBundle { config_json, directory }))
@@ -172,6 +213,7 @@ mod tests {
             ],
             directory.path(),
             false,
+            None,
         )
         .unwrap();
         assert_eq!(config["datasets"][0]["id"], "kb_a");
@@ -198,10 +240,25 @@ mod tests {
             &[knowledge_base("kb_b", EmbeddingChoice::Openai, ChunkingSettings::default())],
             directory.path(),
             true,
+            None,
         )
         .unwrap();
         assert_eq!(config["embedders"]["openai"], json!({ "type": "openai", "model": OPENAI_EMBEDDING_MODEL }));
         let text = config.to_string();
         assert!(!text.contains("base_url") && !text.contains("_env") && !text.contains("${"), "{text}");
+    }
+
+    #[test]
+    fn azure_openai_embeddings_name_only_the_embedding_deployment() {
+        let directory = tempfile::tempdir().unwrap();
+        let bases = [knowledge_base("kb_a", EmbeddingChoice::AzureOpenai, ChunkingSettings::default())];
+        let config = build_config(&bases, directory.path(), true, Some("embed-small")).unwrap();
+        assert_eq!(config["embedders"]["azure-openai"], json!({ "type": "azure-openai", "model": "embed-small" }));
+        assert_eq!(config["datasets"][0]["embedder"], "azure-openai");
+        let text = config.to_string();
+        assert!(!text.contains("base_url") && !text.contains("_env"), "{text}");
+        // Without an embedding deployment there is nothing to name.
+        let missing = build_config(&bases, directory.path(), true, None);
+        assert!(matches!(missing, Err(AppError::InvalidInput(_))), "{missing:?}");
     }
 }

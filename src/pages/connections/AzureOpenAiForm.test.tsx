@@ -56,6 +56,7 @@ describe('Azure OpenAI helpers', () => {
     expect(describeAzureProblem({ kind: 'key_rejected' })).toMatch(/did not accept this key/)
     expect(describeAzureProblem({ kind: 'deployment_not_found', deployment: 'gpt-5' })).toMatch(/no deployment called "gpt-5"/)
     expect(describeAzureProblem({ kind: 'not_a_chat_deployment', deployment: 'embed' })).toMatch(/"embed" exists, but it cannot write answers/)
+    expect(describeAzureProblem({ kind: 'not_an_embedding_deployment', deployment: 'gpt-4o' })).toMatch(/"gpt-4o" exists, but it cannot search knowledge/)
     expect(describeAzureProblem({ kind: 'unexpected', status: 500, message: 'Server busy', deployment: null })).toBe(
       'Azure answered with an error (500): Server busy. Try again in a moment.',
     )
@@ -95,6 +96,7 @@ describe('Azure OpenAI card', () => {
       apiKey: 'azure-key',
       deployments: ['gpt-4o-prod', 'o4-mini'],
       apiVersion: null,
+      embeddingDeployment: null,
     })
     expect(screen.queryByRole('form', { name: 'Azure OpenAI key' })).not.toBeInTheDocument()
     // The key is never shown again, anywhere.
@@ -116,6 +118,18 @@ describe('Azure OpenAI card', () => {
     await waitFor(() => expect(within(form).getByRole('alert')).toHaveTextContent('There is no deployment called "missing-one" in this resource.'))
     expect(within(form).getByRole('alert')).not.toHaveTextContent('Azure did not accept this key.')
     expect(screen.getByRole('form', { name: 'Azure OpenAI key' })).toBeInTheDocument()
+  })
+
+  it('connects an embedding deployment for knowledge search', async () => {
+    const connectSpy = vi.spyOn(sampleCredentialsBackend, 'connectAzureOpenAi')
+    renderModelsTab()
+    const form = await openAzureForm()
+    fillAzureForm(form, { endpoint: 'https://acme.openai.azure.com', apiKey: 'k', deployments: 'gpt-4o-prod' })
+    fireEvent.change(within(form).getByLabelText(/^Embedding deployment/), { target: { value: ' text-embedding-3-small ' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Check and connect' }))
+    await waitFor(() => expect(connectSpy).toHaveBeenCalledWith(expect.objectContaining({ embeddingDeployment: 'text-embedding-3-small' })))
+    const statuses = await sampleCredentialsBackend.listProviderStatuses()
+    expect(statuses.find((status) => status.provider === 'azure-openai')?.azureOpenai?.embeddingDeployment).toBe('text-embedding-3-small')
   })
 
   it('edits the deployments without asking for the key again, and Remove disconnects', async () => {

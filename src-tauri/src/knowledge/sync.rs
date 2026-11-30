@@ -183,7 +183,7 @@ impl KnowledgeService {
         };
         self.sink.send(KnowledgeEvent::SyncStarted { knowledge_base_id: knowledge_base_id.to_owned() });
         let sources = records::list_sources(&self.db, knowledge_base_id)?;
-        let keys = EmbeddingKeys::load(&self.credentials, [knowledge_base.settings.embedding])?;
+        let keys = EmbeddingKeys::load(&self.credentials, &self.db, [knowledge_base.settings.embedding])?;
         let context = SyncContext::new(&knowledge_base, &keys)?;
         let total = to_u32(sources.len());
         self.tracker.set_progress(knowledge_base_id, SyncProgress { done: 0, total });

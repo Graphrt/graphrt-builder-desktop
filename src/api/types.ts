@@ -128,6 +128,8 @@ export interface AzureOpenAiSettings {
   deployments: string[]
   /** Sent as `api-version` only when set (preview features); null for the v1 API's default. */
   apiVersion: string | null
+  /** The deployment of an embedding model knowledge bases can search with; null without one. */
+  embeddingDeployment?: string | null
 }
 
 /** What the Azure OpenAI card sends to `connect_azure_openai`. A null or blank key keeps the saved one. */
@@ -136,6 +138,7 @@ export interface AzureOpenAiInput {
   apiKey: string | null
   deployments: string[]
   apiVersion: string | null
+  embeddingDeployment?: string | null
 }
 
 /** Why Azure refused a connection (mirrors the backend's `AzureProblem`); the card words each kind. */
@@ -145,6 +148,7 @@ export type AzureProblem =
   | { kind: 'key_rejected' }
   | { kind: 'deployment_not_found'; deployment: string }
   | { kind: 'not_a_chat_deployment'; deployment: string }
+  | { kind: 'not_an_embedding_deployment'; deployment: string }
   | { kind: 'unexpected'; status: number; message: string; deployment: string | null }
 
 /** Result of `connect_azure_openai`: saved only when `ok`. */

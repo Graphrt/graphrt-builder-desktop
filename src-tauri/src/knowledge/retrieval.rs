@@ -185,13 +185,17 @@ pub fn knowledge_service_for_runs(
     credentials: &CredentialStore,
 ) -> AppResult<graphrt_rag::KnowledgeBase> {
     let knowledge_bases = records::list_knowledge_bases(db)?;
-    let keys = keys_for_runs(credentials, &knowledge_bases);
+    let keys = keys_for_runs(credentials, db, &knowledge_bases);
     build_knowledge_service(&knowledge_bases, &keys, true)
 }
 
 /// Embedding keys as agent runs read them: an unreadable keychain means keyword search.
-pub(super) fn keys_for_runs(credentials: &CredentialStore, knowledge_bases: &[StoredKnowledgeBase]) -> EmbeddingKeys {
-    match EmbeddingKeys::load(credentials, knowledge_bases.iter().map(|base| base.settings.embedding)) {
+pub(super) fn keys_for_runs(
+    credentials: &CredentialStore,
+    db: &Database,
+    knowledge_bases: &[StoredKnowledgeBase],
+) -> EmbeddingKeys {
+    match EmbeddingKeys::load(credentials, db, knowledge_bases.iter().map(|base| base.settings.embedding)) {
         Ok(keys) => keys,
         Err(error) => {
             log::warn!("could not read the embedding key, knowledge search will use keywords only: {error}");

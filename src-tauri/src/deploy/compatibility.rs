@@ -66,6 +66,10 @@ pub struct CompatibilityFacts {
     pub unpriced_models: Vec<String>,
     /// The agent or a helper it takes along writes with Azure OpenAI.
     pub uses_azure_openai: bool,
+    /// The agent or a helper it takes along writes with DeepSeek.
+    pub uses_deepseek: bool,
+    /// A knowledge base the agent uses is embedded with Azure OpenAI.
+    pub uses_azure_openai_embeddings: bool,
 }
 
 /// What the online copy of an agent can do, as the installed graphrt tools declare it.
@@ -90,6 +94,12 @@ pub struct OnlineSupport {
     /// The online copy builds Azure OpenAI from the keys it is given (`model_providers` lists
     /// `azure-openai`, graphrt#219).
     pub azure_openai: bool,
+    /// The online copy builds DeepSeek from `DEEPSEEK_API_KEY` (`model_providers` lists
+    /// `deepseek`, graphrt#221). Older tools read no such key, so a DeepSeek agent had no model.
+    pub deepseek: bool,
+    /// The online copy fills an Azure OpenAI embedder of the agent's knowledge from its own
+    /// Azure resource (`host_embedders` lists `azure-openai`, graphrt#221).
+    pub azure_openai_embedder: bool,
 }
 
 impl OnlineSupport {
@@ -302,6 +312,8 @@ pub fn check_compatibility(facts: &CompatibilityFacts) -> CompatibilityReport {
     }
     items.extend(facts.keys.iter().map(key_item));
     items.extend(azure_openai_item(facts));
+    items.extend(deepseek_item(facts));
+    items.extend(azure_openai_embeddings_item(facts));
     items.extend(ability_items(facts));
     if let (true, Some(problem)) = (facts.abilities.helpers, &facts.helpers_problem) {
         items.push(CompatibilityItem {
@@ -350,6 +362,55 @@ fn azure_openai_item(facts: &CompatibilityFacts) -> Option<CompatibilityItem> {
         detail: detail.into(),
         fix: None,
         fix_label: None,
+    })
+}
+
+/// A blocker (or, before the tools are downloaded, information) for something the installed
+/// graphrt tools cannot run online.
+fn needs_newer_tools_item(
+    id: &str,
+    online: OnlineSupport,
+    title: &str,
+    detail: &str,
+    later: &str,
+) -> CompatibilityItem {
+    let (level, title, detail) = if online.tools_missing {
+        (
+            CompatibilityLevel::Info,
+            later,
+            "The next step downloads them. If they can't yet, Graphrt says so before anything is created.",
+        )
+    } else {
+        (CompatibilityLevel::Blocker, title, detail)
+    };
+    CompatibilityItem { id: id.into(), level, title: title.into(), detail: detail.into(), fix: None, fix_label: None }
+}
+
+/// DeepSeek online: only with tools that build it from `DEEPSEEK_API_KEY`.
+fn deepseek_item(facts: &CompatibilityFacts) -> Option<CompatibilityItem> {
+    (facts.uses_deepseek && !facts.online.deepseek).then(|| {
+        needs_newer_tools_item(
+            "model:deepseek",
+            facts.online,
+            "DeepSeek only works on this computer for now",
+            "The installed graphrt tools can't use DeepSeek online yet. Keep this agent on this computer, or switch its \
+             AI steps to another AI service you've connected.",
+            "Whether DeepSeek works online is checked once the graphrt tools are downloaded",
+        )
+    })
+}
+
+/// Knowledge embedded with Azure OpenAI online: only with tools that fill that embedder.
+fn azure_openai_embeddings_item(facts: &CompatibilityFacts) -> Option<CompatibilityItem> {
+    (facts.uses_azure_openai_embeddings && !facts.online.azure_openai_embedder).then(|| {
+        needs_newer_tools_item(
+            "knowledge:azure-openai",
+            facts.online,
+            "Knowledge searched with Azure OpenAI only works on this computer for now",
+            "The installed graphrt tools can't search knowledge with Azure OpenAI online yet. Keep this agent on this \
+             computer, or switch the knowledge base to OpenAI or local search in its settings.",
+            "Whether its Azure OpenAI knowledge search works online is checked once the graphrt tools are downloaded",
+        )
     })
 }
 
@@ -870,5 +931,35 @@ mod tests {
         assert!(ids(&newer).is_empty() && check_compatibility(&newer).ready);
         assert!(ids(&CompatibilityFacts::default()).is_empty(), "agents without Azure OpenAI are not told about it");
         assert_eq!(api_provider_display_name(ModelProvider::AzureOpenai), "Azure OpenAI");
+    }
+
+    #[test]
+    fn deepseek_and_azure_openai_knowledge_go_online_only_with_tools_that_run_them() {
+        let levels = |facts: &CompatibilityFacts, id: &str| {
+            check_compatibility(facts)
+                .items
+                .into_iter()
+                .filter(|item| item.id == id)
+                .map(|item| item.level)
+                .collect::<Vec<_>>()
+        };
+        let deepseek = CompatibilityFacts { uses_deepseek: true, ..CompatibilityFacts::default() };
+        assert_eq!(levels(&deepseek, "model:deepseek"), [CompatibilityLevel::Blocker]);
+        let supported =
+            CompatibilityFacts { online: OnlineSupport { deepseek: true, ..OnlineSupport::default() }, ..deepseek };
+        assert!(levels(&supported, "model:deepseek").is_empty() && check_compatibility(&supported).ready);
+
+        let knowledge = CompatibilityFacts { uses_azure_openai_embeddings: true, ..CompatibilityFacts::default() };
+        assert_eq!(levels(&knowledge, "knowledge:azure-openai"), [CompatibilityLevel::Blocker]);
+        let later = CompatibilityFacts {
+            online: OnlineSupport { tools_missing: true, ..OnlineSupport::default() },
+            ..knowledge.clone()
+        };
+        assert_eq!(levels(&later, "knowledge:azure-openai"), [CompatibilityLevel::Info]);
+        let supported = CompatibilityFacts {
+            online: OnlineSupport { azure_openai_embedder: true, ..OnlineSupport::default() },
+            ..knowledge
+        };
+        assert!(levels(&supported, "knowledge:azure-openai").is_empty());
     }
 }

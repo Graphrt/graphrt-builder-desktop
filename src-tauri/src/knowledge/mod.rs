@@ -391,9 +391,19 @@ impl KnowledgeService {
         let stored = records::get_knowledge_base(&self.db, knowledge_base_id)?;
         let embedding_changed = stored.settings.embedding != settings.embedding;
         if embedding_changed && settings.embedding == EmbeddingChoice::Openai {
-            let keys = EmbeddingKeys::load(&self.credentials, [EmbeddingChoice::Openai])?;
+            let keys = EmbeddingKeys::load(&self.credentials, &self.db, [EmbeddingChoice::Openai])?;
             if !keys.has_openai() {
                 return Err(AppError::InvalidInput("add an OpenAI key in Settings to use OpenAI embeddings".into()));
+            }
+        }
+        if embedding_changed && settings.embedding == EmbeddingChoice::AzureOpenai {
+            let keys = EmbeddingKeys::load(&self.credentials, &self.db, [EmbeddingChoice::AzureOpenai])?;
+            if !keys.has_azure_openai() {
+                return Err(AppError::InvalidInput(
+                    "connect Azure OpenAI with an embedding deployment in Connections › AI models to use Azure \
+                     OpenAI embeddings"
+                        .into(),
+                ));
             }
         }
         records::update_settings(&self.db, knowledge_base_id, &settings)?;
@@ -441,7 +451,8 @@ impl KnowledgeService {
         if selected.is_empty() {
             return Ok(Vec::new());
         }
-        let keys = EmbeddingKeys::load(&self.credentials, selected.iter().map(|base| base.settings.embedding))?;
+        let keys =
+            EmbeddingKeys::load(&self.credentials, &self.db, selected.iter().map(|base| base.settings.embedding))?;
         let service = retrieval::build_knowledge_service(&selected, &keys, false)?;
         let dataset_ids = selected.iter().map(|base| base.id.clone()).collect();
         let request = graphrt_rag::RetrievalRequest::new(query, dataset_ids).top_k(limit.clamp(1, MAX_SEARCH_RESULTS));

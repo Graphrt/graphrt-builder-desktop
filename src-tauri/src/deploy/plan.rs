@@ -242,6 +242,7 @@ mod tests {
             endpoint: "https://acme.openai.azure.com".into(),
             deployments: vec!["gpt-4o-prod".into()],
             api_version: None,
+            embedding_deployment: None,
         };
         let keys = keys_to_copy(&credentials, &["azure-openai".into()], &[], &[], Some(&settings)).unwrap();
         let names: Vec<&str> = keys.iter().map(|key| key.env_name.as_str()).collect();

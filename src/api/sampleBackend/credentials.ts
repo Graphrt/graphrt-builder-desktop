@@ -203,6 +203,7 @@ function connectSampleAzureOpenAi(input: AzureOpenAiInput): AzureCheck {
     endpoint: `https://${match[1].toLowerCase()}`,
     deployments,
     apiVersion: input.apiVersion?.trim() || null,
+    embeddingDeployment: input.embeddingDeployment?.trim() || null,
   }
   return { ok: true, problems: [], reachableDeployments }
 }

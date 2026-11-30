@@ -122,9 +122,13 @@ fn create_private_dir_all(path: &Path) -> std::io::Result<()> {
 
 /// What the installed graphrt tools say the online copy carries and runs.
 fn online_support(abilities: &cli::CliAbilities) -> OnlineSupport {
-    let azure_openai = crate::credentials::ModelProvider::AzureOpenai.registry_name();
+    let builds = |provider: crate::credentials::ModelProvider| {
+        abilities.env_model_providers.iter().any(|name| name == provider.registry_name())
+    };
     OnlineSupport {
-        azure_openai: abilities.env_model_providers.iter().any(|provider| provider == azure_openai),
+        azure_openai: builds(crate::credentials::ModelProvider::AzureOpenai),
+        deepseek: builds(crate::credentials::ModelProvider::Deepseek),
+        azure_openai_embedder: abilities.host_azure_openai_embedder,
         helpers: abilities.helpers_in_bundle,
         limits: abilities.limits_in_bundle,
         prices: abilities.prices_only,
@@ -139,6 +143,16 @@ fn online_support(abilities: &cli::CliAbilities) -> OnlineSupport {
 pub(crate) const AZURE_OPENAI_NEEDS_NEWER_TOOLS: &str =
     "The installed graphrt tools can't use Azure OpenAI online yet: keep this agent on this computer, or switch its \
      AI steps to another connected AI service";
+
+/// Why an agent that writes with DeepSeek cannot go online with the installed tools.
+pub(crate) const DEEPSEEK_NEEDS_NEWER_TOOLS: &str =
+    "The installed graphrt tools can't use DeepSeek online yet: keep this agent on this computer, or switch its AI \
+     steps to another connected AI service";
+
+/// Why an agent whose knowledge is searched with Azure OpenAI cannot go online with the installed tools.
+pub(crate) const AZURE_OPENAI_EMBEDDINGS_NEED_NEWER_TOOLS: &str =
+    "The installed graphrt tools can't search knowledge with Azure OpenAI online yet: keep this agent on this \
+     computer, or switch the knowledge base to OpenAI or local search";
 
 /// The place a provider runs agents, in people's words (AWS runs them on Lambda).
 fn place_name(provider: DeployProvider) -> &'static str {
@@ -1124,6 +1138,13 @@ impl DeployService {
     fn keys_for(&self, agent: &Agent, requirements: &[PluginRequirement]) -> AppResult<Vec<KeyToCopy>> {
         let online = self.online_agent(agent)?;
         let mut summary = crate::flow::summarize_flow(&online.flow_yaml)?;
+        // Knowledge embedded with Azure OpenAI is searched with the server's Azure OpenAI resource.
+        let azure = crate::credentials::ModelProvider::AzureOpenai.registry_name().to_owned();
+        if crate::knowledge::bundle::uses_azure_openai_embeddings(&self.db, &online)?
+            && !summary.model_providers.contains(&azure)
+        {
+            summary.model_providers.push(azure);
+        }
         // Knowledge embedded with OpenAI is searched with the server's OpenAI key.
         let openai = "openai".to_owned();
         if crate::knowledge::bundle::uses_openai_embeddings(&self.db, &online)?
@@ -1200,9 +1221,12 @@ impl DeployService {
         {
             connected_api_providers.push(azure);
         }
-        // ... and not at all where it cannot.
+        // ... and not at all where it cannot (nor DeepSeek where the tools read no DeepSeek key).
         if !online.azure_openai {
             connected_api_providers.retain(|provider| *provider != azure);
+        }
+        if !online.deepseek {
+            connected_api_providers.retain(|provider| *provider != crate::credentials::ModelProvider::Deepseek);
         }
         let facts = CompatibilityFacts {
             model_providers: summary.model_providers.clone(),
@@ -1234,7 +1258,13 @@ impl DeployService {
             helpers_problem,
             helper_local_models,
             unpriced_models: self.unpriced_models(agent, &online_copy, &helpers, online)?,
-            uses_azure_openai: self.uses_azure_openai(&online_copy)?,
+            uses_azure_openai: self
+                .uses_model_provider(&online_copy, crate::credentials::ModelProvider::AzureOpenai)?,
+            uses_deepseek: self.uses_model_provider(&online_copy, crate::credentials::ModelProvider::Deepseek)?,
+            uses_azure_openai_embeddings: crate::knowledge::bundle::uses_azure_openai_embeddings(
+                &self.db,
+                &online_copy,
+            )?,
         };
         Ok(compatibility::check_compatibility(&facts))
     }
@@ -1400,7 +1430,11 @@ impl DeployService {
         if goes_with.remembers && goes_with.memory_kept == Some(true) {
             features.push(ImageFeature::Memory);
         }
-        if abilities.host_openai_embedder && crate::knowledge::bundle::uses_openai_embeddings(&self.db, &online)? {
+        let azure_knowledge = abilities.host_azure_openai_embedder
+            && crate::knowledge::bundle::uses_azure_openai_embeddings(&self.db, &online)?;
+        if azure_knowledge
+            || abilities.host_openai_embedder && crate::knowledge::bundle::uses_openai_embeddings(&self.db, &online)?
+        {
             features.push(ImageFeature::Knowledge);
         }
         Ok(ImageNeeds { features, version: cli_release::GRAPHRT_CLI_VERSION.map(str::to_owned) })
@@ -2512,8 +2546,20 @@ impl DeployService {
                     .into(),
             ));
         }
-        if !online_support(&abilities).azure_openai && !abilities.not_installed && self.uses_azure_openai(&online)? {
-            return Err(AppError::InvalidInput(AZURE_OPENAI_NEEDS_NEWER_TOOLS.into()));
+        let support = online_support(&abilities);
+        if !abilities.not_installed {
+            use crate::credentials::ModelProvider;
+            if !support.azure_openai && self.uses_model_provider(&online, ModelProvider::AzureOpenai)? {
+                return Err(AppError::InvalidInput(AZURE_OPENAI_NEEDS_NEWER_TOOLS.into()));
+            }
+            if !support.deepseek && self.uses_model_provider(&online, ModelProvider::Deepseek)? {
+                return Err(AppError::InvalidInput(DEEPSEEK_NEEDS_NEWER_TOOLS.into()));
+            }
+            if !support.azure_openai_embedder
+                && crate::knowledge::bundle::uses_azure_openai_embeddings(&self.db, &online)?
+            {
+                return Err(AppError::InvalidInput(AZURE_OPENAI_EMBEDDINGS_NEED_NEWER_TOOLS.into()));
+            }
         }
         if abilities.memory.of(provider) == Some(false) && self.remembers_online(agent)? {
             return Err(AppError::InvalidInput(format!(
@@ -2524,12 +2570,12 @@ impl DeployService {
         Ok(())
     }
 
-    /// Whether the online copy `online` (or a helper its agent file carries) writes with Azure OpenAI.
-    fn uses_azure_openai(&self, online: &Agent) -> AppResult<bool> {
+    /// Whether the online copy `online` (or a helper its agent file carries) writes with `provider`.
+    fn uses_model_provider(&self, online: &Agent, provider: crate::credentials::ModelProvider) -> AppResult<bool> {
         let (helpers, _) = self.helpers_or_problem(online)?;
-        let azure = crate::credentials::ModelProvider::AzureOpenai.registry_name();
+        let name = provider.registry_name();
         for agent in std::iter::once(online).chain(&helpers) {
-            if crate::flow::summarize_flow(&agent.flow_yaml)?.model_providers.iter().any(|provider| provider == azure) {
+            if crate::flow::summarize_flow(&agent.flow_yaml)?.model_providers.iter().any(|known| known == name) {
                 return Ok(true);
             }
         }
