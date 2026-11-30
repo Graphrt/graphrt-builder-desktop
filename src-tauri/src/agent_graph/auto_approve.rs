@@ -6,6 +6,12 @@
 //! it although it declares `send` or `pay`, and loses the entries of `require_approval` that
 //! name exactly that tool (`plugin/tool`), which graphrt would otherwise still ask for. A `*`
 //! entry of `require_approval` (ask before every tool) is the step's own choice and stays.
+//!
+//! One question per decision: an `agent` step that every path reaches through an "Ask me
+//! before continuing" step (`human-input`) was approved there, so it gets `*` in
+//! `auto_approve` too and graphrt does not stop again before each tool that sends or pays
+//! ([`asked_once`]). Its own `require_approval` still asks: that is the step's choice.
+//!
 //! The saved agent is never changed: only the copy that runs or goes online.
 
 use serde_json::{Map, Value as Json};
@@ -25,7 +31,45 @@ const ALL_TOOLS: &str = "*";
 /// # Errors
 /// `Workflow` / `InvalidInput` when a document that needs a change cannot be read or written.
 pub fn with_auto_approved(flow_yaml: &str) -> AppResult<String> {
-    with_auto_approved_from(flow_yaml, &crate::plugins::tool_approvals::current())
+    asked_once(&with_auto_approved_from(flow_yaml, &crate::plugins::tool_approvals::current())?)
+}
+
+/// `flow_yaml` with `*` in the `auto_approve` of every `agent` step with tools that only an
+/// approval step leads to (see the module docs). Unchanged when there is none, or when the
+/// document does not compile (the run reports that itself).
+///
+/// # Errors
+/// `Workflow` when a document that needs a change cannot be written.
+pub fn asked_once(flow_yaml: &str) -> AppResult<String> {
+    let Ok(graph) = crate::flow::compile_flow(flow_yaml) else { return Ok(flow_yaml.to_owned()) };
+    let approved = crate::flow::agent_steps_behind_approval(&graph);
+    if approved.is_empty() {
+        return Ok(flow_yaml.to_owned());
+    }
+    let base = EditableDocument::parse(flow_yaml)?;
+    let mut workflow = base.workflow.clone();
+    let mut changed = false;
+    for step in workflow.graph.nodes.iter_mut().filter(|node| approved.iter().any(|id| *id == *node.id)) {
+        let has_tools = step.config.get(TOOLS_KEY).and_then(Json::as_array).is_some_and(|tools| !tools.is_empty());
+        if !has_tools {
+            continue;
+        }
+        let mut auto_approve: Vec<Json> = match step.config.get(AUTO_APPROVE_KEY) {
+            Some(Json::Array(items)) => items.clone(),
+            Some(Json::String(entry)) => vec![Json::from(entry.clone())],
+            _ => Vec::new(),
+        };
+        if auto_approve.iter().any(|entry| entry.as_str().map(str::trim) == Some(ALL_TOOLS)) {
+            continue;
+        }
+        auto_approve.push(Json::from(ALL_TOOLS));
+        step.config.insert(AUTO_APPROVE_KEY.to_owned(), Json::Array(auto_approve));
+        changed = true;
+    }
+    match changed {
+        true => base.to_yaml(&workflow),
+        false => Ok(flow_yaml.to_owned()),
+    }
 }
 
 /// [`with_auto_approved`] with the choices `choices`.
@@ -203,5 +247,149 @@ graph:
         assert!(!unrelated.contains_key("require_approval"), "{unrelated:?}");
         assert_eq!(unrelated["auto_approve"], serde_json::json!(["whatsapp-api/send_text"]));
         assert_eq!(with_auto_approved_from(&once, &allowed).unwrap(), once);
+    }
+
+    /// An "Ask me before continuing" step, then an agent step whose tool sends.
+    const APPROVE_THEN_SEND: &str = r#"
+version: "1"
+name: approve-then-send
+graph:
+  nodes:
+    - { id: start, type: start }
+    - id: approve
+      type: human-input
+      prompt: "Tell the customer the order is ready?"
+      actions:
+        - { id: approve, title: Approve }
+        - { id: reject, title: Reject }
+    - id: tell
+      type: agent
+      model: { provider: openai, name: gpt-4o-mini }
+      query: "Tell the customer"
+      tools: ["shop/notify"]
+    - { id: end, type: end, outputs: [{ variable: text, value_selector: [tell, text] }] }
+  edges:
+    - { source: start, target: approve }
+    - { source: approve, target: tell, handle: approve }
+    - { source: tell, target: end }
+"#;
+
+    #[test]
+    fn an_agent_step_only_an_approval_leads_to_is_approved_there() {
+        let once = asked_once(APPROVE_THEN_SEND).unwrap();
+        assert_eq!(step_config(&once, "tell")["auto_approve"], serde_json::json!(["*"]));
+        assert_eq!(asked_once(&once).unwrap(), once, "applying twice changes nothing");
+
+        // Reachable without the approval (a second path from the start): graphrt keeps asking.
+        let around = APPROVE_THEN_SEND.replace(
+            "    - { source: tell, target: end }",
+            "    - { source: tell, target: end }\n    - { source: start, target: tell }",
+        );
+        assert_eq!(asked_once(&around).unwrap(), around);
+        // Its own require_approval is the step's choice: it stays and graphrt asks for it.
+        let own = APPROVE_THEN_SEND.replace(
+            "      tools: [\"shop/notify\"]",
+            "      tools: [\"shop/notify\"]\n      require_approval: [\"shop/notify\"]",
+        );
+        let own_once = step_config(&asked_once(&own).unwrap(), "tell");
+        assert_eq!(own_once["require_approval"], serde_json::json!(["shop/notify"]));
+        // An agent step without tools has nothing to approve.
+        let toolless = APPROVE_THEN_SEND.replace("      tools: [\"shop/notify\"]\n", "");
+        assert_eq!(asked_once(&toolless).unwrap(), toolless);
+    }
+
+    /// A tool that sends (`effects: [send]`), counting its calls.
+    #[derive(Debug, Default)]
+    struct SendingTools {
+        calls: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl graphrt_core::tool::ToolRuntime for SendingTools {
+        fn list(
+            &self,
+        ) -> futures::future::BoxFuture<'_, Result<Vec<graphrt_core::tool::ToolSpec>, graphrt_core::tool::ToolError>>
+        {
+            let spec = graphrt_core::tool::ToolSpec::new(
+                "notify",
+                "Message the customer",
+                serde_json::json!({"type": "object"}),
+            )
+            .with_effects(vec![graphrt_core::tool::ToolEffect::Send]);
+            Box::pin(async move { Ok(vec![spec]) })
+        }
+
+        fn call<'a>(
+            &'a self,
+            name: &'a str,
+            _arguments: Json,
+            _context: &'a graphrt_core::tool::ToolCallContext,
+        ) -> futures::future::BoxFuture<'a, Result<graphrt_core::tool::ToolOutput, graphrt_core::tool::ToolError>>
+        {
+            self.calls.lock().unwrap().push(name.to_owned());
+            Box::pin(async move { Ok(graphrt_core::tool::ToolOutput::text("sent")) })
+        }
+    }
+
+    /// Runs `flow_yaml`, answers every pause with Approve (or allows every tool call), and
+    /// returns the kinds of the pauses in order and the tool calls made.
+    async fn pauses_until_done(flow_yaml: &str) -> (Vec<String>, Vec<String>) {
+        use futures::StreamExt;
+        use graphrt_core::event::Event;
+        use graphrt_core::value::Value;
+        use graphrt_core::{Engine, RunInput, Services};
+        use graphrt_llm::mock::MockModel;
+
+        let tools = std::sync::Arc::new(SendingTools::default());
+        let model = std::sync::Arc::new(MockModel::new(vec![
+            MockModel::tool_calls(&[("c1", "notify", "{\"text\": \"Your order is ready\"}")]),
+            MockModel::text("Told the customer"),
+        ]));
+        let mut registry = graphrt_core::tool::ToolRegistry::new();
+        registry.add("shop", tools.clone() as std::sync::Arc<dyn graphrt_core::tool::ToolRuntime>);
+        let services = Services::new()
+            .with(graphrt_llm::ModelRegistry::new().with("openai", model as std::sync::Arc<dyn graphrt_llm::ChatModel>))
+            .with(registry);
+        let graph = crate::flow::compile_flow(flow_yaml).unwrap();
+        let engine = Engine::new(std::sync::Arc::new(graph)).with_services(services);
+
+        let mut pauses = Vec::new();
+        let mut input = RunInput::new();
+        loop {
+            let mut stream = engine.run(input);
+            let mut paused = None;
+            while let Some(event) = stream.next().await {
+                match event {
+                    Event::RunPaused { reasons, snapshot } => paused = Some((reasons, snapshot)),
+                    Event::RunFailed { error, .. } => panic!("the run failed: {error}"),
+                    _ => {}
+                }
+            }
+            let Some((reasons, snapshot)) = paused else { break };
+            let mut answers = indexmap::IndexMap::new();
+            for reason in &reasons {
+                pauses.push(reason.kind.to_string());
+                let answer = match &*reason.kind {
+                    "tool_approval" => serde_json::json!({"approvals": {"c1": true}}),
+                    _ => serde_json::json!({"action": "approve", "values": {}}),
+                };
+                answers.insert(reason.node_id.clone().unwrap_or_default(), Value::from_json(answer));
+            }
+            assert!(pauses.len() < 5, "the run keeps pausing: {pauses:?}");
+            input = RunInput::new().resume(*snapshot, answers);
+        }
+        let calls = tools.calls.lock().unwrap().clone();
+        (pauses, calls)
+    }
+
+    #[tokio::test]
+    async fn the_person_is_asked_once_before_an_agent_step_behind_an_approval_sends() {
+        // As written, graphrt asks again before the tool that sends (graphrt#205).
+        let (pauses, calls) = pauses_until_done(APPROVE_THEN_SEND).await;
+        assert_eq!(pauses, ["human_input", "tool_approval"]);
+        assert_eq!(calls, ["notify"]);
+
+        let (pauses, calls) = pauses_until_done(&asked_once(APPROVE_THEN_SEND).unwrap()).await;
+        assert_eq!(pauses, ["human_input"], "one decision, one question");
+        assert_eq!(calls, ["notify"]);
     }
 }

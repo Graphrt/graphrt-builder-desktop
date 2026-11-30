@@ -76,7 +76,7 @@ releases may contain breaking changes; they are called out under **Changed**.
 
 ### Changed
 
-- **Agents ask before a tool sends or pays**: the app now runs graphrt main 4998beb (the 1.0 runtime). A "Run an agent" step stops and asks you before it calls a plugin tool whose plugin says it sends something to people (a message, an email, a post) or moves money (a payment, an invoice), even when the step does not list that tool under the tools that ask first, and even after an "Ask me before continuing" step in front of it. Tools that only read run as before. Put it online keeps sending the server's API key (graphrt 1.0 servers on a public address refuse to start without one); the app never opens a server without a key.
+- **Agents ask before a tool sends or pays**: the app now runs graphrt main 4998beb (the 1.0 runtime). A "Run an agent" step stops and asks you before it calls a plugin tool whose plugin says it sends something to people (a message, an email, a post) or moves money (a payment, an invoice), even when the step does not list that tool under the tools that ask first. A step that only runs after an "Ask me before continuing" step was approved there and does not ask again (unless it lists the tool itself). Tools that only read run as before. Put it online keeps sending the server's API key (graphrt 1.0 servers on a public address refuse to start without one); the app never opens a server without a key.
 
 ## [0.2.1] - 2026-11-27
 
