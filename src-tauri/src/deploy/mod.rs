@@ -129,6 +129,7 @@ fn online_support(abilities: &cli::CliAbilities) -> OnlineSupport {
         azure_openai: builds(crate::credentials::ModelProvider::AzureOpenai),
         deepseek: builds(crate::credentials::ModelProvider::Deepseek),
         azure_openai_embedder: abilities.host_azure_openai_embedder,
+        model_fallbacks: abilities.model_fallbacks,
         helpers: abilities.helpers_in_bundle,
         limits: abilities.limits_in_bundle,
         prices: abilities.prices_only,
@@ -1138,6 +1139,12 @@ impl DeployService {
     fn keys_for(&self, agent: &Agent, requirements: &[PluginRequirement]) -> AppResult<Vec<KeyToCopy>> {
         let online = self.online_agent(agent)?;
         let mut summary = crate::flow::summarize_flow(&online.flow_yaml)?;
+        // The backup models that go online answer with their own provider's key.
+        for provider in crate::model_fallbacks::fallback_providers(&online.flow_yaml)? {
+            if !summary.model_providers.contains(&provider) {
+                summary.model_providers.push(provider);
+            }
+        }
         // Knowledge embedded with Azure OpenAI is searched with the server's Azure OpenAI resource.
         let azure = crate::credentials::ModelProvider::AzureOpenai.registry_name().to_owned();
         if crate::knowledge::bundle::uses_azure_openai_embeddings(&self.db, &online)?
@@ -1157,7 +1164,8 @@ impl DeployService {
         let (helpers, _) = self.helpers_or_problem(&online)?;
         for helper in helpers {
             let helper_summary = crate::flow::summarize_flow(&helper.flow_yaml)?;
-            for provider in helper_summary.model_providers {
+            let helper_fallbacks = crate::model_fallbacks::fallback_providers(&helper.flow_yaml)?;
+            for provider in helper_summary.model_providers.into_iter().chain(helper_fallbacks) {
                 if !summary.model_providers.contains(&provider) {
                     summary.model_providers.push(provider);
                 }
@@ -1184,7 +1192,7 @@ impl DeployService {
         requirements: &[PluginRequirement],
         whatsapp_cloud_available: bool,
     ) -> AppResult<CompatibilityReport> {
-        let online_copy = self.online_agent(agent)?;
+        let (online_copy, fallbacks_left_here) = self.online_agent_and_fallbacks_left(agent)?;
         let summary = crate::flow::summarize_flow(&online_copy.flow_yaml)?;
         let (helpers, helpers_problem) = self.helpers_or_problem(&online_copy)?;
         // Helpers run in the same online copy: their models must run there too.
@@ -1265,6 +1273,7 @@ impl DeployService {
                 &self.db,
                 &online_copy,
             )?,
+            fallbacks_left_here: fallbacks_left_here.iter().map(crate::model_fallbacks::Fallback::label).collect(),
         };
         Ok(compatibility::check_compatibility(&facts))
     }
@@ -2594,9 +2603,28 @@ impl DeployService {
     /// workflow ([`crate::chatbot_setup::flow_for_online`]), so the online copy and agent files
     /// answer as the checked and released version did here.
     fn online_agent(&self, agent: &Agent) -> AppResult<Agent> {
+        Ok(self.online_agent_and_fallbacks_left(agent)?.0)
+    }
+
+    /// [`Self::online_agent`] and the backup models it leaves on this computer: only those the
+    /// installed tools can ask online go (see [`compatibility::fallback_runs_online`]).
+    fn online_agent_and_fallbacks_left(
+        &self,
+        agent: &Agent,
+    ) -> AppResult<(Agent, Vec<crate::model_fallbacks::Fallback>)> {
         let mut online = agent.clone();
-        online.flow_yaml = crate::chatbot_setup::flow_for_online(&self.db, agent)?;
-        Ok(online)
+        let flow_yaml = crate::chatbot_setup::flow_for_online(&self.db, agent)?;
+        // Asked only when the agent has backups: most agents have none.
+        let (flow_yaml, left) = if crate::model_fallbacks::fallback_providers(&flow_yaml)?.is_empty() {
+            (flow_yaml, Vec::new())
+        } else {
+            let support = online_support(&self.cli_abilities());
+            crate::model_fallbacks::keep_fallbacks(&flow_yaml, &|fallback| {
+                compatibility::fallback_runs_online(&fallback.provider, support)
+            })?
+        };
+        online.flow_yaml = flow_yaml;
+        Ok((online, left))
     }
 
     /// The agent as a `.grt` bundle: its workflow plus, when it uses knowledge, the knowledge

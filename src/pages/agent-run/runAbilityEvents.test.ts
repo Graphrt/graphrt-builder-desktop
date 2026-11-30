@@ -131,6 +131,21 @@ describe('ability lines of the narration', () => {
     )
   })
 
+  it('says when a backup model answered, and stays quiet about a backup it could not use', () => {
+    const events = [
+      record({ type: 'node_started', frame: '', node_id: 'assistant', exec_id: 'e1', kind: 'agent' }),
+      progress('model_failover', { skipped: [{ provider: 'gemini', model: 'gemini-2.5-flash', reason: 'unknown model provider' }] }),
+      progress('model_failover', {
+        provider: 'azure-openai',
+        model: 'gpt-4.1-mini',
+        failed: [{ provider: 'openai', model: 'gpt-4o-mini', reason: 'server error (503): overloaded' }],
+      }),
+    ]
+    const lines = buildRunNarration(template, events).map((line) => [line.text, line.tone])
+    expect(lines).toContainEqual(['gpt-4o-mini did not answer, so the backup model gpt-4.1-mini answered', 'amber'])
+    expect(lines.filter(([text]) => String(text).includes('backup'))).toHaveLength(1)
+  })
+
   it('names a helper asked inside a loop item once', () => {
     const events = [
       record({ type: 'node_started', frame: nestedFrame, node_id: 'start', exec_id: 'c1', kind: 'start' }),

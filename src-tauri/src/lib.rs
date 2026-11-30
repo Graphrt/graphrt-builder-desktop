@@ -58,6 +58,7 @@ mod local_model;
 pub mod mcp;
 pub mod memory;
 pub mod model_catalog;
+pub mod model_fallbacks;
 pub mod node_runtime;
 pub mod ollama_check;
 #[cfg(feature = "phone-access")]
