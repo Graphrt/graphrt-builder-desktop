@@ -2531,6 +2531,8 @@ async fn an_update_that_does_not_answer_goes_back_to_the_old_version() {
     let labels: Vec<String> =
         harness.service.history(&agent_id).unwrap().into_iter().map(|entry| entry.label).collect();
     assert_eq!(labels, ["v1", "v2"], "v2 exists on the provider: the next try is v3");
+    let v2 = harness.service.history(&agent_id).unwrap().into_iter().find(|entry| entry.label == "v2").unwrap();
+    assert!(v2.change_summary.contains("did not answer"), "{}", v2.change_summary);
     assert_eq!(harness.service.plan_runtime_update(&agent_id, &Default::default()).unwrap().version_label, "v3");
 }
 

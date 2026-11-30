@@ -480,12 +480,15 @@ impl DeployService {
                     Err(error) => Some(error.to_string()),
                 };
                 match back_problem {
-                    None => Ok(RuntimeUpdateResult {
-                        outcome: RuntimeUpdateOutcome::RolledBack {
-                            message: format!("The new version did not answer, so {label} serves again"),
-                        },
-                        view: self.require_view(agent_id)?,
-                    }),
+                    None => {
+                        self.note_unused_update(agent_id, &version, &runtime)?;
+                        Ok(RuntimeUpdateResult {
+                            outcome: RuntimeUpdateOutcome::RolledBack {
+                                message: format!("The new version did not answer, so {label} serves again"),
+                            },
+                            view: self.require_view(agent_id)?,
+                        })
+                    }
                     Some(problem) => {
                         // The new version serves (or nothing does): say so, and keep what is online.
                         let mut stuck = record.clone();
@@ -527,6 +530,18 @@ impl DeployService {
             runtime_version: runtime.version.clone(),
         });
         self.db.set_agent_setting(&record.agent_id, super::DEPLOY_HISTORY_KEY, &serde_json::to_value(history)?)
+    }
+
+    /// History says that the update `label` was gone back from, so it is not taken for one
+    /// that served.
+    fn note_unused_update(&self, agent_id: &str, label: &str, runtime: &Runtime) -> AppResult<()> {
+        let mut history = self.history(agent_id)?;
+        let Some(entry) = history.iter_mut().find(|entry| entry.label == label) else { return Ok(()) };
+        entry.change_summary = match &runtime.version {
+            Some(version) => format!("Server update to graphrt {version} did not answer (gone back)"),
+            None => "Server update did not answer (gone back)".to_owned(),
+        };
+        self.db.set_agent_setting(agent_id, super::DEPLOY_HISTORY_KEY, &serde_json::to_value(history)?)
     }
 
     fn require_view(&self, agent_id: &str) -> AppResult<DeploymentView> {
