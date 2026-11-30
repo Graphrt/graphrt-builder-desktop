@@ -457,7 +457,7 @@ graph:
     - { source: reply, target: answer }
 "#;
 
-/// Needs `GRAPHRT_LIVE_CLI` (a released `graphrt` whose `llm` steps know `grounding`, 0.6.6 or
+/// Needs `GRAPHRT_LIVE_CLI` (a released `graphrt` whose `llm` steps know `grounding`, 0.7.0 or
 /// later), `FLY_API_TOKEN` and `OPENAI_API_KEY`, and an app build that pins that release. Puts a
 /// chatbot online on Fly.io, asks what its facts hold and what its prompt made up, prints every
 /// answer, then takes it offline.
