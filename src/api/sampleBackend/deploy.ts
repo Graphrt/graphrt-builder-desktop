@@ -27,6 +27,10 @@ import type {
   OwnServerView,
   PairedDevice,
   RotatedApiKey,
+  RuntimeState,
+  RuntimeUpdatePlan,
+  RuntimeUpdateResult,
+  UpgradeNotice,
   GoesWith,
   ImageNeeds,
 } from '../deployTypes'
@@ -58,6 +62,8 @@ interface SampleDeployState {
   keyNumber: number
   /** Whether the sample tools know the chat page and the phone page once installed. */
   toolsKnowOnlineFeatures: boolean
+  /** What an update would say for each agent ({@link setSampleRuntimeNotices}). */
+  runtimeNotices: Map<string, UpgradeNotice[]>
   /** What each connected server offers (an online agent's comes from its deployment). */
   serverFeatures: Map<string, OnlineFeatures>
   /** Paired phones by target (`agent:<id>` / `server:<id>`), with their kept codes. */
@@ -93,6 +99,7 @@ function freshState(): SampleDeployState {
     images: new Map(),
     keyNumber: 0,
     toolsKnowOnlineFeatures: true,
+    runtimeNotices: new Map(),
     serverFeatures: new Map(),
     devices: new Map(),
     deviceNumber: 0,
@@ -194,6 +201,8 @@ function buildView(agent: Agent, changes: Partial<DeploymentView['deployment']>,
     mode: 'scale_to_zero',
     deployedVersionLabel: 'v1',
     deployedAgentVersion: agent.currentVersion,
+    runtimeImage: `ghcr.io/graphrt/graphrt:${SAMPLE_GRAPHRT}`,
+    runtimeVersion: SAMPLE_GRAPHRT,
     status: 'working',
     statusMessage: null,
     statusCheckedAt: now,
@@ -201,7 +210,7 @@ function buildView(agent: Agent, changes: Partial<DeploymentView['deployment']>,
     updatedAt: now,
     ...changes,
   }
-  return { deployment, providerName: deployProviderNames[deployment.provider], area: deployment.provider === 'fly' ? regionArea(deployment.region) : null, hasChanges, agentVersion: agent.currentVersion, hasApiKey: true, features: noOnlineFeatures, place: null }
+  return { deployment, providerName: deployProviderNames[deployment.provider], area: deployment.provider === 'fly' ? regionArea(deployment.region) : null, hasChanges, agentVersion: agent.currentVersion, hasApiKey: true, features: noOnlineFeatures, place: null, runtime: sampleRuntime(deployment) }
 }
 
 function regionArea(region: string | null): DeploymentView['area'] {
@@ -216,7 +225,52 @@ function withDrift(agentId: string): DeploymentView | null {
   if (!view) return null
   const agent = readStoredAgent(agentId)
   const hasChanges = view.hasChanges || (view.deployment.deployedAgentVersion !== null && view.deployment.deployedAgentVersion !== agent.currentVersion)
-  return { ...view, agentVersion: agent.currentVersion, hasChanges }
+  return { ...view, agentVersion: agent.currentVersion, hasChanges, runtime: sampleRuntime(view.deployment) }
+}
+
+/** The graphrt the sample tools put online. */
+const SAMPLE_GRAPHRT = '0.9.0'
+
+function versionNumbers(version: string): number[] {
+  return version.replace(/^v/, '').split(/[.-]/).slice(0, 3).map((part) => Number.parseInt(part, 10) || 0)
+}
+
+function sampleRuntime(deployment: DeploymentView['deployment']): RuntimeState {
+  const online = deployment.runtimeVersion ?? null
+  if (online === null) return { kind: 'unknown', available: SAMPLE_GRAPHRT }
+  const [a, b] = [versionNumbers(online), versionNumbers(SAMPLE_GRAPHRT)]
+  const older = a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
+  return older < 0 ? { kind: 'older', online, available: SAMPLE_GRAPHRT } : { kind: 'current', version: online }
+}
+
+/** Tests and screenshots: what an update of `agentId` says first. */
+export function setSampleRuntimeNotices(agentId: string, notices: UpgradeNotice[]): void {
+  state.runtimeNotices.set(agentId, notices)
+}
+
+function planRuntimeUpdate(agentId: string): RuntimeUpdatePlan {
+  const view = withDrift(agentId)
+  if (!view || view.deployment.status === 'failed') invalid('Put the agent online first')
+  if (view.runtime.kind !== 'older' && view.runtime.kind !== 'unknown') invalid('It already runs the newest graphrt this app has')
+  const history = state.histories.get(agentId) ?? []
+  const highest = Math.max(0, ...history.map((entry) => Number(entry.label.slice(1)) || 0), Number(view.deployment.deployedVersionLabel?.slice(1) ?? 0))
+  return { state: view.runtime, versionLabel: `v${highest + 1}`, notices: state.runtimeNotices.get(agentId) ?? [], madeAgain: false }
+}
+
+async function updateAgentRuntime(agentId: string): Promise<RuntimeUpdateResult> {
+  const plan = planRuntimeUpdate(agentId)
+  const view = state.deployments.get(agentId)
+  if (!view) invalid('Put the agent online first')
+  await waitFor(1200)
+  const from = view.deployment.runtimeVersion ?? null
+  const history = (state.histories.get(agentId) ?? []).map((entry) => ({ ...entry, isCurrent: false }))
+  history.push({ label: plan.versionLabel, agentVersion: view.deployment.deployedAgentVersion ?? 1, changeSummary: `Server updated to graphrt ${SAMPLE_GRAPHRT}`, deployedAt: new Date().toISOString(), isCurrent: true, runtimeVersion: SAMPLE_GRAPHRT })
+  state.histories.set(agentId, history)
+  const deployment = { ...view.deployment, deployedVersionLabel: plan.versionLabel, runtimeVersion: SAMPLE_GRAPHRT, runtimeImage: `ghcr.io/graphrt/graphrt:${SAMPLE_GRAPHRT}`, updatedAt: new Date().toISOString() }
+  state.deployments.set(agentId, { ...view, deployment })
+  const updated = withDrift(agentId)
+  if (!updated) invalid('Put the agent online first')
+  return { outcome: { kind: 'updated', from, to: SAMPLE_GRAPHRT }, view: updated }
 }
 
 function listAccounts(): DeployAccount[] {
@@ -582,6 +636,8 @@ export const sampleDeployBackend = {
   refreshAgentDeployment: (agentId: string) => respondWith(() => withDrift(agentId)),
   manageAgentDeployment: (agentId: string, action: ManageAction) => respondWith(() => manage(agentId, action)),
   rotateDeploymentApiKey: rotateApiKey,
+  planRuntimeUpdate: (agentId: string) => respondWith(() => planRuntimeUpdate(agentId)),
+  updateAgentRuntime,
   listDeployedVersions: (agentId: string) => respondWith(() => [...(state.histories.get(agentId) ?? [])].reverse()),
   listOnlineRuns: () => respondWith(onlineRuns),
   listOwnServers: () => respondWith(() => state.servers),
@@ -590,7 +646,7 @@ export const sampleDeployBackend = {
     if (!/^https?:\/\//.test(url.trim())) invalid('Enter the full address, like https://agents.example.com')
     if (!apiKey.trim()) invalid("Paste the server's access key")
     if (!name.trim()) invalid('Give the server a name')
-    const view: OwnServerView = { server: { id: `server-${state.servers.length + 1}`, name: name.trim(), url: url.trim().replace(/\/$/, ''), createdAt: new Date().toISOString() }, health: { healthy: true, message: 'It answers' } }
+    const view: OwnServerView = { server: { id: `server-${state.servers.length + 1}`, name: name.trim(), url: url.trim().replace(/\/$/, ''), createdAt: new Date().toISOString() }, health: { healthy: true, message: 'It answers' }, newestImage: `ghcr.io/graphrt/graphrt:${SAMPLE_GRAPHRT}` }
     state.servers = [...state.servers, view]
     return view
   },

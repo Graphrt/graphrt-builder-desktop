@@ -12,6 +12,7 @@
 //! - [`http`]: health checks, online runs and the Fly.io key check
 //! - [`online`]: the chat page and the phone page of an online agent, as deploy flags
 //! - [`phone`]: what an online agent offers right now, and the phones paired with it
+//! - [`runtime_update`]: the graphrt each online agent runs, and updating it to this app's tools
 //!
 //! [`DeployService`] ties them to the database (`storage::deployments`) and the keychain.
 //! Keychain names (`CredentialStore::set_deploy_secret`): `account:<provider>` (the provider
@@ -34,10 +35,11 @@ pub mod online;
 pub mod phone;
 pub mod plan;
 pub mod providers;
+pub mod runtime_update;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -531,6 +533,8 @@ pub struct DeploymentView {
     pub features: OnlineFeatures,
     /// Google Cloud: the project and region it is online in.
     pub place: Option<CloudPlace>,
+    /// How the graphrt it runs compares with this app's tools ("Update").
+    pub runtime: runtime_update::RuntimeState,
 }
 
 /// A finished deploy. `api_key` is the only time the key leaves the backend: set on the first
@@ -571,6 +575,12 @@ pub struct DeployedVersion {
     pub deployed_at: String,
     #[serde(default)]
     pub is_current: bool,
+    /// The server image this version runs; `None` when not known (deployed before it was kept).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_image: Option<String>,
+    /// The graphrt version that image runs; `None` when not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_version: Option<String>,
 }
 
 /// A run of an online agent or a connected server, for Runs.
@@ -598,6 +608,19 @@ pub struct OnlineRuns {
 pub struct OwnServerView {
     pub server: OwnServer,
     pub health: Option<HealthCheck>,
+    /// The server image of the graphrt this app's tools put online (`ghcr.io/graphrt/graphrt:0.7.0`),
+    /// for the IT team to move the server to; `None` when this app pins no tools.
+    pub newest_image: Option<String>,
+}
+
+/// The agent file of the version online, ready to go online again ([`DeployService::online_file`]).
+struct OnlineFile {
+    /// The agent at the version online.
+    agent: Agent,
+    path: PathBuf,
+    remembers: bool,
+    /// Made again (not kept): what of its spending limit stays on this computer, if any.
+    rebuilt_note: Option<String>,
 }
 
 pub struct DeployServiceConfig {
@@ -632,6 +655,9 @@ pub struct DeployService {
     google_token: google_cloud::TokenCache,
     /// "Cancel" while Google sign in waits for the browser.
     google_sign_in_cancel: google_cloud::SignInCancel,
+    /// The agents whose unknown graphrt was asked about while the app runs
+    /// ([`DeployService::learn_runtime`]).
+    runtime_asked: Mutex<HashSet<String>>,
 }
 
 impl std::fmt::Debug for DeployService {
@@ -721,6 +747,7 @@ impl DeployService {
             cli_features: Mutex::new(HashMap::new()),
             google_token: google_cloud::TokenCache::default(),
             google_sign_in_cancel: google_cloud::SignInCancel::default(),
+            runtime_asked: Mutex::new(HashSet::new()),
         }
     }
 
@@ -1864,6 +1891,8 @@ impl DeployService {
             mode: options.mode,
             deployed_version_label: None,
             deployed_agent_version: None,
+            runtime_image: None,
+            runtime_version: None,
             status: DeploymentStatus::Deploying,
             status_message: None,
             status_checked_at: None,
@@ -1923,7 +1952,8 @@ impl DeployService {
                 return Err(error);
             }
         };
-        let Some(CliEvent::Result { url, version, app, workflow, api_key, serve }) = output.result().cloned() else {
+        let Some(CliEvent::Result { url, version, app, workflow, api_key, serve, image }) = output.result().cloned()
+        else {
             let mut error = self
                 .cli_problem(options.provider, &output, options.cloud_place.as_ref(), record.region.as_deref())
                 .unwrap_or_else(|| {
@@ -1960,15 +1990,22 @@ impl DeployService {
             // The storage with the paired phones is gone: their codes are of no use any more.
             self.forget_device_codes(&OnlineTarget::Agent { agent_id: agent.id.clone() }, None)?;
         }
+        let runtime = runtime_update::runtime_of_deploy(
+            image.as_deref(),
+            options.image.as_deref(),
+            self.deploying_cli_version().as_deref(),
+        );
         record.url = Some(url);
         record.app = app.or(record.app);
         record.deployed_version_label = Some(version.clone());
         record.deployed_agent_version = Some(agent.current_version);
+        record.runtime_image = runtime.image.clone();
+        record.runtime_version = runtime.version.clone();
         record.status = DeploymentStatus::Working;
         record.status_message = None;
         record.status_checked_at = Some(now_rfc3339());
         self.db.save_deployment(&record)?;
-        self.append_history(agent, &version)?;
+        self.append_history(agent, &version, &runtime)?;
         self.keep_shipped_file(&agent.id, &version, &agent_file_path);
         let memory_kept = serve.as_ref().and_then(cli::ServeSummary::memory).filter(|_| remembers);
         let memory_unconfirmed = remembers && memory_kept.is_none() && self.cli_abilities().memory.is_known();
@@ -2012,35 +2049,10 @@ impl DeployService {
             &self.provider_environment(record.provider).await?,
         );
         let place = self.cloud_place(&record);
-        let mut agent = self.db.get_agent(agent_id)?;
-        if let Some(version) = record.deployed_agent_version {
-            agent.flow_yaml = self.db.get_agent_version(agent_id, version)?.flow_yaml;
-            agent.current_version = version;
-        }
         let work_dir =
             tempfile::tempdir().map_err(|error| AppError::Internal(format!("no temporary folder: {error}")))?;
-        // The file that went online with this version: today's helpers, limit and checks do not
-        // change what a new key redeploys. Versions put online before files were kept are
-        // made again.
-        // Whether it remembers is read from the file itself, not from today's helpers.
-        let kept =
-            self.shipped_file(agent_id, &version_label).and_then(|path| match agent_file::file_remembers(&path) {
-                Ok(remembers) => Some((path, remembers)),
-                Err(error) => {
-                    log::warn!("the kept agent file of {agent_id} {version_label} can't be read ({error}): made again");
-                    None
-                }
-            });
-        let (agent_file, remembers, rebuilt_note) = match kept {
-            Some((path, remembers)) => (path, remembers, None),
-            None => {
-                log::info!(
-                    "the agent file of {agent_id} {version_label} was not kept: a new key puts it online made again"
-                );
-                let note = self.rebuild_for_new_key(&agent, record.provider)?;
-                (self.write_deploy_file(&agent, work_dir.path())?, self.remembers_online(&agent)?, note)
-            }
-        };
+        let OnlineFile { agent, path: agent_file, remembers, rebuilt_note } =
+            self.online_file(&record, &version_label, work_dir.path())?;
         let request = DeployRequest {
             target: record.provider,
             deployment: record.deployment_name.clone(),
@@ -2095,6 +2107,15 @@ impl DeployService {
             }
         };
         self.save_api_key(agent_id, &api_key)?;
+        // The version went online again with these tools: it runs their graphrt now.
+        if let Some(CliEvent::Result { image, .. }) = output.result() {
+            let runtime = runtime_update::runtime_of_deploy(
+                image.as_deref(),
+                request.image.as_deref(),
+                self.deploying_cli_version().as_deref(),
+            );
+            self.db.set_deployment_runtime(agent_id, runtime.image.as_deref(), runtime.version.as_deref())?;
+        }
         let view = self.view(agent_id)?.ok_or_else(|| AppError::Internal("deployment lost".into()))?;
         // A file made again goes as a deploy would today: say what of the limit stays here.
         let problem = match (problem, rebuilt_note) {
@@ -2102,6 +2123,38 @@ impl DeployService {
             (problem, note) => problem.or(note),
         };
         Ok(RotatedApiKey { view, api_key, problem })
+    }
+
+    /// The agent file of `version_label`, the version online, to put online again ("Make a new
+    /// key", "Update the server"): the file that went online with it, so today's helpers, limit
+    /// and checks do not change what goes. Versions put online before files were kept are made
+    /// again from the agent version online (`rebuilt_note` then says what of the limit stays
+    /// here). Whether it remembers is read from the file itself, not from today's helpers.
+    fn online_file(&self, record: &DeploymentRecord, version_label: &str, work_dir: &Path) -> AppResult<OnlineFile> {
+        let agent_id = record.agent_id.as_str();
+        let mut agent = self.db.get_agent(agent_id)?;
+        if let Some(version) = record.deployed_agent_version {
+            agent.flow_yaml = self.db.get_agent_version(agent_id, version)?.flow_yaml;
+            agent.current_version = version;
+        }
+        let kept =
+            self.shipped_file(agent_id, version_label).and_then(|path| match agent_file::file_remembers(&path) {
+                Ok(remembers) => Some((path, remembers)),
+                Err(error) => {
+                    log::warn!("the kept agent file of {agent_id} {version_label} can't be read ({error}): made again");
+                    None
+                }
+            });
+        match kept {
+            Some((path, remembers)) => Ok(OnlineFile { agent, path, remembers, rebuilt_note: None }),
+            None => {
+                log::info!("the agent file of {agent_id} {version_label} was not kept: it is made again");
+                let rebuilt_note = self.rebuild_for_new_key(&agent, record.provider)?;
+                let path = self.write_deploy_file(&agent, work_dir)?;
+                let remembers = self.remembers_online(&agent)?;
+                Ok(OnlineFile { agent, path, remembers, rebuilt_note })
+            }
+        }
     }
 
     fn record_failure(&self, record: &DeploymentRecord, is_first: bool, message: &str) -> AppResult<()> {
@@ -2123,7 +2176,7 @@ impl DeployService {
             .unwrap_or_default())
     }
 
-    fn append_history(&self, agent: &Agent, label: &str) -> AppResult<()> {
+    fn append_history(&self, agent: &Agent, label: &str, runtime: &runtime_update::Runtime) -> AppResult<()> {
         let mut history = self.history(&agent.id)?;
         let change_summary = self
             .db
@@ -2137,6 +2190,8 @@ impl DeployService {
             change_summary,
             deployed_at: now_rfc3339(),
             is_current: false,
+            runtime_image: runtime.image.clone(),
+            runtime_version: runtime.version.clone(),
         });
         self.db.set_agent_setting(&agent.id, DEPLOY_HISTORY_KEY, &serde_json::to_value(history)?)
     }
@@ -2163,6 +2218,7 @@ impl DeployService {
             place: self.cloud_place(&deployment),
             has_api_key: self.credentials.read_deploy_secret(&format!("key:{agent_id}"))?.is_some(),
             features: self.online_features(agent_id)?,
+            runtime: self.runtime_state_of(&deployment)?,
             deployment,
         }))
     }
@@ -2218,8 +2274,11 @@ impl DeployService {
                 let history = self.history(agent_id)?;
                 let mut updated = record.clone();
                 updated.deployed_version_label = Some(version.clone());
-                updated.deployed_agent_version =
-                    history.iter().find(|entry| &entry.label == version).map(|entry| entry.agent_version);
+                let entry = history.iter().find(|entry| &entry.label == version);
+                updated.deployed_agent_version = entry.map(|entry| entry.agent_version);
+                // The graphrt that version runs, when it was kept; not known otherwise.
+                updated.runtime_image = entry.and_then(|entry| entry.runtime_image.clone());
+                updated.runtime_version = entry.and_then(|entry| entry.runtime_version.clone());
                 self.db.save_deployment(&updated)?;
                 if let Some(agent_version) = updated.deployed_agent_version {
                     self.follow_online_version(agent_id, agent_version)?;
@@ -2342,6 +2401,7 @@ impl DeployService {
             return self.view(agent_id);
         }
         let Some(url) = record.url.clone() else { return self.view(agent_id) };
+        self.learn_runtime(&record).await;
         // Cloud Run's front end keeps `/healthz` for itself; `graphrt serve` answers `/readyz` too.
         let health_path = if record.provider == DeployProvider::Fly { "healthz" } else { "readyz" };
         let health = http::check_health_at(self.http.as_ref(), &url, health_path).await;
@@ -2420,7 +2480,7 @@ impl DeployService {
         let mut views = Vec::new();
         for server in self.db.list_own_servers()? {
             let health = Some(http::check_health(self.http.as_ref(), &server.url).await);
-            views.push(OwnServerView { server, health });
+            views.push(OwnServerView { server, health, newest_image: Self::own_server_newest_image() });
         }
         Ok(views)
     }
@@ -2446,7 +2506,11 @@ impl DeployService {
         })?;
         let server = self.db.add_own_server(name, &base)?;
         self.credentials.set_deploy_secret(&format!("server:{}", server.id), api_key)?;
-        Ok(OwnServerView { server, health: Some(health) })
+        Ok(OwnServerView { server, health: Some(health), newest_image: Self::own_server_newest_image() })
+    }
+
+    fn own_server_newest_image() -> Option<String> {
+        runtime_update::own_server_image(cli_release::GRAPHRT_CLI_VERSION)
     }
 
     pub fn remove_own_server(&self, server_id: &str) -> AppResult<()> {

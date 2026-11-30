@@ -87,6 +87,13 @@ pub struct DeploymentRecord {
     pub deployed_version_label: Option<String>,
     /// The desktop agent version that deploy was made from (drift detection).
     pub deployed_agent_version: Option<i64>,
+    /// The server image the online version runs (`ghcr.io/graphrt/graphrt:0.7.0`). `None`: not
+    /// known (put online before it was kept, and the provider has not said since).
+    #[serde(default)]
+    pub runtime_image: Option<String>,
+    /// The graphrt version that image runs (`0.7.0`). `None`: not known, never guessed.
+    #[serde(default)]
+    pub runtime_version: Option<String>,
     pub status: DeploymentStatus,
     pub status_message: Option<String>,
     pub status_checked_at: Option<String>,
@@ -122,6 +129,8 @@ fn read_deployment(row: &Row<'_>) -> rusqlite::Result<(DeploymentRecord, String)
         mode: if mode_key == "always_on" { DeployMode::AlwaysOn } else { DeployMode::ScaleToZero },
         deployed_version_label: row.get("deployed_version_label")?,
         deployed_agent_version: row.get("deployed_agent_version")?,
+        runtime_image: row.get("runtime_image")?,
+        runtime_version: row.get("runtime_version")?,
         status: DeploymentStatus::Working,
         status_message: row.get("status_message")?,
         status_checked_at: row.get("status_checked_at")?,
@@ -132,8 +141,8 @@ fn read_deployment(row: &Row<'_>) -> rusqlite::Result<(DeploymentRecord, String)
 }
 
 const SELECT_DEPLOYMENTS: &str = "SELECT agent_id, provider, deployment_name, app, url, region, mode,
-    deployed_version_label, deployed_agent_version, status, status_message, status_checked_at,
-    created_at, updated_at FROM deployments";
+    deployed_version_label, deployed_agent_version, runtime_image, runtime_version, status, status_message,
+    status_checked_at, created_at, updated_at FROM deployments";
 
 impl Database {
     /// The agent's deployment, if it was ever put online (or a deploy is under way).
@@ -175,13 +184,15 @@ impl Database {
             connection.execute(
                 "INSERT INTO deployments (agent_id, provider, deployment_name, app, url, region, mode,
                     deployed_version_label, deployed_agent_version, status, status_message, status_checked_at,
-                    created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)
+                    created_at, updated_at, runtime_image, runtime_version)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15)
                  ON CONFLICT (agent_id) DO UPDATE SET provider = excluded.provider,
                     deployment_name = excluded.deployment_name, app = excluded.app, url = excluded.url,
                     region = excluded.region, mode = excluded.mode,
                     deployed_version_label = excluded.deployed_version_label,
-                    deployed_agent_version = excluded.deployed_agent_version, status = excluded.status,
+                    deployed_agent_version = excluded.deployed_agent_version,
+                    runtime_image = excluded.runtime_image, runtime_version = excluded.runtime_version,
+                    status = excluded.status,
                     status_message = excluded.status_message, status_checked_at = excluded.status_checked_at,
                     updated_at = excluded.updated_at",
                 params![
@@ -198,6 +209,8 @@ impl Database {
                     record.status_message,
                     record.status_checked_at,
                     now,
+                    record.runtime_image,
+                    record.runtime_version,
                 ],
             )?;
         }
@@ -216,6 +229,21 @@ impl Database {
             "UPDATE deployments SET status = ?2, status_message = ?3, status_checked_at = ?4, updated_at = ?4
              WHERE agent_id = ?1",
             params![agent_id, status.key(), message, now],
+        )?;
+        self.get_deployment(agent_id)
+    }
+
+    /// Records the graphrt that serves the agent's online copy, when the provider told it for a
+    /// deployment that did not know it ([`DeploymentRecord::runtime_image`]).
+    pub fn set_deployment_runtime(
+        &self,
+        agent_id: &str,
+        image: Option<&str>,
+        version: Option<&str>,
+    ) -> AppResult<Option<DeploymentRecord>> {
+        self.lock()?.execute(
+            "UPDATE deployments SET runtime_image = ?2, runtime_version = ?3 WHERE agent_id = ?1",
+            params![agent_id, image, version],
         )?;
         self.get_deployment(agent_id)
     }
@@ -275,12 +303,39 @@ mod tests {
             mode: DeployMode::ScaleToZero,
             deployed_version_label: Some("v1".into()),
             deployed_agent_version: Some(3),
+            runtime_image: None,
+            runtime_version: None,
             status: DeploymentStatus::Working,
             status_message: None,
             status_checked_at: None,
             created_at: String::new(),
             updated_at: String::new(),
         }
+    }
+
+    #[test]
+    fn the_runtime_of_a_deployment_is_kept_and_unknown_stays_unknown() {
+        let database = test_database();
+        let agent = create_test_agent(&database, "Menu chatbot");
+        // Put online before the runtime was kept: not known, and not made up on read.
+        let saved = database.save_deployment(&sample_record(&agent.id)).unwrap();
+        assert_eq!((saved.runtime_image, saved.runtime_version), (None, None));
+
+        let told = database
+            .set_deployment_runtime(&agent.id, Some("ghcr.io/graphrt/graphrt:0.6.4"), Some("0.6.4"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(told.runtime_image.as_deref(), Some("ghcr.io/graphrt/graphrt:0.6.4"));
+        assert_eq!(told.runtime_version.as_deref(), Some("0.6.4"));
+
+        let mut updated = told.clone();
+        updated.runtime_image = Some("ghcr.io/graphrt/graphrt:0.7.0".into());
+        updated.runtime_version = Some("0.7.0".into());
+        let saved = database.save_deployment(&updated).unwrap();
+        assert_eq!(saved.runtime_version.as_deref(), Some("0.7.0"));
+        // A status refresh does not touch it.
+        let refreshed = database.set_deployment_status(&agent.id, DeploymentStatus::Working, None).unwrap().unwrap();
+        assert_eq!(refreshed.runtime_image.as_deref(), Some("ghcr.io/graphrt/graphrt:0.7.0"));
     }
 
     #[test]

@@ -164,6 +164,12 @@ function RunningServers() {
           ))}
         </ul>
       )}
+      {servers[0]?.newestImage && (
+        <span className="flex flex-col gap-1 text-[13px] text-body">
+          {messages().deploy.runtime.ownServerNewest}
+          <code className="w-fit break-all rounded-md bg-subtle px-2 py-1">docker pull {servers[0].newestImage}</code>
+        </span>
+      )}
       <Button variant="secondary" className="w-fit" onClick={() => setIsConnecting(true)}>
         {messages().deploy.connectARunningServer}
       </Button>

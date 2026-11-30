@@ -9,6 +9,7 @@ import { awsRegionLabel } from './aws'
 import { cloudRunRegionLabel, deployProblemOf } from './googleCloud'
 import { NewAccessKey } from './NewAccessKey'
 import { OnlineFeaturesPanel } from './OnlineFeaturesPanel'
+import { describeRuntime, RuntimeUpdate } from './RuntimeUpdate'
 import { deployModeLabels, describeDeploymentStatus, describeTimeAgo, plainErrorMessage, serverAreaLabels } from './deployDisplay'
 import { messages } from '@/i18n'
 
@@ -177,6 +178,7 @@ export function AgentOnlinePanel({ agentId, agentName, view, onViewChange }: Age
           </Badge>
         </div>
         {deployment.status === 'needs_attention' && deployment.statusMessage && <span className="text-[13px] text-amber-strong">{deployment.statusMessage}</span>}
+        {!isPaused && <RuntimeUpdate agentId={agentId} view={view} onViewChange={onViewChange} disabled={busyAction !== null} />}
         <div className="flex flex-wrap gap-2">
           {/* Updating is offered only when the release in use is not the one online (the notice above). */}
           {isPaused ? (
@@ -226,6 +228,7 @@ export function AgentOnlinePanel({ agentId, agentName, view, onViewChange }: Age
             {messages().deploy.address}{' '}<code className="break-all">{deployment.url}</code> {messages().deploy.health}{' '}<code>{messages().deploy.getHealthz}</code> {messages().deploy.checked}{' '}{describeTimeAgo(deployment.statusCheckedAt)}
           </span>
         )}
+        <span>{describeRuntime(view.runtime, deployment.runtimeVersion)}</span>
         <span>{view.hasApiKey ? messages().deploy.accessKeyKeptOnThisComputer : messages().deploy.accessKeyNoneSavedOnThis}</span>
         <NewAccessKey agentId={agentId} onViewChange={onViewChange} />
       </DevelopersDetails>

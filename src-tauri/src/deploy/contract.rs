@@ -97,6 +97,10 @@ pub struct StatusResult {
     pub mode: Option<RemoteMode>,
     /// RFC 3339 UTC; a rollback keeps that version's original time.
     pub last_deployed_at: Option<String>,
+    /// The image the serving version runs (Fly.io and Cloud Run, graphrt#229); `None` from
+    /// older tools and when nothing serves.
+    #[serde(default)]
+    pub image: Option<String>,
     /// Fly.io only (Cloud Run reports `traffic` instead, which the app does not read).
     #[serde(default)]
     pub machines: Vec<RemoteMachine>,
