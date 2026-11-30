@@ -279,6 +279,10 @@ fn tool_sends_with(provider: &str, tool_name: &str, mcp_servers: &[crate::mcp::M
     if crate::agent_files::abilities::is_file_tool_provider(provider) {
         return false;
     }
+    // A plugin tool the owner lets run without asking (the plugin page).
+    if crate::plugins::tool_approvals::runs_without_asking(provider, tool_name) {
+        return false;
+    }
     // An MCP server's own approval policy (a plugin's rule, tools the user relaxed).
     if let Some(sends) = crate::mcp::tool_sends_in(mcp_servers, provider, tool_name) {
         return sends;

@@ -227,7 +227,7 @@ describe('BatchApprovalPage', () => {
         { id: 'decline', title: 'Decline' },
       ],
       container: null,
-      toolCall: { callId, name: tool, provider: 'whatsapp-web', tool, arguments: { phone: '+62 812', api_key: '[hidden]' }, reason: null },
+      toolCall: { callId, name: tool, provider: 'whatsapp-web', tool, arguments: { phone: '+62 812', api_key: '[hidden]' }, effects: [], reason: null },
     })
     vi.spyOn(sampleRunReviewBackend, 'getRunReview').mockResolvedValue(buildReview({ pending: [toolCallQuestion('c1', 'send_message'), toolCallQuestion('c2', 'send_file')] }))
     const answerSpy = vi.spyOn(sampleRunReviewBackend, 'answerApprovals').mockResolvedValue({ id: 'run-seq', status: 'running' } as Run)

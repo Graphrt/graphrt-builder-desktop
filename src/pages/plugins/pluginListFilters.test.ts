@@ -47,6 +47,7 @@ function installedPlugin(name: string, overrides: Partial<InstalledPlugin> = {})
     needsNodeRuntime: true,
     nodes: [],
     tools: [],
+    toolApprovals: [],
     config: [],
     loadError: null,
     warnings: [],

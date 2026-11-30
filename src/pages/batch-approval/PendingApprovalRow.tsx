@@ -1,7 +1,7 @@
 import type { PendingApproval } from '@/api/runReviewTypes'
 import { joinClassNames } from '@/components/ui'
 import { ApprovalFieldInput } from '@/pages/agent-run/ApprovalFieldInput'
-import { describeDeadline, formatToolArguments, summarizeToolArguments } from '@/pages/agent-run/approvalDisplay'
+import { approvalActionTitle, describeDeadline, formatToolArguments, summarizeToolArguments, toolCallImpact } from '@/pages/agent-run/approvalDisplay'
 import type { ApprovalValues } from '@/pages/agent-run/approvalForm'
 import { readablePrompt } from '@/pages/agent-run/readablePrompt'
 import { buildRowMeta, buildRowTitle } from './runReviewModel'
@@ -33,7 +33,8 @@ function previewText(approval: PendingApproval, values: ApprovalValues): string 
 function ActionChoice({ approval, rowTitle, chosenActionId, actionPair, onChooseAction }: Pick<PendingApprovalRowProps, 'approval' | 'chosenActionId' | 'actionPair' | 'onChooseAction'> & { rowTitle: string }) {
   if (actionPair) {
     const [yesActionId, noActionId] = actionPair
-    const yesTitle = approval.actions.find((action) => action.id === yesActionId)?.title ?? yesActionId
+    const yesAction = approval.actions.find((action) => action.id === yesActionId)
+    const yesTitle = yesAction ? approvalActionTitle(approval, yesAction) : yesActionId
     return (
       <input
         type="checkbox"
@@ -53,7 +54,7 @@ function ActionChoice({ approval, rowTitle, chosenActionId, actionPair, onChoose
     >
       {approval.actions.map((action) => (
         <option key={action.id} value={action.id}>
-          {action.title}
+          {approvalActionTitle(approval, action)}
         </option>
       ))}
     </select>
@@ -68,7 +69,9 @@ function ActionChoice({ approval, rowTitle, chosenActionId, actionPair, onChoose
 export function PendingApprovalRow(props: PendingApprovalRowProps) {
   const { approval, values, chosenActionId, actionPair, isEditing, isLast } = props
   const rowTitle = buildRowTitle(approval)
-  const rowMeta = [buildRowMeta(approval), describeDeadline(approval, Date.now())].filter(Boolean).join(' · ')
+  const impact = approval.toolCall ? toolCallImpact(approval.toolCall) : null
+  const impactLabel = impact === 'pays' ? messages().agentRun.toolMovesMoney : impact === 'sends' ? messages().agentRun.toolSendsToPeople : null
+  const rowMeta = [impactLabel, buildRowMeta(approval), describeDeadline(approval, Date.now())].filter(Boolean).join(' · ')
   const isDeclined = actionPair !== null && chosenActionId !== actionPair[0]
   const preview = previewText(approval, values)
   const hasSingleField = approval.fields.length === 1

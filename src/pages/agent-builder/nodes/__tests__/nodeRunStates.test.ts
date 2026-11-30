@@ -119,7 +119,7 @@ describe('buildRunCanvasState', () => {
     expect(runState.nodes.approve_message).toMatchObject({ status: 'waiting', approval: expiring })
     expect(runState.nodes.for_each_place.status).toBe('waiting')
 
-    const toolApproval = approvalFor('write_message', { kind: 'toolCall', toolCall: { callId: 'call-1', name: 'search', provider: 'mcp', tool: 'search', arguments: {}, reason: null } })
+    const toolApproval = approvalFor('write_message', { kind: 'toolCall', toolCall: { callId: 'call-1', name: 'search', provider: 'mcp', tool: 'search', arguments: {}, effects: [], reason: null } })
     const toolEvents = [...beforeLoop, node('node_started', 'write_message', inItem(0)), node('node_paused', 'write_message', inItem(0))]
     expect(buildRunCanvasState(graph, records(toolEvents), [toolApproval]).nodes.write_message.approval).toBe(toolApproval)
   })

@@ -62,6 +62,8 @@ export interface PendingToolCall {
   tool: string | null
   /** The arguments, with secret-looking values hidden. */
   arguments: unknown
+  /** What the call does besides answering, as its plugin declares it: `send`, `pay`, `write`, `read` (graphrt#205); empty when undeclared. */
+  effects: string[]
   /** Why the agent wants to make the call; graphrt does not send one yet. */
   reason: string | null
 }

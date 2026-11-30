@@ -141,6 +141,7 @@ function readToolCall(rawCall: unknown): PendingToolCall | null {
     provider: readText(call, 'provider'),
     tool: readText(call, 'tool'),
     arguments: redactSecrets(call.arguments ?? null),
+    effects: Array.isArray(call.effects) ? call.effects.filter((effect): effect is string => typeof effect === 'string') : [],
     reason: readText(call, 'reason'),
   }
 }

@@ -152,6 +152,7 @@ fn installed_plugin(name: &str) -> InstalledPlugin {
         needs_node_runtime: true,
         nodes: Vec::new(),
         tools: Vec::new(),
+        tool_approvals: Vec::new(),
         config: Vec::new(),
         load_error: None,
         warnings: Vec::new(),

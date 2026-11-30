@@ -1,5 +1,7 @@
+import { toolCallActions } from '@/api/pauseReasons'
 import type { PendingApproval, PendingToolCall } from '@/api/runReviewTypes'
-import { messages } from '@/i18n'
+import { formatNumber, messages } from '@/i18n'
+import { humanizePluginName } from '@/lib/pluginDisplayName'
 
 /**
  * Display text for approval cards and rows: an approval's deadline ("Expires in 2h"), what
@@ -77,4 +79,82 @@ export function summarizeToolArguments(toolArguments: unknown): string {
   return Object.entries(toolArguments as Record<string, unknown>)
     .map(([name, argumentValue]) => `${name}: ${typeof argumentValue === 'string' ? argumentValue : JSON.stringify(argumentValue)}`)
     .join(' · ')
+}
+
+/** What a tool call would do that cannot be taken back: `pays` or `sends` (its plugin's declared effects), else null. */
+export type ToolCallImpact = 'pays' | 'sends'
+
+export function toolCallImpact(toolCall: PendingToolCall): ToolCallImpact | null {
+  const effects = toolCall.effects ?? []
+  if (effects.includes('pay')) return 'pays'
+  if (effects.includes('send')) return 'sends'
+  return null
+}
+
+/** Providers that are not plugins: other agents and MCP servers (`mcp:<name>`). */
+function isPluginProvider(provider: string): boolean {
+  return provider !== 'agents' && !provider.startsWith('mcp:') && provider !== 'mcp'
+}
+
+/**
+ * The plugin a tool call belongs to, as people read it ("Telegram Bot"), or null when the call is
+ * not a plugin's (another agent, an MCP server) or the provider is unknown.
+ */
+export function describeToolPlugin(toolCall: PendingToolCall, displayNames: Readonly<Record<string, string>> = {}): string | null {
+  const provider = toolCall.provider
+  if (!provider || !isPluginProvider(provider)) return null
+  return displayNames[provider] ?? humanizePluginName(provider)
+}
+
+/** "chat_id" / "chatId" → "Chat id": an argument name as a label. */
+export function humanizeArgumentName(name: string): string {
+  const words = name
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .split(/[\s_.-]+/)
+    .filter(Boolean)
+    .map((word) => word.toLowerCase())
+  const text = words.join(' ')
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : name
+}
+
+/** One argument of a tool call, as a label and the value to show. */
+export interface ToolArgumentRow {
+  name: string
+  label: string
+  value: string
+}
+
+/** Names of arguments whose numbers are identifiers or numbers to dial, never grouped (`chat_id`, `phoneNumber`, `zip`). */
+const identifierNamePattern = /(^|[_\s-])id$|[a-z]Id$|^id$|phone|number|code|zip|postal/i
+
+/**
+ * Text as written; a number with the language's digit grouping (1.500.000) unless its name says it
+ * is an identifier; anything else as compact JSON.
+ */
+function describeArgumentValue(name: string, argumentValue: unknown): string {
+  if (typeof argumentValue === 'string') return argumentValue
+  if (typeof argumentValue === 'number' && Number.isFinite(argumentValue) && !identifierNamePattern.test(name)) {
+    return formatNumber(argumentValue, { maximumFractionDigits: 20 })
+  }
+  return typeof argumentValue === 'number' ? String(argumentValue) : JSON.stringify(argumentValue)
+}
+
+/**
+ * The arguments of a tool call as label / value rows, in the order the agent wrote them: text as
+ * it is, amounts with digit grouping (identifiers as written), yes/no as written, lists and objects as compact JSON. Empty for arguments that
+ * are not an object (those are shown as they are).
+ */
+export function toolArgumentRows(toolArguments: unknown): ToolArgumentRow[] {
+  if (!toolArguments || typeof toolArguments !== 'object' || Array.isArray(toolArguments)) return []
+  return Object.entries(toolArguments as Record<string, unknown>).map(([name, argumentValue]) => ({
+    name,
+    label: humanizeArgumentName(name),
+    value: describeArgumentValue(name, argumentValue),
+  }))
+}
+
+/** The title of an action button: Allow / Decline of a tool call in the app's language, a form's own title otherwise. */
+export function approvalActionTitle(approval: PendingApproval, action: { id: string; title: string }): string {
+  if (!approval.toolCall) return action.title
+  return toolCallActions.find((localized) => localized.id === action.id)?.title ?? action.title
 }

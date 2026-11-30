@@ -50,6 +50,7 @@ mod settings;
 mod sideload;
 mod skill_catalog;
 pub(crate) mod source;
+pub mod tool_approvals;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -379,7 +380,50 @@ impl PluginService {
         self.sync_mcp_servers(&snapshot);
         if self.publishes_globally.load(Ordering::SeqCst) {
             active::publish(Some(snapshot));
+            self.publish_auto_approved();
         }
+    }
+
+    /// Publishes the tools the owner lets run without asking (see `tool_approvals`). A read
+    /// failure publishes none, so every tool asks.
+    fn publish_auto_approved(&self) {
+        match tool_approvals::load(&self.db) {
+            Ok(choices) => tool_approvals::publish(choices),
+            Err(error) => {
+                log::warn!("could not read the plugin tools that run without asking, all of them ask: {error}");
+                tool_approvals::publish(tool_approvals::AutoApproved::new());
+            }
+        }
+    }
+
+    /// Lets `tool` of plugin `name` run without asking first (`runs_without_asking: true`), in
+    /// every agent and run, or makes it ask again.
+    ///
+    /// # Errors
+    /// `NotFound` when the plugin is not installed; `InvalidInput` when it has no tool `tool`
+    /// that asks first; `Database` when saving fails.
+    pub async fn set_tool_runs_without_asking(
+        &self,
+        name: &str,
+        tool: &str,
+        runs_without_asking: bool,
+    ) -> AppResult<InstalledPlugin> {
+        let _change = self.changes.lock().await;
+        self.require_installed(name)?;
+        let tool = tool.trim();
+        let asks_first = self.snapshot().plugin(name).is_some_and(|plugin| {
+            tool_approvals::tool_approvals(&plugin.tool_specs, None).iter().any(|approval| approval.tool == tool)
+        });
+        // Making a tool ask again is always allowed (an update may have removed it).
+        if runs_without_asking && !asks_first {
+            return Err(AppError::InvalidInput(format!("plugin {name} has no tool {tool} that asks first")));
+        }
+        tool_approvals::save(&self.db, name, tool, runs_without_asking)?;
+        if self.publishes_globally.load(Ordering::SeqCst) {
+            self.publish_auto_approved();
+        }
+        self.events.send(PluginEvent::PluginsChanged);
+        self.installed(name)
     }
 
     /// Makes Connections > MCP servers match the installed MCP preset plugins.
@@ -512,6 +556,7 @@ impl PluginService {
     pub fn list_installed(&self) -> AppResult<Vec<InstalledPlugin>> {
         let snapshot = self.snapshot();
         let records = settings::install_records(&self.db)?;
+        let auto_approved = tool_approvals::load(&self.db)?;
         let session_display_names = self.session_catalog_display_names();
         snapshot
             .plugins
@@ -547,6 +592,7 @@ impl PluginService {
                     needs_node_runtime: plugin.needs_node,
                     nodes: plugin.nodes(),
                     tools: plugin.tools.clone(),
+                    tool_approvals: tool_approvals::tool_approvals(&plugin.tool_specs, auto_approved.get(&plugin.name)),
                     config,
                     load_error: plugin.load_error.clone(),
                     warnings: plugin.warnings.clone(),
@@ -875,6 +921,8 @@ impl PluginService {
         }
         settings::set_trusted(&self.db, name, false)?;
         settings::save_install_record(&self.db, name, None)?;
+        // A later install asks before every tool again.
+        tool_approvals::forget_plugin(&self.db, name)?;
         self.reload();
         self.events.send(PluginEvent::PluginsChanged);
         Ok(())

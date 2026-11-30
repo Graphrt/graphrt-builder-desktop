@@ -2502,6 +2502,8 @@ impl DeployService {
     /// `limit` (see [`Self::limit_in_agent_file`]), that spending limit and, with a money limit,
     /// the prices it is counted with. Every path that packages an agent goes through here.
     fn agent_bundle(&self, agent: &Agent, limit: Option<SpendingLimit>) -> AppResult<Vec<u8>> {
+        // Plugin tools the owner lets run without asking do so online too.
+        use crate::agent_graph::auto_approve::with_auto_approved;
         let knowledge = crate::knowledge::bundle::knowledge_for_bundle(
             &self.db,
             agent,
@@ -2513,11 +2515,11 @@ impl DeployService {
         let mut builder =
             graphrt_bundle::BundleBuilder::new(deployment_name_for(agent), format!("{}.0.0", agent.current_version))
                 .description(agent.description.clone())
-                .workflow("workflow.yaml", agent.flow_yaml.clone())
+                .workflow("workflow.yaml", with_auto_approved(&agent.flow_yaml)?)
                 .map_err(bundle_error)?;
         for helper in &helpers {
             builder = builder
-                .workflow(&agent_file::helper_path(&helper.id), helper.flow_yaml.clone())
+                .workflow(&agent_file::helper_path(&helper.id), with_auto_approved(&helper.flow_yaml)?)
                 .map_err(bundle_error)?;
         }
         if let Some(knowledge) = &knowledge {

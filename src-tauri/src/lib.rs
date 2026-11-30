@@ -615,6 +615,7 @@ pub fn run() {
             commands::plugins::list_plugin_auto_updates,
             commands::plugins::remove_plugin,
             commands::plugins::set_plugin_trusted,
+            commands::plugins::set_plugin_tool_runs_without_asking,
             commands::plugins::set_plugin_config,
             commands::plugins::delete_plugin_config,
             commands::plugins::browser_runtime_status,

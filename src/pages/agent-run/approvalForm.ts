@@ -1,5 +1,6 @@
 import { allowActionId } from '@/api/pauseReasons'
-import type { ApprovalAnswer, ApprovalField, PendingApproval } from '@/api/runReviewTypes'
+import type { ApprovalAnswer, ApprovalField, PendingApproval, PendingToolCall } from '@/api/runReviewTypes'
+import { describeToolPlugin, toolCallImpact } from './approvalDisplay'
 import { messages } from '@/i18n'
 
 /**
@@ -93,8 +94,18 @@ export function collectAnswersByResumeKey(answers: Array<[PendingApproval, Appro
 }
 
 /** Heading and description of a question: the prompt's first line and the rest, or the step title. */
+/** "Let the agent pay with Xendit?" / "Let the agent send with Telegram Bot?" for a tool that pays or sends, else "Allow send_message?". */
+export function describeToolCallQuestion(toolCall: PendingToolCall): string {
+  const t = messages().agentRun
+  const impact = toolCallImpact(toolCall)
+  const service = describeToolPlugin(toolCall) ?? toolCall.tool ?? toolCall.name
+  if (impact === 'pays') return t.wantsToPayWith(service)
+  if (impact === 'sends') return t.wantsToSendWith(service)
+  return t.allowTool(toolCall.tool ?? toolCall.name)
+}
+
 export function splitApprovalPrompt(approval: PendingApproval): { heading: string; description: string | null } {
-  if (approval.toolCall) return { heading: messages().agentRun.allowTool(approval.toolCall.tool ?? approval.toolCall.name), description: approval.stepTitle ? messages().agentRun.stepWantsTool(approval.stepTitle) : messages().agentRun.theAgentWantsToUseThis }
+  if (approval.toolCall) return { heading: describeToolCallQuestion(approval.toolCall), description: approval.stepTitle ? messages().agentRun.stepWantsTool(approval.stepTitle) : messages().agentRun.theAgentWantsToUseThis }
   const [firstLine, ...otherLines] = (approval.prompt ?? '').split('\n')
   const description = otherLines.join('\n').trim() || null
   if (firstLine.trim()) return { heading: firstLine.trim(), description }

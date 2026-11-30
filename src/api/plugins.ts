@@ -190,6 +190,15 @@ export function setPluginTrusted(name: string, trusted: boolean, approvedPermiss
 }
 
 /**
+ * Lets one tool of a plugin that pays, sends or changes something run without asking first, in
+ * every agent (`runsWithoutAsking: true`), or makes it ask again.
+ */
+export function setPluginToolRunsWithoutAsking(name: string, tool: string, runsWithoutAsking: boolean): Promise<InstalledPlugin> {
+  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.setPluginToolRunsWithoutAsking(name, tool, runsWithoutAsking)
+  return callBackend('set_plugin_tool_runs_without_asking', { name, tool, runsWithoutAsking })
+}
+
+/**
  * Saves a setting the plugin requests (e.g. `WHATSAPP_ACCESS_TOKEN`) in the OS keychain.
  * The value is never read back; the returned plugin only says it is `configured`.
  */
