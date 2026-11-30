@@ -917,8 +917,8 @@ async fn actions_run_the_plugin_with_keychain_settings_only() {
         }
         timings.push(line);
     }
-    eprintln!("TIMINGS\n{}", timings.join("\n"));
-    panic!("EXPERIMENT failures={}\nTIMINGS\n{}", failures.len(), timings.join("\n"));
+    eprintln!("TIMINGS\n{}", timings.join("\n")); }
+    if std::env::var_os("CI").is_some() { panic!("EXPERIMENT failures={}\nTIMINGS\n{}", failures.len(), timings.join("\n")); }
     let fixture = installed_fixture().await;
     trust(&fixture.service, PLUGIN).await.unwrap();
 
