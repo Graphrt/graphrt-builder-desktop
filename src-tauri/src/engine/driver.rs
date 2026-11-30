@@ -119,6 +119,7 @@ impl RunDriver {
         to_store.push(event_json.clone());
         self.store_events(state, &to_store);
         self.note_plugin_session_failure(&event);
+        log_step_timeout(&state.run_id, &event);
         let new_status = self.apply_terminal_event(&state.run_id, event);
         let status = new_status.unwrap_or(RunStatus::Running);
         self.sink.send(self.payload(&state.run_id, state.last_seq, status, event_json));
@@ -319,4 +320,16 @@ fn event_to_json(event: &Event) -> Json {
         fields.remove("snapshot");
     }
     event_json
+}
+
+/// Writes a step that timed out to the log with graphrt's whole message: for a plugin it says
+/// what the host saw (process running or exited, request written and flushed, last output,
+/// stderr tail; graphrt-plugin `timeout-diagnosis`), so a timeout on a user's computer or in
+/// CI can be explained from the log alone.
+fn log_step_timeout(run_id: &str, event: &Event) {
+    if let Event::NodeFailed { node_id, error, error_type, handled, .. } = event {
+        if error_type == "timeout" {
+            log::warn!("run {run_id}: step {node_id} timed out (handled: {handled}): {error}");
+        }
+    }
 }

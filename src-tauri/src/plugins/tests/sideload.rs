@@ -333,3 +333,57 @@ async fn entries_without_source_are_official_and_bad_labels_only_lose_the_label(
     );
     assert!(matches!(fixture.service.repository_url(PLUGIN), Err(AppError::NotFound(_))));
 }
+
+/// A plugin step that gets no answer fails with graphrt-plugin's `timeout-diagnosis` in its
+/// message (process still running, the request written and flushed, stderr), so a timeout in
+/// CI or on a user's computer says what the host saw.
+#[tokio::test]
+async fn a_plugin_that_never_answers_times_out_with_what_the_host_saw() {
+    if !node_is_available() {
+        eprintln!("skipping: node is not on PATH");
+        return;
+    }
+    let script = "import { createInterface } from \"node:readline\";\n\
+        const lines = createInterface({ input: process.stdin });\n\
+        lines.on(\"line\", (line) => {\n\
+          const message = JSON.parse(line);\n\
+          if (message.method === \"initialize\") {\n\
+            process.stdout.write(JSON.stringify({ jsonrpc: \"2.0\", id: message.id, result: { protocol_version: 1 } }) + \"\\n\");\n\
+          } else if (message.method === \"node.run\") {\n\
+            process.stderr.write(\"waiting forever\\n\");\n\
+          }\n\
+        });\n";
+    let manifest = serde_json::json!({
+        "name": "fixture-silent",
+        "version": "1.0.0",
+        "description": "Never answers a step (test fixture)",
+        "runtime": "process",
+        "command": "node",
+        "args": ["plugin.mjs"],
+        "checksums": { "plugin.mjs": super::super::archive::sha256_hex(script.as_bytes()) },
+        "permissions": { "network": false, "secrets": false, "env": [] },
+        "limits": { "timeout_ms": 1000 },
+        "nodes": [{ "kind": "fixture-silent.wait", "title": "Wait", "category": "integration",
+                    "config_schema": { "type": "object" }, "outputs": [{ "name": "data", "type": "object" }] }]
+    });
+    let fixture = Fixture::developer();
+    let picked = tempfile::tempdir().unwrap();
+    let folder = picked.path().join("fixture-silent");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("graphrt-plugin.json"), serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+    std::fs::write(folder.join("plugin.mjs"), script).unwrap();
+    fixture.service.install_local(&path_text(&folder), false).await.unwrap();
+    trust(&fixture.service, "fixture-silent").await.unwrap();
+
+    let error =
+        fixture.service.run_action("fixture-silent", "fixture-silent.wait", serde_json::json!({})).await.unwrap_err();
+
+    let AppError::PluginStepFailed { kind, message } = &error else {
+        panic!("expected a plugin step failure: {error:?}")
+    };
+    eprintln!("{message}");
+    assert_eq!(kind, "timeout");
+    assert!(message.contains("timed out after 1000 ms"), "{message}");
+    assert!(message.contains("still running"), "the process state is in the message: {message}");
+    assert!(message.contains("waiting forever"), "the stderr tail is in the message: {message}");
+}
