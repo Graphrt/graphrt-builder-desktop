@@ -94,7 +94,7 @@ impl Harness {
             .create_agent(NewAgent {
                 name: "Catering assistant".into(),
                 kind: AgentKind::Chatbot,
-                description: "Answer customers".into(),
+                description: crate::chatbot_setup::grounding::TEST_FACTS.into(),
                 flow_yaml: flow_yaml.into(),
             })
             .unwrap();

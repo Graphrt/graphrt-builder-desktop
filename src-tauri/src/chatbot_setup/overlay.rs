@@ -40,18 +40,42 @@ pub struct OverlaidFlow {
 ///
 /// # Errors
 /// `Workflow` when the document cannot be read or written back.
-pub fn overlay_flow(flow_yaml: &str, knowledge_base_ids: &[String]) -> AppResult<OverlaidFlow> {
-    let (workflow, has_retrieval_step) = overlay_in(flow_yaml, knowledge_base_ids, SYS_NAMESPACE)?;
+pub fn overlay_flow(flow_yaml: &str, knowledge_base_ids: &[String], checks_replies: bool) -> AppResult<OverlaidFlow> {
+    let (mut workflow, has_retrieval_step) = overlay_in(flow_yaml, knowledge_base_ids, SYS_NAMESPACE)?;
+    if checks_replies {
+        super::grounding::ground_replies(&mut workflow, SYS_NAMESPACE);
+    }
     let flow_text = workflow.to_json().map_err(|error| AppError::Workflow(error.to_string()))?;
     Ok(OverlaidFlow { flow_text, has_retrieval_step })
 }
 
+/// The flow of a chatbot whose setup was never saved, with its replies checked against the
+/// facts ([`super::grounding`]) and nothing else changed.
+///
+/// # Errors
+/// `Workflow` when the document cannot be read or written back.
+pub fn grounded_flow(flow_yaml: &str, namespace: &str) -> AppResult<String> {
+    let mut workflow = Workflow::parse(flow_yaml).map_err(|error| AppError::Workflow(error.to_string()))?;
+    super::grounding::ground_replies(&mut workflow, namespace);
+    workflow.to_json().map_err(|error| AppError::Workflow(error.to_string()))
+}
+
 /// The texts the online copy reads from `env`: [`BRIEF_SYS_NAME`], [`HANDOFF_RULES_SYS_NAME`]
-/// and [`NO_KNOWLEDGE_SYS_NAME`] (the same names as on this computer).
+/// and [`NO_KNOWLEDGE_SYS_NAME`] (the same names as on this computer), and for the reply check
+/// [`super::grounding::FACTS_NAME`] and [`super::grounding::UNKNOWN_REPLY_NAME`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OnlineTexts {
     pub brief: String,
     pub handoff_rules: String,
+    /// `None` when the setup switched the reply check off.
+    pub reply_check: Option<ReplyCheckTexts>,
+}
+
+/// What the online copy's reply check reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyCheckTexts {
+    pub facts: String,
+    pub unknown_reply: String,
 }
 
 /// Id of the retrieval step the online copy gets when its flow has none of its own.
@@ -83,21 +107,31 @@ pub fn overlay_for_online(
     if !has_retrieval_step && !knowledge_base_ids.is_empty() {
         add_knowledge_step(&mut workflow, knowledge_base_ids, passages)?;
     }
-    let values = [
+    let mut values = vec![
         (BRIEF_SYS_NAME, texts.brief.as_str()),
         (HANDOFF_RULES_SYS_NAME, texts.handoff_rules.as_str()),
         (NO_KNOWLEDGE_SYS_NAME, ""),
     ];
+    if let Some(check) = &texts.reply_check {
+        super::grounding::ground_replies(&mut workflow, ENV_NAMESPACE);
+        values.push((super::grounding::FACTS_NAME, check.facts.as_str()));
+        values.push((super::grounding::UNKNOWN_REPLY_NAME, check.unknown_reply.as_str()));
+    }
+    declare_env(&mut workflow, &values);
+    workflow.to_json().map_err(|error| AppError::Workflow(error.to_string()))
+}
+
+/// Declares `values` as `env` variables of the document, replacing ones of the same name.
+pub(super) fn declare_env(workflow: &mut Workflow, values: &[(&str, &str)]) {
     workflow.env.retain(|declared| values.iter().all(|(name, _)| declared.name != *name));
     for (name, text) in values {
         workflow.env.push(VariableDecl {
-            name: name.to_owned(),
+            name: (*name).to_owned(),
             ty: ValueType::String,
-            value: Some(Value::from(text)),
+            value: Some(Value::from(*text)),
             description: Some("Chatbot setup from Graphrt Desktop".to_owned()),
         });
     }
-    workflow.to_json().map_err(|error| AppError::Workflow(error.to_string()))
 }
 
 /// Inserts [`ONLINE_KNOWLEDGE_STEP`] between `start` and what follows it, and points every
@@ -166,9 +200,9 @@ fn add_after_brief(config: &mut Map<String, Json>, text: &str) {
 }
 
 /// `sys`: values the host gives each reply on this computer.
-const SYS_NAMESPACE: &str = "sys";
+pub(super) const SYS_NAMESPACE: &str = "sys";
 /// `env`: values declared in the document itself (the online copy).
-const ENV_NAMESPACE: &str = "env";
+pub(super) const ENV_NAMESPACE: &str = "env";
 
 fn overlay_in(flow_yaml: &str, knowledge_base_ids: &[String], namespace: &str) -> AppResult<(Workflow, bool)> {
     let mut workflow = Workflow::parse(flow_yaml).map_err(|error| AppError::Workflow(error.to_string()))?;

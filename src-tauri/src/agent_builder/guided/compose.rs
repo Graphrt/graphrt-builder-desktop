@@ -44,14 +44,6 @@ const CHATBOT_ROLE: &str = "You answer a customer's chat message for a business.
 message asks, using the business's own facts. Do what the task says. Reply with only the message to send to the customer. Write your reply in the same language as the customer's \
 message: English if they write English, Indonesian if they write Indonesian, and so on.";
 
-/// The step whose output is a chatbot's reply after the check against the facts.
-const CHECKED_REPLY: &str = "checked_reply";
-/// The step that says whether the reply held only known facts (`true` / `false`).
-const REPLY_KNOWN: &str = "reply_known";
-/// What a chatbot says instead of a reply that states what the facts do not hold.
-const UNKNOWN_REPLY: &str = "Maaf, saya belum punya info itu. Pemilik akan segera membalas. / Sorry, I don't have \
-that information yet; the owner will reply soon.";
-
 /// How a chatbot's steps read the customer's message.
 const CHATBOT_MESSAGE_REFERENCE: &str = "{{#start.message#}}";
 
@@ -465,30 +457,22 @@ impl Builder<'_> {
     }
 
     fn finish(mut self) -> Document {
-        let checks_reply = self.is_chatbot && self.last_write_id.is_some();
-        let hands_over = self.is_chatbot && (!self.plan.job_words.hand_over.is_empty() || checks_reply);
-        if let (true, Some(last_write_id)) = (checks_reply, self.last_write_id.clone()) {
-            self.reply_check_steps(&last_write_id);
-        }
+        // The reply is checked against the facts when it is sent, as every chatbot's is
+        // (`chatbot_setup::grounding`): the flow only writes it.
+        let hands_over = self.is_chatbot && !self.plan.job_words.hand_over.is_empty();
         if hands_over {
-            self.hand_over_step(checks_reply);
+            self.hand_over_step();
         }
         if let (true, Some(last_write_id)) = (self.is_chatbot, &self.last_write_id) {
-            let reply = if checks_reply {
-                format!("{{{{#{CHECKED_REPLY}.output#}}}}")
-            } else {
-                format!("{{{{#{last_write_id}.text#}}}}")
-            };
             self.nodes.push(Node {
                 id: "reply".to_owned(),
                 node_type: "answer".to_owned(),
                 title: Some("Send the reply".to_owned()),
-                config: NodeConfig::Answer { answer: reply },
+                config: NodeConfig::Answer { answer: format!("{{{{#{last_write_id}.text#}}}}") },
             });
         }
         // What the person reads at the end: the last text written, else the last thing found.
         let result = match &self.last_write_id {
-            Some(_) if checks_reply => Some([CHECKED_REPLY.to_owned(), "output".to_owned()]),
             Some(write_id) => Some([write_id.clone(), "text".to_owned()]),
             None => self.results.selectors.iter().rev().flatten().next().cloned(),
         };
@@ -526,77 +510,11 @@ impl Builder<'_> {
 }
 
 impl Builder<'_> {
-    /// A chatbot's reply may state only numbers and currencies the business's facts, the
-    /// customer's message or what earlier steps found hold (graphrt's `grounded` filter): a
-    /// currency they never name is taken out ("$15k" for "15k"), and a reply with a number
-    /// they do not hold becomes [`UNKNOWN_REPLY`] and hands the chat to the owner.
-    fn reply_check_steps(&mut self, reply_id: &str) {
-        let facts = self.plan.job.replace("{%", "{ %").replace("%}", "% }");
-        let mut variables = vec![
-            TemplateVariable { variable: "reply".to_owned(), value_selector: [reply_id.to_owned(), "text".to_owned()] },
-            TemplateVariable {
-                variable: "message".to_owned(),
-                value_selector: ["start".to_owned(), "message".to_owned()],
-            },
-        ];
-        let mut sources = vec!["facts".to_owned(), "message".to_owned()];
-        for (index, selector) in self.found.iter().enumerate() {
-            let name = format!("found_{}", index + 1);
-            variables.push(TemplateVariable { variable: name.clone(), value_selector: selector.clone() });
-            sources.push(name);
-        }
-        let check = format!(
-            "{{% set facts %}}{{% raw %}}{facts}{{% endraw %}}{{% endset %}}{{% set checked = reply | grounded([{}]) %}}",
-            sources.join(", ")
-        );
-        let unknown = UNKNOWN_REPLY.replace('\'', "\\'");
-        self.nodes.push(Node {
-            id: CHECKED_REPLY.to_owned(),
-            node_type: "template-transform".to_owned(),
-            title: Some("Check the reply against the business's facts".to_owned()),
-            config: NodeConfig::Shorten {
-                template: format!("{check}{{{{ checked if checked else '{unknown}' }}}}"),
-                variables: variables.clone(),
-            },
-        });
-        self.nodes.push(Node {
-            id: REPLY_KNOWN.to_owned(),
-            node_type: "template-transform".to_owned(),
-            title: Some("Does the reply hold only known facts?".to_owned()),
-            config: NodeConfig::Shorten {
-                template: format!("{check}{{{{ 'true' if checked else 'false' }}}}"),
-                variables,
-            },
-        });
-    }
-
     /// For a chatbot whose job says when the owner takes over: a model step that answers
     /// yes or no for the customer's message, and the `handoff` / `handoff_reason` outputs
     /// the app reads to stop the bot and call the owner (as the full path's chatbots do).
-    fn hand_over_step(&mut self, checks_reply: bool) {
+    fn hand_over_step(&mut self) {
         let rule = self.plan.job_words.hand_over.clone();
-        if rule.is_empty() {
-            // Only the reply check hands over: when the reply states what the facts do not hold.
-            self.nodes.push(Node {
-                id: HANDOFF.to_owned(),
-                node_type: "template-transform".to_owned(),
-                title: Some("Hand over to the owner?".to_owned()),
-                config: NodeConfig::Shorten {
-                    template: "{{ 'false' if known == 'true' else 'true' }}".to_owned(),
-                    variables: vec![TemplateVariable {
-                        variable: "known".to_owned(),
-                        value_selector: [REPLY_KNOWN.to_owned(), "output".to_owned()],
-                    }],
-                },
-            });
-            self.nodes.push(Node {
-                id: HANDOFF_REASON.to_owned(),
-                node_type: "template-transform".to_owned(),
-                title: Some("Why the owner takes over".to_owned()),
-                config: NodeConfig::Shorten { template: "owner_needed".to_owned(), variables: Vec::new() },
-            });
-            return;
-        }
         self.nodes.push(Node {
             id: "decide_handoff".to_owned(),
             node_type: "llm".to_owned(),
@@ -629,20 +547,11 @@ impl Builder<'_> {
             node_type: "template-transform".to_owned(),
             title: Some("Hand over to the owner?".to_owned()),
             config: NodeConfig::Shorten {
-                template: if checks_reply {
-                    "{{ 'true' if 'yes' in answer | lower or known != 'true' else 'false' }}".to_owned()
-                } else {
-                    "{{ 'true' if 'yes' in answer | lower else 'false' }}".to_owned()
-                },
-                variables: std::iter::once(TemplateVariable {
+                template: "{{ 'true' if 'yes' in answer | lower else 'false' }}".to_owned(),
+                variables: vec![TemplateVariable {
                     variable: "answer".to_owned(),
                     value_selector: ["decide_handoff".to_owned(), "text".to_owned()],
-                })
-                .chain(checks_reply.then(|| TemplateVariable {
-                    variable: "known".to_owned(),
-                    value_selector: [REPLY_KNOWN.to_owned(), "output".to_owned()],
-                }))
-                .collect(),
+                }],
             },
         });
         self.nodes.push(Node {
@@ -801,64 +710,25 @@ mod tests {
     }
 
     /// Node types of the document's steps, without `start` and `end`.
-    /// A chatbot's steps: its reply, the check against the facts and the hand-over it decides.
-    const CHECKED_CHATBOT_STEPS: [&str; 6] =
-        ["llm", "template-transform", "template-transform", "template-transform", "template-transform", "answer"];
+    /// A chatbot's steps: its reply and the answer that sends it.
+    const CHATBOT_STEPS: [&str; 2] = ["llm", "answer"];
 
-    #[tokio::test]
-    async fn a_chatbot_reply_states_only_what_the_facts_hold_and_hands_over_otherwise() {
+    #[test]
+    fn a_guided_chatbot_reply_is_checked_when_it_is_sent_like_every_chatbots() {
         let mut plan = plan_from(
             r#"{"steps": [{"kind": "write", "title": "Reply", "instruction": "Answer the question."}]}"#,
             true,
         );
         plan.job = "A chatbot for my laundry shop: express 15k per kg, pickup between 9 and 18.".to_owned();
         let yaml = workflow_yaml(&plan, &local_model(), AgentKind::Chatbot).unwrap();
-        assert!(yaml.contains("{{#checked_reply.output#}}"), "the answer sends the checked reply: {yaml}");
-        let document: serde_json::Value = serde_saphyr::from_str(yaml.split_once('\n').unwrap().1).unwrap();
+        assert!(!yaml.contains("grounded"), "the flow itself has no check of its own: {yaml}");
+        let overlaid = crate::chatbot_setup::overlay::overlay_flow(&yaml, &[], true).unwrap().flow_text;
+        let document: serde_json::Value = serde_json::from_str(&overlaid).unwrap();
         let nodes = document["graph"]["nodes"].as_array().unwrap();
-        let template_of = |id: &str| {
-            nodes.iter().find(|node| node["id"] == id).and_then(|node| node["template"].as_str()).unwrap().to_owned()
-        };
-        async fn render(template: &str, reply: &str) -> String {
-            let flow = format!(
-                r#"version: "1"
-name: check
-graph:
-  nodes:
-    - id: start
-      type: start
-      variables:
-        - {{ variable: reply, type: paragraph, required: true }}
-        - {{ variable: message, type: paragraph, required: true }}
-    - id: check
-      type: template-transform
-      template: {template}
-      variables:
-        - {{ variable: reply, value_selector: [start, reply] }}
-        - {{ variable: message, value_selector: [start, message] }}
-    - id: end
-      type: end
-      outputs:
-        - {{ variable: output, value_selector: [check, output] }}
-  edges:
-    - {{ source: start, target: check }}
-    - {{ source: check, target: end }}
-"#,
-                template = serde_json::to_string(template).unwrap()
-            );
-            let graph = crate::flow::compile_flow(&flow).unwrap();
-            let engine = graphrt_core::Engine::new(std::sync::Arc::new(graph));
-            let input = graphrt_core::RunInput::new().input("reply", reply).input("message", "How much is express?");
-            match engine.run_to_end(input).await {
-                graphrt_core::Event::RunSucceeded { outputs, .. } => outputs["output"].to_text(),
-                other => panic!("{other:?}"),
-            }
-        }
-        assert_eq!(render(&template_of("checked_reply"), "Express is $15k per kg.").await, "Express is 15k per kg.");
-        assert_eq!(render(&template_of("checked_reply"), "Express is 20k per kg.").await, UNKNOWN_REPLY);
-        assert_eq!(render(&template_of("reply_known"), "Express is 20k per kg.").await, "false");
-        assert_eq!(render(&template_of("reply_known"), "Pickup is 9am to 6pm.").await, "true");
-        assert_eq!(template_of("handoff"), "{{ 'false' if known == 'true' else 'true' }}");
+        let reply = nodes.iter().find(|node| node["type"] == "llm").unwrap();
+        let grounding = &reply["grounding"];
+        assert_eq!(grounding["facts"][0], serde_json::json!(["sys", "chatbot_facts"]), "{overlaid}");
+        assert_eq!(grounding["fallback"], "{{#sys.chatbot_unknown_reply#}}");
     }
 
     fn step_types(yaml: &str) -> Vec<String> {
@@ -1027,9 +897,8 @@ graph:
         let yaml = workflow_yaml(&plan, &local_model(), AgentKind::Chatbot).unwrap();
         let summary = flow::summarize_flow(&yaml).unwrap_or_else(|error| panic!("{error}\n{yaml}"));
         assert_eq!(summary.inputs[0].name, "message");
-        assert_eq!(step_types(&yaml), CHECKED_CHATBOT_STEPS, "{yaml}");
-        // The reply step's text is checked, then sent.
-        assert!(yaml.contains("- write_1\n") && yaml.contains("{{#checked_reply.output#}}"), "{yaml}");
+        assert_eq!(step_types(&yaml), CHATBOT_STEPS, "{yaml}");
+        assert!(yaml.contains("- write_1\n") && yaml.contains("{{#write_1.text#}}"), "{yaml}");
     }
 
     #[test]
@@ -1043,7 +912,7 @@ graph:
         plan.job = "Answer questions for my bakery (brownies 50k, cheesecake 120k).".to_owned();
         let yaml = workflow_yaml(&plan, &local_model(), AgentKind::Chatbot).unwrap();
         flow::summarize_flow(&yaml).unwrap_or_else(|error| panic!("{error}\n{yaml}"));
-        assert_eq!(step_types(&yaml), CHECKED_CHATBOT_STEPS, "{yaml}");
+        assert_eq!(step_types(&yaml), CHATBOT_STEPS, "{yaml}");
         assert!(yaml.contains("- write_2\n") && !yaml.contains("write_1"), "{yaml}");
         let notes = yaml.find("- Answer: We are open").unwrap_or_else(|| panic!("{yaml}"));
         let prices = yaml.find("- Answer: Our brownies").unwrap_or_else(|| panic!("{yaml}"));

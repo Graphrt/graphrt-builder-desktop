@@ -31,6 +31,12 @@ export interface ChatbotSettings {
   knowledgeBaseIds: string[]
   /** Connected channels switched off for this chatbot. */
   disabledChannels: string[]
+  /**
+   * "Only state what my facts and knowledge say": every reply is checked against the owner's own words,
+   * the knowledge it was written from and what lookups found (`src-tauri/src/chatbot_setup/grounding.rs`).
+   * On by default.
+   */
+  checksReplies: boolean
 }
 
 export interface ChatbotChannel {

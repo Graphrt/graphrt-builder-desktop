@@ -5,9 +5,9 @@ import { getKnowledgeBase, listKnowledgeBases } from '@/api/knowledge'
 import type { KnowledgeBase, KnowledgeBaseDetail } from '@/api/knowledgeTypes'
 import { toErrorMessage } from '@/lib/errors'
 
-/** Same persona, rules and channels (knowledge is saved on its own, at once). */
+/** Same persona, rules, reply check and channels (knowledge is saved on its own, at once). */
 function hasSameFormFields(first: ChatbotSettings, second: ChatbotSettings): boolean {
-  const formFields = (settings: ChatbotSettings) => JSON.stringify([settings.persona, settings.handoffRules, [...settings.disabledChannels].sort()])
+  const formFields = (settings: ChatbotSettings) => JSON.stringify([settings.persona, settings.handoffRules, settings.checksReplies, [...settings.disabledChannels].sort()])
   return formFields(first) === formFields(second)
 }
 

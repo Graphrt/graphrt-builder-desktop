@@ -146,7 +146,7 @@ impl Base {
             .create_agent(NewAgent {
                 name: "Toko Kue".into(),
                 kind: AgentKind::Chatbot,
-                description: "Answers customers".into(),
+                description: crate::chatbot_setup::grounding::TEST_FACTS.into(),
                 flow_yaml: flow_yaml.into(),
             })
             .unwrap();

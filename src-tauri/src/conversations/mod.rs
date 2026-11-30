@@ -90,6 +90,8 @@ const EMPTY_REPLY_NOTICE: &str =
     "The bot could not answer · its reply was empty. Check the steps that write the answer";
 /// Hand-off reason recorded when a customer writes while the Inbox switch has the bot paused.
 pub const BOT_PAUSED_REASON: &str = "bot_paused";
+/// Message metadata of a bot reply the check against the facts changed: `{draft, leftOut, fellBack}`.
+pub const REPLY_CHECK_KEY: &str = "replyCheck";
 /// Hand-off reason recorded when the bot's steps stopped to wait for an approval.
 pub const BOT_NEEDS_APPROVAL_REASON: &str = "bot_needs_approval";
 /// Seconds between two "typing" signs while the bot works (Telegram shows one for five).
@@ -670,6 +672,13 @@ impl ConversationManager {
         let mut turn =
             run_bot_turn(&engine, env, conversation, model_text, &sys_values, &customer_turn.files, &on_draft).await?;
         turn.citations = prepared.citations(&turn.retrieved_sources);
+        // A reply that held nothing the facts hold, or only said it does not know or that the
+        // owner will answer, went out as "I don't have that information yet": the owner answers
+        // it (`chatbot_setup::grounding`). A reply that also states facts keeps the chat with the bot.
+        let fell_back = turn.reply_check.as_ref().is_some_and(|check| check.fell_back);
+        if fell_back && prepared.unknown_hands_over && turn.handoff.is_none() {
+            turn.handoff = Some(bot::Handoff { reason: Some(bot::NOT_SURE_REASON.to_owned()) });
+        }
         if let (Some(rules), Some(handoff)) = (prepared.handoff_rules, turn.handoff.as_ref()) {
             if !rules.allows(handoff.reason.as_deref()) {
                 log::info!(
@@ -697,7 +706,23 @@ impl ConversationManager {
         let files = self.reply_files(&conversation, &turn.produced_file_references).await;
         let blocks = visuals::validated_blocks(&turn.visuals, &conversation.id);
         let reply = match attachments::bot_reply(&turn.reply_text, &turn.citations, &files) {
-            Some(reply) => Some(reply),
+            Some((text, mut metadata)) => {
+                if let (Some(check), Some(fields)) = (&turn.reply_check, metadata.as_object_mut()) {
+                    // For the owner in the Inbox: what the bot wanted to say and what was left out.
+                    fields.insert(
+                        REPLY_CHECK_KEY.into(),
+                        json!({
+                            "draft": check.draft,
+                            "leftOut": check.left_out,
+                            "fellBack": check.fell_back,
+                            "admitsUnknown": check.admits_unknown,
+                            "confirmed": check.confirmed,
+                            "checkTokens": check.check_tokens.map(|(prompt, completion)| json!([prompt, completion])),
+                        }),
+                    );
+                }
+                Some((text, metadata))
+            }
             // Only blocks: nothing to say and no files, but the blocks are the answer.
             None if !blocks.is_empty() => Some((String::new(), json!({}))),
             None => None,

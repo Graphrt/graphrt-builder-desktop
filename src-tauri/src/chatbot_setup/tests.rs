@@ -189,7 +189,7 @@ fn create_chatbot(db: &Database, flow_yaml: &str) -> Agent {
     db.create_agent(NewAgent {
         name: "Catering assistant".into(),
         kind: AgentKind::Chatbot,
-        description: "Answer customers".into(),
+        description: crate::chatbot_setup::grounding::TEST_FACTS.into(),
         flow_yaml: flow_yaml.into(),
     })
     .unwrap()
@@ -217,6 +217,7 @@ fn persona_settings() -> ChatbotSettings {
         handoff_rules: HandoffRules { sounds_upset: false, ..HandoffRules::default() },
         knowledge_base_ids: Vec::new(),
         disabled_channels: Vec::new(),
+        checks_replies: true,
     }
 }
 
@@ -406,7 +407,7 @@ fn channels_show_connection_and_the_owners_switch() {
 #[test]
 fn overlay_adds_references_and_points_retrieval_at_attached_knowledge() {
     let flow = RETRIEVAL_FLOW.replace("DATASET", "Old");
-    let attached = overlay::overlay_flow(&flow, &["kb_1".to_owned()]).unwrap();
+    let attached = overlay::overlay_flow(&flow, &["kb_1".to_owned()], true).unwrap();
     assert!(attached.has_retrieval_step);
     let document: Json = serde_json::from_str(&attached.flow_text).unwrap();
     let nodes = document["graph"]["nodes"].as_array().unwrap();
@@ -416,7 +417,7 @@ fn overlay_adds_references_and_points_retrieval_at_attached_knowledge() {
     assert_eq!(system_text, "{{#sys.chatbot_brief#}}\n\nAnswer only from: {{#context#}}");
     crate::flow::compile_flow(&attached.flow_text).unwrap();
 
-    let detached = overlay::overlay_flow(&flow, &[]).unwrap();
+    let detached = overlay::overlay_flow(&flow, &[], true).unwrap();
     let document: Json = serde_json::from_str(&detached.flow_text).unwrap();
     let look_up = document["graph"]["nodes"].as_array().unwrap().iter().find(|node| node["id"] == "look_up").unwrap();
     assert_eq!(look_up["query_variable_selector"], serde_json::json!(["sys", "chatbot_no_knowledge"]));
@@ -511,6 +512,7 @@ fn citations_merge_pages_per_file_and_keep_files_without_pages_plain() {
         handoff_rules: None,
         host_sources: vec![source("menu.pdf", &[12]), source("faq.md", &[])],
         cited_knowledge_base_ids: vec!["kb_1".into()],
+        unknown_hands_over: true,
     };
     let retrieved = [source("menu.pdf", &[3]), source("menu.pdf", &[12, 13]), source("faq.md", &[])];
     assert_eq!(prepared.citations(&retrieved), ["menu.pdf · p3, p12, p13", "faq.md"]);
@@ -574,12 +576,26 @@ fn a_setup_that_changes_the_answers_is_a_new_version_and_a_channel_switch_is_not
 async fn the_online_copy_carries_the_setup_of_its_version_and_graphrt_runs_it() {
     let harness = harness(&["Halo."]);
     let agent = create_chatbot(&harness.db, REPLY_FLOW);
-    assert_eq!(flow_for_online(&harness.db, &agent).unwrap(), agent.flow_yaml, "never saved: the flow as built");
+    let checks_online = crate::deploy::online_tools_check_replies();
+    // Never saved: the flow as built (its reply checked against what the owner asked for, once
+    // the pinned graphrt tools know how).
+    let never_saved_flow = flow_for_online(&harness.db, &agent).unwrap();
+    if checks_online {
+        let never_saved: serde_json::Value = serde_json::from_str(&never_saved_flow).unwrap();
+        let reply_step = &never_saved["graph"]["nodes"][1];
+        assert_eq!(reply_step["prompt_template"][0]["text"], "Answer the customer.", "no brief: {never_saved}");
+        assert_eq!(reply_step["grounding"]["facts"][0], serde_json::json!(["env", "chatbot_facts"]));
+        assert_eq!(never_saved["env"][0]["value"], crate::chatbot_setup::grounding::TEST_FACTS);
+    } else {
+        assert_eq!(never_saved_flow, agent.flow_yaml, "never saved: the flow as built");
+    }
 
     save_chatbot_settings(&harness.db, &agent.id, persona_settings(), &nothing_connected).unwrap();
     let latest = harness.db.get_agent(&agent.id).unwrap();
     let version_one = Agent { current_version: 1, ..latest.clone() };
-    assert_eq!(flow_for_online(&harness.db, &version_one).unwrap(), agent.flow_yaml, "version 1 had no setup");
+    let at_version_one = flow_for_online(&harness.db, &version_one).unwrap();
+    assert!(!at_version_one.contains("chatbot_brief"), "version 1 had no setup");
+    assert_eq!(at_version_one.contains("grounding"), checks_online);
 
     let online_flow = flow_for_online(&harness.db, &latest).unwrap();
     let document: Json = serde_json::from_str(&online_flow).unwrap();
@@ -593,6 +609,7 @@ async fn the_online_copy_carries_the_setup_of_its_version_and_graphrt_runs_it() 
     let brief = env.iter().find(|variable| variable["name"] == "chatbot_brief").unwrap();
     assert!(brief["value"].as_str().unwrap().contains("{{#env.SECRET#}} stays literal."), "{brief}");
     assert!(online_flow.contains("chatbot_handoff_rules") && online_flow.contains("chatbot_no_knowledge"));
+    assert_eq!(online_flow.contains("chatbot_unknown_reply"), checks_online);
     assert!(!online_flow.contains("#sys.chatbot"), "nothing reads a value only this app gives");
 
     // graphrt runs the online document on its own (a chatbot whose setup was never saved here).

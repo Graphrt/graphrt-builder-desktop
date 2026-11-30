@@ -77,6 +77,62 @@ pub struct BotTurn {
     pub produced_file_references: Vec<String>,
     /// UI blocks the turn produced, not yet validated (see `super::visuals`).
     pub visuals: Vec<Json>,
+    /// What the reply check did, when a step's reply was checked against the facts and it
+    /// left something out, asked the model, or the reply says it does not know
+    /// (`crate::chatbot_setup::grounding`).
+    pub reply_check: Option<ReplyCheck>,
+}
+
+/// A reply the check against the facts changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyCheck {
+    /// The reply as the model wrote it.
+    pub draft: String,
+    /// The sentences left out, each with why.
+    pub left_out: Vec<String>,
+    /// Nothing the facts hold was left: the customer got "I don't have that information yet".
+    pub fell_back: bool,
+    /// The reply says it does not know something the customer asked.
+    pub admits_unknown: bool,
+    /// Sentences the model confirmed after the words check doubted them.
+    pub confirmed: Vec<String>,
+    /// Tokens of the confirming call (prompt, completion), when there was one.
+    pub check_tokens: Option<(u64, u64)>,
+}
+
+impl ReplyCheck {
+    /// Reads the outputs of an `llm` step with `grounding`; `None` when it left nothing out.
+    fn from_outputs(outputs: &graphrt_core::Variables) -> Option<Self> {
+        let fell_back = match outputs.get("grounded")? {
+            Value::Bool(grounded) => !grounded,
+            _ => return None,
+        };
+        let left_out: Vec<String> = match outputs.get("unsupported").map(Value::to_json) {
+            Some(Json::Array(items)) => items
+                .iter()
+                .filter_map(|item| {
+                    let sentence = item.get("sentence")?.as_str()?;
+                    let reason = item.get("reason").and_then(Json::as_str).unwrap_or_default();
+                    Some(format!("{sentence} ({reason})"))
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let confirmed: Vec<String> = match outputs.get("confirmed").map(Value::to_json) {
+            Some(Json::Array(items)) => items.iter().filter_map(|item| item.as_str().map(str::to_owned)).collect(),
+            _ => Vec::new(),
+        };
+        let check_tokens = outputs.get("check_usage").map(Value::to_json).map(|usage| {
+            let tokens = |name: &str| usage.get(name).and_then(Json::as_u64).unwrap_or(0);
+            (tokens("prompt_tokens"), tokens("completion_tokens"))
+        });
+        let admits_unknown = matches!(outputs.get("unknown"), Some(Value::Bool(true)));
+        if !fell_back && !admits_unknown && left_out.is_empty() && check_tokens.is_none() {
+            return None;
+        }
+        let draft = outputs.get("draft").map(Value::to_text).unwrap_or_default();
+        Some(Self { draft, left_out, fell_back, admits_unknown, confirmed, check_tokens })
+    }
 }
 
 /// Where one passage the bot was given comes from.
@@ -155,6 +211,7 @@ pub async fn run_bot_turn(
         .collect();
     let mut retrieved_sources = Vec::new();
     let mut step_visuals: Vec<Json> = Vec::new();
+    let mut reply_check: Option<ReplyCheck> = None;
     let mut stream = engine.run(run_input);
 
     let mut assembled_reply = String::new();
@@ -183,6 +240,9 @@ pub async fn run_bot_turn(
                         retrieved_sources.extend(items.iter().filter_map(RetrievedSource::from_result_item));
                     }
                 }
+                if let Some(check) = ReplyCheck::from_outputs(&step_outputs) {
+                    reply_check = Some(check);
+                }
                 if let Some(step_files) = step_outputs.get(STEP_FILES_OUTPUT) {
                     add_file_references(&mut produced_file_references, &step_files.to_json());
                 }
@@ -209,6 +269,7 @@ pub async fn run_bot_turn(
     let mut turn = collect_turn(assembled_reply, &outputs, Json::Object(variables));
     turn.retrieved_sources = retrieved_sources;
     turn.produced_file_references = produced_file_references;
+    turn.reply_check = reply_check;
     let output_visuals: Vec<Json> = outputs.values().flat_map(ui_blocks_in).collect();
     turn.visuals = if output_visuals.is_empty() { step_visuals } else { output_visuals };
     Ok(turn)
@@ -307,6 +368,7 @@ fn collect_turn(assembled_reply: String, outputs: &IndexMap<String, Value>, vari
         citations: Vec::new(),
         produced_file_references: Vec::new(),
         visuals: Vec::new(),
+        reply_check: None,
     }
 }
 

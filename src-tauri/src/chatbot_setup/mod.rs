@@ -24,6 +24,7 @@
 //! into its workflow ([`flow_for_online`]). Switching a channel off is not a version.
 
 pub mod brief;
+pub mod grounding;
 pub mod overlay;
 pub mod reply;
 #[cfg(test)]
@@ -125,7 +126,7 @@ impl HandoffRules {
 }
 
 /// Everything the owner sets on the chatbot setup screen.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ChatbotSettings {
     pub persona: ChatbotPersona,
@@ -134,6 +135,20 @@ pub struct ChatbotSettings {
     pub knowledge_base_ids: Vec<String>,
     /// Connected channels the owner switched off for this chatbot.
     pub disabled_channels: Vec<String>,
+    /// "Check replies against the facts" ([`grounding`]); on unless the owner switches it off.
+    pub checks_replies: bool,
+}
+
+impl Default for ChatbotSettings {
+    fn default() -> Self {
+        Self {
+            persona: ChatbotPersona::default(),
+            handoff_rules: HandoffRules::default(),
+            knowledge_base_ids: Vec::new(),
+            disabled_channels: Vec::new(),
+            checks_replies: true,
+        }
+    }
 }
 
 /// A customer channel as shown under "Where it answers".
@@ -219,6 +234,7 @@ fn changes_answers(saved: &ChatbotSettings, next: &ChatbotSettings) -> bool {
     saved.persona != next.persona
         || saved.handoff_rules != next.handoff_rules
         || saved.knowledge_base_ids != next.knowledge_base_ids
+        || saved.checks_replies != next.checks_replies
 }
 
 /// The workflow the online copy (or an exported agent file) runs for `agent` at its
@@ -227,7 +243,9 @@ fn changes_answers(saved: &ChatbotSettings, next: &ChatbotSettings) -> bool {
 /// whose setup was never saved by then.
 ///
 /// A flow without a retrieval step gets one for the attached knowledge (on this computer the
-/// host looks the passages up), so the online copy answers from the same knowledge.
+/// host looks the passages up), so the online copy answers from the same knowledge. Its replies
+/// are checked against the facts as here once the pinned graphrt tools know how
+/// ([`crate::deploy::online_tools_check_replies`], graphrt 0.6.6 and later).
 ///
 /// # Errors
 /// `Workflow` when the flow cannot be overlaid; `Serialization` for a corrupt stored setup.
@@ -236,15 +254,40 @@ pub fn flow_for_online(db: &Database, agent: &Agent) -> AppResult<String> {
         return Ok(agent.flow_yaml.clone());
     }
     let Some(stored) = db.chatbot_setup_at_version(&agent.id, agent.current_version)? else {
-        return Ok(agent.flow_yaml.clone());
+        // Never saved: the flow as it is, with its replies checked against the owner's words.
+        if !crate::deploy::online_tools_check_replies() {
+            return Ok(agent.flow_yaml.clone());
+        }
+        let mut workflow =
+            graphrt_core::Workflow::parse(&agent.flow_yaml).map_err(|error| AppError::Workflow(error.to_string()))?;
+        if grounding::ground_replies(&mut workflow, overlay::ENV_NAMESPACE).is_empty() {
+            return Ok(agent.flow_yaml.clone());
+        }
+        let facts = grounding::owner_facts(db, agent, "")?;
+        let unknown = grounding::unknown_reply(None, HandoffRules::default().not_in_knowledge);
+        overlay::declare_env(
+            &mut workflow,
+            &[(grounding::FACTS_NAME, &facts), (grounding::UNKNOWN_REPLY_NAME, &unknown)],
+        );
+        return workflow.to_json().map_err(|error| AppError::Workflow(error.to_string()));
     };
     let settings: ChatbotSettings = serde_json::from_value(stored)?;
     let knowledge_bases = reply::attached_knowledge_bases(db, &settings)?;
     let passages = reply::passage_count(&knowledge_bases);
     let knowledge_base_ids: Vec<String> = knowledge_bases.into_iter().map(|base| base.id).collect();
+    // The pinned graphrt tools must know `grounding`; older ones run the reply unchecked.
+    let reply_check = match settings.checks_replies && crate::deploy::online_tools_check_replies() {
+        true => Some(overlay::ReplyCheckTexts {
+            facts: grounding::owner_facts(db, agent, &settings.persona.instructions)?,
+            // Online there is no host to guess the customer's language for each reply.
+            unknown_reply: grounding::unknown_reply(None, settings.handoff_rules.not_in_knowledge),
+        }),
+        false => None,
+    };
     let texts = overlay::OnlineTexts {
         brief: brief::chatbot_brief(&settings, None),
         handoff_rules: brief::handoff_rules_text(&settings.handoff_rules),
+        reply_check,
     };
     overlay::overlay_for_online(&agent.flow_yaml, &knowledge_base_ids, &texts, passages)
 }
@@ -317,6 +360,7 @@ fn default_settings(agent: &Agent, knowledge_bases: &[StoredKnowledgeBase]) -> C
         handoff_rules: HandoffRules::default(),
         knowledge_base_ids,
         disabled_channels: Vec::new(),
+        checks_replies: true,
     }
 }
 
@@ -339,7 +383,13 @@ fn normalize_settings(db: &Database, settings: ChatbotSettings) -> AppResult<Cha
         .filter(|channel| CUSTOMER_CHANNELS.iter().any(|(known, _)| known == channel))
         .collect();
     disabled_channels.dedup();
-    Ok(ChatbotSettings { persona, handoff_rules: settings.handoff_rules, knowledge_base_ids, disabled_channels })
+    Ok(ChatbotSettings {
+        persona,
+        handoff_rules: settings.handoff_rules,
+        knowledge_base_ids,
+        disabled_channels,
+        checks_replies: settings.checks_replies,
+    })
 }
 
 fn bounded_text(text: &str, max_chars: usize, what: &str) -> AppResult<String> {
