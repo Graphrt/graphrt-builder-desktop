@@ -2,6 +2,7 @@ mod abilities;
 mod approvals;
 mod chosen_file_inputs;
 mod event_storage;
+mod live_azure_openai;
 mod review_flow;
 mod skills_and_learning;
 mod trusted_lookups;
