@@ -105,7 +105,7 @@ mod tests {
     }
 
     fn spec(name: &str, parameters: Value) -> ToolSpec {
-        ToolSpec { name: name.into(), description: format!("{name} tool"), parameters }
+        ToolSpec { name: name.into(), description: format!("{name} tool"), parameters, effects: Vec::new() }
     }
 
     #[test]

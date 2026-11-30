@@ -320,6 +320,7 @@ fn tools_and_images_are_capability_errors_for_every_new_cli() {
         name: "search".into(),
         description: "Search".into(),
         parameters: serde_json::json!({"type": "object"}),
+        effects: Vec::new(),
     };
     for cli in NEW_CLIS {
         let request = ChatRequest::new("default", vec![Message::user("Find it")])
