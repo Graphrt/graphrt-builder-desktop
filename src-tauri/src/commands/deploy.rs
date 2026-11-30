@@ -12,6 +12,7 @@ use crate::deploy::google_cloud::{self, ConsolePage, GoogleProject};
 use crate::deploy::online::{OnlineFeatures, OwnServerInstructions};
 use crate::deploy::phone::{DevicePairing, LiveFeatures, OnlineTarget, PairedDevice};
 use crate::deploy::providers::{DeployAccountInput, DeployProvider};
+use crate::deploy::runtime_update::{RuntimeUpdatePlan, RuntimeUpdateResult};
 use crate::deploy::{
     CliInfo, DeployAccount, DeployOptions, DeployOutcome, DeployReview, DeployedVersion, DeploymentView, OnlineRuns,
     OwnServerView, RotatedApiKey,
@@ -200,6 +201,37 @@ pub async fn manage_agent_deployment(
 #[tauri::command]
 pub async fn rotate_deployment_api_key(state: State<'_, AppState>, agent_id: String) -> AppResult<RotatedApiKey> {
     state.deploy.rotate_api_key(agent_id.trim()).await
+}
+
+/// The plugin tools that declare `send` or `pay`, by plugin name.
+fn sending_tools(state: &AppState) -> crate::agent_graph::auto_approve::SendingTools {
+    use graphrt_core::tool::ToolEffect;
+    state
+        .plugins
+        .tool_specs()
+        .into_iter()
+        .map(|(plugin, specs)| {
+            let sending = specs
+                .into_iter()
+                .filter(|spec| spec.effects.iter().any(|effect| matches!(effect, ToolEffect::Send | ToolEffect::Pay)))
+                .map(|spec| spec.name)
+                .collect();
+            (plugin, sending)
+        })
+        .collect()
+}
+
+/// What "Update" would do for an online agent: the graphrt it moves to and what changes for it.
+#[tauri::command]
+pub fn plan_runtime_update(state: State<'_, AppState>, agent_id: String) -> AppResult<RuntimeUpdatePlan> {
+    state.deploy.plan_runtime_update(agent_id.trim(), &sending_tools(&state))
+}
+
+/// "Update": moves the online agent to the graphrt of this app's tools (same agent version),
+/// and back to the old version when the new one does not answer.
+#[tauri::command]
+pub async fn update_agent_runtime(state: State<'_, AppState>, agent_id: String) -> AppResult<RuntimeUpdateResult> {
+    state.deploy.update_runtime(agent_id.trim()).await
 }
 
 #[tauri::command]

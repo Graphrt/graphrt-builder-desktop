@@ -29,6 +29,7 @@ function outcome(memoryKept: boolean | null, memoryUnconfirmed = false): DeployO
       hasApiKey: true,
       features: noOnlineFeatures,
       place: null,
+      runtime: { kind: 'current', version: '0.7.0' },
     },
     apiKey: null,
     workflow: 'agent',

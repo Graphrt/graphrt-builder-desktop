@@ -26,6 +26,8 @@ import type {
   OwnServerView,
   PairedDevice,
   RotatedApiKey,
+  RuntimeUpdatePlan,
+  RuntimeUpdateResult,
 } from './deployTypes'
 import { sampleDeployBackend, subscribeToSampleDeployEvents } from './sampleBackend/deploy'
 import { samplePhoneAccessBackend } from './sampleBackend/phoneAccess'
@@ -159,6 +161,19 @@ export function manageAgentDeployment(agentId: string, action: ManageAction): Pr
  */
 export function rotateDeploymentApiKey(agentId: string): Promise<RotatedApiKey> {
   return useSample() ? sampleDeployBackend.rotateDeploymentApiKey(agentId) : callBackend('rotate_deployment_api_key', { agentId })
+}
+
+/** What "Update" would do for an online agent: the graphrt it moves to and what changes for it. */
+export function planRuntimeUpdate(agentId: string): Promise<RuntimeUpdatePlan> {
+  return useSample() ? sampleDeployBackend.planRuntimeUpdate(agentId) : callBackend('plan_runtime_update', { agentId })
+}
+
+/**
+ * "Update": moves the online agent to the graphrt of this app's tools (same agent version), back
+ * to the old version when the new one does not answer.
+ */
+export function updateAgentRuntime(agentId: string): Promise<RuntimeUpdateResult> {
+  return useSample() ? sampleDeployBackend.updateAgentRuntime(agentId) : callBackend('update_agent_runtime', { agentId })
 }
 
 export function listDeployedVersions(agentId: string): Promise<DeployedVersion[]> {

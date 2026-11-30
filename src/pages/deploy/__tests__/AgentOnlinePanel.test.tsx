@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { getAgentDeployment } from '@/api/deploy'
 import type { DeploymentView } from '@/api/deployTypes'
 import { resetSampleAgents } from '@/api/sampleBackend/agents'
-import { resetSampleDeploy, seedSampleDeployment } from '@/api/sampleBackend/deploy'
+import { resetSampleDeploy, seedSampleDeployment, setSampleRuntimeNotices } from '@/api/sampleBackend/deploy'
 import { sampleAgentId } from '@/routes'
 import { AgentOnlinePanel, RunPlaceBadge } from '../AgentOnlinePanel'
 
@@ -19,8 +19,8 @@ function Harness({ initialView }: { initialView: DeploymentView }) {
   )
 }
 
-async function renderPanel(hasChanges = false) {
-  seedSampleDeployment(sampleAgentId, {}, hasChanges)
+async function renderPanel(hasChanges = false, changes: Partial<DeploymentView['deployment']> = {}) {
+  seedSampleDeployment(sampleAgentId, changes, hasChanges)
   const view = (await getAgentDeployment(sampleAgentId)) as DeploymentView
   render(<Harness initialView={view} />)
 }
@@ -57,6 +57,37 @@ describe('AgentOnlinePanel', () => {
     expect(goBack).toHaveLength(2)
     await userEvent.click(goBack[0])
     expect(await screen.findByText(/deployed v2/)).toBeInTheDocument()
+  })
+
+  it('says nothing about the server while it runs the newest graphrt', async () => {
+    await renderPanel()
+    expect(screen.queryByText(/is available/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Update' })).not.toBeInTheDocument()
+  })
+
+  it('says first what changes, then updates an older graphrt to the newest one', async () => {
+    await renderPanel(false, { runtimeVersion: '0.6.4', runtimeImage: 'ghcr.io/graphrt/graphrt:0.6.4' })
+    setSampleRuntimeNotices(sampleAgentId, [{ kind: 'tools_will_ask', since: '0.7.0', tools: ['telegram-bot/send_message'] }])
+    expect(screen.getByText('Runs graphrt 0.6.4. Version 0.9.0 is available.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Update' }))
+    const confirm = await screen.findByRole('dialog', { name: 'Update to graphrt 0.9.0?' })
+    expect(confirm).toHaveTextContent('wait for someone')
+    expect(confirm).toHaveTextContent('send_message (telegram-bot)')
+    await userEvent.click(screen.getByRole('button', { name: 'Not now' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Update' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Update now' }))
+    expect(await screen.findByText('Updated. It runs graphrt 0.9.0 now.')).toBeInTheDocument()
+    expect(screen.queryByText(/is available/)).not.toBeInTheDocument()
+    expect(await screen.findByText(/Server updated to graphrt 0.9.0/)).toBeInTheDocument()
+  })
+
+  it('offers the update when the graphrt it runs is not known', async () => {
+    await renderPanel(false, { runtimeVersion: null, runtimeImage: null })
+    expect(screen.getByText("We don't know which graphrt version it runs. Update to 0.9.0 to be sure.")).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Update' }))
+    expect(await screen.findByText('Nothing changes in how this agent works.')).toBeInTheDocument()
   })
 
   it('makes a new access key from the developer details and shows it once', async () => {

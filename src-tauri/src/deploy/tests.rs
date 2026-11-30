@@ -784,6 +784,8 @@ fn online_record(agent_id: &str) -> DeploymentRecord {
         mode: DeployMode::AlwaysOn,
         deployed_version_label: Some("v1".into()),
         deployed_agent_version: Some(1),
+        runtime_image: None,
+        runtime_version: None,
         status: DeploymentStatus::Working,
         status_message: None,
         status_checked_at: None,
@@ -2359,4 +2361,283 @@ async fn a_server_image_too_old_for_the_agents_helpers_is_refused_before_anythin
     );
     assert!(harness.db.get_deployment(&lead.id).unwrap().is_none(), "nothing was put online");
     assert!(!calls.join("args-0").exists(), "the tools were not asked to deploy");
+}
+
+// ---- updating the graphrt of an online agent (`runtime_update`) ----
+
+/// A fake `graphrt` whose version is the content of `{folder}/version` (`0.6.4` at first) and
+/// whose deploys report graphrt's own image of it. The deploy of a label listed in
+/// `{folder}/fails` fails its readiness check; `rollback` fails while `{folder}/rollback-fails`
+/// exists. Every call is recorded in `{folder}/calls`.
+#[cfg(unix)]
+fn runtime_script(folder: &std::path::Path) -> String {
+    std::fs::write(folder.join("version"), "0.6.4").unwrap();
+    format!(
+        r#"echo "ARGS $*" >> "{folder}/calls"
+version=$(cat "{folder}/version")
+case "$2" in
+  --help) ;;
+  rollback)
+    if [ -f "{folder}/rollback-fails" ]; then
+      echo '{{"type":"error","code":"provider","message":"Machine 8edd did not start within 120 s"}}'
+      exit 1
+    fi
+    echo "{{\"type\":\"result\",\"action\":\"rollback\",\"app\":\"menu\",\"url\":\"https://menu.fly.dev\",\"version\":\"$3\",\"workflow\":\"agent\"}}" ;;
+  status) echo '{{"type":"result","action":"status","app":"menu","url":"https://menu.fly.dev","status":"online","current_version":"v1","workflow":"agent","mode":"scale-to-zero","last_deployed_at":"2026-11-24T16:00:00.123Z","image":"ghcr.io/graphrt/graphrt:0.6.3","machines":[],"store":null}}' ;;
+  list-versions) echo '{{"type":"result","action":"list-versions","app":"menu","url":"https://menu.fly.dev","current_version":"v1","versions":[]}}' ;;
+  *)
+    label=$(echo "$*" | sed 's/.*--version \([^ ]*\).*/\1/')
+    if grep -qx "$label" "{folder}/fails" 2>/dev/null; then
+      echo '{{"type":"step","step":"checking","status":"failed","message":"readyz critical"}}'
+      echo '{{"type":"error","code":"health_check_failed","message":"GET /readyz did not pass within 120 s; the previous version keeps serving"}}'
+      exit 1
+    fi
+    echo "{{\"type\":\"result\",\"action\":\"deploy\",\"url\":\"https://menu.fly.dev\",\"version\":\"$label\",\"app\":\"menu\",\"workflow\":\"agent\",\"api_key\":null,\"image\":\"ghcr.io/graphrt/graphrt:$version\"}}"
+    ;;
+esac"#,
+        folder = folder.display()
+    )
+}
+
+/// An agent put online (v1) with graphrt 0.6.4 tools, ready to be updated to the pinned ones.
+#[cfg(unix)]
+async fn online_with_old_tools(folder: &std::path::Path) -> Harness {
+    let mut harness = harness(FLOW);
+    harness.service = harness.service.with_cli_executable(fake_cli(folder, &runtime_script(folder)));
+    harness.credentials.set_api_key(ModelProvider::Openai, "sk").unwrap();
+    harness.credentials.set_deploy_secret("account:fly", r#"{"token":"t"}"#).unwrap();
+    harness.service.deploy(&harness.agent.id, fly_options(), &[], &ready_report()).await.unwrap();
+    // The app now pins newer tools: the next deploys run them.
+    std::fs::write(folder.join("version"), cli_release::GRAPHRT_CLI_VERSION.unwrap()).unwrap();
+    harness
+}
+
+#[cfg(unix)]
+fn pinned() -> String {
+    cli_release::GRAPHRT_CLI_VERSION.unwrap().to_owned()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_deploy_keeps_the_graphrt_it_put_online() {
+    let folder = tempfile::tempdir().unwrap();
+    let harness = online_with_old_tools(folder.path()).await;
+    let record = harness.db.get_deployment(&harness.agent.id).unwrap().unwrap();
+    assert_eq!(record.runtime_image.as_deref(), Some("ghcr.io/graphrt/graphrt:0.6.4"));
+    assert_eq!(record.runtime_version.as_deref(), Some("0.6.4"));
+    let history = harness.service.history(&harness.agent.id).unwrap();
+    assert_eq!(history[0].runtime_version.as_deref(), Some("0.6.4"));
+    let view = harness.service.view(&harness.agent.id).unwrap().unwrap();
+    assert_eq!(
+        view.runtime,
+        runtime_update::RuntimeState::Older { online: "0.6.4".into(), available: pinned() },
+        "the app pins newer tools than the ones it went online with"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn updating_redeploys_the_same_agent_file_under_a_new_label_on_the_new_image() {
+    let folder = tempfile::tempdir().unwrap();
+    let harness = online_with_old_tools(folder.path()).await;
+    let agent_id = harness.agent.id.clone();
+    harness.http.answer("https://menu.fly.dev/readyz", 200, "ready");
+    // A later release is not shipped by an update: it moves what is online.
+    harness.db.update_agent_flow(&agent_id, &FLOW.replace("hello", "changed"), "Changed").unwrap();
+    release_latest(&harness.db, &agent_id);
+    let shipped_v1 = std::fs::read(harness.service.shipped_file(&agent_id, "v1").unwrap()).unwrap();
+
+    let plan = harness.service.plan_runtime_update(&agent_id, &Default::default()).unwrap();
+    assert_eq!(plan.version_label, "v2");
+    assert!(plan.notices.is_empty(), "no tool sends or pays: {:?}", plan.notices);
+    assert!(!plan.made_again);
+
+    let result = harness.service.update_runtime(&agent_id).await.unwrap();
+    assert_eq!(
+        result.outcome,
+        runtime_update::RuntimeUpdateOutcome::Updated { from: Some("0.6.4".into()), to: pinned() }
+    );
+    let record = result.view.deployment;
+    assert_eq!(record.deployed_version_label.as_deref(), Some("v2"));
+    assert_eq!(record.deployed_agent_version, Some(1), "still the agent version that was online");
+    assert_eq!(record.runtime_version.as_deref(), Some(pinned().as_str()));
+    assert_eq!(record.runtime_image, Some(format!("ghcr.io/graphrt/graphrt:{}", pinned())));
+    assert_eq!(result.view.runtime, runtime_update::RuntimeState::Current { version: pinned() });
+    assert!(result.view.has_changes, "the newer release is still not online");
+
+    let calls = std::fs::read_to_string(folder.path().join("calls")).unwrap();
+    let update = calls.lines().rev().find(|line| line.starts_with("ARGS deploy --target")).unwrap();
+    assert!(update.contains("--version v2") && update.contains("--mode scale-to-zero"), "{update}");
+    assert!(!update.contains("--image"), "graphrt's own image of the new tools: {update}");
+    assert!(!update.contains("--secret") && !update.contains("--rotate-api-key"), "{update}");
+    let shipped_v2 = std::fs::read(harness.service.shipped_file(&agent_id, "v2").unwrap()).unwrap();
+    assert_eq!(shipped_v2, shipped_v1, "the same agent file went online again");
+
+    let history = harness.service.history(&agent_id).unwrap();
+    let v2 = history.iter().find(|entry| entry.label == "v2").unwrap();
+    assert_eq!(v2.agent_version, 1);
+    assert_eq!(v2.change_summary, format!("Server updated to graphrt {}", pinned()));
+    let refused = harness.service.update_runtime(&agent_id).await.unwrap_err();
+    assert!(refused.to_string().contains("already runs the newest graphrt"), "{refused}");
+
+    // Going back to v1 brings back the graphrt it ran.
+    let back =
+        harness.service.manage(&agent_id, ManageAction::Rollback { version: "v1".into() }).await.unwrap().unwrap();
+    assert_eq!(back.deployment.runtime_version.as_deref(), Some("0.6.4"));
+    assert!(back.runtime.can_update());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_update_that_never_gets_ready_leaves_the_old_version_serving() {
+    let folder = tempfile::tempdir().unwrap();
+    let harness = online_with_old_tools(folder.path()).await;
+    let agent_id = harness.agent.id.clone();
+    std::fs::write(folder.path().join("fails"), "v2\n").unwrap();
+
+    let result = harness.service.update_runtime(&agent_id).await.unwrap();
+    let runtime_update::RuntimeUpdateOutcome::KeptOld { message } = &result.outcome else {
+        panic!("{:?}", result.outcome)
+    };
+    assert!(message.contains("readyz"), "{message}");
+    let record = harness.db.get_deployment(&agent_id).unwrap().unwrap();
+    assert_eq!(record.deployed_version_label.as_deref(), Some("v1"));
+    assert_eq!(record.runtime_version.as_deref(), Some("0.6.4"));
+    assert_eq!(record.status, DeploymentStatus::Working, "nothing changed online");
+    let calls = std::fs::read_to_string(folder.path().join("calls")).unwrap();
+    assert!(!calls.contains("ARGS deploy rollback"), "the provider already kept the old version");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_update_that_does_not_answer_goes_back_to_the_old_version() {
+    let folder = tempfile::tempdir().unwrap();
+    let harness = online_with_old_tools(folder.path()).await;
+    let agent_id = harness.agent.id.clone();
+    // No reply to /readyz: the new version took over but does not answer.
+
+    let result = harness.service.update_runtime(&agent_id).await.unwrap();
+    assert!(
+        matches!(&result.outcome, runtime_update::RuntimeUpdateOutcome::RolledBack { message } if message.contains("v1 serves again")),
+        "{:?}",
+        result.outcome
+    );
+    let calls = std::fs::read_to_string(folder.path().join("calls")).unwrap();
+    assert!(calls.contains("ARGS deploy rollback v1"), "{calls}");
+    let record = harness.db.get_deployment(&agent_id).unwrap().unwrap();
+    assert_eq!(record.deployed_version_label.as_deref(), Some("v1"));
+    assert_eq!(record.runtime_version.as_deref(), Some("0.6.4"));
+    assert!(result.view.runtime.can_update(), "it can be tried again");
+    let labels: Vec<String> =
+        harness.service.history(&agent_id).unwrap().into_iter().map(|entry| entry.label).collect();
+    assert_eq!(labels, ["v1", "v2"], "v2 exists on the provider: the next try is v3");
+    let v2 = harness.service.history(&agent_id).unwrap().into_iter().find(|entry| entry.label == "v2").unwrap();
+    assert!(v2.change_summary.contains("did not answer"), "{}", v2.change_summary);
+    assert_eq!(harness.service.plan_runtime_update(&agent_id, &Default::default()).unwrap().version_label, "v3");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_update_that_cannot_go_back_says_the_online_copy_needs_a_look() {
+    let folder = tempfile::tempdir().unwrap();
+    let harness = online_with_old_tools(folder.path()).await;
+    let agent_id = harness.agent.id.clone();
+    std::fs::write(folder.path().join("rollback-fails"), "").unwrap();
+
+    let result = harness.service.update_runtime(&agent_id).await.unwrap();
+    let runtime_update::RuntimeUpdateOutcome::RollBackFailed { message } = &result.outcome else {
+        panic!("{:?}", result.outcome)
+    };
+    assert!(message.contains("going back failed"), "{message}");
+    let record = result.view.deployment;
+    assert_eq!(record.status, DeploymentStatus::NeedsAttention);
+    assert_eq!(record.deployed_version_label.as_deref(), Some("v2"), "what the provider serves now");
+    assert_eq!(record.runtime_version.as_deref(), Some(pinned().as_str()));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_image_chosen_under_advanced_or_a_paused_agent_is_not_updated() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut harness = harness(FLOW);
+    harness.service = harness.service.with_cli_executable(fake_cli(folder.path(), &runtime_script(folder.path())));
+    harness.credentials.set_api_key(ModelProvider::Openai, "sk").unwrap();
+    harness.credentials.set_deploy_secret("account:fly", r#"{"token":"t"}"#).unwrap();
+    let own = DeployOptions { image: Some("ghcr.io/acme/graphrt:0.6.0".into()), ..fly_options() };
+    let outcome = harness.service.deploy(&harness.agent.id, own, &[], &ready_report()).await.unwrap();
+    assert!(
+        matches!(outcome.view.runtime, runtime_update::RuntimeState::OwnImage { .. }),
+        "{:?}",
+        outcome.view.runtime
+    );
+    let refused = harness.service.update_runtime(&harness.agent.id).await.unwrap_err();
+    assert!(refused.to_string().contains("your own server image"), "{refused}");
+
+    let folder = tempfile::tempdir().unwrap();
+    let harness = online_with_old_tools(folder.path()).await;
+    harness.db.set_deployment_status(&harness.agent.id, DeploymentStatus::Paused, None).unwrap();
+    let refused = harness.service.update_runtime(&harness.agent.id).await.unwrap_err();
+    assert!(refused.to_string().contains("back on first"), "{refused}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_deployment_that_does_not_know_its_graphrt_learns_it_from_the_status() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut harness = harness(FLOW);
+    harness.service = harness.service.with_cli_executable(fake_cli(folder.path(), &runtime_script(folder.path())));
+    harness.credentials.set_deploy_secret("account:fly", r#"{"token":"t"}"#).unwrap();
+    harness.http.answer("https://menu.fly.dev/healthz", 200, "ok");
+    // Put online before the graphrt was kept.
+    harness.db.save_deployment(&online_record(&harness.agent.id)).unwrap();
+    let before = harness.service.view(&harness.agent.id).unwrap().unwrap();
+    assert_eq!(before.runtime, runtime_update::RuntimeState::Unknown { available: pinned() });
+
+    let view = harness.service.refresh_status(&harness.agent.id).await.unwrap().unwrap();
+    assert_eq!(view.deployment.runtime_version.as_deref(), Some("0.6.3"));
+    assert_eq!(view.runtime, runtime_update::RuntimeState::Older { online: "0.6.3".into(), available: pinned() });
+    harness.service.refresh_status(&harness.agent.id).await.unwrap();
+    let calls = std::fs::read_to_string(folder.path().join("calls")).unwrap();
+    assert_eq!(calls.matches("ARGS deploy status").count(), 1, "asked once");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn tools_that_will_wait_for_approval_are_said_before_the_update() {
+    let flow = r#"
+name: shop
+graph:
+  nodes:
+    - { id: start, type: start }
+    - id: seller
+      type: agent
+      model: { provider: openai, name: gpt-4o-mini }
+      query: "Tell the customer"
+      tools: ["telegram-bot/send_message"]
+    - { id: end, type: end }
+  edges:
+    - { source: start, target: seller }
+    - { source: seller, target: end }
+"#;
+    let harness = harness(flow);
+    // Put online before the graphrt or the agent file was kept.
+    harness.db.save_deployment(&online_record(&harness.agent.id)).unwrap();
+    let sending = crate::agent_graph::auto_approve::SendingTools::from([(
+        "telegram-bot".to_owned(),
+        std::collections::BTreeSet::from(["send_message".to_owned()]),
+    )]);
+
+    let plan = harness.service.plan_runtime_update(&harness.agent.id, &sending).unwrap();
+    assert!(plan.made_again);
+    assert_eq!(
+        plan.notices,
+        [
+            runtime_update::UpgradeNotice::ToolsWillAsk {
+                since: "0.7.0".into(),
+                tools: vec!["telegram-bot/send_message".into()]
+            },
+            runtime_update::UpgradeNotice::SignedPausedRuns { since: "0.7.0".into() },
+        ],
+        "not known which graphrt it runs, so maybe one before 0.7"
+    );
 }

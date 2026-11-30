@@ -136,6 +136,27 @@ pub fn file_remembers(path: &std::path::Path) -> AppResult<bool> {
     }))
 }
 
+/// The workflow documents of an agent file that went online: the document itself for a
+/// workflow file, every workflow of a bundle (the agent's and its helpers').
+///
+/// # Errors
+/// `Internal` when the file cannot be read or opened.
+pub fn workflows_of(path: &std::path::Path) -> AppResult<Vec<String>> {
+    let bytes = std::fs::read(path)
+        .map_err(|error| AppError::Internal(format!("could not read the agent file that went online: {error}")))?;
+    if path.extension().and_then(|extension| extension.to_str()) != Some("grt") {
+        return Ok(vec![String::from_utf8_lossy(&bytes).into_owned()]);
+    }
+    let bundle = graphrt_bundle::Bundle::open(&bytes, &graphrt_bundle::OpenOptions::default())
+        .map_err(|error| AppError::Internal(format!("could not open the agent file that went online: {error}")))?;
+    Ok(bundle
+        .manifest()
+        .workflows
+        .iter()
+        .filter_map(|workflow| bundle.file(workflow).map(|text| String::from_utf8_lossy(text).into_owned()))
+        .collect())
+}
+
 /// The spending limit an agent file carries, from the `stored` one: its money part only when
 /// prices go with it (`money_goes`) and every paid model of the agent and its helpers has a
 /// price (`unpriced` empty): graphrt refuses a model without a price under a money limit, so

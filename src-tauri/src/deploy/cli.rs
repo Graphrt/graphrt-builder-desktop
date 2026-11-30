@@ -224,6 +224,8 @@ pub fn help_lists_lambda_store(deploy_help: &str) -> bool {
 /// ever added). `None` for what it does not say.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeclaredTargets {
+    /// `graphrt`: the version of the tools that answered.
+    pub graphrt_version: Option<String>,
     pub cloud_run: Option<bool>,
     pub lambda: Option<bool>,
     pub lambda_store: Option<bool>,
@@ -326,6 +328,7 @@ pub fn declared_targets(capabilities: &serde_json::Value) -> DeclaredTargets {
         capabilities.pointer(&format!("/agent_file/{what}/in")).and_then(serde_json::Value::as_str) == Some("bundle")
     };
     DeclaredTargets {
+        graphrt_version: capabilities.get("graphrt").and_then(serde_json::Value::as_str).map(str::to_owned),
         cloud_run: available("cloud-run"),
         lambda: available("lambda"),
         lambda_store,
@@ -364,6 +367,9 @@ pub fn declared_targets(capabilities: &serde_json::Value) -> DeclaredTargets {
 /// What the installed graphrt tools can put online, from one `graphrt deploy --help`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CliAbilities {
+    /// The graphrt version of the tools, as `deploy capabilities` says it; `None` from tools
+    /// that predate it.
+    pub graphrt_version: Option<String>,
     /// The chat page, the phone page and the rest of [`help_lists_online_features`].
     pub online_features: bool,
     /// Messaging channels ([`help_lists_channels`]).
@@ -447,6 +453,7 @@ pub fn abilities(executable: &Path) -> CliAbilities {
             let declared = read.unwrap_or_default();
             let lambda = declared.lambda.unwrap_or_else(|| help_lists_lambda(&help));
             CliAbilities {
+                graphrt_version: declared.graphrt_version,
                 online_features: help_lists_online_features(&help),
                 channels: help_lists_channels(&help),
                 large_agents: help_lists_large_agents(&help),
@@ -563,6 +570,10 @@ pub enum CliEvent {
         /// What the online copy serves (`serve` of the result); only what the app reads.
         #[serde(default)]
         serve: Option<ServeSummary>,
+        /// The image the deployed version runs (Cloud Run, and Fly.io and Lambda since
+        /// graphrt#229); `None` from tools that do not say.
+        #[serde(default)]
+        image: Option<String>,
     },
     /// A deploy stored a new API key, then failed: printed once, right before the `error` line.
     ApiKey { api_key: String },
@@ -948,6 +959,7 @@ mod tests {
         assert_eq!(
             declared,
             DeclaredTargets {
+                graphrt_version: Some("0.6.4".into()),
                 cloud_run: Some(false),
                 lambda: Some(true),
                 lambda_store: Some(false),

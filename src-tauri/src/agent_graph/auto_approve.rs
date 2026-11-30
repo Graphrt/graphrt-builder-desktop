@@ -25,6 +25,8 @@ const TOOLS_KEY: &str = "tools";
 const REQUIRE_APPROVAL_KEY: &str = "require_approval";
 const AUTO_APPROVE_KEY: &str = "auto_approve";
 const ALL_TOOLS: &str = "*";
+/// "Ask me before continuing".
+const HUMAN_INPUT_KIND: &str = "human-input";
 
 /// `flow_yaml` with the published choices applied (unchanged when none apply).
 ///
@@ -157,6 +159,74 @@ fn offered_tools(config: &Map<String, Json>) -> Vec<(String, String)> {
             _ => None,
         })
         .collect()
+}
+
+/// Tool names, by plugin name, whose manifest declares `send` or `pay`.
+pub type SendingTools = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
+
+/// The tools of `flow_yaml`'s `agent` steps that graphrt 0.7 asks about before each call and
+/// 0.6 ran without asking: the ones that declare `send` or `pay` (`sending`) and that the step
+/// neither lets run (`auto_approve`) nor already asks about (`require_approval`). `plugin/tool`,
+/// each once, in the order the steps offer them. `plugin/*` stands for each such tool of the
+/// plugin.
+///
+/// # Errors
+/// `Workflow` / `InvalidInput` when the document cannot be read.
+pub fn tools_that_start_asking(flow_yaml: &str, sending: &SendingTools) -> AppResult<Vec<String>> {
+    let document = EditableDocument::parse(flow_yaml)?;
+    let mut found: Vec<String> = Vec::new();
+    for step in document.workflow.graph.nodes.iter().filter(|node| node.kind == AGENT_STEP_KIND) {
+        let allowed = entries_of(&step.config, AUTO_APPROVE_KEY);
+        let asked = entries_of(&step.config, REQUIRE_APPROVAL_KEY);
+        for (provider, name) in offered_tools(&step.config) {
+            let Some(declared) = sending.get(&provider) else { continue };
+            let names: Vec<&String> = if name == ALL_TOOLS {
+                declared.iter().collect()
+            } else {
+                declared.iter().filter(|tool| **tool == name).collect()
+            };
+            for tool in names {
+                let covered = |entries: &[String]| covers(entries, &provider, tool);
+                let reference = format!("{provider}/{tool}");
+                if !covered(&allowed) && !covered(&asked) && !found.contains(&reference) {
+                    found.push(reference);
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Whether a run of `flow_yaml` can stop and wait for a person: an "Ask me before continuing"
+/// step (`human-input`), or an `agent` step that asks before some tool (`require_approval`). A
+/// document that cannot be read counts as one that can.
+pub fn can_stop_for_a_person(flow_yaml: &str) -> bool {
+    let Ok(document) = EditableDocument::parse(flow_yaml) else { return true };
+    document.workflow.graph.nodes.iter().any(|node| {
+        node.kind == HUMAN_INPUT_KIND
+            || (node.kind == AGENT_STEP_KIND && !entries_of(&node.config, REQUIRE_APPROVAL_KEY).is_empty())
+    })
+}
+
+/// The entries of a list field (`auto_approve`, `require_approval`); a single string is one.
+fn entries_of(config: &Map<String, Json>, key: &str) -> Vec<String> {
+    match config.get(key) {
+        Some(Json::Array(items)) => {
+            items.iter().filter_map(Json::as_str).map(|entry| entry.trim().to_owned()).collect()
+        }
+        Some(Json::String(entry)) => vec![entry.trim().to_owned()],
+        _ => Vec::new(),
+    }
+}
+
+/// Whether `entries` name `provider/tool`: `*`, `provider/*`, `provider/tool` or the tool name.
+fn covers(entries: &[String], provider: &str, tool: &str) -> bool {
+    entries.iter().any(|entry| {
+        entry == ALL_TOOLS
+            || *entry == format!("{provider}/{ALL_TOOLS}")
+            || *entry == format!("{provider}/{tool}")
+            || entry == tool
+    })
 }
 
 #[cfg(test)]
@@ -391,5 +461,63 @@ graph:
         let (pauses, calls) = pauses_until_done(&asked_once(APPROVE_THEN_SEND).unwrap()).await;
         assert_eq!(pauses, ["human_input"], "one decision, one question");
         assert_eq!(calls, ["notify"]);
+    }
+
+    fn sending_tools() -> super::SendingTools {
+        super::SendingTools::from([
+            ("telegram-bot".to_owned(), BTreeSet::from(["send_message".to_owned()])),
+            ("stripe".to_owned(), BTreeSet::from(["create_payment_link".to_owned(), "refund".to_owned()])),
+        ])
+    }
+
+    #[test]
+    fn tools_that_send_or_pay_without_auto_approve_start_asking() {
+        // helper: send_message is asked already, stripe/* offers two paying tools, one asked.
+        // careful: asks before everything. unrelated: no plugin tools.
+        let asking = tools_that_start_asking(FLOW, &sending_tools()).unwrap();
+        assert_eq!(asking, ["stripe/refund"]);
+    }
+
+    #[test]
+    fn runs_that_can_stop_for_a_person() {
+        assert!(can_stop_for_a_person(FLOW), "an agent step asks before some tools");
+        let ask = "name: x\ngraph:\n  nodes:\n    - { id: start, type: start }\n    - { id: ok, type: human-input }\n    - { id: end, type: end }\n  edges:\n    - { source: start, target: ok }\n    - { source: ok, target: end }\n";
+        assert!(can_stop_for_a_person(ask));
+        let plain = ask.replace("type: human-input", "type: llm");
+        assert!(!can_stop_for_a_person(&plain));
+    }
+
+    #[test]
+    fn auto_approve_and_unknown_effects_do_not_start_asking() {
+        let flow = r#"
+name: shop
+graph:
+  nodes:
+    - { id: start, type: start }
+    - id: seller
+      type: agent
+      model: { provider: openai, name: gpt-4o-mini }
+      query: "Sell"
+      tools: ["telegram-bot/send_message", "stripe/create_payment_link", "stripe/refund", "crm/get_contact"]
+      auto_approve: ["telegram-bot/*", "refund"]
+    - id: again
+      type: agent
+      model: { provider: openai, name: gpt-4o-mini }
+      query: "Sell again"
+      tools: [{ provider: stripe, name: create_payment_link }]
+    - { id: end, type: end }
+  edges:
+    - { source: start, target: seller }
+    - { source: seller, target: again }
+    - { source: again, target: end }
+"#;
+        let asking = tools_that_start_asking(flow, &sending_tools()).unwrap();
+        assert_eq!(asking, ["stripe/create_payment_link"], "each tool once, the CRM tool declares nothing");
+        let everything = flow.replace(r#"auto_approve: ["telegram-bot/*", "refund"]"#, r#"auto_approve: "*""#);
+        assert_eq!(tools_that_start_asking(&everything, &sending_tools()).unwrap(), ["stripe/create_payment_link"]);
+        assert!(
+            tools_that_start_asking(flow, &super::SendingTools::new()).unwrap().is_empty(),
+            "no plugin declares send"
+        );
     }
 }

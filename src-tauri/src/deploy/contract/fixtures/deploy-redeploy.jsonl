@@ -4,4 +4,4 @@
 {"type":"step","step":"starting","status":"done","message":"created Machine 9080\u2026 and booted it"}
 {"type":"step","step":"checking","status":"running","message":"Waiting for GET /readyz to pass"}
 {"type":"step","step":"checking","status":"done","message":"version v2 is live; 1 version(s) demoted, 0 pruned"}
-{"type":"result","action":"deploy","url":"https://support-bot.fly.dev","version":"v2","app":"support-bot","workflow":"support","api_key":null,"serve":{"chat":null,"cors_origins":[],"conversations":false,"monitor":false,"devices":false,"approvals":false,"expire_approvals":false,"push":false},"store":null}
+{"type":"result","action":"deploy","url":"https://support-bot.fly.dev","version":"v2","app":"support-bot","workflow":"support","api_key":null,"serve":{"chat":null,"cors_origins":[],"conversations":false,"monitor":false,"devices":false,"approvals":false,"expire_approvals":false,"push":false},"store":null,"image":"ghcr.io/graphrt/graphrt:0.7.0"}

@@ -390,6 +390,13 @@ const MIGRATIONS: &[&str] = &[
     WHERE settings.key = 'chatbot_setup'
       AND EXISTS (SELECT 1 FROM agent_versions versions WHERE versions.agent_id = settings.agent_id);
     "#,
+    // The graphrt that serves each online agent (see `deploy::runtime_update`): the server
+    // image of the version online and the graphrt version it runs. NULL: not known (put online
+    // before this was kept, and the provider has not said since). Never guessed.
+    r#"
+    ALTER TABLE deployments ADD COLUMN runtime_image TEXT;
+    ALTER TABLE deployments ADD COLUMN runtime_version TEXT;
+    "#,
 ];
 
 /// Applies every migration newer than the database's `user_version`.
@@ -470,10 +477,41 @@ mod tests {
         assert_eq!(read_schema_version(&connection).unwrap(), MIGRATIONS.len());
     }
 
+    /// The index of the migration whose SQL contains `needle`.
+    fn migration_index(needle: &str) -> usize {
+        MIGRATIONS.iter().position(|migration| migration.contains(needle)).expect("a migration with that SQL")
+    }
+
+    #[test]
+    fn deployments_put_online_before_keep_an_unknown_runtime() {
+        let connection = Connection::open_in_memory().unwrap();
+        let before = migration_index("ADD COLUMN runtime_image");
+        for migration in &MIGRATIONS[..before] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", before).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO agents (id, name, kind, description, flow_yaml, status, current_version, created_at, updated_at)
+                 VALUES ('bot', 'Bot', 'chatbot', '', 'f', 'draft', 1, 't', 't');
+                 INSERT INTO deployments (agent_id, provider, deployment_name, mode, deployed_version_label, status,
+                    created_at, updated_at)
+                 VALUES ('bot', 'fly', 'bot-1', 'scale_to_zero', 'v2', 'working', 't', 't');",
+            )
+            .unwrap();
+        apply(&connection).unwrap();
+        let (label, image, version): (String, Option<String>, Option<String>) = connection
+            .query_row("SELECT deployed_version_label, runtime_image, runtime_version FROM deployments", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .unwrap();
+        assert_eq!((label.as_str(), image, version), ("v2", None, None));
+    }
+
     #[test]
     fn chatbot_setups_saved_before_keep_applying_to_every_version() {
         let connection = Connection::open_in_memory().unwrap();
-        let before = MIGRATIONS.len() - 1;
+        let before = migration_index("CREATE TABLE chatbot_setup_versions");
         for migration in &MIGRATIONS[..before] {
             connection.execute_batch(migration).unwrap();
         }

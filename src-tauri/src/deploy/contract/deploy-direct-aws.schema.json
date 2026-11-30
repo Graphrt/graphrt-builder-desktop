@@ -133,9 +133,14 @@
         "api_key",
         "serve",
         "store",
-        "region"
+        "region",
+        "image"
       ],
       "properties": {
+        "image": {
+          "description": "The graphrt image the version was made from (`--image`, or ghcr.io/graphrt/graphrt:<this version>), before it was copied into ECR.",
+          "type": "string"
+        },
         "type": {
           "const": "result"
         },

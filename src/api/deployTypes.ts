@@ -308,6 +308,10 @@ export interface DeploymentRecord {
   mode: DeployMode
   deployedVersionLabel: string | null
   deployedAgentVersion: number | null
+  /** The server image the online version runs; null when not known (put online before it was kept). */
+  runtimeImage?: string | null
+  /** The graphrt version that image runs; null when not known, never guessed. */
+  runtimeVersion?: string | null
   status: DeploymentStatus
   statusMessage: string | null
   statusCheckedAt: string | null
@@ -326,6 +330,42 @@ export interface DeploymentView {
   features: OnlineFeatures
   /** Google Cloud: the project and region it is online in. */
   place: CloudPlace | null
+  /** How the graphrt it runs compares with this app's tools ("Update"). */
+  runtime: RuntimeState
+}
+
+/** How the graphrt of an online agent compares with the graphrt tools of this app. */
+export type RuntimeState =
+  | { kind: 'current'; version: string }
+  | { kind: 'older'; online: string; available: string }
+  | { kind: 'unknown'; available: string }
+  | { kind: 'own_image'; image: string; version: string | null }
+  | { kind: 'no_tools' }
+
+/** One change of a newer graphrt that matters to the agent, said before the update. */
+export type UpgradeNotice =
+  | { kind: 'tools_will_ask'; since: string; tools: string[] }
+  | { kind: 'signed_paused_runs'; since: string }
+
+/** What "Update" would do. */
+export interface RuntimeUpdatePlan {
+  state: RuntimeState
+  /** The version label the update goes online as. */
+  versionLabel: string
+  notices: UpgradeNotice[]
+  /** The agent file that is online was not kept: it is made again from the version online. */
+  madeAgain: boolean
+}
+
+export type RuntimeUpdateOutcome =
+  | { kind: 'updated'; from: string | null; to: string }
+  | { kind: 'kept_old'; message: string }
+  | { kind: 'rolled_back'; message: string }
+  | { kind: 'roll_back_failed'; message: string }
+
+export interface RuntimeUpdateResult {
+  outcome: RuntimeUpdateOutcome
+  view: DeploymentView
 }
 
 export interface DeployOutcome {
@@ -354,6 +394,9 @@ export interface DeployedVersion {
   changeSummary: string
   deployedAt: string
   isCurrent: boolean
+  /** The graphrt this version runs, when it was kept. */
+  runtimeImage?: string | null
+  runtimeVersion?: string | null
 }
 
 export type ManageAction =
@@ -409,6 +452,8 @@ export interface HealthCheck {
 export interface OwnServerView {
   server: OwnServer
   health: HealthCheck | null
+  /** The server image of the graphrt this app's tools put online, for the IT team to move to. */
+  newestImage?: string | null
 }
 
 /** Provider pages the app may open (fixed addresses in the backend). */
