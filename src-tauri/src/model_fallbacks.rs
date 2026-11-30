@@ -138,6 +138,7 @@ graph:
     - id: sort
       type: question-classifier
       model: { provider: openai, name: gpt-4o-mini, fallbacks: [{ provider: anthropic, name: claude-haiku-4-5 }] }
+      query_variable_selector: [sys, query]
       classes: [{ id: "1", name: a }]
     - { id: end, type: end, outputs: [] }
 "#;
@@ -146,6 +147,12 @@ graph:
     fn lists_the_backup_providers_once_in_order() {
         assert_eq!(fallback_providers(FLOW).unwrap(), ["azure-openai", "ollama", "anthropic"]);
         assert!(fallback_providers("name: x\ngraph: { nodes: [] }").unwrap().is_empty());
+    }
+
+    #[test]
+    fn graphrt_takes_backups_and_they_are_not_main_models() {
+        let summary = crate::flow::summarize_flow(FLOW).unwrap();
+        assert_eq!(summary.model_providers, ["openai"], "a missing backup key never blocks a run here");
     }
 
     #[test]
