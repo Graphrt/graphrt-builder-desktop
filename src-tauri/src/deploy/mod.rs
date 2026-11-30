@@ -78,6 +78,10 @@ const DEPLOY_PROJECT_KEY: &str = "deploy_project";
 /// tools are installed, whether Google Cloud can be picked is told from the pinned release;
 /// once they are, from the tools themselves (`graphrt deploy --help`).
 const FIRST_CLOUD_RUN_RELEASE: (u64, u64, u64) = (0, 6, 4);
+/// First graphrt release whose servers fill a bundle's OpenAI embedder with their own
+/// provider (`agent_file.knowledge.host_embedders`); from 0.6.5 on, servers refuse a bundle
+/// embedder that names an endpoint or key variable other than theirs.
+const FIRST_HOST_EMBEDDERS_RELEASE: (u64, u64, u64) = (0, 6, 5);
 
 /// Which abilities of the agent an online server has to support.
 /// The abilities of the agent's online copy, whose workflow is `online_flow` and which
@@ -738,8 +742,9 @@ impl DeployService {
         abilities
     }
 
-    /// What the graphrt tools can put online, for choosing a provider: asked from the installed
-    /// tools, or (before they are downloaded) told from the pinned release.
+    /// What the graphrt tools can put online, for choosing a provider and for the form of an
+    /// agent file: asked from the installed tools, or (before they are downloaded) told from the
+    /// pinned release, which is also the server the own server instructions name.
     fn provider_abilities(&self) -> cli::CliAbilities {
         if self.installed_cli().is_some() {
             return self.cli_abilities();
@@ -752,6 +757,8 @@ impl DeployService {
             lambda: pinned_is_newer,
             // 0.6.4 gives Lambda deployments a store (an S3 bucket).
             lambda_store: pinned_is_newer,
+            host_openai_embedder: cli_release::GRAPHRT_CLI_VERSION
+                .is_some_and(|version| release_at_least(version, FIRST_HOST_EMBEDDERS_RELEASE)),
             ..cli::CliAbilities::default()
         }
     }
@@ -2495,8 +2502,11 @@ impl DeployService {
     /// `limit` (see [`Self::limit_in_agent_file`]), that spending limit and, with a money limit,
     /// the prices it is counted with. Every path that packages an agent goes through here.
     fn agent_bundle(&self, agent: &Agent, limit: Option<SpendingLimit>) -> AppResult<Vec<u8>> {
-        let knowledge =
-            crate::knowledge::bundle::knowledge_for_bundle(&self.db, agent, self.cli_abilities().host_openai_embedder)?;
+        let knowledge = crate::knowledge::bundle::knowledge_for_bundle(
+            &self.db,
+            agent,
+            self.provider_abilities().host_openai_embedder,
+        )?;
         let helpers = self.bundled_helpers(agent)?;
         let bundle_error =
             |error: graphrt_bundle::BundleError| AppError::Workflow(format!("could not build the agent file: {error}"));
