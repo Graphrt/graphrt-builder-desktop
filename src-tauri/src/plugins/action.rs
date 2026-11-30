@@ -139,7 +139,13 @@ async fn run_action_graph(
 /// step failed, else graphrt's run error.
 fn run_failure(step_failure: Option<(String, String)>, run_error: String) -> AppError {
     match step_failure {
-        Some((kind, message)) if !kind.is_empty() => AppError::PluginStepFailed { kind, message },
+        Some((kind, message)) if !kind.is_empty() => {
+            if kind == "timeout" {
+                // graphrt-plugin's `timeout-diagnosis` puts what the host saw in the message.
+                log::warn!("plugin action timed out: {message}");
+            }
+            AppError::PluginStepFailed { kind, message }
+        }
         _ => AppError::Internal(run_error),
     }
 }
