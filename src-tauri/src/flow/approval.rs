@@ -28,6 +28,7 @@ use super::trusted_hosts::TrustedHosts;
 
 const APPROVAL_KIND: &str = "human-input";
 const HTTP_REQUEST_KIND: &str = "http-request";
+const AGENT_KIND: &str = "agent";
 const ON_EXPIRE_KEY: &str = "on_expire";
 const STOP_ON_TIMEOUT: &str = "stop";
 /// The button graphrt's `human-input` node offers when the step sets none.
@@ -90,6 +91,17 @@ pub(super) fn unapproved_steps(graph: &Graph, trusted: &TrustedHosts) -> Vec<Una
 /// Node ids of the sending steps that some path reaches without an approval.
 pub(super) fn unapproved_sending_node_ids(graph: &Graph, trusted: &TrustedHosts) -> Vec<String> {
     unapproved_sending_nodes(graph, trusted).into_iter().map(|node| node.id.to_string()).collect()
+}
+
+/// Ids of the `agent` steps that every path reaches through an approval step
+/// (`human-input`): the person already decided there that the step may act.
+pub(super) fn agent_steps_behind_approval(graph: &Graph) -> Vec<String> {
+    (0..graph.nodes().len())
+        .filter_map(|node_index| graph.node(node_index).map(|node| (node_index, node)))
+        .filter(|(_, node)| &*node.kind == AGENT_KIND)
+        .filter(|(node_index, _)| !reachable_without_approval(graph, *node_index))
+        .map(|(_, node)| node.id.to_string())
+        .collect()
 }
 
 /// Whether a node kind (with its config) sends data out, so it must sit behind an approval.

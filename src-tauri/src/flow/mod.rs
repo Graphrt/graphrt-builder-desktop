@@ -410,6 +410,12 @@ pub fn unapproved_sending_node_ids(graph: &graphrt_core::Graph, trusted: &Truste
     approval::unapproved_sending_node_ids(graph, trusted)
 }
 
+/// Ids of the `agent` steps that every path reaches through an "Ask me before continuing"
+/// step, so the person already approved what they do there.
+pub fn agent_steps_behind_approval(graph: &graphrt_core::Graph) -> Vec<String> {
+    approval::agent_steps_behind_approval(graph)
+}
+
 /// Ids of the steps whose output may carry what a local CLI that might have run a
 /// command produced (Codex), directly or through other steps.
 pub fn unvetted_output_node_ids(graph: &graphrt_core::Graph) -> std::collections::HashSet<String> {
