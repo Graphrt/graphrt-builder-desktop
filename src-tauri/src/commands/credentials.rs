@@ -34,8 +34,69 @@ pub fn set_api_key(state: State<'_, AppState>, provider: ModelProvider, api_key:
 #[tauri::command]
 pub fn delete_api_key(state: State<'_, AppState>, provider: ModelProvider) -> AppResult<()> {
     state.credentials.delete_api_key(provider)?;
+    // Azure OpenAI's endpoint and deployments go with its key: "Remove" disconnects it.
+    if provider == ModelProvider::AzureOpenai {
+        crate::azure_openai::clear(&state.db)?;
+    }
     state.model_catalog.forget(provider);
     Ok(())
+}
+
+/// What the Azure OpenAI card sends: the endpoint, the deployment names and, optionally, an
+/// `api-version`. `api_key` is `None` (or blank) to keep the saved key while changing the rest.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AzureOpenAiInput {
+    pub endpoint: String,
+    #[serde(default)]
+    pub api_key: Option<String>,
+    pub deployments: Vec<String>,
+    #[serde(default)]
+    pub api_version: Option<String>,
+}
+
+/// "Connect" on the Azure OpenAI card: checks the endpoint, the key and every deployment with
+/// Azure (a model list, then one tiny request per deployment), and saves them only when all
+/// answer. The key goes to the keychain and is never returned; problems come back in the
+/// result for the card to word.
+///
+/// # Errors
+/// `InvalidInput` for an endpoint, deployment name or API version that cannot be used, or no
+/// key (none pasted, none saved); keychain and settings failures.
+#[tauri::command]
+pub async fn connect_azure_openai(
+    state: State<'_, AppState>,
+    input: AzureOpenAiInput,
+) -> AppResult<crate::azure_openai::AzureCheck> {
+    let settings = crate::azure_openai::AzureOpenAiSettings::from_input(
+        &input.endpoint,
+        &input.deployments,
+        input.api_version.as_deref(),
+    )?;
+    let pasted_key = input.api_key.map(|key| key.trim().to_owned()).filter(|key| !key.is_empty());
+    let api_key = match &pasted_key {
+        Some(key) => key.clone(),
+        None => {
+            let credentials = state.credentials.clone();
+            run_blocking(move || credentials.read_api_key(ModelProvider::AzureOpenai))
+                .await?
+                .ok_or_else(|| AppError::InvalidInput("Paste the key of your Azure OpenAI resource".into()))?
+        }
+    };
+    let check = crate::azure_openai::check(&settings, &api_key).await;
+    if !check.ok {
+        return Ok(check);
+    }
+    let (credentials, db) = (state.credentials.clone(), state.db.clone());
+    run_blocking(move || {
+        if let Some(key) = pasted_key {
+            credentials.set_api_key(ModelProvider::AzureOpenai, &key)?;
+        }
+        crate::azure_openai::save(&db, &settings)
+    })
+    .await?;
+    state.model_catalog.forget(ModelProvider::AzureOpenai);
+    Ok(check)
 }
 
 /// The chat models every connected provider offers, asked from the providers with the

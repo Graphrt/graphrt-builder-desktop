@@ -118,7 +118,41 @@ export interface NewTrigger {
   inputs: Record<string, unknown>
 }
 
-export type ModelProvider = 'openai' | 'anthropic' | 'gemini' | 'deepseek' | 'ollama' | LocalCliProvider
+export type ModelProvider = 'openai' | 'anthropic' | 'gemini' | 'deepseek' | 'azure-openai' | 'ollama' | LocalCliProvider
+
+/** A connected Azure OpenAI resource (mirrors the backend's `AzureOpenAiSettings`; the key is never sent). */
+export interface AzureOpenAiSettings {
+  /** The resource root, e.g. "https://acme.openai.azure.com". */
+  endpoint: string
+  /** Deployment names, the models steps can pick, in the order people listed them. */
+  deployments: string[]
+  /** Sent as `api-version` only when set (preview features); null for the v1 API's default. */
+  apiVersion: string | null
+}
+
+/** What the Azure OpenAI card sends to `connect_azure_openai`. A null or blank key keeps the saved one. */
+export interface AzureOpenAiInput {
+  endpoint: string
+  apiKey: string | null
+  deployments: string[]
+  apiVersion: string | null
+}
+
+/** Why Azure refused a connection (mirrors the backend's `AzureProblem`); the card words each kind. */
+export type AzureProblem =
+  | { kind: 'endpoint_unreachable' }
+  | { kind: 'not_azure_open_ai' }
+  | { kind: 'key_rejected' }
+  | { kind: 'deployment_not_found'; deployment: string }
+  | { kind: 'not_a_chat_deployment'; deployment: string }
+  | { kind: 'unexpected'; status: number; message: string; deployment: string | null }
+
+/** Result of `connect_azure_openai`: saved only when `ok`. */
+export interface AzureCheck {
+  ok: boolean
+  problems: AzureProblem[]
+  reachableDeployments: string[]
+}
 
 /** The user's own signed-in command-line tools graphrt can think with (Experimental, opt-in). */
 export type LocalCliProvider = 'claude-code-cli' | 'codex-cli' | 'gemini-cli' | 'cursor-cli' | 'copilot-cli' | 'opencode-cli' | 'qwen-code-cli'
@@ -148,6 +182,8 @@ export interface ProviderStatus {
   /** Keyed providers: a stored key. Ollama: always. Local CLIs: turned on and installed. */
   configured: boolean
   baseUrl: string | null
+  /** Azure OpenAI once connected: its endpoint and deployments; null for the others. */
+  azureOpenai?: AzureOpenAiSettings | null
   /** Detection details for the local CLI providers; null for the others. */
   localCli: LocalCliStatus | null
 }

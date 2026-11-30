@@ -34,6 +34,7 @@ pub mod agent_builder;
 pub mod agent_files;
 pub mod agent_graph;
 pub mod agent_steps;
+pub mod azure_openai;
 pub mod chains;
 pub mod chatbot_setup;
 pub mod child_env;
@@ -353,6 +354,7 @@ pub fn run() {
             commands::agents::restore_agent_version,
             commands::credentials::set_api_key,
             commands::credentials::delete_api_key,
+            commands::credentials::connect_azure_openai,
             commands::credentials::list_provider_statuses,
             commands::credentials::check_ollama,
             commands::credentials::get_default_model,

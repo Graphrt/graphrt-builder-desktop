@@ -64,6 +64,8 @@ pub struct CompatibilityFacts {
     /// With a money limit: the paid models (`provider/model`) of the agent and its helpers
     /// that have no price, which the online limit cannot count.
     pub unpriced_models: Vec<String>,
+    /// The agent or a helper it takes along writes with Azure OpenAI.
+    pub uses_azure_openai: bool,
 }
 
 /// What the online copy of an agent can do, as the installed graphrt tools declare it.
@@ -85,6 +87,9 @@ pub struct OnlineSupport {
     /// No graphrt tools are downloaded yet: what they carry is known after Review downloads
     /// them, and the deploy checks it again.
     pub tools_missing: bool,
+    /// The online copy builds Azure OpenAI from the keys it is given (`model_providers` lists
+    /// `azure-openai`, graphrt#219).
+    pub azure_openai: bool,
 }
 
 impl OnlineSupport {
@@ -166,6 +171,7 @@ pub fn api_provider_display_name(provider: ModelProvider) -> &'static str {
         ModelProvider::Anthropic => "Anthropic (Claude API)",
         ModelProvider::Gemini => "Google Gemini",
         ModelProvider::Deepseek => "DeepSeek",
+        ModelProvider::AzureOpenai => "Azure OpenAI",
         _ => provider.registry_name(),
     }
 }
@@ -295,6 +301,7 @@ pub fn check_compatibility(facts: &CompatibilityFacts) -> CompatibilityReport {
         });
     }
     items.extend(facts.keys.iter().map(key_item));
+    items.extend(azure_openai_item(facts));
     items.extend(ability_items(facts));
     if let (true, Some(problem)) = (facts.abilities.helpers, &facts.helpers_problem) {
         items.push(CompatibilityItem {
@@ -313,6 +320,37 @@ pub fn check_compatibility(facts: &CompatibilityFacts) -> CompatibilityReport {
     });
     let ready = items.iter().all(|item| item.level != CompatibilityLevel::Blocker);
     CompatibilityReport { ready, items }
+}
+
+/// Azure OpenAI online: only with tools that build it from the keys they are given. Without
+/// downloaded tools it is checked again after the download (and the deploy refuses then).
+fn azure_openai_item(facts: &CompatibilityFacts) -> Option<CompatibilityItem> {
+    let online = facts.online;
+    if !facts.uses_azure_openai || online.azure_openai {
+        return None;
+    }
+    let (level, title, detail) = if online.tools_missing {
+        (
+            CompatibilityLevel::Info,
+            "Whether Azure OpenAI works online is checked once the graphrt tools are downloaded",
+            "The next step downloads them. If they can't use Azure OpenAI yet, Graphrt says so before anything is created.",
+        )
+    } else {
+        (
+            CompatibilityLevel::Blocker,
+            "Azure OpenAI only works on this computer for now",
+            "The installed graphrt tools can't use Azure OpenAI online yet. Keep this agent on this computer, or switch \
+             its AI steps to another AI service you've connected.",
+        )
+    };
+    Some(CompatibilityItem {
+        id: "model:azure-openai".into(),
+        level,
+        title: title.into(),
+        detail: detail.into(),
+        fix: None,
+        fix_label: None,
+    })
 }
 
 /// What the online version cannot do (yet) of the agent's abilities, as the installed tools
@@ -807,5 +845,30 @@ mod tests {
             serde_json::to_value(&fix).unwrap(),
             serde_json::json!({ "kind": "switch_model", "fromProvider": "ollama", "toProvider": "anthropic", "toProviderName": "Anthropic" })
         );
+    }
+
+    #[test]
+    fn azure_openai_goes_online_only_with_tools_that_build_it() {
+        let ids = |facts: &CompatibilityFacts| {
+            check_compatibility(facts)
+                .items
+                .into_iter()
+                .filter(|item| item.id == "model:azure-openai")
+                .map(|item| item.level)
+                .collect::<Vec<_>>()
+        };
+        let older = CompatibilityFacts { uses_azure_openai: true, ..CompatibilityFacts::default() };
+        assert_eq!(ids(&older), [CompatibilityLevel::Blocker]);
+        assert!(!check_compatibility(&older).ready);
+        let not_downloaded = CompatibilityFacts {
+            online: OnlineSupport { tools_missing: true, ..OnlineSupport::default() },
+            ..older.clone()
+        };
+        assert_eq!(ids(&not_downloaded), [CompatibilityLevel::Info]);
+        let newer =
+            CompatibilityFacts { online: OnlineSupport { azure_openai: true, ..OnlineSupport::default() }, ..older };
+        assert!(ids(&newer).is_empty() && check_compatibility(&newer).ready);
+        assert!(ids(&CompatibilityFacts::default()).is_empty(), "agents without Azure OpenAI are not told about it");
+        assert_eq!(api_provider_display_name(ModelProvider::AzureOpenai), "Azure OpenAI");
     }
 }

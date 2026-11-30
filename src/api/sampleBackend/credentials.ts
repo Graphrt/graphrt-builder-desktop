@@ -3,6 +3,9 @@ import type { NewWorkflowSecret, WorkflowSecretOverview } from '../connectionTyp
 import type { ProviderModels } from '../modelCatalogTypes'
 import type { AvailableModel } from '../modelCatalogTypes'
 import type {
+  AzureCheck,
+  AzureOpenAiInput,
+  AzureOpenAiSettings,
   OllamaCheck,
   InstallableModelProvider,
   LocalCliCheckResult,
@@ -38,6 +41,8 @@ interface SampleCredentialsState {
   /** Local CLIs the user turned on in graphrt. */
   enabledLocalClis: Set<LocalCliProvider>
   welcomeChoice: WelcomeChoice | null
+  /** The connected Azure OpenAI resource (its key is dropped, as for the other providers). */
+  azureOpenai: AzureOpenAiSettings | null
 }
 
 interface SampleSavedSecret {
@@ -55,6 +60,7 @@ function createInitialState(): SampleCredentialsState {
     savedSecrets: new Map<string, SampleSavedSecret>(),
     enabledLocalClis: new Set<LocalCliProvider>(),
     welcomeChoice: null,
+    azureOpenai: null,
   }
 }
 
@@ -166,6 +172,39 @@ function storeApiKey(provider: ModelProvider, apiKey: string): void {
 
 function removeApiKey(provider: ModelProvider): void {
   credentialsState.configuredProviders.delete(provider)
+  if (provider === 'azure-openai') credentialsState.azureOpenai = null
+}
+
+/**
+ * Pretends to ask Azure like the backend does: a key containing "wrong" is refused, a deployment
+ * containing "missing" does not exist, an endpoint not on azure.com answers as something else.
+ *
+ * @throws BackendError - `invalid_input` for a blank or non-https endpoint, no deployment, or no key
+ */
+function connectSampleAzureOpenAi(input: AzureOpenAiInput): AzureCheck {
+  const endpoint = requireText(input.endpoint, 'Paste the endpoint of your Azure OpenAI resource')
+  const match = /^https:\/\/([^/?#]+)/i.exec(endpoint)
+  if (!match) throw new BackendError('invalid_input', 'The endpoint should look like https://your-resource.openai.azure.com')
+  const deployments = [...new Set(input.deployments.map((name) => name.trim()).filter((name) => name.length > 0))]
+  if (deployments.length === 0) throw new BackendError('invalid_input', 'Add the name of at least one deployment')
+  const apiKey = input.apiKey?.trim() ?? ''
+  if (!apiKey && !credentialsState.configuredProviders.has('azure-openai')) {
+    throw new BackendError('invalid_input', 'Paste the key of your Azure OpenAI resource')
+  }
+  if (!match[1].toLowerCase().endsWith('.azure.com')) return { ok: false, problems: [{ kind: 'not_azure_open_ai' }], reachableDeployments: [] }
+  if (apiKey.includes('wrong')) return { ok: false, problems: [{ kind: 'key_rejected' }], reachableDeployments: [] }
+  const missing = deployments.filter((name) => name.includes('missing'))
+  const reachableDeployments = deployments.filter((name) => !missing.includes(name))
+  if (missing.length > 0) {
+    return { ok: false, problems: missing.map((deployment) => ({ kind: 'deployment_not_found', deployment })), reachableDeployments }
+  }
+  credentialsState.configuredProviders.add('azure-openai')
+  credentialsState.azureOpenai = {
+    endpoint: `https://${match[1].toLowerCase()}`,
+    deployments,
+    apiVersion: input.apiVersion?.trim() || null,
+  }
+  return { ok: true, problems: [], reachableDeployments }
 }
 
 function listStatuses(): ProviderStatus[] {
@@ -175,8 +214,16 @@ function listStatuses(): ProviderStatus[] {
     baseUrl: null,
     localCli: null,
   }))
+  const azure = credentialsState.azureOpenai
+  const azureStatus: ProviderStatus = {
+    provider: 'azure-openai',
+    configured: azure !== null && credentialsState.configuredProviders.has('azure-openai'),
+    baseUrl: null,
+    azureOpenai: azure,
+    localCli: null,
+  }
   const localCliStatuses = localCliProviderOrder.map(readLocalCliProviderStatus)
-  return [...keyedStatuses, { provider: 'ollama', configured: true, baseUrl: credentialsState.ollamaBaseUrl, localCli: null }, ...localCliStatuses]
+  return [...keyedStatuses, azureStatus, { provider: 'ollama', configured: true, baseUrl: credentialsState.ollamaBaseUrl, localCli: null }, ...localCliStatuses]
 }
 
 function readLocalCliProviderStatus(provider: LocalCliProvider): ProviderStatus {
@@ -349,6 +396,8 @@ const sampleModelIdsByProvider: Record<ModelProvider, AvailableModel[]> = {
   anthropic: listedModels(['claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5']),
   gemini: listedModels(['gemini-2.5-flash', 'gemini-2.5-pro']),
   deepseek: listedModels(['deepseek-chat', 'deepseek-reasoner']),
+  // The connected deployments are listed instead (see `listSampleAvailableModels`).
+  'azure-openai': [],
   ollama: listedModels(['llama3.2', 'qwen2.5:14b']),
   'claude-code-cli': [
     { id: 'default', displayName: 'CLI default' },
@@ -380,7 +429,10 @@ function listSampleAvailableModels(): ProviderModels[] {
     .filter((status) => status.configured)
     .map((status) => ({
       provider: status.provider,
-      models: sampleModelIdsByProvider[status.provider].map((model) => ({ ...model })),
+      models:
+        status.provider === 'azure-openai'
+          ? listedModels(status.azureOpenai?.deployments ?? [])
+          : sampleModelIdsByProvider[status.provider].map((model) => ({ ...model })),
       error: null,
     }))
 }
@@ -388,6 +440,7 @@ function listSampleAvailableModels(): ProviderModels[] {
 export const sampleCredentialsBackend = {
   setApiKey: (provider: ModelProvider, apiKey: string): Promise<void> => respondWith(() => storeApiKey(provider, apiKey)),
   deleteApiKey: (provider: ModelProvider): Promise<void> => respondWith(() => removeApiKey(provider)),
+  connectAzureOpenAi: (input: AzureOpenAiInput): Promise<AzureCheck> => respondWith(() => connectSampleAzureOpenAi(input)),
   listProviderStatuses: (_refresh = false): Promise<ProviderStatus[]> => respondWith(listStatuses),
   setLocalCliEnabled: (provider: LocalCliProvider, enabled: boolean): Promise<ProviderStatus> =>
     respondWith(() => storeLocalCliEnabled(provider, enabled)),

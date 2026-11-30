@@ -332,7 +332,13 @@ pub fn own_server_instructions(
     }
     lines.push("  -e GRAPHRT_API_KEY=<generate one> \\".to_owned());
     for name in model_key_names {
-        lines.push(format!("  -e {name}=<your key> \\"));
+        // Azure OpenAI's endpoint and API version are settings, not keys.
+        let placeholder = match name.as_str() {
+            crate::azure_openai::ENDPOINT_ENV => "<your Azure OpenAI endpoint>",
+            crate::azure_openai::API_VERSION_ENV => "<your API version>",
+            _ => "<your key>",
+        };
+        lines.push(format!("  -e {name}={placeholder} \\"));
     }
     if !bundle_env.is_empty() {
         lines.push(format!("  -e GRAPHRT_BUNDLE_ENV={} \\", bundle_env.join(",")));
@@ -537,6 +543,16 @@ mod tests {
         );
         assert!(plain.command.ends_with("ghcr.io/graphrt/graphrt"), "{}", plain.command);
         assert!(plain.command.contains("-e OPENAI_API_KEY=<your key>"));
+        let azure = own_server_instructions(
+            "menu-chatbot",
+            &OnlineFeatures::default(),
+            &["AZURE_OPENAI_API_KEY".to_owned(), "AZURE_OPENAI_ENDPOINT".to_owned()],
+            None,
+            &[],
+            &[],
+        );
+        assert!(azure.command.contains("-e AZURE_OPENAI_API_KEY=<your key>"));
+        assert!(azure.command.contains("-e AZURE_OPENAI_ENDPOINT=<your Azure OpenAI endpoint>"));
         assert!(!plain.command.contains("GRAPHRT_CHAT") && !plain.command.contains("-store:"));
         assert_eq!((plain.needs_graphrt_newer_than, plain.chat_address, plain.phone_address), (None, None, None));
 

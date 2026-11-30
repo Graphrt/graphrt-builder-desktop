@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::azure_openai::AzureOpenAiSettings;
 use crate::credentials::{CredentialStore, ModelProvider};
 use crate::error::AppResult;
 use crate::flow::FlowEnvVar;
@@ -21,6 +22,9 @@ pub enum KeySource {
     },
     /// A chatbot channel credential (`CredentialStore::set_channel_secret`), by its name.
     ChannelSecret(String),
+    /// A setting that is not secret but that the online copy reads from its environment all the
+    /// same (Azure OpenAI's endpoint and API version), with its value.
+    Setting(String),
 }
 
 /// One key to copy.
@@ -75,6 +79,7 @@ pub fn provider_key_env_name(provider: ModelProvider) -> Option<&'static str> {
         ModelProvider::Anthropic => Some("ANTHROPIC_API_KEY"),
         ModelProvider::Gemini => Some("GEMINI_API_KEY"),
         ModelProvider::Deepseek => Some("DEEPSEEK_API_KEY"),
+        ModelProvider::AzureOpenai => Some(crate::azure_openai::API_KEY_ENV),
         _ => None,
     }
 }
@@ -104,6 +109,7 @@ pub fn keys_to_copy(
     model_providers: &[String],
     env: &[FlowEnvVar],
     plugins: &[PluginSettings],
+    azure_openai: Option<&AzureOpenAiSettings>,
 ) -> AppResult<Vec<KeyToCopy>> {
     let mut keys: Vec<KeyToCopy> = Vec::new();
     let mut push = |key: KeyToCopy| {
@@ -124,6 +130,11 @@ pub fn keys_to_copy(
             source: KeySource::ProviderKey(provider),
             is_saved: credentials.read_provider_key_for_deploy(provider)?.is_some(),
         });
+        if provider == ModelProvider::AzureOpenai {
+            for key in azure_openai_settings_to_copy(azure_openai) {
+                push(key);
+            }
+        }
     }
     for variable in env {
         let is_saved = credentials.has_workflow_secret(&variable.name)?;
@@ -156,6 +167,27 @@ pub fn keys_to_copy(
     Ok(keys)
 }
 
+/// Azure OpenAI's endpoint (and API version, when set): the online copy builds the provider from
+/// them and the key (`AZURE_OPENAI_*`, graphrt#219). Not secret, but sent the same way.
+fn azure_openai_settings_to_copy(settings: Option<&AzureOpenAiSettings>) -> Vec<KeyToCopy> {
+    let setting = |env_name: &str, friendly_name: &str, value: Option<&str>| KeyToCopy {
+        env_name: env_name.to_owned(),
+        friendly_name: friendly_name.to_owned(),
+        purpose: "So it can reach your Azure OpenAI deployments".into(),
+        source: KeySource::Setting(value.unwrap_or_default().to_owned()),
+        is_saved: value.is_some(),
+    };
+    let mut keys = vec![setting(
+        crate::azure_openai::ENDPOINT_ENV,
+        "Your Azure OpenAI endpoint",
+        settings.map(|settings| settings.endpoint.as_str()),
+    )];
+    if let Some(version) = settings.and_then(|settings| settings.api_version.as_deref()) {
+        keys.push(setting(crate::azure_openai::API_VERSION_ENV, "Your Azure OpenAI API version", Some(version)));
+    }
+    keys
+}
+
 /// Reads one key's value from the keychain (deploy time only).
 pub fn read_key_value(credentials: &CredentialStore, key: &KeyToCopy) -> AppResult<Option<String>> {
     match &key.source {
@@ -163,6 +195,7 @@ pub fn read_key_value(credentials: &CredentialStore, key: &KeyToCopy) -> AppResu
         KeySource::WorkflowSecret(name) => credentials.read_workflow_secret(name),
         KeySource::PluginConfig { plugin, variable } => credentials.read_plugin_config(plugin, variable),
         KeySource::ChannelSecret(name) => credentials.read_channel_secret(name),
+        KeySource::Setting(value) => Ok(Some(value.clone()).filter(|value| !value.is_empty())),
     }
 }
 
@@ -189,6 +222,7 @@ mod tests {
             &["openai".into(), "openai".into(), "claude-code-cli".into()],
             &[env("SHOP_TOKEN", false), env("OPTIONAL_FLAG", true)],
             &plugins,
+            None,
         )
         .unwrap();
         let names: Vec<&str> = keys.iter().map(|key| key.env_name.as_str()).collect();
@@ -198,6 +232,35 @@ mod tests {
         assert!(!keys[2].is_saved, "the plugin setting is not saved yet");
         assert_eq!(keys[1].friendly_name, "Shop token");
         assert_eq!(read_key_value(&credentials, &keys[0]).unwrap().as_deref(), Some("sk-test"));
+    }
+
+    #[test]
+    fn azure_openai_copies_its_key_and_endpoint_and_the_api_version_when_set() {
+        let credentials = CredentialStore::in_memory();
+        credentials.set_api_key(ModelProvider::AzureOpenai, "azure-secret").unwrap();
+        let mut settings = AzureOpenAiSettings {
+            endpoint: "https://acme.openai.azure.com".into(),
+            deployments: vec!["gpt-4o-prod".into()],
+            api_version: None,
+        };
+        let keys = keys_to_copy(&credentials, &["azure-openai".into()], &[], &[], Some(&settings)).unwrap();
+        let names: Vec<&str> = keys.iter().map(|key| key.env_name.as_str()).collect();
+        assert_eq!(names, ["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"]);
+        assert_eq!(keys[0].friendly_name, "Your Azure OpenAI key");
+        assert!(keys.iter().all(|key| key.is_saved));
+        assert_eq!(read_key_value(&credentials, &keys[0]).unwrap().as_deref(), Some("azure-secret"));
+        assert_eq!(read_key_value(&credentials, &keys[1]).unwrap().as_deref(), Some("https://acme.openai.azure.com"));
+        assert!(!format!("{:?}", keys.iter().map(KeyToCopy::view).collect::<Vec<_>>()).contains("azure-secret"));
+
+        settings.api_version = Some("preview".into());
+        let keys = keys_to_copy(&credentials, &["azure-openai".into()], &[], &[], Some(&settings)).unwrap();
+        assert_eq!(keys.last().map(|key| key.env_name.as_str()), Some("AZURE_OPENAI_API_VERSION"));
+        assert_eq!(read_key_value(&credentials, &keys[2]).unwrap().as_deref(), Some("preview"));
+
+        // Without a connection the endpoint is missing, so the check blocks.
+        let keys = keys_to_copy(&credentials, &["azure-openai".into()], &[], &[], None).unwrap();
+        assert!(!keys[1].is_saved);
+        assert_eq!(read_key_value(&credentials, &keys[1]).unwrap(), None);
     }
 
     #[test]

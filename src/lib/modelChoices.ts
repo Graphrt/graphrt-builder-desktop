@@ -1,5 +1,5 @@
 import type { ProviderModels } from '@/api/modelCatalogTypes'
-import type { ModelChoice, ModelProvider, ProviderStatus } from '@/api/types'
+import type { AzureOpenAiSettings, ModelChoice, ModelProvider, ProviderStatus } from '@/api/types'
 import { isLocalCliProvider, localCliDefaultModelName, localCliShortNames, modelProviderNames, recommendedModels } from '@/lib/settings'
 import { messages } from '@/i18n'
 
@@ -85,8 +85,10 @@ export function recommendedOllamaModel(catalog: ProviderModels[] | null): ModelC
  * @param provider - Provider to make the default (ModelProvider)
  * @returns Its recommended model (ModelChoice)
  */
-export function recommendedModelFor(provider: ModelProvider): ModelChoice {
+export function recommendedModelFor(provider: ModelProvider, azureOpenai?: AzureOpenAiSettings | null): ModelChoice {
   if (provider === 'ollama') return ollamaDefaultModel
+  // Azure OpenAI's models are the deployments people connected: the first one.
+  if (provider === 'azure-openai' && azureOpenai?.deployments[0]) return { provider, name: azureOpenai.deployments[0] }
   if (isLocalCliProvider(provider)) return { provider, name: localCliDefaultModelName }
   return recommendedModels.find((choice) => choice.provider === provider) ?? { provider, name: provider }
 }
@@ -133,7 +135,10 @@ export function buildModelOptionGroups(
     const list = catalog?.find((candidate) => candidate.provider === provider)
     const listedChoices = putCliDefaultFirst((list?.models ?? []).map((model) => ({ provider, name: model.id })))
     const fallbackNote = !catalog ? null : list?.error ? messages().connections.showingTheRecommendedModelError(list.error) : null
-    const choices = listedChoices.length > 0 ? listedChoices : [recommendedModelFor(provider)]
+    const azureOpenai = statuses.find((status) => status.provider === provider)?.azureOpenai ?? null
+    const fallbackChoices =
+      provider === 'azure-openai' && azureOpenai ? azureOpenai.deployments.map((name) => ({ provider, name })) : [recommendedModelFor(provider)]
+    const choices = listedChoices.length > 0 ? listedChoices : fallbackChoices
     const withDefault =
       defaultModel && provider === defaultModel.provider && !choices.some((choice) => choice.name === defaultModel.name) ? [defaultModel, ...choices] : choices
     return { provider, label: modelProviderNames[provider], choices: withDefault, note: listedChoices.length > 0 ? null : fallbackNote }

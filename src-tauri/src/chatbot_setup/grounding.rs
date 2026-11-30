@@ -145,7 +145,13 @@ fn confirm_mode(model: Option<&Json>) -> &'static str {
     use crate::credentials::ModelProvider;
     let provider = model.and_then(|model| model.get("provider")).and_then(Json::as_str).unwrap_or_default();
     // Cloud APIs only: a coding CLI on this computer starts a whole session for each call.
-    let cloud = [ModelProvider::Openai, ModelProvider::Anthropic, ModelProvider::Gemini, ModelProvider::Deepseek];
+    let cloud = [
+        ModelProvider::Openai,
+        ModelProvider::Anthropic,
+        ModelProvider::Gemini,
+        ModelProvider::Deepseek,
+        ModelProvider::AzureOpenai,
+    ];
     if cloud.iter().any(|cloud| cloud.registry_name() == provider) {
         "model"
     } else {

@@ -243,6 +243,9 @@ pub struct DeclaredTargets {
     pub credentials: CredentialRules,
     /// `targets[].memory.kept` per target; `None` for tools older than the field.
     pub memory: TargetMemory,
+    /// `model_providers[].provider`: the model providers a deployed server builds from its
+    /// environment (graphrt#219), e.g. `azure-openai`; empty for older tools.
+    pub env_model_providers: Vec<String>,
 }
 
 /// Whether each direct target keeps long term memory between instances (`targets[].memory.kept`).
@@ -337,6 +340,13 @@ pub fn declared_targets(capabilities: &serde_json::Value) -> DeclaredTargets {
             cloud_run: memory_kept("cloud-run"),
             lambda: memory_kept("lambda"),
         },
+        env_model_providers: capabilities
+            .get("model_providers")
+            .and_then(serde_json::Value::as_array)
+            .map(|providers| {
+                providers.iter().filter_map(|provider| provider.get("provider")?.as_str().map(str::to_owned)).collect()
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -372,6 +382,8 @@ pub struct CliAbilities {
     pub credentials: CredentialRules,
     /// Whether each target keeps long term memory (graphrt#188).
     pub memory: TargetMemory,
+    /// See [`DeclaredTargets::env_model_providers`].
+    pub env_model_providers: Vec<String>,
     /// The tools list `deploy capabilities` but its answer could not be read: what it would
     /// say is unknown (not "older tools"), so it is asked again next time.
     pub capabilities_unread: bool,
@@ -432,6 +444,7 @@ pub fn abilities(executable: &Path) -> CliAbilities {
                 host_openai_embedder: declared.host_openai_embedder,
                 credentials: declared.credentials,
                 memory: declared.memory,
+                env_model_providers: declared.env_model_providers,
                 capabilities_unread,
                 not_installed: false,
                 capabilities_newer,
@@ -950,6 +963,20 @@ mod tests {
         // and they say which settings are their credentials.
         assert!(declared.host_openai_embedder);
         assert!(declared.credentials.covers("OPENAI_API_KEY") && !declared.credentials.covers("SHOP_REGION"));
+        // 0.6.5 does not say which providers it builds from its environment: no Azure OpenAI online.
+        assert!(declared.env_model_providers.is_empty());
+        // graphrt#219 lists them (`model_providers`), Azure OpenAI with its two variables.
+        let mut newer = capabilities.clone();
+        newer["model_providers"] = serde_json::json!([
+            { "provider": "openai", "env": ["OPENAI_API_KEY"], "optional_env": ["OPENAI_BASE_URL"] },
+            {
+                "provider": "azure-openai",
+                "env": ["AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_API_KEY"],
+                "optional_env": ["AZURE_OPENAI_API_VERSION"],
+                "models": "deployment names of the resource (v1 API)"
+            }
+        ]);
+        assert_eq!(declared_targets(&newer).env_model_providers, ["openai", "azure-openai"]);
         let mut older = capabilities.clone();
         older["agent_file"]["knowledge"] = serde_json::json!({"in": "bundle"});
         assert!(!declared_targets(&older).host_openai_embedder);

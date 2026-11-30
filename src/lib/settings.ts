@@ -31,6 +31,7 @@ export const modelProviderNames: Record<ModelProvider, string> = {
   anthropic: 'Anthropic',
   gemini: 'Google Gemini',
   deepseek: 'DeepSeek',
+  'azure-openai': 'Azure OpenAI',
   ollama: 'Ollama',
   get 'claude-code-cli'() {
     return messages().settings.onThisComputer('Claude Code')

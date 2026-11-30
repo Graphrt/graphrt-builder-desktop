@@ -1,6 +1,6 @@
 import { isDesktopApp } from '@/api/client'
 import { getCredentialStoreShortName } from '@/lib/platform'
-import type { LocalCliStatus, ModelChoice, ModelProvider, ProviderStatus } from '@/api/types'
+import type { AzureOpenAiSettings, LocalCliStatus, ModelChoice, ModelProvider, ProviderStatus } from '@/api/types'
 import { listModelCardTemplates } from '@/pages/connections/modelCardTemplates'
 import type { Connection } from '@/api/appConnectionTypes'
 import { isLocalCliProvider, modelProviderNames } from '@/lib/settings'
@@ -14,6 +14,8 @@ export interface ModelConnection extends Connection {
   usesApiKey: boolean
   /** What graphrt detected for a local CLI (Claude Code, Codex); null for the others. */
   localCli: LocalCliStatus | null
+  /** Azure OpenAI's endpoint and deployments once connected; null for the others. */
+  azureOpenai: AzureOpenAiSettings | null
 }
 
 function isModelProvider(connectionId: string): connectionId is ModelProvider {
@@ -32,7 +34,20 @@ function describeConnectedProvider(status: ProviderStatus, defaultModel: ModelCh
 function describeProviderLocation(status: ProviderStatus): string {
   if (status.provider === 'ollama') return status.baseUrl ?? messages().connections.localServer
   if (isLocalCliProvider(status.provider)) return status.localCli?.version ?? messages().connections.onThisComputer
+  if (status.azureOpenai) return describeAzureConnection(status.azureOpenai)
   return messages().connections.keyInCredentialstoreshortname(getCredentialStoreShortName())
+}
+
+/**
+ * "acme.openai.azure.com · 2 deployments": where a connected Azure OpenAI is, without its key.
+ *
+ * @param settings - The connected resource (AzureOpenAiSettings)
+ * @returns One line for the card (string)
+ */
+export function describeAzureConnection(settings: AzureOpenAiSettings): string {
+  const host = settings.endpoint.replace(/^https?:\/\//, '')
+  const t = messages().connections
+  return t.azureConnectedTo(host, t.azureDeploymentCount(settings.deployments.length))
 }
 
 function describeConnectedLabel(provider: ModelProvider, isDefault: boolean): string {
@@ -60,13 +75,15 @@ export function buildModelConnections(
     if (!status || !isModelProvider(template.id)) return []
     const state: Connection['state'] = !status.configured ? 'available' : status.provider === defaultModel?.provider ? 'default' : 'connected'
     const isDefault = state === 'default'
-    const usesDesignText = useDesignText && !isLocalCliProvider(status.provider)
+    // Azure OpenAI always says which resource and how many deployments: the design has no text for it.
+    const usesDesignText = useDesignText && !isLocalCliProvider(status.provider) && status.provider !== 'azure-openai'
     return [
       {
         ...template,
         provider: status.provider,
         usesApiKey: status.provider !== 'ollama' && !isLocalCliProvider(status.provider),
         localCli: status.localCli ?? null,
+        azureOpenai: status.azureOpenai ?? null,
         state,
         connectedLabel: describeConnectedLabel(status.provider, isDefault),
         connectedDescription: usesDesignText ? template.connectedDescription : describeConnectedProvider(status, defaultModel, isDefault),
