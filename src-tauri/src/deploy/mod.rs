@@ -598,6 +598,8 @@ pub struct DeployService {
     cli_features: Mutex<HashMap<PathBuf, (cli::CliAbilities, std::time::Instant)>>,
     /// The Google Cloud access token, refreshed before it runs out.
     google_token: google_cloud::TokenCache,
+    /// "Cancel" while Google sign in waits for the browser.
+    google_sign_in_cancel: google_cloud::SignInCancel,
 }
 
 impl std::fmt::Debug for DeployService {
@@ -686,6 +688,7 @@ impl DeployService {
             running_deploys: Mutex::new(HashMap::new()),
             cli_features: Mutex::new(HashMap::new()),
             google_token: google_cloud::TokenCache::default(),
+            google_sign_in_cancel: google_cloud::SignInCancel::default(),
         }
     }
 
@@ -996,8 +999,13 @@ impl DeployService {
         &self,
         open_browser: &(dyn Fn(&str) -> Result<(), String> + Send + Sync),
     ) -> AppResult<DeployAccount> {
-        let (sign_in, token) =
-            google_cloud::sign_in(self.http.as_ref(), open_browser, google_cloud::SIGN_IN_TIMEOUT).await?;
+        let (sign_in, token) = google_cloud::sign_in(
+            self.http.as_ref(),
+            open_browser,
+            google_cloud::SIGN_IN_TIMEOUT,
+            &self.google_sign_in_cancel,
+        )
+        .await?;
         self.save_google_sign_in(&sign_in)?;
         self.google_token.set(Some(token)).await;
         log::info!("signed in to Google Cloud");
@@ -1005,6 +1013,12 @@ impl DeployService {
             .into_iter()
             .find(|account| account.provider == DeployProvider::GoogleCloud)
             .ok_or_else(|| AppError::Internal("the account was not saved".into()))
+    }
+
+    /// "Cancel" in the sign-in dialog: stops waiting for the browser and closes the callback port.
+    pub fn cancel_google_cloud_sign_in(&self) {
+        self.google_sign_in_cancel.cancel();
+        log::info!("Google Cloud sign in cancelled");
     }
 
     fn save_google_sign_in(&self, sign_in: &GoogleSignIn) -> AppResult<()> {

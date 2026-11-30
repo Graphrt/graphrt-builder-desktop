@@ -24,7 +24,7 @@ function DisconnectButton({ account, onDone }: { account: DeployAccount; onDone:
   }
   return (
     <span role="alertdialog" aria-label={messages().deploy.disconnectDisplayname(account.displayName)} className="flex flex-wrap items-center gap-2 text-[13px]">
-      {account.usedByAgents.length > 0 ? messages().deploy.stayOnlineNoUpdates(messages().common.joinAnd(account.usedByAgents)) : messages().deploy.itsKeyIsRemovedFromThis}
+      {account.usedByAgents.length > 0 ? messages().deploy.stayOnlineNoUpdates(messages().common.joinAnd(account.usedByAgents), account.usedByAgents.length) : messages().deploy.itsKeyIsRemovedFromThis}
       <Button
         size="sm"
         variant="danger"

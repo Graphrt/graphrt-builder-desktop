@@ -531,6 +531,9 @@ function applyFix(agentId: string, fix: CompatibilityFix): Agent {
   return saveNewVersion(agentId, readCurrentSteps(agentId), `Switched AI steps to ${fix.toProviderName} so it can run online`)
 }
 
+/** Ends the sample's pending "Sign in with Google", like Cancel does in the app. */
+let cancelSampleSignIn: (() => void) | null = null
+
 export const sampleDeployBackend = {
   graphrtCliInfo: () => respondWith(() => state.cli),
   installGraphrtCli: async (): Promise<CliInfo> => {
@@ -549,10 +552,14 @@ export const sampleDeployBackend = {
   },
   disconnectDeployAccount: (provider: DeployProvider) => respondWith(() => void state.accounts.delete(provider)),
   signInGoogleCloud: async (): Promise<DeployAccount> => {
-    await waitFor(600)
+    const cancelled = new Promise<'cancelled'>((resolve) => (cancelSampleSignIn = () => resolve('cancelled')))
+    const outcome = await Promise.race([waitFor(600).then(() => 'signed_in' as const), cancelled])
+    cancelSampleSignIn = null
+    if (outcome === 'cancelled') invalid('Google sign in was cancelled')
     state.accounts.set('google_cloud', 'Signed in as ana@acme.com')
     return listAccounts().find((account) => account.provider === 'google_cloud') as DeployAccount
   },
+  cancelGoogleCloudSignIn: () => respondWith(() => void cancelSampleSignIn?.()),
   listAwsProfiles: () => respondWith(() => state.awsProfiles),
   connectAwsProfile: async (profile: string): Promise<DeployAccount> => {
     await waitFor(500)

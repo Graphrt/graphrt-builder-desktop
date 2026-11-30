@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { connectAwsProfile, connectDeployAccount, listAwsProfiles, openDeployLink, readKubeconfigContexts, signInGoogleCloud } from '@/api/deploy'
+import { cancelGoogleCloudSignIn, connectAwsProfile, connectDeployAccount, listAwsProfiles, openDeployLink, readKubeconfigContexts, signInGoogleCloud } from '@/api/deploy'
 import { deployProviderNames, type AwsProfile, type DeployAccount, type DeployAccountInput, type DeployLink, type DeployProvider } from '@/api/deployTypes'
 import { pickFilePaths } from '@/api/fileDrop'
 import { FileDropZone, type FileDropAccept } from '@/components/fileDrop'
@@ -349,6 +349,15 @@ export function ConnectProviderDialog({ provider, onClose, onConnected }: Connec
   const buildInputRef = useRef<BuildInput>(() => null)
   const Form = forms[provider]
 
+  // While Google sign in waits for the browser, closing the dialog also stops it (and frees
+  // the callback port). A key check of the other providers is short, so it is not cancelled.
+  const isWaitingForGoogle = isConnecting && !Form
+
+  function close() {
+    if (isWaitingForGoogle) void cancelGoogleCloudSignIn().catch(() => undefined)
+    onClose()
+  }
+
   function finishConnecting(account: DeployAccount) {
     setConnectedAccount(account)
     onConnected(account)
@@ -394,7 +403,7 @@ export function ConnectProviderDialog({ provider, onClose, onConnected }: Connec
   }
 
   return (
-    <DeployDialog title={title} leading={<ProviderLogo provider={provider} />} onClose={onClose}>
+    <DeployDialog title={title} leading={<ProviderLogo provider={provider} />} onClose={close}>
       <form onSubmit={(event) => void handleSubmit(event)} aria-label={title} className="flex flex-col gap-4">
         {Form ? <Form onBuild={(build) => (buildInputRef.current = build)} onConnected={finishConnecting} /> : <GoogleCloudSignInGuide />}
         {errorMessage && (
@@ -403,7 +412,7 @@ export function ConnectProviderDialog({ provider, onClose, onConnected }: Connec
           </p>
         )}
         <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="ghost" onClick={onClose} disabled={isConnecting}>
+          <Button variant="ghost" onClick={close} disabled={isConnecting && !isWaitingForGoogle}>
             {messages().deploy.cancel}
           </Button>
           <Button type="submit" disabled={isConnecting}>

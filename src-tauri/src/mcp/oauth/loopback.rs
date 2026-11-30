@@ -14,8 +14,15 @@ const MAX_REQUEST_BYTES: usize = 16 * 1024;
 /// How long a connection may take to send its request head.
 const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>graphrt</title>\
-<body style=\"font-family:system-ui;margin:3rem\"><h1>Signed in</h1><p>You can close this tab and go back to graphrt.</p>";
+/// Start of every page: no referrer, and the address bar goes back to the bare callback path,
+/// so the one-time `code` and `state` do not stay on screen or in the tab's history entry.
+/// (A real redirect would need the listener to keep serving after the code arrived; it is
+/// closed right away instead.)
+const PAGE_HEAD: &str = "<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer>\
+<title>graphrt</title><script>history.replaceState(null,\"\",location.pathname)</script>\
+<body style=\"font-family:system-ui;margin:3rem\">";
+
+const DONE_BODY: &str = "<h1>Signed in</h1><p>You can close this tab and go back to graphrt.</p>";
 
 /// A listener waiting for one sign-in callback.
 pub struct CallbackListener {
@@ -93,11 +100,8 @@ async fn handle(mut stream: TcpStream, expected_state: &str, expected_issuer: &s
     };
     let outcome = parse_callback(&target, expected_state, expected_issuer);
     match &outcome {
-        Callback::Code(_) => respond(&mut stream, "200 OK", DONE_PAGE).await,
-        Callback::Denied(reason) => {
-            let page = format!("Sign-in was not completed: {}. Go back to graphrt and try again.", escape_html(reason));
-            respond(&mut stream, "200 OK", &page).await;
-        }
+        Callback::Code(_) => respond(&mut stream, "200 OK", &format!("{PAGE_HEAD}{DONE_BODY}")).await,
+        Callback::Denied(reason) => respond(&mut stream, "200 OK", &denied_page(reason)).await,
         Callback::Ignored => respond(&mut stream, "404 Not Found", "Not found").await,
     }
     outcome
@@ -177,6 +181,13 @@ async fn respond(stream: &mut TcpStream, status: &str, body: &str) {
     let _ignored = stream.shutdown().await;
 }
 
+fn denied_page(reason: &str) -> String {
+    format!(
+        "{PAGE_HEAD}<h1>Sign-in was not completed</h1><p>{}. Go back to graphrt and try again.</p>",
+        escape_html(reason)
+    )
+}
+
 fn escape_html(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
@@ -229,6 +240,28 @@ mod parse_tests {
         });
         let code = tokio::time::timeout(std::time::Duration::from_secs(5), listener.wait_for_code("s1", ISSUER)).await;
         assert_eq!(code.expect("in time").expect("a code"), "real");
+    }
+
+    #[tokio::test]
+    async fn the_done_page_takes_the_code_out_of_the_address_bar() {
+        let listener = CallbackListener::bind(None).await.expect("bound");
+        let url = format!("{}?code=secret-code&state=s1", listener.redirect_uri());
+        let page =
+            tokio::spawn(async move { reqwest::get(url).await.expect("answered").text().await.expect("a page") });
+        let code = tokio::time::timeout(std::time::Duration::from_secs(5), listener.wait_for_code("s1", ISSUER)).await;
+        assert_eq!(code.expect("in time").expect("a code"), "secret-code");
+        let page = page.await.expect("the request ran");
+        assert!(page.contains("Signed in"));
+        assert!(page.contains("history.replaceState(null,\"\",location.pathname)"));
+        assert!(page.contains("no-referrer"));
+        assert!(!page.contains("secret-code"));
+    }
+
+    #[test]
+    fn the_denied_page_also_cleans_the_address_bar_and_escapes_the_reason() {
+        let page = denied_page("<b>nope</b>");
+        assert!(page.contains("history.replaceState"));
+        assert!(page.contains("&lt;b&gt;nope&lt;/b&gt;"));
     }
 
     #[test]

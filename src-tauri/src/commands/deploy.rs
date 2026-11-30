@@ -95,6 +95,12 @@ pub async fn sign_in_google_cloud(state: State<'_, AppState>) -> AppResult<Deplo
     state.deploy.sign_in_google_cloud(&open_browser).await
 }
 
+/// "Cancel" while "Sign in with Google" waits for the browser.
+#[tauri::command]
+pub fn cancel_google_cloud_sign_in(state: State<'_, AppState>) {
+    state.deploy.cancel_google_cloud_sign_in();
+}
+
 /// The signed-in Google account's active projects, with whether billing is on.
 #[tauri::command]
 pub async fn list_google_cloud_projects(state: State<'_, AppState>) -> AppResult<Vec<GoogleProject>> {
