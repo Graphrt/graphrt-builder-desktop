@@ -964,8 +964,8 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn capabilities_of_graphrt_0_6_5_say_what_a_bundle_carries_and_where_memory_is_kept() {
-        // `graphrt deploy capabilities --json` of graphrt 0.6.5.
+    fn capabilities_of_graphrt_0_7_0_say_what_a_bundle_carries_and_where_memory_is_kept() {
+        // `graphrt deploy capabilities --json` of graphrt 0.7.0 (the same as 0.6.5 but the version).
         let capabilities: serde_json::Value =
             serde_json::from_str(include_str!("contract/fixtures/capabilities.json")).unwrap();
         let declared = declared_targets(&capabilities);
@@ -980,7 +980,7 @@ mod tests {
         // and they say which settings are their credentials.
         assert!(declared.host_openai_embedder);
         assert!(declared.credentials.covers("OPENAI_API_KEY") && !declared.credentials.covers("SHOP_REGION"));
-        // 0.6.5 does not say which providers it builds from its environment: no Azure OpenAI online.
+        // 0.7.0 does not say which providers it builds from its environment: no Azure OpenAI online.
         assert!(declared.env_model_providers.is_empty());
         // graphrt#219 lists them (`model_providers`), Azure OpenAI with its two variables.
         let mut newer = capabilities.clone();
@@ -995,10 +995,10 @@ mod tests {
         ]);
         assert_eq!(declared_targets(&newer).env_model_providers, ["openai", "azure-openai"]);
         // Backup models of a model step run online only with tools that say so.
-        assert!(!declared.model_fallbacks, "0.6.5 does not read `model.fallbacks`");
+        assert!(!declared.model_fallbacks, "0.7.0 does not read `model.fallbacks`");
         newer["model_fallbacks"] = serde_json::json!(true);
         assert!(declared_targets(&newer).model_fallbacks);
-        assert!(!declared.host_azure_openai_embedder, "0.6.5 fills no Azure OpenAI embedder");
+        assert!(!declared.host_azure_openai_embedder, "0.7.0 fills no Azure OpenAI embedder");
         newer["agent_file"]["knowledge"]["host_embedders"] =
             serde_json::json!(["openai", "openai-compatible", "azure-openai"]);
         assert!(declared_targets(&newer).host_azure_openai_embedder);

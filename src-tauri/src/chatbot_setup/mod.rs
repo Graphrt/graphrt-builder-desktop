@@ -245,7 +245,7 @@ fn changes_answers(saved: &ChatbotSettings, next: &ChatbotSettings) -> bool {
 /// A flow without a retrieval step gets one for the attached knowledge (on this computer the
 /// host looks the passages up), so the online copy answers from the same knowledge. Its replies
 /// are checked against the facts as here once the pinned graphrt tools know how
-/// ([`crate::deploy::online_tools_check_replies`], graphrt 0.6.6 and later).
+/// ([`crate::deploy::online_tools_check_replies`], graphrt 0.7.0 and later).
 ///
 /// # Errors
 /// `Workflow` when the flow cannot be overlaid; `Serialization` for a corrupt stored setup.

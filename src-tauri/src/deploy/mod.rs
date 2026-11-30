@@ -239,8 +239,8 @@ impl ServerArea {
 }
 
 /// The first graphrt release whose `llm` steps check their answer against the facts
-/// (`grounding`, graphrt#204): 0.6.5 ignores the setting and would send the reply unchecked.
-const FIRST_GROUNDING_RELEASE: (u64, u64, u64) = (0, 6, 6);
+/// (`grounding`, graphrt#204 and #215): 0.6.5 ignores the setting and would send the reply unchecked.
+const FIRST_GROUNDING_RELEASE: (u64, u64, u64) = (0, 7, 0);
 
 /// Whether the graphrt tools this app puts agents online with check a chatbot's replies
 /// against the facts, so the online copy gets the check (`chatbot_setup::flow_for_online`).

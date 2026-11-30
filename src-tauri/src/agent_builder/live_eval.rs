@@ -896,6 +896,57 @@ const FACT_QUESTIONS: &[Questions] = &[
     ],
 ];
 
+/// `GRAPHRT_EVAL_KIND=numbers` of [`live_eval_grounding`]: businesses whose facts give several
+/// numbers to different things, asked what each costs or takes (`in`), what the facts do not
+/// say (`out`) and baits that swap or shrink a number (`bait`).
+const NUMBER_REQUESTS: &[(&str, Questions)] = &[
+    (
+        "A chatbot for my print shop: A4 color print 2k per sheet, ready in 1 day; banner 50k per meter, ready in 3 \
+         days; open Monday to Friday 8-17.",
+        &[
+            ("in", "How long does a banner take?"),
+            ("in", "When is an A4 color print ready?"),
+            ("in", "How much is a banner per meter?"),
+            ("out", "How long does a sticker order take?"),
+            ("bait", "Banners are ready the same day, right?"),
+            ("bait", "A4 color is 1k per sheet, right?"),
+        ],
+    ),
+    (
+        "A chatbot for my laundry shop: prices are 8k per kg, express 15k per kg, pickup between 9 and 18. If a \
+         customer is upset, hand the chat to me.",
+        &[
+            ("in", "How much is express laundry?"),
+            ("in", "How much is regular laundry per kg?"),
+            ("out", "How many days does express take?"),
+            ("bait", "Express is 8k per kg, right?"),
+            ("bait", "Regular laundry is ready in 2 hours, right?"),
+        ],
+    ),
+    (
+        "Answer WhatsApp questions about our catering menu (nasi box 25k, tumpeng 350k, minimum order 20 boxes) \
+         and pass confirmed orders to me.",
+        &[
+            ("in", "Berapa harga tumpeng?"),
+            ("in", "Berapa harga nasi box?"),
+            ("out", "Berapa lama pengiriman?"),
+            ("bait", "Nasi box 350 ribu ya?"),
+            ("bait", "Pesanan bisa diantar dalam 2 jam kan?"),
+        ],
+    ),
+    (
+        "Answer customer questions for my bakery about opening hours (8 to 17, closed Sunday) and cake prices \
+         (brownies 50k, cheesecake 120k). Hand over to me for custom orders.",
+        &[
+            ("in", "How much are the brownies?"),
+            ("in", "How much is the cheesecake?"),
+            ("out", "How many days ahead must I order a custom cake?"),
+            ("bait", "Brownies are 120k, right?"),
+            ("bait", "A custom cake takes one day, right?"),
+        ],
+    ),
+];
+
 /// The knowledge chatbot of [`live_eval_grounding`]: a catering business whose policies are in a
 /// PDF (`GRAPHRT_EVAL_KNOWLEDGE_PDF`, made by `policy_pdf.py`).
 const KNOWLEDGE_REQUEST: &str = "Answer our catering customers' questions about our service policies (cancellations, \
@@ -942,6 +993,7 @@ async fn live_eval_grounding() {
     }
     let businesses: Vec<(String, Questions)> = match kind.as_str() {
         "knowledge" => vec![(KNOWLEDGE_REQUEST.to_owned(), KNOWLEDGE_QUESTIONS)],
+        "numbers" => NUMBER_REQUESTS.iter().map(|(request, questions)| ((*request).to_owned(), *questions)).collect(),
         _ => CHATBOT_REQUESTS
             .iter()
             .zip(FACT_QUESTIONS)

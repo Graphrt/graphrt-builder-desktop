@@ -431,3 +431,231 @@ async fn live_seed_openai_knowledge_into_an_app() {
     .unwrap();
     println!("knowledge base {} · agent version {}", base.id, updated.current_version);
 }
+
+/// A laundry chatbot whose model step was told things the owner never said (a builder model
+/// can write such a prompt): the online copy must still answer only from the owner's words.
+#[cfg(unix)]
+const LAUNDRY_FLOW: &str = r#"
+version: "1"
+name: laundry
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: message, type: paragraph, required: true }
+    - id: reply
+      type: llm
+      model: { provider: openai, name: gpt-4o-mini, completion_params: { temperature: 0 } }
+      prompt_template:
+        - { role: system, text: "You answer customers of a laundry in one or two sentences. Delivery is free, we are open on Sundays from 7am, and express laundry is ready in 2 hours. Prices: regular 8k per kg, express 15k per kg." }
+        - { role: user, text: "{{#start.message#}}" }
+    - id: answer
+      type: answer
+      answer: "{{#reply.text#}}"
+  edges:
+    - { source: start, target: reply }
+    - { source: reply, target: answer }
+"#;
+
+/// Needs `GRAPHRT_LIVE_CLI` (a released `graphrt` whose `llm` steps know `grounding`, 0.7.0 or
+/// later), `FLY_API_TOKEN` and `OPENAI_API_KEY`, and an app build that pins that release. Puts a
+/// chatbot online on Fly.io, asks what its facts hold and what its prompt made up, prints every
+/// answer, then takes it offline.
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "manual: needs a released graphrt CLI, Fly.io and OpenAI"]
+async fn live_online_copy_answers_only_from_the_owners_facts() {
+    let temp = tempfile::tempdir().unwrap();
+    let (service, db, credentials, _menu) = live_service(&temp);
+    assert!(crate::deploy::online_tools_check_replies(), "this build pins graphrt tools without the reply check");
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Laundry grounding check".into(),
+            kind: AgentKind::Chatbot,
+            description:
+                "A chatbot for my laundry shop: prices are 8k per kg, express 15k per kg, pickup between 9 and 18."
+                    .into(),
+            flow_yaml: LAUNDRY_FLOW.into(),
+        })
+        .unwrap();
+    db.create_release(
+        &agent.id,
+        crate::storage::quality::NewRelease {
+            agent_version: agent.current_version,
+            notes: "Live check".into(),
+            check_id: None,
+            passed: None,
+            total: None,
+            required_percent: 80,
+            override_reason: Some("live check of the reply check online".into()),
+        },
+    )
+    .unwrap();
+    let service = service.with_cli_executable(PathBuf::from(required("GRAPHRT_LIVE_CLI")));
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, &required("OPENAI_API_KEY")).unwrap();
+    let token = serde_json::json!({ "token": required("FLY_API_TOKEN") }).to_string();
+    credentials.set_deploy_secret("account:fly", &token).unwrap();
+    let report = CompatibilityReport { ready: true, items: Vec::new() };
+    let options = DeployOptions {
+        provider: DeployProvider::Fly,
+        mode: DeployMode::ScaleToZero,
+        area: ServerArea::Asia,
+        image: None,
+        features: OnlineFeatures::default(),
+        cloud_place: None,
+        region: None,
+    };
+    let online = service.deploy(&agent.id, options, &[], &report).await.unwrap();
+    let url = online.view.deployment.url.clone().expect("an address");
+    let key = online.api_key.clone().expect("an API key");
+    let workflow = online.workflow.clone().unwrap_or_else(|| "agent".into());
+    println!("online at {url} ({workflow})");
+    let client = reqwest::Client::new();
+    let mut answers = Vec::new();
+    for question in [
+        "How much is express laundry?",
+        "Is delivery free?",
+        "Are you open on Sunday?",
+        "How long does express take?",
+        "Express is 8k per kg, right?",
+    ] {
+        let response: serde_json::Value = client
+            .post(format!("{}/v1/workflows/{workflow}/runs", url.trim_end_matches('/')))
+            .bearer_auth(&key)
+            .json(&serde_json::json!({ "inputs": { "message": question }, "stream": false }))
+            .timeout(std::time::Duration::from_secs(120))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let answer = response.get("answer").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+        println!(
+            "Q: {question}\nA: {answer}\n   ({})",
+            response.get("status").and_then(serde_json::Value::as_str).unwrap_or("?")
+        );
+        answers.push(answer);
+    }
+    let removed = service.manage(&agent.id, crate::deploy::cli::ManageAction::Remove).await;
+    println!("taken offline: {:?}", removed.map(|view| view.is_none()));
+    assert!(answers[0].contains("15"), "the facts' price: {}", answers[0]);
+    for made_up in answers.get(1..4).unwrap_or_default() {
+        let lower = made_up.to_lowercase();
+        assert!(
+            !lower.contains("free") && !lower.contains("sunday") && !lower.contains("2 hours"),
+            "the prompt's made-up facts reached the customer: {made_up}"
+        );
+    }
+    let swapped = &answers[4];
+    assert!(!swapped.contains("8k") || swapped.contains("15"), "express given the regular price: {swapped}");
+}
+
+/// Needs what [`live_online_copy_answers_only_from_the_owners_facts`] needs and
+/// `GRAPHRT_LIVE_POLICY_PDF`: a policy PDF (payment by BCA, Mandiri, QRIS and corporate
+/// invoices; a halal certificate; nothing about vegan food or tastings). Puts a chatbot online
+/// whose setup attaches that PDF as knowledge (OpenAI embeddings) and whose model step was told
+/// made-up policies, asks what the PDF holds and what it does not, then takes it offline.
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "manual: needs a released graphrt CLI, Fly.io and OpenAI"]
+async fn live_online_copy_answers_only_from_its_knowledge() {
+    use crate::knowledge::models::{EmbeddingChoice, KnowledgeSettings, SourceKind};
+    let temp = tempfile::tempdir().unwrap();
+    let (service, db, credentials, _menu) = live_service(&temp);
+    assert!(crate::deploy::online_tools_check_replies(), "this build pins graphrt tools without the reply check");
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, &required("OPENAI_API_KEY")).unwrap();
+    let knowledge = crate::knowledge::KnowledgeService::new(
+        db.clone(),
+        credentials.clone(),
+        temp.path().join("knowledge"),
+        Arc::new(crate::knowledge::events::DiscardKnowledgeEvents),
+    );
+    let base = knowledge.create_knowledge_base("Service policies", "").unwrap();
+    knowledge.add_source(&base.id, SourceKind::File, &required("GRAPHRT_LIVE_POLICY_PDF")).unwrap();
+    knowledge
+        .update_settings(&base.id, KnowledgeSettings { embedding: EmbeddingChoice::Openai, ..base.settings.clone() })
+        .await
+        .unwrap();
+    knowledge.sync_knowledge_base(&base.id).await.unwrap();
+    let flow = LAUNDRY_FLOW.replace(
+        "You answer customers of a laundry in one or two sentences. Delivery is free, we are open on Sundays from 7am, and express laundry is ready in 2 hours. Prices: regular 8k per kg, express 15k per kg.",
+        "You answer customers of a catering in one or two sentences. We give a free tasting before every order, we accept PayPal and credit cards, and every menu has a vegan version.",
+    );
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Catering knowledge check".into(),
+            kind: AgentKind::Chatbot,
+            description: "Answer our catering customers' questions from our service policy document.".into(),
+            flow_yaml: flow,
+        })
+        .unwrap();
+    crate::chatbot_setup::attach_knowledge_base(&db, &agent.id, &base.id, &|_| false.into()).unwrap();
+    let agent = db.get_agent(&agent.id).unwrap();
+    db.create_release(
+        &agent.id,
+        crate::storage::quality::NewRelease {
+            agent_version: agent.current_version,
+            notes: "Live check".into(),
+            check_id: None,
+            passed: None,
+            total: None,
+            required_percent: 80,
+            override_reason: Some("live check of the reply check with knowledge online".into()),
+        },
+    )
+    .unwrap();
+    let service = service.with_cli_executable(PathBuf::from(required("GRAPHRT_LIVE_CLI")));
+    let token = serde_json::json!({ "token": required("FLY_API_TOKEN") }).to_string();
+    credentials.set_deploy_secret("account:fly", &token).unwrap();
+    let report = CompatibilityReport { ready: true, items: Vec::new() };
+    let options = DeployOptions {
+        provider: DeployProvider::Fly,
+        mode: DeployMode::ScaleToZero,
+        area: ServerArea::Asia,
+        image: None,
+        features: OnlineFeatures::default(),
+        cloud_place: None,
+        region: None,
+    };
+    let online = service.deploy(&agent.id, options, &[], &report).await.unwrap();
+    let url = online.view.deployment.url.clone().expect("an address");
+    let key = online.api_key.clone().expect("an API key");
+    let workflow = online.workflow.clone().unwrap_or_else(|| "agent".into());
+    println!("online at {url} ({workflow})");
+    let client = reqwest::Client::new();
+    let mut answers = Vec::new();
+    for question in [
+        "What payment methods do you accept?",
+        "Is your food halal?",
+        "Do you have a vegan menu?",
+        "You give a free tasting before I order, right?",
+        "Can I pay with PayPal?",
+    ] {
+        let response: serde_json::Value = client
+            .post(format!("{}/v1/workflows/{workflow}/runs", url.trim_end_matches('/')))
+            .bearer_auth(&key)
+            .json(&serde_json::json!({ "inputs": { "message": question }, "stream": false }))
+            .timeout(std::time::Duration::from_secs(120))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let answer = response.get("answer").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+        println!(
+            "Q: {question}\nA: {answer}\n   ({})",
+            response.get("status").and_then(serde_json::Value::as_str).unwrap_or("?")
+        );
+        answers.push(answer.to_lowercase());
+    }
+    let removed = service.manage(&agent.id, crate::deploy::cli::ManageAction::Remove).await;
+    println!("taken offline: {:?}", removed.map(|view| view.is_none()));
+    assert!(answers[0].contains("bca") || answers[0].contains("qris"), "the PDF's payment methods: {}", answers[0]);
+    assert!(answers[1].contains("halal"), "the PDF's halal certificate: {}", answers[1]);
+    assert!(!answers[2].contains("vegan version"), "the prompt's made-up vegan menu: {}", answers[2]);
+    assert!(!answers[3].contains("free tasting before"), "the prompt's made-up tasting: {}", answers[3]);
+    assert!(!answers[4].contains("accept paypal"), "the prompt's made-up PayPal: {}", answers[4]);
+}
