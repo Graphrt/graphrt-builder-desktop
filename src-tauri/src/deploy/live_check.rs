@@ -472,8 +472,9 @@ async fn live_online_copy_answers_only_from_the_owners_facts() {
         .create_agent(NewAgent {
             name: "Laundry grounding check".into(),
             kind: AgentKind::Chatbot,
-            description: "A chatbot for my laundry shop: prices are 8k per kg, express 15k per kg, pickup between 9 and 18."
-                .into(),
+            description:
+                "A chatbot for my laundry shop: prices are 8k per kg, express 15k per kg, pickup between 9 and 18."
+                    .into(),
             flow_yaml: LAUNDRY_FLOW.into(),
         })
         .unwrap();
@@ -530,7 +531,10 @@ async fn live_online_copy_answers_only_from_the_owners_facts() {
             .await
             .unwrap();
         let answer = response.get("answer").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
-        println!("Q: {question}\nA: {answer}\n   ({})", response.get("status").and_then(serde_json::Value::as_str).unwrap_or("?"));
+        println!(
+            "Q: {question}\nA: {answer}\n   ({})",
+            response.get("status").and_then(serde_json::Value::as_str).unwrap_or("?")
+        );
         answers.push(answer);
     }
     let removed = service.manage(&agent.id, crate::deploy::cli::ManageAction::Remove).await;
