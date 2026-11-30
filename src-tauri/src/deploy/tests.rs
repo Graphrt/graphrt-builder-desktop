@@ -2269,3 +2269,56 @@ graph:
     let instructions = harness.service.own_server_instructions(&agent, &[], &OnlineFeatures::default()).unwrap();
     assert!(instructions.command.contains("-e OPENAI_API_KEY=<your key>"), "{}", instructions.command);
 }
+
+#[test]
+fn a_server_image_tag_says_which_graphrt_it_runs() {
+    assert_eq!(image_graphrt_version("ghcr.io/graphrt/graphrt:0.6.5").as_deref(), Some("0.6.5"));
+    assert_eq!(image_graphrt_version("you/graphrt:v0.6.4-custom").as_deref(), Some("0.6.4"));
+    assert_eq!(image_graphrt_version("localhost:5000/graphrt:0.7.0@sha256:abc").as_deref(), Some("0.7.0"));
+    assert_eq!(image_graphrt_version("registry.fly.io/shop:e2e188"), None);
+    assert_eq!(image_graphrt_version("localhost:5000/graphrt"), None, "a port is no tag");
+    let needs = ImageNeeds { features: vec![ImageFeature::Helpers], version: Some("0.6.5".into()) };
+    assert_eq!(image_support(None, &needs), ImageSupport::Fine);
+    assert_eq!(image_support(Some("ghcr.io/graphrt/graphrt:0.6.5"), &needs), ImageSupport::Fine);
+    assert_eq!(image_support(Some("ghcr.io/graphrt/graphrt:0.7.1"), &needs), ImageSupport::Fine);
+    assert_eq!(
+        image_support(Some("ghcr.io/graphrt/graphrt:0.6.4"), &needs),
+        ImageSupport::TooOld { version: "0.6.4".into() }
+    );
+    assert_eq!(image_support(Some("registry.fly.io/shop:e2e188"), &needs), ImageSupport::Unknown);
+    let nothing = ImageNeeds { features: Vec::new(), version: Some("0.6.5".into()) };
+    assert_eq!(image_support(Some("ghcr.io/graphrt/graphrt:0.6.0"), &nothing), ImageSupport::Fine);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_image_too_old_for_the_agents_helpers_is_refused_before_anything_goes_online() {
+    let mut harness = harness(FLOW);
+    let helper = create_task(&harness.db, "Stock checker", HELPER_FLOW);
+    let lead = create_task(&harness.db, "Shop", &lead_asking(&helper.id));
+    release_latest(&harness.db, &lead.id);
+    let folder = tempfile::tempdir().unwrap();
+    let calls = folder.path().join("calls");
+    harness.service =
+        harness.service.with_cli_executable(recording_tools_188(folder.path(), &calls, RESULT_KEEPS_MEMORY));
+    harness.credentials.set_api_key(ModelProvider::Openai, "sk").unwrap();
+    harness.credentials.set_api_key(ModelProvider::Anthropic, "sk-ant").unwrap();
+    harness.credentials.set_deploy_secret("account:fly", r#"{"token":"t"}"#).unwrap();
+
+    let needs = harness.service.review(&lead, &[], DeployProvider::Fly).unwrap().image_needs;
+    assert!(
+        needs.features.contains(&ImageFeature::Helpers) && needs.features.contains(&ImageFeature::Memory),
+        "{needs:?}"
+    );
+
+    let old = DeployOptions { image: Some("ghcr.io/graphrt/graphrt:0.6.4".into()), ..fly_options() };
+    let refused = harness.service.deploy(&lead.id, old, &[], &ready_report()).await;
+
+    assert!(
+        matches!(&refused, Err(AppError::InvalidInput(message))
+            if message.contains("graphrt 0.6.4") && message.contains("its helper agents") && message.contains("Leave Server image empty")),
+        "{refused:?}"
+    );
+    assert!(harness.db.get_deployment(&lead.id).unwrap().is_none(), "nothing was put online");
+    assert!(!calls.join("args-0").exists(), "the tools were not asked to deploy");
+}

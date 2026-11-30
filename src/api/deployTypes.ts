@@ -252,6 +252,18 @@ export interface DeployReview {
   storeFeatures: boolean
   /** What of the agent's abilities goes online with it. */
   goesWith: GoesWith
+  /** What of the agent a server image must be able to run (Advanced: Server image). */
+  imageNeeds: ImageNeeds
+}
+
+/** An ability that only recent graphrt servers run. */
+export type ImageFeature = 'helpers' | 'spending_limit' | 'memory' | 'knowledge'
+
+/** What the agent file needs from the server image it runs on. */
+export interface ImageNeeds {
+  features: ImageFeature[]
+  /** The graphrt version the agent file is written for; null when no release is pinned. */
+  version: string | null
 }
 
 /** The agent's abilities that go online with it (Review). */

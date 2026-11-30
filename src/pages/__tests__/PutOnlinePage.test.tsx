@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { resetSampleAgents } from '@/api/sampleBackend/agents'
 import { getAgentDeployment } from '@/api/deploy'
-import { resetSampleDeploy, setSampleCliStatus, setSampleCompatibility, setSampleGoesWith, setSampleToolsKnowCloudRun, setSampleToolsKnowOnlineFeatures } from '@/api/sampleBackend/deploy'
+import { resetSampleDeploy, setSampleCliStatus, setSampleCompatibility, setSampleGoesWith, setSampleImageNeeds, setSampleToolsKnowCloudRun, setSampleToolsKnowOnlineFeatures } from '@/api/sampleBackend/deploy'
 import { agentRoutePatterns, routePaths, sampleAgentId } from '@/routes'
 import { PutOnlinePage } from '../PutOnlinePage'
 
@@ -144,6 +144,21 @@ describe('PutOnlinePage', () => {
     await openReview()
     const section = screen.getByRole('region', { name: 'Goes online with it' })
     expect(within(section).getByText('Up to 20,000 tokens per run. Online, runs stop at the token limit: the money limit applies on this computer only.')).toBeInTheDocument()
+  })
+
+  it('does not put it online on a server image too old for its helpers, and says why', async () => {
+    setSampleCliStatus({ status: 'installed', version: '0.6.5', downloadSizeBytes: null, onlineFeatures: true })
+    setSampleImageNeeds(sampleAgentId, { features: ['helpers', 'spending_limit'], version: '0.6.5' }, 'ghcr.io/graphrt/graphrt:0.6.4')
+    await openReview()
+    expect(screen.getByText(/runs graphrt 0.6.4, which can't run its helper agents and its spending limit/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Put it online' })).toBeDisabled()
+  })
+
+  it('warns before putting it online on a server image whose graphrt version cannot be told', async () => {
+    setSampleCliStatus({ status: 'installed', version: '0.6.5', downloadSizeBytes: null, onlineFeatures: true })
+    setSampleImageNeeds(sampleAgentId, { features: ['memory'], version: '0.6.5' }, 'registry.fly.io/shop:e2e188')
+    await openReview()
+    expect(screen.getByRole('note')).toHaveTextContent("It can't be told whether the server image you chose runs what it remembers")
   })
 
   it('says when none of the spending limit goes, so online runs have no limit', async () => {

@@ -317,6 +317,91 @@ pub struct DeployReview {
     pub store_features: bool,
     /// What goes online with the agent beyond its own steps (its abilities).
     pub goes_with: GoesWith,
+    /// What of the agent a server image must be able to run (Advanced: Server image).
+    pub image_needs: ImageNeeds,
+}
+
+/// An ability of the agent that only servers from a graphrt version on run, so a custom
+/// server image older than that cannot run it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageFeature {
+    Helpers,
+    SpendingLimit,
+    Memory,
+    /// Knowledge searched with the server's own OpenAI embeddings.
+    Knowledge,
+}
+
+/// What the agent file of an agent needs from the server image it runs on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageNeeds {
+    /// The abilities that go with the agent file and need a recent server.
+    pub features: Vec<ImageFeature>,
+    /// The graphrt version the agent file is written for (the downloaded tools'); `None` when
+    /// no release is pinned.
+    pub version: Option<String>,
+}
+
+/// Whether a chosen server image can run what the agent file needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageSupport {
+    /// graphrt's own image, an image new enough, or an agent that needs nothing recent.
+    Fine,
+    /// The image's tag names an older graphrt (`version`).
+    TooOld { version: String },
+    /// Its tag names no graphrt version: what it runs cannot be told.
+    Unknown,
+}
+
+/// The graphrt version a server image's tag names (`ghcr.io/graphrt/graphrt:0.6.5` → `0.6.5`,
+/// `you/graphrt:v0.6.4-custom` → `0.6.4`); `None` for a tag that names none (or no tag).
+pub fn image_graphrt_version(image: &str) -> Option<String> {
+    let without_digest = image.split('@').next().unwrap_or(image);
+    let (_, tag) = without_digest.rsplit_once(':').filter(|(name, tag)| !tag.contains('/') && !name.is_empty())?;
+    let mut numbers = tag.trim_start_matches('v').split(['.', '-', '+']);
+    let mut next = || numbers.next().and_then(|part| part.parse::<u64>().ok());
+    let (major, minor, patch) = (next()?, next()?, next()?);
+    Some(format!("{major}.{minor}.{patch}"))
+}
+
+/// Whether `image` (`None`: graphrt's own) runs what `needs` asks.
+pub fn image_support(image: Option<&str>, needs: &ImageNeeds) -> ImageSupport {
+    let Some(image) = image else { return ImageSupport::Fine };
+    let Some(required) = needs.version.as_deref().filter(|_| !needs.features.is_empty()) else {
+        return ImageSupport::Fine;
+    };
+    match image_graphrt_version(image) {
+        Some(version) => {
+            let numbers: Vec<u64> = required.split('.').filter_map(|part| part.parse().ok()).collect();
+            match numbers.as_slice() {
+                [major, minor, patch] if !release_at_least(&version, (*major, *minor, *patch)) => {
+                    ImageSupport::TooOld { version }
+                }
+                _ => ImageSupport::Fine,
+            }
+        }
+        None => ImageSupport::Unknown,
+    }
+}
+
+/// The abilities in people's words, for the refusal of an image too old.
+fn image_feature_words(features: &[ImageFeature]) -> String {
+    let words: Vec<&str> = features
+        .iter()
+        .map(|feature| match feature {
+            ImageFeature::Helpers => "its helper agents",
+            ImageFeature::SpendingLimit => "its spending limit",
+            ImageFeature::Memory => "what it remembers",
+            ImageFeature::Knowledge => "its knowledge",
+        })
+        .collect();
+    match words.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 /// The agent's abilities that go online with it, for the Review screen.
@@ -1194,7 +1279,30 @@ impl DeployService {
                 .and_then(|record| record.region.clone()),
             store_features: self.has_store(provider),
             goes_with: self.goes_with(agent, provider)?,
+            image_needs: self.image_needs(agent, provider)?,
         })
+    }
+
+    /// What of `agent` a server image must run on `provider`: the abilities its agent file
+    /// carries that need the graphrt the downloaded tools write it for.
+    fn image_needs(&self, agent: &Agent, provider: DeployProvider) -> AppResult<ImageNeeds> {
+        let goes_with = self.goes_with(agent, provider)?;
+        let abilities = self.cli_abilities();
+        let online = self.online_agent(agent)?;
+        let mut features = Vec::new();
+        if !goes_with.helpers.is_empty() {
+            features.push(ImageFeature::Helpers);
+        }
+        if goes_with.spending.is_some() {
+            features.push(ImageFeature::SpendingLimit);
+        }
+        if goes_with.remembers && goes_with.memory_kept == Some(true) {
+            features.push(ImageFeature::Memory);
+        }
+        if abilities.host_openai_embedder && crate::knowledge::bundle::uses_openai_embeddings(&self.db, &online)? {
+            features.push(ImageFeature::Knowledge);
+        }
+        Ok(ImageNeeds { features, version: cli_release::GRAPHRT_CLI_VERSION.map(str::to_owned) })
     }
 
     /// What of the agent's abilities goes online with it on `provider`.
@@ -1479,6 +1587,19 @@ impl DeployService {
             features: options.features.checked()?,
             ..options
         };
+        // A server image too old for what the agent file carries is refused before anything
+        // goes online (it would fail its start and be rolled back).
+        if options.image.is_some() {
+            let needs = self.image_needs(&self.db.released_agent(agent_id)?, options.provider)?;
+            if let ImageSupport::TooOld { version } = image_support(options.image.as_deref(), &needs) {
+                return Err(AppError::InvalidInput(format!(
+                    "This server image runs graphrt {version}, which can't run {} (they need graphrt {} or newer). \
+                     Leave Server image empty to use graphrt's own image",
+                    image_feature_words(&needs.features),
+                    needs.version.as_deref().unwrap_or("a newer version")
+                )));
+            }
+        }
         let executable = self.require_cli()?;
         // Only the release in use goes online, never an unreleased draft.
         let agent = self.db.released_agent(agent_id)?;
