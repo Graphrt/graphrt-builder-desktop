@@ -902,9 +902,11 @@ async fn actions_run_the_plugin_with_keychain_settings_only() {
         let installed_ms = started.elapsed().as_millis();
         trust(&fixture.service, PLUGIN).await.unwrap();
         let trusted_ms = started.elapsed().as_millis();
-        let first = fixture.service.run_action(PLUGIN, "fixture-echo.echo", serde_json::json!({ "text": "hello" })).await;
+        let first =
+            fixture.service.run_action(PLUGIN, "fixture-echo.echo", serde_json::json!({ "text": "hello" })).await;
         let first_ms = started.elapsed().as_millis();
-        let second = fixture.service.run_action(PLUGIN, "fixture-echo.echo", serde_json::json!({ "text": "again" })).await;
+        let second =
+            fixture.service.run_action(PLUGIN, "fixture-echo.echo", serde_json::json!({ "text": "again" })).await;
         let second_ms = started.elapsed().as_millis();
         let line = format!(
             "ROUND {round}: install {installed_ms} trust {trusted_ms} first {first_ms} ({}) second {second_ms} ({})",
@@ -917,8 +919,10 @@ async fn actions_run_the_plugin_with_keychain_settings_only() {
         }
         timings.push(line);
     }
-    eprintln!("TIMINGS\n{}", timings.join("\n")); }
-    if std::env::var_os("CI").is_some() { panic!("EXPERIMENT failures={}\nTIMINGS\n{}", failures.len(), timings.join("\n")); }
+    eprintln!("TIMINGS\n{}", timings.join("\n"));
+    if std::env::var_os("CI").is_some() {
+        panic!("EXPERIMENT failures={}\nTIMINGS\n{}", failures.len(), timings.join("\n"));
+    }
     let fixture = installed_fixture().await;
     trust(&fixture.service, PLUGIN).await.unwrap();
 
