@@ -159,6 +159,9 @@ impl AgentToolRuntime {
                         agent.description.trim()
                     ),
                     parameters: agent_steps::tool_parameters_schema(&signature),
+                    // A helper agent asks for its own approvals (its sending steps wait for
+                    // one), so calling it is no send or payment of the calling agent.
+                    effects: Vec::new(),
                 })
             })
             .collect())

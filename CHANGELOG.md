@@ -72,6 +72,10 @@ releases may contain breaking changes; they are called out under **Changed**.
 - **Plugin categories**: a plugin is placed by its name before its description, so Document Templates is under Files & media.
 - **Installing a plugin without a password keyring (Linux)**: the plugin installs and is listed; saving a setting then explains what to do.
 
+### Changed
+
+- **Agents ask before a tool sends or pays**: the app now runs graphrt main 4998beb (the 1.0 runtime). A "Run an agent" step stops and asks you before it calls a plugin tool whose plugin says it sends something to people (a message, an email, a post) or moves money (a payment, an invoice), even when the step does not list that tool under the tools that ask first, and even after an "Ask me before continuing" step in front of it. Tools that only read run as before. Put it online keeps sending the server's API key (graphrt 1.0 servers on a public address refuse to start without one); the app never opens a server without a key.
+
 ## [0.2.1] - 2026-11-27
 
 Agents can now be taught your way of working with Skills, remember what you correct, and chatbot answers show which file and page they came from.

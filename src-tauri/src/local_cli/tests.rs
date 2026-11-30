@@ -198,7 +198,12 @@ fn structured_output_becomes_a_json_instruction() {
 }
 
 fn search_tool() -> ToolSpec {
-    ToolSpec { name: "search".into(), description: "Search".into(), parameters: serde_json::json!({"type": "object"}) }
+    ToolSpec {
+        name: "search".into(),
+        description: "Search".into(),
+        parameters: serde_json::json!({"type": "object"}),
+        effects: Vec::new(),
+    }
 }
 
 #[test]
