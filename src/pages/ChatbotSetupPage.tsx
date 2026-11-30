@@ -9,7 +9,7 @@ import { joinClassNames } from '@/components/ui'
 import { useAgent } from '@/hooks/useAgent'
 import { useOnlineDeployment, useOnlineStatus } from '@/hooks/useOnlineStatus'
 import { agentPath } from '@/routes'
-import { ChannelsSection, HandoffRulesSection, PersonaSection } from './chatbot-setup/ChatbotSetupSections'
+import { ChannelsSection, HandoffRulesSection, PersonaSection, ReplyCheckSection } from './chatbot-setup/ChatbotSetupSections'
 import { KnowledgeSection } from './chatbot-setup/KnowledgeSection'
 import { TryItPanel } from './chatbot-setup/TryItPanel'
 import { useChatbotSetupForm, type ChatbotSetupForm } from './chatbot-setup/useChatbotSetupForm'
@@ -113,6 +113,7 @@ function ChatbotSetupFormView({ form, hasOnlineChatPage }: { form: ChatbotSetupF
         handoffRules={draft.handoffRules}
         onToggle={(ruleKey, isEnabled) => form.setDraft({ ...draft, handoffRules: { ...draft.handoffRules, [ruleKey]: isEnabled } })}
       />
+      <ReplyCheckSection checksReplies={draft.checksReplies} onToggle={(isEnabled) => form.setDraft({ ...draft, checksReplies: isEnabled })} />
       <SaveBar form={form} />
     </>
   )

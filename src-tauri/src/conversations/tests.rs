@@ -195,7 +195,7 @@ fn create_chatbot(db: &Database, flow_yaml: &str) -> Agent {
     db.create_agent(NewAgent {
         name: "Catering assistant".into(),
         kind: AgentKind::Chatbot,
-        description: "Answer customers".into(),
+        description: crate::chatbot_setup::grounding::TEST_FACTS.into(),
         flow_yaml: flow_yaml.into(),
     })
     .unwrap()
@@ -582,6 +582,11 @@ async fn reply_streams_as_drafts_before_the_finished_message() {
     let conversations = ConversationManager::new(db.clone(), credentials, sink.clone())
         .with_model_registry_source(Arc::new(FixedModelSource { model }));
     let agent = create_chatbot(&db, MEMORY_FLOW);
+    // A reply checked against the facts is never streamed (only the checked text may be read):
+    // drafts are for chatbots whose owner switched the check off.
+    let mut settings = crate::chatbot_setup::get_chatbot_setup(&db, &agent.id, &|_| false.into()).unwrap().settings;
+    settings.checks_replies = false;
+    crate::chatbot_setup::save_chatbot_settings(&db, &agent.id, settings, &|_| false.into()).unwrap();
     let conversation = conversations.start_test_conversation(&agent.id).unwrap().conversation;
 
     conversations.send_customer_message(&conversation.id, "Ada nasi box?").await.unwrap();
@@ -818,3 +823,39 @@ async fn a_media_channel_gets_the_chart_as_an_image() {
 }
 
 mod blocks_and_files;
+
+#[tokio::test]
+async fn a_reply_with_what_the_facts_do_not_hold_is_not_sent_and_the_owner_answers() {
+    // The prompt of MEMORY_FLOW says nothing; the owner's words are TEST_FACTS. "Free delivery"
+    // and "Sunday" are in neither, so only the facts' sentence goes out the first time, and
+    // nothing the second time.
+    let harness = harness_with_answers(&[
+        "Brownies ada, Rp 90.000. Kami juga gratis ongkir untuk semua pesanan.",
+        // The model is asked which fact says the doubted sentence: none.
+        "1. NONE",
+        "Ya, kami buka hari Minggu.",
+    ]);
+    let agent = create_chatbot(&harness.db, MEMORY_FLOW);
+    let conversation = harness.conversations.start_test_conversation(&agent.id).unwrap().conversation;
+
+    let first = harness.conversations.send_customer_message(&conversation.id, "Ada brownies?").await.unwrap();
+    let reply = first.messages.last().unwrap();
+    assert_eq!((reply.author, reply.text.as_str()), (MessageAuthor::Bot, "Brownies ada, Rp 90.000."));
+    assert_eq!(reply.metadata[REPLY_CHECK_KEY]["fellBack"], json!(false));
+    assert_eq!(
+        reply.metadata[REPLY_CHECK_KEY]["draft"],
+        json!("Brownies ada, Rp 90.000. Kami juga gratis ongkir untuk semua pesanan.")
+    );
+    assert_eq!(first.conversation.status, ConversationStatus::BotAnswering, "a reply with facts keeps the chat");
+
+    let second = harness.conversations.send_customer_message(&conversation.id, "Buka hari Minggu?").await.unwrap();
+    let texts = authors_and_texts(&second);
+    assert_eq!(
+        texts[3],
+        (MessageAuthor::Bot, "Maaf, saya belum punya info itu. Pemilik akan segera membalas.".to_owned())
+    );
+    assert_eq!(second.conversation.status, ConversationStatus::WaitingForYou);
+    assert_eq!(second.conversation.handoff_reason.as_deref(), Some(bot::NOT_SURE_REASON));
+    // A day is never left to the model: no second call for the second reply.
+    assert_eq!(harness.model.requests().len(), 3);
+}

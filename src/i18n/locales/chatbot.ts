@@ -38,6 +38,10 @@ export const chatbot = defineMessages(
     onItsOnlineChatPage: 'On: customers chat on its online chat page, also when this computer is off',
     getTheLink: 'Get the link',
     passTheChatToMeWhen: 'Pass the chat to me when',
+    beforeAReplyIsSent: 'Before a reply is sent',
+    onlyStateMyFacts: 'Only state what my facts and knowledge say (recommended)',
+    onlyStateMyFactsHint:
+      'A sentence with a price, day, feature or promise that is not in what you told the bot or in its knowledge is left out. When nothing is left, the customer is told you will reply.',
     passagecountPassagesReady: (passageCount: string | number) => `${passageCount} passages · ready`,
     couldNotBeRead: 'Could not be read',
     reading: 'Reading…',
@@ -150,6 +154,10 @@ export const chatbot = defineMessages(
     onItsOnlineChatPage: 'Aktif. Pelanggan chat di halaman chat online-nya, juga saat komputer ini mati',
     getTheLink: 'Ambil link-nya',
     passTheChatToMeWhen: 'Teruskan chat ke saya kalau',
+    beforeAReplyIsSent: 'Sebelum balasan dikirim',
+    onlyStateMyFacts: 'Hanya sebut yang ada di fakta dan pengetahuan saya (disarankan)',
+    onlyStateMyFactsHint:
+      'Kalimat berisi harga, hari, fitur atau janji yang tidak ada di yang Anda sampaikan ke bot atau di pengetahuannya tidak dikirim. Kalau tidak ada yang tersisa, pelanggan diberi tahu Anda akan membalas.',
     passagecountPassagesReady: (passageCount) => `${passageCount} potongan teks · siap`,
     couldNotBeRead: 'Tidak bisa dibaca',
     reading: 'Membaca…',

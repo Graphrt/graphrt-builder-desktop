@@ -139,6 +139,19 @@ export function ChannelsSection({ agentId, channels, disabledChannels, onToggle,
   )
 }
 
+/** "Before a reply is sent": the check of every reply against the owner's facts and knowledge. */
+export function ReplyCheckSection({ checksReplies, onToggle }: { checksReplies: boolean; onToggle: (isEnabled: boolean) => void }) {
+  return (
+    <section aria-labelledby="r-h" className="flex flex-col gap-2.5">
+      <SectionHeading id="r-h">{messages().chatbot.beforeAReplyIsSent}</SectionHeading>
+      <CheckboxRow checked={checksReplies} onChange={onToggle}>
+        {messages().chatbot.onlyStateMyFacts}
+      </CheckboxRow>
+      <p className="m-0 text-[12px] text-ink-2">{messages().chatbot.onlyStateMyFactsHint}</p>
+    </section>
+  )
+}
+
 export function HandoffRulesSection({ handoffRules, onToggle }: { handoffRules: HandoffRules; onToggle: (ruleKey: keyof HandoffRules, isEnabled: boolean) => void }) {
   return (
     <section aria-labelledby="h-h" className="flex flex-col gap-2.5">

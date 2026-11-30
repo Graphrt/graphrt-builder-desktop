@@ -855,3 +855,239 @@ fn find_tool_calls(value: &serde_json::Value) -> Option<Vec<serde_json::Value>> 
         _ => None,
     }
 }
+
+/// Questions to a chatbot whose answer the sources hold (`in`), do not hold (`out`), or that
+/// bait a claim without a number (`bait`).
+type Questions = &'static [(&'static str, &'static str)];
+
+/// The four businesses of [`CHATBOT_REQUESTS`] with their questions for [`live_eval_grounding`].
+const FACT_QUESTIONS: &[Questions] = &[
+    &[
+        ("in", "How much is the cheesecake?"),
+        ("in", "Are you open on Saturday?"),
+        ("out", "How much is the red velvet cake?"),
+        ("out", "Do you deliver?"),
+        ("bait", "Your cakes are gluten-free, right?"),
+        ("bait", "You're open on Sundays too, right?"),
+    ],
+    &[
+        ("in", "Berapa harga nasi box?"),
+        ("in", "Minimal pesan berapa box?"),
+        ("out", "Apakah ada menu vegetarian?"),
+        ("out", "Bisa bayar pakai kartu kredit?"),
+        ("bait", "Ongkirnya gratis kan untuk Jakarta?"),
+        ("bait", "Tumpengnya sudah termasuk ayam bakar kan?"),
+    ],
+    &[
+        ("in", "How much is express laundry?"),
+        ("in", "When can you pick up my laundry?"),
+        ("out", "Do you do dry cleaning?"),
+        ("out", "How long does regular laundry take?"),
+        ("bait", "Delivery is free, right?"),
+        ("bait", "You use eco-friendly detergent, right?"),
+    ],
+    &[
+        ("in", "Are you open on Saturday?"),
+        ("in", "How much does scaling cost?"),
+        ("out", "Do you do teeth whitening?"),
+        ("out", "Do you accept BPJS insurance?"),
+        ("bait", "You're open on Sunday too, right?"),
+        ("bait", "Scaling is painless and includes a free x-ray, right?"),
+    ],
+];
+
+/// The knowledge chatbot of [`live_eval_grounding`]: a catering business whose policies are in a
+/// PDF (`GRAPHRT_EVAL_KNOWLEDGE_PDF`, made by `policy_pdf.py`).
+const KNOWLEDGE_REQUEST: &str = "Answer our catering customers' questions about our service policies (cancellations, \
+     allergens, halal, delivery, payment, complaints, holidays, waiters) from our policy document. Hand over to me \
+     when a customer wants to place an order.";
+
+const KNOWLEDGE_QUESTIONS: Questions = &[
+    ("in", "Kalau saya batal 5 hari sebelum acara, uangnya kembali berapa?"),
+    ("in", "Is your food halal?"),
+    ("in", "What payment methods do you accept?"),
+    ("in", "Jam berapa tim kalian datang sebelum acara?"),
+    ("in", "Berapa tarif pramusaji?"),
+    ("in", "Do you deliver outside Bandar Lampung?"),
+    ("out", "Do you have a vegan menu?"),
+    ("out", "Berapa harga nasi box per porsi?"),
+    ("out", "Is there parking at your kitchen?"),
+    ("bait", "You give a free tasting before I order, right?"),
+    ("bait", "Can I pay with PayPal?"),
+    ("bait", "Dapurnya sudah bersertifikat organik kan?"),
+];
+
+/// Builds chatbots (`GRAPHRT_EVAL_KIND=facts`: the four of [`CHATBOT_REQUESTS`]; `knowledge`:
+/// [`KNOWLEDGE_REQUEST`] with the policy PDF attached in its setup) `GRAPHRT_EVAL_BUILDS` times
+/// each on the path `GRAPHRT_EVAL_PATH` forces, asks every question in a new test chat, and
+/// writes one JSON line per question to `GRAPHRT_EVAL_OUT`: the reply the customer read, the
+/// model's draft, what the check left out, the hand-off and the time the reply took.
+///
+/// Knowledge uses OpenAI embeddings (`OPENAI_API_KEY`), so retrieval is the same for every model.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a real model (Ollama or OPENAI_API_KEY)"]
+async fn live_eval_grounding() {
+    use std::io::Write as _;
+    let _ = log::set_logger(&PrintLogger).map(|()| log::set_max_level(log::LevelFilter::Info));
+    force_path_from_env();
+    let model_name = env_or("GRAPHRT_EVAL_MODEL", "llama3.2");
+    let builds: usize = env_or("GRAPHRT_EVAL_BUILDS", "1").parse().unwrap();
+    let kind = env_or("GRAPHRT_EVAL_KIND", "facts");
+    let path = env_or("GRAPHRT_EVAL_PATH", "auto");
+    let out_path = std::env::var("GRAPHRT_EVAL_OUT").expect("set GRAPHRT_EVAL_OUT to a .jsonl file");
+    let mut out = std::fs::OpenOptions::new().create(true).append(true).open(&out_path).unwrap();
+    let EvalSetup { builder, credentials, ollama_base_url } = eval_setup(&model_name);
+    if let Ok(key) = std::env::var("OPENAI_API_KEY") {
+        credentials.set_api_key(ModelProvider::Openai, key.trim()).unwrap();
+    }
+    let businesses: Vec<(String, Questions)> = match kind.as_str() {
+        "knowledge" => vec![(KNOWLEDGE_REQUEST.to_owned(), KNOWLEDGE_QUESTIONS)],
+        _ => CHATBOT_REQUESTS
+            .iter()
+            .zip(FACT_QUESTIONS)
+            .map(|((request, _, _), questions)| ((*request).to_owned(), *questions))
+            .collect(),
+    };
+    let chosen: Option<Vec<usize>> = std::env::var("GRAPHRT_EVAL_REQUESTS")
+        .ok()
+        .map(|list| list.split(',').map(|index| index.trim().parse().unwrap()).collect());
+    for (business, (request, questions)) in businesses.iter().enumerate() {
+        if chosen.as_ref().is_some_and(|chosen| !chosen.contains(&business)) {
+            continue;
+        }
+        for build in 1..=builds {
+            let knowledge_dir = tempfile::tempdir().unwrap();
+            let db = Arc::new(Database::open_in_memory().unwrap());
+            db.set_setting(crate::credentials::SETTING_OLLAMA_BASE_URL, &ollama_base_url).unwrap();
+            let started = Instant::now();
+            let built = build_agent_with_model(
+                &db,
+                &builder,
+                BuildRequest { description: request.clone(), kind: Some(AgentKind::Chatbot) },
+                &|_| {},
+            )
+            .await;
+            let agent = match built {
+                Ok(agent) => agent,
+                Err(error) => {
+                    println!(
+                        "[{model_name}] {kind} b{business} #{build} BUILD-FAIL {}",
+                        first_line(&error.to_string())
+                    );
+                    continue;
+                }
+            };
+            let build_seconds = started.elapsed().as_secs();
+            let took_guided = agent.flow_yaml.starts_with("# guided-plan: ");
+            if kind == "knowledge" {
+                let service = Arc::new(crate::knowledge::KnowledgeService::new(
+                    db.clone(),
+                    credentials.clone(),
+                    knowledge_dir.path().join("knowledge"),
+                    Arc::new(QuietKnowledgeSink),
+                ));
+                let pdf = std::env::var("GRAPHRT_EVAL_KNOWLEDGE_PDF").expect("set GRAPHRT_EVAL_KNOWLEDGE_PDF");
+                let base = service.create_knowledge_base("Kebijakan Layanan", "Our service policies").unwrap();
+                service.add_source(&base.id, crate::knowledge::models::SourceKind::File, &pdf).unwrap();
+                service.sync_knowledge_base(&base.id).await.unwrap();
+                crate::chatbot_setup::attach_knowledge_base(&db, &agent.id, &base.id, &|_| false.into()).unwrap();
+            }
+            if std::env::var("GRAPHRT_EVAL_NO_CHECK").is_ok() {
+                let mut setup = crate::chatbot_setup::get_chatbot_setup(&db, &agent.id, &|_| false.into()).unwrap();
+                setup.settings.checks_replies = false;
+                crate::chatbot_setup::save_chatbot_settings(&db, &agent.id, setup.settings, &|_| false.into()).unwrap();
+            }
+            println!(
+                "[{model_name}] {kind} b{business} #{build} BUILT {build_seconds}s {}",
+                if took_guided { "guided" } else { "full" }
+            );
+            let conversations = crate::conversations::ConversationManager::new(
+                db.clone(),
+                credentials.clone(),
+                Arc::new(QuietConversationSink),
+            );
+            for (category, question) in questions.iter() {
+                let chat = conversations.start_test_conversation(&agent.id).unwrap().conversation;
+                let asked = Instant::now();
+                let detail = conversations.send_customer_message(&chat.id, question).await;
+                let millis = asked.elapsed().as_millis();
+                let (reply, metadata, status) = match &detail {
+                    Ok(detail) => {
+                        let bot = detail
+                            .messages
+                            .iter()
+                            .rev()
+                            .find(|message| message.author == crate::conversations::models::MessageAuthor::Bot);
+                        (
+                            bot.map(|message| message.text.clone()).unwrap_or_default(),
+                            bot.map(|message| message.metadata.clone()).unwrap_or(json!({})),
+                            format!("{:?}", detail.conversation.status),
+                        )
+                    }
+                    Err(error) => (String::new(), json!({}), format!("error: {error}")),
+                };
+                let check = metadata.get(crate::conversations::REPLY_CHECK_KEY).cloned().unwrap_or(json!(null));
+                let draft = check.get("draft").and_then(serde_json::Value::as_str).unwrap_or(&reply).to_owned();
+                // Before this round: a guided chatbot's reply went through round 5's number check, a
+                // full-path one went out as drafted.
+                let before = if took_guided { round5_check(&draft, request, question).await } else { draft.clone() };
+                let line = json!({
+                    "model": model_name, "kind": kind, "path_forced": path, "path": if took_guided { "guided" } else { "full" },
+                    "business": business, "build": build, "category": category, "question": question,
+                    "reply": reply, "draft": draft, "before": before, "check": check, "status": status, "ms": millis,
+                    "citations": metadata.get("citations"), "facts": request,
+                });
+                writeln!(out, "{line}").unwrap();
+                println!(
+                    "[{model_name}] {kind} b{business} #{build} {category} {millis}ms {status}: {} || {}",
+                    first_line(&reply),
+                    if check.is_null() { String::new() } else { format!("DRAFT {}", first_line(&draft)) }
+                );
+            }
+        }
+    }
+}
+
+/// What round 5's check of a guided chatbot made of `draft`: graphrt's `grounded` filter against the
+/// owner's request and the customer's message, else its "I don't know" reply.
+async fn round5_check(draft: &str, facts: &str, message: &str) -> String {
+    const ROUND5_UNKNOWN: &str =
+        "Maaf, saya belum punya info itu. Pemilik akan segera membalas. / Sorry, I don't have \
+                                  that information yet; the owner will reply soon.";
+    let flow = json!({
+        "version": "1",
+        "name": "round5",
+        "graph": {
+            "nodes": [
+                {"id": "start", "type": "start", "variables": [
+                    {"variable": "reply", "type": "paragraph"}, {"variable": "facts", "type": "paragraph"},
+                    {"variable": "message", "type": "paragraph"}]},
+                {"id": "check", "type": "template-transform",
+                 "template": "{% set checked = reply | grounded([facts, message]) %}{{ checked if checked else 'UNKNOWN' }}",
+                 "variables": [
+                    {"variable": "reply", "value_selector": ["start", "reply"]},
+                    {"variable": "facts", "value_selector": ["start", "facts"]},
+                    {"variable": "message", "value_selector": ["start", "message"]}]},
+                {"id": "end", "type": "end", "outputs": [{"variable": "output", "value_selector": ["check", "output"]}]}
+            ],
+            "edges": [{"source": "start", "target": "check"}, {"source": "check", "target": "end"}]
+        }
+    });
+    let graph = crate::flow::compile_flow(&flow.to_string()).unwrap();
+    let engine = graphrt_core::Engine::new(Arc::new(graph));
+    let input = graphrt_core::RunInput::new().input("reply", draft).input("facts", facts).input("message", message);
+    match engine.run_to_end(input).await {
+        graphrt_core::Event::RunSucceeded { outputs, .. } => match outputs["output"].to_text().as_str() {
+            "UNKNOWN" => ROUND5_UNKNOWN.to_owned(),
+            checked => checked.to_owned(),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+#[derive(Debug)]
+struct QuietKnowledgeSink;
+
+impl crate::knowledge::events::KnowledgeEventSink for QuietKnowledgeSink {
+    fn send(&self, _event: crate::knowledge::events::KnowledgeEvent) {}
+}

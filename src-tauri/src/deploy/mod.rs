@@ -216,6 +216,16 @@ impl ServerArea {
     }
 }
 
+/// The first graphrt release whose `llm` steps check their answer against the facts
+/// (`grounding`, graphrt#204): 0.6.5 ignores the setting and would send the reply unchecked.
+const FIRST_GROUNDING_RELEASE: (u64, u64, u64) = (0, 6, 6);
+
+/// Whether the graphrt tools this app puts agents online with check a chatbot's replies
+/// against the facts, so the online copy gets the check (`chatbot_setup::flow_for_online`).
+pub fn online_tools_check_replies() -> bool {
+    cli_release::GRAPHRT_CLI_VERSION.is_some_and(|version| release_at_least(version, FIRST_GROUNDING_RELEASE))
+}
+
 /// Whether `version` (`0.6.4`, `v0.7.0-rc.1`) is `minimum` or later.
 fn release_at_least(version: &str, minimum: (u64, u64, u64)) -> bool {
     let mut numbers = version.trim_start_matches('v').split(['.', '-', '+']).map(|part| part.parse::<u64>().ok());

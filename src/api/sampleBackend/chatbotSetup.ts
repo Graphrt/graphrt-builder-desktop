@@ -23,6 +23,7 @@ function buildSeedSettings(): Map<string, ChatbotSettings> {
         handoffRules: { ...sampleHandoffRules },
         knowledgeBaseIds: ['menu-and-prices'],
         disabledChannels: [],
+        checksReplies: true,
       },
     ],
   ])
@@ -57,6 +58,7 @@ function defaultSettings(agentId: string): ChatbotSettings {
     handoffRules: { asksForPerson: true, notInKnowledge: true, orderReady: true, soundsUpset: true },
     knowledgeBaseIds: [],
     disabledChannels: [],
+    checksReplies: true,
   }
 }
 

@@ -2,7 +2,8 @@
 //! the `sys` values it reads, and the hand-off rules the host enforces.
 
 use super::brief::{chatbot_brief, handoff_rules_text, BriefPassage};
-use super::overlay::{overlay_flow, BRIEF_SYS_NAME, HANDOFF_RULES_SYS_NAME, NO_KNOWLEDGE_SYS_NAME};
+use super::grounding::{owner_facts, passages_text, unknown_reply, FACTS_NAME, PASSAGES_NAME, UNKNOWN_REPLY_NAME};
+use super::overlay::{grounded_flow, overlay_flow, BRIEF_SYS_NAME, HANDOFF_RULES_SYS_NAME, NO_KNOWLEDGE_SYS_NAME};
 use super::{load_saved_settings, ChatbotSettings, HandoffRules};
 use crate::conversations::bot::RetrievedSource;
 use crate::credentials::CredentialStore;
@@ -28,6 +29,9 @@ pub struct PreparedReply {
     pub host_sources: Vec<RetrievedSource>,
     /// Attached knowledge bases with "Always show the source in answers" on.
     pub cited_knowledge_base_ids: Vec<String>,
+    /// A reply checked against the facts that held none of them hands the chat to the owner
+    /// (the "the answer is not in the knowledge" rule; see [`super::grounding`]).
+    pub unknown_hands_over: bool,
 }
 
 impl PreparedReply {
@@ -70,17 +74,24 @@ pub async fn prepare_reply(
     message_text: &str,
 ) -> AppResult<PreparedReply> {
     let Some(settings) = load_saved_settings(db, &agent.id)? else {
+        // Never saved: the flow runs as it is, its replies checked against the owner's words.
+        let hands_over = super::HandoffRules::default().not_in_knowledge;
         return Ok(PreparedReply {
-            flow_text: agent.flow_yaml.clone(),
-            sys_values: Vec::new(),
+            flow_text: grounded_flow(&agent.flow_yaml, super::overlay::SYS_NAMESPACE)?,
+            sys_values: vec![
+                (FACTS_NAME.to_owned(), owner_facts(db, agent, "")?),
+                (PASSAGES_NAME.to_owned(), String::new()),
+                (UNKNOWN_REPLY_NAME.to_owned(), unknown_reply(Some(message_text), hands_over)),
+            ],
             handoff_rules: None,
             host_sources: Vec::new(),
             cited_knowledge_base_ids: Vec::new(),
+            unknown_hands_over: hands_over,
         });
     };
     let knowledge_bases = attached_knowledge_bases(db, &settings)?;
     let knowledge_base_ids: Vec<String> = knowledge_bases.iter().map(|base| base.id.clone()).collect();
-    let overlaid = overlay_flow(&agent.flow_yaml, &knowledge_base_ids)?;
+    let overlaid = overlay_flow(&agent.flow_yaml, &knowledge_base_ids, settings.checks_replies)?;
     let passages = if overlaid.has_retrieval_step || knowledge_bases.is_empty() {
         None
     } else {
@@ -97,11 +108,18 @@ pub async fn prepare_reply(
         .collect();
     let passages: Option<Vec<BriefPassage>> =
         passages.map(|found| found.into_iter().map(|(_, passage)| passage).collect());
-    let sys_values = vec![
+    let hands_over = settings.handoff_rules.not_in_knowledge;
+    let mut sys_values = vec![
         (BRIEF_SYS_NAME.to_owned(), chatbot_brief(&settings, passages.as_deref())),
         (HANDOFF_RULES_SYS_NAME.to_owned(), handoff_rules_text(&settings.handoff_rules)),
         (NO_KNOWLEDGE_SYS_NAME.to_owned(), String::new()),
     ];
+    if settings.checks_replies {
+        let passages = passages.iter().flatten().map(|passage| passage.text.as_str());
+        sys_values.push((FACTS_NAME.to_owned(), owner_facts(db, agent, &settings.persona.instructions)?));
+        sys_values.push((PASSAGES_NAME.to_owned(), passages_text(passages)));
+        sys_values.push((UNKNOWN_REPLY_NAME.to_owned(), unknown_reply(Some(message_text), hands_over)));
+    }
     let cited_knowledge_base_ids =
         knowledge_bases.iter().filter(|base| base.settings.show_sources).map(|base| base.id.clone()).collect();
     Ok(PreparedReply {
@@ -110,6 +128,7 @@ pub async fn prepare_reply(
         handoff_rules: Some(settings.handoff_rules),
         host_sources,
         cited_knowledge_base_ids,
+        unknown_hands_over: hands_over,
     })
 }
 

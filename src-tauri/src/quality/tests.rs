@@ -413,7 +413,9 @@ async fn a_hand_off_the_chatbots_rules_ask_for_is_a_good_answer() {
         .unwrap();
     let check = harness.service.run_check_now(id).await.unwrap();
     let order = &check.questions[0];
-    assert_eq!(order.answer, "Thank you, the owner will reply here shortly.");
+    // The reply only promises that the owner answers: the check against the facts sends the
+    // app's own "I don't know yet" and hands the chat over (`chatbot_setup::grounding`).
+    assert_eq!(order.answer, "Sorry, I don't have that information yet. The owner will reply soon.");
     assert!(order.good, "the rules pass orders to the owner: {order:?}");
     assert_eq!(order.good_because.as_deref(), Some("Orders go to the owner."));
 
