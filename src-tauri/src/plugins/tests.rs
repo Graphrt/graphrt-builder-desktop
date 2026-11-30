@@ -896,7 +896,7 @@ async fn actions_run_the_plugin_with_keychain_settings_only() {
     // EXPERIMENT (not for merge): time each step many times on CI.
     let mut timings = Vec::new();
     let mut failures = Vec::new();
-    for round in 0..40 {
+    for round in 0..80 {
         let started = std::time::Instant::now();
         let fixture = installed_fixture().await;
         let installed_ms = started.elapsed().as_millis();
@@ -918,7 +918,7 @@ async fn actions_run_the_plugin_with_keychain_settings_only() {
         timings.push(line);
     }
     eprintln!("TIMINGS\n{}", timings.join("\n"));
-    assert!(failures.is_empty(), "FAILURES\n{}", failures.join("\n"));
+    panic!("EXPERIMENT failures={}\nTIMINGS\n{}", failures.len(), timings.join("\n"));
     let fixture = installed_fixture().await;
     trust(&fixture.service, PLUGIN).await.unwrap();
 
