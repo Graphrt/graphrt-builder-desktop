@@ -150,7 +150,7 @@ describe('PutOnlinePage', () => {
     setSampleCliStatus({ status: 'installed', version: '0.6.5', downloadSizeBytes: null, onlineFeatures: true })
     setSampleImageNeeds(sampleAgentId, { features: ['helpers', 'spending_limit'], version: '0.6.5' }, 'ghcr.io/graphrt/graphrt:0.6.4')
     await openReview()
-    expect(screen.getByText(/runs graphrt 0.6.4, which can't run its helper agents and its spending limit/)).toBeInTheDocument()
+    expect(screen.getByText(/runs graphrt 0.6.4, which is too old for its helper agents and its spending limit/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Put it online' })).toBeDisabled()
   })
 
@@ -158,7 +158,7 @@ describe('PutOnlinePage', () => {
     setSampleCliStatus({ status: 'installed', version: '0.6.5', downloadSizeBytes: null, onlineFeatures: true })
     setSampleImageNeeds(sampleAgentId, { features: ['memory'], version: '0.6.5' }, 'registry.fly.io/shop:e2e188')
     await openReview()
-    expect(screen.getByRole('note')).toHaveTextContent("It can't be told whether the server image you chose runs what it remembers")
+    expect(screen.getByRole('note')).toHaveTextContent("The app can't tell whether the server image you chose supports its memory")
   })
 
   it('says when none of the spending limit goes, so online runs have no limit', async () => {

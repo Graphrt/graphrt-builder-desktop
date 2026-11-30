@@ -282,7 +282,7 @@ export function ReviewStep({ agentName, review, isUpdate, onCliChanged, onBack, 
       </ReviewSection>
       <CliDownload cli={review.cli} onCliChanged={onCliChanged} />
       {blockedReason && (
-        <p role="status" className="m-0 rounded-[12px] border border-line bg-subtle px-4 py-3 text-[13px] text-ink-2">
+        <p role="status" className="m-0 rounded-[12px] border border-line bg-subtle px-4 py-3 text-[13px] leading-normal text-ink-2">
           {blockedReason}
         </p>
       )}

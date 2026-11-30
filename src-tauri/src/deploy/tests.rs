@@ -2286,6 +2286,19 @@ fn a_server_image_tag_says_which_graphrt_it_runs() {
         ImageSupport::TooOld { version: "0.6.4".into() }
     );
     assert_eq!(image_support(Some("registry.fly.io/shop:e2e188"), &needs), ImageSupport::Unknown);
+    assert_eq!(
+        image_support(Some("you/graphrt:0.6.4_custom"), &needs),
+        ImageSupport::TooOld { version: "0.6.4".into() }
+    );
+    assert_eq!(image_support(Some("you/graphrt:v0.6.4rc1"), &needs), ImageSupport::TooOld { version: "0.6.4".into() });
+    // A pre-release of the version needed may lack part of it.
+    assert_eq!(image_support(Some("ghcr.io/graphrt/graphrt:0.6.5-rc.1"), &needs), ImageSupport::Unknown);
+    // A pre-release pin compares by its numbers.
+    let rc_pin = ImageNeeds { features: vec![ImageFeature::Helpers], version: Some("0.7.0-rc.1".into()) };
+    assert_eq!(image_support(Some("ghcr.io/graphrt/graphrt:0.7.0"), &rc_pin), ImageSupport::Fine);
+    assert_eq!(image_support(Some("ghcr.io/graphrt/graphrt:0.7.0-rc.1"), &rc_pin), ImageSupport::Fine);
+    assert_eq!(image_support(Some("ghcr.io/graphrt/graphrt"), &needs), ImageSupport::Fine);
+    assert_eq!(image_support(Some("ghcr.io/graphrt/graphrt:latest"), &needs), ImageSupport::Fine);
     let nothing = ImageNeeds { features: Vec::new(), version: Some("0.6.5".into()) };
     assert_eq!(image_support(Some("ghcr.io/graphrt/graphrt:0.6.0"), &nothing), ImageSupport::Fine);
 }
@@ -2316,7 +2329,7 @@ async fn a_server_image_too_old_for_the_agents_helpers_is_refused_before_anythin
 
     assert!(
         matches!(&refused, Err(AppError::InvalidInput(message))
-            if message.contains("graphrt 0.6.4") && message.contains("its helper agents") && message.contains("Leave Server image empty")),
+            if message.contains("graphrt 0.6.4") && message.contains("its helper agents") && message.contains("Leave Server image (Advanced) empty")),
         "{refused:?}"
     );
     assert!(harness.db.get_deployment(&lead.id).unwrap().is_none(), "nothing was put online");
