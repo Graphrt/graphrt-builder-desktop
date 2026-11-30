@@ -84,6 +84,8 @@ export function describeOnlineError(run: Pick<OnlineRun['run'], 'error' | 'error
   if (tokens) return t.stoppedAtTokenLimit(formatTokens(Number(tokens[2])), formatTokens(Number(tokens[1])))
   const money = /^cost budget of (\d+) micro units exceeded \((\d+) used\)/.exec(run.error)
   if (money) return t.stoppedAtMoneyLimit(formatUsd(Number(money[2])), formatUsd(Number(money[1])))
+  // graphrt 0.6.5 stops before a call the rest of the budget cannot pay for.
+  if (run.error.startsWith("the run's budget does not afford another call")) return t.stoppedBeforeNextCall
   return run.error
 }
 

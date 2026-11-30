@@ -39,6 +39,8 @@ describe('online runs', () => {
     expect(describeOnlineError({ error: 'cost budget of 1000 micro units exceeded (1689 used)', errorType: 'limit_exceeded' })).toBe('Stopped at its money limit per run: about $0.0017 used of $0.001')
     // Other limits and other errors stay as the server said them.
     expect(describeOnlineError({ error: 'step limit of 50 exceeded', errorType: 'limit_exceeded' })).toBe('step limit of 50 exceeded')
+    // graphrt 0.6.5: stopped before a call the rest of the budget cannot pay for.
+    expect(describeOnlineError({ error: "the run's budget does not afford another call to `openai/gpt-4o-mini`: its input is about 2907 tokens, and what is left buys 0 output tokens (16 needed)", errorType: 'limit_exceeded' })).toBe('Stopped at its spending limit per run: what was left could not pay for its next answer')
     expect(describeOnlineError({ error: 'token budget of 1000 exceeded (2229 used)', errorType: null })).toBe('token budget of 1000 exceeded (2229 used)')
     expect(describeOnlineError({ error: null, errorType: null })).toBeNull()
     // A server that does not give the agent file a setting it reads (graphrt#194).
