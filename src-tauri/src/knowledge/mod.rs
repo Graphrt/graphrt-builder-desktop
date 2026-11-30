@@ -22,6 +22,7 @@
 
 pub mod bundle;
 pub mod chunking;
+use chunking::KEY_OF_DOCUMENTS_WITHOUT_ONE;
 mod chunks;
 pub mod connector_oauth;
 pub mod connector_schedule;
@@ -45,8 +46,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use self::events::KnowledgeEventSink;
 use self::models::{
-    ChunkingSettings, EmbeddingChoice, KnowledgeBase, KnowledgeBaseDetail, KnowledgeBaseStatus, KnowledgePassage,
-    KnowledgeSettings, KnowledgeSource, KnowledgeUsage, SourceKind, SourceStatus, SyncProgress,
+    EmbeddingChoice, KnowledgeBase, KnowledgeBaseDetail, KnowledgeBaseStatus, KnowledgePassage, KnowledgeSettings,
+    KnowledgeSource, KnowledgeUsage, SourceKind, SourceStatus, SyncProgress,
 };
 use self::records::StoredKnowledgeBase;
 use self::sources::WebFetcher;
@@ -203,9 +204,8 @@ impl KnowledgeService {
 
     /// Whether some documents were indexed with other chunking than the current settings.
     fn needs_reindex(&self, stored: &StoredKnowledgeBase) -> bool {
-        let keys = stored.settings.chunking.key().and_then(|current| Ok((current, ChunkingSettings::default().key()?)));
-        let count = keys.and_then(|(current, default)| {
-            records::count_documents_needing_reindex(&self.db, &stored.id, &current, &default)
+        let count = stored.settings.chunking.key().and_then(|current| {
+            records::count_documents_needing_reindex(&self.db, &stored.id, &current, KEY_OF_DOCUMENTS_WITHOUT_ONE)
         });
         match count {
             Ok(count) => count > 0,

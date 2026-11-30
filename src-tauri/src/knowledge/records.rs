@@ -392,18 +392,18 @@ pub fn clear_documents(db: &Database, knowledge_base_id: &str) -> AppResult<()> 
 }
 
 /// Documents of a knowledge base indexed with other chunking than `current_key`.
-/// Documents without a key were indexed with the defaults (`default_key`).
+/// Documents without a key count as `unkeyed_key` (cut before keys were stored).
 pub fn count_documents_needing_reindex(
     db: &Database,
     knowledge_base_id: &str,
     current_key: &str,
-    default_key: &str,
+    unkeyed_key: &str,
 ) -> AppResult<u64> {
     let count: i64 = db.lock()?.query_row(
         "SELECT COUNT(*) FROM knowledge_documents AS document \
          JOIN knowledge_sources AS source ON document.source_id = source.id \
          WHERE source.knowledge_base_id = ?1 AND COALESCE(document.chunking_key, ?3) != ?2",
-        params![knowledge_base_id, current_key, default_key],
+        params![knowledge_base_id, current_key, unkeyed_key],
         |row| row.get(0),
     )?;
     Ok(to_u64(count))

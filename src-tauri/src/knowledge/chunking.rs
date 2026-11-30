@@ -4,8 +4,12 @@
 //!
 //! Sizes are in tokens for people (about [`graphrt_rag::CHARS_PER_TOKEN`]
 //! characters each) and in characters for graphrt. The defaults equal
-//! graphrt-rag's own defaults, so knowledge bases indexed before these
-//! settings existed do not need indexing again.
+//! graphrt-rag's own defaults.
+//!
+//! Every indexed document stores the [`ChunkingSettings::key`] it was cut
+//! with. The key holds [`CHUNKER_ALGORITHM`] as well as the settings, so a
+//! graphrt pin that cuts the same settings differently marks the documents
+//! cut the old way as "Needs indexing again".
 
 use graphrt_rag::{ChunkerConfig, Separator, CHARS_PER_TOKEN, DEFAULT_SEPARATORS};
 use serde::{Deserialize, Serialize};
@@ -19,6 +23,18 @@ pub const MAX_MAX_TOKENS: u32 = 2000;
 pub const MAX_SEPARATOR_SETTINGS: usize = 12;
 /// Longest custom separator or pattern, in characters.
 pub const MAX_SEPARATOR_VALUE_CHARS: usize = 100;
+
+/// How the pinned graphrt-rag cuts documents. Raise it when a graphrt pin gives
+/// other passages for the same settings, so documents cut the old way need
+/// indexing again (and get it on their next sync).
+///
+/// 1: before graphrt#203. 2: graphrt#203, headings in PDFs and plain text
+/// (`7. Keluhan`, `Pasal 3 Pengiriman`) start their own passage.
+pub const CHUNKER_ALGORITHM: u32 = 2;
+
+/// The key a document indexed before keys were stored counts as. Such
+/// documents were cut by algorithm 1, so this never equals a current key.
+pub const KEY_OF_DOCUMENTS_WITHOUT_ONE: &str = "algorithm-1";
 
 /// Default passage size: graphrt-rag's 1000 characters.
 const DEFAULT_MAX_TOKENS: u32 = 250;
@@ -145,14 +161,15 @@ impl ChunkingSettings {
         }
     }
 
-    /// A stable text identifying how documents were cut, stored per document
-    /// to tell which ones need indexing again.
+    /// A stable text identifying how documents were cut (the chunker algorithm
+    /// and the settings), stored per document to tell which ones need indexing again.
     ///
     /// # Errors
     /// `Internal` when the settings cannot be serialized (never in practice).
     pub fn key(&self) -> AppResult<String> {
-        serde_json::to_string(&self.to_chunker_config())
-            .map_err(|error| AppError::Internal(format!("could not describe the chunking settings: {error}")))
+        let config = serde_json::to_string(&self.to_chunker_config())
+            .map_err(|error| AppError::Internal(format!("could not describe the chunking settings: {error}")))?;
+        Ok(format!("algorithm-{CHUNKER_ALGORITHM} {config}"))
     }
 
     /// # Errors
@@ -265,6 +282,16 @@ mod tests {
         assert_eq!(default_key, ChunkingSettings::default().key().unwrap_or_default());
         let bigger = ChunkingSettings { max_tokens: 400, ..ChunkingSettings::default() };
         assert_ne!(default_key, bigger.key().unwrap_or_default());
+    }
+
+    #[test]
+    fn key_names_the_chunker_algorithm_so_older_cuts_need_indexing_again() {
+        let key = ChunkingSettings::default().key().unwrap_or_default();
+        assert!(key.starts_with(&format!("algorithm-{CHUNKER_ALGORITHM} {{")), "{key}");
+        // Keys written before the algorithm was part of them were the bare config.
+        let before = serde_json::to_string(&ChunkingSettings::default().to_chunker_config()).unwrap_or_default();
+        assert_ne!(key, before);
+        assert_ne!(key, KEY_OF_DOCUMENTS_WITHOUT_ONE);
     }
 
     #[test]

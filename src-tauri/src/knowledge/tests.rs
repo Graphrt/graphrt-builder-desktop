@@ -370,6 +370,35 @@ async fn workflows_retrieve_from_knowledge_bases_by_id_or_name() {
     assert!(by_name[0]["content"].as_str().unwrap_or_default().contains("cash on delivery"), "{by_name}");
 }
 
+/// Documents cut by an older chunker (a key without the algorithm, or no key at all)
+/// show "Needs indexing again" and are cut again by the next sync.
+#[tokio::test]
+async fn documents_cut_by_an_older_chunker_need_indexing_again() {
+    let old_key = serde_json::to_string(&ChunkingSettings::default().to_chunker_config()).unwrap();
+    for stored_key in [Some(old_key), None] {
+        let harness = harness();
+        let (knowledge_base_id, source_id) = knowledge_base_with_faq(&harness).await;
+        assert!(!harness.service.knowledge_base_summary(&knowledge_base_id).unwrap().needs_reindex);
+        harness
+            .db
+            .lock()
+            .unwrap()
+            .execute("UPDATE knowledge_documents SET chunking_key = ?1", rusqlite::params![stored_key])
+            .unwrap();
+
+        let summary = harness.service.knowledge_base_summary(&knowledge_base_id).unwrap();
+        assert!(summary.needs_reindex, "{stored_key:?}");
+        assert!(harness.service.list_source_documents(&source_id).unwrap()[0].needs_reindex, "{stored_key:?}");
+
+        // Same file, same settings: the sync still cuts it again with the current chunker.
+        let report = harness.service.sync_knowledge_base(&knowledge_base_id).await.unwrap();
+        assert_eq!(report.documents_indexed, 1, "{stored_key:?}");
+        assert!(!harness.service.knowledge_base_summary(&knowledge_base_id).unwrap().needs_reindex);
+        let documents = harness.service.list_source_documents(&source_id).unwrap();
+        assert!(!documents[0].needs_reindex);
+    }
+}
+
 #[tokio::test]
 async fn new_chunking_is_saved_flagged_and_applied_by_the_next_sync() {
     let harness = harness();

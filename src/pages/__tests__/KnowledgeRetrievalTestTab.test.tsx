@@ -124,7 +124,7 @@ describe('Knowledge "Test retrieval" tab', () => {
     expect(screen.getByText('Needs indexing again')).toBeInTheDocument()
     expect(screen.getByText(/all score below “Ignore matches below” \(0\.55\)/)).toBeInTheDocument()
     expect(screen.getByText('Below the minimum score')).toBeInTheDocument()
-    expect(screen.getByText('Old settings')).toBeInTheDocument()
+    expect(screen.getByText('Old passages')).toBeInTheDocument()
     expect(screen.getByText('page 3')).toBeInTheDocument()
     expect(screen.getByText('Found by meaning, no word in common')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Index again' }))
