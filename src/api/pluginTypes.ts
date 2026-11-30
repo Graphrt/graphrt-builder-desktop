@@ -174,6 +174,18 @@ export interface PluginConfigStatus {
   value?: string | null
 }
 
+/** What a tool that asks first does: `pays` / `sends` (its manifest's `effects`), `changes` (its name says so). */
+export type ToolApprovalKind = 'pays' | 'sends' | 'changes'
+
+/** One tool of a plugin that asks before it runs, unless the owner lets it run on its own (`plugins::tool_approvals`). */
+export interface PluginToolApproval {
+  tool: string
+  description: string
+  kind: ToolApprovalKind
+  /** The owner lets it run without asking, in every agent. */
+  runsWithoutAsking: boolean
+}
+
 /** A plugin installed under the app data folder. */
 export interface InstalledPlugin {
   /** Technical name, the identifier. */
@@ -191,6 +203,8 @@ export interface InstalledPlugin {
   needsNodeRuntime: boolean
   nodes: PluginNodeInfo[]
   tools: string[]
+  /** Tools that ask before they run (they pay, send or change something), with the owner's choice. */
+  toolApprovals: PluginToolApproval[]
   /** One entry per `permissions.env` variable. */
   config: PluginConfigStatus[]
   /** Why the plugin could not be loaded (bad manifest, checksum mismatch...); null when loaded. */

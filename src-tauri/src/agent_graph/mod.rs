@@ -17,6 +17,7 @@
 //! `storage::node_layouts` and are copied forward to each new version.
 
 pub mod abilities;
+pub mod auto_approve;
 mod document;
 pub mod learning;
 pub mod library;

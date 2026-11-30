@@ -1,8 +1,11 @@
 import { useId, useState } from 'react'
+import { Link, useInRouterContext } from 'react-router-dom'
+import { joinClassNames } from '@/components/ui'
+import { pluginSettingsPath } from '@/routes'
 import type { ApprovalAnswer, PendingApproval, PendingToolCall } from '@/api/runReviewTypes'
 import { useNow } from '@/hooks/useNow'
 import { ApprovalFieldInput } from './ApprovalFieldInput'
-import { describeDeadline, describeToolName, formatToolArguments } from './approvalDisplay'
+import { approvalActionTitle, describeDeadline, describeToolName, describeToolPlugin, formatToolArguments, toolArgumentRows, toolCallImpact, type ToolCallImpact } from './approvalDisplay'
 import { buildApprovalAnswer, findMissingRequiredFields, initialApprovalValues, splitApprovalPrompt, type ApprovalValues } from './approvalForm'
 import { readablePrompt } from './readablePrompt'
 import { messages } from '@/i18n'
@@ -31,15 +34,75 @@ const primaryButtonClassNames =
 const secondaryButtonClassNames =
   'h-10 cursor-pointer rounded-[10px] border border-line-strong bg-surface px-4 text-[14px] font-medium text-ink hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-50'
 
-/** The tool, the agent's reason (when given) and the arguments as pretty JSON, secrets hidden. */
-function ToolCallDetails({ toolCall }: { toolCall: PendingToolCall }) {
+const impactBadgeClassNames: Record<ToolCallImpact, string> = {
+  pays: 'border-danger/40 bg-danger/10 text-danger',
+  sends: 'border-amber-line-2 bg-amber-tint text-amber-deep',
+}
+
+/** "What will be sent": each argument as a label and its value, text kept as the agent wrote it. */
+function ToolArgumentList({ toolCall, impact }: { toolCall: PendingToolCall; impact: ToolCallImpact | null }) {
+  const t = messages().agentRun
+  const rows = toolArgumentRows(toolCall.arguments)
+  const heading = impact === 'pays' ? t.whatWillBePaid : impact === 'sends' ? t.whatWillBeSent : t.whatTheToolGets
+  const isPlainValue = rows.length === 0 && toolCall.arguments !== null && toolCall.arguments !== undefined && typeof toolCall.arguments !== 'object'
   return (
-    <div className="flex flex-col gap-2">
-      <span className="font-mono text-[13px] font-medium text-ink">{describeToolName(toolCall)}</span>
+    <div className="flex flex-col gap-1.5">
+      <span className="text-[12px] font-semibold tracking-wide text-muted uppercase">{heading}</span>
+      {rows.length > 0 ? (
+        <dl aria-label={heading} className="m-0 grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-[10px] border border-line bg-subtle px-3 py-2.5 text-[14px]">
+          {rows.map((row) => (
+            <div key={row.name} className="contents">
+              <dt className="text-body">{row.label}</dt>
+              <dd className="m-0 font-medium whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{row.value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="m-0 text-[14px] whitespace-pre-wrap text-ink">{isPlainValue ? formatToolArguments(toolCall.arguments) : t.nothingToShow}</p>
+      )}
+    </div>
+  )
+}
+
+/** Opens the plugin's page, where the tool can be set to run without asking (only inside the app's router). */
+function RunWithoutAskingLink({ provider, pluginLabel }: { provider: string; pluginLabel: string }) {
+  if (!useInRouterContext()) return null
+  return (
+    <Link to={pluginSettingsPath(provider)} className="self-start text-[12px] font-medium">
+      {messages().agentRun.runWithoutAskingIn(pluginLabel)}
+    </Link>
+  )
+}
+
+/**
+ * What the agent wants to do, for a business owner: whether it pays or sends (from the plugin's
+ * declared effects), what exactly it sends or pays as label / value rows, that it cannot be taken
+ * back, the agent's reason when given, and the tool with its raw arguments under Technical details.
+ */
+function ToolCallDetails({ toolCall }: { toolCall: PendingToolCall }) {
+  const t = messages().agentRun
+  const impact = toolCallImpact(toolCall)
+  const pluginLabel = describeToolPlugin(toolCall)
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {impact && (
+          <span className={joinClassNames('inline-flex h-6 items-center rounded-full border px-2.5 text-[12px] font-semibold', impactBadgeClassNames[impact])}>
+            {impact === 'pays' ? t.toolMovesMoney : t.toolSendsToPeople}
+          </span>
+        )}
+        <span className="font-mono text-[12px] text-muted">{describeToolName(toolCall)}</span>
+      </div>
       {toolCall.reason && <p className="m-0 text-[13px] text-body">{toolCall.reason}</p>}
-      <pre aria-label={messages().agentRun.toolArguments} className="m-0 max-h-64 overflow-auto rounded-[10px] border border-line bg-subtle px-3 py-2.5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-ink-2">
-        {formatToolArguments(toolCall.arguments)}
-      </pre>
+      <ToolArgumentList toolCall={toolCall} impact={impact} />
+      {impact && <p className="m-0 text-[13px] font-medium text-amber-strong">{impact === 'pays' ? t.payCannotBeUndone : t.sendCannotBeUndone}</p>}
+      <details className="text-[12px] text-muted">
+        <summary className="cursor-pointer select-none">{t.technicalDetails}</summary>
+        <pre aria-label={t.toolArguments} className="mt-1.5 mb-0 max-h-64 overflow-auto rounded-[10px] border border-line bg-subtle px-3 py-2.5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-ink-2">
+          {formatToolArguments(toolCall.arguments)}
+        </pre>
+      </details>
+      {toolCall.provider && pluginLabel && <RunWithoutAskingLink provider={toolCall.provider} pluginLabel={pluginLabel} />}
     </div>
   )
 }
@@ -104,7 +167,7 @@ export function ApprovalCard({ approval, onAnswer, isSubmitting = false }: Appro
             disabled={isAnswerBlocked}
             className={index === 0 ? primaryButtonClassNames : secondaryButtonClassNames}
           >
-            {action.title}
+            {approvalActionTitle(approval, action)}
           </button>
         ))}
         {approval.actions.length === 0 && <span className="text-[13px] text-body">{messages().agentRun.thisStepOffersNoAnswerTo}</span>}

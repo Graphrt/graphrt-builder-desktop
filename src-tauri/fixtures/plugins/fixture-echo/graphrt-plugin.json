@@ -34,6 +34,12 @@
       "name": "echo",
       "description": "Echo a text",
       "parameters": { "type": "object", "properties": { "text": { "type": "string" } } }
+    },
+    {
+      "name": "send_echo",
+      "description": "Send a text to a person",
+      "parameters": { "type": "object", "properties": { "text": { "type": "string" } } },
+      "effects": ["send"]
     }
   ]
 }

@@ -56,6 +56,7 @@ function installed(name: string): InstalledPlugin {
     needsNodeRuntime: true,
     nodes: [],
     tools: [],
+    toolApprovals: [],
     config: [],
     loadError: null,
     warnings: [],

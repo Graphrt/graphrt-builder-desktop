@@ -106,6 +106,18 @@ pub async fn set_plugin_trusted(
     state.plugins.set_trusted(name.trim(), trusted, permissions.as_ref()).await
 }
 
+/// Lets one tool of a plugin that sends, pays or changes something run without asking first,
+/// in every agent, or makes it ask again.
+#[tauri::command]
+pub async fn set_plugin_tool_runs_without_asking(
+    state: State<'_, AppState>,
+    name: String,
+    tool: String,
+    runs_without_asking: bool,
+) -> AppResult<InstalledPlugin> {
+    state.plugins.set_tool_runs_without_asking(name.trim(), &tool, runs_without_asking).await
+}
+
 #[tauri::command]
 pub async fn set_plugin_config(
     state: State<'_, AppState>,

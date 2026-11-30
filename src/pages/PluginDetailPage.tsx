@@ -26,6 +26,7 @@ import {
 import { buildPluginListItems, describeCommunityInstallNote, pluginInstallTrustNote, describeMaturity, describePluginSource, describePluginStatus, type PluginListItem } from './plugins/pluginDisplay'
 import { PluginIcon } from './plugins/PluginIcon'
 import { PluginNewerAppNotice } from './plugins/PluginNewerAppNotice'
+import { PluginToolApprovalsSection } from './plugins/PluginToolApprovals'
 import { pluginRuntimeInstallNote } from './plugins/PluginRuntimeCard'
 import { usePluginUsers } from './plugins/usePluginUsers'
 import { messages } from '@/i18n'
@@ -164,6 +165,7 @@ function PluginDetailBody({ item, plugins }: { item: PluginListItem; plugins: Pl
               <PluginSetupSection installed={installed} plugins={plugins} browserRuntime={browserRuntime} pluginRuntime={pluginRuntime} />
             </div>
           )}
+          {installed && <PluginToolApprovalsSection installed={installed} onChanged={plugins.reload} />}
           <PluginStepsSection pluginLabel={item.displayName} nodes={steps} />
         </div>
         <aside aria-label={messages().plugins.aboutPlugin(item.displayName)} className="grid min-w-0 grid-cols-1 items-start gap-5 max-lg:@2xl:grid-cols-2">

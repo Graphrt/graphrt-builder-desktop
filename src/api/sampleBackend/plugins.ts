@@ -16,6 +16,8 @@ import type {
   PluginRuntimeInfo,
   PluginSource,
   PluginTemplateInfo,
+  PluginToolApproval,
+  ToolApprovalKind,
 } from '../pluginTypes'
 import type { Agent, FlowStep } from '../types'
 import { readCurrentSteps } from './sampleAgentStore'
@@ -49,6 +51,8 @@ interface SampleInstalledRecord {
   permissions: PluginPermissions
   /** Set for a plugin "installed from this computer" (Developer mode): the picked path. */
   localPath?: string
+  /** Tools the owner lets run without asking (`set_plugin_tool_runs_without_asking`). */
+  runsWithoutAsking?: Set<string>
 }
 
 /** Catalog labels tests give a seed (official, by graphrt, without a repository by default). */
@@ -131,6 +135,21 @@ function listWarnings(seed: SamplePluginSeed, installedRecord: SampleInstalledRe
   return [`Not trusted: ${seed.name} does not receive its settings${seed.permissions.secrets ? ' or secrets' : ''}`]
 }
 
+/** The sample's stand-in for the manifest `effects` and the name rule of `plugins::tool_approvals`. */
+function sampleToolKind(tool: string): ToolApprovalKind | null {
+  if (/(pay|invoice|charge|refund|payout)/i.test(tool)) return 'pays'
+  if (/(send|reply|post|publish|notify|forward)/i.test(tool)) return 'sends'
+  if (/^(get|list|search|find|read|fetch|lookup|check)(_|$)/i.test(tool)) return null
+  return 'changes'
+}
+
+function sampleToolApprovals(tools: readonly string[], installedRecord: SampleInstalledRecord): PluginToolApproval[] {
+  return tools.flatMap((tool) => {
+    const kind = sampleToolKind(tool)
+    return kind ? [{ tool, description: '', kind, runsWithoutAsking: installedRecord.runsWithoutAsking?.has(tool) ?? false }] : []
+  })
+}
+
 /** A plugin "installed from this computer": the seed's steps when one has its name, else none. */
 function toLocalInstalledPlugin(installedRecord: SampleInstalledRecord, localPath: string): InstalledPlugin {
   const seed = samplePluginSeeds.find((candidate) => candidate.name === installedRecord.name)
@@ -145,6 +164,7 @@ function toLocalInstalledPlugin(installedRecord: SampleInstalledRecord, localPat
     needsNodeRuntime: true,
     nodes: seed?.nodes.map((node) => ({ ...node })) ?? [],
     tools: seed ? [...seed.tools] : [],
+    toolApprovals: sampleToolApprovals(seed?.tools ?? [], installedRecord),
     config: installedRecord.permissions.env.map((variable) => ({ name: variable, configured: installedRecord.configuredVariables.has(variable), optional: isOptionalSampleSetting(variable) })),
     loadError: null,
     warnings: [],
@@ -172,6 +192,7 @@ function toInstalledPlugin(installedRecord: SampleInstalledRecord): InstalledPlu
     needsNodeRuntime: true,
     nodes: seed.nodes.map((node) => ({ ...node })),
     tools: [...seed.tools],
+    toolApprovals: sampleToolApprovals(seed.tools, installedRecord),
     config: seed.permissions.env.map((variable) => ({
       name: variable,
       configured: installedRecord.configuredVariables.has(variable),
@@ -301,6 +322,23 @@ function setSamplePluginTrusted(name: string, trusted: boolean, approvedPermissi
     throw new BackendError('invalid_input', `plugin ${name} asks for more than you approved; it was not trusted`)
   }
   installedRecord.trusted = trusted
+  return toInstalledPlugin(installedRecord)
+}
+
+/**
+ * Like `set_plugin_tool_runs_without_asking`.
+ *
+ * @throws BackendError - `invalid_input` when letting through a tool that does not ask first
+ */
+function setSampleToolRunsWithoutAsking(name: string, tool: string, runsWithoutAsking: boolean): InstalledPlugin {
+  const installedRecord = findInstalledRecord(name)
+  const asksFirst = toInstalledPlugin(installedRecord).toolApprovals.some((approval) => approval.tool === tool)
+  if (runsWithoutAsking && !asksFirst) throw new BackendError('invalid_input', `plugin ${name} has no tool ${tool} that asks first`)
+  const allowed = installedRecord.runsWithoutAsking ?? new Set<string>()
+  if (runsWithoutAsking) allowed.add(tool)
+  else allowed.delete(tool)
+  installedRecord.runsWithoutAsking = allowed
+  emitPluginEvent({ type: 'plugins_changed' })
   return toInstalledPlugin(installedRecord)
 }
 
@@ -546,6 +584,8 @@ export const samplePluginsBackend = {
   updateAllPlugins: (): Promise<PluginBulkUpdateSummary> => respondWith(updateAllSamplePlugins),
   listPluginAutoUpdates: (): Promise<PluginAutoUpdate[]> => respondWith(() => pluginsState.autoUpdates.map((autoUpdate) => ({ ...autoUpdate }))),
   removePlugin: (name: string): Promise<void> => respondWith(() => removeSamplePlugin(name)),
+  setPluginToolRunsWithoutAsking: (name: string, tool: string, runsWithoutAsking: boolean): Promise<InstalledPlugin> =>
+    respondWith(() => setSampleToolRunsWithoutAsking(name, tool, runsWithoutAsking)),
   setPluginTrusted: (name: string, trusted: boolean, approvedPermissions?: PluginPermissions): Promise<InstalledPlugin> =>
     respondWith(() => setSamplePluginTrusted(name, trusted, approvedPermissions)),
   setPluginConfig: (name: string, variable: string, value: string): Promise<InstalledPlugin> => respondWith(() => setSamplePluginConfig(name, variable, value)),

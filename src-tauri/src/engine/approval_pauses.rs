@@ -218,9 +218,11 @@ fn read_on_timeout(node_id: &str, config: &Map<String, Json>) -> TimeoutAction {
     }
 }
 
-/// `tools: ["provider/name", {provider, name}]`; `provider/*` cannot be resolved and is skipped.
+/// `tools: ["provider/name", {provider, name}]`; `plugin/*` stands for each tool of that
+/// installed plugin, and any other `provider/*` cannot be resolved and is skipped.
 fn read_tool_references(config: &Map<String, Json>) -> Vec<ToolReference> {
     let Some(tools) = config.get("tools").and_then(Json::as_array) else { return Vec::new() };
+    let plugins = crate::plugins::active::current();
     tools
         .iter()
         .filter_map(|entry| match entry {
@@ -234,7 +236,20 @@ fn read_tool_references(config: &Map<String, Json>) -> Vec<ToolReference> {
             }),
             _ => None,
         })
-        .filter(|reference| reference.tool != "*")
+        .flat_map(|reference| match reference.tool.as_str() {
+            "*" => plugins
+                .as_ref()
+                .and_then(|snapshot| snapshot.plugin(&reference.provider))
+                .map(|plugin| {
+                    plugin
+                        .tools
+                        .iter()
+                        .map(|tool| ToolReference { provider: reference.provider.clone(), tool: tool.clone() })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => vec![reference],
+        })
         .collect()
 }
 

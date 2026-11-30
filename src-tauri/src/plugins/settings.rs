@@ -42,7 +42,7 @@ pub(super) fn save_install_record(db: &Database, name: &str, record: Option<Inst
     db.set_setting(SETTING_INSTALL_RECORDS, &serde_json::to_string(&records)?)
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(db: &Database, key: &str) -> AppResult<Option<T>> {
+pub(super) fn read_json<T: serde::de::DeserializeOwned>(db: &Database, key: &str) -> AppResult<Option<T>> {
     let Some(text) = db.get_setting(key)? else { return Ok(None) };
     match serde_json::from_str(&text) {
         Ok(value) => Ok(Some(value)),

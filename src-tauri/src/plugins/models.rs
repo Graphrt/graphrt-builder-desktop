@@ -467,6 +467,9 @@ pub struct InstalledPlugin {
     pub needs_node_runtime: bool,
     pub nodes: Vec<PluginNodeInfo>,
     pub tools: Vec<String>,
+    /// The tools that ask before they run (they send, pay or change something), with whether
+    /// the owner lets each run without asking.
+    pub tool_approvals: Vec<super::tool_approvals::PluginToolApproval>,
     pub config: Vec<PluginConfigStatus>,
     pub load_error: Option<String>,
     pub warnings: Vec<String>,

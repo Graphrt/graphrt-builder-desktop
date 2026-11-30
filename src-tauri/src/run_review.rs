@@ -110,6 +110,9 @@ pub struct PendingToolCall {
     pub tool: Option<String>,
     /// The arguments, with secret-looking values hidden.
     pub arguments: Json,
+    /// What the call does besides answering, as the tool's plugin declares it (`send`, `pay`,
+    /// `write`, `read`; graphrt#205). Empty when the tool declares nothing.
+    pub effects: Vec<String>,
     /// Why the agent wants to make the call. graphrt does not send one yet, so always `None` for now.
     pub reason: Option<String>,
 }
@@ -332,6 +335,11 @@ fn read_tool_call_questions(
                 provider: text_field(call, "provider").map(str::to_owned),
                 tool: text_field(call, "tool").map(str::to_owned),
                 arguments: call.get("arguments").map(redact_secrets).unwrap_or(Json::Null),
+                effects: call
+                    .get("effects")
+                    .and_then(Json::as_array)
+                    .map(|effects| effects.iter().filter_map(Json::as_str).map(str::to_owned).collect())
+                    .unwrap_or_default(),
                 reason: text_field(call, "reason").map(str::to_owned),
                 call_id,
             };
@@ -515,6 +523,22 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_tool_call_says_what_it_would_do() {
+        // graphrt#205: the pause lists the effects of a call whose tool declares them.
+        let reason = json!({"frame": "", "node_id": "agent", "kind": "tool_approval", "data": {"calls": [
+            {"id": "c1", "name": "create_invoice", "provider": "xendit", "tool": "create_invoice",
+             "arguments": {"amount": 150000}, "effects": ["write", "pay"]},
+            {"id": "c2", "name": "lookup", "arguments": {}}
+        ]}});
+        let questions = read_tool_call_questions(&reason, &HashMap::new(), None);
+        let calls: Vec<&PendingToolCall> =
+            questions.iter().filter_map(|question| question.tool_call.as_ref()).collect();
+        assert_eq!(calls[0].effects, ["write", "pay"]);
+        assert_eq!((calls[0].provider.as_deref(), calls[0].tool.as_deref()), (Some("xendit"), Some("create_invoice")));
+        assert!(calls[1].effects.is_empty());
+    }
 
     #[test]
     fn frames_parse_into_owner_and_index_segments() {

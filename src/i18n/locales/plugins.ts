@@ -286,6 +286,14 @@ export const plugins = defineMessages(
     mcpServerAdds: (url: string) => `Adds the MCP server ${url} to Connections > MCP servers. No code runs on this computer`,
     mcpSignInAfterInstall: 'After installing, sign in with your account under Connections > MCP servers',
     mcpServerBadge: 'MCP server',
+    askFirstSection: 'Asks you first',
+    askFirstHint: 'Agents stop and ask you before these tools run, because they send, pay or change something. Turn one off to let it run on its own in every agent.',
+    askBefore: (tool: string) => `Ask before ${tool}`,
+    toolPays: 'Pays',
+    toolSends: 'Sends',
+    toolChanges: 'Changes data',
+    runsWithoutAsking: 'Runs without asking',
+    paysWithoutAskingWarning: 'Payments go out without you checking them first.',
     // en:end
   },
   {
@@ -566,6 +574,14 @@ export const plugins = defineMessages(
     mcpServerAdds: (url) => `Menambahkan server MCP ${url} ke Koneksi > Server MCP. Tidak ada kode yang jalan di komputer ini`,
     mcpSignInAfterInstall: 'Setelah dipasang, login dengan akun kamu di Koneksi > Server MCP',
     mcpServerBadge: 'Server MCP',
+    askFirstSection: 'Tanya dulu',
+    askFirstHint: 'Agent berhenti dan tanya kamu dulu sebelum tool ini jalan, karena tool ini mengirim, membayar, atau mengubah sesuatu. Matikan supaya tool jalan sendiri di semua agent.',
+    askBefore: (tool) => `Tanya dulu sebelum ${tool}`,
+    toolPays: 'Membayar',
+    toolSends: 'Mengirim',
+    toolChanges: 'Mengubah data',
+    runsWithoutAsking: 'Jalan tanpa bertanya',
+    paysWithoutAskingWarning: 'Pembayaran keluar tanpa kamu cek dulu.',
     // id:end
   },
 )

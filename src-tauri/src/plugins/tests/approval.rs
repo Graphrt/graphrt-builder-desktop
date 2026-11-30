@@ -142,3 +142,34 @@ async fn a_tarball_whose_manifest_names_another_plugin_is_refused() {
     assert!(matches!(&error, AppError::InvalidInput(message) if message.contains("other-echo")), "{error}");
     assert_nothing_installed(&fixture);
 }
+
+#[tokio::test]
+async fn a_tool_that_sends_can_run_without_asking_until_the_plugin_is_removed() {
+    use crate::plugins::tool_approvals::ToolApprovalKind;
+    let fixture = installed_fixture().await;
+    let installed = fixture.service.installed(PLUGIN).unwrap();
+    let asking: Vec<(&str, ToolApprovalKind, bool)> = installed
+        .tool_approvals
+        .iter()
+        .map(|approval| (approval.tool.as_str(), approval.kind, approval.runs_without_asking))
+        .collect();
+    assert_eq!(asking, [("send_echo", ToolApprovalKind::Sends, false)], "`echo` only answers");
+
+    let allowed = fixture.service.set_tool_runs_without_asking(PLUGIN, "send_echo", true).await.unwrap();
+    assert!(allowed.tool_approvals[0].runs_without_asking);
+    // Only a tool that asks first can be let through; any tool can be made to ask again.
+    assert!(matches!(
+        fixture.service.set_tool_runs_without_asking(PLUGIN, "echo", true).await,
+        Err(AppError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        fixture.service.set_tool_runs_without_asking("not-installed", "send_echo", true).await,
+        Err(AppError::NotFound(_))
+    ));
+
+    fixture.service.remove(PLUGIN).await.unwrap();
+    fixture.publish("1.0.0", good_tarball());
+    fixture.service.install(PLUGIN, &echo_catalog_permissions()).await.unwrap();
+    let again = fixture.service.installed(PLUGIN).unwrap();
+    assert!(!again.tool_approvals[0].runs_without_asking, "a new install asks again");
+}

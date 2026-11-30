@@ -1,9 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { readPendingApprovals } from '@/api/pauseReasons'
 import type { PendingApproval } from '@/api/runReviewTypes'
 import type { Run } from '@/api/types'
 import { ApprovalCard } from '@/pages/agent-run/ApprovalCard'
-import { describeDeadline, describeTimeLeft } from '@/pages/agent-run/approvalDisplay'
+import { describeDeadline, describeTimeLeft, humanizeArgumentName, toolArgumentRows } from '@/pages/agent-run/approvalDisplay'
 import { buildApprovalAnswer, collectAnswersByResumeKey } from '@/pages/agent-run/approvalForm'
 import { readPauseDeadline, readPauseQuestion } from '@/pages/agent-run/runPauseQuestion'
 
@@ -172,5 +173,67 @@ describe('approval steps with an Adaptive Card', () => {
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Approve refund' }))
     expect(onAnswer).toHaveBeenCalledWith({ action: 'approve', values: { note: 'Sorry' } })
+  })
+
+  it('says what a tool that pays would pay, with whom, and that it cannot be taken back', () => {
+    const onAnswer = vi.fn()
+    const approval = readFirstApproval(
+      buildPausedRun([
+        {
+          frame: '',
+          node_id: 'billing',
+          kind: 'tool_approval',
+          data: { calls: [{ id: 'p1', name: 'create_invoice', provider: 'xendit', tool: 'create_invoice', effects: ['write', 'pay'], arguments: { payer_email: 'budi@example.com', amount: 150000, description: 'Catering 20 pax' } }] },
+        },
+      ]),
+    )
+    render(
+      <MemoryRouter>
+        <ApprovalCard approval={approval} onAnswer={onAnswer} />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByRole('heading', { name: 'Let the agent pay with Xendit?' })).toBeInTheDocument()
+    expect(screen.getByText('Moves money')).toBeInTheDocument()
+    const paid = screen.getByLabelText('What will be paid')
+    expect(within(paid).getByText('Payer email')).toBeInTheDocument()
+    expect(within(paid).getByText('budi@example.com')).toBeInTheDocument()
+    expect(within(paid).getByText('150,000')).toBeInTheDocument()
+    expect(within(paid).getByText('Catering 20 pax')).toBeInTheDocument()
+    expect(screen.getByText('A payment cannot be taken back. Check the amount and who receives it.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Let this tool run without asking (Xendit settings)' })).toHaveAttribute('href', '/plugins/xendit?section=settings')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Decline' }))
+    expect(onAnswer).toHaveBeenCalledWith({ approvals: { p1: false } })
+  })
+
+  it('says a tool that sends would send, and offers no plugin link for another agent', () => {
+    const approval = readFirstApproval(
+      buildPausedRun([
+        { frame: '', node_id: 'reply', kind: 'tool_approval', data: { calls: [{ id: 's1', name: 'send_message', provider: 'telegram-bot', tool: 'send_message', effects: ['send'], arguments: { chat_id: 42, text: 'Halo!\nPesanan siap.' } }] } },
+      ]),
+    )
+    render(<ApprovalCard approval={approval} onAnswer={vi.fn()} />)
+    expect(screen.getByRole('heading', { name: 'Let the agent send with Telegram Bot?' })).toBeInTheDocument()
+    expect(within(screen.getByLabelText('What will be sent')).getByText(/Pesanan siap/)).toBeInTheDocument()
+    // Without the app's router (the live test run's card in a dialog) there is no link to follow.
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+
+    const agentCall = readFirstApproval(buildPausedRun([{ frame: '', node_id: 'lead', kind: 'tool_approval', data: { calls: [{ id: 'a1', name: 'helper', provider: 'agents', tool: 'helper', arguments: {} }] } }]))
+    expect(screen.queryAllByRole('heading', { name: /Let the agent/ }).length).toBe(1)
+    render(<ApprovalCard approval={agentCall} onAnswer={vi.fn()} />)
+    expect(screen.getByRole('heading', { name: 'Allow helper?' })).toBeInTheDocument()
+    expect(screen.getByText('Nothing else')).toBeInTheDocument()
+  })
+
+  it('reads argument names as words', () => {
+    expect(humanizeArgumentName('chat_id')).toBe('Chat id')
+    expect(humanizeArgumentName('payerEmail')).toBe('Payer email')
+    expect(toolArgumentRows({ chat_id: 52811094, userId: 1234567, amount: 1500000 }).map((row) => row.value)).toEqual(['52811094', '1234567', '1,500,000'])
+    expect(toolArgumentRows({ to: '+62 812', items: [1, 2] })).toEqual([
+      { name: 'to', label: 'To', value: '+62 812' },
+      { name: 'items', label: 'Items', value: '[1,2]' },
+    ])
+    expect(toolArgumentRows('plain text')).toEqual([])
   })
 })
