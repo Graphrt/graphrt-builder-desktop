@@ -18,7 +18,6 @@ fn system_prompt(request: &ChatRequest) -> String {
         .join("\n")
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn an_imported_project_runs_its_plugin_sub_workflow_and_current_rules() {
     if std::process::Command::new("python3").arg("--version").output().is_err() {

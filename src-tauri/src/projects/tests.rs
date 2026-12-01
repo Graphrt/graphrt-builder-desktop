@@ -146,6 +146,8 @@ fn a_plugin_that_prepares_its_own_python_needs_a_newer_app() {
     assert!(summary.problems[0].contains("Plugin shop_sales: it prepares its own Python"), "{:?}", summary.problems);
 }
 
+// Installing the plugin finds `python3`, which Windows runners do not have under that name.
+#[cfg(unix)]
 #[tokio::test]
 async fn import_links_the_plugin_then_makes_the_agent_from_the_folder() {
     let (_parent, root) = corner_shop();
@@ -180,6 +182,8 @@ async fn import_links_the_plugin_then_makes_the_agent_from_the_folder() {
     assert_eq!(run.budgets.timeout_ms, Some(60_000));
 }
 
+// Installing the plugin finds `python3`, which Windows runners do not have under that name.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_changed_file_becomes_a_new_version_before_the_next_run() {
     let (_parent, root) = corner_shop();
@@ -216,6 +220,8 @@ async fn a_changed_file_becomes_a_new_version_before_the_next_run() {
     assert!(error.contains("is not on this computer any more"), "{error}");
 }
 
+// Installing the plugin finds `python3`, which Windows runners do not have under that name.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_changed_plugin_file_stops_the_plugin_until_it_is_approved_again() {
     let (_parent, root) = corner_shop();
