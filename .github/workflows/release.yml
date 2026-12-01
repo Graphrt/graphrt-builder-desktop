@@ -52,6 +52,7 @@ on:
         default: macos-26-intel
         options:
           - macos-26-intel
+          - macos-15-intel
           - macos-latest
       macos_test_build:
         description: "Without Apple secrets: still build macOS (ad-hoc signed) and keep it as a workflow artifact. It is never attached to the release."
