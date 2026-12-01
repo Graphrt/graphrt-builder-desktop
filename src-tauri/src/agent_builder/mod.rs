@@ -12,6 +12,7 @@
 //! - `report_job`: jobs that make a report from data files (report guide and example, full path).
 //! - `file_structure`: example files attached to a build, turned into a note of their sheets,
 //!   columns and deck marks (never their values) for the prompt.
+//! - `saved_files`: that note and the files' columns, kept per agent for chat revisions.
 //! - `guided`: the short path for local models: the model fills in a small plan and the app
 //!   writes the document (new agents made of writing and lookup steps).
 //! - `kind`: infers the agent kind when the user did not pick one.
@@ -41,6 +42,7 @@ mod plugin_steps;
 mod prompt;
 mod repair;
 mod report_job;
+mod saved_files;
 pub mod stop;
 #[cfg(test)]
 mod tests;
@@ -258,6 +260,13 @@ pub(crate) async fn build_agent_with_model(
     let done_message = with_plugin_note("Your agent is ready", &draft.flow_yaml);
     let agent =
         db.create_agent(NewAgent { name, kind, description: description.to_owned(), flow_yaml: draft.flow_yaml })?;
+    // Revisions (chat changes, "fix this step") need the files' structure as much as the build did.
+    if let Some(files) = &attached {
+        let file_names = file_structure::example_file_names(&request.example_files);
+        if let Err(error) = saved_files::save(db, &agent.id, files, file_names) {
+            log::warn!("could not keep the example file structure of agent {}: {error}", agent.id);
+        }
+    }
     // A schedule the job asks for is saved turned off, and the person is told so.
     let schedule_note = schedule.and_then(|schedule| guided::save_paused_schedule(db, &agent, &schedule));
     let explanation = match schedule_note {
@@ -300,9 +309,12 @@ pub(crate) async fn revise_agent_with_model(
     let before = current_summary(&agent);
     // Read from the database, never from the draft: the model cannot trust a host.
     let trusted_hosts = db.trusted_lookup_hosts(agent_id)?;
+    // The structure of the example files the agent was built from, if any.
+    let files = saved_files::load(db, agent_id)?;
     // An agent drafted from a plan is changed by changing the plan; anything else, and a
-    // change that gets no usable plan, is revised as a whole document.
-    let guided_draft = if guided::takes_guided_path(&builder.choice, agent.kind) {
+    // change that gets no usable plan, is revised as a whole document. A plan has no place
+    // for example files, so an agent built with files is revised in full, like its build.
+    let guided_draft = if files.is_none() && guided::takes_guided_path(&builder.choice, agent.kind) {
         guided::revise(builder, &agent, instruction, &trusted_hosts, on_progress).await?
     } else {
         None
@@ -310,19 +322,27 @@ pub(crate) async fn revise_agent_with_model(
     let draft = match guided_draft {
         Some(draft) => draft,
         None => {
+            // The example files' names count as job words, as in the build.
+            let file_names = files.as_ref().map(|files| files.file_names.join(" ")).unwrap_or_default();
+            let job = format!("{}\n{instruction}\n{file_names}", agent.description);
             let messages = vec![
                 Message::system(prompt::revision_system_prompt(
                     &builder.choice,
                     &saved_secret_names(db),
                     &trusted_hosts,
-                    &format!("{}\n{instruction}", agent.description),
+                    job.trim_end(),
                     &agent.flow_yaml,
                 )),
-                Message::user(prompt::revision_request(&agent.flow_yaml, instruction)),
+                Message::user(prompt::revision_request(
+                    &agent.flow_yaml,
+                    instruction,
+                    files.as_ref().map(|files| files.note.as_str()),
+                )),
             ];
             report(on_progress, BuildStage::Drafting, "Updating the steps");
             let agents = callable_agents(db, Some(agent_id))?;
-            draft_until_valid(builder, messages, on_progress, "Updating the steps", &trusted_hosts, &agents, &[])
+            let columns = files.as_ref().map(|files| files.columns.as_slice()).unwrap_or_default();
+            draft_until_valid(builder, messages, on_progress, "Updating the steps", &trusted_hosts, &agents, columns)
                 .await?
         }
     };
