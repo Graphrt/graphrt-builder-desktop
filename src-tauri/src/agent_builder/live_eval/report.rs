@@ -11,6 +11,8 @@
 //! `GRAPHRT_REPORT_OUT/<model>/b<brief>-a<attempt>/`: `brief.txt`, `flow.yaml`, `build.txt`
 //! (path, time, failure), `inputs.json`, `run.json` (status, outputs, error, questions),
 //! `events.jsonl` and the files the run made. Judging is done afterwards from those files.
+//! `GRAPHRT_REPORT_FIX_ROUNDS=N` asks the builder to fix a failed step up to N times, as the
+//! run page's "Ask the builder to fix this step" does, and runs again.
 //! `GRAPHRT_REPORT_EXAMPLES=1` attaches the dataset files as example files, as the New agent
 //! page does.
 
@@ -21,7 +23,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::{env_or, eval_setup, first_line, force_path_from_env, EvalSetup, PrintLogger, QuietSink, NO_OLLAMA};
-use crate::agent_builder::{build_agent_with_model, BuildRequest};
+use crate::agent_builder::{build_agent_with_model, revise_agent_with_model, BuildRequest};
 use crate::agent_files::AgentFiles;
 use crate::engine::RunManager;
 use crate::flow;
@@ -404,37 +406,83 @@ async fn live_eval_report() {
                 println!("[{model_name}] b{index} a{attempt} BUILT {build_seconds}s");
                 continue;
             }
-            let inputs = report_inputs(&agent.flow_yaml, &data);
-            std::fs::write(dir.join("inputs.json"), serde_json::to_string_pretty(&inputs).unwrap()).unwrap();
+            let fix_rounds: usize = env_or("GRAPHRT_REPORT_FIX_ROUNDS", "0").parse().unwrap_or(0);
             let files_dir = tempfile::tempdir().unwrap();
             let agent_files = Arc::new(AgentFiles::new(files_dir.path()));
             let runs = RunManager::new(db.clone(), credentials.clone(), Arc::new(QuietSink))
                 .with_agent_files(agent_files.clone());
-            match run_report(&db, &runs, &plugins, &agent, inputs, &data, &out).await {
-                Ok((run_id, outcome)) => {
-                    let events = db.list_run_events(&run_id).unwrap_or_default();
-                    let lines: Vec<String> = events.iter().map(|record| record.event.to_string()).collect();
-                    std::fs::write(dir.join("events.jsonl"), lines.join("\n")).unwrap();
-                    let record = json!({
-                        "status": outcome.status,
-                        "error": outcome.error,
-                        "seconds": outcome.seconds,
-                        "questions": outcome.questions,
-                        "outputs": outcome.outputs,
-                    });
-                    std::fs::write(dir.join("run.json"), serde_json::to_string_pretty(&record).unwrap()).unwrap();
-                    copy_dir(files_dir.path(), &dir.join("workspace"));
-                    println!(
-                        "[{model_name}] b{index} a{attempt} RUN {} build {build_seconds}s run {}s {}",
-                        outcome.status,
-                        outcome.seconds,
-                        first_line(&outcome.error.unwrap_or_default())
-                    );
-                }
-                Err(problem) => {
-                    std::fs::write(dir.join("run.json"), json!({"status": "harness", "error": problem}).to_string())
+            let mut agent = agent;
+            for round in 0..=fix_rounds {
+                // Round 1 and later: the person clicks "Ask the builder to fix this step" with
+                // the failed step and its error, the builder revises, and the test runs again.
+                let suffix = if round == 0 { String::new() } else { format!("-fix{round}") };
+                let inputs = report_inputs(&agent.flow_yaml, &data);
+                std::fs::write(
+                    dir.join(format!("inputs{suffix}.json")),
+                    serde_json::to_string_pretty(&inputs).unwrap(),
+                )
+                .unwrap();
+                let (run_id, outcome) = match run_report(&db, &runs, &plugins, &agent, inputs, &data, &out).await {
+                    Ok(result) => result,
+                    Err(problem) => {
+                        std::fs::write(
+                            dir.join("run.json"),
+                            json!({"status": "harness", "error": problem, "round": round}).to_string(),
+                        )
                         .unwrap();
-                    println!("[{model_name}] b{index} a{attempt} RUN-HARNESS {}", first_line(&problem));
+                        println!("[{model_name}] b{index} a{attempt} r{round} RUN-HARNESS {}", first_line(&problem));
+                        break;
+                    }
+                };
+                let events = db.list_run_events(&run_id).unwrap_or_default();
+                let lines: Vec<String> = events.iter().map(|record| record.event.to_string()).collect();
+                std::fs::write(dir.join(format!("events{suffix}.jsonl")), lines.join("\n")).unwrap();
+                // The last round's events are what the judge reads.
+                std::fs::write(dir.join("events.jsonl"), lines.join("\n")).unwrap();
+                let record = json!({
+                    "status": outcome.status,
+                    "error": outcome.error,
+                    "seconds": outcome.seconds,
+                    "questions": outcome.questions,
+                    "outputs": outcome.outputs,
+                    "round": round,
+                });
+                let record_text = serde_json::to_string_pretty(&record).unwrap();
+                std::fs::write(dir.join(format!("run{suffix}.json")), &record_text).unwrap();
+                std::fs::write(dir.join("run.json"), &record_text).unwrap();
+                copy_dir(files_dir.path(), &dir.join("workspace"));
+                println!(
+                    "[{model_name}] b{index} a{attempt} r{round} RUN {} build {build_seconds}s run {}s {}",
+                    outcome.status,
+                    outcome.seconds,
+                    first_line(&outcome.error.clone().unwrap_or_default())
+                );
+                if outcome.status == "succeeded" || round == fix_rounds {
+                    break;
+                }
+                let failed_step = events
+                    .iter()
+                    .rev()
+                    .find(|record| record.event.get("type").and_then(serde_json::Value::as_str) == Some("node_failed"))
+                    .and_then(|record| record.event.get("node_id").and_then(serde_json::Value::as_str))
+                    .unwrap_or("?")
+                    .to_owned();
+                let error: String = outcome.error.unwrap_or_default().chars().take(500).collect();
+                let request = format!("The step \"{failed_step}\" failed with: {error}. Please fix this step.");
+                match revise_agent_with_model(&db, &builder, &agent.id, &request, &|_| {}).await {
+                    Ok(revision) => {
+                        agent = revision.agent;
+                        std::fs::write(dir.join(format!("flow-fix{}.yaml", round + 1)), &agent.flow_yaml).unwrap();
+                        std::fs::write(dir.join("flow.yaml"), &agent.flow_yaml).unwrap();
+                    }
+                    Err(error) => {
+                        println!(
+                            "[{model_name}] b{index} a{attempt} r{} FIX-FAIL {}",
+                            round + 1,
+                            first_line(&error.to_string())
+                        );
+                        break;
+                    }
                 }
             }
         }
