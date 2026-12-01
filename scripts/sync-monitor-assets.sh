@@ -6,7 +6,7 @@
 #
 # The page is built in graphrt (web/packages/monitor) and committed there under
 # crates/graphrt-cli/assets/monitor. This script downloads those files at the graphrt revision
-# src-tauri/Cargo.toml pins (`rev = "..."` of the graphrt crates) into src-tauri/assets/monitor.
+# src-tauri/Cargo.toml pins (`tag = "v..."` or `rev = "..."` of the graphrt crates) into src-tauri/assets/monitor.
 # Run it after moving the pin, and commit the result together with the new pin.
 #
 # Environment (tests): GRAPHRT_RAW_BASE_URL replaces https://raw.githubusercontent.com/Graphrt/graphrt.
@@ -30,9 +30,11 @@ repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 target_dir="$repo_root/src-tauri/assets/monitor"
 readonly files=(index.html monitor.js sw.js manifest.webmanifest icon-192.png icon-512.png icon-maskable.png apple-touch-icon.png)
 
-rev="$(grep -o 'graphrt-core = { git = "https://github.com/Graphrt/graphrt", rev = "[0-9a-f]\{40\}"' "$repo_root/src-tauri/Cargo.toml" | grep -o '[0-9a-f]\{40\}')"
+# The pin is a release tag (`tag = "v0.9.0"`) or a commit (`rev = "<40 hex>"`).
+pin="$(grep -o 'graphrt-core = { git = "https://github.com/Graphrt/graphrt", \(tag = "v[0-9][0-9A-Za-z.+-]*"\|rev = "[0-9a-f]\{40\}"\)' "$repo_root/src-tauri/Cargo.toml" || true)"
+rev="$(printf '%s' "$pin" | sed -n 's/.*\(tag\|rev\) = "\([^"]*\)"$/\2/p')"
 if [ -z "$rev" ]; then
-  echo "sync-monitor-assets: cannot read the graphrt revision from src-tauri/Cargo.toml" >&2
+  echo "sync-monitor-assets: cannot read the graphrt tag or revision from src-tauri/Cargo.toml" >&2
   exit 1
 fi
 base_url="${GRAPHRT_RAW_BASE_URL:-https://raw.githubusercontent.com/Graphrt/graphrt}/$rev/crates/graphrt-cli/assets/monitor"

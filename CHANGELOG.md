@@ -45,6 +45,7 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ### Changed
 
+- **Put it online uses graphrt 0.9.0**: the app downloads the graphrt 0.9.0 tools, so agents put online run graphrt 0.9.0, with the Gemini tool name fix (graphrt#241). The graphrt crates are pinned to the `v0.9.0` tag instead of a commit.
 - **Agents ask before a tool sends or pays**: the app runs the Graphrt 1.0 runtime. A "Run an agent" step stops and asks you before it calls a plugin tool that sends something to people or moves money, even when the step does not list that tool. A step that runs after an approved "Ask me before continuing" step does not ask again. Put it online always sets an API key for the server. (#214, #219)
 - **Only a release goes online**: Put it online and the agent file for your own server take the release in use; an agent without one must be released first. Changes saved on the chatbot screen are now agent versions, so they can be released. (#178, #191)
 - **Chatbot replies are checked against your facts**: before a customer reads a reply, its claims (prices, times, counts and claims without numbers) are checked against what you told the chatbot and the knowledge it used, here and online. (#203, #218, #224)
