@@ -1,0 +1,374 @@
+//! Builds a monthly "report from data" agent from plain-language briefs and runs it on a
+//! generic dataset (fictional brand), the way a business user would in the app.
+//!
+//! ```sh
+//! OPENAI_API_KEY=... GRAPHRT_EVAL_PROVIDER=openai GRAPHRT_EVAL_MODEL=gpt-4o-mini \
+//! GRAPHRT_REPORT_DATA=~/projects/Works/report-builder-eval/data GRAPHRT_REPORT_OUT=<dir> \
+//!   cargo test --lib agent_builder::live_eval::report::live_eval_report -- --ignored --exact --nocapture
+//! ```
+//!
+//! For every brief (`GRAPHRT_EVAL_REQUESTS=0,2` picks some) and attempt it writes to
+//! `GRAPHRT_REPORT_OUT/<model>/b<brief>-a<attempt>/`: `brief.txt`, `flow.yaml`, `build.txt`
+//! (path, time, failure), `inputs.json`, `run.json` (status, outputs, error, questions),
+//! `events.jsonl` and the files the run made. Judging is done afterwards from those files.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::json;
+
+use super::{env_or, eval_setup, first_line, force_path_from_env, EvalSetup, PrintLogger, QuietSink, NO_OLLAMA};
+use crate::agent_builder::{build_agent_with_model, BuildRequest};
+use crate::agent_files::AgentFiles;
+use crate::engine::RunManager;
+use crate::flow;
+use crate::plugins::download::HttpsDownloader;
+use crate::plugins::{PluginService, PluginServiceConfig};
+use crate::storage::models::{Agent, RunStatus, RunTrigger};
+use crate::storage::Database;
+
+const REPORT_RUN_TIMEOUT: Duration = Duration::from_secs(900);
+
+/// Briefs as a business user would type them.
+pub(super) const BRIEFS: &[&str] = &[
+    // 0: Indonesian, short
+    "Tiap bulan saya bikin report CRM per brand dari sheet dan data transaksi, isinya tabel angka plus narasi \
+     insight. Tolong otomasi.",
+    // 1: English, short
+    "Every month I make a CRM report per brand from our spreadsheets and transaction data: tables of numbers plus \
+     a written insight. Please automate it.",
+    // 2: Indonesian, detailed
+    "Tiap awal bulan saya bikin Monthly Business Review CRM untuk brand Aurora Run di 5 negara (storefront \
+     AuroraRun.id, .ph, .my, .sg, .vn). Datanya: file Excel template-detail-report.xlsx (tab summary not welcom \
+     berisi tabel CRM Contributions per storefront: total, Email, WA, bulan ini, MoM dan bulan lalu; tab New Vs \
+     Existing; tab Uplift; tab campaign_detail dan campaign_wa), monthly-segment-campaign.xlsx (performa per \
+     segmen RFM), CSV transaksi mentah raw-transactions.csv (ada email dan nomor HP pelanggan, jangan sampai \
+     keluar), dan parquet SKU. Hasilnya deck PPTX dengan layout sama kayak deck bulan lalu \
+     (aurora-mbr-2026-09.pptx): per storefront slide tabel CRM Contributions, slide narasi (Overall, Campaign, \
+     Segment, SKU performance), slide campaign paling dan paling kurang perform, lalu Summary and \
+     Recommendations. Semua angka di narasi harus persis dari data, jangan pakai titik koma, dan bahasa Inggris. \
+     Semua file ada di satu folder.",
+    // 3: English, detailed
+    "At the start of every month I prepare the CRM Monthly Business Review for our brand Aurora Run in 5 \
+     countries (storefronts AuroraRun.id, .ph, .my, .sg, .vn). Inputs, all in one folder: \
+     template-detail-report.xlsx (tab 'summary not welcom' has the CRM Contributions table per storefront: total, \
+     Email and WA rows for this month, month on month change and last month; tabs New Vs Existing, Uplift, \
+     campaign_detail and campaign_wa), monthly-segment-campaign.xlsx (performance per RFM segment), the raw \
+     transactions CSV raw-transactions.csv (contains customer emails and phone numbers, which must never leave \
+     the machine or reach the AI) and a SKU parquet file. The output is a PowerPoint deck laid out like last \
+     month's deck aurora-mbr-2026-09.pptx: per storefront a CRM Contributions table slide, a narrative slide \
+     (Overall, Campaign, Segment and SKU performance), a most and least performing campaign slide, then a \
+     Summary and Recommendations slide. Every number in the narrative must match the data exactly and no \
+     semicolons.",
+    // 4: Indonesian, medium, deck focus
+    "Tolong bikin agent yang ngisi ulang deck report PowerPoint bulan lalu pakai angka bulan ini dari file Excel \
+     dan CSV transaksi, terus nulis narasi insight per brand. Angkanya harus dicek biar gak ngarang.",
+    // 5: English, medium, numbers check
+    "Turn our monthly CRM numbers (an Excel summary per brand plus a CSV of transactions) into a short insight \
+     report per brand with a table of key numbers. Make sure every number in the text comes from the data.",
+];
+
+fn data_dir() -> PathBuf {
+    let raw = std::env::var("GRAPHRT_REPORT_DATA").expect("set GRAPHRT_REPORT_DATA to the generic dataset folder");
+    PathBuf::from(shellexpand_home(&raw))
+}
+
+fn shellexpand_home(raw: &str) -> String {
+    match (raw.strip_prefix("~/"), std::env::var("HOME")) {
+        (Some(rest), Ok(home)) => format!("{home}/{rest}"),
+        _ => raw.to_owned(),
+    }
+}
+
+/// The dataset file an input most likely asks for, by its name, label and type.
+fn file_for(asked_for: &str, data: &Path) -> PathBuf {
+    let pick = |name: &str| data.join(name);
+    if asked_for.contains("ppt") || asked_for.contains("deck") || asked_for.contains("template") && asked_for.contains("slide") {
+        pick("aurora-mbr-2026-09.pptx")
+    } else if asked_for.contains("csv") || asked_for.contains("transaksi") || asked_for.contains("transaction") {
+        pick("raw-transactions.csv")
+    } else if asked_for.contains("parquet") || asked_for.contains("sku") {
+        pick("sku-2026-10.parquet")
+    } else if asked_for.contains("segment") {
+        pick("monthly-segment-campaign.xlsx")
+    } else {
+        pick("template-detail-report.xlsx")
+    }
+}
+
+/// A value for each start input of the draft, as the person would fill the Test form.
+fn report_inputs(flow_yaml: &str, data: &Path) -> serde_json::Value {
+    let mut inputs = serde_json::Map::new();
+    let Ok(summary) = flow::summarize_flow(flow_yaml) else { return json!({}) };
+    let all_files: Vec<String> = ["template-detail-report.xlsx", "monthly-segment-campaign.xlsx", "raw-transactions.csv",
+        "sku-2026-10.parquet", "aurora-mbr-2026-09.pptx"]
+        .iter()
+        .map(|name| data.join(name).display().to_string())
+        .collect();
+    for input in summary.inputs {
+        let asked_for = format!("{} {}", input.name, input.label).to_lowercase();
+        let mentions = |words: &[&str]| words.iter().any(|word| asked_for.contains(word));
+        let value = match input.input_type.as_str() {
+            "file" => json!(file_for(&asked_for, data).display().to_string()),
+            "file-list" | "array[file]" => json!(all_files),
+            "number" if mentions(&["year", "tahun"]) => json!(2026),
+            "number" if mentions(&["month", "bulan"]) => json!(10),
+            "number" => json!(5),
+            "checkbox" => json!(true),
+            "select" => json!(input.options.first().cloned().unwrap_or_default()),
+            _ if mentions(&["folder", "dir", "lokasi", "location"]) => json!(data.display().to_string()),
+            _ if mentions(&["file", "excel", "xlsx", "csv", "sheet", "deck", "ppt", "parquet", "summary", "transa"]) => {
+                json!(file_for(&asked_for, data).display().to_string())
+            }
+            _ if mentions(&["output", "hasil", "save"]) => json!(data.parent().unwrap_or(data).join("out").display().to_string()),
+            _ if mentions(&["path"]) => json!(data.display().to_string()),
+            _ if mentions(&["month", "bulan", "period", "periode"]) => json!("2026-10"),
+            _ if mentions(&["brand", "merek"]) => json!("Aurora Run"),
+            _ if mentions(&["country", "negara", "storefront", "market"]) => {
+                json!("AuroraRun.id, AuroraRun.ph, AuroraRun.my, AuroraRun.sg, AuroraRun.vn")
+            }
+            "json" => json!({"folder": data.display().to_string(), "month": "2026-10"}),
+            _ => json!(format!(
+                "Data folder: {}. Report month: October 2026 (2026-10). Brand: Aurora Run, storefronts AuroraRun.id, \
+                 AuroraRun.ph, AuroraRun.my, AuroraRun.sg, AuroraRun.vn.",
+                data.display()
+            )),
+        };
+        inputs.insert(input.name, value);
+    }
+    serde_json::Value::Object(inputs)
+}
+
+async fn plugin_service(app_data_dir: &Path, credentials: Arc<crate::credentials::CredentialStore>) -> PluginService {
+    let service = PluginService::new(PluginServiceConfig {
+        app_data_dir: app_data_dir.to_path_buf(),
+        catalog_url: crate::plugins::DEFAULT_CATALOG_URL.to_owned(),
+        db: Arc::new(Database::open_in_memory().unwrap()),
+        credentials,
+        node_runtime: Arc::new(crate::node_runtime::NodeRuntime::new(app_data_dir.to_path_buf())),
+        downloader: Arc::new(HttpsDownloader::new().unwrap()),
+        events: Arc::new(QuietSink),
+    });
+    service.activate();
+    service
+}
+
+/// Installs what the draft needs from the catalog, as the person's "Install" click does, and fills
+/// the folder settings a local-file plugin asks for with the data folder (input) and `out` (output).
+async fn install_needed(plugins: &PluginService, names: &[String], data: &Path, out: &Path) -> Result<(), String> {
+    let catalog = plugins.catalog(false).await.map_err(|error| format!("catalog: {error}"))?;
+    for name in names {
+        let entry = catalog
+            .plugins
+            .iter()
+            .find(|entry| &entry.name == name)
+            .ok_or_else(|| format!("the agent needs `{name}`, which is not in the catalog"))?;
+        let installed =
+            plugins.install(name, &entry.permissions).await.map_err(|error| format!("install {name}: {error}"))?;
+        if let Some(problem) = installed.load_error {
+            return Err(format!("{name} does not load: {problem}"));
+        }
+        for variable in &entry.permissions.env {
+            let value = if variable.ends_with("_INPUT_DIRS") || variable.ends_with("_ALLOWED_DIRS") {
+                format!("{},{}", data.display(), out.display())
+            } else if variable.ends_with("_OUTPUT_DIR") {
+                out.display().to_string()
+            } else if variable.ends_with("_ALLOW_WRITES") {
+                "true".to_owned()
+            } else {
+                continue;
+            };
+            plugins.set_config(name, variable, &value).await.map_err(|error| format!("{name} {variable}: {error}"))?;
+        }
+    }
+    plugins.activate();
+    Ok(())
+}
+
+struct Outcome {
+    status: String,
+    error: Option<String>,
+    outputs: serde_json::Value,
+    questions: Vec<String>,
+    seconds: u64,
+}
+
+async fn run_report(
+    db: &Arc<Database>,
+    runs: &RunManager,
+    plugins: &PluginService,
+    agent: &Agent,
+    inputs: serde_json::Value,
+    data: &Path,
+    out: &Path,
+) -> Result<(String, Outcome), String> {
+    let run = match runs.start_run_with_chosen_files(&agent.id, RunTrigger::Test, inputs.clone()).await {
+        Ok(run) => run,
+        Err(crate::error::AppError::MissingPlugins(names)) => {
+            install_needed(plugins, &names, data, out).await?;
+            runs.start_run_with_chosen_files(&agent.id, RunTrigger::Test, inputs)
+                .await
+                .map_err(|error| format!("start: {error}"))?
+        }
+        Err(error) => return Err(format!("start: {error}")),
+    };
+    let started = Instant::now();
+    let mut questions = Vec::new();
+    loop {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let current = db.get_run(&run.id).map_err(|error| error.to_string())?;
+        let seconds = started.elapsed().as_secs();
+        match current.status {
+            RunStatus::Running if started.elapsed() > REPORT_RUN_TIMEOUT => {
+                let _ = runs.abort_run(&run.id);
+                return Ok((run.id, Outcome { status: "timeout".into(), error: None, outputs: json!(null), questions, seconds }));
+            }
+            RunStatus::Running => {}
+            RunStatus::Succeeded => {
+                let outputs = current.outputs.unwrap_or_default();
+                return Ok((run.id, Outcome { status: "succeeded".into(), error: None, outputs, questions, seconds }));
+            }
+            RunStatus::Failed | RunStatus::Aborted => {
+                let outcome = Outcome {
+                    status: format!("{:?}", current.status).to_lowercase(),
+                    error: current.error_message,
+                    outputs: json!(null),
+                    questions,
+                    seconds,
+                };
+                return Ok((run.id, outcome));
+            }
+            RunStatus::Paused => {
+                let review = crate::run_review::get_run_review(db, &run.id).map_err(|error| error.to_string())?;
+                let mut answers = serde_json::Map::new();
+                for question in &review.pending {
+                    questions.push(question.prompt.clone().unwrap_or_default());
+                    let answer = match question.tool_call.as_ref() {
+                        Some(call) => json!({"approvals": {call.call_id.clone(): true}}),
+                        None => {
+                            let approving = ["approve", "send", "yes", "confirm", "continue", "proceed", "ok", "lanjut"];
+                            let action = question
+                                .actions
+                                .iter()
+                                .find(|action| approving.contains(&action.id.as_str()))
+                                .or(question.actions.first())
+                                .map(|action| action.id.clone())
+                                .unwrap_or_default();
+                            json!({"action": action, "values": {}})
+                        }
+                    };
+                    answers.insert(question.resume_key.clone(), answer);
+                }
+                if answers.is_empty() {
+                    return Err(format!("paused on something else: {:?}", review.other_pause_kinds));
+                }
+                runs.resume_run(&run.id, serde_json::Value::Object(answers))
+                    .await
+                    .map_err(|error| format!("resume: {error}"))?;
+            }
+        }
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    let Ok(entries) = std::fs::read_dir(from) else { return };
+    let _ = std::fs::create_dir_all(to);
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let target = to.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir(&path, &target);
+        } else {
+            let _ = std::fs::copy(&path, &target);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs an OpenAI key, the network and the generic report dataset"]
+async fn live_eval_report() {
+    let _ = log::set_logger(&PrintLogger).map(|()| log::set_max_level(log::LevelFilter::Info));
+    let model_name = env_or("GRAPHRT_EVAL_MODEL", "gpt-4o-mini");
+    let attempts: usize = env_or("GRAPHRT_EVAL_ATTEMPTS", "1").parse().unwrap();
+    let with_runs = env_or("GRAPHRT_EVAL_RUN", "1") != "0";
+    let chosen: Vec<usize> = match std::env::var("GRAPHRT_EVAL_REQUESTS") {
+        Ok(list) => list.split(',').map(|index| index.trim().parse().unwrap()).collect(),
+        Err(_) => (0..BRIEFS.len()).collect(),
+    };
+    let data = data_dir();
+    let out_root = PathBuf::from(shellexpand_home(&std::env::var("GRAPHRT_REPORT_OUT").expect("set GRAPHRT_REPORT_OUT")))
+        .join(&model_name);
+    let EvalSetup { builder, credentials, .. } = eval_setup(&model_name);
+    force_path_from_env();
+    let app_data = tempfile::tempdir().unwrap();
+    let plugins = plugin_service(app_data.path(), credentials.clone()).await;
+    for index in chosen {
+        for attempt in 1..=attempts {
+            let dir = out_root.join(format!("b{index}-a{attempt}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("out")).unwrap();
+            let out = dir.join("out");
+            std::fs::write(dir.join("brief.txt"), BRIEFS[index]).unwrap();
+            let db = Arc::new(Database::open_in_memory().unwrap());
+            db.set_setting(crate::credentials::SETTING_OLLAMA_BASE_URL, NO_OLLAMA).unwrap();
+            let started = Instant::now();
+            let request = BuildRequest { description: BRIEFS[index].into(), kind: None };
+            let built = build_agent_with_model(&db, &builder, request, &|_| {}).await;
+            let build_seconds = started.elapsed().as_secs();
+            let agent = match built {
+                Ok(agent) => agent,
+                Err(error) => {
+                    std::fs::write(dir.join("build.txt"), format!("BUILD-FAIL {build_seconds}s\n{error}\n")).unwrap();
+                    println!("[{model_name}] b{index} a{attempt} BUILD-FAIL {build_seconds}s {}", first_line(&error.to_string()));
+                    continue;
+                }
+            };
+            std::fs::write(dir.join("flow.yaml"), &agent.flow_yaml).unwrap();
+            let history = db
+                .list_builder_messages(&agent.id)
+                .map(|messages| format!("{messages:#?}"))
+                .unwrap_or_default();
+            std::fs::write(
+                dir.join("build.txt"),
+                format!("BUILT {build_seconds}s kind={:?} name={}\n{history}\n", agent.kind, agent.name),
+            )
+            .unwrap();
+            if !with_runs {
+                println!("[{model_name}] b{index} a{attempt} BUILT {build_seconds}s");
+                continue;
+            }
+            let inputs = report_inputs(&agent.flow_yaml, &data);
+            std::fs::write(dir.join("inputs.json"), serde_json::to_string_pretty(&inputs).unwrap()).unwrap();
+            let files_dir = tempfile::tempdir().unwrap();
+            let agent_files = Arc::new(AgentFiles::new(files_dir.path()));
+            let runs = RunManager::new(db.clone(), credentials.clone(), Arc::new(QuietSink)).with_agent_files(agent_files.clone());
+            match run_report(&db, &runs, &plugins, &agent, inputs, &data, &out).await {
+                Ok((run_id, outcome)) => {
+                    let events = db.list_run_events(&run_id).unwrap_or_default();
+                    let lines: Vec<String> = events.iter().map(|record| record.event.to_string()).collect();
+                    std::fs::write(dir.join("events.jsonl"), lines.join("\n")).unwrap();
+                    let record = json!({
+                        "status": outcome.status,
+                        "error": outcome.error,
+                        "seconds": outcome.seconds,
+                        "questions": outcome.questions,
+                        "outputs": outcome.outputs,
+                    });
+                    std::fs::write(dir.join("run.json"), serde_json::to_string_pretty(&record).unwrap()).unwrap();
+                    copy_dir(files_dir.path(), &dir.join("workspace"));
+                    println!(
+                        "[{model_name}] b{index} a{attempt} RUN {} build {build_seconds}s run {}s {}",
+                        outcome.status,
+                        outcome.seconds,
+                        first_line(&outcome.error.unwrap_or_default())
+                    );
+                }
+                Err(problem) => {
+                    std::fs::write(dir.join("run.json"), json!({"status": "harness", "error": problem}).to_string()).unwrap();
+                    println!("[{model_name}] b{index} a{attempt} RUN-HARNESS {}", first_line(&problem));
+                }
+            }
+        }
+    }
+}

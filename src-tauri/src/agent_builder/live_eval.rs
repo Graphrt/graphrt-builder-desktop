@@ -24,6 +24,8 @@ use graphrt_llm::openai::{OpenAiConfig, OpenAiModel};
 use serde_json::json;
 
 use super::*;
+
+mod report;
 use crate::engine::{RunEventPayload, RunEventSink, RunManager};
 use crate::plugins::download::HttpsDownloader;
 use crate::plugins::events::PluginEventSink;
