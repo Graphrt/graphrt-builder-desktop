@@ -235,7 +235,7 @@ function readLocalCliProviderStatus(provider: LocalCliProvider): ProviderStatus 
 const recommendedKeyedModels: Partial<Record<ModelProvider, string>> = {
   openai: 'gpt-4o-mini',
   anthropic: 'claude-haiku-5-5',
-  gemini: 'gemini-2.5-flash',
+  gemini: 'gemini-3.8-flash',
   deepseek: 'deepseek-chat',
 }
 
@@ -395,7 +395,7 @@ export function isSampleWorkflowSecretConfigured(name: string): boolean {
 const sampleModelIdsByProvider: Record<ModelProvider, AvailableModel[]> = {
   openai: listedModels(['gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini', 'o3-mini']),
   anthropic: listedModels(['claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5']),
-  gemini: listedModels(['gemini-2.5-flash', 'gemini-2.5-pro']),
+  gemini: listedModels(['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-pro-latest']),
   deepseek: listedModels(['deepseek-chat', 'deepseek-reasoner']),
   // The connected deployments are listed instead (see `listSampleAvailableModels`).
   'azure-openai': [],
