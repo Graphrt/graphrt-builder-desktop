@@ -118,6 +118,81 @@ pub(super) fn file_paths_as_text(flow_yaml: &str) -> Option<String> {
     Some(problem)
 }
 
+/// The problem to send back when a `file` / `file-list` start input reaches a model step
+/// that cannot open it, or no step at all; `None` otherwise (and for a document that cannot
+/// be read: compiling reports that).
+///
+/// A file in a template is only its name, so an `agent` step without `files/*` tools (or an
+/// `llm` step) given `{{#start.sales#}}` sees "sales.csv" and writes numbers of its own.
+/// Plugin and other steps take a file value as it is and are left alone, as is a model step
+/// that looks at pictures (`vision`).
+pub(super) fn file_inputs_unread(flow_yaml: &str) -> Option<String> {
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let nodes = document.pointer("/graph/nodes")?.as_array()?;
+    let file_inputs: Vec<&str> = nodes
+        .iter()
+        .filter(|node| node.get("type").and_then(Json::as_str) == Some("start"))
+        .filter_map(|node| node.get("variables").and_then(Json::as_array))
+        .flatten()
+        .filter(|variable| matches!(variable.get("type").and_then(Json::as_str), Some("file" | "file-list")))
+        .filter_map(|variable| variable.get("variable").and_then(Json::as_str))
+        .collect();
+    let mut problems = Vec::new();
+    for input in file_inputs {
+        let readers: Vec<&Json> = nodes.iter().filter(|node| reads_start_input(node, input)).collect();
+        if readers.is_empty() {
+            problems.push(format!("no step reads the file input `{input}`"));
+            continue;
+        }
+        for node in readers.into_iter().filter(|node| !can_open_files(node)) {
+            let id = node.get("id").and_then(Json::as_str).unwrap_or("?");
+            problems.push(format!("step `{id}` gets the file input `{input}` but cannot open it"));
+        }
+    }
+    if problems.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{}. A file in a template is only its name: read each file in an `agent` step with `tools: [files/*]` \
+         (it reads CSV, Excel, PDF, Word and PowerPoint) whose instruction says to read `uploads/{{{{#start.<input>#}}}}` \
+         with the file tools, and pass that step's `text` on",
+        problems.join("; ")
+    ))
+}
+
+/// Whether `node` reads start input `input` (`{{#start.input#}}` or a `[start, input]` selector).
+fn reads_start_input(node: &Json, input: &str) -> bool {
+    if node.get("type").and_then(Json::as_str) == Some("start") {
+        return false;
+    }
+    let text = node.to_string();
+    text.contains(&format!("{{{{#start.{input}#}}}}"))
+        || text.contains(&format!("{{{{#start.{input}."))
+        || text.contains(&format!("[\"start\",\"{input}\"]"))
+}
+
+/// Whether a step that reads a file input can open it.
+fn can_open_files(node: &Json) -> bool {
+    let kind = node.get("type").and_then(Json::as_str).unwrap_or_default();
+    let looks_at_pictures = node.pointer("/vision/enabled").and_then(Json::as_bool).unwrap_or(false);
+    match kind {
+        "agent" => {
+            looks_at_pictures
+                || node.get("tools").and_then(Json::as_array).is_some_and(|tools| {
+                    tools.iter().any(|tool| {
+                        let name = tool.as_str().map(str::to_owned).unwrap_or_else(|| {
+                            tool.get("provider").and_then(Json::as_str).unwrap_or_default().to_owned()
+                        });
+                        name.starts_with("files")
+                    })
+                })
+        }
+        "llm" => looks_at_pictures,
+        // Plugin steps, `tool` steps, branches and the end node take the file value as it is.
+        _ => true,
+    }
+}
+
 /// Whether a name or label is about the place of a file: `report_path`, "Sales file path",
 /// `CSV_FILE`, "lokasi file", "Data folder".
 fn names_a_path(text: &str) -> bool {
@@ -234,6 +309,41 @@ name: monthly-report
         let without_tools = report_draft("        - { variable: page_path, type: text-input, label: Page path }", "")
             .replace("      tools: [files/*, documents/*]\n", "");
         assert_eq!(file_paths_as_text(&without_tools), None, "a path for an API is not a file here");
+    }
+
+    #[test]
+    fn a_file_input_given_to_a_step_without_file_tools_is_a_problem() {
+        let variables = "        - { variable: sales, type: file, required: true, label: Sales CSV }";
+        let draft = report_draft(variables, "")
+            .replace("      tools: [files/*, documents/*]\n", "")
+            .replace("query: \"Make the report.\"", "query: \"{{#start.sales#}}\"");
+
+        let problem = file_inputs_unread(&draft).unwrap();
+
+        assert!(problem.contains("step `writer` gets the file input `sales`"), "{problem}");
+        assert!(problem.contains("uploads/{{#start.<input>#}}"), "{problem}");
+    }
+
+    #[test]
+    fn a_file_input_no_step_reads_is_a_problem() {
+        let draft = report_draft("        - { variable: sales, type: file-list, label: Sales CSVs }", "");
+
+        let problem = file_inputs_unread(&draft).unwrap();
+
+        assert!(problem.contains("no step reads the file input `sales`"), "{problem}");
+    }
+
+    #[test]
+    fn file_inputs_read_with_file_tools_or_vision_pass() {
+        let variables = "        - { variable: sales, type: file, required: true, label: Sales CSV }";
+        let with_tools = report_draft(variables, "")
+            .replace("query: \"Make the report.\"", "query: \"Read uploads/{{#start.sales#}}\"");
+        assert_eq!(file_inputs_unread(&with_tools), None);
+        let with_vision =
+            with_tools.replace("      tools: [files/*, documents/*]\n", "      vision: { enabled: true }\n");
+        assert_eq!(file_inputs_unread(&with_vision), None);
+        let without_file_inputs = report_draft("        - { variable: month, type: text-input, label: Month }", "");
+        assert_eq!(file_inputs_unread(&without_file_inputs), None);
     }
 
     #[test]

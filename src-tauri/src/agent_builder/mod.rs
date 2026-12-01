@@ -490,6 +490,10 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
     if let Some(problem) = file_inputs::file_paths_as_text(flow_yaml) {
         return Err(problem);
     }
+    // A file in a template is only its name: a model step without file tools invents the content.
+    if let Some(problem) = file_inputs::file_inputs_unread(flow_yaml) {
+        return Err(problem);
+    }
     let template_problems = flow::find_template_problems(flow_yaml).map_err(|error| error.to_string())?;
     if !template_problems.is_empty() {
         return Err(template_problems.join("; "));
