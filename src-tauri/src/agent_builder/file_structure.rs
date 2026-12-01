@@ -121,15 +121,24 @@ fn file_name(path: &Path) -> String {
 ///
 /// # Errors
 /// `InvalidInput` from [`check_example_files`]; `Internal` when the reading task fails.
-pub(super) async fn attached_files_note(paths: &[String]) -> AppResult<Option<String>> {
+pub(super) async fn attached_files_note(paths: &[String]) -> AppResult<Option<AttachedFiles>> {
     if paths.is_empty() {
         return Ok(None);
     }
     let files = check_example_files(paths)?;
-    let note = tokio::task::spawn_blocking(move || structure_note(&files))
+    let (note, columns) = tokio::task::spawn_blocking(move || structure_note_and_columns(&files))
         .await
         .map_err(|error| AppError::Internal(format!("could not read the example files: {error}")))?;
-    Ok(Some(note))
+    Ok(Some(AttachedFiles { note, columns }))
+}
+
+/// What the builder learns from the example files.
+#[derive(Debug, Clone, Default)]
+pub(super) struct AttachedFiles {
+    /// The structure note written into the build prompt.
+    pub note: String,
+    /// The column names of the files' tables, for checking the columns a draft names.
+    pub columns: Vec<String>,
 }
 
 /// File names of the example files at `paths`, for the job words that pick the guides
@@ -139,22 +148,30 @@ pub(super) fn example_file_names(paths: &[String]) -> Vec<String> {
 }
 
 /// One section per file, each cut to its share of [`MAX_NOTE_BYTES`].
+#[cfg(test)]
 fn structure_note(files: &[ExampleFile]) -> String {
-    let share = MAX_NOTE_BYTES / files.len().max(1);
-    files
-        .iter()
-        .enumerate()
-        .map(|(index, file)| cut_to_bytes(&file_section(index + 1, file), share))
-        .collect::<Vec<_>>()
-        .join("\n")
+    structure_note_and_columns(files).0
 }
 
-fn file_section(number: usize, file: &ExampleFile) -> String {
+/// [`structure_note`] and the column names of the files' tables (sheets, CSV headers).
+fn structure_note_and_columns(files: &[ExampleFile]) -> (String, Vec<String>) {
+    let share = MAX_NOTE_BYTES / files.len().max(1);
+    let mut columns = Vec::new();
+    let note = files
+        .iter()
+        .enumerate()
+        .map(|(index, file)| cut_to_bytes(&file_section(index + 1, file, &mut columns), share))
+        .collect::<Vec<_>>()
+        .join("\n");
+    (note, columns)
+}
+
+fn file_section(number: usize, file: &ExampleFile, columns: &mut Vec<String>) -> String {
     let name = clean_name(&file.name);
     let body = match file.format {
-        FileFormat::Excel => excel::structure(&file.path),
-        FileFormat::Csv => tabular::structure(&file.path, None),
-        FileFormat::Tsv => tabular::structure(&file.path, Some(b'\t')),
+        FileFormat::Excel => excel::structure(&file.path, columns),
+        FileFormat::Csv => tabular::structure(&file.path, None, columns),
+        FileFormat::Tsv => tabular::structure(&file.path, Some(b'\t'), columns),
         FileFormat::Parquet => Ok(format!(
             "Parquet, {}. Its columns are not read here: the SQL step reads them at run time.",
             readable_size(file.size)

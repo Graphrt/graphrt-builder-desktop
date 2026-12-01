@@ -19,7 +19,7 @@ const MAX_RECORD_BYTES: usize = 1024 * 1024;
 ///
 /// # Errors
 /// A short reason when the file cannot be opened or read.
-pub(super) fn structure(path: &Path, delimiter: Option<u8>) -> Result<String, String> {
+pub(super) fn structure(path: &Path, delimiter: Option<u8>, column_names: &mut Vec<String>) -> Result<String, String> {
     let file = File::open(path).map_err(|error| error.to_string())?;
     let mut reader = BufReader::with_capacity(256 * 1024, file);
     let Some(first_record) = next_record(&mut reader).map_err(|error| error.to_string())? else {
@@ -63,6 +63,7 @@ pub(super) fn structure(path: &Path, delimiter: Option<u8>) -> Result<String, St
             kind: tally.guess(),
         })
         .collect();
+    column_names.extend(columns.iter().map(|column| column.name.clone()));
     let header_line = if has_header {
         format!("- header row with {} columns: {}", columns.len(), render_columns(&columns))
     } else {

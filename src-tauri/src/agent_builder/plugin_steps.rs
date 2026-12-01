@@ -26,8 +26,13 @@ pub(super) fn config_problems(flow_yaml: &str) -> Vec<String> {
         .iter()
         .filter(|node| node.kind.contains('.'))
         .filter_map(|node| {
-            crate::plugins::catalog_config_problem(&node.kind, &node.config)
-                .map(|problem| format!("step `{}` (`{}`): {problem}", node.id, node.kind))
+            let problem = crate::plugins::catalog_config_problem(&node.kind, &node.config).or_else(|| {
+                // The schema lists `sql`, `file` and `queries` as optional; the plugin needs one.
+                let has_sql = ["sql", "file", "queries"].iter().any(|field| node.config.contains_key(*field));
+                (node.kind == "duckdb.query" && !has_sql)
+                    .then(|| "give the SQL as `sql`, a `.sql` file as `file`, or named `queries`".to_owned())
+            });
+            problem.map(|problem| format!("step `{}` (`{}`): {problem}", node.id, node.kind))
         })
         .collect()
 }
@@ -77,6 +82,58 @@ pub(super) fn file_paths_without_uploads(flow_yaml: &str) -> Option<String> {
          `uploads/{{{{#start.<input>#}}}}`",
         steps.join(", ")
     ))
+}
+
+/// The problem to send back when a `duckdb.query` table hashes or drops a column twice
+/// (DuckDB refuses a column in both lists) or, when the person attached example files, a
+/// column none of those files has; `None` otherwise.
+///
+/// Models wrote the personal-data columns of a typical export (`customer_id`, `phone`)
+/// instead of the attached file's own (`customer_email`, `telephone`), and the run stopped
+/// at the first query.
+pub(super) fn personal_columns_problem(flow_yaml: &str, columns: &[String]) -> Option<String> {
+    let workflow = Workflow::parse(flow_yaml).ok()?;
+    let known = |name: &str| columns.iter().any(|column| column.trim().eq_ignore_ascii_case(name.trim()));
+    let mut problems = Vec::new();
+    for node in workflow.graph.nodes.iter().filter(|node| node.kind == "duckdb.query") {
+        let Some(tables) = node.config.get("tables").and_then(serde_json::Value::as_object) else { continue };
+        for (table, spec) in tables {
+            let listed = |field: &str| -> Vec<String> {
+                spec.get(field)
+                    .and_then(serde_json::Value::as_array)
+                    .map(|names| names.iter().filter_map(serde_json::Value::as_str).map(str::to_owned).collect())
+                    .unwrap_or_default()
+            };
+            let (hashed, dropped) = (listed("hash_columns"), listed("drop_columns"));
+            for name in hashed.iter().filter(|name| dropped.iter().any(|other| other.eq_ignore_ascii_case(name))) {
+                problems
+                    .push(format!("step `{}` table `{table}` both hashes and drops `{name}`: list it once", node.id));
+            }
+            if columns.is_empty() {
+                continue;
+            }
+            for name in hashed.iter().chain(&dropped).filter(|name| !known(name)) {
+                problems.push(format!(
+                    "step `{}` table `{table}` hashes or drops `{name}`, which no attached file has",
+                    node.id
+                ));
+            }
+        }
+    }
+    if problems.is_empty() {
+        return None;
+    }
+    let personal: Vec<String> = columns
+        .iter()
+        .filter(|column| super::file_structure::is_personal_column(column))
+        .map(|column| format!("`{column}`"))
+        .collect();
+    let hint = if personal.is_empty() {
+        String::from("use only column names of the attached files")
+    } else {
+        format!("the attached files' personal-data columns are {}", personal.join(", "))
+    };
+    Some(format!("{}; {hint}", problems.join("; ")))
 }
 
 /// Every string inside `value`, depth first.
@@ -162,6 +219,64 @@ graph:
         assert!(problems[0].starts_with("step `numbers` (`excel-csv.read`): "), "{problems:?}");
         assert!(problems[0].contains("row_format"), "{problems:?}");
         assert!(fine_problems.is_empty(), "{fine_problems:?}");
+    }
+
+    fn sql_draft(table: &str) -> String {
+        draft(&format!(
+            "    - id: numbers\n      type: duckdb.query\n      tables:\n        sales: {table}\n      sql: SELECT 1"
+        ))
+    }
+
+    fn columns(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_hashed_column_no_attached_file_has_is_a_problem_that_names_the_real_ones() {
+        let attached = columns(&["order_id", "customer_email", "telephone", "Net Sales"]);
+        let invented = sql_draft(
+            "{ path: \"uploads/{{#start.sales#}}\", hash_columns: [customer_email, phone], drop_columns: [address] }",
+        );
+
+        let problem = personal_columns_problem(&invented, &attached).unwrap();
+
+        assert!(problem.contains("hashes or drops `phone`"), "{problem}");
+        assert!(problem.contains("hashes or drops `address`"), "{problem}");
+        assert!(!problem.contains("`customer_email`, which"), "{problem}");
+        assert!(problem.contains("`order_id`, `customer_email`, `telephone`"), "{problem}");
+    }
+
+    #[test]
+    fn a_column_both_hashed_and_dropped_is_a_problem_without_files_too() {
+        let both = sql_draft("{ path: \"uploads/{{#start.sales#}}\", hash_columns: [email], drop_columns: [Email] }");
+
+        let problem = personal_columns_problem(&both, &[]).unwrap();
+
+        assert!(problem.contains("both hashes and drops `email`"), "{problem}");
+    }
+
+    #[test]
+    fn known_columns_and_drafts_without_files_pass() {
+        let attached = columns(&["customer_email", "telephone"]);
+        let fine = sql_draft(
+            "{ path: \"uploads/{{#start.sales#}}\", hash_columns: [Customer_Email], drop_columns: [telephone] }",
+        );
+        assert_eq!(personal_columns_problem(&fine, &attached), None);
+        let guessed = sql_draft("{ path: \"uploads/{{#start.sales#}}\", hash_columns: [phone] }");
+        assert_eq!(personal_columns_problem(&guessed, &[]), None, "without files the columns are unknown");
+        assert_eq!(personal_columns_problem("not: [yaml", &attached), None);
+    }
+
+    #[test]
+    fn a_sql_step_without_sql_is_a_problem() {
+        let without = draft(
+            "    - id: numbers\n      type: duckdb.query\n      tables: { sales: \"uploads/{{#start.sales#}}\" }",
+        );
+
+        let problems = config_problems(&without);
+
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("give the SQL"), "{problems:?}");
     }
 
     #[test]

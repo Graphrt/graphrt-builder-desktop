@@ -16,7 +16,7 @@ const MAX_SHEETS: usize = 12;
 ///
 /// # Errors
 /// A short reason when the workbook cannot be opened.
-pub(super) fn structure(path: &Path) -> Result<String, String> {
+pub(super) fn structure(path: &Path, columns: &mut Vec<String>) -> Result<String, String> {
     let mut workbook = open_workbook_auto(path).map_err(|error| error.to_string())?;
     let sheet_names = workbook.sheet_names();
     let mut lines = vec![format!(
@@ -32,7 +32,7 @@ pub(super) fn structure(path: &Path) -> Result<String, String> {
     for name in sheet_names.iter().take(MAX_SHEETS) {
         let sheet = clean_name(name);
         let line = match workbook.worksheet_range(name) {
-            Ok(range) => sheet_line(&sheet, &range),
+            Ok(range) => sheet_line(&sheet, &range, columns),
             Err(_) => format!("- Sheet \"{sheet}\": could not be read"),
         };
         lines.push(line);
@@ -43,7 +43,7 @@ pub(super) fn structure(path: &Path) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
-fn sheet_line(sheet: &str, range: &Range<Data>) -> String {
+fn sheet_line(sheet: &str, range: &Range<Data>, column_names: &mut Vec<String>) -> String {
     let (height, width) = range.get_size();
     if height == 0 || width == 0 {
         return format!("- Sheet \"{sheet}\": empty");
@@ -67,6 +67,7 @@ fn sheet_line(sheet: &str, range: &Range<Data>) -> String {
                 .zip(&tallies)
                 .map(|(cell, tally)| Column { name: header_text(cell), kind: tally.guess() })
                 .collect();
+            column_names.extend(columns.iter().map(|column| column.name.clone()));
             format!(
                 "- Sheet \"{sheet}\": {data_rows} data rows x {width} columns{area}; header on row {row} of the used \
                  area (`header_row: {row}`); columns: {columns}",
@@ -80,6 +81,7 @@ fn sheet_line(sheet: &str, range: &Range<Data>) -> String {
                 .enumerate()
                 .map(|(index, tally)| Column { name: format!("column_{}", index + 1), kind: tally.guess() })
                 .collect();
+            column_names.extend(columns.iter().map(|column| column.name.clone()));
             format!(
                 "- Sheet \"{sheet}\": {data_rows} rows x {width} columns{area}; no header row found \
                  (`header_row: 0`); columns: {columns}",

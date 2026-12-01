@@ -208,13 +208,13 @@ pub(crate) async fn build_agent_with_model(
         return Err(AppError::InvalidInput("describe what the agent should do".into()));
     }
     report(on_progress, BuildStage::Understanding, "Understanding the job");
-    let files_note = file_structure::attached_files_note(&request.example_files).await?;
+    let attached = file_structure::attached_files_note(&request.example_files).await?;
     let kind = request.kind.unwrap_or_else(|| kind::infer_kind(description));
     log::info!("building a {kind:?} agent with {}/{}", provider_name(builder.choice.provider), builder.choice.name);
     // A local model fills in a small plan and the app writes the document; anything
     // that path does not cover, or does not get a usable plan for, is drafted in full.
     // A plan has no place for example files, so a build with files is drafted in full.
-    let guided_draft = if files_note.is_none() && guided::takes_guided_path(&builder.choice, kind) {
+    let guided_draft = if attached.is_none() && guided::takes_guided_path(&builder.choice, kind) {
         guided::draft(builder, description, kind, on_progress).await?
     } else {
         None
@@ -227,14 +227,26 @@ pub(crate) async fn build_agent_with_model(
                 .join(" ");
             let messages = vec![
                 Message::system(prompt::build_system_prompt(&builder.choice, &saved_secret_names(db), &job)),
-                Message::user(prompt::build_request(description, kind, files_note.as_deref())),
+                Message::user(prompt::build_request(
+                    description,
+                    kind,
+                    attached.as_ref().map(|files| files.note.as_str()),
+                )),
             ];
             report(on_progress, BuildStage::Drafting, "Drafting the steps");
             let trusted_hosts = TrustedHosts::none();
             let agents = callable_agents(db, None)?;
-            let draft =
-                draft_until_valid(builder, messages, on_progress, "Drafting the steps", &trusted_hosts, &agents)
-                    .await?;
+            let columns = attached.as_ref().map(|files| files.columns.as_slice()).unwrap_or_default();
+            let draft = draft_until_valid(
+                builder,
+                messages,
+                on_progress,
+                "Drafting the steps",
+                &trusted_hosts,
+                &agents,
+                columns,
+            )
+            .await?;
             // A workflow document has no schedule; the job's own words can still ask for one.
             (draft, guided::schedule_in_words(description))
         }
@@ -310,7 +322,8 @@ pub(crate) async fn revise_agent_with_model(
             ];
             report(on_progress, BuildStage::Drafting, "Updating the steps");
             let agents = callable_agents(db, Some(agent_id))?;
-            draft_until_valid(builder, messages, on_progress, "Updating the steps", &trusted_hosts, &agents).await?
+            draft_until_valid(builder, messages, on_progress, "Updating the steps", &trusted_hosts, &agents, &[])
+                .await?
         }
     };
     if extract::same_document(&draft.flow_yaml, &agent.flow_yaml) {
@@ -382,6 +395,7 @@ async fn draft_until_valid(
     drafting_message: &str,
     trusted_hosts: &TrustedHosts,
     agents: &[KnownAgent],
+    columns: &[String],
 ) -> AppResult<ValidDraft> {
     let mut reply = ask_model(builder, &messages, on_progress, BuildStage::Drafting, drafting_message).await?;
     let mut repair_attempts = 0;
@@ -399,7 +413,7 @@ async fn draft_until_valid(
         let flow_yaml = file_inputs::name_file_input_types(flow_yaml);
         let explanation = live::opening_text(&reply);
         let proposed_hosts = extract::proposed_trusted_hosts(&explanation);
-        let trust = DraftTrust { trusted_hosts, proposed_hosts: &proposed_hosts, agents };
+        let trust = DraftTrust { trusted_hosts, proposed_hosts: &proposed_hosts, agents, columns };
         let problem = match validate_draft(&flow_yaml, builder, &trust) {
             Ok(summary) => return Ok(ValidDraft { reply, flow_yaml, summary, explanation }),
             Err(problem) => problem,
@@ -456,6 +470,9 @@ pub(crate) struct DraftTrust<'a> {
     pub proposed_hosts: &'a [String],
     /// The user's agents a step may call (`agents/<id>`); see [`callable_agents`].
     pub agents: &'a [KnownAgent],
+    /// Column names of the example files the person attached (empty without files): the
+    /// columns a SQL step hashes or drops must be among them.
+    pub columns: &'a [String],
 }
 
 /// Compiles the document and checks its model nodes use configured providers.
@@ -518,6 +535,9 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         return Err(config_problems.join("; "));
     }
     if let Some(problem) = plugin_steps::file_paths_without_uploads(flow_yaml) {
+        return Err(problem);
+    }
+    if let Some(problem) = plugin_steps::personal_columns_problem(flow_yaml, trust.columns) {
         return Err(problem);
     }
     let template_problems = flow::find_template_problems(flow_yaml).map_err(|error| error.to_string())?;

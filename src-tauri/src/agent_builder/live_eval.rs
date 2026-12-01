@@ -503,7 +503,8 @@ async fn full_document_build(db: &Database, builder: &BuilderModel, request: Bui
     ];
     let agents = super::callable_agents(db, None)?;
     let draft =
-        draft_until_valid(builder, messages, &|_| {}, "Drafting the steps", &TrustedHosts::none(), &agents).await?;
+        draft_until_valid(builder, messages, &|_| {}, "Drafting the steps", &TrustedHosts::none(), &agents, &[])
+            .await?;
     db.create_agent(NewAgent {
         name: "Eval".into(),
         kind,

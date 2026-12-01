@@ -9,7 +9,7 @@ static NO_TRUSTED_HOSTS: TrustedHosts = TrustedHosts::none();
 
 /// A draft of an agent that trusts no hosts and whose reply proposes none.
 fn no_trust() -> DraftTrust<'static> {
-    DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &[], agents: &[] }
+    DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &[], agents: &[], columns: &[] }
 }
 
 const SIMPLE_ANSWER: &str = include_str!("../../fixtures/flows/simple_answer.yaml");
@@ -1030,11 +1030,12 @@ fn validate_draft_asks_to_trust_the_host_of_an_untrusted_lookup() {
     assert!(problem.contains(&format!("Trust {WEATHER_HOST} for lookups")), "{problem}");
 
     let proposed = [WEATHER_HOST.to_owned()];
-    let proposing = DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &proposed, agents: &[] };
+    let proposing =
+        DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &proposed, agents: &[], columns: &[] };
     assert!(validate_draft(&lookup, &builder, &proposing).is_ok(), "a proposed host is the user's decision");
 
     let trusted = weather_trusted();
-    let trusting = DraftTrust { trusted_hosts: &trusted, proposed_hosts: &[], agents: &[] };
+    let trusting = DraftTrust { trusted_hosts: &trusted, proposed_hosts: &[], agents: &[], columns: &[] };
     assert!(validate_draft(&lookup, &builder, &trusting).is_ok());
 }
 
@@ -1044,7 +1045,8 @@ fn proposing_a_host_never_excuses_a_write_to_it() {
     let url = format!("https://{WEATHER_HOST}/v1/forecast?q={{{{#start.note#}}}}");
     let write = flow::test_fixtures::weather_lookup("post", &url);
     let proposed = [WEATHER_HOST.to_owned()];
-    let proposing = DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &proposed, agents: &[] };
+    let proposing =
+        DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &proposed, agents: &[], columns: &[] };
     let problem = validate_draft(&write, &builder, &proposing).unwrap_err();
     assert!(problem.contains("without asking"), "{problem}");
     assert!(!problem.contains("Trust "), "{problem}");
