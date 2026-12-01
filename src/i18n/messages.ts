@@ -33,6 +33,7 @@ import { visuals } from './locales/visuals'
 import { phoneAccess } from './locales/phoneAccess'
 import { collab } from './locales/collab'
 import { errorHelp } from './locales/errorHelp'
+import { projects } from './locales/projects'
 
 /**
  * Every dictionary of the app, by language. Add an area by importing its `defineMessages` pair
@@ -73,6 +74,7 @@ const english = {
   phoneAccess: phoneAccess.en,
   collab: collab.en,
   errorHelp: errorHelp.en,
+  projects: projects.en,
 }
 
 export type Messages = Translation<typeof english>
@@ -112,6 +114,7 @@ const indonesian: Messages = {
   phoneAccess: phoneAccess.id,
   collab: collab.id,
   errorHelp: errorHelp.id,
+  projects: projects.id,
 }
 
 export const dictionaries: Record<Locale, Messages> = { en: english, id: indonesian }

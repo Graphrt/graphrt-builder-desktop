@@ -44,7 +44,7 @@ mod tests;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use graphrt_core::{RunInput, Snapshot};
+use graphrt_core::{IndexMap, RunInput, Snapshot};
 use serde::{Deserialize, Serialize};
 
 use self::active_runs::ActiveRuns;
@@ -65,6 +65,30 @@ enum InputFiles {
     Refuse,
     /// The user chose the files in the app: check and attach them.
     AttachChosen,
+}
+
+/// `sys` name of the main workflow's folder (graphrt CLI's `sys.workflow_dir`).
+const PROJECT_WORKFLOW_DIR: &str = "workflow_dir";
+/// `sys` name of the folder a run starts in (graphrt CLI's `sys.run_dir`).
+const PROJECT_RUN_DIR: &str = "run_dir";
+
+/// The app's limits with an imported project's `run` budgets of `graphrt.yaml`: its timeout and
+/// step budget replace the app's (the project knows how long its runs take), a token budget
+/// only ever lowers the agent's.
+fn project_limits(
+    mut limits: graphrt_core::engine::Limits,
+    budgets: &crate::projects::store::Budgets,
+) -> graphrt_core::engine::Limits {
+    if let Some(timeout_ms) = budgets.timeout_ms {
+        limits.max_duration_ms = Some(timeout_ms);
+    }
+    if let Some(max_steps) = budgets.max_steps {
+        limits.max_steps = max_steps;
+    }
+    if let Some(tokens) = budgets.max_tokens_per_run {
+        limits.max_total_tokens = Some(limits.max_total_tokens.map_or(tokens, |own| own.min(tokens)));
+    }
+    limits
 }
 
 /// Other agents as tools for a workflow of `agent_id` that is not a `RunManager`
@@ -211,19 +235,43 @@ impl RunManager {
         self
     }
 
-    /// The engine of a top-level run of `agent` on `flow_yaml`, its helper agents linked.
+    /// The engine of a top-level run of `agent` on `flow_yaml`, its helper agents linked, and
+    /// for an imported agent the workflows of its project and the project's budgets.
     fn engine_for(
         &self,
         agent: &crate::storage::models::Agent,
         flow_yaml: &str,
         trusted_hosts: &TrustedHosts,
         tools: graphrt_core::tool::ToolRegistry,
+        project: Option<&crate::projects::ProjectRun>,
     ) -> AppResult<graphrt_core::Engine> {
         let files = self.file_access(&agent.id);
         let scope = preparation::RunScope { agent_id: Some(&agent.id), trusted_hosts, files: files.as_ref() };
         let engine =
             preparation::build_engine(flow_yaml, &scope, &self.credentials, &self.db, &*self.model_source, tools)?;
-        helpers::link_helper_agents(engine, flow_yaml, &self.engine_dependencies())
+        let Some(project) = project else {
+            return helpers::link_helper_agents(engine, flow_yaml, &self.engine_dependencies());
+        };
+        let mut linked = IndexMap::new();
+        for (name, workflow_yaml) in &project.linked {
+            let (child, env) = preparation::prepare_engine_and_env(
+                workflow_yaml,
+                &scope,
+                &self.credentials,
+                &self.db,
+                &*self.model_source,
+                self.agent_tools(&agent.id),
+            )
+            .map_err(|error| AppError::InvalidInput(format!("the workflow {name} of this project: {error}")))?;
+            let link = graphrt_core::engine::LinkedWorkflow::new(child.graph().clone())
+                .with_env(env)
+                .with_services(child.services().clone());
+            link.check().map_err(|why| AppError::InvalidInput(format!("the workflow {name} cannot be run: {why}")))?;
+            linked.insert(name.clone(), link);
+        }
+        let limits = project_limits(engine.limits().clone(), &project.budgets);
+        let engine = engine.with_limits(limits);
+        helpers::link_helper_agents_with(engine, flow_yaml, &self.engine_dependencies(), linked)
     }
 
     fn engine_dependencies(&self) -> agent_tools::EngineDependencies {
@@ -281,10 +329,18 @@ impl RunManager {
         input_files: InputFiles,
     ) -> AppResult<Run> {
         let agent = self.db.get_agent(agent_id)?;
+        // An imported agent reads its project folder first (a changed file becomes a new version).
+        let (agent, project) = crate::projects::prepare_run(&self.db, agent)?;
         let tools = self.agent_tools(&agent.id);
         let trusted_hosts = self.db.trusted_lookup_hosts(&agent.id)?;
-        let engine = self.engine_for(&agent, &agent.flow_yaml, &trusted_hosts, tools)?;
+        let engine = self.engine_for(&agent, &agent.flow_yaml, &trusted_hosts, tools, project.as_ref())?;
         let mut run_input = RunInput::new();
+        // Like `graphrt run`: plugins read paths relative to the workflow's folder.
+        if let Some(project) = &project {
+            run_input = run_input
+                .sys(PROJECT_WORKFLOW_DIR, project.workflow_dir.to_string_lossy().as_ref())
+                .sys(PROJECT_RUN_DIR, project.run_dir.to_string_lossy().as_ref());
+        }
         // Runs started in the app are the owner's: an agent that remembers people keeps
         // what they say under the owner (schedules and chains run for nobody in particular).
         if matches!(trigger, RunTrigger::Test | RunTrigger::Manual) {
@@ -329,7 +385,8 @@ impl RunManager {
         let flow_yaml = preparation::flow_for_version(&self.db, &agent, run.agent_version)?;
         let tools = self.agent_tools(&agent.id);
         let trusted_hosts = self.db.trusted_lookup_hosts(&agent.id)?;
-        let engine = self.engine_for(&agent, &flow_yaml, &trusted_hosts, tools)?;
+        let project = crate::projects::run_for_version(&self.db, &agent.id, run.agent_version)?;
+        let engine = self.engine_for(&agent, &flow_yaml, &trusted_hosts, tools, project.as_ref())?;
         let snapshot = Snapshot::from_json(&self.db.get_run_snapshot(run_id)?)?;
         // After a restart the allow-list is empty: the files the run started with are readable again.
         if let Ok(Some(stored_inputs)) = self.db.get_run_inputs(run_id) {

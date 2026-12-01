@@ -1,0 +1,25 @@
+# Sub workflow: the month's sales of one store, read by the project's own plugin.
+version: "1"
+name: store-total
+description: Sales total of one store for one month
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: store, type: text-input, required: true }
+        - { variable: month, type: text-input, required: true }
+
+    - id: sales
+      type: shop_sales.month_total
+      store: "{{#start.store#}}"
+      month: "{{#start.month#}}"
+
+    - id: end
+      type: end
+      outputs:
+        - { variable: total, value_selector: [sales, total] }
+
+  edges:
+    - { source: start, target: sales }
+    - { source: sales, target: end }

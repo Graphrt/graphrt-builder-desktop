@@ -37,16 +37,31 @@ pub(crate) fn link_helper_agents(
     flow_yaml: &str,
     dependencies: &EngineDependencies,
 ) -> AppResult<Engine> {
+    link_helper_agents_with(engine, flow_yaml, dependencies, IndexMap::new())
+}
+
+/// [`link_helper_agents`], next to workflows already `linked` by name (the workflows of an
+/// imported project, see `crate::projects`): graphrt takes one set of linked workflows.
+///
+/// # Errors
+/// As [`link_helper_agents`].
+pub(crate) fn link_helper_agents_with(
+    engine: Engine,
+    flow_yaml: &str,
+    dependencies: &EngineDependencies,
+    linked: IndexMap<String, LinkedWorkflow>,
+) -> AppResult<Engine> {
     let mut queue: VecDeque<String> = listed_helpers(flow_yaml)?.into();
-    if queue.is_empty() {
+    if queue.is_empty() && linked.is_empty() {
         return Ok(engine);
     }
-    let mut linked: IndexMap<String, LinkedWorkflow> = IndexMap::new();
+    let mut linked = linked;
+    let project_links = linked.len();
     while let Some(helper_id) = queue.pop_front() {
         if linked.contains_key(&helper_id) {
             continue;
         }
-        if linked.len() >= MAX_LINKED_AGENTS {
+        if linked.len() - project_links >= MAX_LINKED_AGENTS {
             return Err(AppError::InvalidInput(format!(
                 "this agent's helpers ask too many other agents (more than {MAX_LINKED_AGENTS})"
             )));

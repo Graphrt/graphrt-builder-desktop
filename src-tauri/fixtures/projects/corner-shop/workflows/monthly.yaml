@@ -1,0 +1,57 @@
+# Main workflow: one sub workflow run per store, then a short note written by a model.
+version: "1"
+name: corner-shop-monthly
+description: Monthly sales note of a made-up corner shop
+env:
+  - { name: SHOP_SIGNATURE, type: secret }
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: month, type: text-input, required: true, label: "Month YYYY-MM" }
+
+    - id: stores
+      type: code
+      code_language: javascript
+      outputs:
+        items: { type: "array[string]" }
+      code: |
+        function main() {
+          return { items: ["north", "south"] };
+        }
+
+    - id: each_store
+      type: iteration
+      iterator_selector: [stores, items]
+      output_selector: [store_total, total]
+      is_parallel: false
+      error_handle_mode: terminated
+    - { id: each_store_start, type: iteration-start, parent: each_store }
+    - id: store_total
+      parent: each_store
+      type: workflow
+      workflow: store-total
+      inputs:
+        store: "{{#each_store.item#}}"
+        month: "{{#start.month#}}"
+
+    - id: note
+      type: llm
+      model: { provider: openai, name: gpt-5.4-mini }
+      prompt_template:
+        - { role: system, file: ../rules/note.md }
+        - { role: user, text: "Totals per store: {{#each_store.output#}}" }
+
+    - id: end
+      type: end
+      outputs:
+        - { variable: note, value_selector: [note, text], value_type: string }
+        - { variable: totals, value_selector: [each_store, output] }
+
+  edges:
+    - { source: start, target: stores }
+    - { source: stores, target: each_store }
+    - { source: each_store_start, target: store_total }
+    - { source: each_store, target: note }
+    - { source: note, target: end }

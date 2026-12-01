@@ -1,0 +1,24 @@
+{
+  "name": "shop_sales",
+  "version": "0.1.0",
+  "description": "Sales totals of the made-up corner shop, from data/sales.csv of the project",
+  "protocol_version": 1,
+  "runtime": "process",
+  "command": "python3",
+  "args": ["-u", "plugin.py"],
+  "permissions": { "network": false, "env": [], "secrets": false },
+  "nodes": [
+    {
+      "kind": "shop_sales.month_total",
+      "title": "Month total",
+      "description": "Adds up one store's sales of one month.",
+      "category": "integration",
+      "config_schema": {
+        "type": "object",
+        "properties": { "store": { "type": "string" }, "month": { "type": "string" } },
+        "required": ["store", "month"]
+      },
+      "outputs": [{ "name": "total", "type": "number" }]
+    }
+  ]
+}

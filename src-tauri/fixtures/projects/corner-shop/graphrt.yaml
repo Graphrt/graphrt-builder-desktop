@@ -1,0 +1,7 @@
+# Test project for "Import project": a made-up corner shop's monthly sales note, as the
+# graphrt CLI runs it (`graphrt run workflows/monthly.yaml -i month=2026-10`).
+plugins: [plugins]
+# Tests write this file themselves (private, chmod 600); it is not part of the fixture.
+env_file: secrets/shop.env
+run:
+  timeout_ms: 60000

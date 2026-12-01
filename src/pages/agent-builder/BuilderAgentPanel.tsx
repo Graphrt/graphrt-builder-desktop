@@ -12,6 +12,7 @@ import { AgentAbilitiesSection } from './abilities/AgentAbilitiesSection'
 import { AgentIdentityHeader } from './AgentIdentityHeader'
 import { AgentRequirementsList, type BuilderRequirement } from './AgentRequirementsList'
 import { BuilderStepCard } from './BuilderStepCard'
+import { AgentProjectCard } from '../import-project/AgentProjectCard'
 import { messages } from '@/i18n'
 import { withLocalizedLabels } from '@/i18n/localized'
 
@@ -274,6 +275,7 @@ export function BuilderAgentPanel({
           )}
           {activeTab === 'steps' && <AgentAbilitiesSection agentId={agent.id} agentVersion={agent.currentVersion} onSaved={onAbilitiesSaved} />}
           {activeTab === 'steps' && <TrustedHostsSection agentId={agent.id} />}
+          {activeTab === 'steps' && <AgentProjectCard agentId={agent.id} onReloaded={() => void onAgentRenamed?.()} />}
           {activeTab === 'runs' && <RunsTabContent agentId={agent.id} />}
           {activeTab === 'source' && <SourceTabContent flowYaml={agent.flowYaml} />}
         </div>

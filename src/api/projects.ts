@@ -1,0 +1,61 @@
+import { callBackend, isDesktopApp } from './client'
+import type { InstalledPlugin } from './pluginTypes'
+import type { AgentProject, EnvFileResult, ProjectSummary } from './projectTypes'
+import type { Agent } from './types'
+import { getHost } from '@/host'
+
+/**
+ * Import a Graphrt project from a folder (Home › Agents › Import). Desktop app only: the
+ * browser preview has no folders to read.
+ */
+
+/** Whether importing a project is possible here (the desktop app). */
+export function canImportProjects(): boolean {
+  return isDesktopApp()
+}
+
+/**
+ * Opens the system picker for the project folder.
+ *
+ * @returns The absolute path, or null when the picker was closed
+ */
+export async function pickProjectFolder(title: string): Promise<string | null> {
+  const [picked = null] = await getHost().dialogs.open({ title, directory: true, multiple: false })
+  return picked
+}
+
+/**
+ * What importing `folder` would make. Reads the folder only (never the credential file).
+ *
+ * @param main - The main workflow (relative path) when the folder has several
+ * @throws BackendError - `invalid_input` in plain words for a folder that is not a project
+ */
+export function inspectProjectFolder(folder: string, main?: string | null): Promise<ProjectSummary> {
+  return callBackend('inspect_project_folder', { folder, main: main ?? null })
+}
+
+/** Installs one plugin of the project from its folder, approving its files as they are now. */
+export function linkProjectPlugin(folder: string, main: string, pluginFolder: string): Promise<InstalledPlugin> {
+  return callBackend('link_project_plugin', { folder, main, pluginFolder })
+}
+
+/** Makes the agent from the main workflow (its plugins installed first). */
+export function importProject(folder: string, main: string): Promise<Agent> {
+  return callBackend('import_project', { folder, main })
+}
+
+/** "Use this file": the person agreed that the app reads the project's credential file once. */
+export function useProjectEnvFile(folder: string, main: string): Promise<EnvFileResult> {
+  return callBackend('use_project_env_file', { folder, main })
+}
+
+/** The project of an imported agent; null for other agents (and in the browser preview). */
+export async function getAgentProject(agentId: string): Promise<AgentProject | null> {
+  if (!isDesktopApp()) return null
+  return callBackend('get_agent_project', { agentId })
+}
+
+/** "Reload from folder"; `approvePlugins` installs again the plugins whose files changed. */
+export function reloadAgentProject(agentId: string, approvePlugins: boolean): Promise<ProjectSummary> {
+  return callBackend('reload_agent_project', { agentId, approvePlugins })
+}

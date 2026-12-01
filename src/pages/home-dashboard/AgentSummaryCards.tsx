@@ -7,7 +7,7 @@ import type { Agent, Run, Trigger } from '@/api/types'
 import { LinkButton, StatusDot } from '@/components/ui'
 import { getKindLabel } from '@/lib/agentDisplay'
 import { StatusPill } from '@/pages/agent-run/StatusPill'
-import { agentPath, pluginDetailPath, routePaths } from '@/routes'
+import { agentPath, importProjectPath, pluginDetailPath, routePaths } from '@/routes'
 import { describeAgentCardState, type AgentCardAction } from './agentCardState'
 import { HomeSectionHeader } from './HomeSectionHeader'
 import { describeAgentSchedule } from './homeSummaryLines'
@@ -161,10 +161,17 @@ function AgentCardsBody({ agents, loadError, runs, runStats, triggers, pluginReq
  * and the plugins it uses (ready or not).
  */
 export function AgentSummaryCards(props: AgentSummaryCardsProps) {
-  const t = useT().home
+  const translations = useT()
+  const t = translations.home
+  // The one way in to importing a Graphrt project folder (src/pages/ImportProjectPage.tsx).
+  const importLink = (
+    <LinkButton to={importProjectPath} variant="secondary" size="sm">
+      {translations.projects.importButton}
+    </LinkButton>
+  )
   return (
     <section aria-labelledby="home-agents" className="flex flex-col gap-3">
-      <HomeSectionHeader headingId="home-agents" heading={t.agents} />
+      <HomeSectionHeader headingId="home-agents" heading={t.agents} trailing={importLink} />
       <AgentCardsBody {...props} />
     </section>
   )
