@@ -44,6 +44,9 @@ minijinja = { version = "3", default-features = false, features = ["builtins", "
 graphrt-core = { git = "https://github.com/Graphrt/graphrt", rev = "f1b89d3b4c77743962e5d5477e787706b3c04c53", features = ["budgets", "memory", "subagents"] }
 graphrt-llm = { git = "https://github.com/Graphrt/graphrt", rev = "f1b89d3b4c77743962e5d5477e787706b3c04c53", default-features = false, features = ["openai", "anthropic", "gemini", "mock", "skills", "learning", "text-model", "tool-files", "vision-preparer", "context", "memory", "memory-graph", "subagents"] }
 graphrt-http = { git = "https://github.com/Graphrt/graphrt", rev = "f1b89d3b4c77743962e5d5477e787706b3c04c53" }
+# `code` steps in JavaScript (embedded QuickJS: no files, network or processes, memory and time
+# limits), as workflows written for the graphrt CLI use them (imported projects).
+graphrt-code = { git = "https://github.com/Graphrt/graphrt", rev = "f1b89d3b4c77743962e5d5477e787706b3c04c53", default-features = false, features = ["js"] }
 # Knowledge bases: SQLite vector store, document extractors and OpenAI-compatible embeddings
 graphrt-rag = { git = "https://github.com/Graphrt/graphrt", rev = "f1b89d3b4c77743962e5d5477e787706b3c04c53", default-features = false, features = ["sqlite", "doc", "http", "regex"] }
 # Knowledge connectors: web sites, REST APIs, Google Drive, Notion and SharePoint, synced on a schedule

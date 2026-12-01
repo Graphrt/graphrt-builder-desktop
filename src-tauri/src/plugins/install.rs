@@ -116,7 +116,8 @@ pub(super) fn finish_install(
     }
     let target = plugins_dir.join(&name);
     swap_into_place(&dir, &target, &staging.path)?;
-    LoadedManifest::from_dir(&target).map_err(|error| AppError::Internal(error.to_string()))
+    // Through `read_plugin`, so a project link loads from its project folder.
+    read_plugin(&target).map_err(AppError::Internal)
 }
 
 /// Loads the extracted plugin the way the app will: manifest, app rules,

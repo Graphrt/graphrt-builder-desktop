@@ -1,0 +1,79 @@
+import type { AzureCheck } from './types'
+
+/** A workflow file the person can pick as the main workflow (backend `WorkflowChoice`). */
+export interface WorkflowChoice {
+  /** Relative to the project folder, e.g. "workflows/report.yaml". */
+  file: string
+  name: string | null
+  description: string | null
+}
+
+/** A plugin the project brings in its plugin folders (backend `ProjectPlugin`). */
+export interface ProjectPlugin {
+  name: string
+  version: string
+  description: string
+  /** Its folder, relative to the project folder. */
+  folder: string
+  /** What it runs, e.g. "uv" or "python3". */
+  command: string
+  /** The main workflow (or one it runs) uses it; only those are installed. */
+  used: boolean
+  /** Installed from this folder with its current files approved. */
+  approved: boolean
+  /** Why it cannot be used, in plain words. */
+  problem: string | null
+}
+
+/** One credential the project needs (backend `CredentialNeed`); never a value. */
+export interface CredentialNeed {
+  kind: 'model_provider' | 'workflow_secret'
+  /** The provider ("azure-openai") or the variable name. */
+  id: string
+  /** The names `graphrt run` reads it from, e.g. AZURE_OPENAI_API_KEY. */
+  envNames: string[]
+  ready: boolean
+}
+
+/** The credential file graphrt.yaml names; the app does not read it without consent. */
+export interface EnvFileInfo {
+  /** As written in graphrt.yaml, e.g. "~/.config/shop/.env". */
+  path: string
+  exists: boolean
+  optional: boolean
+}
+
+/** What importing a folder would make (backend `ProjectSummary`). */
+export interface ProjectSummary {
+  folder: string
+  folderName: string
+  configFile: string | null
+  mainChoices: WorkflowChoice[]
+  /** Null while the person has to pick among several main workflows. */
+  main: WorkflowChoice | null
+  subWorkflows: string[]
+  promptFiles: string[]
+  plugins: ProjectPlugin[]
+  credentials: CredentialNeed[]
+  envFile: EnvFileInfo | null
+  unusedSettings: string[]
+  /** What stops the import, in plain words. */
+  problems: string[]
+}
+
+/** What "Use this file" did, by variable name only. */
+export interface EnvFileResult {
+  saved: string[]
+  missing: string[]
+  /** Azure's answer when the Azure OpenAI connection in the file did not pass. */
+  azureCheck: AzureCheck | null
+}
+
+/** The project folder of an imported agent. */
+export interface AgentProject {
+  folder: string
+  main: string
+  /** RFC 3339 time of the last read of the folder. */
+  readAt: string
+  folderExists: boolean
+}

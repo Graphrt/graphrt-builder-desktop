@@ -7,7 +7,7 @@ const helper = (changes: Partial<HelperRun>): HelperRun => ({ frame: 'assistant.
 describe('HelperRunsCard', () => {
   it('lists each request for help with its status and the helpers it asked in turn', () => {
     const nested = helper({ frame: 'assistant.a1[0]/checker.a2[0]', agentId: 'a2', status: 'stopped', stepCount: 0 })
-    render(<HelperRunsCard helpers={[helper({ children: [nested] }), helper({ frame: 'assistant.zz[1]', agentId: 'zz', index: 1, status: 'failed' })]} nameOf={(agentId) => (agentId === 'a1' ? 'Stock checker' : agentId === 'a2' ? 'Price list' : agentId)} />)
+    render(<HelperRunsCard helpers={[helper({ children: [nested] }), helper({ frame: 'assistant.0f8e2c1a-5b7d-4e3f-9a10-2b3c4d5e6f70[1]', agentId: '0f8e2c1a-5b7d-4e3f-9a10-2b3c4d5e6f70', index: 1, status: 'failed' }), helper({ frame: 'report.store-total[0]', agentId: 'store-total', stepId: 'report' })]} nameOf={(agentId) => (agentId === 'a1' ? 'Stock checker' : agentId === 'a2' ? 'Price list' : agentId)} />)
     const card = screen.getByRole('region', { name: 'Help from other agents' })
     const items = within(card).getAllByRole('listitem')
     expect(items[0]).toHaveTextContent('Asked Stock checker')
@@ -18,6 +18,8 @@ describe('HelperRunsCard', () => {
     // An id the app cannot name is not shown as a name.
     expect(items[2]).toHaveTextContent('Asked Another agent')
     expect(items[2]).toHaveTextContent('Failed')
+    // A workflow of an imported project, run by its name, is named as a workflow.
+    expect(items[3]).toHaveTextContent('Workflow store-total')
   })
 
   it('shows nothing when the run asked nobody', () => {

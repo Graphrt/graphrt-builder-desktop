@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
-import { Icon } from '@/components/ui'
+import { Icon, LinkButton } from '@/components/ui'
 import { newAgentTemplatePath, type AgentTemplate } from '@/pages/new-agent/agentTemplates'
-import { routePaths } from '@/routes'
+import { importProjectPath, routePaths } from '@/routes'
 import { HomeSectionHeader } from './HomeSectionHeader'
 import { pickHomeTemplates } from './homeLayout'
 import { useT } from '@/i18n'
@@ -44,11 +44,18 @@ function HomeTemplateCard({ template }: { template: AgentTemplate }) {
 
 /** "Or start from a template": a few templates as cards, with "All templates" for the rest. */
 export function HomeTemplateCards() {
-  const t = useT().home
+  const translations = useT()
+  const t = translations.home
+  // Before the first agent the Agents section (and its Import button) is not shown: Import sits here.
   const allTemplatesLink = (
-    <Link to={routePaths.newAgent} className="text-[13px] font-medium !text-body no-underline hover:underline">
-      {t.allTemplates}
-    </Link>
+    <span className="flex items-center gap-3">
+      <Link to={routePaths.newAgent} className="text-[13px] font-medium !text-body no-underline hover:underline">
+        {t.allTemplates}
+      </Link>
+      <LinkButton to={importProjectPath} variant="secondary" size="sm">
+        {translations.projects.importButton}
+      </LinkButton>
+    </span>
   )
   return (
     <section aria-labelledby="home-templates" className="@container flex min-w-0 flex-col gap-3">

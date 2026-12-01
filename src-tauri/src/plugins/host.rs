@@ -256,8 +256,13 @@ pub(super) fn plugin_dirs(plugins_dir: &Path) -> Vec<std::path::PathBuf> {
 }
 
 /// Parses and checks one installed plugin folder.
+/// A folder holding a project link (see `project_link`) loads the plugin from the project
+/// folder, with the checksums the person approved.
 pub(crate) fn read_plugin(dir: &Path) -> Result<LoadedManifest, String> {
-    let manifest = LoadedManifest::from_dir(dir).map_err(|error| error.to_string())?;
+    let manifest = match super::project_link::read_link(dir)? {
+        Some(link) => super::project_link::load_linked(&link)?,
+        None => LoadedManifest::from_dir(dir).map_err(|error| error.to_string())?,
+    };
     let folder_name = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     check_manifest(&manifest, &folder_name)?;
     graphrt_plugin::verify_checksums(&manifest).map_err(|error| error.to_string())?;
@@ -366,7 +371,7 @@ fn failed_state(dir: &Path, message: String) -> PluginState {
 }
 
 /// The manifest command that means "the plugin runtime (Node)".
-const NODE_COMMAND: &str = "node";
+pub(super) const NODE_COMMAND: &str = "node";
 
 /// Requested variables ending in this get a default folder under `plugin-data`.
 const PROFILE_DIR_SUFFIX: &str = "_PROFILE_DIR";

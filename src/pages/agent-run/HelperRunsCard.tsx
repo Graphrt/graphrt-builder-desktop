@@ -2,6 +2,7 @@ import { useId } from 'react'
 import { joinClassNames } from '@/components/ui'
 import { useT } from '@/i18n'
 import type { HelperRun, HelperRunStatus } from './runAbilityEvents'
+import { looksLikeAgentId } from './runNarration'
 
 const statusClassNames: Record<HelperRunStatus, string> = {
   running: 'bg-chip text-ink-2',
@@ -21,12 +22,15 @@ interface HelperRunsCardProps {
 function HelperRunItem({ helper, nameOf }: { helper: HelperRun; nameOf: HelperRunsCardProps['nameOf'] }) {
   const t = useT().abilities.helperTree
   const knownName = nameOf(helper.agentId)
-  const name = knownName && knownName !== helper.agentId ? knownName : t.unknownAgent
+  const isKnown = Boolean(knownName) && knownName !== helper.agentId
+  const name = isKnown ? knownName : t.unknownAgent
+  // A workflow an imported project runs by name (a `workflow` step), not a helper agent.
+  const label = !isKnown && !looksLikeAgentId(helper.agentId) ? t.workflow(helper.agentId) : t.asked(name)
   return (
     <li className="flex min-w-0 flex-col gap-1.5">
       <div className="flex min-w-0 items-center gap-2">
-        <span title={t.asked(name)} className="min-w-0 flex-auto truncate text-[13px] font-medium text-ink">
-          {t.asked(name)}
+        <span title={label} className="min-w-0 flex-auto truncate text-[13px] font-medium text-ink">
+          {label}
         </span>
         {helper.stepCount > 0 && <span className="shrink-0 text-[12px] text-muted">{t.steps(helper.stepCount)}</span>}
         <span className={joinClassNames('shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-semibold', statusClassNames[helper.status])}>{t.status[helper.status]}</span>

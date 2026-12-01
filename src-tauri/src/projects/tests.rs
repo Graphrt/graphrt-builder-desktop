@@ -1,0 +1,261 @@
+//! Tests of the project import on the made-up corner shop project
+//! (`fixtures/projects/corner-shop`, copied to a temporary folder for each test).
+//! A run of an imported agent end to end: `engine/tests/projects.rs`.
+
+use std::path::{Path, PathBuf};
+
+use super::*;
+use crate::plugins::tests::Fixture;
+
+const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/projects/corner-shop");
+
+/// A copy of the corner shop project in a temporary folder.
+pub(crate) fn corner_shop() -> (tempfile::TempDir, PathBuf) {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("corner-shop");
+    copy_folder(Path::new(FIXTURE), &root);
+    let root = std::fs::canonicalize(root).unwrap();
+    (parent, root)
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            if entry.file_name() != "__pycache__" {
+                copy_folder(&entry.path(), &target);
+            }
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+const MAIN: &str = "workflows/monthly.yaml";
+
+#[test]
+fn inspect_says_what_the_import_makes_and_needs() {
+    let (_parent, root) = corner_shop();
+    let plugins = Fixture::new();
+    let (db, credentials) = (Database::open_in_memory().unwrap(), CredentialStore::in_memory());
+
+    let summary = inspect(&text(&root), None, &plugins.service, &credentials, &db).unwrap();
+
+    assert_eq!(summary.folder_name, "corner-shop");
+    assert_eq!(summary.config_file.as_deref(), Some("graphrt.yaml"));
+    // `store-total` is run by `monthly`, so only `monthly` is a main workflow.
+    assert_eq!(summary.main_choices.iter().map(|choice| choice.file.as_str()).collect::<Vec<_>>(), [MAIN]);
+    let main = summary.main.unwrap();
+    assert_eq!((main.file.as_str(), main.name.as_deref()), (MAIN, Some("corner-shop-monthly")));
+    assert_eq!(summary.sub_workflows, ["store-total"]);
+    assert_eq!(summary.prompt_files, ["rules/note.md"]);
+    let plugin = &summary.plugins[0];
+    assert_eq!(
+        (plugin.name.as_str(), plugin.folder.as_str(), plugin.command.as_str(), plugin.used, plugin.approved),
+        ("shop_sales", "plugins/shop_sales", "python3", true, false)
+    );
+    let needs: Vec<(&str, Vec<&str>, bool)> = summary
+        .credentials
+        .iter()
+        .map(|need| (need.id.as_str(), need.env_names.iter().map(String::as_str).collect(), need.ready))
+        .collect();
+    assert_eq!(needs, [("openai", vec!["OPENAI_API_KEY"], false), ("SHOP_SIGNATURE", vec!["SHOP_SIGNATURE"], false)]);
+    let env_file = summary.env_file.unwrap();
+    assert_eq!((env_file.path.as_str(), env_file.exists), ("secrets/shop.env", false));
+    assert_eq!(summary.problems, Vec::<String>::new());
+}
+
+#[test]
+fn a_folder_without_config_takes_its_workflow_files() {
+    let (_parent, root) = corner_shop();
+    std::fs::remove_file(root.join("graphrt.yaml")).unwrap();
+    // A second workflow nobody runs: the person picks the main one.
+    std::fs::write(root.join("workflows/other.yaml"), "version: '1'\nname: other\ngraph:\n  nodes: []\n").unwrap();
+    let plugins = Fixture::new();
+    let (db, credentials) = (Database::open_in_memory().unwrap(), CredentialStore::in_memory());
+
+    let summary = inspect(&text(&root), None, &plugins.service, &credentials, &db).unwrap();
+
+    assert_eq!(summary.config_file, None);
+    assert_eq!(summary.main, None);
+    assert_eq!(
+        summary.main_choices.iter().map(|choice| choice.file.as_str()).collect::<Vec<_>>(),
+        [MAIN, "workflows/other.yaml"]
+    );
+    // Without graphrt.yaml there are no plugin folders: the plugin step is not found.
+    let picked = inspect(&text(&root), Some(MAIN), &plugins.service, &credentials, &db).unwrap();
+    assert!(picked.problems.iter().any(|problem| problem.contains("plugin shop_sales")), "{:?}", picked.problems);
+    let error = inspect(&text(&root), Some("workflows/nope.yaml"), &plugins.service, &credentials, &db).unwrap_err();
+    assert!(error.to_string().contains("not a workflow of this project"));
+}
+
+#[test]
+fn problems_are_said_in_plain_words() {
+    let plugins = Fixture::new();
+    let (db, credentials) = (Database::open_in_memory().unwrap(), CredentialStore::in_memory());
+    let empty = tempfile::tempdir().unwrap();
+    let error = inspect(&text(empty.path()), None, &plugins.service, &credentials, &db).unwrap_err().to_string();
+    assert!(error.contains("this folder has no Graphrt workflow"), "{error}");
+    let error = inspect("relative/folder", None, &plugins.service, &credentials, &db).unwrap_err().to_string();
+    assert!(error.contains("choose the project folder"), "{error}");
+
+    let (_parent, root) = corner_shop();
+    std::fs::remove_file(root.join("rules/note.md")).unwrap();
+    let summary = inspect(&text(&root), None, &plugins.service, &credentials, &db).unwrap();
+    assert!(summary.problems[0].contains("cannot read prompt file `../rules/note.md`"), "{:?}", summary.problems);
+
+    let (_parent, root) = corner_shop();
+    std::fs::remove_file(root.join("workflows/store-total.yaml")).unwrap();
+    let summary = inspect(&text(&root), None, &plugins.service, &credentials, &db).unwrap();
+    assert!(summary.problems[0].contains("runs the workflow store-total"), "{:?}", summary.problems);
+
+    let (_parent, root) = corner_shop();
+    std::fs::write(root.join("graphrt.yaml"), "plugin_dirs: [plugins]\n").unwrap();
+    let error = inspect(&text(&root), None, &plugins.service, &credentials, &db).unwrap_err().to_string();
+    assert!(error.contains("graphrt.yaml is not a valid project config"), "{error}");
+
+    // A prompt file outside the project folder is not read.
+    let (parent, root) = corner_shop();
+    std::fs::write(parent.path().join("outside.md"), "secret notes").unwrap();
+    let main = std::fs::read_to_string(root.join(MAIN)).unwrap().replace("../rules/note.md", "../../outside.md");
+    std::fs::write(root.join(MAIN), main).unwrap();
+    let summary = inspect(&text(&root), None, &plugins.service, &credentials, &db).unwrap();
+    assert!(summary.problems[0].contains("outside the project folder"), "{:?}", summary.problems);
+}
+
+#[test]
+fn a_plugin_that_prepares_its_own_python_needs_a_newer_app() {
+    let (_parent, root) = corner_shop();
+    let manifest = root.join("plugins/shop_sales/graphrt-plugin.json");
+    let edited = std::fs::read_to_string(&manifest).unwrap().replace(
+        "\"runtime\": \"process\",",
+        "\"runtime\": \"process\",\n  \"environment\": {\"python\": \"3.12.8\"},",
+    );
+    std::fs::write(&manifest, edited).unwrap();
+    let plugins = Fixture::new();
+    let (db, credentials) = (Database::open_in_memory().unwrap(), CredentialStore::in_memory());
+
+    let summary = inspect(&text(&root), None, &plugins.service, &credentials, &db).unwrap();
+
+    assert!(summary.problems[0].contains("Plugin shop_sales: it prepares its own Python"), "{:?}", summary.problems);
+}
+
+// Installing the plugin finds `python3`, which Windows runners do not have under that name.
+#[cfg(unix)]
+#[tokio::test]
+async fn import_links_the_plugin_then_makes_the_agent_from_the_folder() {
+    let (_parent, root) = corner_shop();
+    let plugins = Fixture::new();
+    let (db, credentials) = (Database::open_in_memory().unwrap(), CredentialStore::in_memory());
+
+    let error = import(&text(&root), MAIN, &plugins.service, &credentials, &db).unwrap_err().to_string();
+    assert!(error.contains("approve and install the plugin shop_sales first"), "{error}");
+
+    let installed = plugins.service.link_project_plugin(&root.join("plugins/shop_sales")).await.unwrap();
+    assert_eq!(installed.load_error, None);
+    assert!(!installed.trusted);
+    assert_eq!(installed.local_path.as_deref(), Some(text(&root.join("plugins/shop_sales")).as_str()));
+    let summary = inspect(&text(&root), None, &plugins.service, &credentials, &db).unwrap();
+    assert!(summary.plugins[0].approved);
+
+    let agent = import(&text(&root), MAIN, &plugins.service, &credentials, &db).unwrap();
+
+    assert_eq!(agent.name, "Corner shop monthly");
+    assert_eq!(agent.description, "Monthly sales note of a made-up corner shop");
+    // The rules are read into the agent's workflow (comments taken out), no file reference left.
+    assert!(agent.flow_yaml.contains("You write a two sentence sales note"), "{}", agent.flow_yaml);
+    assert!(!agent.flow_yaml.contains("note.md"));
+    assert!(!agent.flow_yaml.contains("Rules for the monthly note"));
+    let project = agent_project(&db, &agent.id).unwrap().unwrap();
+    assert_eq!((project.folder, project.main.as_str(), project.folder_exists), (text(&root), MAIN, true));
+    let (_, run) = prepare_run(&db, agent.clone()).unwrap();
+    let run = run.unwrap();
+    assert_eq!(run.linked.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["store-total"]);
+    assert_eq!(run.workflow_dir, root.join("workflows"));
+    assert_eq!(run.run_dir, root);
+    assert_eq!(run.budgets.timeout_ms, Some(60_000));
+}
+
+// Installing the plugin finds `python3`, which Windows runners do not have under that name.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_changed_file_becomes_a_new_version_before_the_next_run() {
+    let (_parent, root) = corner_shop();
+    let plugins = Fixture::new();
+    let (db, credentials) = (Database::open_in_memory().unwrap(), CredentialStore::in_memory());
+    plugins.service.link_project_plugin(&root.join("plugins/shop_sales")).await.unwrap();
+    let agent = import(&text(&root), MAIN, &plugins.service, &credentials, &db).unwrap();
+
+    // Nothing changed: same version.
+    let (same, _) = prepare_run(&db, agent.clone()).unwrap();
+    assert_eq!(same.current_version, agent.current_version);
+
+    std::fs::write(root.join("rules/note.md"), "Write one sentence.\n").unwrap();
+    let (updated, run) = prepare_run(&db, agent.clone()).unwrap();
+    assert_eq!(updated.current_version, agent.current_version + 1);
+    assert!(updated.flow_yaml.contains("Write one sentence."));
+    let versions = db.list_agent_versions(&agent.id).unwrap();
+    assert!(versions.iter().any(|version| version.change_summary == UPDATED_FROM_FOLDER));
+    assert_eq!(run.unwrap().linked.len(), 1);
+
+    // A changed sub workflow too; the version before keeps its own copy.
+    let sub = root.join("workflows/store-total.yaml");
+    std::fs::write(&sub, std::fs::read_to_string(&sub).unwrap().replace("Sales total of one store", "Store total"))
+        .unwrap();
+    let (newest, run) = prepare_run(&db, updated.clone()).unwrap();
+    assert_eq!(newest.current_version, updated.current_version + 1);
+    assert!(run.unwrap().linked[0].1.contains("Store total"));
+    let before = run_for_version(&db, &agent.id, updated.current_version).unwrap().unwrap();
+    assert!(before.linked[0].1.contains("Sales total of one store"));
+
+    // A gone folder is said plainly.
+    std::fs::rename(&root, root.with_file_name("moved")).unwrap();
+    let error = prepare_run(&db, newest).unwrap_err().to_string();
+    assert!(error.contains("is not on this computer any more"), "{error}");
+}
+
+// Installing the plugin finds `python3`, which Windows runners do not have under that name.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_changed_plugin_file_stops_the_plugin_until_it_is_approved_again() {
+    let (_parent, root) = corner_shop();
+    let plugins = Fixture::new();
+    let folder = root.join("plugins/shop_sales");
+    plugins.service.link_project_plugin(&folder).await.unwrap();
+    assert!(plugins.service.project_plugin_is_current("shop_sales", &folder));
+
+    std::fs::write(folder.join("plugin.py"), "print('changed')\n").unwrap();
+    plugins.service.reload();
+
+    assert!(!plugins.service.project_plugin_is_current("shop_sales", &folder));
+    let installed = plugins.service.installed("shop_sales").unwrap();
+    let load_error = installed.load_error.unwrap();
+    assert!(load_error.contains("plugin.py of plugin shop_sales changed since you approved it"), "{load_error}");
+    // Approving again (Reload from folder) takes the new files.
+    let installed = plugins.service.link_project_plugin(&folder).await.unwrap();
+    assert_eq!(installed.load_error, None);
+}
+
+#[tokio::test]
+async fn a_catalog_plugin_of_the_same_name_is_not_replaced() {
+    let plugins = crate::plugins::tests::installed_fixture().await;
+    let (_parent, root) = corner_shop();
+    let folder = root.join("plugins/fixture-echo");
+    std::fs::create_dir_all(&folder).unwrap();
+    let manifest = std::fs::read_to_string(root.join("plugins/shop_sales/graphrt-plugin.json"))
+        .unwrap()
+        .replace("\"name\": \"shop_sales\"", "\"name\": \"fixture-echo\"")
+        .replace("shop_sales.month_total", "fixture-echo.month_total");
+    std::fs::write(folder.join("graphrt-plugin.json"), manifest).unwrap();
+    std::fs::copy(root.join("plugins/shop_sales/plugin.py"), folder.join("plugin.py")).unwrap();
+
+    let error = plugins.service.link_project_plugin(&folder).await.unwrap_err();
+
+    assert!(matches!(error, AppError::Conflict(message) if message.contains("already installed from the catalog")));
+}

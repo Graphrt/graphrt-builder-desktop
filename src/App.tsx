@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useState, type ComponentType, type LazyExoti
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { hasFinishedWelcome } from './lib/firstLaunch'
 import { prefetchWhenIdle, type ChunkLoader } from './lib/prefetchWhenIdle'
-import { agentRoutePatterns, connectionsTabPattern, knowledgeDetailPattern, pluginDetailPattern, routePaths, skillAddPattern, skillDetailPattern, skillEditPattern } from './routes'
+import { agentRoutePatterns, connectionsTabPattern, importProjectPath, knowledgeDetailPattern, pluginDetailPattern, routePaths, skillAddPattern, skillDetailPattern, skillEditPattern } from './routes'
 import { ScreenLoading } from './components/layout/ScreenLoading'
 
 /**
@@ -24,6 +24,7 @@ function lazyScreen<Module extends Record<string, unknown>, ExportName extends k
 const ScreenIndexPage = lazyScreen(() => import('./pages/ScreenIndexPage'), 'ScreenIndexPage')
 const WelcomePage = lazyScreen(() => import('./pages/WelcomePage'), 'WelcomePage')
 const NewAgentPage = lazyScreen(() => import('./pages/NewAgentPage'), 'NewAgentPage')
+const ImportProjectPage = lazyScreen(() => import('./pages/ImportProjectPage'), 'ImportProjectPage')
 const GeneratingPage = lazyScreen(() => import('./pages/GeneratingPage'), 'GeneratingPage')
 const BuilderPage = lazyScreen(() => import('./pages/BuilderPage'), 'BuilderPage')
 const ConnectWhatsAppPage = lazyScreen(() => import('./pages/ConnectWhatsAppPage'), 'ConnectWhatsAppPage')
@@ -80,6 +81,7 @@ const idlePrefetchedScreens: readonly ChunkLoader[] = [
 const screenRoutes = [
   { path: routePaths.welcome, element: <WelcomePage /> },
   { path: routePaths.newAgent, element: <NewAgentPage /> },
+  { path: importProjectPath, element: <ImportProjectPage /> },
   { path: routePaths.generating, element: <GeneratingPage /> },
   { path: agentRoutePatterns.builder, element: <BuilderPage /> },
   { path: agentRoutePatterns.connectWhatsApp, element: <ConnectWhatsAppPage /> },

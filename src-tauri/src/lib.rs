@@ -69,6 +69,7 @@ pub mod phone_access;
 pub mod plugin_triggers;
 pub mod plugins;
 pub mod problems;
+pub mod projects;
 pub mod quality;
 pub mod run_budget;
 pub mod run_files;
@@ -616,6 +617,12 @@ pub fn run() {
             commands::plugins::create_agent_from_plugin_template,
             commands::plugins::install_plugin,
             commands::plugins::install_local_plugin,
+            commands::projects::inspect_project_folder,
+            commands::projects::link_project_plugin,
+            commands::projects::import_project,
+            commands::projects::use_project_env_file,
+            commands::projects::get_agent_project,
+            commands::projects::reload_agent_project,
             commands::plugins::update_plugin,
             commands::plugins::update_all_plugins,
             commands::plugins::list_plugin_auto_updates,

@@ -103,6 +103,9 @@ export function pluginSettingsPath(pluginName: string): string {
   return `${pluginDetailPath(pluginName)}?${pluginSectionParam}=settings`
 }
 
+/** "Import a project" (Home › Agents › Import): a Graphrt project folder becomes an agent. */
+export const importProjectPath = '/new/import'
+
 /** The add / update wizard of a catalog skill. */
 export const skillAddPattern = '/skills/add/:skillName'
 

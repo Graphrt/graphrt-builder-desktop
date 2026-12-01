@@ -39,6 +39,7 @@ pub mod models;
 pub(crate) mod operations;
 mod optional_settings;
 mod placeholder;
+mod project_link;
 mod prompt_guide;
 pub(crate) mod ready_agents;
 pub mod requirements;
