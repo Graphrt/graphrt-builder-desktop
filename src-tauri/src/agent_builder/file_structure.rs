@@ -11,10 +11,11 @@
 //! Paths get the checks of a run input (`engine::check_chosen_path`: absolute, an existing
 //! regular file, a size cap) and are read on the blocking pool.
 //!
-//! Layout: `tabular` (CSV / TSV, streamed), `excel` (calamine), `slides` (PowerPoint, zip +
-//! XML), `tests`.
+//! Layout: `tabular` (CSV / TSV, streamed), `excel` (calamine), `parquet` (schema from the
+//! footer, small Thrift compact decoder), `slides` (PowerPoint, zip + XML), `tests`.
 
 mod excel;
+mod parquet;
 mod slides;
 mod tabular;
 #[cfg(test)]
@@ -29,8 +30,8 @@ use crate::error::{AppError, AppResult};
 pub(crate) const MAX_EXAMPLE_FILES: usize = 6;
 /// Upper bound on the whole note, so the prompt stays small.
 pub(super) const MAX_NOTE_BYTES: usize = 6 * 1024;
-/// CSV, TSV and Parquet files are streamed (only their first rows are parsed), so they may
-/// be large; Excel and PowerPoint files are read whole and keep the run-input cap.
+/// CSV and TSV files are streamed (only their first rows are parsed) and only a Parquet
+/// file's footer is read, so they may be large; Excel and PowerPoint files are read whole and keep the run-input cap.
 const MAX_STREAMED_FILE_BYTES: u64 = 1024 * 1024 * 1024;
 /// Most columns listed per table.
 pub(super) const MAX_COLUMNS: usize = 40;
@@ -83,7 +84,6 @@ struct ExampleFile {
     /// The file's own name (no folder): the only part of the path the model sees.
     name: String,
     format: FileFormat,
-    size: u64,
 }
 
 /// Checks the example file paths of a build request, in order.
@@ -104,8 +104,8 @@ fn check_example_files(paths: &[String]) -> AppResult<Vec<ExampleFile>> {
                     "{label}: example files can be Excel, CSV, TSV, Parquet or PowerPoint files"
                 ))
             })?;
-            let (real_path, size) = check_chosen_path(&label, path, format.max_bytes())?;
-            Ok(ExampleFile { name: file_name(&real_path), path: real_path, format, size })
+            let (real_path, _size) = check_chosen_path(&label, path, format.max_bytes())?;
+            Ok(ExampleFile { name: file_name(&real_path), path: real_path, format })
         })
         .collect()
 }
@@ -153,7 +153,8 @@ fn structure_note(files: &[ExampleFile]) -> String {
     structure_note_and_columns(files).0
 }
 
-/// [`structure_note`] and the column names of the files' tables (sheets, CSV headers).
+/// [`structure_note`] and the column names of the files' tables (sheets, CSV headers,
+/// Parquet schemas).
 fn structure_note_and_columns(files: &[ExampleFile]) -> (String, Vec<String>) {
     let share = MAX_NOTE_BYTES / files.len().max(1);
     let mut columns = Vec::new();
@@ -172,24 +173,12 @@ fn file_section(number: usize, file: &ExampleFile, columns: &mut Vec<String>) ->
         FileFormat::Excel => excel::structure(&file.path, columns),
         FileFormat::Csv => tabular::structure(&file.path, None, columns),
         FileFormat::Tsv => tabular::structure(&file.path, Some(b'\t'), columns),
-        FileFormat::Parquet => Ok(format!(
-            "Parquet, {}. Its columns are not read here: the SQL step reads them at run time.",
-            readable_size(file.size)
-        )),
+        FileFormat::Parquet => parquet::structure(&file.path, columns),
         FileFormat::PowerPoint => slides::structure(&file.path),
     };
     match body {
         Ok(body) => format!("File {number}: {name}\n{body}"),
         Err(reason) => format!("File {number}: {name}\n- could not be read ({})", cut_chars(&reason, 120)),
-    }
-}
-
-fn readable_size(bytes: u64) -> String {
-    const MB: u64 = 1024 * 1024;
-    if bytes >= MB {
-        format!("{} MB", bytes.div_ceil(MB))
-    } else {
-        format!("{} KB", bytes.div_ceil(1024).max(1))
     }
 }
 

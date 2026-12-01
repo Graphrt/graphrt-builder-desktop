@@ -271,18 +271,75 @@ fn a_deck_gives_slides_in_order_with_titles_marks_boxes_and_tables() {
     assert_no_values(&note);
 }
 
-#[test]
-fn a_parquet_file_is_named_and_left_to_the_sql_step() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("events.parquet");
-    std::fs::write(&path, b"PAR1 not really parquet PAR1").unwrap();
+/// Fictional Parquet fixtures, written with pyarrow (`uv run --with pyarrow`):
+/// `orders.parquet` (5 rows: order_id, customer_email, amount double, qty int64, order_date
+/// date32, paid bool) and `sales-nested.parquet` (3 rows: a list, a struct, a decimal, a
+/// nanosecond timestamp). Their footers carry min / max statistics with cell values.
+fn parquet_fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/example-files").join(name)
+}
 
-    let note = note_of(&[&path]);
+#[test]
+fn a_parquet_file_gives_its_row_count_and_typed_columns_from_the_footer() {
+    let path = parquet_fixture("orders.parquet");
+    let files = check_example_files(&[path.to_string_lossy().into_owned()]).unwrap();
+
+    let (note, columns) = structure_note_and_columns(&files);
 
     assert_eq!(
         note,
-        "File 1: events.parquet\nParquet, 1 KB. Its columns are not read here: the SQL step reads them at run time."
+        "File 1: orders.parquet\n- Parquet, 5 rows, 6 columns: order_id (text, personal data: hash or drop in SQL), \
+         customer_email (text, personal data: hash or drop in SQL), amount (number), qty (number), \
+         order_date (date), paid (boolean)"
     );
+    assert_eq!(columns, ["order_id", "customer_email", "amount", "qty", "order_date", "paid"]);
+    assert_no_values(&note);
+}
+
+#[test]
+fn a_parquet_file_lists_nested_columns_once_and_reads_logical_types() {
+    let note = note_of(&[&parquet_fixture("sales-nested.parquet")]);
+
+    assert_eq!(
+        note,
+        "File 1: sales-nested.parquet\n- Parquet, 3 rows, 6 columns: store (text), tags (text), shipping (text), \
+         net_sales (number), sold_at (date), customer_phone (text, personal data: hash or drop in SQL)"
+    );
+    assert!(!note.contains("element") && !note.contains("city"), "{note}");
+    assert_no_values(&note);
+    assert!(!note.contains("Bandung"), "{note}");
+}
+
+#[test]
+fn a_broken_or_truncated_parquet_file_gets_a_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = dir.path().join("events.parquet");
+    std::fs::write(&fake, b"PAR1 not really parquet PAR1").unwrap();
+    let real = std::fs::read(parquet_fixture("orders.parquet")).unwrap();
+    let truncated = dir.path().join("cut.parquet");
+    std::fs::write(&truncated, &real[..real.len() / 2]).unwrap();
+    let garbage_footer = dir.path().join("garbage.parquet");
+    let mut bytes = b"PAR1".to_vec();
+    bytes.extend([0xffu8; 40]);
+    bytes.extend(40u32.to_le_bytes());
+    bytes.extend(b"PAR1");
+    std::fs::write(&garbage_footer, &bytes).unwrap();
+
+    assert!(
+        note_of(&[&fake]).starts_with("File 1: events.parquet\n- could not be read (Parquet footer"),
+        "{}",
+        note_of(&[&fake])
+    );
+    assert_eq!(
+        note_of(&[&truncated]),
+        "File 1: cut.parquet\n- could not be read (not a Parquet file (no PAR1 marker))"
+    );
+    assert!(note_of(&[&garbage_footer]).starts_with("File 1: garbage.parquet\n- could not be read ("));
+    // Every cut of the real file's end: an error line, never a panic.
+    for end in 0..real.len() {
+        std::fs::write(&truncated, &real[..end]).unwrap();
+        assert!(note_of(&[&truncated]).contains("could not be read"), "cut at {end}");
+    }
 }
 
 #[test]
