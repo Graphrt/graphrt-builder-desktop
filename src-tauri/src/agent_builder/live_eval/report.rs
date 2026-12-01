@@ -11,6 +11,8 @@
 //! `GRAPHRT_REPORT_OUT/<model>/b<brief>-a<attempt>/`: `brief.txt`, `flow.yaml`, `build.txt`
 //! (path, time, failure), `inputs.json`, `run.json` (status, outputs, error, questions),
 //! `events.jsonl` and the files the run made. Judging is done afterwards from those files.
+//! `GRAPHRT_REPORT_EXAMPLES=1` attaches the dataset files as example files, as the New agent
+//! page does.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -67,6 +69,15 @@ pub(super) const BRIEFS: &[&str] = &[
     // 5: English, medium, numbers check
     "Turn our monthly CRM numbers (an Excel summary per brand plus a CSV of transactions) into a short insight \
      report per brand with a table of key numbers. Make sure every number in the text comes from the data.",
+];
+
+/// The dataset's files, attached as examples with `GRAPHRT_REPORT_EXAMPLES=1`.
+const EXAMPLE_FILES: &[&str] = &[
+    "template-detail-report.xlsx",
+    "monthly-segment-campaign.xlsx",
+    "raw-transactions.csv",
+    "sku-2026-10.parquet",
+    "aurora-mbr-2026-09.pptx",
 ];
 
 fn data_dir() -> PathBuf {
@@ -340,7 +351,13 @@ async fn live_eval_report() {
             let db = Arc::new(Database::open_in_memory().unwrap());
             db.set_setting(crate::credentials::SETTING_OLLAMA_BASE_URL, NO_OLLAMA).unwrap();
             let started = Instant::now();
-            let request = BuildRequest { description: BRIEFS[index].into(), kind: None, ..Default::default() };
+            // `GRAPHRT_REPORT_EXAMPLES=1`: the person also attaches the dataset files as examples.
+            let example_files = if std::env::var("GRAPHRT_REPORT_EXAMPLES").as_deref() == Ok("1") {
+                EXAMPLE_FILES.iter().map(|name| data.join(name).display().to_string()).collect()
+            } else {
+                Vec::new()
+            };
+            let request = BuildRequest { description: BRIEFS[index].into(), kind: None, example_files };
             let built = build_agent_with_model(&db, &builder, request, &|_| {}).await;
             let build_seconds = started.elapsed().as_secs();
             let agent = match built {
