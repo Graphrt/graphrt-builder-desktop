@@ -4,8 +4,9 @@
 //!
 //! The app uses `plugins` (plugin folders), `env_file` (where the project keeps its
 //! credentials, only ever read after the person says so), `workflows` (the folder of the
-//! workflow files) and the `run` budgets. The other keys are listed back as settings the
-//! app does not use, so nobody is surprised that, say, a `model` override is not applied.
+//! workflow files), `model` (every AI step's model, when it names a provider the app connects)
+//! and the `run` budgets. The other keys are listed back as settings the app does not use
+//! (`providers`, `mcp`, `knowledge`, ...; see `docs/import-project.md` for why).
 
 use std::path::{Path, PathBuf};
 
@@ -84,7 +85,10 @@ pub struct ProjectConfig {
     pub timeout_ms: Option<u64>,
     pub max_steps: Option<u64>,
     pub max_tokens_per_run: Option<u64>,
-    /// Keys the app reads but does not apply, by name (`model`, `providers`, ...).
+    /// `model: provider/name`, applied to every AI step like `graphrt run --model`, when the
+    /// provider is one the app connects.
+    pub model: Option<(crate::credentials::ModelProvider, String)>,
+    /// Keys the app reads but does not apply, by name (`providers`, `mcp`, ...).
     pub unused_keys: Vec<String>,
 }
 
@@ -128,7 +132,8 @@ fn parse(text: &str, file_name: &str, base: &Path, home: Option<&Path>) -> AppRe
     note(file.providers.is_some(), "providers");
     note(file.mcp.is_some(), "mcp");
     note(file.knowledge.is_some(), "knowledge");
-    note(file.model.is_some(), "model");
+    let model = file.model.as_deref().and_then(model_override);
+    note(file.model.is_some() && model.is_none(), "model");
     note(file.run.max_cost_per_run.is_some(), "run.max_cost_per_run");
     let env_file = file.env_file.map(|entry| {
         let (written, optional) = match entry {
@@ -142,11 +147,22 @@ fn parse(text: &str, file_name: &str, base: &Path, home: Option<&Path>) -> AppRe
         plugin_dirs: file.plugins.iter().map(|dir| resolve(dir)).collect(),
         env_file,
         workflows: file.workflows.as_deref().map(resolve),
+        model,
         timeout_ms: file.run.timeout_ms,
         max_steps: file.run.max_steps,
         max_tokens_per_run: file.run.max_tokens_per_run,
         unused_keys,
     })
+}
+
+/// `provider/name` with a provider the app connects (not a CLI of this computer, which the app
+/// only uses when the person turns it on), else `None`.
+fn model_override(raw: &str) -> Option<(crate::credentials::ModelProvider, String)> {
+    let (provider, name) = raw.split_once('/')?;
+    let provider: crate::credentials::ModelProvider =
+        serde_json::from_value(serde_json::Value::String(provider.trim().to_owned())).ok()?;
+    let name = name.trim();
+    (provider.local_cli().is_none() && !name.is_empty()).then(|| (provider, name.to_owned()))
 }
 
 /// `raw` made absolute: `~/` against `home`, a relative path against `base`.
@@ -198,7 +214,11 @@ mod tests {
         let env_file = config.env_file.unwrap();
         assert_eq!(env_file.path, PathBuf::from("/work/shop/secrets.env"));
         assert!(env_file.optional);
-        assert_eq!(config.unused_keys, ["mcp", "model"]);
+        // A provider the app connects: applied, not listed as unused.
+        assert_eq!(config.model, Some((crate::credentials::ModelProvider::Openai, "gpt-5.4-mini".to_owned())));
+        assert_eq!(config.unused_keys, ["mcp"]);
+        let unknown = parse_text("model: my-gateway/llama\n").unwrap();
+        assert_eq!((unknown.model, unknown.unused_keys), (None, vec!["model".to_owned()]));
     }
 
     #[test]

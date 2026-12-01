@@ -45,13 +45,95 @@ pub(crate) struct ProjectLink {
     pub folder: PathBuf,
     /// SHA-256 of every file the person approved, by path relative to `folder`.
     pub checksums: BTreeMap<String, String>,
+    /// SHA-256 of the code the plugin runs from outside its folder (its `environment`'s
+    /// lockfile and `pyproject.toml`, and every file under `python_path`), by path relative to
+    /// `folder` (`../../uv.lock`, `../../src/shop/report.py`). graphrt pins only files inside
+    /// the plugin folder, so the app checks these itself, when plugins load and before every run.
+    #[serde(default)]
+    pub outside: BTreeMap<String, String>,
+}
+
+impl ProjectLink {
+    /// Approves `folder` as its files are now.
+    ///
+    /// # Errors
+    /// As [`hash_folder`]; a manifest that cannot be read.
+    pub(crate) fn approve(folder: PathBuf) -> AppResult<Self> {
+        let manifest = LoadedManifest::from_dir(&folder).map_err(|error| {
+            AppError::InvalidInput(format!("{} is not a graphrt plugin: {error}", folder.display()))
+        })?;
+        Ok(Self { checksums: hash_folder(&folder)?, outside: hash_outside(&manifest)?, folder })
+    }
+
+    /// The first file that differs from what was approved (changed, added or removed), inside
+    /// the plugin folder or outside it.
+    pub(crate) fn first_change(&self) -> Option<String> {
+        if let Some(changed) = changed_file(&self.folder, &self.checksums) {
+            return Some(changed);
+        }
+        let manifest = match LoadedManifest::from_dir(&self.folder) {
+            Ok(manifest) => manifest,
+            Err(error) => return Some(error.to_string()),
+        };
+        match hash_outside(&manifest) {
+            Ok(current) => {
+                let changed =
+                    self.outside.iter().find(|(path, sum)| current.get(*path) != Some(*sum)).map(|(path, _)| path);
+                let added = current.keys().find(|path| !self.outside.contains_key(*path));
+                changed.or(added).map(|path| display_outside(path))
+            }
+            Err(error) => Some(error.to_string()),
+        }
+    }
+}
+
+/// `../../src/shop/report.py` as people read it: `src/shop/report.py` (outside the plugin folder).
+fn display_outside(path: &str) -> String {
+    path.trim_start_matches("../").to_owned()
+}
+
+/// The files outside the plugin folder its `environment` runs: the lockfile (with the
+/// `pyproject.toml` beside a `uv.lock`) and everything under `python_path`. Files inside the
+/// plugin folder are left to [`hash_folder`].
+///
+/// # Errors
+/// As [`hash_folder`].
+fn hash_outside(manifest: &LoadedManifest) -> AppResult<BTreeMap<String, String>> {
+    let mut sums = BTreeMap::new();
+    let Runtime::Process(process) = &manifest.manifest.runtime else { return Ok(sums) };
+    let Some(environment) = &process.environment else { return Ok(sums) };
+    let folder = &manifest.dir;
+    let mut entries: Vec<String> = Vec::new();
+    if let Some(lockfile) = &environment.lockfile {
+        entries.push(lockfile.clone());
+        if Path::new(lockfile).file_name().is_some_and(|name| name == "uv.lock") {
+            let pyproject = Path::new(lockfile).with_file_name("pyproject.toml");
+            entries.push(pyproject.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    entries.extend(environment.python_path.iter().cloned());
+    for entry in entries {
+        let path = folder.join(&entry);
+        // Inside the plugin folder: already pinned.
+        if !entry.starts_with("..") {
+            continue;
+        }
+        if path.is_dir() {
+            for (relative, sum) in hash_folder(&path)? {
+                sums.insert(format!("{}/{relative}", entry.trim_end_matches('/')), sum);
+            }
+        } else if path.is_file() {
+            sums.insert(entry.clone(), sha256_file(&path)?);
+        }
+    }
+    Ok(sums)
 }
 
 /// The link of an installed plugin folder, `None` for an ordinary (copied) plugin.
 ///
 /// # Errors
 /// A message when the link file is there but cannot be read.
-pub(super) fn read_link(dir: &Path) -> Result<Option<ProjectLink>, String> {
+pub(crate) fn read_link(dir: &Path) -> Result<Option<ProjectLink>, String> {
     let path = dir.join(LINK_FILE);
     if !path.is_file() {
         return Ok(None);
@@ -73,7 +155,7 @@ pub(super) fn load_linked(link: &ProjectLink) -> Result<LoadedManifest, String> 
     let mut manifest = LoadedManifest::from_dir(&link.folder)
         .map_err(|error| format!("the plugin in {folder} cannot be read: {error}"))?;
     let name = manifest.manifest.name.clone();
-    if let Some(changed) = changed_file(&link.folder, &link.checksums) {
+    if let Some(changed) = link.first_change() {
         return Err(format!(
             "{changed} of plugin {name} changed since you approved it: open the agent and choose Reload from folder"
         ));
@@ -101,6 +183,10 @@ fn resolve_command(manifest: &mut LoadedManifest) -> Result<(), String> {
     let name = manifest.manifest.name.clone();
     let Runtime::Process(process) = &mut manifest.manifest.runtime else { return Ok(()) };
     let command = process.command.clone();
+    // graphrt runs the Python it prepared for an `environment` instead of `command`.
+    if process.environment.is_some() {
+        return Ok(());
+    }
     if command == super::host::NODE_COMMAND || Path::new(&command).components().count() > 1 {
         return Ok(());
     }
@@ -188,6 +274,27 @@ fn unreadable(path: &Path, error: &std::io::Error) -> AppError {
     AppError::InvalidInput(format!("{} could not be read ({error})", path.display()))
 }
 
+/// Before a run: every project plugin `flow_yaml` uses still has the files the person approved,
+/// outside its folder too (graphrt itself checks only the files inside it).
+///
+/// # Errors
+/// `InvalidInput` naming the plugin and the changed file, and how to approve it again.
+pub(crate) fn check_before_run(flow_yaml: &str) -> AppResult<()> {
+    let Some(snapshot) = super::active::current() else { return Ok(()) };
+    let Ok(workflow) = graphrt_core::Workflow::parse(flow_yaml) else { return Ok(()) };
+    for node in &workflow.graph.nodes {
+        let Some((plugin, _)) = node.kind.split_once('.') else { continue };
+        let Some(link) = snapshot.plugin(plugin).and_then(|state| state.project_link.as_ref()) else { continue };
+        if let Some(changed) = link.first_change() {
+            return Err(AppError::InvalidInput(format!(
+                "{changed} of plugin {plugin} changed since you approved it: open the agent, choose Reload from folder, \
+                 then Approve and reload"
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl PluginService {
     /// Installs the plugin in `folder` (a project's plugin folder) as a link to that folder,
     /// approving its files as they are now (see the module docs). Linking it again approves the
@@ -224,7 +331,7 @@ impl PluginService {
         let link_folder = folder.clone();
         let link_name = name.clone();
         let installed_manifest = tokio::task::spawn_blocking(move || -> AppResult<LoadedManifest> {
-            let link = ProjectLink { checksums: hash_folder(&link_folder)?, folder: link_folder };
+            let link = ProjectLink::approve(link_folder)?;
             let staging = StagingDir::create(&plugins_dir)?;
             let dir = staging.path.join(&link_name);
             std::fs::create_dir_all(&dir).map_err(|error| unreadable(&dir, &error))?;
@@ -258,7 +365,7 @@ impl PluginService {
     pub(crate) fn project_plugin_is_current(&self, name: &str, folder: &Path) -> bool {
         let Ok(Some(link)) = read_link(&self.plugins_dir.join(name)) else { return false };
         let same_folder = std::fs::canonicalize(folder).is_ok_and(|folder| folder == link.folder);
-        same_folder && changed_file(&link.folder, &link.checksums).is_none()
+        same_folder && link.first_change().is_none()
     }
 }
 

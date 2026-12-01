@@ -9,6 +9,7 @@ import {
   importProject,
   inspectProjectFolder,
   linkProjectPlugin,
+  prepareProjectPluginEnvironment,
   pickProjectFolder,
   useProjectEnvFile as applyProjectEnvFile,
 } from '@/api/projects'
@@ -62,6 +63,20 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 function credentialLabel(need: CredentialNeed, t: ReturnType<typeof useT>['projects']): string {
   if (need.kind === 'model_provider') return t.modelProvider(modelProviderNames[need.id as ModelProvider] ?? need.id)
   return `${t.secretValue}: ${need.id}`
+}
+
+/** Why the app does not apply a setting of graphrt.yaml (docs/import-project.md). */
+function unusedSettingReason(key: string, t: ReturnType<typeof useT>['projects']): string {
+  const reasons: Record<string, string> = {
+    providers: t.unusedProviders,
+    mcp: t.unusedMcp,
+    knowledge: t.unusedKnowledge,
+    model: t.unusedModel,
+    trust_plugins: t.unusedTrustPlugins,
+    default_plugins: t.unusedDefaultPlugins,
+    'run.max_cost_per_run': t.unusedMaxCost,
+  }
+  return `${key}: ${reasons[key] ?? t.unusedOther}`
 }
 
 /** What the project needs, with "Use this file" when graphrt.yaml names a credential file. */
@@ -201,7 +216,7 @@ function SummaryCard({
                     <span className="font-medium">{plugin.name}</span>
                     <span className="text-[12px] text-muted">{plugin.version}</span>
                     <span className="text-[12px] text-ink-2">
-                      {!plugin.used ? t.pluginNotUsed : plugin.approved ? t.pluginReady : t.pluginRuns(plugin.command)}
+                      {!plugin.used ? t.pluginNotUsed : plugin.approved ? t.pluginReady : plugin.environment ? t.pluginEnvironment(plugin.environment) : t.pluginRuns(plugin.command)}
                     </span>
                   </li>
                 ))}
@@ -220,7 +235,17 @@ function SummaryCard({
           <CredentialsSection summary={summary} onEnvFileUsed={onRefresh} />
         </>
       )}
-      {summary.unusedSettings.length > 0 && <p className="m-0 text-[12px] text-ink-2">{t.unusedSettings(summary.unusedSettings.join(', '))}</p>}
+      {summary.modelOverride && <p className="m-0 text-[13px] text-body">{t.modelOverride(summary.modelOverride)}</p>}
+      {summary.unusedSettings.length > 0 && (
+        <div className="flex flex-col gap-1 text-[12px] text-ink-2">
+          <span>{t.unusedSettings(summary.unusedSettings.join(', '))}</span>
+          <ul className="m-0 flex flex-col gap-0.5 pl-5">
+            {summary.unusedSettings.map((key) => (
+              <li key={key}>{unusedSettingReason(key, t)}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       {summary.problems.length > 0 && (
         <div role="alert" className="flex flex-col gap-1 rounded-xl border border-danger-line bg-danger-tint p-3">
           <span className="font-semibold text-danger">{t.problemsTitle}</span>
@@ -244,10 +269,11 @@ function ProgressList({ steps }: { steps: ProgressStep[] }) {
         <li key={step.key} className="flex flex-col gap-0.5">
           <span className="flex items-center gap-2">
             {step.status === 'running' ? <Spinner /> : <StatusDot tone={step.status === 'done' ? 'ok' : step.status === 'failed' ? 'danger' : 'paused'} />}
-            <span className="font-medium">{step.plugin ? t.progressPlugin(step.plugin) : t.progressAgent}</span>
+            <span className="font-medium">{step.environment && step.plugin ? t.progressEnvironment(step.environment, step.plugin) : step.plugin ? t.progressPlugin(step.plugin) : t.progressAgent}</span>
             {step.status === 'done' && <span className="text-[12px] text-ok-strong">{t.progressDone}</span>}
             {step.status === 'failed' && <span className="text-[12px] text-danger">{t.progressFailed}</span>}
           </span>
+          {step.environment && step.status === 'running' && <span className="pl-5 text-[13px] text-ink-2">{t.progressEnvironmentHint}</span>}
           {step.error && <span className="pl-5 text-[13px] text-danger">{step.error}</span>}
         </li>
       ))}
@@ -300,6 +326,7 @@ export function ImportProjectPage() {
       const made = await runImport(
         summary,
         {
+          prepareEnvironment: (pluginFolder) => prepareProjectPluginEnvironment(summary.folder, main.file, pluginFolder),
           linkPlugin: (pluginFolder) => linkProjectPlugin(summary.folder, main.file, pluginFolder),
           makeAgent: () => importProject(summary.folder, main.file),
         },

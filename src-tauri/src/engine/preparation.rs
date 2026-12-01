@@ -51,6 +51,8 @@ pub(super) fn build_engine(
     // Plugin tools the owner lets run without asking (the plugin page) do not pause the run.
     let flow_yaml = &crate::agent_graph::auto_approve::with_auto_approved(flow_yaml)?;
     ensure_plugins_installed(flow_yaml)?;
+    // Code of an imported project's plugins is still what the person approved.
+    crate::plugins::check_project_plugins_before_run(flow_yaml)?;
     // Memory is always the running agent's own (see `MemoryDefaults` below).
     crate::agent_graph::abilities::check_memory_scope(flow_yaml, agent_id)?;
     let mut tools = tools;

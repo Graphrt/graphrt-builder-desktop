@@ -36,6 +36,11 @@ const CATALOG_URL: &str = "https://plugins.example.test/index.json";
 const TARBALL_URL: &str = "https://plugins.example.test/fixture-echo-1.0.0.tar.gz";
 
 /// Serializes tests that publish the process-wide snapshot.
+/// The project link of an installed plugin (see `project_link`).
+pub(crate) fn project_link_of(fixture: &Fixture, name: &str) -> super::project_link::ProjectLink {
+    super::project_link::read_link(&fixture.plugins_dir().join(name)).unwrap().unwrap()
+}
+
 pub(crate) static ACTIVE_SNAPSHOT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Debug, Default)]

@@ -129,21 +129,82 @@ fn problems_are_said_in_plain_words() {
     assert!(summary.problems[0].contains("outside the project folder"), "{:?}", summary.problems);
 }
 
-#[test]
-fn a_plugin_that_prepares_its_own_python_needs_a_newer_app() {
-    let (_parent, root) = corner_shop();
+/// The corner shop plugin with a Python environment from the project's own `uv.lock` and `src`
+/// (graphrt#239), like real projects declare it.
+fn with_environment(root: &Path) {
     let manifest = root.join("plugins/shop_sales/graphrt-plugin.json");
     let edited = std::fs::read_to_string(&manifest).unwrap().replace(
         "\"runtime\": \"process\",",
-        "\"runtime\": \"process\",\n  \"environment\": {\"python\": \"3.12.8\"},",
+        "\"runtime\": \"process\",\n  \"environment\": {\"python\": \"3.12.8\", \"lockfile\": \"../../uv.lock\", \"python_path\": [\"../../src\"]},",
     );
     std::fs::write(&manifest, edited).unwrap();
+    std::fs::write(root.join("uv.lock"), "version = 1\n").unwrap();
+    std::fs::write(root.join("pyproject.toml"), "[project]\nname = \"corner-shop\"\n").unwrap();
+    std::fs::create_dir_all(root.join("src/shop/__pycache__")).unwrap();
+    std::fs::write(root.join("src/shop/__init__.py"), "TAX = 0.11\n").unwrap();
+    std::fs::write(root.join("src/shop/__pycache__/__init__.cpython-312.pyc"), "cache").unwrap();
+}
+
+#[test]
+fn a_plugin_with_a_python_environment_is_listed_with_it() {
+    let (_parent, root) = corner_shop();
+    with_environment(&root);
     let plugins = Fixture::new();
     let (db, credentials) = (Database::open_in_memory().unwrap(), CredentialStore::in_memory());
 
     let summary = inspect(&text(&root), None, &plugins.service, &credentials, &db).unwrap();
 
-    assert!(summary.problems[0].contains("Plugin shop_sales: it prepares its own Python"), "{:?}", summary.problems);
+    assert_eq!(summary.problems, Vec::<String>::new());
+    assert_eq!(summary.plugins[0].environment.as_deref(), Some("python 3.12.8"));
+}
+
+#[tokio::test]
+async fn the_approval_covers_the_lockfile_and_the_python_path_outside_the_plugin() {
+    let (_parent, root) = corner_shop();
+    with_environment(&root);
+    let plugins = Fixture::new();
+    let folder = root.join("plugins/shop_sales");
+    plugins.service.link_project_plugin(&folder).await.unwrap();
+    assert!(plugins.service.project_plugin_is_current("shop_sales", &folder));
+
+    // A cache Python writes is no change; the project's code is.
+    std::fs::write(root.join("src/shop/__pycache__/other.cpython-312.pyc"), "cache").unwrap();
+    assert!(plugins.service.project_plugin_is_current("shop_sales", &folder));
+    std::fs::write(root.join("src/shop/__init__.py"), "TAX = 0.12\n").unwrap();
+    assert!(!plugins.service.project_plugin_is_current("shop_sales", &folder));
+    let link = crate::plugins::tests::project_link_of(&plugins, "shop_sales");
+    assert_eq!(link.first_change().as_deref(), Some("src/shop/__init__.py"));
+
+    // Approving again takes the new code; then the lockfile changes.
+    plugins.service.link_project_plugin(&folder).await.unwrap();
+    assert!(plugins.service.project_plugin_is_current("shop_sales", &folder));
+    std::fs::write(root.join("uv.lock"), "version = 2\n").unwrap();
+    let link = crate::plugins::tests::project_link_of(&plugins, "shop_sales");
+    assert_eq!(link.first_change().as_deref(), Some("uv.lock"));
+    std::fs::write(root.join("uv.lock"), "version = 1\n").unwrap();
+    std::fs::write(root.join("src/shop/new.py"), "").unwrap();
+    let link = crate::plugins::tests::project_link_of(&plugins, "shop_sales");
+    assert_eq!(link.first_change().as_deref(), Some("src/shop/new.py"));
+}
+
+#[test]
+fn the_model_of_graphrt_yaml_is_applied_to_every_ai_step() {
+    let (_parent, root) = corner_shop();
+    let config = std::fs::read_to_string(root.join("graphrt.yaml")).unwrap() + "model: azure-openai/shop-mini\n";
+    std::fs::write(root.join("graphrt.yaml"), config).unwrap();
+    let plugins = Fixture::new();
+    let (db, credentials) = (Database::open_in_memory().unwrap(), CredentialStore::in_memory());
+
+    let summary = inspect(&text(&root), None, &plugins.service, &credentials, &db).unwrap();
+
+    assert_eq!(summary.model_override.as_deref(), Some("azure-openai/shop-mini"));
+    assert_eq!(summary.unused_settings, Vec::<String>::new());
+    // The credential it needs follows the model.
+    assert_eq!(summary.credentials[0].id, "azure-openai");
+    let read =
+        workflows::read_project(&root, MAIN, None, Some(&(ModelProvider::AzureOpenai, "shop-mini".into()))).unwrap();
+    assert!(read.main_yaml.contains("shop-mini"), "{}", read.main_yaml);
+    assert!(!read.main_yaml.contains("gpt-5.4-mini"));
 }
 
 // Installing the plugin finds `python3`, which Windows runners do not have under that name.

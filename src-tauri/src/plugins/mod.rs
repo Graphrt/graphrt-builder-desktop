@@ -31,6 +31,7 @@ mod catalog_signature;
 mod details;
 pub(crate) mod display_name;
 pub mod download;
+pub mod environments;
 pub mod events;
 pub(crate) mod host;
 mod icons;
@@ -39,7 +40,8 @@ pub mod models;
 pub(crate) mod operations;
 mod optional_settings;
 mod placeholder;
-mod project_link;
+pub(crate) mod project_link;
+pub(crate) use project_link::check_before_run as check_project_plugins_before_run;
 mod prompt_guide;
 pub(crate) mod ready_agents;
 pub mod requirements;
@@ -147,6 +149,8 @@ pub struct PluginServiceConfig {
 pub struct PluginService {
     plugins_dir: PathBuf,
     plugin_data_dir: PathBuf,
+    /// `<app data>/runtimes`: Python environments of plugins (see `environments`).
+    runtimes_dir: PathBuf,
     /// Where browser plugins write live view frames (`crate::live_view`).
     live_view_dir: PathBuf,
     /// The saved v1 and v2 catalogs.
@@ -229,6 +233,7 @@ impl PluginService {
             catalog_v2_url: catalog::v2_catalog_url(&config.catalog_url),
             icons_dir: config.app_data_dir.join(icons::ICONS_DIR_NAME),
             plugin_data_dir: config.app_data_dir.join(PLUGIN_DATA_DIR_NAME),
+            runtimes_dir: config.app_data_dir.join(environments::RUNTIMES_DIR_NAME),
             live_view_dir: config.app_data_dir.join(crate::live_view::LIVE_VIEW_DIR_NAME),
             plugins_dir,
             catalog_url: config.catalog_url,
@@ -366,6 +371,7 @@ impl PluginService {
             base_registry: &base_registry,
             plugin_data_dir: &self.plugin_data_dir,
             node_executable: node_executable.as_deref(),
+            environments: Some(environments::offline_provider(&self.runtimes_dir)),
         };
         let snapshot = Arc::new(build_snapshot(&self.plugins_dir, &inputs));
         for plugin in &snapshot.plugins {

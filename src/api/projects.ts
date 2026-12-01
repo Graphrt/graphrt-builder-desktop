@@ -1,6 +1,6 @@
 import { callBackend, isDesktopApp } from './client'
 import type { InstalledPlugin } from './pluginTypes'
-import type { AgentProject, EnvFileResult, ProjectSummary } from './projectTypes'
+import type { AgentProject, EnvFileResult, PreparedEnvironment, ProjectSummary } from './projectTypes'
 import type { Agent } from './types'
 import { getHost } from '@/host'
 
@@ -32,6 +32,14 @@ export async function pickProjectFolder(title: string): Promise<string | null> {
  */
 export function inspectProjectFolder(folder: string, main?: string | null): Promise<ProjectSummary> {
   return callBackend('inspect_project_folder', { folder, main: main ?? null })
+}
+
+/**
+ * Prepares the Python environment of one plugin of the project (Python and its locked
+ * packages; the first time this downloads them). Null for a plugin without one.
+ */
+export function prepareProjectPluginEnvironment(folder: string, main: string, pluginFolder: string): Promise<PreparedEnvironment | null> {
+  return callBackend('prepare_project_plugin_environment', { folder, main, pluginFolder })
 }
 
 /** Installs one plugin of the project from its folder, approving its files as they are now. */

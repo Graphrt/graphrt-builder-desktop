@@ -66,6 +66,8 @@ pub struct ProjectPlugin {
     pub folder: String,
     /// What it runs, e.g. `uv` or `python`.
     pub command: String,
+    /// The Python environment graphrt prepares for it (`python 3.12.13`), when it declares one.
+    pub environment: Option<String>,
     /// The main workflow (or one it runs) uses it.
     pub used: bool,
     /// Linked to this folder with its current files approved.
@@ -105,7 +107,9 @@ pub struct ProjectSummary {
     pub plugins: Vec<ProjectPlugin>,
     pub credentials: Vec<CredentialNeed>,
     pub env_file: Option<EnvFileInfo>,
-    /// `graphrt.yaml` settings the app does not apply (`model`, `providers`, ...).
+    /// `model:` of `graphrt.yaml`, applied to every AI step (`provider/name`).
+    pub model_override: Option<String>,
+    /// `graphrt.yaml` settings the app does not apply (`providers`, `mcp`, ...).
     pub unused_settings: Vec<String>,
     /// What stops the import, in plain words (empty when it can go ahead).
     pub problems: Vec<String>,
@@ -207,11 +211,20 @@ pub fn inspect(
             exists: env_file.path.is_file(),
             optional: env_file.optional,
         }),
+        model_override: config
+            .as_ref()
+            .and_then(|config| config.model.as_ref())
+            .map(|(provider, name)| format!("{}/{name}", provider.registry_name())),
         unused_settings: config.as_ref().map(|config| config.unused_keys.clone()).unwrap_or_default(),
         problems: Vec::new(),
     };
     let Some(main) = main else { return Ok(summary) };
-    let read = match workflows::read_project(&root, &main.file, config_path(&root, config.as_ref()).as_deref()) {
+    let read = match workflows::read_project(
+        &root,
+        &main.file,
+        config_path(&root, config.as_ref()).as_deref(),
+        config.as_ref().and_then(|c| c.model.as_ref()),
+    ) {
         Ok(read) => read,
         Err(error) => {
             summary.problems.push(plain(&error));
@@ -327,23 +340,21 @@ fn describe_plugin(root: &Path, folder: &Path, used: &[String], plugins: &Plugin
         version: text("version"),
         description: text("description"),
         command: text("command"),
+        environment: None,
         folder: relative,
         problem: None,
         name,
     };
-    if raw.as_ref().is_some_and(|raw| raw.get("environment").is_some()) {
-        plugin.problem = Some(
-            "it prepares its own Python (`environment`, graphrt 0.8.1), which this version of graphrt Desktop cannot \
-             do yet: update graphrt Desktop, or run the plugin with a command such as `uv run`"
-                .into(),
-        );
-        return Some(plugin);
-    }
     match graphrt_plugin::LoadedManifest::from_dir(folder) {
         Ok(manifest) if !matches!(manifest.manifest.runtime, graphrt_plugin::Runtime::Process(_)) => {
             plugin.problem = Some("only plugins that run as a process can come with a project".into());
         }
-        Ok(_) => plugin.approved = plugins.project_plugin_is_current(&plugin.name, folder),
+        Ok(manifest) => {
+            if let graphrt_plugin::Runtime::Process(process) = &manifest.manifest.runtime {
+                plugin.environment = process.environment.as_ref().map(graphrt_plugin::Environment::label);
+            }
+            plugin.approved = plugins.project_plugin_is_current(&plugin.name, folder);
+        }
         Err(error) => {
             let refusal = crate::plugins::app_requirement::manifest_refusal(error.to_string(), |message| message);
             plugin.problem = Some(plain(&refusal));
@@ -417,7 +428,12 @@ pub fn import(
     }
     let root = project_root(folder)?;
     let config = config::find(&root)?;
-    let read = workflows::read_project(&root, main, config_path(&root, config.as_ref()).as_deref())?;
+    let read = workflows::read_project(
+        &root,
+        main,
+        config_path(&root, config.as_ref()).as_deref(),
+        config.as_ref().and_then(|c| c.model.as_ref()),
+    )?;
     let main_choice = summary.main.ok_or_else(|| AppError::InvalidInput("choose the main workflow".into()))?;
     let name = main_choice.name.clone().unwrap_or_else(|| summary.folder_name.clone());
     let agent = db.create_agent(NewAgent {
@@ -475,11 +491,15 @@ pub fn prepare_run(db: &Database, agent: Agent) -> AppResult<(Agent, Option<Proj
         )));
     }
     let config = config::find(&record.folder)?;
-    let read =
-        workflows::read_project(&record.folder, &record.main, config_path(&record.folder, config.as_ref()).as_deref())
-            .map_err(|error| {
-                AppError::InvalidInput(format!("the project folder changed and cannot be used: {}", plain(&error)))
-            })?;
+    let read = workflows::read_project(
+        &record.folder,
+        &record.main,
+        config_path(&record.folder, config.as_ref()).as_deref(),
+        config.as_ref().and_then(|c| c.model.as_ref()),
+    )
+    .map_err(|error| {
+        AppError::InvalidInput(format!("the project folder changed and cannot be used: {}", plain(&error)))
+    })?;
     let mut agent = agent;
     if read.fingerprint != record.fingerprint {
         agent = db.update_agent_flow(&agent.id, &read.main_yaml, UPDATED_FROM_FOLDER)?;
@@ -547,7 +567,12 @@ pub fn agent_project(db: &Database, agent_id: &str) -> AppResult<Option<AgentPro
 pub fn models_for(folder: &str, main: &str, provider: ModelProvider) -> AppResult<Vec<String>> {
     let root = project_root(folder)?;
     let config = config::find(&root)?;
-    let read = workflows::read_project(&root, main, config_path(&root, config.as_ref()).as_deref())?;
+    let read = workflows::read_project(
+        &root,
+        main,
+        config_path(&root, config.as_ref()).as_deref(),
+        config.as_ref().and_then(|c| c.model.as_ref()),
+    )?;
     let documents = parsed_documents(&read)?;
     let refs: Vec<&Json> = documents.iter().collect();
     Ok(needs::models_of(&refs, provider))

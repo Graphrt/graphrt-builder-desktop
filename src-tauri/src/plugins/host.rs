@@ -64,6 +64,9 @@ pub(crate) struct PluginState {
     /// The agents in the plugin's `graphrt-agents.json` (empty without one); their workflows
     /// are checked when they are offered and again when one is made (see `ready_agents.rs`).
     pub ready_agents: Vec<ReadyAgent>,
+    /// For a plugin of an imported project: its folder and the files the person approved
+    /// (checked again before every run, see `project_link::check_before_run`).
+    pub project_link: Option<super::project_link::ProjectLink>,
 }
 
 /// The MCP server of an MCP preset plugin (registered in Connections > MCP servers).
@@ -151,6 +154,8 @@ pub(crate) struct HostInputs<'a> {
     pub base_registry: &'a graphrt_core::Registry,
     /// `<app data>/plugin-data`: per-plugin folders for requested `*_PROFILE_DIR` variables.
     pub plugin_data_dir: &'a Path,
+    /// Finds the prepared Python environments of plugins that declare one (see `environments`).
+    pub environments: Option<std::sync::Arc<dyn graphrt_plugin::EnvironmentProvider>>,
 }
 
 /// Loads every plugin folder under `plugins_dir` (folders starting with `.`
@@ -162,7 +167,8 @@ pub(crate) fn build_snapshot(plugins_dir: &Path, inputs: &HostInputs<'_>) -> Plu
     for dir in plugin_dirs(plugins_dir) {
         match read_plugin(&dir) {
             Ok(manifest) => {
-                let state = state_from_manifest(&manifest, inputs.trusted);
+                let mut state = state_from_manifest(&manifest, inputs.trusted);
+                state.project_link = super::project_link::read_link(&dir).ok().flatten();
                 loadable.push((manifest, state));
             }
             Err(message) => states.push(failed_state(&dir, message)),
@@ -201,6 +207,9 @@ fn try_build(
     inputs: &HostInputs<'_>,
 ) -> Result<(PluginHost, ToolRegistry), (String, String)> {
     let mut host = PluginHost::new().with_trusted(inputs.trusted.iter().cloned());
+    if let Some(environments) = &inputs.environments {
+        host = host.with_environments(environments.clone());
+    }
     for (manifest, state) in loadable {
         // An MCP preset has no code: its server goes to Connections > MCP servers instead.
         if excluded.contains_key(&state.name) || state.mcp_server.is_some() {
@@ -320,6 +329,7 @@ fn state_from_manifest(manifest: &LoadedManifest, trusted: &BTreeSet<String>) ->
         templates: plugin.templates.clone(),
         settings: setting_spec::read_plugin_declarations(&manifest.dir),
         ready_agents: ready_agents::read_ready_agents(&manifest.dir),
+        project_link: None,
     }
 }
 
@@ -367,6 +377,7 @@ fn failed_state(dir: &Path, message: String) -> PluginState {
         templates: Vec::new(),
         settings: Vec::new(),
         ready_agents: Vec::new(),
+        project_link: None,
     }
 }
 
