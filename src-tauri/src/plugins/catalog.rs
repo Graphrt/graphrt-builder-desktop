@@ -69,8 +69,8 @@ pub(super) fn is_under_prefix(url: &str, prefix: &str) -> bool {
 }
 
 /// Drops entries whose `tarball_url` is not under `prefix` (see [`release_asset_prefix`])
-/// and clears an `icon_url` or detail link that is not (logged); applied to fetched and
-/// saved catalogs alike. Without a prefix (the catalog URL is not a URL) nothing is allowed.
+/// and clears an `icon_url`, detail link or per-platform build that is not (logged);
+/// applied to fetched and saved catalogs alike. Without a prefix (the catalog URL is not a URL) nothing is allowed.
 pub(super) fn restrict_asset_urls(index: &mut CatalogIndex, prefix: Option<&str>) {
     let prefix = prefix.unwrap_or_default();
     index.plugins.retain(|plugin| {
@@ -98,6 +98,7 @@ pub(super) fn restrict_asset_urls(index: &mut CatalogIndex, prefix: Option<&str>
             plugin.detail_sha256 = None;
             plugin.detail_size_bytes = None;
         }
+        super::platforms::restrict_platform_builds(plugin, prefix);
     }
 }
 
@@ -122,7 +123,8 @@ pub(super) fn parse_catalog_v2(bytes: &[u8]) -> AppResult<CatalogIndex> {
 /// entry does not hide the others. Invalid optional fields only lose that field: a
 /// non-https `icon_url`, an invalid `display_name` (see [`clean_display_name`]), an
 /// unknown `source`, invalid `publisher` or non-https `repository_url` (see
-/// `source::clean_source_fields`) and,
+/// `source::clean_source_fields`), an invalid per-platform build (see
+/// `platforms::clean_platform_builds`) and,
 /// in v2, invalid detail fields (see [`clean_detail_fields`]).
 ///
 /// # Errors
@@ -140,6 +142,7 @@ pub(super) fn parse_catalog_as(bytes: &[u8], expected_schema: u32) -> AppResult<
         drop_invalid_icon_url(plugin);
         clean_display_name(plugin);
         super::source::clean_source_fields(plugin);
+        super::platforms::clean_platform_builds(plugin);
         if expected_schema == CATALOG_SCHEMA_V2 {
             clean_detail_fields(plugin);
         } else {
@@ -237,7 +240,7 @@ fn validate_entry(plugin: &CatalogPlugin) -> AppResult<()> {
     Ok(())
 }
 
-fn is_sha256_hex(text: &str) -> bool {
+pub(super) fn is_sha256_hex(text: &str) -> bool {
     text.len() == 64 && text.chars().all(|character| character.is_ascii_hexdigit())
 }
 
@@ -513,6 +516,7 @@ pub(super) fn catalog_view(
     origin: CatalogOrigin,
     app_version: &str,
 ) -> PluginCatalog {
+    let platform = super::platforms::current_platform_key();
     let plugins = index
         .plugins
         .iter()
@@ -539,7 +543,8 @@ pub(super) fn catalog_view(
                 warning: plugin.warning.clone().filter(|warning| !warning.trim().is_empty()),
                 status: plugin.status.clone(),
                 tos_risk: plugin.tos_risk.clone(),
-                size_bytes: plugin.size_bytes,
+                size_bytes: super::platforms::install_artifact(plugin, &platform)
+                    .map_or(plugin.size_bytes, |artifact| artifact.size_bytes),
                 source: super::source::catalog_entry_source(plugin),
                 publisher: plugin.publisher.clone(),
                 repository_url: plugin.repository_url.clone(),

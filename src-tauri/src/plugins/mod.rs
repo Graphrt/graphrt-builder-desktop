@@ -40,6 +40,7 @@ pub mod models;
 pub(crate) mod operations;
 mod optional_settings;
 mod placeholder;
+mod platforms;
 pub(crate) mod project_link;
 pub(crate) use project_link::check_before_run as check_project_plugins_before_run;
 mod prompt_guide;
@@ -858,22 +859,23 @@ impl PluginService {
             );
             return Err(needed.into_error());
         }
-        require_https(&entry.tarball_url)?;
+        let artifact = platforms::install_artifact(&entry, &platforms::current_platform_key())?;
+        require_https(artifact.tarball_url)?;
         self.cache_detail_for_install(&entry).await;
-        if entry.size_bytes > MAX_TARBALL_BYTES {
+        if artifact.size_bytes > MAX_TARBALL_BYTES {
             return Err(AppError::InvalidInput(format!("plugin {name} is larger than the download limit")));
         }
-        let max_bytes = if entry.size_bytes > 0 { entry.size_bytes } else { MAX_TARBALL_BYTES };
+        let max_bytes = if artifact.size_bytes > 0 { artifact.size_bytes } else { MAX_TARBALL_BYTES };
         let report = |stage: PluginInstallStage, bytes: Option<(u64, Option<u64>)>| {
             if mode.reports_progress {
                 self.send_progress(name, stage, bytes, None);
             }
         };
-        report(PluginInstallStage::Downloading, Some((0, Some(entry.size_bytes))));
+        report(PluginInstallStage::Downloading, Some((0, Some(artifact.size_bytes))));
         let progress = mode.reports_progress.then(|| self.progress_callback(name));
-        let tarball = self.downloader.fetch(&entry.tarball_url, max_bytes, TARBALL_TIMEOUT, progress).await?;
+        let tarball = self.downloader.fetch(artifact.tarball_url, max_bytes, TARBALL_TIMEOUT, progress).await?;
         report(PluginInstallStage::Verifying, None);
-        archive::verify_sha256(&tarball, &entry.sha256)?;
+        archive::verify_sha256(&tarball, artifact.sha256)?;
         report(PluginInstallStage::Extracting, None);
         let previous_permissions = self.snapshot().plugin(name).map(|plugin| plugin.permissions.clone());
         let plugins_dir = self.plugins_dir.clone();

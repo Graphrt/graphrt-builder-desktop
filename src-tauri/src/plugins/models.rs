@@ -142,6 +142,21 @@ pub struct CatalogPlugin {
     /// (newer catalogs only; see `setting_spec.rs`). Unreadable items are dropped.
     #[serde(default, deserialize_with = "super::setting_spec::lenient_declarations")]
     pub settings: Vec<SettingDeclaration>,
+    /// One build per platform (Node style keys such as `linux-x64`) for a plugin with
+    /// native npm dependencies (newer catalogs only). When present, only the running
+    /// platform's build is installed and the top-level tarball is never used (see
+    /// `platforms::install_artifact`).
+    #[serde(default, deserialize_with = "super::platforms::lenient_platforms")]
+    pub platforms: Option<std::collections::BTreeMap<String, CatalogPlatformBuild>>,
+}
+
+/// One platform's build of a catalog plugin: checked like the top-level tarball.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct CatalogPlatformBuild {
+    pub tarball_url: String,
+    pub sha256: String,
+    #[serde(default)]
+    pub size_bytes: u64,
 }
 
 /// Reads an optional field as text whatever JSON value it holds: `null` is `None`, a string
