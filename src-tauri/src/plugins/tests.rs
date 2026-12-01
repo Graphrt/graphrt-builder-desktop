@@ -279,6 +279,12 @@ pub(crate) fn maps_whatsapp_catalog() -> super::models::CatalogIndex {
     catalog_of_entries(include_str!("../../fixtures/plugins/catalog-maps-whatsapp.json"))
 }
 
+/// A catalog of the real `duckdb`, `excel-csv` and `pptx-template` entries (node kinds,
+/// fields and outputs copied from their manifests in graphrt-plugins), never installed.
+pub(crate) fn report_catalog() -> super::models::CatalogIndex {
+    catalog_of_entries(include_str!("../../fixtures/plugins/catalog-report.json"))
+}
+
 fn catalog_of_entries(entries_json: &str) -> super::models::CatalogIndex {
     let entries: Vec<serde_json::Value> = serde_json::from_str(entries_json).unwrap();
     let catalog = serde_json::json!({ "schema": 1, "plugins": entries });

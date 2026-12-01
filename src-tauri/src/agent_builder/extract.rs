@@ -4,13 +4,19 @@
 //! fences, forget the fence, or get cut off before the closing fence. These
 //! functions accept all of that.
 
-use super::prompt::AGENT_NAME_PREFIX;
+use super::prompt::{AGENT_NAME_PREFIX, QUESTIONS_PREFIX};
 
 /// Longest agent name kept; longer names are cut at a word boundary.
 const MAX_NAME_CHARS: usize = 60;
 
 /// Words kept when deriving a name from the description.
 const DESCRIPTION_NAME_WORDS: usize = 6;
+
+/// Most questions kept from a build reply; the reply format asks for at most this many.
+const MAX_QUESTIONS: usize = 3;
+
+/// Longest question kept; a longer one is cut at a word boundary.
+const MAX_QUESTION_CHARS: usize = 240;
 
 /// A fenced code block: its info string (e.g. `yaml`) and body.
 struct FencedBlock {
@@ -100,6 +106,75 @@ pub(super) fn agent_name(reply: &str) -> Option<String> {
             strip_prefix_ignore_case(line, AGENT_NAME_PREFIX).or_else(|| strip_prefix_ignore_case(line, "# name:"))?;
         clean_name(value)
     })
+}
+
+/// The questions a build reply asks the person: the list under its `Questions:` line, up to
+/// the `Agent name:` line or the document, at most [`MAX_QUESTIONS`]. List markers, markdown
+/// emphasis, copied placeholders (`<...>`) and "none" are left out.
+///
+/// @example "Done.\nQuestions:\n- Which sheet holds the targets?\nAgent name: X" gives
+/// `["Which sheet holds the targets?"]`.
+pub(super) fn questions(reply: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut in_questions = false;
+    for line in reply.lines() {
+        let line = line.trim().trim_matches(|character| character == '*' || character == '_').trim();
+        let ends_opening = line.starts_with("```")
+            || line.starts_with("version:")
+            || strip_prefix_ignore_case(line, AGENT_NAME_PREFIX).is_some();
+        if ends_opening || found.len() == MAX_QUESTIONS {
+            break;
+        }
+        let question_line = match strip_prefix_ignore_case(line, QUESTIONS_PREFIX) {
+            Some(rest) => {
+                in_questions = true;
+                rest
+            }
+            None if in_questions => line,
+            None => continue,
+        };
+        found.extend(clean_question(question_line));
+    }
+    found
+}
+
+/// A question line without its list marker; `None` for a blank line, a placeholder or "none".
+fn clean_question(line: &str) -> Option<String> {
+    let without_bullet = line.trim_start_matches(['-', '*', '•']).trim_start();
+    let without_number = match without_bullet.split_once(['.', ')']) {
+        Some((number, rest)) if !number.is_empty() && number.chars().all(|character| character.is_ascii_digit()) => {
+            rest
+        }
+        _ => without_bullet,
+    };
+    let text = without_number.trim().trim_matches(|character| character == '*' || character == '_').trim();
+    let is_placeholder = text.starts_with('<') && text.ends_with('>');
+    let says_none =
+        matches!(text.trim_end_matches('.').to_lowercase().as_str(), "none" | "(none)" | "n/a" | "tidak ada");
+    if text.is_empty() || is_placeholder || says_none {
+        return None;
+    }
+    let mut question = String::new();
+    for word in text.split_whitespace() {
+        if question.chars().count() + 1 + word.chars().count() > MAX_QUESTION_CHARS {
+            break;
+        }
+        if !question.is_empty() {
+            question.push(' ');
+        }
+        question.push_str(word);
+    }
+    (!question.is_empty()).then_some(question)
+}
+
+/// `explanation` followed by the `questions`, one per line, as the build chat shows them;
+/// the person answers in the chat box, which changes the agent like any other request.
+pub(super) fn with_questions(explanation: &str, questions: &[String]) -> String {
+    if questions.is_empty() {
+        return explanation.to_owned();
+    }
+    let listed: Vec<String> = questions.iter().map(|question| format!("- {question}")).collect();
+    format!("{}\n\n{}", explanation.trim_end(), listed.join("\n")).trim().to_owned()
 }
 
 fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
@@ -284,6 +359,47 @@ mod tests {
         assert_eq!(agent_name("```yaml\n# name: Inbox helper\nversion: \"1\"\n```").as_deref(), Some("Inbox helper"));
         assert_eq!(agent_name("Agent name:   \n"), None);
         assert_eq!(agent_name(DOCUMENT), None);
+    }
+
+    #[test]
+    fn questions_are_read_from_the_build_reply() {
+        let reply = "I read your sales CSV and fill last month's deck. Answer the questions here to adjust it.\n\
+                     **Questions:**\n\
+                     - Which sheet of the Excel file holds the targets?\n\
+                     2) Should the narrative be in English or Indonesian?\n\
+                     \n\
+                     * Which brands go in the deck?\n\
+                     - A fourth question that is one too many?\n\
+                     Agent name: Monthly Brand Report\n```yaml\nversion: \"1\"\n```";
+
+        assert_eq!(
+            questions(reply),
+            [
+                "Which sheet of the Excel file holds the targets?",
+                "Should the narrative be in English or Indonesian?",
+                "Which brands go in the deck?",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_reply_without_questions_or_with_placeholders_has_none() {
+        assert!(questions("Done.\nAgent name: Cafe offers\n```yaml\n```").is_empty());
+        assert!(questions("Done.\nQuestions:\n- none\nAgent name: X").is_empty());
+        assert!(questions("Done.\nQuestions:\n- <at most 3 short questions>\nAgent name: X").is_empty());
+        assert_eq!(questions("Done.\nQuestions: Which period?\nAgent name: X"), ["Which period?"]);
+        // A `Questions:` line inside the document is not read.
+        assert!(questions("Done.\nAgent name: X\n```yaml\nQuestions:\n- Not a question\n```").is_empty());
+    }
+
+    #[test]
+    fn questions_follow_the_explanation_one_per_line() {
+        let questions = vec!["Which sheet?".to_owned(), "Which brands?".to_owned()];
+        assert_eq!(
+            with_questions("I fill the deck.", &questions),
+            "I fill the deck.\n\n- Which sheet?\n- Which brands?"
+        );
+        assert_eq!(with_questions("I fill the deck.", &[]), "I fill the deck.");
     }
 
     #[test]

@@ -16,7 +16,8 @@
 //! schedule. A change in the builder chat edits the plan the same way. The composed
 //! document goes through the same checks as a drafted one ([`super::validate_draft`]).
 //! When no usable plan comes out, the caller falls back to the full path, so this path
-//! can only add working builds.
+//! can only add working builds. A report from data files (`report_job`) goes to the full
+//! path at once, before any model call.
 
 mod changes;
 mod compose;
@@ -107,6 +108,11 @@ pub(super) async fn draft(
     kind: AgentKind,
     on_progress: ProgressSink<'_>,
 ) -> AppResult<Option<GuidedDraft>> {
+    // A report from data files needs SQL, check and deck steps no plan has: no model call is spent on a plan.
+    if super::report_job::is_report_job(description) {
+        log::info!("a report from data files is drafted on the full path");
+        return Ok(None);
+    }
     let operations = offered_for(description, kind);
     log::info!(
         "operations offered for the plan: {}",
@@ -158,6 +164,10 @@ pub(super) async fn revise(
     trusted_hosts: &TrustedHosts,
     on_progress: ProgressSink<'_>,
 ) -> AppResult<Option<ValidDraft>> {
+    if super::report_job::is_report_job(instruction) {
+        log::info!("a change to a report from data files is made on the full path");
+        return Ok(None);
+    }
     let Some((current_plan, step_model)) = compose::plan_of_document(&agent.flow_yaml, agent.kind) else {
         return Ok(None);
     };

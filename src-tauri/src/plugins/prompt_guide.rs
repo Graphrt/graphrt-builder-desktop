@@ -26,6 +26,62 @@ const MAX_OTHER_PLUGIN_NAMES: usize = 300;
 /// Words of plugin names that say nothing about the service.
 const GENERIC_NAME_WORDS: &[&str] = &["api", "app", "web", "mcp", "the", "and", "for", "with", "tool", "tools", "data"];
 
+/// Catalog plugins a job asks for without naming them: "an Excel summary and a transactions
+/// CSV" names neither `duckdb` nor `excel-csv` by its plugin name, and "last month's deck"
+/// does not name `pptx-template`. Each entry is job words (English and Indonesian; a plural
+/// `s` is matched too) and the plugins they select. Plugins a job names by name rank first.
+const CATALOG_ALIASES: &[(&[&str], &[&str])] = &[
+    (
+        &[
+            "excel",
+            "xlsx",
+            "xls",
+            "spreadsheet",
+            "sheet",
+            "csv",
+            "tsv",
+            "parquet",
+            "transaction",
+            "transaksi",
+            "duckdb",
+            "sql",
+        ],
+        &["duckdb", "excel-csv"],
+    ),
+    (&["powerpoint", "pptx", "ppt", "deck", "slide", "presentasi", "presentation"], &["pptx-template"]),
+];
+
+/// Two-word phrases that select plugins like [`CATALOG_ALIASES`] ("data export").
+const CATALOG_ALIAS_PHRASES: &[(&str, &str, &[&str])] = &[("data", "export", &["duckdb", "excel-csv"])];
+
+/// The catalog plugins the job's words ask for through [`CATALOG_ALIASES`], in table order.
+///
+/// @example "every month a report from the Excel summary and the transactions CSV" gives
+/// `["duckdb", "excel-csv"]`; "fill last month's deck" gives `["pptx-template"]`.
+pub(crate) fn plugins_aliased_by(job: &str) -> Vec<&'static str> {
+    let job_words = words(job);
+    let mut plugins: Vec<&'static str> = Vec::new();
+    let mut add = |names: &[&'static str]| {
+        for name in names {
+            if !plugins.contains(name) {
+                plugins.push(name);
+            }
+        }
+    };
+    for (alias_words, names) in CATALOG_ALIASES {
+        if alias_words.iter().any(|word| has_word(&job_words, word)) {
+            add(names);
+        }
+    }
+    for (first, second, names) in CATALOG_ALIAS_PHRASES {
+        let holds_phrase = job_words.windows(2).any(|pair| pair[0] == *first && has_word(&pair[1..], second));
+        if holds_phrase {
+            add(names);
+        }
+    }
+    plugins
+}
+
 const SECTION_HEADER: &str = "\
 - Plugins add the step types listed below. Use a plugin step (its kind as the node `type`, its \
 fields directly on the node) instead of a raw `http-request` whenever a listed plugin covers the service, \
@@ -91,7 +147,7 @@ pub(crate) fn plugin_guide(plugins: &[PluginState], catalog: Option<&CatalogInde
         }
     }
     let job_words = words(job);
-    let (named, others) = named_by_job(not_installed, &job_words);
+    let (named, others) = named_by_job(not_installed, &job_words, &plugins_aliased_by(job));
     for entry in named {
         section.push_str(&format!(
             "\n  Plugin `{}` (not installed yet): {}",
@@ -122,15 +178,17 @@ pub(crate) fn plugin_guide(plugins: &[PluginState], catalog: Option<&CatalogInde
     section
 }
 
-/// The catalog plugins whose name the job uses (best match first, at most
-/// [`MAX_JOB_CATALOG_PLUGINS`]), and the others.
+/// The catalog plugins whose name the job uses, then those its words ask for (`aliased`,
+/// see [`plugins_aliased_by`]); best match first, at most [`MAX_JOB_CATALOG_PLUGINS`]. And
+/// the others.
 ///
 /// @example a job "summarize a Wikipedia page" names `wikipedia`
 fn named_by_job<'a>(
     plugins: Vec<&'a CatalogPlugin>,
     job_words: &[String],
+    aliased: &[&str],
 ) -> (Vec<&'a CatalogPlugin>, Vec<&'a CatalogPlugin>) {
-    let mut scored: Vec<(usize, usize, &CatalogPlugin)> = Vec::new();
+    let mut scored: Vec<(usize, bool, usize, &CatalogPlugin)> = Vec::new();
     let mut others = Vec::new();
     for (position, entry) in plugins.into_iter().enumerate() {
         let name_words = words(&format!("{} {}", entry.name, entry.display_name.as_deref().unwrap_or_default()));
@@ -140,15 +198,19 @@ fn named_by_job<'a>(
             .filter(|word| has_word(job_words, word))
             .collect::<std::collections::BTreeSet<_>>()
             .len();
-        if matches == 0 {
+        let is_aliased = aliased.contains(&entry.name.as_str());
+        if matches == 0 && !is_aliased {
             others.push(entry);
         } else {
-            scored.push((matches, position, entry));
+            scored.push((matches, is_aliased, position, entry));
         }
     }
-    scored.sort_by_key(|(matches, position, _)| (std::cmp::Reverse(*matches), *position));
+    // Named plugins first (most words first), then the aliased ones, then catalog order.
+    scored.sort_by_key(|(matches, is_aliased, position, _)| {
+        (std::cmp::Reverse(*matches), std::cmp::Reverse(*is_aliased), *position)
+    });
     let mut named = Vec::new();
-    for (index, (_, _, entry)) in scored.into_iter().enumerate() {
+    for (index, (_, _, _, entry)) in scored.into_iter().enumerate() {
         if index < MAX_JOB_CATALOG_PLUGINS {
             named.push(entry);
         } else {
@@ -349,6 +411,59 @@ mod tests {
         let guide = plugin_guide(&[], Some(&catalog), "Add a row to my Google Sheets spreadsheet");
 
         assert!(guide.contains("Plugin `google-sheets` (not installed yet)"), "{guide}");
+        assert_eq!(guide.matches("(not installed yet)").count(), MAX_JOB_CATALOG_PLUGINS, "{guide}");
+    }
+
+    /// The real catalog entries of `duckdb`, `excel-csv` and `pptx-template`, among others.
+    fn report_catalog_with(names: &[&str]) -> CatalogIndex {
+        let mut catalog = crate::plugins::tests::report_catalog();
+        let wikipedia = large_catalog(0).plugins.remove(0);
+        catalog
+            .plugins
+            .extend(names.iter().map(|name| CatalogPlugin { name: (*name).to_owned(), ..wikipedia.clone() }));
+        catalog.plugins.push(wikipedia);
+        catalog
+    }
+
+    #[test]
+    fn data_file_and_deck_words_list_the_report_plugins_in_english_and_indonesian() {
+        let catalog = report_catalog_with(&[]);
+        for job in [
+            "Every month I make a report per brand from an Excel summary and a transactions CSV, then update \
+             last month's PowerPoint deck",
+            "Tiap bulan saya buat laporan per brand dari file xlsx dan data transaksi, lalu isi slide bulan lalu",
+        ] {
+            let guide = plugin_guide(&[], Some(&catalog), job);
+
+            for plugin in ["duckdb", "excel-csv", "pptx-template"] {
+                assert!(guide.contains(&format!("Plugin `{plugin}` (not installed yet)")), "{plugin}: {guide}");
+            }
+            assert!(guide.contains("`duckdb.query` (Query files with SQL)"), "{guide}");
+            assert!(guide.contains("`pptx-template.fill`"), "{guide}");
+        }
+    }
+
+    #[test]
+    fn aliases_select_plugins_only_for_their_words() {
+        assert_eq!(plugins_aliased_by("Summarize the transactions export"), ["duckdb", "excel-csv"]);
+        assert_eq!(
+            plugins_aliased_by("Turn the data export into a few slides"),
+            ["pptx-template", "duckdb", "excel-csv"]
+        );
+        assert_eq!(plugins_aliased_by("Buat presentasi dari data"), ["pptx-template"]);
+        assert!(plugins_aliased_by("Write a polite reply to a complaint").is_empty());
+        assert!(plugins_aliased_by("Check the data every morning").is_empty());
+    }
+
+    #[test]
+    fn plugins_a_job_names_rank_before_the_ones_its_words_ask_for() {
+        let names = ["google-sheets", "google-drive", "google-calendar", "google-docs", "google-forms", "google-maps"];
+        let catalog = report_catalog_with(&names);
+
+        let guide = plugin_guide(&[], Some(&catalog), "Add a row to my Google Sheets spreadsheet");
+
+        assert!(guide.contains("Plugin `google-sheets` (not installed yet)"), "{guide}");
+        assert!(!guide.contains("Plugin `duckdb` (not installed yet)"), "the six named plugins fill the list: {guide}");
         assert_eq!(guide.matches("(not installed yet)").count(), MAX_JOB_CATALOG_PLUGINS, "{guide}");
     }
 }

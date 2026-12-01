@@ -11,7 +11,7 @@
 //!   text). One name below `json` (`json.results`) is left alone: a top-level field is what
 //!   API examples show and drafts get right.
 //! - a reference to a plugin step's output that the plugin does not have, or below its
-//!   `data`, becomes its `data`.
+//!   `data`, becomes its `data` (except for steps whose SQL names every field, `duckdb.query`).
 //! - a reference to a `tool` step's output other than `text` / `json`, or two or more names
 //!   below `json`, becomes its `text`.
 //!
@@ -20,6 +20,10 @@
 use std::collections::HashMap;
 
 use serde_json::Value as Json;
+
+/// Plugin kinds whose `data` has the shape the step itself writes: the SQL of `duckdb.query`
+/// names every field (`data.value`, `data.results.<name>.rows`), so paths into it stay.
+const SHAPED_BY_THE_STEP: &[&str] = &["duckdb.query"];
 
 /// Node types whose prompt text a model reads.
 const MODEL_STEP_TYPES: &[&str] = &["llm", "agent", "question-classifier", "parameter-extractor"];
@@ -95,6 +99,7 @@ fn read_whole_responses_with(flow_yaml: String, plugin_outputs: impl Fn(&str) ->
             let fetched = match node.get("type").and_then(Json::as_str)? {
                 "http-request" => Fetched::Lookup,
                 "tool" => Fetched::Tool,
+                kind if SHAPED_BY_THE_STEP.contains(&kind) => return None,
                 kind if kind.contains('.') => Fetched::Plugin { outputs: plugin_outputs(kind).unwrap_or_default() },
                 _ => return None,
             };

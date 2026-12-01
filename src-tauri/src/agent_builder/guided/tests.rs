@@ -195,6 +195,22 @@ async fn jobs_out_of_a_plans_reach_and_teams_are_drafted_in_full() {
 }
 
 #[tokio::test]
+async fn a_report_from_data_files_is_drafted_in_full_without_a_plan_call() {
+    for description in [
+        "Every month I make a report per brand from an Excel summary and a transactions CSV",
+        "Tiap bulan isi deck PowerPoint bulan lalu dengan angka baru",
+    ] {
+        let db = Database::open_in_memory().unwrap();
+        let (mock, builder) = local_builder(&[&full_reply()]);
+        build_agent_with_model(&db, &builder, request(description), &|_| {}).await.unwrap();
+        let requests = mock.requests();
+        assert_eq!(requests.len(), 1, "{description}: no plan call");
+        assert!(requests[0].response_format.is_none(), "{description}: the full document is drafted at once");
+        assert!(requests[0].messages[0].text().contains("monthly report from data files"), "{description}");
+    }
+}
+
+#[tokio::test]
 async fn words_the_job_does_not_hold_are_no_evidence() {
     // The model claims the job repeats for each item; the job says nothing of the kind.
     let db = Database::open_in_memory().unwrap();

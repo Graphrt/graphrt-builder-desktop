@@ -57,6 +57,16 @@ structured_output_enabled: true          # optional
 structured_output: { schema: { type: object, properties: { score: { type: number } } } }
 ```
 Providers: `openai`, `anthropic`, `gemini`, `ollama`.
+Optional checks of the answer (outputs `grounded`, `unsupported`, `revisions`, `issues`):
+```yaml
+grounding:                               # every number must be one of the facts
+  facts: [[numbers, data, value]]
+  check: numbers
+  numbers: { tolerance: rounding, ratios_as_percent: true }
+  attribution: { entities: [{ from: [numbers, data, value, stores], label: store }] }  # optional
+  on_fail: output                        # or error
+revise: { max_rounds: 2, checks: { forbid: [{ text: ";", message: "use a full stop" }] } }  # ask again
+```
 
 `agent` - model with tool loop. Outputs `text`:
 ```yaml
@@ -124,6 +134,24 @@ Operators: contains, not contains, is, is not, empty, not empty, =, â‰ , >, <, â
 template: "{% for c in cafes %}- {{ c.name }}\n{% endfor %}"
 variables: [{ variable: cafes, value_selector: [find, json, results] }]
 ```
+
+`text-check` - checks the text of values; outputs `passed`, `issues`, `notes`, `fixed`:
+```yaml
+text: [numbers, data]                    # a selector or a list of selectors
+forbid: [{ detect: email }, { detect: phone }, { text: "Spring Sale", message: "the sale ended" }]
+require: [{ field: summary, text: "12.5%" }]   # optional; also `pattern`, `paragraphs: { highlights: 2 }`
+on_fail: error                           # stop the run on an issue; or output
+```
+
+`rule-check` - checks named values against rules; outputs `flags`, `passed`, `errors`, `warnings`, `notes`:
+```yaml
+values: { facts: [numbers, data, value] }
+rules:
+  - { id: missed, for_each: facts.stores, when: "item.attainment is number and item.attainment < 0.8",
+      severity: warning, section: "{{ item.store }}", message: "{{ item.store }} missed its target" }
+on_fail: output                          # or error (an `error` flag stops the run)
+```
+`when`/`for_each` are Jinja2 expressions, `message`/`section` Jinja2 templates; severity error | warning | info.
 
 `list-operator` - outputs `result`, `first_record`:
 ```yaml

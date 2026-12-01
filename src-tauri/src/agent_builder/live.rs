@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use graphrt_llm::ChatDelta;
 use serde::{Deserialize, Serialize};
 
-use super::prompt::AGENT_NAME_PREFIX;
+use super::prompt::{AGENT_NAME_PREFIX, QUESTIONS_PREFIX};
 
 /// At most ~8 previews a second: enough to feel live without flooding the UI.
 pub(super) const MIN_PREVIEW_INTERVAL: Duration = Duration::from_millis(120);
@@ -80,14 +80,18 @@ fn estimate_tokens(text: &str) -> u32 {
     u32::try_from(text.chars().count().div_ceil(CHARS_PER_TOKEN)).unwrap_or(u32::MAX)
 }
 
-/// Lines that end the opening: a code fence, the name line, or a bare document.
+/// Lines that end the opening: a code fence, the questions or the name line, or a bare document.
 fn ends_opening(line: &str) -> bool {
-    line.starts_with("```") || line.starts_with(AGENT_NAME_PREFIX) || line.starts_with("version:")
+    let line = line.trim_start_matches(['*', '_']);
+    line.starts_with("```")
+        || line.starts_with(AGENT_NAME_PREFIX)
+        || line.starts_with(QUESTIONS_PREFIX)
+        || line.starts_with("version:")
 }
 
 /// A line still being written that may yet become one of the [`ends_opening`] markers.
 fn may_become_marker(partial_line: &str) -> bool {
-    ["```", AGENT_NAME_PREFIX, "version:"].iter().any(|marker| marker.starts_with(partial_line))
+    ["```", AGENT_NAME_PREFIX, QUESTIONS_PREFIX, "version:"].iter().any(|marker| marker.starts_with(partial_line))
 }
 
 /// The text before the `Agent name:` line or the first code fence, as one paragraph.
@@ -160,6 +164,8 @@ Agent name: Bandar Lampung promotions\n```yaml\nversion: \"1\"\ngraph:\n  nodes:
     fn opening_hides_a_marker_still_being_written() {
         assert_eq!(opening_text("Changed the search.\n``"), "Changed the search.");
         assert_eq!(opening_text("Changed the search.\nAgent"), "Changed the search.");
+        assert_eq!(opening_text("I fill the deck.\nQuestions:\n- Which sheet?\nAgent name: X\n"), "I fill the deck.");
+        assert_eq!(opening_text("I fill the deck.\nQuest"), "I fill the deck.");
     }
 
     #[test]

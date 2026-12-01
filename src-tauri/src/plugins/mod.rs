@@ -77,6 +77,7 @@ use models::{
     PluginPermissions, PluginTemplateInfo, SettingDeclaration,
 };
 pub use prompt_guide::installed_plugins_guide;
+pub(crate) use prompt_guide::plugins_aliased_by;
 pub use sending::{is_sending_operation, is_sending_plugin_kind};
 
 use crate::credentials::CredentialStore;

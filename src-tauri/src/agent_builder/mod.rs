@@ -8,7 +8,8 @@
 //!
 //! Layout:
 //! - `prompt`: system and user prompts (rules, format guide, fixture examples).
-//! - `extract`: pulls the YAML document and the agent name out of a model reply.
+//! - `extract`: pulls the YAML document, the agent name and the questions out of a model reply.
+//! - `report_job`: jobs that make a report from data files (report guide and example, full path).
 //! - `guided`: the short path for local models: the model fills in a small plan and the app
 //!   writes the document (new agents made of writing and lookup steps).
 //! - `kind`: infers the agent kind when the user did not pick one.
@@ -35,6 +36,7 @@ mod live;
 mod live_eval;
 mod prompt;
 mod repair;
+mod report_job;
 pub mod stop;
 #[cfg(test)]
 mod tests;
@@ -236,6 +238,8 @@ pub(crate) async fn build_agent_with_model(
         Some(note) => format!("{} {note}", as_sentence(&draft.explanation)).trim().to_owned(),
         None => draft.explanation,
     };
+    // What the job left out is asked in the chat; the agent is built with defaults meanwhile.
+    let explanation = extract::with_questions(&explanation, &extract::questions(&draft.reply));
     history::record_build(db, &agent, &explanation);
     report(on_progress, BuildStage::Done, &done_message);
     Ok(agent)

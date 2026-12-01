@@ -824,6 +824,86 @@ async fn the_maps_whatsapp_template_builds_with_the_real_plugin_kinds() {
     assert!(unapproved.unwrap().is_empty());
 }
 
+/// The worked report example: a sales CSV and a targets spreadsheet of a fictional coffee
+/// chain, numbers computed by SQL, checked, worded by one grounded model step, filled into a deck.
+const REPORT_FROM_DATA: &str = include_str!("../../fixtures/flows/report_from_data.yaml");
+
+const REPORT_REQUEST: &str = "Every month I make a report per store from our targets Excel and the sales \
+transactions CSV, and update last month's PowerPoint deck: tables of numbers plus a short narrative insight.";
+
+#[tokio::test]
+async fn a_report_job_is_drafted_in_full_with_the_report_guide_and_its_questions_reach_the_chat() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::report_catalog())));
+    let db = test_database();
+    let reply = format!(
+        "I compute each store's numbers from your files, check them and fill last month's deck. Answer the \
+         questions below here to adjust it.\nQuestions:\n- Which sheet of the Excel file holds the targets?\n\
+         - Should the narrative be in English or Indonesian?\n{}",
+        fenced_reply("Monthly Store Report", REPORT_FROM_DATA)
+    );
+    let mock = Arc::new(MockModel::new(vec![MockModel::text(&reply)]));
+    // OpenAI task agents take the guided path, except a report from data files.
+    let builder = BuilderModel {
+        model: mock.clone(),
+        choice: ModelChoice { provider: ModelProvider::Openai, name: "gpt-4o-mini".into() },
+        available_providers: vec!["openai".into()],
+    };
+    let progress = ProgressLog::default();
+
+    let built = build_agent_with_model(&db, &builder, request(REPORT_REQUEST, Some(AgentKind::Task)), &|update| {
+        progress.record(update)
+    })
+    .await;
+    let checked = validate_draft(REPORT_FROM_DATA, &builder, &no_trust());
+    let unapproved = flow::find_unapproved_sending_steps(REPORT_FROM_DATA, &TrustedHosts::none());
+    crate::plugins::active::publish_catalog(None);
+
+    let agent = built.unwrap();
+    assert_eq!(agent.flow_yaml.trim(), REPORT_FROM_DATA.trim(), "the example is accepted as it is");
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1, "no plan call and no repair round");
+    assert!(requests[0].response_format.is_none());
+    let system_prompt = message_text(&requests[0], 0);
+    for needle in [
+        "# Example: a monthly report from data files",
+        "Compute every number with `duckdb.query`",
+        "Plugin `duckdb` (not installed yet)",
+        "Plugin `excel-csv` (not installed yet)",
+        "Plugin `pptx-template` (not installed yet)",
+        "`text-check` - checks the text of values",
+        "Questions:",
+    ] {
+        assert!(system_prompt.contains(needle), "missing {needle}");
+    }
+    let done = progress.0.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(done.message, "Your agent is ready · needs 3 plugins");
+    let explanation = db.list_builder_messages(&agent.id).unwrap()[0].explanation.clone().unwrap();
+    assert!(explanation.starts_with("I compute each store's numbers"), "{explanation}");
+    assert!(
+        explanation.ends_with(
+            "\n\n- Which sheet of the Excel file holds the targets?\n- Should the narrative be in English or Indonesian?"
+        ),
+        "{explanation}"
+    );
+
+    let summary = checked.unwrap();
+    let input_names: Vec<&str> = summary.inputs.iter().map(|input| input.name.as_str()).collect();
+    assert_eq!(input_names, ["month", "sales", "targets", "last_deck"]);
+    assert!(unapproved.unwrap().is_empty(), "reading files and filling a deck need no approval");
+}
+
+#[test]
+fn other_jobs_get_neither_the_report_guide_nor_its_example() {
+    let choice = ModelChoice { provider: ModelProvider::Openai, name: "gpt-4o-mini".into() };
+
+    let plain = prompt::build_system_prompt(&choice, &[], "Write a polite reply to a complaint");
+    let report = prompt::build_system_prompt(&choice, &[], REPORT_REQUEST);
+
+    assert!(!plain.contains("monthly-store-report") && !plain.contains("Compute every number"), "{plain}");
+    assert!(report.contains("monthly-store-report") && report.contains("Compute every number"));
+}
+
 #[tokio::test]
 async fn a_maps_whatsapp_draft_that_sends_without_asking_is_rejected() {
     let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
