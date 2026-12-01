@@ -405,7 +405,22 @@ fn personal_data_columns_are_recognised_by_name() {
     ] {
         assert!(is_personal_column(name), "{name}");
     }
-    for name in ["Brand name", "product_name", "amount", "order_date", "customer_segment", "Store", "Net Sales"] {
+    for name in [
+        "Brand name",
+        "product_name",
+        "amount",
+        "order_date",
+        "customer_segment",
+        "Store",
+        "Net Sales",
+        "Email_delivered",
+        "Email_open",
+        "welcome_email",
+        "Automation_email",
+        "coupon_rule_name",
+        "Unique Recipient",
+        "Total Recipients",
+    ] {
         assert!(!is_personal_column(name), "{name}");
     }
 }

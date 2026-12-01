@@ -329,7 +329,8 @@ pub(super) fn render_columns(columns: &[Column]) -> String {
         .map(|column| {
             let name = if column.name.is_empty() { "(no name)".to_owned() } else { clean_name(&column.name) };
             let kind = column.kind.map(ValueKind::word).unwrap_or("empty");
-            if is_personal_column(&column.name) {
+            // A yes/no flag ("Email_delivered") says nothing about a person.
+            if column.kind != Some(ValueKind::Boolean) && is_personal_column(&column.name) {
                 format!("{name} ({kind}, {PERSONAL_DATA_MARK})")
             } else {
                 format!("{name} ({kind})")
@@ -398,6 +399,31 @@ const NOT_A_PERSON_WORDS: &[&str] = &[
     "province",
 ];
 /// Words of an order or transaction number: hashed when counted or joined.
+/// Words that make a column a flag, count or setting about contacts rather than a contact
+/// ("Email_delivered", "welcome_email", "Unique Recipient", "coupon_rule_name").
+const STATISTIC_WORDS: &[&str] = &[
+    "delivered",
+    "open",
+    "opened",
+    "opens",
+    "click",
+    "clicks",
+    "sent",
+    "read",
+    "bounced",
+    "unsubscribed",
+    "automation",
+    "welcome",
+    "campaign",
+    "rule",
+    "coupon",
+    "template",
+    "count",
+    "total",
+    "unique",
+    "rate",
+    "flag",
+];
 const ORDER_WORDS: &[&str] = &["order", "orderid", "increment", "invoice", "transaction", "transaksi", "pesanan"];
 const ID_WORDS: &[&str] = &["id", "no", "number", "nomor", "code", "kode", "ref", "reference"];
 
@@ -409,6 +435,9 @@ const ID_WORDS: &[&str] = &["id", "no", "number", "nomor", "code", "kode", "ref"
 pub(super) fn is_personal_column(name: &str) -> bool {
     let words = name_words(name);
     let has = |list: &[&str]| words.iter().any(|word| list.contains(&word.as_str()));
+    if has(STATISTIC_WORDS) {
+        return false;
+    }
     if has(CONTACT_WORDS) {
         return true;
     }
