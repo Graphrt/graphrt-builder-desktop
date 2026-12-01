@@ -1,0 +1,440 @@
+//! Example files for the builder: the person attaches the files a report job works on (an
+//! Excel summary, a transactions CSV, last month's deck) on the New agent page, and the
+//! builder sees their structure instead of guessing it ("Sheet1", invented columns).
+//!
+//! Each file becomes a short structure note: sheet names, header rows and column names with
+//! a type guess, row counts, the deck's slides with their titles, `{{marks}}`, boxes and
+//! tables. Cell values never reach the note: rows below a header are only read to guess a
+//! column's type. Columns whose names suggest personal data are marked so the drafted SQL
+//! hashes or drops them. The whole note stays under [`MAX_NOTE_BYTES`].
+//!
+//! Paths get the checks of a run input (`engine::check_chosen_path`: absolute, an existing
+//! regular file, a size cap) and are read on the blocking pool.
+//!
+//! Layout: `tabular` (CSV / TSV, streamed), `excel` (calamine), `slides` (PowerPoint, zip +
+//! XML), `tests`.
+
+mod excel;
+mod slides;
+mod tabular;
+#[cfg(test)]
+mod tests;
+
+use std::path::{Path, PathBuf};
+
+use crate::engine::{check_chosen_path, MAX_CHOSEN_FILE_BYTES};
+use crate::error::{AppError, AppResult};
+
+/// Most example files one build takes.
+pub(crate) const MAX_EXAMPLE_FILES: usize = 6;
+/// Upper bound on the whole note, so the prompt stays small.
+pub(super) const MAX_NOTE_BYTES: usize = 6 * 1024;
+/// CSV, TSV and Parquet files are streamed (only their first rows are parsed), so they may
+/// be large; Excel and PowerPoint files are read whole and keep the run-input cap.
+const MAX_STREAMED_FILE_BYTES: u64 = 1024 * 1024 * 1024;
+/// Most columns listed per table.
+pub(super) const MAX_COLUMNS: usize = 40;
+/// Rows below the header read to guess each column's type (never written to the note).
+pub(super) const SAMPLE_ROWS: usize = 200;
+/// Longest name (sheet, column, slide title, box) written to the note, in characters.
+const MAX_NAME_CHARS: usize = 60;
+
+/// Heading of the note in the build request.
+pub(super) const NOTE_HEADING: &str = "Files the person attached (structure only)";
+
+/// What the note says next to a column that looks like personal data.
+const PERSONAL_DATA_MARK: &str = "personal data: hash or drop in SQL";
+
+/// File types the builder reads the structure of, by extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileFormat {
+    Excel,
+    Csv,
+    Tsv,
+    Parquet,
+    PowerPoint,
+}
+
+impl FileFormat {
+    fn of(path: &Path) -> Option<Self> {
+        let extension = path.extension()?.to_string_lossy().to_ascii_lowercase();
+        match extension.as_str() {
+            "xlsx" | "xlsm" | "xls" => Some(Self::Excel),
+            "csv" => Some(Self::Csv),
+            "tsv" => Some(Self::Tsv),
+            "parquet" => Some(Self::Parquet),
+            "pptx" => Some(Self::PowerPoint),
+            _ => None,
+        }
+    }
+
+    fn max_bytes(self) -> u64 {
+        match self {
+            Self::Csv | Self::Tsv | Self::Parquet => MAX_STREAMED_FILE_BYTES,
+            Self::Excel | Self::PowerPoint => MAX_CHOSEN_FILE_BYTES,
+        }
+    }
+}
+
+/// An example file whose path passed the checks.
+#[derive(Debug, Clone)]
+struct ExampleFile {
+    path: PathBuf,
+    /// The file's own name (no folder): the only part of the path the model sees.
+    name: String,
+    format: FileFormat,
+    size: u64,
+}
+
+/// Checks the example file paths of a build request, in order.
+///
+/// # Errors
+/// `InvalidInput` when there are more than [`MAX_EXAMPLE_FILES`], or a path is relative,
+/// missing, not a regular file, too large or not an Excel, CSV, TSV, Parquet or PowerPoint file.
+fn check_example_files(paths: &[String]) -> AppResult<Vec<ExampleFile>> {
+    if paths.len() > MAX_EXAMPLE_FILES {
+        return Err(AppError::InvalidInput(format!("attach at most {MAX_EXAMPLE_FILES} example files")));
+    }
+    paths
+        .iter()
+        .map(|path| {
+            let label = file_name(Path::new(path.trim()));
+            let format = FileFormat::of(Path::new(path.trim())).ok_or_else(|| {
+                AppError::InvalidInput(format!(
+                    "{label}: example files can be Excel, CSV, TSV, Parquet or PowerPoint files"
+                ))
+            })?;
+            let (real_path, size) = check_chosen_path(&label, path, format.max_bytes())?;
+            Ok(ExampleFile { name: file_name(&real_path), path: real_path, format, size })
+        })
+        .collect()
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "file".to_owned())
+}
+
+/// The structure note of the example files at `paths`, or `None` when there are none.
+///
+/// A file that cannot be parsed gets a line saying so; only a path that fails the checks
+/// stops the build.
+///
+/// # Errors
+/// `InvalidInput` from [`check_example_files`]; `Internal` when the reading task fails.
+pub(super) async fn attached_files_note(paths: &[String]) -> AppResult<Option<String>> {
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    let files = check_example_files(paths)?;
+    let note = tokio::task::spawn_blocking(move || structure_note(&files))
+        .await
+        .map_err(|error| AppError::Internal(format!("could not read the example files: {error}")))?;
+    Ok(Some(note))
+}
+
+/// File names of the example files at `paths`, for the job words that pick the guides
+/// (`transactions.csv` makes it a report job). Paths are not checked here.
+pub(super) fn example_file_names(paths: &[String]) -> Vec<String> {
+    paths.iter().map(|path| file_name(Path::new(path.trim()))).collect()
+}
+
+/// One section per file, each cut to its share of [`MAX_NOTE_BYTES`].
+fn structure_note(files: &[ExampleFile]) -> String {
+    let share = MAX_NOTE_BYTES / files.len().max(1);
+    files
+        .iter()
+        .enumerate()
+        .map(|(index, file)| cut_to_bytes(&file_section(index + 1, file), share))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn file_section(number: usize, file: &ExampleFile) -> String {
+    let name = clean_name(&file.name);
+    let body = match file.format {
+        FileFormat::Excel => excel::structure(&file.path),
+        FileFormat::Csv => tabular::structure(&file.path, None),
+        FileFormat::Tsv => tabular::structure(&file.path, Some(b'\t')),
+        FileFormat::Parquet => Ok(format!(
+            "Parquet, {}. Its columns are not read here: the SQL step reads them at run time.",
+            readable_size(file.size)
+        )),
+        FileFormat::PowerPoint => slides::structure(&file.path),
+    };
+    match body {
+        Ok(body) => format!("File {number}: {name}\n{body}"),
+        Err(reason) => format!("File {number}: {name}\n- could not be read ({})", cut_chars(&reason, 120)),
+    }
+}
+
+fn readable_size(bytes: u64) -> String {
+    const MB: u64 = 1024 * 1024;
+    if bytes >= MB {
+        format!("{} MB", bytes.div_ceil(MB))
+    } else {
+        format!("{} KB", bytes.div_ceil(1024).max(1))
+    }
+}
+
+/// `text` cut at a line end so it fits in `max_bytes`, with a line saying more was left out.
+fn cut_to_bytes(text: &str, max_bytes: usize) -> String {
+    const LEFT_OUT: &str = "\n- (more left out to keep this short)";
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let budget = max_bytes.saturating_sub(LEFT_OUT.len());
+    let mut end = budget.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let kept = match text[..end].rfind('\n') {
+        Some(line_end) => &text[..line_end],
+        None => &text[..end],
+    };
+    format!("{kept}{LEFT_OUT}")
+}
+
+/// A name from a file, safe to quote in the prompt: one line, no backticks, at most
+/// [`MAX_NAME_CHARS`] characters.
+pub(super) fn clean_name(raw: &str) -> String {
+    let one_line: String = raw
+        .chars()
+        .map(|character| if character.is_control() { ' ' } else { character })
+        .filter(|character| *character != '`')
+        .collect();
+    let collapsed = one_line.split_whitespace().collect::<Vec<_>>().join(" ");
+    cut_chars(&collapsed, MAX_NAME_CHARS)
+}
+
+fn cut_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    format!("{kept}…")
+}
+
+/// What a column holds, guessed from a sample of its cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ValueKind {
+    Number,
+    Date,
+    Boolean,
+    Text,
+}
+
+impl ValueKind {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Number => "number",
+            Self::Date => "date",
+            Self::Boolean => "boolean",
+            Self::Text => "text",
+        }
+    }
+}
+
+/// Counts of the kinds seen in one column's sample.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct KindTally {
+    number: usize,
+    date: usize,
+    boolean: usize,
+    text: usize,
+}
+
+impl KindTally {
+    pub(super) fn add(&mut self, kind: Option<ValueKind>) {
+        match kind {
+            Some(ValueKind::Number) => self.number += 1,
+            Some(ValueKind::Date) => self.date += 1,
+            Some(ValueKind::Boolean) => self.boolean += 1,
+            Some(ValueKind::Text) => self.text += 1,
+            None => {}
+        }
+    }
+
+    /// One kind when every non-empty cell has it, text when they are mixed, `None` when
+    /// the sample has no value.
+    pub(super) fn guess(&self) -> Option<ValueKind> {
+        let total = self.number + self.date + self.boolean + self.text;
+        if total == 0 {
+            None
+        } else if self.number == total {
+            Some(ValueKind::Number)
+        } else if self.date == total {
+            Some(ValueKind::Date)
+        } else if self.boolean == total {
+            Some(ValueKind::Boolean)
+        } else {
+            Some(ValueKind::Text)
+        }
+    }
+}
+
+/// The kind of one text cell; `None` when it is empty.
+pub(super) fn kind_of_text(raw: &str) -> Option<ValueKind> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    if matches!(lower.as_str(), "true" | "false" | "yes" | "no") {
+        return Some(ValueKind::Boolean);
+    }
+    if looks_like_number(text) {
+        return Some(ValueKind::Number);
+    }
+    if looks_like_date(text) {
+        return Some(ValueKind::Date);
+    }
+    Some(ValueKind::Text)
+}
+
+fn looks_like_number(text: &str) -> bool {
+    let digits = text.strip_suffix('%').unwrap_or(text).trim();
+    // `f64` also parses "inf" and "NaN": a number here has digits only.
+    digits.chars().any(|character| character.is_ascii_digit())
+        && digits
+            .chars()
+            .all(|character| character.is_ascii_digit() || matches!(character, '.' | '-' | '+' | 'e' | 'E'))
+        && digits.parse::<f64>().is_ok()
+}
+
+fn looks_like_date(text: &str) -> bool {
+    const DATE_FORMATS: &[&str] = &["%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%d.%m.%Y"];
+    let date_part = text.split(['T', ' ']).next().unwrap_or(text);
+    DATE_FORMATS.iter().any(|format| chrono::NaiveDate::parse_from_str(date_part, format).is_ok())
+}
+
+/// One column of a table, as written to the note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Column {
+    pub name: String,
+    pub kind: Option<ValueKind>,
+}
+
+/// "order_id (text, personal data: hash or drop in SQL), amount (number), …" for the first
+/// [`MAX_COLUMNS`] of `columns`.
+pub(super) fn render_columns(columns: &[Column]) -> String {
+    let mut parts: Vec<String> = columns
+        .iter()
+        .take(MAX_COLUMNS)
+        .map(|column| {
+            let name = if column.name.is_empty() { "(no name)".to_owned() } else { clean_name(&column.name) };
+            let kind = column.kind.map(ValueKind::word).unwrap_or("empty");
+            if is_personal_column(&column.name) {
+                format!("{name} ({kind}, {PERSONAL_DATA_MARK})")
+            } else {
+                format!("{name} ({kind})")
+            }
+        })
+        .collect();
+    if columns.len() > MAX_COLUMNS {
+        parts.push(format!("and {} more columns", columns.len() - MAX_COLUMNS));
+    }
+    parts.join(", ")
+}
+
+/// Words that make a column personal data whatever else its name says.
+const CONTACT_WORDS: &[&str] = &[
+    "email",
+    "mail",
+    "phone",
+    "telephone",
+    "tel",
+    "telp",
+    "mobile",
+    "hp",
+    "whatsapp",
+    "address",
+    "alamat",
+    "nik",
+    "ktp",
+    "passport",
+];
+/// Words naming a person: personal data unless the name says it is about something else.
+const PERSON_WORDS: &[&str] = &["name", "nama", "customer", "pelanggan", "buyer", "recipient", "penerima"];
+/// Words that make "name" or "customer" about something that is not a person
+/// ("brand name", "customer segment").
+const NOT_A_PERSON_WORDS: &[&str] = &[
+    "brand",
+    "product",
+    "produk",
+    "store",
+    "toko",
+    "item",
+    "sku",
+    "category",
+    "kategori",
+    "outlet",
+    "company",
+    "shop",
+    "file",
+    "sheet",
+    "city",
+    "kota",
+    "region",
+    "branch",
+    "cabang",
+    "merchant",
+    "vendor",
+    "channel",
+    "segment",
+    "type",
+    "group",
+    "tier",
+    "count",
+    "campaign",
+    "promo",
+    "marketplace",
+    "country",
+    "province",
+];
+/// Words of an order or transaction number: hashed when counted or joined.
+const ORDER_WORDS: &[&str] = &["order", "orderid", "increment", "invoice", "transaction", "transaksi", "pesanan"];
+const ID_WORDS: &[&str] = &["id", "no", "number", "nomor", "code", "kode", "ref", "reference"];
+
+/// Whether a column name suggests personal data: contact details, a person's name or
+/// customer, an order id (`increment_id`, `Order No.`).
+///
+/// @example "customer_email", "Phone", "Customer Name", "order_id" are; "Brand name",
+/// "amount", "customer_segment" are not.
+pub(super) fn is_personal_column(name: &str) -> bool {
+    let words = name_words(name);
+    let has = |list: &[&str]| words.iter().any(|word| list.contains(&word.as_str()));
+    if has(CONTACT_WORDS) {
+        return true;
+    }
+    if has(PERSON_WORDS) && !has(NOT_A_PERSON_WORDS) {
+        return true;
+    }
+    // "order_id", "Order No.", "increment_id", or a column named just "order".
+    has(ORDER_WORDS) && (has(ID_WORDS) || words.len() == 1)
+}
+
+/// Lower-case words of a name, split at separators and camelCase ("customerEmail" →
+/// customer, email).
+fn name_words(name: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut previous_lower = false;
+    for character in name.chars() {
+        if !character.is_alphanumeric() {
+            if !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+            previous_lower = false;
+            continue;
+        }
+        if character.is_uppercase() && previous_lower && !current.is_empty() {
+            words.push(std::mem::take(&mut current));
+        }
+        previous_lower = character.is_lowercase() || character.is_ascii_digit();
+        current.extend(character.to_lowercase());
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}

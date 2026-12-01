@@ -51,6 +51,7 @@ use self::active_runs::ActiveRuns;
 pub(crate) use self::agent_tools::EngineDependencies;
 pub(crate) use self::approval_expiry::spawn_approval_expiry;
 use self::approval_pauses::PauseSettings;
+pub(crate) use self::chosen_files::{check_chosen_path, MAX_CHOSEN_FILE_BYTES};
 use self::chunk_buffer::ChunkBufferLimits;
 use self::driver::RunDriver;
 pub(crate) use self::helpers::link_helper_agents;

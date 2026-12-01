@@ -340,7 +340,7 @@ async fn live_eval_report() {
             let db = Arc::new(Database::open_in_memory().unwrap());
             db.set_setting(crate::credentials::SETTING_OLLAMA_BASE_URL, NO_OLLAMA).unwrap();
             let started = Instant::now();
-            let request = BuildRequest { description: BRIEFS[index].into(), kind: None };
+            let request = BuildRequest { description: BRIEFS[index].into(), kind: None, ..Default::default() };
             let built = build_agent_with_model(&db, &builder, request, &|_| {}).await;
             let build_seconds = started.elapsed().as_secs();
             let agent = match built {

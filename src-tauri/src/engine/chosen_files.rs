@@ -108,6 +108,19 @@ fn not_a_path(label: &str) -> AppError {
 
 /// Checks `path` and returns it as a `local_file` graphrt file.
 fn chosen_file(label: &str, path: &str) -> AppResult<Value> {
+    let (real_path, size) = check_chosen_path(label, path, MAX_CHOSEN_FILE_BYTES)?;
+    remember(&real_path);
+    Ok(Value::from(local_file(&real_path, size)))
+}
+
+/// The checks of a path the person chose on this computer (picked or dropped): absolute, an
+/// existing regular file once symlinks are resolved, at most `max_bytes`. Returns the
+/// canonical path and the file's size. Used for run inputs and for the builder's example
+/// files (`agent_builder::file_structure`); it does not add the path to the run allow-list.
+///
+/// # Errors
+/// `InvalidInput` starting with `label` when a check fails.
+pub(crate) fn check_chosen_path(label: &str, path: &str, max_bytes: u64) -> AppResult<(PathBuf, u64)> {
     let invalid = |reason: String| AppError::InvalidInput(format!("{label}: {reason}"));
     let given_path = Path::new(path.trim());
     if !given_path.is_absolute() {
@@ -118,11 +131,10 @@ fn chosen_file(label: &str, path: &str) -> AppResult<Value> {
     if !metadata.is_file() {
         return Err(invalid(format!("{path} is not a file")));
     }
-    if metadata.len() > MAX_CHOSEN_FILE_BYTES {
-        return Err(invalid(format!("{path} is larger than {} MB", MAX_CHOSEN_FILE_BYTES / (1024 * 1024))));
+    if metadata.len() > max_bytes {
+        return Err(invalid(format!("{path} is larger than {} MB", max_bytes / (1024 * 1024))));
     }
-    remember(&real_path);
-    Ok(Value::from(local_file(&real_path, metadata.len())))
+    Ok((real_path, metadata.len()))
 }
 
 fn local_file(real_path: &Path, size: u64) -> File {

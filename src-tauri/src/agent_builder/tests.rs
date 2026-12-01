@@ -62,7 +62,7 @@ fn test_database() -> Database {
 }
 
 fn request(description: &str, kind: Option<AgentKind>) -> BuildRequest {
-    BuildRequest { description: description.into(), kind }
+    BuildRequest { description: description.into(), kind, ..Default::default() }
 }
 
 fn message_text(request: &ChatRequest, index: usize) -> String {
@@ -1153,13 +1153,13 @@ fn a_chatbot_build_shows_a_working_chatbot_that_passes_every_check() {
     assert!(summary.steps.iter().any(|step| step.node_type == "question-classifier"));
     assert!(flow::find_unrun_references(prompt::EXAMPLE_CHATBOT).unwrap().is_empty());
 
-    let chatbot_request = prompt::build_request("Answer questions about my bakery", AgentKind::Chatbot);
+    let chatbot_request = prompt::build_request("Answer questions about my bakery", AgentKind::Chatbot, None);
     assert!(chatbot_request.contains(prompt::EXAMPLE_CHATBOT.trim_end()));
     assert!(chatbot_request.contains("template: \"true\""));
     // Each step that writes to the customer names the language rule with examples (see guides/chatbot.md).
     assert_eq!(prompt::EXAMPLE_CHATBOT.matches("English if they write English").count(), 2);
     for kind in [AgentKind::Task, AgentKind::Chain, AgentKind::Team] {
-        assert!(!prompt::build_request("Summarize my notes", kind).contains("A working chatbot"), "{kind:?}");
+        assert!(!prompt::build_request("Summarize my notes", kind, None).contains("A working chatbot"), "{kind:?}");
     }
 }
 

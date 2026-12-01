@@ -10,6 +10,8 @@
 //! - `prompt`: system and user prompts (rules, format guide, fixture examples).
 //! - `extract`: pulls the YAML document, the agent name and the questions out of a model reply.
 //! - `report_job`: jobs that make a report from data files (report guide and example, full path).
+//! - `file_structure`: example files attached to a build, turned into a note of their sheets,
+//!   columns and deck marks (never their values) for the prompt.
 //! - `guided`: the short path for local models: the model fills in a small plan and the app
 //!   writes the document (new agents made of writing and lookup steps).
 //! - `kind`: infers the agent kind when the user did not pick one.
@@ -28,6 +30,7 @@ pub(crate) mod diff;
 pub mod edit_lock;
 mod extract;
 mod file_inputs;
+mod file_structure;
 mod guided;
 pub mod history;
 mod kind;
@@ -63,12 +66,17 @@ pub const MAX_REPAIR_ATTEMPTS: usize = 2;
 /// Upper bound on a drafted document's length; a full workflow fits easily.
 const MAX_REPLY_TOKENS: u32 = 8192;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BuildRequest {
     pub description: String,
     /// `None` lets the builder pick (it infers the kind from the description).
     pub kind: Option<AgentKind>,
+    /// Absolute paths of example files the person picked or dropped on the New agent page
+    /// (an Excel summary, a CSV, last month's deck). Only their structure reaches the model
+    /// (`file_structure`); they are checked like run inputs and never copied.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub example_files: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,11 +208,13 @@ pub(crate) async fn build_agent_with_model(
         return Err(AppError::InvalidInput("describe what the agent should do".into()));
     }
     report(on_progress, BuildStage::Understanding, "Understanding the job");
+    let files_note = file_structure::attached_files_note(&request.example_files).await?;
     let kind = request.kind.unwrap_or_else(|| kind::infer_kind(description));
     log::info!("building a {kind:?} agent with {}/{}", provider_name(builder.choice.provider), builder.choice.name);
     // A local model fills in a small plan and the app writes the document; anything
     // that path does not cover, or does not get a usable plan for, is drafted in full.
-    let guided_draft = if guided::takes_guided_path(&builder.choice, kind) {
+    // A plan has no place for example files, so a build with files is drafted in full.
+    let guided_draft = if files_note.is_none() && guided::takes_guided_path(&builder.choice, kind) {
         guided::draft(builder, description, kind, on_progress).await?
     } else {
         None
@@ -212,9 +222,12 @@ pub(crate) async fn build_agent_with_model(
     let (draft, schedule) = match guided_draft {
         Some(guided) => (guided.draft, guided.schedule),
         None => {
+            // The example files' names count as job words: `transactions.csv` picks the report guide.
+            let job = [description.to_owned(), file_structure::example_file_names(&request.example_files).join(" ")]
+                .join(" ");
             let messages = vec![
-                Message::system(prompt::build_system_prompt(&builder.choice, &saved_secret_names(db), description)),
-                Message::user(prompt::build_request(description, kind)),
+                Message::system(prompt::build_system_prompt(&builder.choice, &saved_secret_names(db), &job)),
+                Message::user(prompt::build_request(description, kind, files_note.as_deref())),
             ];
             report(on_progress, BuildStage::Drafting, "Drafting the steps");
             let trusted_hosts = TrustedHosts::none();

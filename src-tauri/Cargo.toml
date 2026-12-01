@@ -123,6 +123,11 @@ flate2 = "1"
 # (same zip crate and version graphrt-doc already uses).
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
+# Example files for the builder (`agent_builder::file_structure`): sheet names and header rows of
+# Excel files (same version graphrt-doc reads them with) and the slide texts of PowerPoint decks
+# (same quick-xml calamine uses). Only names and counts reach the prompt, never cell values.
+calamine = { version = "0.38", default-features = false }
+quick-xml = { version = "0.42", default-features = false }
 # Live view frames are sent to the UI as JPEG data URLs.
 base64 = "0.23"
 # Crash reports: redacting tokens, keys and emails before a report is written.

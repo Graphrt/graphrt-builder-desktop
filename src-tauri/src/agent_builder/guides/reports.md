@@ -29,3 +29,12 @@
     month. The deck is saved in `reports/` and offered as a download.
   - The `end` outputs the deck (`[<fill step>, data, deck]`), its `flags`, the `rule-check` `flags` and the
     narrative's `unsupported` numbers, so the person sees what to look at before sending it on.
+  - When the request lists "Files the person attached (structure only)", those are the files of this job:
+    declare one `file` start input per attached file, labelled after it (`Transactions (CSV)`, `Last month's
+    deck (PowerPoint)`), and write their names exactly as listed: `sheet` names, `header_row` when the header
+    is not on row 1, column names in SQL (double-quoted when they hold spaces or capitals, e.g.
+    `"Net Sales"`), the deck's marks in `values`. Set `max_rows` of `excel-csv.read` above the sheet's row
+    count. Put every column marked personal data in `hash_columns` when it is counted or joined, otherwise in
+    `drop_columns`. Never invent a sheet, column or mark that is not listed; for a Parquet file, whose
+    columns are not listed, ask in Questions which columns hold what the report needs. A deck without marks
+    needs a template map: ask for one in Questions.
