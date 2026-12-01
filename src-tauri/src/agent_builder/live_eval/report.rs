@@ -125,6 +125,8 @@ fn report_inputs(flow_yaml: &str, data: &Path) -> serde_json::Value {
             "number" => json!(5),
             "checkbox" => json!(true),
             "select" => json!(input.options.first().cloned().unwrap_or_default()),
+            // A sheet or tab name is text the person knows, not a file.
+            _ if mentions(&["sheet name", "tab name", "nama sheet", "nama tab"]) => json!("summary not welcom"),
             _ if mentions(&["folder", "dir", "lokasi", "location"]) => json!(data.display().to_string()),
             _ if mentions(&[
                 "file", "excel", "xlsx", "csv", "sheet", "deck", "ppt", "parquet", "summary", "transa",
