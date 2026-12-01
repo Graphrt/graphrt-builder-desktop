@@ -1041,4 +1041,32 @@ mod tests {
             .iter()
             .all(|item| item.id != "model:fallbacks"));
     }
+
+    #[test]
+    fn tools_that_build_azure_deepseek_and_ask_backups_leave_nothing_here() {
+        // What graphrt 0.8.0 declares (see `cli::tests::capabilities_of_graphrt_0_8_0_...`).
+        let online = OnlineSupport {
+            azure_openai: true,
+            deepseek: true,
+            azure_openai_embedder: true,
+            model_fallbacks: true,
+            ..OnlineSupport::default()
+        };
+        for provider in ["openai", "anthropic", "gemini", "deepseek", "azure-openai"] {
+            assert!(fallback_runs_online(provider, online), "{provider}");
+        }
+        let report = check_compatibility(&CompatibilityFacts {
+            model_providers: vec!["azure-openai".into(), "deepseek".into()],
+            uses_azure_openai: true,
+            uses_deepseek: true,
+            uses_azure_openai_embeddings: true,
+            online,
+            ..CompatibilityFacts::default()
+        });
+        assert!(report.ready, "{:?}", report.items);
+        let ids: Vec<&str> = report.items.iter().map(|item| item.id.as_str()).collect();
+        for id in ["model:azure-openai", "model:deepseek", "knowledge:azure-openai", "model:fallbacks"] {
+            assert!(!ids.contains(&id), "{id} in {ids:?}");
+        }
+    }
 }

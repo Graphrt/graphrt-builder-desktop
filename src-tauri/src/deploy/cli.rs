@@ -974,6 +974,20 @@ mod tests {
         assert_eq!(last_json_object("note\n{\"a\":1}\n").unwrap()["a"], 1);
     }
 
+    #[test]
+    fn capabilities_of_graphrt_0_8_0_open_azure_deepseek_and_backup_models_online() {
+        // `graphrt deploy capabilities --json` of the released graphrt 0.8.0, as printed.
+        let capabilities: serde_json::Value =
+            serde_json::from_str(include_str!("contract/fixtures/capabilities-0.8.0.json")).unwrap();
+        let declared = declared_targets(&capabilities);
+        assert!(declared.model_fallbacks, "0.8.0 asks backup models (graphrt#223)");
+        for provider in ["openai", "anthropic", "gemini", "deepseek", "azure-openai"] {
+            assert!(declared.env_model_providers.iter().any(|known| known == provider), "{provider}");
+        }
+        assert!(declared.host_openai_embedder && declared.host_azure_openai_embedder);
+        assert!(declared.helpers_in_bundle && declared.limits_in_bundle && declared.prices_only);
+    }
+
     #[cfg(unix)]
     #[test]
     fn capabilities_of_graphrt_0_7_0_say_what_a_bundle_carries_and_where_memory_is_kept() {

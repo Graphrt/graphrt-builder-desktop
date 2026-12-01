@@ -659,3 +659,167 @@ async fn live_online_copy_answers_only_from_its_knowledge() {
     assert!(!answers[3].contains("free tasting before"), "the prompt's made-up tasting: {}", answers[3]);
     assert!(!answers[4].contains("accept paypal"), "the prompt's made-up PayPal: {}", answers[4]);
 }
+
+/// One question, two steps: `failover` writes with OpenAI and has Azure OpenAI as its backup
+/// model, `direct` writes with Azure OpenAI. `OPENAI_BASE_URL` is declared so the test can point
+/// the online copy's OpenAI at an address that answers 503 (an outage).
+const FAILOVER_FLOW: &str = r#"
+version: "1"
+name: failover-check
+env:
+  - { name: OPENAI_BASE_URL, type: string }
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables: [{ variable: question, type: paragraph, required: true }]
+    - id: failover
+      type: llm
+      title: Main OpenAI, backup Azure
+      model:
+        provider: openai
+        name: gpt-4o-mini
+        fallbacks: [{ provider: azure-openai, name: __DEPLOYMENT__ }]
+      prompt_template:
+        - { role: user, text: "{{#start.question#}}" }
+    - id: direct
+      type: llm
+      title: Azure directly
+      model: { provider: azure-openai, name: __DEPLOYMENT__ }
+      prompt_template:
+        - { role: user, text: "{{#start.question#}}" }
+    - id: end
+      type: end
+      outputs:
+        - { variable: failover, value_selector: [failover, text] }
+        - { variable: direct, value_selector: [direct, text] }
+  edges:
+    - { source: start, target: failover }
+    - { source: failover, target: direct }
+    - { source: direct, target: end }
+"#;
+
+/// Needs `GRAPHRT_LIVE_CLI` (a released `graphrt` whose deploy capabilities list
+/// `model_fallbacks` and `azure-openai`, 0.8.0 or later), `FLY_API_TOKEN`, `OPENAI_API_KEY`,
+/// `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_CHAT_DEPLOYMENT` and
+/// `GRAPHRT_LIVE_OUTAGE_URL` (an https address answering 503 to any POST, the online copy's
+/// OpenAI base URL). Puts the agent online on Fly.io through the app's own path, asks once,
+/// reads the run's events, prints what each step answered and which model, then takes it
+/// offline. No key or endpoint is printed.
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "manual: needs a released graphrt CLI, Fly.io, OpenAI and Azure OpenAI"]
+async fn live_online_copy_fails_over_to_azure_and_writes_with_azure() {
+    let temp = tempfile::tempdir().unwrap();
+    let (service, db, credentials, _menu) = live_service(&temp);
+    let deployment = required("AZURE_OPENAI_CHAT_DEPLOYMENT");
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Failover check".into(),
+            kind: AgentKind::Task,
+            description: "Answers one question with a main model and a backup".into(),
+            flow_yaml: FAILOVER_FLOW.replace("__DEPLOYMENT__", &deployment),
+        })
+        .unwrap();
+    db.create_release(
+        &agent.id,
+        crate::storage::quality::NewRelease {
+            agent_version: agent.current_version,
+            notes: "Live check".into(),
+            check_id: None,
+            passed: None,
+            total: None,
+            required_percent: 80,
+            override_reason: Some("live check of backup models online".into()),
+        },
+    )
+    .unwrap();
+    let service = service.with_cli_executable(PathBuf::from(required("GRAPHRT_LIVE_CLI")));
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, &required("OPENAI_API_KEY")).unwrap();
+    credentials.set_api_key(crate::credentials::ModelProvider::AzureOpenai, &required("AZURE_OPENAI_API_KEY")).unwrap();
+    let settings = crate::azure_openai::AzureOpenAiSettings::from_input(
+        &required("AZURE_OPENAI_ENDPOINT"),
+        std::slice::from_ref(&deployment),
+        None,
+        None,
+    )
+    .unwrap();
+    crate::azure_openai::save(&db, &settings).unwrap();
+    credentials.set_workflow_secret("OPENAI_BASE_URL", &required("GRAPHRT_LIVE_OUTAGE_URL")).unwrap();
+    let token = serde_json::json!({ "token": required("FLY_API_TOKEN") }).to_string();
+    credentials.set_deploy_secret("account:fly", &token).unwrap();
+
+    // What the check says with these tools: nothing is left on this computer.
+    let report = service.check_compatibility(&agent, &[], false).unwrap();
+    for item in &report.items {
+        println!("check: {:?} {} — {}", item.level, item.title, item.detail);
+    }
+    assert!(report.ready);
+    assert!(report.items.iter().all(|item| !["model:fallbacks", "model:azure-openai"].contains(&item.id.as_str())));
+
+    let options = DeployOptions {
+        provider: DeployProvider::Fly,
+        mode: DeployMode::ScaleToZero,
+        area: ServerArea::Asia,
+        image: None,
+        features: OnlineFeatures::default(),
+        cloud_place: None,
+        region: None,
+    };
+    let online = service.deploy(&agent.id, options, &[], &report).await;
+    let outcome = async {
+        let online = online.map_err(|error| error.to_string())?;
+        let url = online.view.deployment.url.clone().ok_or("no address")?;
+        let key = online.api_key.clone().ok_or("no API key")?;
+        let workflow = online.workflow.clone().unwrap_or_else(|| "agent".into());
+        println!("online ({workflow}), runtime {:?}", online.view.deployment.runtime_version);
+        let client = reqwest::Client::new();
+        let base = url.trim_end_matches('/').to_owned();
+        let response: serde_json::Value = client
+            .post(format!("{base}/v1/workflows/{workflow}/runs"))
+            .bearer_auth(&key)
+            .json(&serde_json::json!({
+                "inputs": { "question": "Reply with one word: the capital of France." },
+                "stream": false
+            }))
+            .timeout(std::time::Duration::from_secs(180))
+            .send()
+            .await
+            .map_err(|error| error.to_string())?
+            .json()
+            .await
+            .map_err(|error| error.to_string())?;
+        println!("status: {}", response.get("status").cloned().unwrap_or_default());
+        println!("outputs: {}", response.get("outputs").cloned().unwrap_or_default());
+        let run_id = response
+            .get("run_id")
+            .or_else(|| response.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| format!("no run id in {:?}", response.as_object().map(|o| o.keys().collect::<Vec<_>>())))?
+            .to_owned();
+        let events = client
+            .get(format!("{base}/v1/runs/{run_id}/events"))
+            .bearer_auth(&key)
+            .timeout(std::time::Duration::from_secs(60))
+            .send()
+            .await
+            .map_err(|error| error.to_string())?
+            .text()
+            .await
+            .map_err(|error| error.to_string())?;
+        let failovers: Vec<&str> = events.lines().filter(|line| line.contains("model_failover")).collect();
+        for line in &failovers {
+            println!("event: {}", line.trim_start_matches("data:").trim());
+        }
+        Ok::<_, String>((response, failovers.iter().map(|line| (*line).to_owned()).collect::<Vec<_>>()))
+    }
+    .await;
+    let removed = service.manage(&agent.id, crate::deploy::cli::ManageAction::Remove).await;
+    println!("taken offline: {:?}", removed.map(|view| view.is_none()));
+    let (response, failovers) = outcome.unwrap();
+    let outputs = &response["outputs"];
+    assert!(outputs["failover"].as_str().unwrap_or_default().contains("Paris"), "{outputs}");
+    assert!(outputs["direct"].as_str().unwrap_or_default().contains("Paris"), "{outputs}");
+    assert_eq!(failovers.len(), 1, "only the OpenAI step failed over: {failovers:?}");
+    assert!(failovers[0].contains("azure-openai") && failovers[0].contains("503"), "{}", failovers[0]);
+}
