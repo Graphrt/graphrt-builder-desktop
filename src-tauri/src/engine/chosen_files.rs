@@ -12,6 +12,9 @@
 //! [`ChosenFilesResolver`] (the `local_file` resolver of every run) reads only
 //! those, so a file reference that did not come from the user cannot read
 //! anything from disk.
+//!
+//! An agent whose steps work on files with tools gets a copy of each chosen file in its
+//! workspace instead ([`copy_file_inputs_to_workspace`]): those tools see nothing else.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -22,6 +25,8 @@ use graphrt_core::file::{ChainResolver, FileBytes, FileError, FileResolver};
 use graphrt_core::value::{File, FileKind, FileTransfer};
 use graphrt_core::{IndexMap, Value};
 
+use crate::agent_files::abilities::FlowFileUse;
+use crate::agent_files::{FileAbilities, FileAccess};
 use crate::error::{AppError, AppResult};
 use crate::flow;
 
@@ -163,6 +168,67 @@ fn kind_and_mime_type(extension: &str) -> (FileKind, Option<&'static str>) {
         "mov" => (FileKind::Video, Some("video/quicktime")),
         _ => (FileKind::Custom, None),
     }
+}
+
+/// Copies the files chosen for the flow's file inputs into the agent's workspace, when a
+/// step of the flow works on files with tools (`files/*`, `image/*`): those tools only
+/// see the workspace, never a path on this computer. Each chosen file is stored as
+/// `uploads/<name>` with the checks of a chat attachment (`crate::agent_files`), and the
+/// input becomes that workspace file, so `uploads/{{#start.<input>#}}` is the path the
+/// tools take. Other flows keep the chosen files where they are.
+///
+/// # Errors
+/// `InvalidInput` naming the input when the agent does not take that kind of file, or
+/// it cannot be stored (too large, no room left).
+pub(super) async fn copy_file_inputs_to_workspace(
+    access: &FileAccess,
+    flow_yaml: &str,
+    inputs: &mut IndexMap<String, Value>,
+) -> AppResult<()> {
+    let file_use = FlowFileUse::of(flow_yaml);
+    if !(file_use.file_tools || file_use.image_tools) {
+        return Ok(());
+    }
+    let abilities = file_use.abilities();
+    for flow_input in flow::summarize_flow(flow_yaml)?.inputs {
+        if file_input_kind(&flow_input.input_type).is_none() {
+            continue;
+        }
+        let Some(value) = inputs.get(&flow_input.name) else { continue };
+        let copied = match value {
+            Value::File(file) => Value::from(copy_one(access, abilities, &flow_input.label, file).await?),
+            Value::Array(items) => {
+                let mut copied_items = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    copied_items.push(match item {
+                        Value::File(file) => Value::from(copy_one(access, abilities, &flow_input.label, file).await?),
+                        other => other.clone(),
+                    });
+                }
+                Value::array(copied_items)
+            }
+            _ => continue,
+        };
+        inputs.insert(flow_input.name, copied);
+    }
+    Ok(())
+}
+
+/// The workspace copy of one chosen file; a file that is not a chosen local file is kept.
+async fn copy_one(access: &FileAccess, abilities: FileAbilities, label: &str, file: &File) -> AppResult<File> {
+    let (FileTransfer::LocalFile, Some(reference)) = (file.transfer, file.reference.as_deref()) else {
+        return Ok(file.clone());
+    };
+    let real_path = PathBuf::from(reference);
+    if !was_chosen(&real_path) {
+        return Err(AppError::InvalidInput(format!("{label}: only files chosen in graphrt can be read")));
+    }
+    access
+        .files
+        .store_run_input_file(&access.scope, abilities, real_path)
+        .await
+        .map(|attached| attached.value)
+        .map_err(|problem| AppError::InvalidInput(format!("{label}: {} ({problem})", file.name)))
 }
 
 /// Allows the files a stored run started with again (resuming after a restart).

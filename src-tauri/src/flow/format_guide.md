@@ -35,7 +35,9 @@ Edges never cross into or out of an iteration/loop body.
 ```yaml
 variables:
   - { variable: area, type: text-input, required: true, label: Area to search }
-  # types: text-input, paragraph, select (+ options), number, checkbox, json
+  # types: text-input, paragraph, select (+ options), number, checkbox, json,
+  #   file (one file the person picks each run), file-list (several files)
+  - { variable: sales, type: file, required: true, label: Sales spreadsheet }
 ```
 
 `end` - run outputs:

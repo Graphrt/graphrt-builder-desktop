@@ -393,6 +393,9 @@ impl Planning<'_> {
         if let Some(reason) = coverage::out_of_reach(&plan.job_words, !self.operations.is_empty()) {
             return Err(PlanProblem::OutOfReach(reason));
         }
+        if let Some(reason) = coverage::file_input(&plan.inputs) {
+            return Err(PlanProblem::OutOfReach(reason));
+        }
         plan.job = match (self.description, self.previous) {
             (Some(description), _) => plan::quotable(description),
             (None, Some(previous)) => previous.job.clone(),

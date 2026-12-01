@@ -26,6 +26,7 @@
 pub(crate) mod diff;
 pub mod edit_lock;
 mod extract;
+mod file_inputs;
 mod guided;
 pub mod history;
 mod kind;
@@ -376,6 +377,8 @@ async fn draft_until_valid(
         let flow_yaml = whole_response::read_whole_responses(flow_yaml);
         // Plugin settings declared as the agent's own secrets would stop every run.
         let flow_yaml = unused_env::drop_unused_env(unused_env::tidy_plugin_fields(flow_yaml));
+        // `type: file-input` and the like are graphrt's `file` / `file-list`.
+        let flow_yaml = file_inputs::name_file_input_types(flow_yaml);
         let explanation = live::opening_text(&reply);
         let proposed_hosts = extract::proposed_trusted_hosts(&explanation);
         let trust = DraftTrust { trusted_hosts, proposed_hosts: &proposed_hosts, agents };
@@ -481,6 +484,10 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
     // graphrt looks a tool up only when the step runs: an invented agent or file tool
     // ("agents/csv_reader", "documents/create_pptx") compiles and fails the first run.
     if let Some(problem) = flow::find_unknown_tools(flow_yaml, trust.agents).map_err(|error| error.to_string())? {
+        return Err(problem);
+    }
+    // File tools only see the agent's workspace: a file the person gives is a `file` input.
+    if let Some(problem) = file_inputs::file_paths_as_text(flow_yaml) {
         return Err(problem);
     }
     let template_problems = flow::find_template_problems(flow_yaml).map_err(|error| error.to_string())?;

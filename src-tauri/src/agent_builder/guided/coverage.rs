@@ -165,6 +165,38 @@ pub(super) fn out_of_reach(words: &JobWords, has_offered_operations: bool) -> Op
     }
 }
 
+/// Words of an input's name or label that say the person gives a file, not text.
+const FILE_INPUT_WORDS: &[&str] = &[
+    "file",
+    "files",
+    "filepath",
+    "path",
+    "folder",
+    "xlsx",
+    "excel",
+    "spreadsheet",
+    "pdf",
+    "attachment",
+    "attachments",
+    "upload",
+    "berkas",
+    "lampiran",
+];
+
+/// Why the job needs the full workflow format when a plan input is a file the person gives
+/// ("Excel summary file path"): a plan has no `file` input and no step that reads one, and a
+/// small model does not always quote the job's file words ([`out_of_reach`]). `None` when
+/// every input is text.
+///
+/// @example an input labelled "Transactions CSV file" gives `Some("the job works on files")`.
+pub(super) fn file_input(inputs: &[PlanInput]) -> Option<&'static str> {
+    let names_a_file = |text: &str| words(text).iter().any(|word| FILE_INPUT_WORDS.contains(&word.as_str()));
+    inputs
+        .iter()
+        .any(|input| names_a_file(&input.name) || names_a_file(&input.label))
+        .then_some("the job works on files")
+}
+
 /// A sentence for the model when its own words say the job sends something and no step
 /// does; `None` when the plan does what it says.
 /// A step only counts when its operation sends (`sends` says which do): a plan whose only
@@ -408,6 +440,24 @@ mod tests {
         assert!(out_of_reach(&job_words("", "", "", "the file I attach"), true).unwrap().contains("files"));
         assert!(out_of_reach(&job_words("post it to Slack", "", "", ""), false).unwrap().contains("no operation"));
         assert_eq!(out_of_reach(&job_words("post it to Slack", "every day", "", ""), true), None);
+    }
+
+    #[test]
+    fn an_input_for_a_file_needs_the_full_format() {
+        let input = |name: &str, label: &str| PlanInput {
+            name: name.into(),
+            label: label.into(),
+            long_text: false,
+            value: String::new(),
+        };
+        assert_eq!(file_input(&[input("city", "City"), input("notes", "Meeting notes")]), None);
+        for file in [
+            input("summary_path", "Excel summary"),
+            input("data", "Transactions CSV file"),
+            input("laporan", "Lokasi berkas laporan"),
+        ] {
+            assert_eq!(file_input(&[input("city", "City"), file.clone()]), Some("the job works on files"), "{file:?}");
+        }
     }
 
     #[test]
