@@ -193,37 +193,34 @@ A release starts by itself when a version bump reaches `main`; nobody pushes a t
      `latest.json` and `SHA256SUMS`;
    - macOS (universal `.dmg` and `.app.tar.gz`), signed and notarized, added to the
      same draft (and to `latest.json` and `SHA256SUMS`) when its job finishes.
-5. Review the draft on GitHub (keep "What's new" to short bullets in plain language,
-   since the readers are mostly not engineers, and keep every
-   `<!-- name:start -->` / `<!-- name:end -->` marker as is) and publish it by hand;
-   the workflow never publishes. Installed apps pick the update up from
+5. The last job of the run (`publish`) publishes the release once it is complete:
+   `scripts/publish-release.sh` (rules in `scripts/release-ready.py`, tested) requires
+   every Windows and Linux bundle with its `.sig`, `latest.json` for this version with
+   every updater platform, and `SHA256SUMS` over all files. macOS is in it when the macOS
+   job attached it (then `latest.json` must list `darwin-*` too); when that job failed,
+   waited more than two hours for a runner (the run is then cancelled) or has no Apple
+   secrets, the release is published with Windows and Linux only and its notes say macOS
+   is not in this release. Nobody publishes by hand. Installed apps pick the update up from
    `releases/latest/download/latest.json` within six hours (or right away with
-   Settings > Updates > Check for updates).
+   Settings > Updates > Check for updates). So the notes are final when the release PR
+   merges: keep "What's new" in `CHANGELOG.md` to short bullets in plain language, since
+   the readers are mostly not engineers.
 
-Under "Download" the draft has one block per platform. A platform whose build is
-missing says **not in this release yet**, and the summary of the workflow run says why.
-macOS does not hold the other platforms back, so check its block before publishing:
+When `publish` refuses (a Windows or Linux build failed, `latest.json` incomplete), the
+release stays a draft and the run summary says why. "Re-run failed jobs" on the run, or
+re-run the Release workflow from the Actions tab with the tag (`v0.2.1`): it reuses the
+draft and rebuilds every platform. The `macos_runner` input switches between Intel
+(`macos-26-intel`, the default) and Apple silicon (`macos-latest`) runners when one of
+them has no capacity.
 
-- **The Apple secrets are not set** (see below): the macOS job is skipped. An app
-  that is not signed and notarized is never attached.
-- **The macOS job failed, or waited more than two hours for a runner** (the run is
-  then cancelled): the draft stays complete for Windows and Linux.
-
-Either publish without macOS and add it later, or add it first:
-
-- Re-run the Release workflow from the Actions tab with the tag (`v0.2.1`). It reuses
-  the draft, keeps your edits of the notes and rebuilds every platform. The
-  `macos_runner` input switches between Intel (`macos-26-intel`, the default) and
-  Apple silicon (`macos-latest`) runners when one of them has no capacity.
-  "Re-run failed jobs" on the run does the same for only the jobs that failed.
-- Or build on a Mac with the backup script, which signs, notarizes and adds the Apple
-  silicon build to the draft or to the published release:
-  ```bash
-  git checkout v0.2.1
-  scripts/changelog-section.sh 0.2.1 > /tmp/notes.md
-  scripts/release-macos-local.sh 0.2.1 /tmp/notes.md --draft
-  ```
-  Without `--draft` the script publishes the release; its header lists what it needs.
+macOS left out of a published release can only be added from a Mac with the backup script
+(the workflow never changes a published release):
+```bash
+git checkout v0.2.1
+scripts/changelog-section.sh 0.2.1 > /tmp/notes.md
+scripts/release-macos-local.sh 0.2.1 /tmp/notes.md
+```
+Its header lists what it needs.
 
 Other things to know:
 
