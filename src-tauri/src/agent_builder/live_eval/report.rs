@@ -84,7 +84,10 @@ fn shellexpand_home(raw: &str) -> String {
 /// The dataset file an input most likely asks for, by its name, label and type.
 fn file_for(asked_for: &str, data: &Path) -> PathBuf {
     let pick = |name: &str| data.join(name);
-    if asked_for.contains("ppt") || asked_for.contains("deck") || asked_for.contains("template") && asked_for.contains("slide") {
+    if asked_for.contains("ppt")
+        || asked_for.contains("deck")
+        || asked_for.contains("template") && asked_for.contains("slide")
+    {
         pick("aurora-mbr-2026-09.pptx")
     } else if asked_for.contains("csv") || asked_for.contains("transaksi") || asked_for.contains("transaction") {
         pick("raw-transactions.csv")
@@ -101,11 +104,16 @@ fn file_for(asked_for: &str, data: &Path) -> PathBuf {
 fn report_inputs(flow_yaml: &str, data: &Path) -> serde_json::Value {
     let mut inputs = serde_json::Map::new();
     let Ok(summary) = flow::summarize_flow(flow_yaml) else { return json!({}) };
-    let all_files: Vec<String> = ["template-detail-report.xlsx", "monthly-segment-campaign.xlsx", "raw-transactions.csv",
-        "sku-2026-10.parquet", "aurora-mbr-2026-09.pptx"]
-        .iter()
-        .map(|name| data.join(name).display().to_string())
-        .collect();
+    let all_files: Vec<String> = [
+        "template-detail-report.xlsx",
+        "monthly-segment-campaign.xlsx",
+        "raw-transactions.csv",
+        "sku-2026-10.parquet",
+        "aurora-mbr-2026-09.pptx",
+    ]
+    .iter()
+    .map(|name| data.join(name).display().to_string())
+    .collect();
     for input in summary.inputs {
         let asked_for = format!("{} {}", input.name, input.label).to_lowercase();
         let mentions = |words: &[&str]| words.iter().any(|word| asked_for.contains(word));
@@ -118,10 +126,15 @@ fn report_inputs(flow_yaml: &str, data: &Path) -> serde_json::Value {
             "checkbox" => json!(true),
             "select" => json!(input.options.first().cloned().unwrap_or_default()),
             _ if mentions(&["folder", "dir", "lokasi", "location"]) => json!(data.display().to_string()),
-            _ if mentions(&["file", "excel", "xlsx", "csv", "sheet", "deck", "ppt", "parquet", "summary", "transa"]) => {
+            _ if mentions(&[
+                "file", "excel", "xlsx", "csv", "sheet", "deck", "ppt", "parquet", "summary", "transa",
+            ]) =>
+            {
                 json!(file_for(&asked_for, data).display().to_string())
             }
-            _ if mentions(&["output", "hasil", "save"]) => json!(data.parent().unwrap_or(data).join("out").display().to_string()),
+            _ if mentions(&["output", "hasil", "save"]) => {
+                json!(data.parent().unwrap_or(data).join("out").display().to_string())
+            }
             _ if mentions(&["path"]) => json!(data.display().to_string()),
             _ if mentions(&["month", "bulan", "period", "periode"]) => json!("2026-10"),
             _ if mentions(&["brand", "merek"]) => json!("Aurora Run"),
@@ -222,7 +235,10 @@ async fn run_report(
         match current.status {
             RunStatus::Running if started.elapsed() > REPORT_RUN_TIMEOUT => {
                 let _ = runs.abort_run(&run.id);
-                return Ok((run.id, Outcome { status: "timeout".into(), error: None, outputs: json!(null), questions, seconds }));
+                return Ok((
+                    run.id,
+                    Outcome { status: "timeout".into(), error: None, outputs: json!(null), questions, seconds },
+                ));
             }
             RunStatus::Running => {}
             RunStatus::Succeeded => {
@@ -247,7 +263,8 @@ async fn run_report(
                     let answer = match question.tool_call.as_ref() {
                         Some(call) => json!({"approvals": {call.call_id.clone(): true}}),
                         None => {
-                            let approving = ["approve", "send", "yes", "confirm", "continue", "proceed", "ok", "lanjut"];
+                            let approving =
+                                ["approve", "send", "yes", "confirm", "continue", "proceed", "ok", "lanjut"];
                             let action = question
                                 .actions
                                 .iter()
@@ -297,8 +314,9 @@ async fn live_eval_report() {
         Err(_) => (0..BRIEFS.len()).collect(),
     };
     let data = data_dir();
-    let out_root = PathBuf::from(shellexpand_home(&std::env::var("GRAPHRT_REPORT_OUT").expect("set GRAPHRT_REPORT_OUT")))
-        .join(&model_name);
+    let out_root =
+        PathBuf::from(shellexpand_home(&std::env::var("GRAPHRT_REPORT_OUT").expect("set GRAPHRT_REPORT_OUT")))
+            .join(&model_name);
     let EvalSetup { builder, credentials, .. } = eval_setup(&model_name);
     force_path_from_env();
     let app_data = tempfile::tempdir().unwrap();
@@ -320,15 +338,16 @@ async fn live_eval_report() {
                 Ok(agent) => agent,
                 Err(error) => {
                     std::fs::write(dir.join("build.txt"), format!("BUILD-FAIL {build_seconds}s\n{error}\n")).unwrap();
-                    println!("[{model_name}] b{index} a{attempt} BUILD-FAIL {build_seconds}s {}", first_line(&error.to_string()));
+                    println!(
+                        "[{model_name}] b{index} a{attempt} BUILD-FAIL {build_seconds}s {}",
+                        first_line(&error.to_string())
+                    );
                     continue;
                 }
             };
             std::fs::write(dir.join("flow.yaml"), &agent.flow_yaml).unwrap();
-            let history = db
-                .list_builder_messages(&agent.id)
-                .map(|messages| format!("{messages:#?}"))
-                .unwrap_or_default();
+            let history =
+                db.list_builder_messages(&agent.id).map(|messages| format!("{messages:#?}")).unwrap_or_default();
             std::fs::write(
                 dir.join("build.txt"),
                 format!("BUILT {build_seconds}s kind={:?} name={}\n{history}\n", agent.kind, agent.name),
@@ -342,7 +361,8 @@ async fn live_eval_report() {
             std::fs::write(dir.join("inputs.json"), serde_json::to_string_pretty(&inputs).unwrap()).unwrap();
             let files_dir = tempfile::tempdir().unwrap();
             let agent_files = Arc::new(AgentFiles::new(files_dir.path()));
-            let runs = RunManager::new(db.clone(), credentials.clone(), Arc::new(QuietSink)).with_agent_files(agent_files.clone());
+            let runs = RunManager::new(db.clone(), credentials.clone(), Arc::new(QuietSink))
+                .with_agent_files(agent_files.clone());
             match run_report(&db, &runs, &plugins, &agent, inputs, &data, &out).await {
                 Ok((run_id, outcome)) => {
                     let events = db.list_run_events(&run_id).unwrap_or_default();
@@ -365,7 +385,8 @@ async fn live_eval_report() {
                     );
                 }
                 Err(problem) => {
-                    std::fs::write(dir.join("run.json"), json!({"status": "harness", "error": problem}).to_string()).unwrap();
+                    std::fs::write(dir.join("run.json"), json!({"status": "harness", "error": problem}).to_string())
+                        .unwrap();
                     println!("[{model_name}] b{index} a{attempt} RUN-HARNESS {}", first_line(&problem));
                 }
             }
