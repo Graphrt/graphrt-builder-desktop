@@ -7,12 +7,14 @@ name: Release
 # workflow, which is why tagging and building are one workflow.) Pushing a tag by hand
 # still works, and a manual run rebuilds an existing tag or tags the selected branch.
 #
-# The result is always a DRAFT GitHub Release: Windows (x64: .msi + NSIS .exe), Linux (x64
+# The run builds a DRAFT GitHub Release: Windows (x64: .msi + NSIS .exe), Linux (x64
 # and arm64: .AppImage, .deb, .rpm) and macOS (universal .dmg), the updater signatures,
-# latest.json and SHA256SUMS, with the CHANGELOG.md section as its notes. A maintainer
-# reviews the draft and publishes it by hand; nothing here publishes. Installed apps read
-# `releases/latest/download/latest.json`, so an update reaches users only then.
-# See CONTRIBUTING.md > Releasing.
+# latest.json and SHA256SUMS, with the CHANGELOG.md section as its notes. The last job
+# (`publish`) publishes it once it is complete (scripts/publish-release.sh checks every
+# Windows and Linux bundle, latest.json and SHA256SUMS): with macOS when the macOS job
+# attached it, without macOS when that job failed, had no runner or has no Apple secrets.
+# Installed apps read `releases/latest/download/latest.json`, so an update reaches users
+# from then on. See CONTRIBUTING.md > Releasing.
 #
 # macOS never holds the other platforms back: the draft is completed for Windows and
 # Linux first (job `finalize`) and says "macOS: not in this release yet" until the macOS
@@ -331,7 +333,7 @@ jobs:
           {
             echo "## Draft release $RELEASE_TAG"
             echo
-            echo "Review and publish by hand: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases"
+            echo "The job \"publish\" publishes it when it is complete: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases"
             echo
             for platform in linux windows; do
               if grep -qx "missing: $platform" finalize.log; then
@@ -342,7 +344,7 @@ jobs:
             done
             case "$MACOS_MODE" in
               signed) echo "- macOS: not attached yet. The job \"$MACOS_JOB_NAME\" attaches it, signed and notarized, when it finishes; until then the notes say macOS is not in this release." ;;
-              *) echo "- **macOS: NOT in the draft** (Apple signing secrets are not set). Publishing now ships Windows and Linux only. Add macOS with the secrets and a re-run for this tag, or from a Mac with \`scripts/release-macos-local.sh\`." ;;
+              *) echo "- **macOS: NOT in the draft** (Apple signing secrets are not set). The release is published with Windows and Linux only. Add macOS with the secrets and a re-run for this tag, or from a Mac with \`scripts/release-macos-local.sh\`." ;;
             esac
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -556,3 +558,35 @@ jobs:
             echo
             echo "Universal app, signed with Developer ID and notarized. The draft is complete: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Publishes the draft once it is complete. Windows and Linux must all be there; macOS is
+  # included when its job attached it (then latest.json must list it too) and skipped when
+  # that job failed, never got a runner or was not run. A failed check leaves the draft for
+  # a re-run of the failed jobs; nothing half complete is published.
+  publish:
+    name: publish the release
+    timeout-minutes: 10
+    needs: [prepare, build, finalize, macos, finalize-macos]
+    if: >-
+      always() && needs.prepare.outputs.release == 'true' &&
+      needs.build.result == 'success' && needs.finalize.result == 'success' &&
+      (needs.prepare.outputs.macos != 'signed' || needs.macos.result != 'success' ||
+       needs.finalize-macos.result == 'success')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      MACOS_ATTACHED: ${{ needs.prepare.outputs.macos == 'signed' && needs.macos.result == 'success' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+      - name: Publish
+        run: |
+          if [ "$MACOS_ATTACHED" = "true" ]; then
+            scripts/publish-release.sh "$RELEASE_TAG" --require-macos
+          else
+            echo "::warning::macOS is not in release $RELEASE_TAG (its job did not attach it); publishing Windows and Linux."
+            scripts/publish-release.sh "$RELEASE_TAG"
+          fi
+          echo "Published $RELEASE_TAG: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
