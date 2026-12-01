@@ -130,6 +130,7 @@ fn online_support(abilities: &cli::CliAbilities) -> OnlineSupport {
     OnlineSupport {
         azure_openai: builds(crate::credentials::ModelProvider::AzureOpenai),
         deepseek: builds(crate::credentials::ModelProvider::Deepseek),
+        bedrock: builds(crate::credentials::ModelProvider::Bedrock),
         azure_openai_embedder: abilities.host_azure_openai_embedder,
         model_fallbacks: abilities.model_fallbacks,
         helpers: abilities.helpers_in_bundle,
@@ -151,6 +152,16 @@ pub(crate) const AZURE_OPENAI_NEEDS_NEWER_TOOLS: &str =
 pub(crate) const DEEPSEEK_NEEDS_NEWER_TOOLS: &str =
     "The installed graphrt tools can't use DeepSeek online yet: keep this agent on this computer, or switch its AI \
      steps to another connected AI service";
+
+/// Why an agent that writes with Amazon Bedrock cannot go online with the installed tools.
+pub(crate) const BEDROCK_NEEDS_NEWER_TOOLS: &str =
+    "The installed graphrt tools can't use Amazon Bedrock online yet: keep this agent on this computer, or switch its \
+     AI steps to another connected AI service";
+
+/// Why an agent that writes with Amazon Bedrock (or keeps a backup there) cannot go on AWS Lambda.
+pub(crate) const BEDROCK_NOT_ON_LAMBDA: &str =
+    "AWS Lambda can't take your AWS access key for Amazon Bedrock: put this agent online on Fly.io or Google Cloud, \
+     or switch its AI steps to another connected AI service";
 
 /// Why an agent whose knowledge is searched with Azure OpenAI cannot go online with the installed tools.
 pub(crate) const AZURE_OPENAI_EMBEDDINGS_NEED_NEWER_TOOLS: &str =
@@ -1209,6 +1220,7 @@ impl DeployService {
             &summary.env,
             &Self::plugin_settings(requirements),
             crate::azure_openai::load(&self.db).as_ref(),
+            crate::bedrock::load(&self.db).as_ref(),
         )
     }
 
@@ -1263,6 +1275,17 @@ impl DeployService {
         if !online.deepseek {
             connected_api_providers.retain(|provider| *provider != crate::credentials::ModelProvider::Deepseek);
         }
+        // Amazon Bedrock likewise: a switch target only where the online copy builds it.
+        let bedrock = crate::credentials::ModelProvider::Bedrock;
+        if online.bedrock
+            && !connected_api_providers.contains(&bedrock)
+            && crate::credentials::is_provider_ready(&self.credentials, &self.db, bedrock)?
+        {
+            connected_api_providers.push(bedrock);
+        }
+        if !online.bedrock {
+            connected_api_providers.retain(|provider| *provider != bedrock);
+        }
         let facts = CompatibilityFacts {
             model_providers: summary.model_providers.clone(),
             plugins: requirements
@@ -1296,6 +1319,8 @@ impl DeployService {
             uses_azure_openai: self
                 .uses_model_provider(&online_copy, crate::credentials::ModelProvider::AzureOpenai)?,
             uses_deepseek: self.uses_model_provider(&online_copy, crate::credentials::ModelProvider::Deepseek)?,
+            uses_bedrock: self.uses_model_provider(&online_copy, crate::credentials::ModelProvider::Bedrock)?,
+            bedrock_backups_online: self.has_backup_on(&online_copy, crate::credentials::ModelProvider::Bedrock)?,
             uses_azure_openai_embeddings: crate::knowledge::bundle::uses_azure_openai_embeddings(
                 &self.db,
                 &online_copy,
@@ -1761,6 +1786,11 @@ impl DeployService {
         // A server image too old for what the agent file carries is refused before anything
         // goes online (it would fail its start and be rolled back).
         self.refuse_image_too_old(&self.db.released_agent(agent_id)?, options.provider, options.image.as_deref())?;
+        // Before AWS is asked anything: Lambda cannot take the key of an agent's Bedrock models.
+        if options.provider == DeployProvider::Aws {
+            let online = self.online_agent(&self.db.released_agent(agent_id)?)?;
+            self.refuse_bedrock_on_lambda(&online, options.provider)?;
+        }
         let executable = self.require_cli()?;
         // Only the release in use goes online, never an unreleased draft.
         let agent = self.db.released_agent(agent_id)?;
@@ -2628,6 +2658,11 @@ impl DeployService {
             if !support.deepseek && self.uses_model_provider(&online, ModelProvider::Deepseek)? {
                 return Err(AppError::InvalidInput(DEEPSEEK_NEEDS_NEWER_TOOLS.into()));
             }
+            let uses_bedrock = self.uses_model_provider(&online, ModelProvider::Bedrock)?;
+            if !support.bedrock && uses_bedrock {
+                return Err(AppError::InvalidInput(BEDROCK_NEEDS_NEWER_TOOLS.into()));
+            }
+            self.refuse_bedrock_on_lambda(&online, provider)?;
             if !support.azure_openai_embedder
                 && crate::knowledge::bundle::uses_azure_openai_embeddings(&self.db, &online)?
             {
@@ -2649,6 +2684,32 @@ impl DeployService {
         let name = provider.registry_name();
         for agent in std::iter::once(online).chain(&helpers) {
             if crate::flow::summarize_flow(&agent.flow_yaml)?.model_providers.iter().any(|known| known == name) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// AWS Lambda refuses `AWS_*` keys, so an online copy that writes with Amazon Bedrock (or keeps
+    /// a backup there) cannot go there.
+    fn refuse_bedrock_on_lambda(&self, online: &Agent, provider: DeployProvider) -> AppResult<()> {
+        use crate::credentials::ModelProvider;
+        if provider == DeployProvider::Aws
+            && (self.uses_model_provider(online, ModelProvider::Bedrock)?
+                || self.has_backup_on(online, ModelProvider::Bedrock)?)
+        {
+            return Err(AppError::InvalidInput(BEDROCK_NOT_ON_LAMBDA.into()));
+        }
+        Ok(())
+    }
+
+    /// Whether the online copy `online` (or a helper its agent file carries) keeps a backup model
+    /// on `provider`.
+    fn has_backup_on(&self, online: &Agent, provider: crate::credentials::ModelProvider) -> AppResult<bool> {
+        let (helpers, _) = self.helpers_or_problem(online)?;
+        let name = provider.registry_name();
+        for agent in std::iter::once(online).chain(&helpers) {
+            if crate::model_fallbacks::fallback_providers(&agent.flow_yaml)?.iter().any(|known| known == name) {
                 return Ok(true);
             }
         }

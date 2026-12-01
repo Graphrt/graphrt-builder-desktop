@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::azure_openai::AzureOpenAiSettings;
+use crate::bedrock::BedrockSettings;
 use crate::credentials::{CredentialStore, ModelProvider};
 use crate::error::AppResult;
 use crate::flow::FlowEnvVar;
@@ -80,6 +81,7 @@ pub fn provider_key_env_name(provider: ModelProvider) -> Option<&'static str> {
         ModelProvider::Gemini => Some("GEMINI_API_KEY"),
         ModelProvider::Deepseek => Some("DEEPSEEK_API_KEY"),
         ModelProvider::AzureOpenai => Some(crate::azure_openai::API_KEY_ENV),
+        ModelProvider::Bedrock => Some(crate::bedrock::SECRET_ACCESS_KEY_ENV),
         _ => None,
     }
 }
@@ -110,6 +112,7 @@ pub fn keys_to_copy(
     env: &[FlowEnvVar],
     plugins: &[PluginSettings],
     azure_openai: Option<&AzureOpenAiSettings>,
+    bedrock: Option<&BedrockSettings>,
 ) -> AppResult<Vec<KeyToCopy>> {
     let mut keys: Vec<KeyToCopy> = Vec::new();
     let mut push = |key: KeyToCopy| {
@@ -123,15 +126,25 @@ pub fn keys_to_copy(
             continue;
         };
         let Some(env_name) = provider_key_env_name(provider) else { continue };
+        let friendly_name = if provider == ModelProvider::Bedrock {
+            "Your AWS secret access key".to_owned()
+        } else {
+            format!("Your {} key", super::compatibility::api_provider_display_name(provider))
+        };
         push(KeyToCopy {
             env_name: env_name.to_owned(),
-            friendly_name: format!("Your {} key", super::compatibility::api_provider_display_name(provider)),
+            friendly_name,
             purpose: "So it can write answers".into(),
             source: KeySource::ProviderKey(provider),
             is_saved: credentials.read_provider_key_for_deploy(provider)?.is_some(),
         });
         if provider == ModelProvider::AzureOpenai {
             for key in azure_openai_settings_to_copy(azure_openai) {
+                push(key);
+            }
+        }
+        if provider == ModelProvider::Bedrock {
+            for key in bedrock_settings_to_copy(bedrock) {
                 push(key);
             }
         }
@@ -188,6 +201,26 @@ fn azure_openai_settings_to_copy(settings: Option<&AzureOpenAiSettings>) -> Vec<
     keys
 }
 
+/// Amazon Bedrock's access key id and region: the online copy builds the provider from them and
+/// the secret access key (`AWS_*`, graphrt's `bedrock` provider). Not secret, but sent the same way.
+fn bedrock_settings_to_copy(settings: Option<&BedrockSettings>) -> Vec<KeyToCopy> {
+    let setting = |env_name: &str, friendly_name: &str, value: Option<&str>| KeyToCopy {
+        env_name: env_name.to_owned(),
+        friendly_name: friendly_name.to_owned(),
+        purpose: "So it can reach your Amazon Bedrock models".into(),
+        source: KeySource::Setting(value.unwrap_or_default().to_owned()),
+        is_saved: value.is_some(),
+    };
+    vec![
+        setting(
+            crate::bedrock::ACCESS_KEY_ID_ENV,
+            "Your AWS access key ID",
+            settings.map(|settings| settings.access_key_id.as_str()),
+        ),
+        setting(crate::bedrock::REGION_ENV, "Your AWS region", settings.map(|settings| settings.region.as_str())),
+    ]
+}
+
 /// Reads one key's value from the keychain (deploy time only).
 pub fn read_key_value(credentials: &CredentialStore, key: &KeyToCopy) -> AppResult<Option<String>> {
     match &key.source {
@@ -223,6 +256,7 @@ mod tests {
             &[env("SHOP_TOKEN", false), env("OPTIONAL_FLAG", true)],
             &plugins,
             None,
+            None,
         )
         .unwrap();
         let names: Vec<&str> = keys.iter().map(|key| key.env_name.as_str()).collect();
@@ -244,7 +278,7 @@ mod tests {
             api_version: None,
             embedding_deployment: None,
         };
-        let keys = keys_to_copy(&credentials, &["azure-openai".into()], &[], &[], Some(&settings)).unwrap();
+        let keys = keys_to_copy(&credentials, &["azure-openai".into()], &[], &[], Some(&settings), None).unwrap();
         let names: Vec<&str> = keys.iter().map(|key| key.env_name.as_str()).collect();
         assert_eq!(names, ["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"]);
         assert_eq!(keys[0].friendly_name, "Your Azure OpenAI key");
@@ -254,14 +288,32 @@ mod tests {
         assert!(!format!("{:?}", keys.iter().map(KeyToCopy::view).collect::<Vec<_>>()).contains("azure-secret"));
 
         settings.api_version = Some("preview".into());
-        let keys = keys_to_copy(&credentials, &["azure-openai".into()], &[], &[], Some(&settings)).unwrap();
+        let keys = keys_to_copy(&credentials, &["azure-openai".into()], &[], &[], Some(&settings), None).unwrap();
         assert_eq!(keys.last().map(|key| key.env_name.as_str()), Some("AZURE_OPENAI_API_VERSION"));
         assert_eq!(read_key_value(&credentials, &keys[2]).unwrap().as_deref(), Some("preview"));
 
         // Without a connection the endpoint is missing, so the check blocks.
-        let keys = keys_to_copy(&credentials, &["azure-openai".into()], &[], &[], None).unwrap();
+        let keys = keys_to_copy(&credentials, &["azure-openai".into()], &[], &[], None, None).unwrap();
         assert!(!keys[1].is_saved);
         assert_eq!(read_key_value(&credentials, &keys[1]).unwrap(), None);
+    }
+
+    #[test]
+    fn bedrock_copies_its_secret_access_key_id_and_region() {
+        let credentials = CredentialStore::in_memory();
+        credentials.set_api_key(ModelProvider::Bedrock, "aws-secret").unwrap();
+        let settings = BedrockSettings::from_input("us-east-1", "AKIAEXAMPLE012345678", &[]).unwrap();
+        let keys = keys_to_copy(&credentials, &["bedrock".into()], &[], &[], None, Some(&settings)).unwrap();
+        let names: Vec<&str> = keys.iter().map(|key| key.env_name.as_str()).collect();
+        assert_eq!(names, ["AWS_SECRET_ACCESS_KEY", "AWS_ACCESS_KEY_ID", "AWS_REGION"]);
+        assert_eq!(keys[0].friendly_name, "Your AWS secret access key");
+        assert!(keys.iter().all(|key| key.is_saved));
+        let values: Vec<Option<String>> = keys.iter().map(|key| read_key_value(&credentials, key).unwrap()).collect();
+        assert_eq!(values, [Some("aws-secret".into()), Some("AKIAEXAMPLE012345678".into()), Some("us-east-1".into())]);
+        assert!(!format!("{:?}", keys.iter().map(KeyToCopy::view).collect::<Vec<_>>()).contains("aws-secret"));
+        // Without a connection the key id and region are missing, so the check blocks.
+        let keys = keys_to_copy(&credentials, &["bedrock".into()], &[], &[], None, None).unwrap();
+        assert!(!keys[1].is_saved && !keys[2].is_saved);
     }
 
     #[test]

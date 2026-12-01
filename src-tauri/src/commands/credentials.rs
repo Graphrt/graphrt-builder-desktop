@@ -38,6 +38,10 @@ pub fn delete_api_key(state: State<'_, AppState>, provider: ModelProvider) -> Ap
     if provider == ModelProvider::AzureOpenai {
         crate::azure_openai::clear(&state.db)?;
     }
+    // So do Bedrock's region, access key id and models.
+    if provider == ModelProvider::Bedrock {
+        crate::bedrock::clear(&state.db)?;
+    }
     state.model_catalog.forget(provider);
     Ok(())
 }
@@ -100,6 +104,58 @@ pub async fn connect_azure_openai(
     })
     .await?;
     state.model_catalog.forget(ModelProvider::AzureOpenai);
+    Ok(check)
+}
+
+/// What the Amazon Bedrock card sends: the AWS region, the access key id, the model ids and the
+/// secret access key, `None` (or blank) to keep the saved one while changing the rest.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BedrockInput {
+    pub region: String,
+    pub access_key_id: String,
+    #[serde(default)]
+    pub secret_access_key: Option<String>,
+    #[serde(default)]
+    pub models: Vec<String>,
+}
+
+/// "Connect" on the Amazon Bedrock card: asks every model one tiny question with the key, and
+/// saves the connection only when all answer. The secret goes to the keychain and is never
+/// returned; problems come back in the result for the card to word.
+///
+/// # Errors
+/// `InvalidInput` for a region, access key id or model id that cannot be used, or no secret
+/// (none pasted, none saved); keychain and settings failures.
+#[tauri::command]
+pub async fn connect_bedrock(
+    state: State<'_, AppState>,
+    input: BedrockInput,
+) -> AppResult<crate::bedrock::BedrockCheck> {
+    let settings = crate::bedrock::BedrockSettings::from_input(&input.region, &input.access_key_id, &input.models)?;
+    let pasted = input.secret_access_key.map(|secret| secret.trim().to_owned()).filter(|secret| !secret.is_empty());
+    let secret = match &pasted {
+        Some(secret) => secret.clone(),
+        None => {
+            let credentials = state.credentials.clone();
+            run_blocking(move || credentials.read_api_key(ModelProvider::Bedrock))
+                .await?
+                .ok_or_else(|| AppError::InvalidInput("Paste the secret access key of your AWS access key".into()))?
+        }
+    };
+    let check = crate::bedrock::check(&settings, &secret).await;
+    if !check.ok {
+        return Ok(check);
+    }
+    let (credentials, db) = (state.credentials.clone(), state.db.clone());
+    run_blocking(move || {
+        if let Some(secret) = pasted {
+            credentials.set_api_key(ModelProvider::Bedrock, &secret)?;
+        }
+        crate::bedrock::save(&db, &settings)
+    })
+    .await?;
+    state.model_catalog.forget(ModelProvider::Bedrock);
     Ok(check)
 }
 

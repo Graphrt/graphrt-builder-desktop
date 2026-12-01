@@ -63,6 +63,7 @@ pub(super) fn provider_display_name(provider: &str) -> String {
         "gemini" => "Gemini".into(),
         "deepseek" => "DeepSeek".into(),
         "azure-openai" => "Azure OpenAI".into(),
+        "bedrock" => "Amazon Bedrock".into(),
         "ollama" => "Ollama".into(),
         other => match crate::local_cli::LocalCli::from_provider_name(other) {
             Some(cli) => cli.display_name().into(),

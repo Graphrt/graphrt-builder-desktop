@@ -5,6 +5,8 @@ import { sampleCredentialsBackend } from './sampleBackend/credentials'
 import type {
   AzureCheck,
   AzureOpenAiInput,
+  BedrockCheck,
+  BedrockInput,
   OllamaCheck,
   InstallableModelProvider,
   LocalCliCheckResult,
@@ -39,6 +41,19 @@ export function deleteApiKey(provider: ModelProvider): Promise<void> {
 export function connectAzureOpenAi(input: AzureOpenAiInput): Promise<AzureCheck> {
   if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.connectAzureOpenAi(input)
   return callBackend('connect_azure_openai', { input })
+}
+
+/**
+ * "Connect" on the Amazon Bedrock card: the backend asks every model one tiny question with the
+ * key, and saves the connection only when all answer (the secret goes to the keychain).
+ *
+ * @param input - Region, access key ID, secret (null keeps the saved one), model IDs (BedrockInput)
+ * @returns What Bedrock said, `ok` when saved (Promise<BedrockCheck>)
+ * @throws BackendError - `invalid_input` for a region, access key ID or model ID that cannot be used, or no secret
+ */
+export function connectBedrock(input: BedrockInput): Promise<BedrockCheck> {
+  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.connectBedrock(input)
+  return callBackend('connect_bedrock', { input })
 }
 
 /**

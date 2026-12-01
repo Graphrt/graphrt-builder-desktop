@@ -31,10 +31,20 @@ const LIST_PRICES: &[(&str, &str, f64, f64)] = &[
     ("gemini", "gemini-3.8-flash", 1.50, 7.50),
     ("gemini", "gemini-2.5-flash", 0.30, 2.50),
     ("gemini", "gemini-2.5-pro", 1.25, 10.00),
+    // Amazon Bedrock bills Claude at Anthropic's list price; the ids are its inference profiles
+    // (`us.`, `eu.`, `global.`) and the plain model id.
+    ("bedrock", "us.anthropic.claude-haiku-4-5-20251001-v1:0", 1.00, 5.00),
+    ("bedrock", "eu.anthropic.claude-haiku-4-5-20251001-v1:0", 1.00, 5.00),
+    ("bedrock", "global.anthropic.claude-haiku-4-5-20251001-v1:0", 1.00, 5.00),
+    ("bedrock", "anthropic.claude-haiku-4-5-20251001-v1:0", 1.00, 5.00),
+    ("bedrock", "us.anthropic.claude-sonnet-4-6", 3.00, 15.00),
+    ("bedrock", "eu.anthropic.claude-sonnet-4-6", 3.00, 15.00),
+    ("bedrock", "global.anthropic.claude-sonnet-4-6", 3.00, 15.00),
+    ("bedrock", "anthropic.claude-sonnet-4-6", 3.00, 15.00),
 ];
 
 /// Providers that bill per token (the others run on this computer and cost nothing).
-const PAID_PROVIDERS: [&str; 3] = ["openai", "anthropic", "gemini"];
+const PAID_PROVIDERS: [&str; 4] = ["openai", "anthropic", "gemini", "bedrock"];
 
 /// Whether models of `provider` cost money (an API provider, not a model on this computer).
 pub fn is_paid_provider(provider: &str) -> bool {
@@ -84,6 +94,9 @@ mod tests {
         let usage = graphrt_core::Usage { prompt_tokens: 1_000, completion_tokens: 1_000, total_tokens: 2_000 };
         assert_eq!(price.cost_micros(&usage), 750);
         assert!(has_list_price("anthropic", "claude-haiku-5-5"));
+        assert!(has_list_price("bedrock", crate::bedrock::DEFAULT_MODELS[0]));
+        assert!(has_list_price("bedrock", crate::bedrock::DEFAULT_MODELS[1]));
+        assert!(is_paid_provider("bedrock"));
         assert!(!has_list_price("ollama", "llama3.2"));
     }
 }

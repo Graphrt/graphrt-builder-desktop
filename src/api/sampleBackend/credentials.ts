@@ -6,6 +6,9 @@ import type {
   AzureCheck,
   AzureOpenAiInput,
   AzureOpenAiSettings,
+  BedrockCheck,
+  BedrockInput,
+  BedrockSettings,
   OllamaCheck,
   InstallableModelProvider,
   LocalCliCheckResult,
@@ -43,6 +46,8 @@ interface SampleCredentialsState {
   welcomeChoice: WelcomeChoice | null
   /** The connected Azure OpenAI resource (its key is dropped, as for the other providers). */
   azureOpenai: AzureOpenAiSettings | null
+  /** The connected Amazon Bedrock account (its secret is dropped, as for the other providers). */
+  bedrock: BedrockSettings | null
 }
 
 interface SampleSavedSecret {
@@ -61,6 +66,7 @@ function createInitialState(): SampleCredentialsState {
     enabledLocalClis: new Set<LocalCliProvider>(),
     welcomeChoice: null,
     azureOpenai: null,
+    bedrock: null,
   }
 }
 
@@ -173,6 +179,35 @@ function storeApiKey(provider: ModelProvider, apiKey: string): void {
 function removeApiKey(provider: ModelProvider): void {
   credentialsState.configuredProviders.delete(provider)
   if (provider === 'azure-openai') credentialsState.azureOpenai = null
+  if (provider === 'bedrock') credentialsState.bedrock = null
+}
+
+/**
+ * Pretends to ask Bedrock like the backend does: a secret containing "wrong" is refused, a model
+ * containing "missing" is unknown, one containing "denied" may not be used by the key.
+ *
+ * @throws BackendError - `invalid_input` for a blank region or access key ID, or no secret
+ */
+function connectSampleBedrock(input: BedrockInput): BedrockCheck {
+  const region = requireText(input.region, 'Type the AWS region, e.g. us-east-1').toLowerCase()
+  const accessKeyId = requireText(input.accessKeyId, 'Paste the access key ID of your AWS access key')
+  const secret = input.secretAccessKey?.trim() ?? ''
+  if (!secret && !credentialsState.configuredProviders.has('bedrock')) {
+    throw new BackendError('invalid_input', 'Paste the secret access key of your AWS access key')
+  }
+  const listed = [...new Set(input.models.map((id) => id.trim()).filter((id) => id.length > 0))]
+  const models = listed.length > 0 ? listed : ['us.anthropic.claude-haiku-4-5-20251001-v1:0', 'us.anthropic.claude-sonnet-4-6']
+  if (secret.includes('wrong')) return { ok: false, problems: [{ kind: 'key_rejected' }], reachableModels: [] }
+  const problems: BedrockCheck['problems'] = []
+  for (const model of models) {
+    if (model.includes('missing')) problems.push({ kind: 'model_not_found', model, message: 'The provided model identifier is invalid.' })
+    if (model.includes('denied')) problems.push({ kind: 'no_model_access', model, message: 'not authorized to perform bedrock:InvokeModel' })
+  }
+  const reachableModels = models.filter((model) => !model.includes('missing') && !model.includes('denied'))
+  if (problems.length > 0) return { ok: false, problems, reachableModels }
+  credentialsState.configuredProviders.add('bedrock')
+  credentialsState.bedrock = { region, accessKeyId, models }
+  return { ok: true, problems: [], reachableModels }
 }
 
 /**
@@ -223,8 +258,16 @@ function listStatuses(): ProviderStatus[] {
     azureOpenai: azure,
     localCli: null,
   }
+  const bedrock = credentialsState.bedrock
+  const bedrockStatus: ProviderStatus = {
+    provider: 'bedrock',
+    configured: bedrock !== null && credentialsState.configuredProviders.has('bedrock'),
+    baseUrl: null,
+    bedrock,
+    localCli: null,
+  }
   const localCliStatuses = localCliProviderOrder.map(readLocalCliProviderStatus)
-  return [...keyedStatuses, azureStatus, { provider: 'ollama', configured: true, baseUrl: credentialsState.ollamaBaseUrl, localCli: null }, ...localCliStatuses]
+  return [...keyedStatuses, azureStatus, bedrockStatus, { provider: 'ollama', configured: true, baseUrl: credentialsState.ollamaBaseUrl, localCli: null }, ...localCliStatuses]
 }
 
 function readLocalCliProviderStatus(provider: LocalCliProvider): ProviderStatus {
@@ -399,6 +442,8 @@ const sampleModelIdsByProvider: Record<ModelProvider, AvailableModel[]> = {
   deepseek: listedModels(['deepseek-chat', 'deepseek-reasoner']),
   // The connected deployments are listed instead (see `listSampleAvailableModels`).
   'azure-openai': [],
+  // The connected model IDs are listed instead (see `listSampleAvailableModels`).
+  bedrock: [],
   ollama: listedModels(['llama3.2', 'qwen2.5:14b']),
   'claude-code-cli': [
     { id: 'default', displayName: 'CLI default' },
@@ -433,7 +478,9 @@ function listSampleAvailableModels(): ProviderModels[] {
       models:
         status.provider === 'azure-openai'
           ? listedModels(status.azureOpenai?.deployments ?? [])
-          : sampleModelIdsByProvider[status.provider].map((model) => ({ ...model })),
+          : status.provider === 'bedrock'
+            ? listedModels(status.bedrock?.models ?? [])
+            : sampleModelIdsByProvider[status.provider].map((model) => ({ ...model })),
       error: null,
     }))
 }
@@ -442,6 +489,7 @@ export const sampleCredentialsBackend = {
   setApiKey: (provider: ModelProvider, apiKey: string): Promise<void> => respondWith(() => storeApiKey(provider, apiKey)),
   deleteApiKey: (provider: ModelProvider): Promise<void> => respondWith(() => removeApiKey(provider)),
   connectAzureOpenAi: (input: AzureOpenAiInput): Promise<AzureCheck> => respondWith(() => connectSampleAzureOpenAi(input)),
+  connectBedrock: (input: BedrockInput): Promise<BedrockCheck> => respondWith(() => connectSampleBedrock(input)),
   listProviderStatuses: (_refresh = false): Promise<ProviderStatus[]> => respondWith(listStatuses),
   setLocalCliEnabled: (provider: LocalCliProvider, enabled: boolean): Promise<ProviderStatus> =>
     respondWith(() => storeLocalCliEnabled(provider, enabled)),

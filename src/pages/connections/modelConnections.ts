@@ -1,6 +1,6 @@
 import { isDesktopApp } from '@/api/client'
 import { getCredentialStoreShortName } from '@/lib/platform'
-import type { AzureOpenAiSettings, LocalCliStatus, ModelChoice, ModelProvider, ProviderStatus } from '@/api/types'
+import type { AzureOpenAiSettings, BedrockSettings, LocalCliStatus, ModelChoice, ModelProvider, ProviderStatus } from '@/api/types'
 import { listModelCardTemplates } from '@/pages/connections/modelCardTemplates'
 import type { Connection } from '@/api/appConnectionTypes'
 import { isLocalCliProvider, modelProviderNames } from '@/lib/settings'
@@ -16,6 +16,8 @@ export interface ModelConnection extends Connection {
   localCli: LocalCliStatus | null
   /** Azure OpenAI's endpoint and deployments once connected; null for the others. */
   azureOpenai: AzureOpenAiSettings | null
+  /** Amazon Bedrock's region, access key ID and models once connected; null for the others. */
+  bedrock: BedrockSettings | null
 }
 
 function isModelProvider(connectionId: string): connectionId is ModelProvider {
@@ -35,6 +37,7 @@ function describeProviderLocation(status: ProviderStatus): string {
   if (status.provider === 'ollama') return status.baseUrl ?? messages().connections.localServer
   if (isLocalCliProvider(status.provider)) return status.localCli?.version ?? messages().connections.onThisComputer
   if (status.azureOpenai) return describeAzureConnection(status.azureOpenai)
+  if (status.bedrock) return describeBedrockConnection(status.bedrock)
   return messages().connections.keyInCredentialstoreshortname(getCredentialStoreShortName())
 }
 
@@ -48,6 +51,17 @@ export function describeAzureConnection(settings: AzureOpenAiSettings): string {
   const host = settings.endpoint.replace(/^https?:\/\//, '')
   const t = messages().connections
   return t.azureConnectedTo(host, t.azureDeploymentCount(settings.deployments.length))
+}
+
+/**
+ * "us-east-1 · 2 models": where a connected Amazon Bedrock is, without its key.
+ *
+ * @param settings - The connected account (BedrockSettings)
+ * @returns One line for the card (string)
+ */
+export function describeBedrockConnection(settings: BedrockSettings): string {
+  const t = messages().connections
+  return t.bedrockConnectedTo(settings.region, t.bedrockModelCount(settings.models.length))
 }
 
 function describeConnectedLabel(provider: ModelProvider, isDefault: boolean): string {
@@ -76,7 +90,7 @@ export function buildModelConnections(
     const state: Connection['state'] = !status.configured ? 'available' : status.provider === defaultModel?.provider ? 'default' : 'connected'
     const isDefault = state === 'default'
     // Azure OpenAI always says which resource and how many deployments: the design has no text for it.
-    const usesDesignText = useDesignText && !isLocalCliProvider(status.provider) && status.provider !== 'azure-openai'
+    const usesDesignText = useDesignText && !isLocalCliProvider(status.provider) && status.provider !== 'azure-openai' && status.provider !== 'bedrock'
     return [
       {
         ...template,
@@ -84,6 +98,7 @@ export function buildModelConnections(
         usesApiKey: status.provider !== 'ollama' && !isLocalCliProvider(status.provider),
         localCli: status.localCli ?? null,
         azureOpenai: status.azureOpenai ?? null,
+        bedrock: status.bedrock ?? null,
         state,
         connectedLabel: describeConnectedLabel(status.provider, isDefault),
         connectedDescription: usesDesignText ? template.connectedDescription : describeConnectedProvider(status, defaultModel, isDefault),

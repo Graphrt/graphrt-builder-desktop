@@ -70,6 +70,10 @@ pub struct CompatibilityFacts {
     pub uses_azure_openai: bool,
     /// The agent or a helper it takes along writes with DeepSeek.
     pub uses_deepseek: bool,
+    /// The agent or a helper it takes along writes with Amazon Bedrock (a main model).
+    pub uses_bedrock: bool,
+    /// The online copy keeps a backup model on Amazon Bedrock.
+    pub bedrock_backups_online: bool,
     /// A knowledge base the agent uses is embedded with Azure OpenAI.
     pub uses_azure_openai_embeddings: bool,
     /// Backup models (`provider/model`) of the agent and its helpers that the online copy
@@ -102,6 +106,9 @@ pub struct OnlineSupport {
     /// The online copy builds DeepSeek from `DEEPSEEK_API_KEY` (`model_providers` lists
     /// `deepseek`, graphrt#221). Older tools read no such key, so a DeepSeek agent had no model.
     pub deepseek: bool,
+    /// The online copy builds Amazon Bedrock from the keys it is given (`model_providers` lists
+    /// `bedrock`), on Fly.io and Google Cloud Run (AWS Lambda refuses `AWS_*` keys).
+    pub bedrock: bool,
     /// The online copy fills an Azure OpenAI embedder of the agent's knowledge from its own
     /// Azure resource (`host_embedders` lists `azure-openai`, graphrt#221).
     pub azure_openai_embedder: bool,
@@ -119,6 +126,7 @@ pub fn fallback_runs_online(provider: &str, online: OnlineSupport) -> bool {
     match provider {
         p if p == ModelProvider::AzureOpenai.registry_name() => online.azure_openai,
         p if p == ModelProvider::Deepseek.registry_name() => online.deepseek,
+        p if p == ModelProvider::Bedrock.registry_name() => online.bedrock,
         _ => true,
     }
 }
@@ -203,6 +211,7 @@ pub fn api_provider_display_name(provider: ModelProvider) -> &'static str {
         ModelProvider::Gemini => "Google Gemini",
         ModelProvider::Deepseek => "DeepSeek",
         ModelProvider::AzureOpenai => "Azure OpenAI",
+        ModelProvider::Bedrock => "Amazon Bedrock",
         _ => provider.registry_name(),
     }
 }
@@ -334,6 +343,7 @@ pub fn check_compatibility(facts: &CompatibilityFacts) -> CompatibilityReport {
     items.extend(facts.keys.iter().map(key_item));
     items.extend(azure_openai_item(facts));
     items.extend(deepseek_item(facts));
+    items.extend(bedrock_item(facts));
     items.extend(azure_openai_embeddings_item(facts));
     items.extend(fallbacks_item(facts));
     items.extend(ability_items(facts));
@@ -420,6 +430,34 @@ fn deepseek_item(facts: &CompatibilityFacts) -> Option<CompatibilityItem> {
             "Whether DeepSeek works online is checked once the graphrt tools are downloaded",
         )
     })
+}
+
+/// Amazon Bedrock online: only with tools that build it from the keys they are given, and not on
+/// AWS Lambda (which refuses `AWS_*` keys), which the deploy refuses with its own words.
+fn bedrock_item(facts: &CompatibilityFacts) -> Option<CompatibilityItem> {
+    if facts.online.bedrock && (facts.uses_bedrock || facts.bedrock_backups_online) {
+        return Some(CompatibilityItem {
+            id: "model:bedrock".into(),
+            level: CompatibilityLevel::Info,
+            title: "Amazon Bedrock works online on Fly.io and Google Cloud".into(),
+            detail: "AWS Lambda can't take your AWS access key, so choose Fly.io or Google Cloud to put this agent \
+                     online."
+                .into(),
+            fix: None,
+            fix_label: None,
+        });
+    }
+    if !facts.uses_bedrock || facts.online.bedrock {
+        return None;
+    }
+    Some(needs_newer_tools_item(
+        "model:bedrock",
+        facts.online,
+        "Amazon Bedrock only works on this computer for now",
+        "The installed graphrt tools can't use Amazon Bedrock online yet. Keep this agent on this computer, or switch \
+         its AI steps to another AI service you've connected.",
+        "Whether Amazon Bedrock works online is checked once the graphrt tools are downloaded",
+    ))
 }
 
 /// Backup models left on this computer: the online copy answers with its main models only.
@@ -1068,5 +1106,38 @@ mod tests {
         for id in ["model:azure-openai", "model:deepseek", "knowledge:azure-openai", "model:fallbacks"] {
             assert!(!ids.contains(&id), "{id} in {ids:?}");
         }
+    }
+
+    #[test]
+    fn bedrock_goes_online_only_with_tools_that_build_it_and_never_on_lambda() {
+        let levels = |facts: &CompatibilityFacts| {
+            check_compatibility(facts)
+                .items
+                .into_iter()
+                .filter(|item| item.id == "model:bedrock")
+                .map(|item| item.level)
+                .collect::<Vec<_>>()
+        };
+        let older = CompatibilityFacts { uses_bedrock: true, ..CompatibilityFacts::default() };
+        assert_eq!(levels(&older), [CompatibilityLevel::Blocker]);
+        assert!(!check_compatibility(&older).ready);
+        let later = CompatibilityFacts {
+            online: OnlineSupport { tools_missing: true, ..OnlineSupport::default() },
+            ..older.clone()
+        };
+        assert_eq!(levels(&later), [CompatibilityLevel::Info]);
+        // Tools that build it: ready, with a word about Lambda.
+        let newer = OnlineSupport { bedrock: true, model_fallbacks: true, ..OnlineSupport::default() };
+        let supported = CompatibilityFacts { online: newer, ..older };
+        assert_eq!(levels(&supported), [CompatibilityLevel::Info]);
+        assert!(check_compatibility(&supported).ready);
+        let backup_only =
+            CompatibilityFacts { online: newer, bedrock_backups_online: true, ..CompatibilityFacts::default() };
+        assert_eq!(levels(&backup_only), [CompatibilityLevel::Info]);
+        assert!(levels(&CompatibilityFacts { online: newer, ..CompatibilityFacts::default() }).is_empty());
+        // A Bedrock backup goes online only with tools that build Bedrock.
+        assert!(fallback_runs_online("bedrock", newer));
+        assert!(!fallback_runs_online("bedrock", OnlineSupport { model_fallbacks: true, ..OnlineSupport::default() }));
+        assert_eq!(api_provider_display_name(ModelProvider::Bedrock), "Amazon Bedrock");
     }
 }

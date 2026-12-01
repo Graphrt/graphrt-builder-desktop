@@ -8,6 +8,7 @@
 //! | Gemini    | `GET …/v1beta/models` (generateContent)    |
 //! | DeepSeek  | `GET https://api.deepseek.com/v1/models`   |
 //! | Azure OpenAI | the deployments people connected (settings, no request) |
+//! | Amazon Bedrock | the model ids people connected (settings, no request) |
 //! | Ollama    | `GET <base_url>/api/tags` (pulled models)  |
 //! | Local CLIs (Claude Code, Codex, Gemini CLI, …) | the CLI itself, no usage spent (`local_cli::list_models`) |
 //!
@@ -43,12 +44,13 @@ const GEMINI_MODELS_URL: &str = "https://generativelanguage.googleapis.com/v1bet
 const DEEPSEEK_MODELS_URL: &str = "https://api.deepseek.com/v1/models";
 
 /// Providers in the order the picker lists them.
-const LISTED_PROVIDERS: [ModelProvider; 13] = [
+const LISTED_PROVIDERS: [ModelProvider; 14] = [
     ModelProvider::Openai,
     ModelProvider::Anthropic,
     ModelProvider::Gemini,
     ModelProvider::Deepseek,
     ModelProvider::AzureOpenai,
+    ModelProvider::Bedrock,
     ModelProvider::Ollama,
     ModelProvider::ClaudeCodeCli,
     ModelProvider::CodexCli,
@@ -136,6 +138,14 @@ impl ModelCatalog {
             // models, not deployments): the names they connected, in their order.
             if let Some(settings) = &status.azure_openai {
                 let models = settings.deployments.iter().map(|name| plain_model(name)).collect();
+                let list = ProviderModels { provider, models, error: None };
+                requests.push(Box::pin(futures::future::ready(list)) as BoxFuture<'_, ProviderModels>);
+                continue;
+            }
+            // Bedrock lists the model ids people connected (its catalog lists models the account
+            // may not be allowed to call, and newer Claude models answer only through profiles).
+            if let Some(settings) = &status.bedrock {
+                let models = settings.models.iter().map(|name| plain_model(name)).collect();
                 let list = ProviderModels { provider, models, error: None };
                 requests.push(Box::pin(futures::future::ready(list)) as BoxFuture<'_, ProviderModels>);
                 continue;
