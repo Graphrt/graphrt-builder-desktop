@@ -664,6 +664,7 @@ async fn live_online_copy_answers_only_from_its_knowledge() {
 /// model, `direct` writes with Azure OpenAI, `failover_gemini` writes with OpenAI and has Gemini
 /// as its backup, `gemini` writes with Gemini. `OPENAI_BASE_URL` is declared so the test can point
 /// the online copy's OpenAI at an address that answers 503 (an outage).
+#[cfg(unix)]
 const FAILOVER_FLOW: &str = r#"
 version: "1"
 name: failover-check
