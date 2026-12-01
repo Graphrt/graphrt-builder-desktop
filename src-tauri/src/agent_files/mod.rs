@@ -58,7 +58,7 @@ pub use self::abilities::FileAbilities;
 pub use self::cards::FileCard;
 pub use self::delivery::FilePreview;
 pub use self::intake::{AttachOutcome, AttachProblem, AttachedFile, PathOrigin};
-pub(crate) use self::wiring::{image_gate, FileAccess, FileWiring};
+pub(crate) use self::wiring::{built_in_tool_names, image_gate, FileAccess, FileWiring};
 use crate::error::{AppError, AppResult};
 
 /// Folder of the agents' workspaces inside the app data folder.

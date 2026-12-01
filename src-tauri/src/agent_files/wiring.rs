@@ -13,8 +13,9 @@
 
 use std::sync::Arc;
 
+use futures::FutureExt;
 use graphrt_core::file::{FileResolver, ImagePreparer};
-use graphrt_core::tool::ToolRegistry;
+use graphrt_core::tool::{ToolRegistry, ToolRuntime};
 use graphrt_docgen::DocumentTools;
 use graphrt_files::{FileTools, FileToolsConfig, Workspace, WorkspaceResolver};
 use graphrt_image::{ImageLimits, ImageTools, VisionPreparer};
@@ -75,6 +76,22 @@ impl FileAccess {
         }
         Ok(FileWiring { resolver: Some(workspace_resolver(view)), vision: file_use.vision })
     }
+}
+
+/// Names of the tools a built-in file provider (`files`, `documents`, `image`) offers a run,
+/// read from the same tools [`FileAccess::wire`] sets up (over an empty workspace in memory).
+/// `None` for any other provider, or when the tools cannot list themselves right away.
+pub(crate) fn built_in_tool_names(provider: &str) -> Option<Vec<String>> {
+    let view = Workspace::in_memory(super::workspace_limits());
+    let tools: Arc<dyn ToolRuntime> = match provider.trim() {
+        FILES_PROVIDER => Arc::new(FileTools::with_config(view, file_tools_config())),
+        DOCUMENTS_PROVIDER => Arc::new(DocumentTools::new(view)),
+        IMAGE_PROVIDER => Arc::new(ImageTools::new(view)),
+        _ => return None,
+    };
+    // These tools list a fixed set without waiting on anything.
+    let specs = tools.list().now_or_never()?.ok()?;
+    Some(specs.into_iter().map(|spec| spec.name).collect())
 }
 
 /// The file tools an agent gets: graphrt's defaults, without `delete` (an agent has no

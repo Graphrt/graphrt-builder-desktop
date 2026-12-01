@@ -68,6 +68,8 @@ const SCHEDULE_WORDS: &[&str] = &[
     "terjadwal",
     "harian",
     "mingguan",
+    "monthly",
+    "bulanan",
 ];
 
 /// Whether a new agent of `kind` (or a change to one) is planned on the guided path when
@@ -165,6 +167,38 @@ pub(super) fn out_of_reach(words: &JobWords, has_offered_operations: bool) -> Op
     }
 }
 
+/// Words of an input's name or label that say the person gives a file, not text.
+const FILE_INPUT_WORDS: &[&str] = &[
+    "file",
+    "files",
+    "filepath",
+    "path",
+    "folder",
+    "xlsx",
+    "excel",
+    "spreadsheet",
+    "pdf",
+    "attachment",
+    "attachments",
+    "upload",
+    "berkas",
+    "lampiran",
+];
+
+/// Why the job needs the full workflow format when a plan input is a file the person gives
+/// ("Excel summary file path"): a plan has no `file` input and no step that reads one, and a
+/// small model does not always quote the job's file words ([`out_of_reach`]). `None` when
+/// every input is text.
+///
+/// @example an input labelled "Transactions CSV file" gives `Some("the job works on files")`.
+pub(super) fn file_input(inputs: &[PlanInput]) -> Option<&'static str> {
+    let names_a_file = |text: &str| words(text).iter().any(|word| FILE_INPUT_WORDS.contains(&word.as_str()));
+    inputs
+        .iter()
+        .any(|input| names_a_file(&input.name) || names_a_file(&input.label))
+        .then_some("the job works on files")
+}
+
 /// A sentence for the model when its own words say the job sends something and no step
 /// does; `None` when the plan does what it says.
 /// A step only counts when its operation sends (`sends` says which do): a plan whose only
@@ -184,11 +218,21 @@ pub(super) fn missing_action(plan: &Plan, sends: impl Fn(&str) -> bool) -> Optio
 /// The plan's schedule, kept only when the job's own words ask for one: a small model adds
 /// "daily at 10" to jobs that never said when. Words that say when without a schedule
 /// mean every day at the usual hour.
+///
+/// When those words name how often in a way the plan's schedule disagrees with, the words
+/// win: the plan's `repeat` once had no "monthly", and a model wrote "every month" as
+/// "every Monday at 00:00".
 pub(super) fn checked_schedule(plan: &Plan) -> Option<Schedule> {
     if plan.job_words.when.is_empty() {
         return None;
     }
-    Some(plan.schedule.unwrap_or_else(Schedule::daily))
+    let from_words = schedule_in_words(&plan.job_words.when);
+    match (plan.schedule, from_words) {
+        (Some(planned), Some(said)) if planned.repeat != said.repeat && said.repeat != Repeat::Daily => Some(said),
+        (Some(planned), _) => Some(planned),
+        (None, Some(said)) => Some(said),
+        (None, None) => Some(Schedule::daily()),
+    }
 }
 
 /// The input for the text the person gives, added to a plan whose own words say the person
@@ -254,20 +298,32 @@ fn comparable(text: &str) -> String {
 }
 
 /// The schedule the description's own words give, for a plan that carries none: "every
-/// morning" is daily at 08:00. `None` when the description names no schedule.
+/// morning" is daily at 08:00, "every month" the 1st of the month at 08:00. `None` when the
+/// description names no schedule.
 pub(super) fn schedule_in_words(description: &str) -> Option<Schedule> {
     let words = words(description);
     let follows_each = |time_words: &[&str]| {
         words.windows(2).any(|pair| EACH_WORDS.contains(&pair[0].as_str()) && time_words.contains(&pair[1].as_str()))
     };
     let has = |candidates: &[&str]| words.iter().any(|word| candidates.contains(&word.as_str()));
-    let is_scheduled = has(SCHEDULE_WORDS) || follows_each(TIME_WORDS);
+    let is_scheduled = has(SCHEDULE_WORDS)
+        || follows_each(TIME_WORDS)
+        || has_phrase(&words, &[&["tiap", "awal", "bulan"], &["setiap", "awal", "bulan"]]);
     if !is_scheduled {
         return None;
     }
     let repeat = if has(&["hourly"]) || follows_each(&["hour", "jam"]) {
         Repeat::Hourly
-    } else if has(&["weekly", "mingguan"]) || follows_each(&["week", "minggu"]) {
+    } else if has(&["monthly", "bulanan"])
+        || follows_each(&["month", "bulan"])
+        || has_phrase(&words, &[&["tiap", "awal", "bulan"], &["setiap", "awal", "bulan"]])
+    {
+        Repeat::Monthly
+    } else if has(&["weekly", "mingguan"])
+        || follows_each(&["week", "minggu", "monday", "senin"])
+        || has_phrase(&words, &[&["tiap", "hari", "senin"], &["setiap", "hari", "senin"]])
+    {
+        // Weekly runs on Monday, so only Monday is a weekly day here.
         Repeat::Weekly
     } else if follows_each(&["weekday"]) {
         Repeat::Weekdays
@@ -411,6 +467,24 @@ mod tests {
     }
 
     #[test]
+    fn an_input_for_a_file_needs_the_full_format() {
+        let input = |name: &str, label: &str| PlanInput {
+            name: name.into(),
+            label: label.into(),
+            long_text: false,
+            value: String::new(),
+        };
+        assert_eq!(file_input(&[input("city", "City"), input("notes", "Meeting notes")]), None);
+        for file in [
+            input("summary_path", "Excel summary"),
+            input("data", "Transactions CSV file"),
+            input("laporan", "Lokasi berkas laporan"),
+        ] {
+            assert_eq!(file_input(&[input("city", "City"), file.clone()]), Some("the job works on files"), "{file:?}");
+        }
+    }
+
+    #[test]
     fn a_plan_whose_words_say_send_but_that_sends_nothing_is_sent_back() {
         let mut only_writes = plan_with(vec![write_step()]);
         assert_eq!(missing_action(&only_writes, |_| true), None);
@@ -466,6 +540,75 @@ mod tests {
         assert_eq!(schedule_in_words("Laporan mingguan penjualan"), Some(Schedule { repeat: Repeat::Weekly, hour: 8 }));
         assert_eq!(schedule_in_words("Write a reply to every complaint I paste"), None);
         assert_eq!(schedule_in_words("Translate a text"), None);
+    }
+
+    #[test]
+    fn a_month_is_monthly_never_monday() {
+        let monthly = Some(Schedule { repeat: Repeat::Monthly, hour: 8 });
+        for description in [
+            "Every month I make a CRM report per brand from our spreadsheets and transaction data: tables of \
+             numbers plus a written insight. Please automate it.",
+            "Make the sales report every month",
+            "Send me a monthly summary",
+            "Each month, total the invoices",
+            "At the start of every month, write the report",
+            "On the 1st of every month, write the report",
+            "Tiap bulan saya bikin report per brand dari spreadsheet",
+            "Setiap bulan rangkum transaksi",
+            "Tiap awal bulan saya bikin report penjualan",
+            "Setiap awal bulan kirim ringkasan",
+            "Buat laporan bulanan penjualan",
+        ] {
+            assert_eq!(schedule_in_words(description), monthly, "{description}");
+        }
+        assert_eq!(
+            schedule_in_words("Every month, in the evening, send the totals"),
+            Some(Schedule { repeat: Repeat::Monthly, hour: 17 })
+        );
+    }
+
+    #[test]
+    fn a_monday_is_still_weekly() {
+        let weekly = Some(Schedule { repeat: Repeat::Weekly, hour: 8 });
+        for description in [
+            "Every Monday send the team a summary",
+            "Each week list the open tasks",
+            "Tiap Senin kirim ringkasan tim",
+            "Setiap hari Senin kirim ringkasan",
+            "Tiap minggu rangkum tiket",
+        ] {
+            assert_eq!(schedule_in_words(description), weekly, "{description}");
+        }
+        assert_eq!(
+            schedule_in_words("Every weekday at the start of the day, list my meetings"),
+            Some(Schedule { repeat: Repeat::Weekdays, hour: 8 })
+        );
+        assert_eq!(schedule_in_words("Every day tell me the weather"), Some(Schedule::daily()));
+    }
+
+    #[test]
+    fn the_words_of_the_job_correct_a_plan_that_wrote_a_month_as_a_monday() {
+        let mut plan = plan_with(vec![write_step()]);
+        // What a model wrote for "Every month ..." when the plan had no "monthly".
+        plan.schedule = Some(Schedule { repeat: Repeat::Weekly, hour: 0 });
+        plan.job_words.when = "Every month".into();
+        assert_eq!(checked_schedule(&plan), Some(Schedule { repeat: Repeat::Monthly, hour: 8 }));
+        plan.job_words.when = "Tiap awal bulan".into();
+        assert_eq!(checked_schedule(&plan), Some(Schedule { repeat: Repeat::Monthly, hour: 8 }));
+        // A plan that agrees with the words keeps its own hour.
+        plan.schedule = Some(Schedule { repeat: Repeat::Monthly, hour: 9 });
+        assert_eq!(checked_schedule(&plan), Some(Schedule { repeat: Repeat::Monthly, hour: 9 }));
+        // No schedule in the plan: the words give one.
+        plan.schedule = None;
+        assert_eq!(checked_schedule(&plan), Some(Schedule { repeat: Repeat::Monthly, hour: 8 }));
+        // A real Monday stays as the plan wrote it.
+        plan.schedule = Some(Schedule { repeat: Repeat::Weekly, hour: 9 });
+        plan.job_words.when = "every Monday".into();
+        assert_eq!(checked_schedule(&plan), Some(Schedule { repeat: Repeat::Weekly, hour: 9 }));
+        // Words that say only "when" leave the plan's own repeat alone.
+        plan.schedule = Some(Schedule { repeat: Repeat::Weekdays, hour: 7 });
+        plan.job_words.when = "every morning".into();
+        assert_eq!(checked_schedule(&plan), Some(Schedule { repeat: Repeat::Weekdays, hour: 7 }));
     }
 
     #[test]

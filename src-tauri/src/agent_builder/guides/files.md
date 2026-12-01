@@ -16,3 +16,10 @@
 - Files the step makes are its `files` output. In a chatbot they are attached to the reply on their own. In
   any other agent add `{ variable: files, value_selector: [<agent step id>, files] }` to the `end` outputs so
   the run result offers them as downloads.
+- When the person gives the agent files each run ("every month I make a report from an Excel file and a
+  CSV"), declare one `start` input per file with `type: file` (or one `type: file-list` input for any number
+  of files) and a `label` saying which file it is; the person picks the file on the run form. Never ask for a
+  file path as text and never put a file path in an `env` value: the steps cannot open a path on this
+  computer. Give the `agent` step that reads them `tools: [files/*]`; each picked file is saved for it as
+  `uploads/<file name>`, so its `query` says where each one is, e.g. `Sales spreadsheet: uploads/{{#start.sales#}}`
+  (a `file-list` input reads `{{#start.files#}}`, a list of files each saved as `uploads/<its name>`).

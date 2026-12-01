@@ -12,6 +12,7 @@ import { AgentAbilitiesSection } from './abilities/AgentAbilitiesSection'
 import { AgentIdentityHeader } from './AgentIdentityHeader'
 import { AgentRequirementsList, type BuilderRequirement } from './AgentRequirementsList'
 import { BuilderStepCard } from './BuilderStepCard'
+import { testButtonLabel } from './testButtonLabel'
 import { AgentProjectCard } from '../import-project/AgentProjectCard'
 import { messages } from '@/i18n'
 import { withLocalizedLabels } from '@/i18n/localized'
@@ -64,12 +65,13 @@ const testPlayIcon = (
 )
 
 /**
- * History, Schedule and the primary "Test with 1 place" action. While plugins are not
+ * History, Schedule and the primary Test action (`testLabel`: "Test with 1 place" only for
+ * an agent that goes through places, "Test this agent" otherwise). While plugins are not
  * ready (`onTestBlocked` set), Test is a button that brings the chat's setup card up instead.
  * The Nodes view has its own Test in its toolbar (it runs on the canvas, with Validate and
  * the reason when it is off), so the header leaves it out there: one Test per view.
  */
-function BuilderHeaderActions({ agentId, onTestBlocked, showTest, isOnline }: { agentId: string; onTestBlocked?: () => void; showTest: boolean; isOnline: boolean }) {
+function BuilderHeaderActions({ agentId, onTestBlocked, showTest, isOnline, testLabel }: { agentId: string; onTestBlocked?: () => void; showTest: boolean; isOnline: boolean; testLabel: string }) {
   const testClassNames = `${headerLinkBaseClassNames} bg-ink !text-inverse hover:bg-ink-2`
   return (
     <div className="flex flex-wrap justify-end gap-2">
@@ -89,7 +91,7 @@ function BuilderHeaderActions({ agentId, onTestBlocked, showTest, isOnline }: { 
         <>
           <button type="button" aria-describedby="test-needs-plugins" onClick={onTestBlocked} className={joinClassNames(testClassNames, 'cursor-pointer border-0')}>
             {testPlayIcon}
-            {messages().builder.testWith1Place}
+            {testLabel}
           </button>
           <span id="test-needs-plugins" className="sr-only">
             {messages().builder.setUpThePluginsThisAgent}
@@ -98,7 +100,7 @@ function BuilderHeaderActions({ agentId, onTestBlocked, showTest, isOnline }: { 
       ) : (
         <Link to={agentPath('testRun', agentId)} className={testClassNames}>
           {testPlayIcon}
-          {messages().builder.testWith1Place}
+          {testLabel}
         </Link>
       )}
     </div>
@@ -130,13 +132,13 @@ function StepsTabContent({ flowSummary, flowSummaryError, highlightedStepIds, re
   )
 }
 
-function RunsTabContent({ agentId }: { agentId: string }) {
+function RunsTabContent({ agentId, testLabel }: { agentId: string; testLabel: string }) {
   return (
     <div className="flex flex-col items-start gap-3 rounded-xl border border-dashed border-line-strong bg-surface p-6">
       <span className="font-semibold">{messages().builder.noRunsYet}</span>
       <span className="text-body">{messages().builder.testItWithOnePlaceFirst}</span>
       <Link to={agentPath('testRun', agentId)} className="font-medium">
-        {messages().builder.testWith1Place}
+        {testLabel}
       </Link>
     </div>
   )
@@ -238,12 +240,13 @@ export function BuilderAgentPanel({
   const askBuilder = useAskBuilder()
   const deployment = useAgentDeployment(agent.id, agent.currentVersion)
   const onlineView = deployment.view
+  const testLabel = testButtonLabel(flowSummary)
 
   return (
     <section aria-label={messages().builder.agent} className={`box-border flex min-w-0 flex-[1_1_440px] flex-col bg-subtle ${splitPaneColumnClassName}`}>
       <header className={joinClassNames('box-border flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-line py-3', activeTab === 'nodes' ? 'px-4' : 'px-6')}>
         <BuilderTabList activeTab={activeTab} onSelect={setActiveTab} />
-        <BuilderHeaderActions agentId={agent.id} onTestBlocked={arePluginsReady === false ? onShowPluginSetup : undefined} showTest={activeTab !== 'nodes'} isOnline={onlineView !== null && onlineView.deployment.status !== 'failed'} />
+        <BuilderHeaderActions agentId={agent.id} onTestBlocked={arePluginsReady === false ? onShowPluginSetup : undefined} showTest={activeTab !== 'nodes'} isOnline={onlineView !== null && onlineView.deployment.status !== 'failed'} testLabel={testLabel} />
       </header>
 
       {activeTab === 'nodes' ? (
@@ -276,7 +279,7 @@ export function BuilderAgentPanel({
           {activeTab === 'steps' && <AgentAbilitiesSection agentId={agent.id} agentVersion={agent.currentVersion} onSaved={onAbilitiesSaved} />}
           {activeTab === 'steps' && <TrustedHostsSection agentId={agent.id} />}
           {activeTab === 'steps' && <AgentProjectCard agentId={agent.id} onReloaded={() => void onAgentRenamed?.()} />}
-          {activeTab === 'runs' && <RunsTabContent agentId={agent.id} />}
+          {activeTab === 'runs' && <RunsTabContent agentId={agent.id} testLabel={testLabel} />}
           {activeTab === 'source' && <SourceTabContent flowYaml={agent.flowYaml} />}
         </div>
       )}

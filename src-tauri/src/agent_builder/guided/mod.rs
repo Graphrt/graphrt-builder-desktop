@@ -393,6 +393,9 @@ impl Planning<'_> {
         if let Some(reason) = coverage::out_of_reach(&plan.job_words, !self.operations.is_empty()) {
             return Err(PlanProblem::OutOfReach(reason));
         }
+        if let Some(reason) = coverage::file_input(&plan.inputs) {
+            return Err(PlanProblem::OutOfReach(reason));
+        }
         plan.job = match (self.description, self.previous) {
             (Some(description), _) => plan::quotable(description),
             (None, Some(previous)) => previous.job.clone(),
@@ -541,7 +544,8 @@ impl Planning<'_> {
                 proposed_hosts.push(host.to_owned());
             }
         }
-        let trust = DraftTrust { trusted_hosts: self.trusted_hosts, proposed_hosts: &proposed_hosts };
+        // A plan has writing and lookup steps only: its document never calls an agent or a tool.
+        let trust = DraftTrust { trusted_hosts: self.trusted_hosts, proposed_hosts: &proposed_hosts, agents: &[] };
         let summary = validate_draft(&flow_yaml, self.builder, &trust)?;
         let mut explanation = plan.summary.clone();
         for host in &proposed_hosts {

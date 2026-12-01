@@ -24,6 +24,8 @@ use graphrt_llm::openai::{OpenAiConfig, OpenAiModel};
 use serde_json::json;
 
 use super::*;
+
+mod report;
 use crate::engine::{RunEventPayload, RunEventSink, RunManager};
 use crate::plugins::download::HttpsDownloader;
 use crate::plugins::events::PluginEventSink;
@@ -499,7 +501,9 @@ async fn full_document_build(db: &Database, builder: &BuilderModel, request: Bui
         Message::system(prompt::build_system_prompt(&builder.choice, &[], &request.description)),
         Message::user(prompt::build_request(&request.description, kind)),
     ];
-    let draft = draft_until_valid(builder, messages, &|_| {}, "Drafting the steps", &TrustedHosts::none()).await?;
+    let agents = super::callable_agents(db, None)?;
+    let draft =
+        draft_until_valid(builder, messages, &|_| {}, "Drafting the steps", &TrustedHosts::none(), &agents).await?;
     db.create_agent(NewAgent {
         name: "Eval".into(),
         kind,

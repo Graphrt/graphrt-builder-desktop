@@ -183,6 +183,28 @@ impl AgentFiles {
         Ok(card_of(&view, &stored))
     }
 
+    /// Stores a file the user chose for a run's `file` / `file-list` input as
+    /// `uploads/<safe name>` of `scope`, with the checks of an attachment, so the run's
+    /// file tools can read it. `real_path` was already checked and canonicalized by
+    /// `engine::chosen_files` (the user chose it in the app).
+    ///
+    /// # Errors
+    /// The [`AttachProblem`] that refused it.
+    pub async fn store_run_input_file(
+        &self,
+        scope: &FileScope,
+        abilities: FileAbilities,
+        real_path: PathBuf,
+    ) -> Result<AttachedFile, AttachProblem> {
+        let view = self.view(scope).map_err(|_| AttachProblem::NotStored)?;
+        let stored = read_check_and_store(&view, abilities, real_path).await?;
+        Ok(AttachedFile {
+            value: view.file_value(&stored),
+            card: card_of(&view, &stored),
+            path: stored.entry.path.to_string(),
+        })
+    }
+
     /// Removes an attached file that was not sent (the person took it off the message).
     /// Only files below `uploads/` of `scope` can be removed this way.
     ///
@@ -242,14 +264,23 @@ fn display_name(path: &Path) -> String {
 }
 
 async fn attach_one(view: &Workspace, abilities: FileAbilities, path: PathBuf) -> Result<FileCard, AttachProblem> {
+    let stored = read_check_and_store(view, abilities, path).await?;
+    Ok(card_of(view, &stored))
+}
+
+/// Reads the file at `path`, checks its content and stores it below `uploads/` of `view`.
+async fn read_check_and_store(
+    view: &Workspace,
+    abilities: FileAbilities,
+    path: PathBuf,
+) -> Result<StoredFile, AttachProblem> {
     let checked = graphrt_files::blocking(move || {
         let host_file = read_host_file(&path)?;
         check_content(host_file, abilities)
     })
     .await
     .map_err(|_| AttachProblem::NotStored)??;
-    let stored = store_upload(view, &checked.name, checked.bytes).await?;
-    Ok(card_of(view, &stored))
+    store_upload(view, &checked.name, checked.bytes).await
 }
 
 /// Reads a regular file of at most [`MAX_ATTACHMENT_BYTES`] from one open handle.

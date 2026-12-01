@@ -26,6 +26,7 @@
 pub(crate) mod diff;
 pub mod edit_lock;
 mod extract;
+mod file_inputs;
 mod guided;
 pub mod history;
 mod kind;
@@ -48,7 +49,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::credentials::{self, CredentialStore, ModelChoice, ModelProvider};
 use crate::error::{AppError, AppResult};
-use crate::flow::{self, FlowSummary, TrustedHosts};
+use crate::flow::{self, FlowSummary, KnownAgent, TrustedHosts};
 use crate::storage::models::{Agent, AgentKind, NewAgent};
 use crate::storage::Database;
 
@@ -214,7 +215,10 @@ pub(crate) async fn build_agent_with_model(
             ];
             report(on_progress, BuildStage::Drafting, "Drafting the steps");
             let trusted_hosts = TrustedHosts::none();
-            let draft = draft_until_valid(builder, messages, on_progress, "Drafting the steps", &trusted_hosts).await?;
+            let agents = callable_agents(db, None)?;
+            let draft =
+                draft_until_valid(builder, messages, on_progress, "Drafting the steps", &trusted_hosts, &agents)
+                    .await?;
             // A workflow document has no schedule; the job's own words can still ask for one.
             (draft, guided::schedule_in_words(description))
         }
@@ -287,7 +291,8 @@ pub(crate) async fn revise_agent_with_model(
                 Message::user(prompt::revision_request(&agent.flow_yaml, instruction)),
             ];
             report(on_progress, BuildStage::Drafting, "Updating the steps");
-            draft_until_valid(builder, messages, on_progress, "Updating the steps", &trusted_hosts).await?
+            let agents = callable_agents(db, Some(agent_id))?;
+            draft_until_valid(builder, messages, on_progress, "Updating the steps", &trusted_hosts, &agents).await?
         }
     };
     if extract::same_document(&draft.flow_yaml, &agent.flow_yaml) {
@@ -311,6 +316,20 @@ fn saved_secret_names(db: &Database) -> Vec<String> {
         log::warn!("could not read the saved secret names for the builder: {error}");
         Vec::new()
     })
+}
+
+/// The user's agents a draft may call through the `agents` tool provider: every stored
+/// agent but `except` (the agent being revised: an agent cannot call itself).
+///
+/// # Errors
+/// When the agents cannot be read from the database.
+pub(crate) fn callable_agents(db: &Database, except: Option<&str>) -> AppResult<Vec<KnownAgent>> {
+    Ok(db
+        .list_agents()?
+        .into_iter()
+        .filter(|agent| Some(agent.id.as_str()) != except)
+        .map(|agent| KnownAgent { id: agent.id, name: agent.name })
+        .collect())
 }
 
 /// Summary of the stored flow; an unreadable stored flow counts as having no steps,
@@ -344,6 +363,7 @@ async fn draft_until_valid(
     on_progress: ProgressSink<'_>,
     drafting_message: &str,
     trusted_hosts: &TrustedHosts,
+    agents: &[KnownAgent],
 ) -> AppResult<ValidDraft> {
     let mut reply = ask_model(builder, &messages, on_progress, BuildStage::Drafting, drafting_message).await?;
     let mut repair_attempts = 0;
@@ -357,9 +377,11 @@ async fn draft_until_valid(
         let flow_yaml = whole_response::read_whole_responses(flow_yaml);
         // Plugin settings declared as the agent's own secrets would stop every run.
         let flow_yaml = unused_env::drop_unused_env(unused_env::tidy_plugin_fields(flow_yaml));
+        // `type: file-input` and the like are graphrt's `file` / `file-list`.
+        let flow_yaml = file_inputs::name_file_input_types(flow_yaml);
         let explanation = live::opening_text(&reply);
         let proposed_hosts = extract::proposed_trusted_hosts(&explanation);
-        let trust = DraftTrust { trusted_hosts, proposed_hosts: &proposed_hosts };
+        let trust = DraftTrust { trusted_hosts, proposed_hosts: &proposed_hosts, agents };
         let problem = match validate_draft(&flow_yaml, builder, &trust) {
             Ok(summary) => return Ok(ValidDraft { reply, flow_yaml, summary, explanation }),
             Err(problem) => problem,
@@ -404,7 +426,8 @@ fn use_available_models(flow_yaml: String, builder: &BuilderModel) -> String {
     document
 }
 
-/// Which hosts a draft's lookups may use without an approval.
+/// What a draft may rely on: which hosts its lookups may use without an approval, and
+/// which of the user's agents it may call.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DraftTrust<'a> {
     /// The agent's trusted lookup hosts (stored in the app, none for a new agent).
@@ -413,6 +436,8 @@ pub(crate) struct DraftTrust<'a> {
     /// them is accepted without an approval because the user sees the proposal as a
     /// button: it stays untrusted, and runs refuse it, until the user clicks.
     pub proposed_hosts: &'a [String],
+    /// The user's agents a step may call (`agents/<id>`); see [`callable_agents`].
+    pub agents: &'a [KnownAgent],
 }
 
 /// Compiles the document and checks its model nodes use configured providers.
@@ -455,6 +480,19 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
              the user should connect",
             placeholders.join(", ")
         ));
+    }
+    // graphrt looks a tool up only when the step runs: an invented agent or file tool
+    // ("agents/csv_reader", "documents/create_pptx") compiles and fails the first run.
+    if let Some(problem) = flow::find_unknown_tools(flow_yaml, trust.agents).map_err(|error| error.to_string())? {
+        return Err(problem);
+    }
+    // File tools only see the agent's workspace: a file the person gives is a `file` input.
+    if let Some(problem) = file_inputs::file_paths_as_text(flow_yaml) {
+        return Err(problem);
+    }
+    // A file in a template is only its name: a model step without file tools invents the content.
+    if let Some(problem) = file_inputs::file_inputs_unread(flow_yaml) {
+        return Err(problem);
     }
     let template_problems = flow::find_template_problems(flow_yaml).map_err(|error| error.to_string())?;
     if !template_problems.is_empty() {

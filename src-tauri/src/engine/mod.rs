@@ -352,6 +352,10 @@ impl RunManager {
         run_input.inputs = preparation::json_object_to_value_map(inputs, "run inputs")?;
         if input_files == InputFiles::AttachChosen {
             chosen_files::attach_chosen_files(&agent.flow_yaml, &mut run_input.inputs)?;
+            // File tools read only the agent's workspace: the chosen files are copied there.
+            if let Some(access) = self.file_access(&agent.id) {
+                chosen_files::copy_file_inputs_to_workspace(&access, &agent.flow_yaml, &mut run_input.inputs).await?;
+            }
         }
         run_input.env = preparation::workflow_env(&agent.flow_yaml, &self.credentials)?;
 

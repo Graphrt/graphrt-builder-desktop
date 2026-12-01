@@ -9,7 +9,7 @@ static NO_TRUSTED_HOSTS: TrustedHosts = TrustedHosts::none();
 
 /// A draft of an agent that trusts no hosts and whose reply proposes none.
 fn no_trust() -> DraftTrust<'static> {
-    DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &[] }
+    DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &[], agents: &[] }
 }
 
 const SIMPLE_ANSWER: &str = include_str!("../../fixtures/flows/simple_answer.yaml");
@@ -950,11 +950,11 @@ fn validate_draft_asks_to_trust_the_host_of_an_untrusted_lookup() {
     assert!(problem.contains(&format!("Trust {WEATHER_HOST} for lookups")), "{problem}");
 
     let proposed = [WEATHER_HOST.to_owned()];
-    let proposing = DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &proposed };
+    let proposing = DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &proposed, agents: &[] };
     assert!(validate_draft(&lookup, &builder, &proposing).is_ok(), "a proposed host is the user's decision");
 
     let trusted = weather_trusted();
-    let trusting = DraftTrust { trusted_hosts: &trusted, proposed_hosts: &[] };
+    let trusting = DraftTrust { trusted_hosts: &trusted, proposed_hosts: &[], agents: &[] };
     assert!(validate_draft(&lookup, &builder, &trusting).is_ok());
 }
 
@@ -964,7 +964,7 @@ fn proposing_a_host_never_excuses_a_write_to_it() {
     let url = format!("https://{WEATHER_HOST}/v1/forecast?q={{{{#start.note#}}}}");
     let write = flow::test_fixtures::weather_lookup("post", &url);
     let proposed = [WEATHER_HOST.to_owned()];
-    let proposing = DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &proposed };
+    let proposing = DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &proposed, agents: &[] };
     let problem = validate_draft(&write, &builder, &proposing).unwrap_err();
     assert!(problem.contains("without asking"), "{problem}");
     assert!(!problem.contains("Trust "), "{problem}");
@@ -1099,4 +1099,110 @@ async fn a_repair_request_shows_the_format_of_the_step_it_is_about() {
     let repair_text = mock.requests()[1].messages[3].text();
     assert!(repair_text.contains("The format of what the problem is about"), "{repair_text}");
     assert!(repair_text.contains("`end` - run outputs:"), "{repair_text}");
+}
+
+/// A task that runs one tool step (`provider_id`, `tool_name`) and returns its text.
+fn tool_step_draft(provider: &str, tool_name: &str) -> String {
+    format!(
+        "version: \"1\"\nname: tool-step\ngraph:\n  nodes:\n    - id: start\n      type: start\n      variables: []\n    \
+         - id: generate_ppt\n      type: tool\n      provider_id: {provider}\n      tool_name: \"{tool_name}\"\n      \
+         tool_parameters: {{}}\n    - id: end\n      type: end\n      outputs:\n        - {{ variable: result, \
+         value_selector: [generate_ppt, text], value_type: string }}\n  edges:\n    - {{ source: start, target: \
+         generate_ppt }}\n    - {{ source: generate_ppt, target: end }}\n"
+    )
+}
+
+/// A task whose `agent` step lists `tools`.
+fn agent_tools_draft(tools: &str) -> String {
+    format!(
+        "version: \"1\"\nname: agent-tools\ngraph:\n  nodes:\n    - id: start\n      type: start\n      variables: []\n    \
+         - id: make_report\n      type: agent\n      model: {{ provider: openai, name: gpt-4o-mini }}\n      \
+         instruction: Make the report\n      query: go\n      tools: {tools}\n    - id: end\n      type: end\n      \
+         outputs:\n        - {{ variable: result, value_selector: [make_report, text], value_type: string }}\n  \
+         edges:\n    - {{ source: start, target: make_report }}\n    - {{ source: make_report, target: end }}\n"
+    )
+}
+
+#[tokio::test]
+async fn a_draft_calling_an_agent_that_does_not_exist_is_repaired() {
+    let db = test_database();
+    let invented = fenced_reply("Slides", &tool_step_draft("agents", "your_powerpoint_generation_agent"));
+    let (mock, builder) = mock_builder(&[invented, fenced_reply("Quick answers", SIMPLE_ANSWER)]);
+
+    let agent = build_agent_with_model(&db, &builder, request("Make slides", None), &|_| {}).await.unwrap();
+
+    assert_eq!(agent.name, "Quick Answers");
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2);
+    let repair = requests[1].messages.last().unwrap().text();
+    assert!(
+        repair.contains("step generate_ppt calls agent `your_powerpoint_generation_agent`, which does not exist"),
+        "{repair}"
+    );
+    assert!(repair.contains("The user has no agents to call"), "{repair}");
+}
+
+#[tokio::test]
+async fn a_draft_calling_one_of_the_users_agents_is_accepted() {
+    let db = test_database();
+    let helper = db
+        .create_agent(NewAgent {
+            name: "Lead qualifier".into(),
+            kind: AgentKind::Task,
+            description: "Scores a lead".into(),
+            flow_yaml: SIMPLE_ANSWER.into(),
+        })
+        .unwrap();
+    let team = agent_tools_draft(&format!("[agents/{}, files/*]", helper.id));
+    let (mock, builder) =
+        mock_builder(&[fenced_reply("Caller", &tool_step_draft("agents", &helper.id)), fenced_reply("Team", &team)]);
+
+    build_agent_with_model(&db, &builder, request("Qualify my leads", None), &|_| {}).await.unwrap();
+    build_agent_with_model(&db, &builder, request("Qualify my leads as a team", None), &|_| {}).await.unwrap();
+
+    assert_eq!(mock.requests().len(), 2, "both drafts pass without a repair");
+}
+
+#[tokio::test]
+async fn a_revision_cannot_make_an_agent_call_itself() {
+    let db = test_database();
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Answers".into(),
+            kind: AgentKind::Task,
+            description: "Answers a question".into(),
+            flow_yaml: SIMPLE_ANSWER.into(),
+        })
+        .unwrap();
+    let calls_itself = fenced_reply("Answers", &tool_step_draft("agents", &agent.id));
+    let (mock, builder) = mock_builder(&[calls_itself, fenced_reply("Answers", APPROVAL_LOOP)]);
+
+    revise_agent_with_model(&db, &builder, &agent.id, "Run yourself first", &|_| {}).await.unwrap();
+
+    let repair = mock.requests()[1].messages.last().unwrap().text();
+    assert!(repair.contains(&format!("calls agent `{}`, which does not exist", agent.id)), "{repair}");
+}
+
+#[test]
+fn validate_draft_refuses_invented_file_tools_and_keeps_real_ones() {
+    let (_mock, builder) = mock_builder(&[]);
+    for (draft, expected) in [
+        (tool_step_draft("files", "read_excel"), "uses `files/read_excel`, which is not a tool; files has list, read"),
+        (tool_step_draft("files", "update_presentation"), "uses `files/update_presentation`, which is not a tool"),
+        (
+            agent_tools_draft("[documents/create_pptx, files/*]"),
+            "`documents/create_pptx`, which is not a tool; documents has create_pdf, create_docx, create_xlsx",
+        ),
+        (agent_tools_draft("[agents/files.read_csv]"), "calls agent `files.read_csv`, which does not exist"),
+    ] {
+        let problem = validate_draft(&draft, &builder, &no_trust()).expect_err(expected);
+        assert!(problem.contains(expected), "{problem}");
+    }
+    for draft in [
+        tool_step_draft("files", "read"),
+        agent_tools_draft("[files/*, documents/*, image/*]"),
+        agent_tools_draft("[documents/create_docx, documents/create_xlsx, image/view]"),
+    ] {
+        assert!(validate_draft(&draft, &builder, &no_trust()).is_ok(), "{draft}");
+    }
 }

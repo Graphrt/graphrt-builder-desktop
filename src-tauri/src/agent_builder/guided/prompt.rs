@@ -45,7 +45,7 @@ first. \"instruction\" is the question.";
 
 const SCHEDULE: &str = "\
 - \"schedule\": when the agent runs by itself. \"repeat\" is \"never\" unless the job says how often (\"hourly\", \
-\"daily\", \"weekdays\" or \"weekly\"); \"hour\" is the hour of the day, 0 to 23.";
+\"daily\", \"weekdays\", \"weekly\" or \"monthly\"); \"hour\" is the hour of the day, 0 to 23.";
 
 const JOB_WORDS: &str = "\
 - \"job_words\": words copied exactly from the job, or empty: \"send\" (the words that say to send, post or \
