@@ -164,6 +164,8 @@ async fn plugin_service(app_data_dir: &Path, credentials: Arc<crate::credentials
         events: Arc::new(QuietSink),
     });
     service.activate();
+    // As the app does at start: drafts may then use catalog plugins that are not installed.
+    service.catalog(true).await.expect("the plugin catalog");
     service
 }
 
