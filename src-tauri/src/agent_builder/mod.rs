@@ -34,6 +34,7 @@ mod kind;
 mod live;
 #[cfg(test)]
 mod live_eval;
+mod plugin_steps;
 mod prompt;
 mod repair;
 mod report_job;
@@ -496,6 +497,14 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
     }
     // A file in a template is only its name: a model step without file tools invents the content.
     if let Some(problem) = file_inputs::file_inputs_unread(flow_yaml) {
+        return Err(problem);
+    }
+    // An installed plugin checks its fields only when it runs; the catalog knows them now.
+    let config_problems = plugin_steps::config_problems(flow_yaml);
+    if !config_problems.is_empty() {
+        return Err(config_problems.join("; "));
+    }
+    if let Some(problem) = plugin_steps::file_paths_without_uploads(flow_yaml) {
         return Err(problem);
     }
     let template_problems = flow::find_template_problems(flow_yaml).map_err(|error| error.to_string())?;

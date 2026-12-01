@@ -78,6 +78,23 @@ impl Node for PlaceholderNode {
     }
 }
 
+/// The problem with a plugin step's config by the catalog's schema of `kind`, for drafts of
+/// installed plugins too (an installed plugin's step is only checked by the plugin when it
+/// runs); `None` when the config fits or the catalog does not list `kind`.
+pub(crate) fn catalog_config_problem(kind: &str, config: &Map<String, Json>) -> Option<String> {
+    let catalog = super::active::current_catalog()?;
+    let schema = catalog
+        .plugins
+        .iter()
+        .flat_map(|plugin| plugin.nodes.iter())
+        .find(|node| node.kind == kind)?
+        .config_schema
+        .as_ref()
+        .filter(|schema| schema.is_object())?
+        .clone();
+    check_config(&schema, config).err()
+}
+
 /// Checks a step's config against the parts of a JSON Schema the builder's
 /// drafts get wrong: required fields, unknown fields (`additionalProperties:
 /// false`), literal value types and `enum` choices. Values written as

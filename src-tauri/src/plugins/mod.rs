@@ -77,6 +77,7 @@ use models::{
     InstallRecord, InstalledPlugin, McpServerSummary, PluginActionResult, PluginEvent, PluginInstallStage,
     PluginPermissions, PluginTemplateInfo, SettingDeclaration,
 };
+pub(crate) use placeholder::catalog_config_problem;
 pub use prompt_guide::installed_plugins_guide;
 pub(crate) use prompt_guide::plugins_aliased_by;
 pub use sending::{is_sending_operation, is_sending_plugin_kind};
