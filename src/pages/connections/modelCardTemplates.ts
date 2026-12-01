@@ -73,6 +73,16 @@ export function listModelCardTemplates(): Connection[] {
     setupActionLabel: messages().connections.connect,
   },
   {
+    id: 'bedrock',
+    name: 'Amazon Bedrock',
+    category: 'models',
+    state: 'available',
+    connectedLabel: messages().connections.connected,
+    connectedDescription: messages().connections.keyInCredentialstoreshortnameNotUsedYet(getCredentialStoreShortName()),
+    availableDescription: messages().connections.bedrockModelsDescription,
+    setupActionLabel: messages().connections.connect,
+  },
+  {
     id: 'claude-code-cli',
     name: 'Claude Code (on this computer)',
     category: 'models',

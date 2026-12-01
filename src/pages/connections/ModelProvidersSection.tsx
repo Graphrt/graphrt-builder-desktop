@@ -16,6 +16,7 @@ import { countConnectedModels, type ModelConnection } from './modelConnections'
 import { OllamaCard } from './OllamaCard'
 import { ProviderKeyForm } from './ProviderKeyForm'
 import { AzureOpenAiForm } from './AzureOpenAiForm'
+import { BedrockForm } from './BedrockForm'
 import { messages } from '@/i18n'
 
 /** Same column rule as the Apps grid, so cards line up across tabs. */
@@ -109,7 +110,7 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
     setDefaultingProvider(connection.provider)
     setRemoveErrorMessage(null)
     try {
-      await setDefaultModel(recommendedModelFor(connection.provider, connection.azureOpenai))
+      await setDefaultModel(recommendedModelFor(connection.provider, connection.azureOpenai, connection.bedrock))
       await onKeysChanged()
     } catch (defaultError) {
       setRemoveErrorMessage(messages().connections.couldNotMakeNameTheDefault(connection.name, describeError(defaultError)))
@@ -124,7 +125,7 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
     setEditingProvider(null)
   }
 
-  /** After Azure OpenAI was connected or edited: its deployments are new models to pick. */
+  /** After Azure OpenAI or Amazon Bedrock was connected or edited: its deployments or models are new models to pick. */
   async function saveAzureConnection() {
     await onKeysChanged()
     await availableModelsState.reload()
@@ -149,6 +150,9 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
     if (editingProvider === connection.provider && connection.provider === 'azure-openai') {
       return <AzureOpenAiForm key={connection.id} saved={connection.azureOpenai} onConnected={() => saveAzureConnection()} onCancel={() => setEditingProvider(null)} />
     }
+    if (editingProvider === connection.provider && connection.provider === 'bedrock') {
+      return <BedrockForm key={connection.id} saved={connection.bedrock} onConnected={() => saveAzureConnection()} onCancel={() => setEditingProvider(null)} />
+    }
     if (editingProvider === connection.provider) {
       return (
         <ProviderKeyForm
@@ -165,7 +169,7 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
     const footer = hasActions ? (
       <KeyActions
         connection={connection}
-        replaceLabel={connection.provider === 'azure-openai' ? messages().connections.azureEditDeployments : undefined}
+        replaceLabel={connection.provider === 'azure-openai' || connection.provider === 'bedrock' ? messages().connections.azureEditDeployments : undefined}
         isRemoving={removingProvider === connection.provider}
         isMakingDefault={defaultingProvider === connection.provider}
         onReplace={() => setEditingProvider(connection.provider)}

@@ -4,8 +4,10 @@
 //! included: they run in the same run under their own frame). The money is an estimate:
 //! each step's tokens at the list price of its model (`engine::prices`), the model read from
 //! the workflow the step belongs to (the agent's version of the run, or the helper agent's
-//! current version for a step under a helper's frame). It is `None` when a paid model has no
-//! price. Whether the limit was reached comes from graphrt: a `budget` progress event (the
+//! current version for a step under a helper's frame). A call that failed over to a backup model
+//! (`model_failover` progress) is priced at the backup's price: graphrt reports no tokens per
+//! call, so a step whose calls were answered by both is split by its calls (an agent's turns,
+//! `agent_step`). It is `None` when a paid model has no price. Whether the limit was reached comes from graphrt: a `budget` progress event (the
 //! last answer was given without tools) or a run that failed with `limit_exceeded`.
 
 use std::collections::HashMap;
@@ -46,6 +48,7 @@ pub fn run_budget(db: &Database, run: &Run, events: &[Json]) -> AppResult<RunBud
     let mut tokens_used = 0_u64;
     let mut cost_micros = Some(0_u64);
     let mut kinds: HashMap<String, String> = HashMap::new();
+    let mut calls: HashMap<String, StepCalls> = HashMap::new();
     let mut limit_reached = run.error_message.as_deref().is_some_and(is_budget_stop);
     let mut run_tokens = 0_u64;
     for event in events {
@@ -58,6 +61,20 @@ pub fn run_budget(db: &Database, run: &Run, events: &[Json]) -> AppResult<RunBud
             }
             Some("node_progress") if text("name") == Some("budget") => {
                 limit_reached |= event.pointer("/data/final_turn").and_then(Json::as_bool) == Some(true);
+            }
+            Some("node_progress") if text("name") == Some("agent_step") => {
+                if let Some(exec_id) = text("exec_id") {
+                    calls.entry(exec_id.to_owned()).or_default().turns += 1;
+                }
+            }
+            // `{provider, model, failed}` when a backup answered (`{skipped}` names unusable ones).
+            Some("node_progress") if text("name") == Some("model_failover") => {
+                let answered = |field: &str| event.pointer(&format!("/data/{field}")).and_then(Json::as_str);
+                if let (Some(exec_id), Some(provider), Some(model)) =
+                    (text("exec_id"), answered("provider"), answered("model"))
+                {
+                    calls.entry(exec_id.to_owned()).or_default().backups.push((provider.to_owned(), model.to_owned()));
+                }
             }
             // `limit_exceeded` is also the step, depth and time limits: only the budget's own words count.
             Some("node_failed") if text("error_type") == Some("limit_exceeded") => {
@@ -77,8 +94,9 @@ pub fn run_budget(db: &Database, run: &Run, events: &[Json]) -> AppResult<RunBud
                 let Some(usage) = event.get("usage").and_then(read_usage) else { continue };
                 tokens_used = tokens_used.saturating_add(billable(&usage));
                 let model = models.model_of(text("frame").unwrap_or_default(), text("node_id").unwrap_or_default());
+                let step_calls = text("exec_id").and_then(|exec_id| calls.get(exec_id)).cloned().unwrap_or_default();
                 // A step that used tokens with a model nobody can name has an unknown cost.
-                let step_cost = model.and_then(|(provider, name)| price_of(&provider, &name, &usage));
+                let step_cost = model.and_then(|model| step_calls.cost(&model, &usage));
                 cost_micros = cost_micros.zip(step_cost).map(|(total, cost)| total.saturating_add(cost));
             }
             _ => {}
@@ -86,6 +104,52 @@ pub fn run_budget(db: &Database, run: &Run, events: &[Json]) -> AppResult<RunBud
     }
     let tokens_used = tokens_used.max(run_tokens);
     Ok(RunBudget { tokens_used, estimated_cost_micros: cost_micros, limit, limit_reached })
+}
+
+/// The model calls of one step: its turns (agents report each one) and the backup models that
+/// answered calls that failed over, one entry per such call.
+#[derive(Debug, Clone, Default)]
+struct StepCalls {
+    turns: u64,
+    backups: Vec<(String, String)>,
+}
+
+impl StepCalls {
+    /// The cost of the step's `usage`: at `main`'s price, except the share of the calls a backup
+    /// answered, at that backup's price. `None` when a paid model of it has no price.
+    fn cost(&self, main: &(String, String), usage: &graphrt_core::Usage) -> Option<u64> {
+        if self.backups.is_empty() {
+            return price_of(&main.0, &main.1, usage);
+        }
+        let calls = self.turns.max(self.backups.len() as u64).max(1);
+        let mut total = 0_u64;
+        let mut by_model: Vec<(&(String, String), u64)> = Vec::new();
+        for backup in &self.backups {
+            match by_model.iter_mut().find(|(model, _)| *model == backup) {
+                Some((_, count)) => *count += 1,
+                None => by_model.push((backup, 1)),
+            }
+        }
+        let main_calls = calls - self.backups.len() as u64;
+        if main_calls > 0 {
+            by_model.push((main, main_calls));
+        }
+        for (model, count) in by_model {
+            total = total.saturating_add(price_of(&model.0, &model.1, &share(usage, count, calls))?);
+        }
+        Some(total)
+    }
+}
+
+/// `count` of `calls` of `usage`, rounded down.
+fn share(usage: &graphrt_core::Usage, count: u64, calls: u64) -> graphrt_core::Usage {
+    let part =
+        |tokens: u64| u64::try_from(u128::from(tokens) * u128::from(count) / u128::from(calls)).unwrap_or(tokens);
+    graphrt_core::Usage {
+        prompt_tokens: part(usage.prompt_tokens),
+        completion_tokens: part(usage.completion_tokens),
+        total_tokens: part(usage.total_tokens),
+    }
 }
 
 /// The words graphrt's run budget stops a run with (`graphrt_core::budget`).
@@ -252,6 +316,40 @@ graph:
         assert_eq!(budget.estimated_cost_micros, Some(750));
         assert_eq!(budget.limit.max_total_tokens, Some(5_000));
         assert!(budget.limit_reached);
+    }
+
+    #[test]
+    fn calls_a_backup_model_answered_are_priced_at_the_backups_price() {
+        let db = Database::open_in_memory().unwrap();
+        let lead = db
+            .create_agent(NewAgent {
+                name: "Lead".into(),
+                kind: AgentKind::Task,
+                description: String::new(),
+                flow_yaml: LEAD.into(),
+            })
+            .unwrap();
+        let run = db.insert_run(&lead.id, lead.current_version, RunTrigger::Test).unwrap();
+        let claude = crate::bedrock::DEFAULT_MODELS[0];
+        let failover = json!({"type": "node_progress", "frame": "", "node_id": "assistant", "exec_id": "e1",
+            "name": "model_failover", "data": {"provider": "bedrock", "model": claude,
+            "failed": [{"provider": "openai", "model": "gpt-4o-mini", "reason": "server error (503)"}]}});
+        let step = json!({"type": "node_progress", "frame": "", "node_id": "assistant", "exec_id": "e1", "name": "agent_step", "data": {}});
+        let done = json!({"type": "node_succeeded", "frame": "", "node_id": "assistant", "exec_id": "e1",
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 1000, "total_tokens": 2000}});
+        let started =
+            json!({"type": "node_started", "frame": "", "node_id": "assistant", "exec_id": "e1", "kind": "agent"});
+
+        // Both turns answered by Claude on Bedrock: 1 000 in and 1 000 out are 1 000 + 5 000.
+        let events =
+            vec![started.clone(), step.clone(), failover.clone(), step.clone(), failover.clone(), done.clone()];
+        assert_eq!(run_budget(&db, &run, &events).unwrap().estimated_cost_micros, Some(6_000));
+        // The first turn on OpenAI, the second on Claude: half of the tokens at each price.
+        let events = vec![started.clone(), step.clone(), step, failover.clone(), done.clone()];
+        assert_eq!(run_budget(&db, &run, &events).unwrap().estimated_cost_micros, Some(375 + 3_000));
+        // An llm step reports no turns: its one call failed over.
+        let events = vec![started, failover, done];
+        assert_eq!(run_budget(&db, &run, &events).unwrap().estimated_cost_micros, Some(6_000));
     }
 
     #[test]

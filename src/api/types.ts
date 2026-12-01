@@ -118,7 +118,7 @@ export interface NewTrigger {
   inputs: Record<string, unknown>
 }
 
-export type ModelProvider = 'openai' | 'anthropic' | 'gemini' | 'deepseek' | 'azure-openai' | 'ollama' | LocalCliProvider
+export type ModelProvider = 'openai' | 'anthropic' | 'gemini' | 'deepseek' | 'azure-openai' | 'bedrock' | 'ollama' | LocalCliProvider
 
 /** A connected Azure OpenAI resource (mirrors the backend's `AzureOpenAiSettings`; the key is never sent). */
 export interface AzureOpenAiSettings {
@@ -158,6 +158,39 @@ export interface AzureCheck {
   reachableDeployments: string[]
 }
 
+/** A connected Amazon Bedrock account (mirrors the backend's `BedrockSettings`; the secret is never sent). */
+export interface BedrockSettings {
+  /** The AWS region, e.g. "us-east-1". */
+  region: string
+  /** The access key ID (its secret part stays in the OS credential store). */
+  accessKeyId: string
+  /** Bedrock model or inference profile IDs, the models steps can pick, in the order people listed them. */
+  models: string[]
+}
+
+/** What the Amazon Bedrock card sends to `connect_bedrock`. A null or blank secret keeps the saved one. */
+export interface BedrockInput {
+  region: string
+  accessKeyId: string
+  secretAccessKey: string | null
+  models: string[]
+}
+
+/** Why Bedrock refused a connection (mirrors the backend's `BedrockProblem`); the card words each kind. */
+export type BedrockProblem =
+  | { kind: 'unreachable' }
+  | { kind: 'key_rejected' }
+  | { kind: 'no_model_access'; model: string; message: string }
+  | { kind: 'model_not_found'; model: string; message: string }
+  | { kind: 'unexpected'; message: string; model: string | null }
+
+/** Result of `connect_bedrock`: saved only when `ok`. */
+export interface BedrockCheck {
+  ok: boolean
+  problems: BedrockProblem[]
+  reachableModels: string[]
+}
+
 /** The user's own signed-in command-line tools graphrt can think with (Experimental, opt-in). */
 export type LocalCliProvider = 'claude-code-cli' | 'codex-cli' | 'gemini-cli' | 'cursor-cli' | 'copilot-cli' | 'opencode-cli' | 'qwen-code-cli'
 
@@ -188,6 +221,8 @@ export interface ProviderStatus {
   baseUrl: string | null
   /** Azure OpenAI once connected: its endpoint and deployments; null for the others. */
   azureOpenai?: AzureOpenAiSettings | null
+  /** Amazon Bedrock once connected: its region, access key ID and models; null for the others. */
+  bedrock?: BedrockSettings | null
   /** Detection details for the local CLI providers; null for the others. */
   localCli: LocalCliStatus | null
 }

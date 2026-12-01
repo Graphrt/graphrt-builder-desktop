@@ -151,6 +151,7 @@ fn confirm_mode(model: Option<&Json>) -> &'static str {
         ModelProvider::Gemini,
         ModelProvider::Deepseek,
         ModelProvider::AzureOpenai,
+        ModelProvider::Bedrock,
     ];
     if cloud.iter().any(|cloud| cloud.registry_name() == provider) {
         "model"

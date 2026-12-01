@@ -336,6 +336,8 @@ pub fn own_server_instructions(
         let placeholder = match name.as_str() {
             crate::azure_openai::ENDPOINT_ENV => "<your Azure OpenAI endpoint>",
             crate::azure_openai::API_VERSION_ENV => "<your API version>",
+            crate::bedrock::ACCESS_KEY_ID_ENV => "<your AWS access key ID>",
+            crate::bedrock::REGION_ENV => "<your AWS region>",
             _ => "<your key>",
         };
         lines.push(format!("  -e {name}={placeholder} \\"));
