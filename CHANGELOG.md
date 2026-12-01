@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Added
+
+- **Plugins built for each computer**: a catalog plugin with native parts (such as DuckDB) can publish one build per platform, and the app installs the one made for this computer (Windows, macOS on Apple silicon or Intel, Linux on x64 or Arm), checked like every plugin download. When there is no build for this computer the install stops and says which platform is missing and which builds exist (#242).
+
 ## [0.3.0] - 2026-12-01
 
 The app and Put it online run graphrt 0.9.0. macOS users move up from 0.2.0 (there was no macOS 0.2.1).
