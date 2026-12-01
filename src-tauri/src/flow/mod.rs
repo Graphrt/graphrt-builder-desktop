@@ -4,6 +4,7 @@
 
 mod approval;
 pub mod guide_sections;
+mod known_tools;
 pub mod migration;
 mod placeholders;
 mod references;
@@ -21,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{AppError, AppResult};
 pub use approval::UnapprovedStep;
 pub(crate) use approval::{read_timeout_choice, TimeoutChoice, TimeoutSend};
+pub use known_tools::KnownAgent;
 pub use references::UnrunReference;
 pub use sending::{check_http_request, HttpRequestCheck};
 pub use text_fields::quote_text_fields;
@@ -307,6 +309,17 @@ pub(crate) fn timeout_send_message(timeout: &TimeoutSend) -> String {
 pub fn find_placeholder_http_steps(flow_yaml: &str) -> AppResult<Vec<String>> {
     let graph = compile_draft(flow_yaml)?;
     Ok(placeholders::placeholder_http_steps(&graph))
+}
+
+/// Agents (`agents/<id>`) and built-in file tools (`files`, `documents`, `image`) the
+/// draft names but no run would find, as one problem for the model; `None` when all exist.
+/// `agents` are the user's agents the draft may call.
+///
+/// # Errors
+/// Same as [`compile_flow`]: the document is compiled first.
+pub fn find_unknown_tools(flow_yaml: &str, agents: &[KnownAgent]) -> AppResult<Option<String>> {
+    let graph = compile_draft(flow_yaml)?;
+    Ok(known_tools::unknown_tools_problem(&graph, agents))
 }
 
 /// Steps that read the output of a top-level step that never runs before them (the

@@ -541,7 +541,8 @@ impl Planning<'_> {
                 proposed_hosts.push(host.to_owned());
             }
         }
-        let trust = DraftTrust { trusted_hosts: self.trusted_hosts, proposed_hosts: &proposed_hosts };
+        // A plan has writing and lookup steps only: its document never calls an agent or a tool.
+        let trust = DraftTrust { trusted_hosts: self.trusted_hosts, proposed_hosts: &proposed_hosts, agents: &[] };
         let summary = validate_draft(&flow_yaml, self.builder, &trust)?;
         let mut explanation = plan.summary.clone();
         for host in &proposed_hosts {
