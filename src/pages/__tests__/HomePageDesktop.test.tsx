@@ -289,8 +289,10 @@ describe('HomePage in the desktop app', () => {
     expect(within(hero).queryByText('Start from a template:')).not.toBeInTheDocument()
 
     const templates = screen.getByRole('region', { name: 'Or start from a template' })
-    const templateCards = within(templates).getAllByRole('link', { name: (name) => name !== 'All templates' })
+    const templateCards = within(templates).getAllByRole('link', { name: (name) => name !== 'All templates' && name !== 'Import' })
     expect(templateCards).toHaveLength(6)
+    // Before the first agent there is no Agents section: importing a project starts here.
+    expect(within(templates).getByRole('link', { name: 'Import' })).toHaveAttribute('href', '/new/import')
     expect(templateCards[0]).toHaveAccessibleName('Find businesses on Maps and message them on WhatsApp')
     expect(templateCards[0]).toHaveAttribute('href', `${routePaths.newAgent}?template=maps-whatsapp`)
     expect(templateCards[0]).toHaveTextContent('Use template')

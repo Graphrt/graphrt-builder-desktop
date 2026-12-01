@@ -182,9 +182,11 @@ function handleAbilityProgress(state: NarrationState, record: RunEventRecord, fr
     if (typeof agentId !== 'string' || index === null) return true
     const helperName = state.nameOfHelper(agentId) ?? messages().abilities.helperTree.unknownAgent
     const key = `helper:${frame}|${nodeId}.${agentId}[${index}]`
-    if (name === 'subagent_finished') setLine(state, key, t.helperDone(helperName), { tone: 'ok' })
-    else if (name === 'subagent_failed') setLine(state, key, t.helperFailed(helperName), { tone: 'danger' })
-    else if (name === 'subagent_paused') setLine(state, key, t.helperWaiting(helperName), { tone: 'amber' })
+    // A workflow of an imported project (a `workflow` step), not a helper agent.
+    const workflow = isProjectWorkflow(state, agentId)
+    if (name === 'subagent_finished') setLine(state, key, workflow ? t.workflowDone(agentId) : t.helperDone(helperName), { tone: 'ok' })
+    else if (name === 'subagent_failed') setLine(state, key, workflow ? t.workflowFailed(agentId) : t.helperFailed(helperName), { tone: 'danger' })
+    else if (name === 'subagent_paused') setLine(state, key, workflow ? t.workflowWaiting(agentId) : t.helperWaiting(helperName), { tone: 'amber' })
     return true
   }
   if (name === 'budget' && data && typeof data === 'object' && (data as Record<string, unknown>).final_turn === true) {
@@ -225,7 +227,22 @@ function handleHelperStart(state: NarrationState, record: RunEventRecord, frame:
   const key = `helper:${parentFrame}|${segment}`
   if (state.lines.has(key) || record.event.type !== 'node_started') return
   const agentId = segment.slice(segment.indexOf('.') + 1, segment.lastIndexOf('['))
-  setLine(state, key, messages().abilities.narration.helperAsked(state.nameOfHelper(agentId) ?? messages().abilities.helperTree.unknownAgent))
+  const t = messages().abilities
+  if (isProjectWorkflow(state, agentId)) setLine(state, key, t.narration.workflowStarted(agentId))
+  else setLine(state, key, t.narration.helperAsked(state.nameOfHelper(agentId) ?? t.helperTree.unknownAgent))
+}
+
+/**
+ * Whether a child run is a workflow an imported project links by name (`narasi-df`), not a
+ * helper agent: agents are linked by their id (a UUID), which no known agent name replaced.
+ */
+export function isProjectWorkflow(state: Pick<NarrationState, 'nameOfHelper'>, linkedName: string): boolean {
+  return state.nameOfHelper(linkedName) === null && !looksLikeAgentId(linkedName)
+}
+
+/** Agent ids are UUIDs. */
+export function looksLikeAgentId(linkedName: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(linkedName)
 }
 
 function handleNodeEvent(state: NarrationState, record: RunEventRecord, step: StepInfo): void {
