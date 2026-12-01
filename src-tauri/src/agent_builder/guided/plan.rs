@@ -231,6 +231,8 @@ pub(super) enum Repeat {
     Daily,
     Weekdays,
     Weekly,
+    /// On the 1st of every month.
+    Monthly,
 }
 
 impl Schedule {
@@ -240,13 +242,15 @@ impl Schedule {
         Self { repeat: Repeat::Daily, hour: DEFAULT_SCHEDULE_HOUR }
     }
 
-    /// The cron expression (with seconds) the scheduler stores. `Weekly` runs on Monday.
+    /// The cron expression (with seconds) the scheduler stores. `Weekly` runs on Monday,
+    /// `Monthly` on the 1st of the month.
     pub(super) fn cron_expression(self) -> String {
         match self.repeat {
             Repeat::Hourly => "0 0 * * * *".to_owned(),
             Repeat::Daily => format!("0 0 {} * * *", self.hour),
             Repeat::Weekdays => format!("0 0 {} * * Mon-Fri", self.hour),
             Repeat::Weekly => format!("0 0 {} * * Mon", self.hour),
+            Repeat::Monthly => format!("0 0 {} 1 * *", self.hour),
         }
     }
 
@@ -257,6 +261,7 @@ impl Schedule {
             Repeat::Daily => format!("every day at {:02}:00", self.hour),
             Repeat::Weekdays => format!("Monday to Friday at {:02}:00", self.hour),
             Repeat::Weekly => format!("every Monday at {:02}:00", self.hour),
+            Repeat::Monthly => format!("on the 1st of every month at {:02}:00", self.hour),
         }
     }
 }
@@ -333,7 +338,7 @@ pub(super) fn schema(rules: &PlanRules<'_>) -> serde_json::Value {
             "schedule": {
                 "type": "object",
                 "properties": {
-                    "repeat": { "type": "string", "enum": ["never", "hourly", "daily", "weekdays", "weekly"] },
+                    "repeat": { "type": "string", "enum": ["never", "hourly", "daily", "weekdays", "weekly", "monthly"] },
                     "hour": { "type": "integer" }
                 },
                 "required": ["repeat", "hour"],
@@ -653,6 +658,7 @@ fn schedule(raw: &RawSchedule) -> Option<Schedule> {
         "daily" => Repeat::Daily,
         "weekdays" => Repeat::Weekdays,
         "weekly" => Repeat::Weekly,
+        "monthly" => Repeat::Monthly,
         _ => return None,
     };
     let hour = u8::try_from(raw.hour).ok().filter(|hour| *hour <= 23).unwrap_or(DEFAULT_SCHEDULE_HOUR);
@@ -1843,7 +1849,13 @@ mod tests {
         assert_eq!(Schedule { repeat: Repeat::Weekdays, hour: 7 }.cron_expression(), "0 0 7 * * Mon-Fri");
         assert_eq!(Schedule { repeat: Repeat::Hourly, hour: 7 }.cron_expression(), "0 0 * * * *");
         assert_eq!(Schedule { repeat: Repeat::Weekly, hour: 9 }.in_words(), "every Monday at 09:00");
-        for repeat in [Repeat::Hourly, Repeat::Daily, Repeat::Weekdays, Repeat::Weekly] {
+        assert_eq!(
+            with_schedule(r#"{"repeat": "monthly", "hour": 8}"#),
+            Some(Schedule { repeat: Repeat::Monthly, hour: 8 })
+        );
+        assert_eq!(Schedule { repeat: Repeat::Monthly, hour: 8 }.cron_expression(), "0 0 8 1 * *");
+        assert_eq!(Schedule { repeat: Repeat::Monthly, hour: 8 }.in_words(), "on the 1st of every month at 08:00");
+        for repeat in [Repeat::Hourly, Repeat::Daily, Repeat::Weekdays, Repeat::Weekly, Repeat::Monthly] {
             let cron = Schedule { repeat, hour: 8 }.cron_expression();
             crate::scheduler::next_fire_after(&cron, "Asia/Jakarta", chrono::Utc::now())
                 .unwrap_or_else(|error| panic!("{cron}: {error}"));
