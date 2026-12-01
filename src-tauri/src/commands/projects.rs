@@ -38,12 +38,34 @@ pub async fn link_project_plugin(
     main: String,
     plugin_folder: String,
 ) -> AppResult<InstalledPlugin> {
+    let path = listed_plugin_folder(&state, folder, main, &plugin_folder).await?;
+    state.plugins.link_project_plugin(&path).await
+}
+
+/// Prepares the Python environment of one plugin of the project (graphrt#233/#239: Python and
+/// its locked packages, downloaded the first time), before it is installed. The page shows it as
+/// its own progress line. `None` for a plugin that declares no environment.
+#[tauri::command]
+pub async fn prepare_project_plugin_environment(
+    state: State<'_, AppState>,
+    folder: String,
+    main: String,
+    plugin_folder: String,
+) -> AppResult<Option<crate::plugins::environments::PreparedEnvironment>> {
+    let path = listed_plugin_folder(&state, folder, main, &plugin_folder).await?;
+    state.plugins.prepare_project_environment(&path).await
+}
+
+/// The absolute folder of a plugin the project's summary lists (the page cannot name any other).
+async fn listed_plugin_folder(
+    state: &State<'_, AppState>,
+    folder: String,
+    main: String,
+    plugin_folder: &str,
+) -> AppResult<std::path::PathBuf> {
     let (plugins, credentials, db) = (state.plugins.clone(), state.credentials.clone(), state.db.clone());
-    let inspected_folder = folder.clone();
     let summary =
-        run_blocking(move || crate::projects::inspect(&inspected_folder, Some(&main), &plugins, &credentials, &db))
-            .await?;
-    // Only a plugin folder the summary listed: the page cannot name any other folder.
+        run_blocking(move || crate::projects::inspect(&folder, Some(&main), &plugins, &credentials, &db)).await?;
     let plugin = summary
         .plugins
         .iter()
@@ -52,8 +74,7 @@ pub async fn link_project_plugin(
     if let Some(problem) = &plugin.problem {
         return Err(AppError::InvalidInput(format!("plugin {}: {problem}", plugin.name)));
     }
-    let path = Path::new(&summary.folder).join(&plugin.folder);
-    state.plugins.link_project_plugin(&path).await
+    Ok(Path::new(&summary.folder).join(&plugin.folder))
 }
 
 /// Makes the agent (the plugins the workflows use must be installed first).
@@ -127,7 +148,10 @@ pub async fn reload_agent_project(
         return Ok(summary);
     }
     for plugin in summary.plugins.iter().filter(|plugin| plugin.used && !plugin.approved && plugin.problem.is_none()) {
-        state.plugins.link_project_plugin(&Path::new(&summary.folder).join(&plugin.folder)).await?;
+        let path = Path::new(&summary.folder).join(&plugin.folder);
+        // A changed lockfile needs its environment prepared again before the plugin can load.
+        state.plugins.prepare_project_environment(&path).await?;
+        state.plugins.link_project_plugin(&path).await?;
     }
     let (plugins, credentials, db) = (state.plugins.clone(), state.credentials.clone(), state.db.clone());
     let (folder, main) = (project.folder, project.main);

@@ -35,8 +35,25 @@ the next run says so.
 Runs get what `graphrt run` gives: `sys.workflow_dir` (the main workflow's folder, which plugins
 read relative paths against) and `sys.run_dir` (the project folder), and the `run` budgets of
 `graphrt.yaml` (`timeout_ms`, `max_steps`; `max_tokens_per_run` only lowers the agent's own
-limit). `model`, `providers`, `mcp`, `knowledge`, `trust_plugins` and `default_plugins` are not
-applied; the check lists them.
+limit).
+
+## Settings of graphrt.yaml
+
+| Setting | In the app |
+| --- | --- |
+| `plugins` | The project's plugins, installed from their folder (below). |
+| `env_file` (also `{path, optional}`) | Offered as **Use this file** for the credentials (below). |
+| `workflows` | Where the workflow files are looked for. |
+| `run.timeout_ms`, `run.max_steps`, `run.max_tokens_per_run` | Applied to every run. |
+| `model: provider/name` | Applied to every AI step (`llm`, `agent`, classifiers), like `graphrt run --model`, when the provider is one the app connects (OpenAI, Anthropic, Gemini, DeepSeek, Azure OpenAI, Ollama). Otherwise listed as not used. The check shows the model and asks for its credential. |
+| `providers` | Not used: a custom providers file (base URLs, prices) would let a project send prompts to an address the person never connected. The app uses the AI services of Connections. |
+| `mcp` | Not used: MCP servers are added in Connections › MCP servers, where they are signed in and approved. |
+| `knowledge` | Not used: knowledge bases are made in Knowledge. |
+| `trust_plugins` | Not used: project plugins stay untrusted until the person trusts one on its page. |
+| `default_plugins` | Not used: the app always loads its installed plugins. |
+| `run.max_cost_per_run` | Not used: set a spending limit on the agent instead. |
+
+The check lists every setting it does not use, with this reason.
 
 ## Plugins of a project
 
@@ -45,16 +62,33 @@ A project plugin is not copied: plugins of real projects reach the rest of their
 project folder. When you approve it, the app records the SHA-256 of every file in the plugin folder
 (caches such as `__pycache__` aside). graphrt checks them before every start of the plugin, so a
 changed file stops the plugin with "changed since you approved it" until you choose **Reload from
-folder › Approve and reload**. Code outside the plugin folder (a `src/` package it imports) is not
-covered by that check.
+folder › Approve and reload**. For a plugin with a Python `environment` the approval also covers
+the code it runs from outside its folder: the lockfile (with the `pyproject.toml` beside a
+`uv.lock`) and every file under `python_path` (such as `../../src`). graphrt only pins files inside
+the plugin folder, so the app checks those itself when plugins load and before every run.
 
 Like plugins installed from a folder in Developer mode, project plugins start untrusted (no
 settings or secrets), are never updated from the catalog, and a catalog plugin of the same name is
 not replaced. A bare `command` (`uv`, `python3`) is looked up on the app's `PATH` and in
 `~/.local/bin`, `~/.cargo/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
 
-Plugins that prepare their own Python (`environment` in the manifest, graphrt 0.8.1) need a newer
-graphrt Desktop; the check says so.
+### Python environments
+
+A plugin can declare the Python it needs (`environment` in the manifest, graphrt#233/#239):
+
+```json
+"command": "python", "args": ["-u", "plugin.py"],
+"environment": { "python": "3.12.13", "lockfile": "../../uv.lock", "python_path": ["../../src"] }
+```
+
+The import shows "Runs with python 3.12.13" and prepares it as its own progress line before the
+plugin is installed: graphrt's pinned `uv` downloads the Python build and installs the locked
+packages (hashes required, wheels only). Everything is kept in the app's data folder
+(`<app data>/runtimes`: uv, Python builds, the package cache, one environment per Python version and
+lockfile content), so the first import takes a few minutes and later ones seconds. Plugins load
+without downloading: a plugin whose environment is missing (the folder was cleared, the lockfile
+changed) says so, and **Reload from folder › Approve and reload** prepares it again. `GRAPHRT_UV`
+names a `uv` to use instead of the pinned one (needed where graphrt pins none, such as Windows).
 
 ## Credentials
 

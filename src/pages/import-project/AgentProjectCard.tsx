@@ -19,7 +19,7 @@ export function changedPlugins(summary: ProjectSummary): string[] {
 export function AgentProjectCard({ agentId, onReloaded }: { agentId: string; onReloaded?: () => void }) {
   const t = useT().projects
   const [project, setProject] = useState<AgentProject | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<false | 'reload' | 'approve'>(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [changed, setChanged] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -37,7 +37,7 @@ export function AgentProjectCard({ agentId, onReloaded }: { agentId: string; onR
   if (!project) return null
 
   async function reload(approvePlugins: boolean) {
-    setBusy(true)
+    setBusy(approvePlugins ? 'approve' : 'reload')
     setError(null)
     setNotice(null)
     try {
@@ -69,12 +69,12 @@ export function AgentProjectCard({ agentId, onReloaded }: { agentId: string; onR
       {notice && <span role="status" className="text-[13px] text-ink-2">{notice}</span>}
       {error && <span role="alert" className="text-[13px] text-danger">{error}</span>}
       <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" size="sm" disabled={busy} onClick={() => void reload(false)}>
-          {busy ? t.reloading : t.reload}
+        <Button variant="secondary" size="sm" disabled={busy !== false} onClick={() => void reload(false)}>
+          {busy === 'reload' ? t.reloading : t.reload}
         </Button>
         {changed.length > 0 && (
-          <Button size="sm" disabled={busy} onClick={() => void reload(true)}>
-            {t.approveChanges}
+          <Button size="sm" disabled={busy !== false} onClick={() => void reload(true)}>
+            {busy === 'approve' ? t.approving : t.approveChanges}
           </Button>
         )}
       </div>

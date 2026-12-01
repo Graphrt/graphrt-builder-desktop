@@ -14,6 +14,7 @@ use std::path::{Component, Path, PathBuf};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 
+use crate::credentials::ModelProvider;
 use crate::error::{AppError, AppResult};
 
 /// Largest workflow file read.
@@ -122,7 +123,12 @@ fn same_folder(left: &WorkflowFile, right: &WorkflowFile) -> bool {
 /// `InvalidInput` in plain words: a missing or unreadable workflow, a workflow it runs that has
 /// no file next to it, a prompt file that is missing, empty or outside the project folder, or
 /// more than [`MAX_LINKED_WORKFLOWS`] workflows.
-pub fn read_project(root: &Path, main: &str, config_file: Option<&Path>) -> AppResult<ReadProject> {
+pub fn read_project(
+    root: &Path,
+    main: &str,
+    config_file: Option<&Path>,
+    model: Option<&(ModelProvider, String)>,
+) -> AppResult<ReadProject> {
     let main_path = inside_root(root, &root.join(main))
         .ok_or_else(|| AppError::InvalidInput(format!("the workflow {main} is not inside the project folder")))?;
     let folder = main_path.parent().map(Path::to_path_buf).unwrap_or_else(|| root.to_path_buf());
@@ -132,7 +138,7 @@ pub fn read_project(root: &Path, main: &str, config_file: Option<&Path>) -> AppR
         hashed.insert(display_relative(root, config), bytes);
     }
     let mut prompt_files = BTreeSet::new();
-    let main_yaml = read_inlined(root, &main_path, &mut hashed, &mut prompt_files)?;
+    let main_yaml = with_model(read_inlined(root, &main_path, &mut hashed, &mut prompt_files)?, model, main)?;
     let mut linked: Vec<(String, String)> = Vec::new();
     let mut queue: VecDeque<(String, String)> =
         called_workflows(&parse_yaml(&main_yaml, main)?).into_iter().map(|name| (main.to_owned(), name)).collect();
@@ -151,7 +157,7 @@ pub fn read_project(root: &Path, main: &str, config_file: Option<&Path>) -> AppR
                 display_relative(root, &folder)
             ))
         })?;
-        let yaml = read_inlined(root, &path, &mut hashed, &mut prompt_files)?;
+        let yaml = with_model(read_inlined(root, &path, &mut hashed, &mut prompt_files)?, model, &name)?;
         let calls = called_workflows(&parse_yaml(&yaml, &name)?);
         queue.extend(calls.into_iter().map(|next| (display_relative(root, &path), next)));
         linked.push((name, yaml));
@@ -162,6 +168,34 @@ pub fn read_project(root: &Path, main: &str, config_file: Option<&Path>) -> AppR
         prompt_files: prompt_files.into_iter().collect(),
         fingerprint: fingerprint(&hashed),
     })
+}
+
+/// Node kinds whose `model` `graphrt run --model` (and `model:` of `graphrt.yaml`) replaces.
+const MODEL_NODE_KINDS: &[&str] = &["llm", "question-classifier", "parameter-extractor", "agent"];
+
+/// `yaml` with every AI step on `model` (graphrt's `apply_model_override`); as it is without one.
+fn with_model(yaml: String, model: Option<&(ModelProvider, String)>, what: &str) -> AppResult<String> {
+    let Some((provider, name)) = model else { return Ok(yaml) };
+    let mut document = parse_yaml(&yaml, what)?;
+    let nodes = document.get_mut("graph").and_then(|graph| graph.get_mut("nodes")).and_then(Json::as_array_mut);
+    for node in nodes.into_iter().flatten() {
+        let config = match node.get("data").is_some_and(Json::is_object) {
+            true => node.get_mut("data"),
+            false => Some(node),
+        };
+        let Some(Json::Object(config)) = config else { continue };
+        let kind = config.get("type").and_then(Json::as_str).unwrap_or_default();
+        if !MODEL_NODE_KINDS.contains(&kind) {
+            continue;
+        }
+        let model = config.entry("model").or_insert_with(|| Json::Object(serde_json::Map::new()));
+        if let Json::Object(model) = model {
+            model.insert("provider".into(), Json::String(provider.registry_name().to_owned()));
+            model.insert("name".into(), Json::String(name.clone()));
+        }
+    }
+    serde_saphyr::to_string(&document)
+        .map_err(|error| AppError::Internal(format!("could not write {what} back as YAML: {error}")))
 }
 
 /// The workflow file `name` of `folder` (`.yaml`, `.yml` or `.json`), if there is one.

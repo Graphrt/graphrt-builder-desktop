@@ -17,6 +17,8 @@ export interface ProjectPlugin {
   folder: string
   /** What it runs, e.g. "uv" or "python3". */
   command: string
+  /** The Python environment graphrt prepares for it ("python 3.12.13"), when it declares one. */
+  environment: string | null
   /** The main workflow (or one it runs) uses it; only those are installed. */
   used: boolean
   /** Installed from this folder with its current files approved. */
@@ -56,6 +58,9 @@ export interface ProjectSummary {
   plugins: ProjectPlugin[]
   credentials: CredentialNeed[]
   envFile: EnvFileInfo | null
+  /** `model:` of graphrt.yaml applied to every AI step ("azure-openai/gpt-5.4-mini"). */
+  modelOverride: string | null
+  /** graphrt.yaml settings the app does not apply ("providers", "mcp", ...). */
   unusedSettings: string[]
   /** What stops the import, in plain words. */
   problems: string[]
@@ -76,4 +81,11 @@ export interface AgentProject {
   /** RFC 3339 time of the last read of the folder. */
   readAt: string
   folderExists: boolean
+}
+
+/** What preparing a plugin's Python environment did. */
+export interface PreparedEnvironment {
+  plugin: string
+  /** E.g. "python 3.12.13". */
+  label: string
 }
