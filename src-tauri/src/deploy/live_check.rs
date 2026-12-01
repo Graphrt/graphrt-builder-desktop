@@ -852,3 +852,187 @@ async fn live_online_copy_fails_over_to_azure_and_gemini_and_writes_with_both() 
     assert!(failovers[0].contains("azure-openai") && failovers[0].contains("503"), "{}", failovers[0]);
     assert!(failovers[1].contains("\"provider\":\"gemini\"") && failovers[1].contains("503"), "{}", failovers[1]);
 }
+
+/// A helper without a model: what the stock list says about a product.
+#[cfg(unix)]
+const STOCK_LIST_FLOW: &str = r#"
+version: "1"
+name: stock-list
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables: [{ variable: question, type: paragraph, required: true }]
+    - id: list
+      type: template-transform
+      template: "Stock list: Rattan chair is sold out and back on 12 December. Oak dining table: 3 in stock."
+    - id: end
+      type: end
+      outputs:
+        - { variable: answer, value_selector: [list, output], value_type: string }
+  edges:
+    - { source: start, target: list }
+    - { source: list, target: end }
+"#;
+
+/// An agent on OpenAI with Gemini as its backup, which asks its helper (a tool call) first.
+#[cfg(unix)]
+const ASKS_ITS_HELPER_FLOW: &str = r#"
+version: "1"
+name: shop-assistant
+env:
+  - { name: OPENAI_BASE_URL, type: string }
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables: [{ variable: question, type: paragraph, required: true }]
+    - id: assistant
+      type: agent
+      model:
+        provider: openai
+        name: gpt-4o-mini
+        fallbacks: [{ provider: gemini, name: __GEMINI__ }]
+      instruction: |
+        You answer customers of a furniture shop in one short sentence.
+        For any question about stock, always ask the stock list agent first; never guess.
+      query: "{{#start.question#}}"
+      max_iterations: 4
+      subagents:
+        - { workflow: STOCK_LIST_ID, description: "Stock list: what is in stock and when sold-out products come back" }
+    - id: end
+      type: end
+      outputs:
+        - { variable: answer, value_selector: [assistant, text], value_type: string }
+  edges:
+    - { source: start, target: assistant }
+    - { source: assistant, target: end }
+"#;
+
+/// Needs what [`live_online_copy_fails_over_to_azure_and_gemini_and_writes_with_both`] needs (no
+/// Azure) and, as `GRAPHRT_LIVE_OUTAGE_URL`, the `/v1` address of an OpenAI stand-in that passes
+/// the first chat request to OpenAI and answers 503 to the next ones (`GRAPHRT_LIVE_OUTAGE_RESET`:
+/// the address that starts its count again). The agent's first turn is OpenAI's call of its
+/// helper; its next turn fails over to Gemini with that call in its history (graphrt#236) and the
+/// helper's tool named by its id, which may start with a digit (graphrt#241); both since 0.9.0.
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "manual: needs a released graphrt CLI, Fly.io, OpenAI, Gemini and an OpenAI stand-in"]
+async fn live_online_copy_fails_over_to_gemini_after_openais_tool_call() {
+    let temp = tempfile::tempdir().unwrap();
+    let (service, db, credentials, _menu) = live_service(&temp);
+    let gemini = std::env::var("GRAPHRT_LIVE_GEMINI_MODEL").unwrap_or_else(|_| {
+        crate::credentials::recommended_model(&db, crate::credentials::ModelProvider::Gemini).expect("a Gemini model")
+    });
+    let helper = db
+        .create_agent(NewAgent {
+            name: "Stock list".into(),
+            kind: AgentKind::Task,
+            description: "What is in stock".into(),
+            flow_yaml: STOCK_LIST_FLOW.into(),
+        })
+        .unwrap();
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Gemini failover check".into(),
+            kind: AgentKind::Task,
+            description: "Asks its helper, then answers".into(),
+            flow_yaml: ASKS_ITS_HELPER_FLOW.replace("STOCK_LIST_ID", &helper.id).replace("__GEMINI__", &gemini),
+        })
+        .unwrap();
+    db.create_release(
+        &agent.id,
+        crate::storage::quality::NewRelease {
+            agent_version: agent.current_version,
+            notes: "Live check".into(),
+            check_id: None,
+            passed: None,
+            total: None,
+            required_percent: 80,
+            override_reason: Some("live check of a failover after a tool call".into()),
+        },
+    )
+    .unwrap();
+    let service = service.with_cli_executable(PathBuf::from(required("GRAPHRT_LIVE_CLI")));
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, &required("OPENAI_API_KEY")).unwrap();
+    credentials.set_api_key(crate::credentials::ModelProvider::Gemini, &required("GEMINI_API_KEY")).unwrap();
+    credentials.set_workflow_secret("OPENAI_BASE_URL", &required("GRAPHRT_LIVE_OUTAGE_URL")).unwrap();
+    let token = serde_json::json!({ "token": required("FLY_API_TOKEN") }).to_string();
+    credentials.set_deploy_secret("account:fly", &token).unwrap();
+    let report = service.check_compatibility(&agent, &[], false).unwrap();
+    assert!(report.ready, "{:?}", report.items);
+    let options = DeployOptions {
+        provider: DeployProvider::Fly,
+        mode: DeployMode::ScaleToZero,
+        area: ServerArea::Asia,
+        image: None,
+        features: OnlineFeatures::default(),
+        cloud_place: None,
+        region: None,
+    };
+    let online = service.deploy(&agent.id, options, &[], &report).await;
+    let outcome = async {
+        let online = online.map_err(|error| error.to_string())?;
+        let url = online.view.deployment.url.clone().ok_or("no address")?;
+        let key = online.api_key.clone().ok_or("no API key")?;
+        let workflow = online.workflow.clone().unwrap_or_else(|| "agent".into());
+        println!("online ({workflow}), runtime {:?}", online.view.deployment.runtime_version);
+        let client = reqwest::Client::new();
+        client.get(required("GRAPHRT_LIVE_OUTAGE_RESET")).send().await.map_err(|error| error.to_string())?;
+        let base = url.trim_end_matches('/').to_owned();
+        let response: serde_json::Value = client
+            .post(format!("{base}/v1/workflows/{workflow}/runs"))
+            .bearer_auth(&key)
+            .json(&serde_json::json!({ "inputs": { "question": "Is the rattan chair in stock?" }, "stream": false }))
+            .timeout(std::time::Duration::from_secs(180))
+            .send()
+            .await
+            .map_err(|error| error.to_string())?
+            .json()
+            .await
+            .map_err(|error| error.to_string())?;
+        println!("status: {}", response.get("status").cloned().unwrap_or_default());
+        println!("outputs: {}", response.get("outputs").cloned().unwrap_or_default());
+        if let Some(error) = response.get("error") {
+            println!("error: {error}");
+        }
+        let run_id = response
+            .get("run_id")
+            .or_else(|| response.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .ok_or("no run id")?
+            .to_owned();
+        let events = client
+            .get(format!("{base}/v1/runs/{run_id}/events"))
+            .bearer_auth(&key)
+            .timeout(std::time::Duration::from_secs(60))
+            .send()
+            .await
+            .map_err(|error| error.to_string())?
+            .text()
+            .await
+            .map_err(|error| error.to_string())?;
+        let picked = |name: &str| -> Vec<String> {
+            events
+                .lines()
+                .filter(|line| line.contains(name))
+                .map(|line| line.trim_start_matches("data:").trim().to_owned())
+                .collect()
+        };
+        let failovers = picked("\"model_failover\"");
+        for line in failovers.iter().chain(&picked("\"subagent_finished\"")) {
+            println!("event: {line}");
+        }
+        Ok::<_, String>((response, failovers, picked("\"subagent_finished\"").len()))
+    }
+    .await;
+    let removed = service.manage(&agent.id, crate::deploy::cli::ManageAction::Remove).await;
+    println!("taken offline: {:?}", removed.map(|view| view.is_none()));
+    let (response, failovers, helper_runs) = outcome.unwrap();
+    assert_eq!(response["status"], "succeeded", "{response}");
+    let answer = response["outputs"]["answer"].as_str().unwrap_or_default().to_owned();
+    assert!(answer.contains("12") || answer.to_lowercase().contains("december"), "{answer}");
+    assert!(helper_runs >= 1, "the helper was asked (OpenAI's tool call)");
+    assert_eq!(failovers.len(), 1, "only the turn after the tool call failed over: {failovers:?}");
+    assert!(failovers[0].contains("\"provider\":\"gemini\"") && failovers[0].contains("503"), "{}", failovers[0]);
+}
