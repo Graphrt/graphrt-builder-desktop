@@ -136,7 +136,7 @@ export function describeLocalCliUsageNote(provider: LocalCliProvider): string {
 export const recommendedModels: ModelChoice[] = [
   { provider: 'openai', name: 'gpt-4o-mini' },
   { provider: 'anthropic', name: 'claude-haiku-5-5' },
-  { provider: 'gemini', name: 'gemini-2.5-flash' },
+  { provider: 'gemini', name: 'gemini-3.8-flash' },
   { provider: 'deepseek', name: 'deepseek-chat' },
 ]
 

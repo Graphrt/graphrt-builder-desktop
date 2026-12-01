@@ -27,6 +27,8 @@ const LIST_PRICES: &[(&str, &str, f64, f64)] = &[
     ("anthropic", "claude-opus-5-5", 4.00, 20.00),
     ("anthropic", "claude-fable-5-2", 8.00, 40.00),
     ("anthropic", "claude-haiku-4-5", 1.00, 5.00),
+    // Standard rate (ai.google.dev/gemini-api/docs/pricing); the lower introductory rate ends 2026-12-31.
+    ("gemini", "gemini-3.8-flash", 1.50, 7.50),
     ("gemini", "gemini-2.5-flash", 0.30, 2.50),
     ("gemini", "gemini-2.5-pro", 1.25, 10.00),
 ];

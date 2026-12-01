@@ -53,7 +53,7 @@ const ALL_PROVIDERS: [ModelProvider; 13] = [
 pub(crate) const RECOMMENDED_MODELS: [(ModelProvider, &str); 4] = [
     (ModelProvider::Openai, "gpt-4o-mini"),
     (ModelProvider::Anthropic, "claude-haiku-5-5"),
-    (ModelProvider::Gemini, "gemini-2.5-flash"),
+    (ModelProvider::Gemini, "gemini-3.8-flash"),
     (ModelProvider::Deepseek, "deepseek-chat"),
 ];
 
@@ -1084,7 +1084,7 @@ fn model_from_settings(db: &Database) -> Option<ModelChoice> {
 
 /// The default model from settings, falling back to the first configured provider's
 /// recommended small model (openai → gpt-4o-mini, anthropic → claude-haiku-5-5,
-/// gemini → gemini-2.5-flash). Ollama is used only when chosen explicitly in
+/// gemini → gemini-3.8-flash). Ollama is used only when chosen explicitly in
 /// settings, since it may not be running. `MissingCredentials` if none is usable.
 pub fn default_model(store: &CredentialStore, db: &Database) -> AppResult<ModelChoice> {
     if let Some(choice) = model_from_settings(db) {
@@ -1319,7 +1319,7 @@ mod tests {
 
         store.set_api_key(ModelProvider::Gemini, SECRET_KEY).unwrap();
         let choice = default_model(&store, &db).unwrap();
-        assert_eq!(choice, ModelChoice { provider: ModelProvider::Gemini, name: "gemini-2.5-flash".into() });
+        assert_eq!(choice, ModelChoice { provider: ModelProvider::Gemini, name: "gemini-3.8-flash".into() });
 
         store.set_api_key(ModelProvider::Anthropic, SECRET_KEY).unwrap();
         let choice = default_model(&store, &db).unwrap();
