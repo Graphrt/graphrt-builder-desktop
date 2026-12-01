@@ -293,7 +293,8 @@ pub(super) fn repair_request(problem: &str, format_help: &[String]) -> String {
     format!(
         "graphrt could not use that document. The problem:\n\n{problem}{help}\n\n\
          Fix it and reply again in the same format: one short plain sentence saying what you fixed, then the \
-         complete corrected document."
+         complete corrected workflow document inside one ```yaml fence (the whole document, not only the steps \
+         you changed)."
     )
 }
 

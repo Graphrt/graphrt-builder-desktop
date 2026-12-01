@@ -16,6 +16,102 @@ use graphrt_core::Workflow;
 /// Plugins whose steps read and write files below the agent's folder.
 const LOCAL_FILE_PLUGINS: &[&str] = &["duckdb", "excel-csv", "pptx-template", "local-files"];
 
+/// `flow_yaml` with the slips the app can mend itself in plugin steps, so no repair round is
+/// spent on them:
+/// - a choice written in another number or case than the catalog's (`row_format: object`
+///   for `objects`);
+/// - a `duckdb.query` table column listed in both `hash_columns` and `drop_columns` (DuckDB
+///   refuses that): hashing keeps it countable and unreadable, so it stays only there.
+///
+/// The document is returned as it is when nothing changes or it cannot be read.
+pub(super) fn tidy(flow_yaml: String) -> String {
+    let Ok(serde_json::Value::Object(mut document)) = serde_saphyr::from_str::<serde_json::Value>(&flow_yaml) else {
+        return flow_yaml;
+    };
+    let Some(nodes) =
+        document.get_mut("graph").and_then(|graph| graph.get_mut("nodes")).and_then(serde_json::Value::as_array_mut)
+    else {
+        return flow_yaml;
+    };
+    let mut mended = 0;
+    for node in nodes.iter_mut() {
+        let Some(kind) = node.get("type").and_then(serde_json::Value::as_str).map(str::to_owned) else { continue };
+        if !kind.contains('.') {
+            continue;
+        }
+        let Some(fields) = node.as_object_mut() else { continue };
+        if let Some(schema) = crate::plugins::catalog_config_schema(&kind) {
+            mended += mend_choices(&schema, fields);
+        }
+        if kind == "duckdb.query" {
+            mended += keep_hashed_columns_once(fields);
+        }
+    }
+    if mended == 0 {
+        return flow_yaml;
+    }
+    match serde_saphyr::to_string(&serde_json::Value::Object(document)) {
+        Ok(yaml) => {
+            log::info!("{mended} plugin field slip(s) were mended");
+            yaml
+        }
+        Err(error) => {
+            log::warn!("could not write the document back after mending plugin fields: {error}");
+            flow_yaml
+        }
+    }
+}
+
+/// Replaces values that match one of a field's `enum` choices but for case or a plural `s`.
+fn mend_choices(schema: &serde_json::Value, fields: &mut serde_json::Map<String, serde_json::Value>) -> usize {
+    let Some(properties) = schema.get("properties").and_then(serde_json::Value::as_object) else { return 0 };
+    let mut mended = 0;
+    for (field, value) in fields.iter_mut() {
+        let Some(written) = value.as_str() else { continue };
+        let Some(choices) = properties.get(field).and_then(|property| property.get("enum")).and_then(|e| e.as_array())
+        else {
+            continue;
+        };
+        if choices.iter().any(|choice| choice.as_str() == Some(written)) {
+            continue;
+        }
+        let written_lower = written.trim().to_lowercase();
+        let near: Vec<&str> = choices
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .filter(|choice| {
+                let choice = choice.to_lowercase();
+                choice == written_lower
+                    || choice == format!("{written_lower}s")
+                    || format!("{choice}s") == written_lower
+            })
+            .collect();
+        if let [choice] = near.as_slice() {
+            *value = serde_json::Value::String((*choice).to_owned());
+            mended += 1;
+        }
+    }
+    mended
+}
+
+/// Removes from each table's `drop_columns` the columns its `hash_columns` already lists.
+fn keep_hashed_columns_once(fields: &mut serde_json::Map<String, serde_json::Value>) -> usize {
+    let Some(tables) = fields.get_mut("tables").and_then(serde_json::Value::as_object_mut) else { return 0 };
+    let mut mended = 0;
+    for spec in tables.values_mut() {
+        let hashed: Vec<String> = spec
+            .get("hash_columns")
+            .and_then(serde_json::Value::as_array)
+            .map(|names| names.iter().filter_map(serde_json::Value::as_str).map(str::to_lowercase).collect())
+            .unwrap_or_default();
+        let Some(dropped) = spec.get_mut("drop_columns").and_then(serde_json::Value::as_array_mut) else { continue };
+        let before = dropped.len();
+        dropped.retain(|name| !name.as_str().is_some_and(|name| hashed.contains(&name.to_lowercase())));
+        mended += before - dropped.len();
+    }
+    mended
+}
+
 /// The problems of plugin step fields by the catalog's schemas, one per step; empty when
 /// there are none (or the document cannot be read: compiling reports that).
 pub(super) fn config_problems(flow_yaml: &str) -> Vec<String> {
@@ -265,6 +361,42 @@ graph:
         let guessed = sql_draft("{ path: \"uploads/{{#start.sales#}}\", hash_columns: [phone] }");
         assert_eq!(personal_columns_problem(&guessed, &[]), None, "without files the columns are unknown");
         assert_eq!(personal_columns_problem("not: [yaml", &attached), None);
+    }
+
+    #[test]
+    fn a_column_both_hashed_and_dropped_stays_hashed_only() {
+        let both = sql_draft(
+            "{ path: \"uploads/{{#start.sales#}}\", hash_columns: [customer_email, order_id], drop_columns: [Customer_Email, telephone] }",
+        );
+
+        let tidied = tidy(both);
+
+        assert_eq!(personal_columns_problem(&tidied, &[]), None, "{tidied}");
+        assert!(tidied.contains("telephone"), "{tidied}");
+        assert_eq!(tidied.matches("customer_email").count() + tidied.matches("Customer_Email").count(), 1, "{tidied}");
+    }
+
+    #[tokio::test]
+    async fn a_choice_in_another_number_is_mended_by_the_catalog() {
+        let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+        crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(crate::plugins::tests::report_catalog())));
+        let singular = draft(
+            "    - id: numbers\n      type: excel-csv.read\n      input: \"uploads/{{#start.sales#}}\"\n      \
+             row_format: Object",
+        );
+        let unknown = draft(
+            "    - id: numbers\n      type: excel-csv.read\n      input: \"uploads/{{#start.sales#}}\"\n      \
+             row_format: dict",
+        );
+
+        let mended = tidy(singular);
+        let left = tidy(unknown.clone());
+        let problems = config_problems(&mended);
+        crate::plugins::active::publish_catalog(None);
+
+        assert!(mended.contains("row_format: objects"), "{mended}");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(left, unknown, "a value that is not a near miss is left for the model");
     }
 
     #[test]

@@ -82,17 +82,22 @@ impl Node for PlaceholderNode {
 /// installed plugins too (an installed plugin's step is only checked by the plugin when it
 /// runs); `None` when the config fits or the catalog does not list `kind`.
 pub(crate) fn catalog_config_problem(kind: &str, config: &Map<String, Json>) -> Option<String> {
+    let schema = catalog_config_schema(kind)?;
+    check_config(&schema, config).err()
+}
+
+/// The catalog's config schema of plugin step `kind`, when the catalog lists it.
+pub(crate) fn catalog_config_schema(kind: &str) -> Option<Json> {
     let catalog = super::active::current_catalog()?;
-    let schema = catalog
+    catalog
         .plugins
         .iter()
         .flat_map(|plugin| plugin.nodes.iter())
         .find(|node| node.kind == kind)?
         .config_schema
         .as_ref()
-        .filter(|schema| schema.is_object())?
-        .clone();
-    check_config(&schema, config).err()
+        .filter(|schema| schema.is_object())
+        .cloned()
 }
 
 /// Checks a step's config against the parts of a JSON Schema the builder's

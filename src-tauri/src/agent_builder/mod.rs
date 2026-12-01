@@ -431,6 +431,8 @@ async fn draft_until_valid(
         let flow_yaml = unused_env::drop_unused_env(unused_env::tidy_plugin_fields(flow_yaml));
         // `type: file-input` and the like are graphrt's `file` / `file-list`.
         let flow_yaml = file_inputs::name_file_input_types(flow_yaml);
+        // `row_format: object` and a column both hashed and dropped are mended without a repair round.
+        let flow_yaml = plugin_steps::tidy(flow_yaml);
         let explanation = live::opening_text(&reply);
         let proposed_hosts = extract::proposed_trusted_hosts(&explanation);
         let trust = DraftTrust { trusted_hosts, proposed_hosts: &proposed_hosts, agents, columns };
