@@ -46,6 +46,11 @@ pub(super) fn workflow_yaml(reply: &str) -> String {
     }
 }
 
+/// Whether a reply holds a workflow document at all: a fenced block or a `graph:` line.
+pub(super) fn has_workflow_document(reply: &str) -> bool {
+    !fenced_blocks(reply).is_empty() || looks_like_workflow(reply)
+}
+
 fn looks_like_workflow(text: &str) -> bool {
     text.lines().any(|line| line.trim_end() == "graph:" || line.starts_with("graph:"))
 }
@@ -286,6 +291,13 @@ pub(crate) fn proposed_trusted_hosts(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_that_only_says_what_it_fixed_has_no_workflow_document() {
+        assert!(!has_workflow_document("I fixed the private-data table lists and cleaned up the workflow."));
+        assert!(has_workflow_document("Fixed it.\n```yaml\nversion: \"1\"\ngraph:\n  nodes: []\n```"));
+        assert!(has_workflow_document("version: \"1\"\ngraph:\n  nodes: []\n"));
+    }
 
     #[test]
     fn trust_proposals_are_read_from_the_reply() {

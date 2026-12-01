@@ -434,9 +434,17 @@ async fn draft_until_valid(
         let explanation = live::opening_text(&reply);
         let proposed_hosts = extract::proposed_trusted_hosts(&explanation);
         let trust = DraftTrust { trusted_hosts, proposed_hosts: &proposed_hosts, agents, columns };
-        let problem = match validate_draft(&flow_yaml, builder, &trust) {
-            Ok(summary) => return Ok(ValidDraft { reply, flow_yaml, summary, explanation }),
-            Err(problem) => problem,
+        // A repair reply that only says what was fixed ("I fixed the private-data lists") holds
+        // no document; say so instead of reporting its text as a broken workflow.
+        let problem = if !extract::has_workflow_document(&reply) {
+            "the reply has no workflow document: reply with one or two sentences and then the complete corrected \
+             workflow document inside one ```yaml fence"
+                .to_owned()
+        } else {
+            match validate_draft(&flow_yaml, builder, &trust) {
+                Ok(summary) => return Ok(ValidDraft { reply, flow_yaml, summary, explanation }),
+                Err(problem) => problem,
+            }
         };
         log::info!("drafted workflow is invalid (attempt {}): {problem}", repair_attempts + 1);
         if repair_attempts >= MAX_REPAIR_ATTEMPTS {
