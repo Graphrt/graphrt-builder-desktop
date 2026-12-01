@@ -3,5 +3,9 @@
 plugins: [plugins]
 # Tests write this file themselves (private, chmod 600); it is not part of the fixture.
 env_file: secrets/shop.env
+# Settings of the project's plugin for its runs (graphrt#257): `./` is this folder.
+plugin_env:
+  shop_sales:
+    SHOP_SALES_FILE: ./data/sales.csv
 run:
   timeout_ms: 60000

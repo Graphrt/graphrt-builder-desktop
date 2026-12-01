@@ -189,6 +189,24 @@ async fn requirements_report_install_trust_settings_and_browser_state() {
     assert_eq!(browser.used_by_steps, vec!["Read the menu page".to_owned()]);
 }
 
+/// An imported project's `plugin_env` gives the setting for its runs: not asked for, and the
+/// keychain is left alone.
+#[tokio::test]
+async fn a_setting_the_project_gives_counts_as_set() {
+    let fixture = fixture_with_catalog().await;
+    let project_values = BTreeMap::from([(
+        PLUGIN.to_owned(),
+        BTreeMap::from([("FIXTURE_ECHO_TOKEN".to_owned(), "from-graphrt-yaml".to_owned())]),
+    )]);
+
+    let report = fixture.service.requirements_with(MAIL_FLOW, &project_values).unwrap();
+
+    assert!(requirement(&report, PLUGIN).missing_config.is_empty());
+    // Other plugins still need their own settings.
+    assert_eq!(requirement(&report, "fixture-mail").missing_config, vec!["FIXTURE_MAIL_API_KEY".to_owned()]);
+    assert!(!fixture.credentials.has_plugin_config(PLUGIN, "FIXTURE_ECHO_TOKEN").unwrap());
+}
+
 #[tokio::test]
 async fn an_installed_trusted_configured_plugin_is_ready_once_the_browser_is() {
     let fixture = fixture_with_catalog().await;
@@ -220,6 +238,7 @@ async fn an_installed_trusted_configured_plugin_is_ready_once_the_browser_is() {
             browser_ready: &is_ready,
             node_runtime_ready: true,
             session_linked: &session_linked,
+            run_values: &BTreeMap::new(),
         };
         plugin_requirements(MAIL_FLOW, &sources).unwrap()
     };

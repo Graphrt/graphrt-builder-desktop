@@ -14,6 +14,7 @@ use crate::credentials::CredentialStore;
 use crate::desktop::app_settings::AppSettings;
 use crate::error::{AppError, AppResult};
 use crate::flow::{self, TrustedHosts};
+use crate::plugins::run_env::RunPluginEnv;
 use crate::storage::models::Agent;
 use crate::storage::Database;
 
@@ -27,6 +28,8 @@ pub(crate) struct RunScope<'a> {
     pub trusted_hosts: &'a TrustedHosts,
     /// Whose file workspace the run may use; `None` gives the run none.
     pub files: Option<&'a FileAccess>,
+    /// Plugin settings of this run only (see `plugins::run_env`); `None` for none.
+    pub plugin_env: Option<&'a RunPluginEnv>,
 }
 
 /// Compiles the flow, checks provider keys and wires graphrt services.
@@ -47,7 +50,7 @@ pub(super) fn build_engine(
     model_source: &dyn ModelRegistrySource,
     tools: ToolRegistry,
 ) -> AppResult<Engine> {
-    let RunScope { agent_id, trusted_hosts, files } = *scope;
+    let RunScope { agent_id, trusted_hosts, files, plugin_env } = *scope;
     // Plugin tools the owner lets run without asking (the plugin page) do not pause the run.
     let flow_yaml = &crate::agent_graph::auto_approve::with_auto_approved(flow_yaml)?;
     ensure_plugins_installed(flow_yaml)?;
@@ -56,6 +59,20 @@ pub(super) fn build_engine(
     // Memory is always the running agent's own (see `MemoryDefaults` below).
     crate::agent_graph::abilities::check_memory_scope(flow_yaml, agent_id)?;
     let mut tools = tools;
+    // Plugins with other settings in this run get their own process (see `plugins::run_env`).
+    let run_plugins = match plugin_env {
+        Some(env) => crate::plugins::run_env::run_plugins(env)?,
+        None => None,
+    };
+    let registry = match run_plugins {
+        Some(run_plugins) => {
+            for (provider, runtime) in run_plugins.tools.providers() {
+                tools.add(provider, runtime.clone());
+            }
+            run_plugins.registry
+        }
+        None => flow::node_registry(),
+    };
     // File and image tools, only for a workflow that uses them (see `agent_files`).
     let file_wiring = match files {
         Some(access) => access.wire(flow_yaml, &mut tools)?,
@@ -63,7 +80,7 @@ pub(super) fn build_engine(
     };
     let summary = flow::summarize_flow(flow_yaml)?;
     ensure_providers_configured(&summary.model_providers, credentials, db)?;
-    let graph = flow::compile_flow_with_secret_env(flow_yaml, &keychain_env_names(&summary, credentials)?)?;
+    let graph = flow::compile_flow_with_secret_env(flow_yaml, &keychain_env_names(&summary, credentials)?, &registry)?;
     ensure_lookups_trusted(&graph, trusted_hosts)?;
     let http_client = graphrt_http::HttpClient::new(egress_policy(&graph, trusted_hosts))
         .map_err(|error| AppError::Internal(format!("could not set up the HTTP client: {error}")))?;

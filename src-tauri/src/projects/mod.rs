@@ -125,6 +125,8 @@ pub struct ProjectRun {
     /// `sys.run_dir`: the project folder (where `graphrt run` is started).
     pub run_dir: PathBuf,
     pub budgets: Budgets,
+    /// `plugin_env` of `graphrt.yaml`: settings of plugins for this project's runs.
+    pub plugin_env: crate::plugins::run_env::PluginEnv,
 }
 
 /// The project folder the person chose, resolved.
@@ -245,7 +247,12 @@ pub fn inspect(
     let brought: Vec<&str> = summary.plugins.iter().map(|plugin| plugin.name.as_str()).collect();
     let installed = plugins.list_installed().unwrap_or_default();
     for name in &used_plugins {
-        if !brought.contains(&name.as_str()) && !installed.iter().any(|plugin| plugin.name == *name) {
+        // A catalog plugin is installed like for any agent: the agent's page and its first run
+        // ask for it.
+        if !brought.contains(&name.as_str())
+            && !installed.iter().any(|plugin| plugin.name == *name)
+            && !plugins.catalog_has_plugin(name)
+        {
             summary.problems.push(format!(
                 "the workflows use the plugin {name}, which is not in the project's plugin folders and not installed"
             ));
@@ -393,6 +400,8 @@ fn check_workflows(
         problems.push(format!("the project's plugins cannot be used together with the installed ones: {error}"));
         return problems;
     }
+    // Steps of catalog plugins that are not installed yet are checked against the catalog.
+    plugins.add_catalog_placeholders(&mut registry);
     for (what, yaml) in std::iter::once((main.to_owned(), &read.main_yaml))
         .chain(read.linked.iter().map(|(name, yaml)| (format!("{name}.yaml"), yaml)))
     {
@@ -511,7 +520,8 @@ pub fn prepare_run(db: &Database, agent: Agent) -> AppResult<(Agent, Option<Proj
         store::save(db, &agent.id, &record)?;
         log::info!("agent {}: project folder changed, saved as version {}", agent.id, agent.current_version);
     }
-    let run = run_of(db, &agent.id, &record, agent.current_version)?;
+    let plugin_env = config.map(|config| config.plugin_env).unwrap_or_default();
+    let run = run_of(db, &agent.id, &record, agent.current_version, plugin_env)?;
     Ok((agent, Some(run)))
 }
 
@@ -522,19 +532,50 @@ pub fn prepare_run(db: &Database, agent: Agent) -> AppResult<(Agent, Option<Proj
 /// Storage errors.
 pub fn run_for_version(db: &Database, agent_id: &str, version: i64) -> AppResult<Option<ProjectRun>> {
     match store::load(db, agent_id)? {
-        Some(record) => run_of(db, agent_id, &record, version).map(Some),
+        Some(record) => {
+            // Settings are read from the folder as it is now: they are never kept in the app.
+            let plugin_env = config::find(&record.folder)?.map(|config| config.plugin_env).unwrap_or_default();
+            run_of(db, agent_id, &record, version, plugin_env).map(Some)
+        }
         None => Ok(None),
     }
 }
 
-fn run_of(db: &Database, agent_id: &str, record: &ProjectRecord, version: i64) -> AppResult<ProjectRun> {
+/// `plugin_env` of the project of `agent_id` (empty for an agent that was not imported, or
+/// whose folder or `graphrt.yaml` cannot be read now): what its runs get besides the
+/// plugins' own settings.
+pub fn plugin_env_of(db: &Database, agent_id: &str) -> crate::plugins::run_env::PluginEnv {
+    let record = match store::load(db, agent_id) {
+        Ok(Some(record)) => record,
+        Ok(None) => return Default::default(),
+        Err(error) => {
+            log::warn!("could not read the project of agent {agent_id}: {error}");
+            return Default::default();
+        }
+    };
+    match config::find(&record.folder) {
+        Ok(config) => config.map(|config| config.plugin_env).unwrap_or_default(),
+        Err(error) => {
+            log::info!("the project config of agent {agent_id} cannot be read: {error}");
+            Default::default()
+        }
+    }
+}
+
+fn run_of(
+    db: &Database,
+    agent_id: &str,
+    record: &ProjectRecord,
+    version: i64,
+    plugin_env: crate::plugins::run_env::PluginEnv,
+) -> AppResult<ProjectRun> {
     let linked = match record.copy_for(version) {
         Some(fingerprint) => store::load_copy(db, agent_id, fingerprint)?.linked,
         None => Vec::new(),
     };
     let main = record.folder.join(&record.main);
     let workflow_dir = main.parent().map(Path::to_path_buf).unwrap_or_else(|| record.folder.clone());
-    Ok(ProjectRun { linked, workflow_dir, run_dir: record.folder.clone(), budgets: record.budgets })
+    Ok(ProjectRun { linked, workflow_dir, run_dir: record.folder.clone(), budgets: record.budgets, plugin_env })
 }
 
 /// The project of an imported agent, for its page.

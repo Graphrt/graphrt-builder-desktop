@@ -375,6 +375,15 @@ fn build_service(
     PluginService::with_catalog_keys(config, test_catalog_keys())
 }
 
+/// A fixture whose service knows a catalog with the never-installed fixture plugins
+/// (`fixture-mail`, `fixture-browser`) and the echo plugin; nothing is installed.
+pub(crate) async fn fixture_with_known_catalog() -> Fixture {
+    let fixture = Fixture::new();
+    fixture.publish_with_extras("1.0.0", good_tarball());
+    fixture.service.catalog(true).await.unwrap();
+    fixture
+}
+
 /// A fixture with the echo plugin installed.
 pub(crate) async fn installed_fixture() -> Fixture {
     let fixture = Fixture::new();

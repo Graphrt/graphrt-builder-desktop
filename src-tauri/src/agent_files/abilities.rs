@@ -21,6 +21,33 @@ pub const DOCUMENTS_PROVIDER: &str = "documents";
 /// Tool provider of the image tools.
 pub const IMAGE_PROVIDER: &str = "image";
 
+/// Catalog plugins whose steps read and write files on this computer, inside folders their
+/// settings name (`DUCKDB_ALLOWED_DIRS`, `PPTX_TEMPLATE_INPUT_DIRS` / `..._OUTPUT_DIR`, ...).
+/// An agent made in the app that uses one works in its own workspace (see `engine`): the files
+/// a person picks are copied to `uploads/`, and the plugins read and write there.
+pub const LOCAL_FILE_PLUGINS: &[&str] = &["duckdb", "pptx-template", "excel-csv", "local-files"];
+
+/// The [`LOCAL_FILE_PLUGINS`] that `flow_yaml` uses (a step of the plugin, or its tools in an
+/// `agent` or `tool` step), in that list's order. A document that cannot be read uses none.
+pub fn local_file_plugins(flow_yaml: &str) -> Vec<&'static str> {
+    if !LOCAL_FILE_PLUGINS.iter().any(|plugin| flow_yaml.contains(plugin)) {
+        return Vec::new();
+    }
+    let Ok(workflow) = Workflow::parse(flow_yaml) else { return Vec::new() };
+    let mut used: Vec<&'static str> = Vec::new();
+    for node in &workflow.graph.nodes {
+        let kind_plugin = node.kind.split_once('.').map(|(plugin, _)| plugin);
+        let providers = tool_providers(node.kind.as_str(), &node.config);
+        for plugin in LOCAL_FILE_PLUGINS {
+            let uses = kind_plugin == Some(*plugin) || providers.iter().any(|provider| provider.trim() == *plugin);
+            if uses && !used.contains(plugin) {
+                used.push(plugin);
+            }
+        }
+    }
+    LOCAL_FILE_PLUGINS.iter().copied().filter(|plugin| used.contains(plugin)).collect()
+}
+
 /// Whether `provider` is one of the tool providers that only touch the agent's own files.
 pub fn is_file_tool_provider(provider: &str) -> bool {
     matches!(provider.trim(), FILES_PROVIDER | DOCUMENTS_PROVIDER | IMAGE_PROVIDER)

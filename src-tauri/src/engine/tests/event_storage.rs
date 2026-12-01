@@ -416,7 +416,12 @@ async fn abort_before_the_task_registers_aborts_the_graphrt_run() {
     assert_eq!(harness.db.get_run(&run.id).unwrap().status, RunStatus::Aborted);
 
     let trusted_hosts = crate::flow::TrustedHosts::none();
-    let scope = preparation::RunScope { agent_id: Some(&agent.id), trusted_hosts: &trusted_hosts, files: None };
+    let scope = preparation::RunScope {
+        agent_id: Some(&agent.id),
+        trusted_hosts: &trusted_hosts,
+        files: None,
+        plugin_env: None,
+    };
     let engine = preparation::build_engine(
         &agent.flow_yaml,
         &scope,

@@ -327,6 +327,10 @@ fn check_content(host_file: HostFile, abilities: FileAbilities) -> Result<HostFi
         MediaClass::Text | MediaClass::Pdf | MediaClass::Document if abilities.reads_files => {
             return Ok(HostFile { name, bytes });
         }
+        // A data table for plugin steps (`duckdb.query` reads Parquet); nothing runs it.
+        MediaClass::Binary if abilities.reads_files && is_parquet(&bytes, extension.as_deref()) => {
+            return Ok(HostFile { name, bytes });
+        }
         MediaClass::Text | MediaClass::Pdf | MediaClass::Document => return Err(AttachProblem::FilesNotRead),
         _ => return Err(AttachProblem::UnsupportedKind),
     }
@@ -334,6 +338,13 @@ fn check_content(host_file: HostFile, abilities: FileAbilities) -> Result<HostFi
         return Err(AttachProblem::PicturesNotSeen);
     }
     Ok(HostFile { name, bytes: clean_picture(&bytes)? })
+}
+
+/// Whether the file is an Apache Parquet table: named `.parquet`, starting and ending with
+/// the format's `PAR1` magic.
+fn is_parquet(bytes: &[u8], extension: Option<&str>) -> bool {
+    const MAGIC: &[u8] = b"PAR1";
+    extension == Some("parquet") && bytes.len() >= 2 * MAGIC.len() && bytes.starts_with(MAGIC) && bytes.ends_with(MAGIC)
 }
 
 /// Whether `bytes` start like a HEIC or AVIF picture (what phones save). Neither is
@@ -431,6 +442,18 @@ mod tests {
         let (long_stem, extension) = safe_name_parts(&format!("{}.pdf", "é".repeat(200)));
         assert!(long_stem.len() <= MAX_NAME_BYTES);
         assert_eq!(extension.as_deref(), Some("pdf"));
+    }
+
+    #[test]
+    fn a_parquet_table_is_taken_by_an_agent_that_reads_files_and_other_binaries_are_not() {
+        let reads = FileAbilities { reads_files: true, sees_pictures: false, makes_files: true };
+        let table = HostFile { name: "sales.parquet".into(), bytes: b"PAR1\x15\x04data\x00PAR1".to_vec() };
+        assert!(check_content(table, reads).is_ok());
+        let renamed = HostFile { name: "sales.bin".into(), bytes: b"PAR1\x15\x04data\x00PAR1".to_vec() };
+        assert_eq!(check_content(renamed, reads).err(), Some(AttachProblem::UnsupportedKind));
+        let pictures_only = FileAbilities { reads_files: false, sees_pictures: true, makes_files: false };
+        let table = HostFile { name: "sales.parquet".into(), bytes: b"PAR1\x15\x04data\x00PAR1".to_vec() };
+        assert_eq!(check_content(table, pictures_only).err(), Some(AttachProblem::UnsupportedKind));
     }
 
     #[test]

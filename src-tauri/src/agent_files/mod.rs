@@ -63,6 +63,8 @@ use crate::error::{AppError, AppResult};
 
 /// Folder of the agents' workspaces inside the app data folder.
 pub const AGENT_FILES_DIR_NAME: &str = "agent-files";
+/// Folder of an agent's workspace that plugins save their files to (see `engine`).
+pub const REPORTS_DIR: &str = "reports";
 /// Largest file a person can attach.
 pub const MAX_ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
 /// Most files attached to one message (graphrt takes at most 16 files per run).
@@ -143,6 +145,23 @@ impl AgentFiles {
             .map_err(|error| AppError::Internal(format!("could not open the agent's files: {error}")))?;
         workspaces.insert(agent_id.to_owned(), workspace.clone());
         Ok(workspace)
+    }
+
+    /// The folder of an agent's workspace on this computer (created on first use), for
+    /// plugins that read and write files there themselves. Canonical, so a path a plugin
+    /// reports can be matched against it.
+    ///
+    /// # Errors
+    /// `Internal` when the folder cannot be created.
+    pub fn agent_folder(&self, agent_id: &str) -> AppResult<PathBuf> {
+        self.agent_workspace(agent_id)?;
+        std::fs::canonicalize(self.agent_dir(agent_id))
+            .map_err(|error| AppError::Internal(format!("could not open the agent's files: {error}")))
+    }
+
+    /// [`Self::agent_folder`] of an agent that has a workspace, without creating one.
+    fn existing_agent_folder(&self, agent_id: &str) -> Option<PathBuf> {
+        std::fs::canonicalize(self.agent_dir(agent_id)).ok().filter(|folder| folder.is_dir())
     }
 
     /// The workspace of an agent that has one; `None` when the agent never kept a file.

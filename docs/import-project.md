@@ -9,7 +9,9 @@ plugins) can become an agent: **Home › Agents › Import**.
    - the **main workflow** (the one no other workflow runs; with several, you pick),
    - the **workflows it runs** (`workflow` nodes, subagents) and the **prompt files** its messages
      read (`prompt_template: [{file: ../rules/x.md}]`),
-   - the **plugins** the project brings (folders under `plugins:` of `graphrt.yaml`),
+   - the **plugins** the project brings (folders under `plugins:` of `graphrt.yaml`); a catalog
+     plugin the workflows use but the project does not bring (`duckdb`, `pptx-template`, ...) is
+     not a problem: the agent's page and its first run ask to install it, like for any agent,
    - the **credentials** it needs, by the names `graphrt run` reads them from
      (`AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, a workflow's own `env`), and whether each one
      is set up in Connections,
@@ -45,6 +47,7 @@ limit).
 | `env_file` (also `{path, optional}`) | Offered as **Use this file** for the credentials (below). |
 | `workflows` | Where the workflow files are looked for. |
 | `run.timeout_ms`, `run.max_steps`, `run.max_tokens_per_run` | Applied to every run. |
+| `plugin_env` | Settings of plugins for this project's runs, by plugin name (`./` and `../` items against the folder of `graphrt.yaml`). They win over the plugin's settings in Connections for these runs only and are never stored in the app; a setting given here is not asked for. A name the plugin does not ask for (`permissions.env`) stops the run. Read from the folder at every run. |
 | `model: provider/name` | Applied to every AI step (`llm`, `agent`, classifiers), like `graphrt run --model`, when the provider is one the app connects (OpenAI, Anthropic, Gemini, DeepSeek, Azure OpenAI, Ollama). Otherwise listed as not used. The check shows the model and asks for its credential. |
 | `providers` | Not used: a custom providers file (base URLs, prices) would let a project send prompts to an address the person never connected. The app uses the AI services of Connections. |
 | `mcp` | Not used: MCP servers are added in Connections › MCP servers, where they are signed in and approved. |

@@ -4,6 +4,9 @@ mod chosen_file_inputs;
 mod event_storage;
 mod live_azure_openai;
 mod live_bedrock;
+// Runs a stand-in local-file plugin with `python3` (Linux and macOS runners have it).
+#[cfg(unix)]
+mod local_file_plugins;
 // Runs the project's Python plugin with `python3` (Linux and macOS runners have it).
 #[cfg(unix)]
 mod projects;

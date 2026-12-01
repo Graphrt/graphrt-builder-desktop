@@ -1,0 +1,28 @@
+{
+  "name": "pptx-template",
+  "version": "0.0.1",
+  "description": "Stands in for the catalog's pptx-template in tests: copies a template into the output folder",
+  "protocol_version": 1,
+  "runtime": "process",
+  "command": "python3",
+  "args": ["-u", "plugin.py"],
+  "permissions": {
+    "network": false,
+    "secrets": false,
+    "env": ["PPTX_TEMPLATE_INPUT_DIRS", "PPTX_TEMPLATE_OUTPUT_DIR", "PPTX_TEMPLATE_TIMEOUT_MS"]
+  },
+  "nodes": [
+    {
+      "kind": "pptx-template.fill",
+      "title": "Fill a deck",
+      "description": "Copies the template into the output folder, its text upper-cased.",
+      "category": "integration",
+      "config_schema": {
+        "type": "object",
+        "properties": { "template": { "type": "string" }, "output_name": { "type": "string" } },
+        "required": ["template"]
+      },
+      "outputs": [{ "name": "data", "type": "object" }]
+    }
+  ]
+}

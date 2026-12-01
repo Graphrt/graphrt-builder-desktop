@@ -161,16 +161,21 @@ pub fn compile_flow(flow_yaml: &str) -> AppResult<graphrt_core::Graph> {
     compile_with(flow_yaml, &node_registry())
 }
 
-/// [`compile_flow`], with the env variables named in `secret_env_names`
+/// [`compile_flow`] with `registry` (the app's, or a run's own, see
+/// `plugins::run_env`), with the env variables named in `secret_env_names`
 /// declared `type: secret` whatever the document says: a value the app supplies
 /// from the keychain is always a masked secret, and graphrt checks supplied env
 /// values against their declared type.
 ///
 /// # Errors
 /// Same as [`compile_flow`].
-pub fn compile_flow_with_secret_env(flow_yaml: &str, secret_env_names: &[String]) -> AppResult<graphrt_core::Graph> {
+pub fn compile_flow_with_secret_env(
+    flow_yaml: &str,
+    secret_env_names: &[String],
+    registry: &graphrt_core::Registry,
+) -> AppResult<graphrt_core::Graph> {
     if secret_env_names.is_empty() {
-        return compile_flow(flow_yaml);
+        return compile_with(flow_yaml, registry);
     }
     if is_blank_document(flow_yaml) {
         return Err(AppError::InvalidInput("the workflow document is empty".into()));
@@ -180,7 +185,7 @@ pub fn compile_flow_with_secret_env(flow_yaml: &str, secret_env_names: &[String]
     for declaration in workflow.env.iter_mut().filter(|declaration| secret_env_names.contains(&declaration.name)) {
         declaration.ty = graphrt_core::value::ValueType::Secret;
     }
-    graphrt_core::Graph::build(workflow, &node_registry()).map_err(|error| AppError::Workflow(error.to_string()))
+    graphrt_core::Graph::build(workflow, registry).map_err(|error| AppError::Workflow(error.to_string()))
 }
 
 /// Compiles the document with [`draft_node_registry`]: catalog plugin steps

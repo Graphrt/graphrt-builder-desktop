@@ -59,7 +59,7 @@ impl CheckDependencies {
         let flow_yaml = flow_yaml.as_str();
         let tools = crate::engine::agent_tools::agent_tool_registry(&dependencies, vec![agent_id.to_owned()]);
         let trusted_hosts = self.db.trusted_lookup_hosts(agent_id)?;
-        let scope = RunScope { agent_id: Some(agent_id), trusted_hosts: &trusted_hosts, files: None };
+        let scope = RunScope { agent_id: Some(agent_id), trusted_hosts: &trusted_hosts, files: None, plugin_env: None };
         let (engine, env) =
             prepare_engine_and_env(flow_yaml, &scope, &self.credentials, &self.db, &*self.model_source, tools)?;
         Ok((link_helper_agents(engine, flow_yaml, &dependencies)?, env))
@@ -69,7 +69,7 @@ impl CheckDependencies {
     pub fn plain_engine(&self, flow_yaml: &str) -> AppResult<Engine> {
         let trusted_hosts = crate::flow::TrustedHosts::default();
         let tools = graphrt_core::tool::ToolRegistry::new();
-        let scope = RunScope { agent_id: None, trusted_hosts: &trusted_hosts, files: None };
+        let scope = RunScope { agent_id: None, trusted_hosts: &trusted_hosts, files: None, plugin_env: None };
         let (engine, _env) =
             prepare_engine_and_env(flow_yaml, &scope, &self.credentials, &self.db, &*self.model_source, tools)?;
         Ok(engine)

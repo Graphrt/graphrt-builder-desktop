@@ -192,5 +192,7 @@ pub async fn list_agent_plugin_requirements(
 ) -> AppResult<Vec<PluginRequirement>> {
     let agent = state.db.get_agent(agent_id.trim())?;
     state.plugins.refresh_catalog_for_builder().await;
-    state.plugins.requirements(&agent.flow_yaml)
+    // An imported project's `plugin_env` gives settings for its runs.
+    let project_values = crate::projects::plugin_env_of(&state.db, &agent.id);
+    state.plugins.requirements_with(&agent.flow_yaml, &project_values)
 }

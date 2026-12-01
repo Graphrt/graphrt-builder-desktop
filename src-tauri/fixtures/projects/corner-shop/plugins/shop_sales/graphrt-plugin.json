@@ -1,12 +1,12 @@
 {
   "name": "shop_sales",
   "version": "0.1.0",
-  "description": "Sales totals of the made-up corner shop, from data/sales.csv of the project",
+  "description": "Sales totals of the made-up corner shop, from the sales file of the project",
   "protocol_version": 1,
   "runtime": "process",
   "command": "python3",
   "args": ["-u", "plugin.py"],
-  "permissions": { "network": false, "env": [], "secrets": false },
+  "permissions": { "network": false, "env": ["SHOP_SALES_FILE"], "secrets": false },
   "nodes": [
     {
       "kind": "shop_sales.month_total",
