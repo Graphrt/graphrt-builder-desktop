@@ -167,8 +167,8 @@ async fn plugin_service(app_data_dir: &Path, credentials: Arc<crate::credentials
     service
 }
 
-/// Installs what the draft needs from the catalog, as the person's "Install" click does, and fills
-/// the folder settings a local-file plugin asks for with the data folder (input) and `out` (output).
+/// Installs what the draft needs from the catalog, as the person's "Install" click does. With
+/// `GRAPHRT_REPORT_PLUGIN_DIRS=1` it also fills the folder settings of local-file plugins.
 async fn install_needed(plugins: &PluginService, names: &[String], data: &Path, out: &Path) -> Result<(), String> {
     let catalog = plugins.catalog(false).await.map_err(|error| format!("catalog: {error}"))?;
     for name in names {
@@ -181,6 +181,11 @@ async fn install_needed(plugins: &PluginService, names: &[String], data: &Path, 
             plugins.install(name, &entry.permissions).await.map_err(|error| format!("install {name}: {error}"))?;
         if let Some(problem) = installed.load_error {
             return Err(format!("{name} does not load: {problem}"));
+        }
+        // The app gives local-file plugins the agent's folder per run; a person sets nothing.
+        // `GRAPHRT_REPORT_PLUGIN_DIRS=1` sets the folders globally instead (the 0.9.0 behaviour).
+        if std::env::var("GRAPHRT_REPORT_PLUGIN_DIRS").as_deref() != Ok("1") {
+            continue;
         }
         for variable in &entry.permissions.env {
             let value = if variable.ends_with("_INPUT_DIRS") || variable.ends_with("_ALLOWED_DIRS") {
