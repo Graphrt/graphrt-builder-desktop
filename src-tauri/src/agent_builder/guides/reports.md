@@ -21,6 +21,9 @@
     person's writing rules (no semicolons, phrases to avoid, how many sentences).
   - The person's quality rules (a target missed, a number that must not be negative, too few orders) go in
     one `rule-check` over the facts.
+  - A report "per brand" or "per store" groups every number by that column (`GROUP BY` the brand or store
+    column) and the facts hold one entry per brand. When the person names the brands, stores or countries
+    the report covers, filter to them in the SQL (`WHERE brand IN (...)`): exports often hold others too.
   - Several brands or stores: one model step over all of them with `attribution`, or an `iteration` over
     the facts' list when each needs its own deck or long text.
   - Fill last month's deck with `pptx-template.fill`: `template: "uploads/{{#start.<deck input>#}}"`,
@@ -31,10 +34,12 @@
     narrative's `unsupported` numbers, so the person sees what to look at before sending it on.
   - When the request lists "Files the person attached (structure only)", those are the files of this job:
     declare one `file` start input per attached file, labelled after it (`Transactions (CSV)`, `Last month's
-    deck (PowerPoint)`), and write their names exactly as listed: `sheet` names, `header_row` when the header
-    is not on row 1, column names in SQL (double-quoted when they hold spaces or capitals, e.g.
-    `"Net Sales"`), the deck's marks in `values`. Set `max_rows` of `excel-csv.read` above the sheet's row
-    count. Put every column marked personal data in `hash_columns` when it is counted or joined, otherwise in
-    `drop_columns`. Never invent a sheet, column or mark that is not listed; for a Parquet file, whose
-    columns are not listed, ask in Questions which columns hold what the report needs. A deck without marks
-    needs a template map: ask for one in Questions.
+    deck (PowerPoint)`), and write their names exactly as listed: `sheet` names, `header_row` when the
+    header is not on row 1, column names in SQL (double-quoted when they hold spaces or capitals, e.g.
+    `"Net Sales"`; a `*` only alone in `SELECT *` or `count(*)`), the deck's marks in `values`. Set `max_rows` of
+    `excel-csv.read` above the sheet's row count. Put every column marked personal data in `hash_columns`
+    when it is counted or joined, otherwise in `drop_columns` (never both), and only those: a table's hash
+    and drop columns must be columns of that table's own file. Plain flags and amounts stay as they are.
+    Never invent a sheet, column or mark that is not listed; for a Parquet file, whose columns are not
+    listed, ask in Questions which columns hold what the report needs. A deck without marks needs a template
+    map: ask for one in Questions.
