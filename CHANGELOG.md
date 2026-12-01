@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
+The app and Put it online run graphrt 0.9.0. macOS users move up from 0.2.0 (there was no macOS 0.2.1).
+
 ### Added
 
 - **Import a Graphrt project from a folder**: Home > Agents > **Import** turns a project made with the graphrt CLI (`graphrt.yaml`, workflow files, prompt files, its own plugins) into an agent. The check shows the main workflow, the workflows it runs, the plugins it brings, the credentials it needs and every problem in plain words, before anything changes. Project plugins run after you approve them and stop when their files change until you approve again. Credentials go to Connections, or are read from the project's private credential file when you allow it (the file is not copied). The folder stays the source: before every run the app reads it again, and a changed workflow becomes a new version (also **Reload from folder**). JavaScript `code` steps now run in the app (embedded QuickJS, no files or network). See docs/import-project.md. (#231)
@@ -18,7 +22,7 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 - **Put it online on Google Cloud**: Cloud Run in your own project. **Sign in with Google** opens the browser (no key file), Review lists your projects with whether billing is on and a region, Jakarta first. The agent scales to zero and gets its own `https://….run.app` address. When Google Cloud refuses, the app says why in plain words with a button that fixes it. Pause, resume, going back to an earlier version and taking it offline work as on Fly.io, and **Sign out** in Connections removes the sign in. (#195, #217)
 - **Put it online on AWS**: AWS Lambda behind its own `https://….on.aws` address, costing nothing while nobody asks. Connect with a profile already on this computer (`~/.aws`) or an IAM user's access key; the app shows the smallest policy that user needs, with **Copy policy**, and checks the key with AWS before saving it. (#197, #201)
 - **Chat page, phone and notifications for agents online**: an online agent can have a chat page (with a chat bubble for your website), be followed from your phone, send notifications and let waiting requests answer themselves when their time runs out, on Fly.io, Google Cloud and AWS. (#171, #196, #201)
-- **More goes online with an agent**: knowledge of any size, helper agents, spending limits, memory, backup models with their services' keys, and agents that use Azure OpenAI or DeepSeek. Put it online downloads graphrt 0.8.0 for this, and says before anything is sent what an older custom server image cannot run. (#185, #188, #205, #213, #225, #230)
+- **More goes online with an agent**: knowledge of any size, helper agents, spending limits, memory, backup models with their services' keys, and agents that use Azure OpenAI or DeepSeek. Put it online downloads graphrt 0.9.0 for this, and says before anything is sent what an older custom server image cannot run. (#185, #188, #205, #213, #225, #230)
 - **Update the Graphrt of an agent online**: the agent's online page says which graphrt it runs and offers **Update** when the app brings a newer one, after saying in plain words what changes for that agent. The new version starts next to the old one: one that does not start leaves the old one running, and one that stops answering is replaced by the old one again. An agent on your own server image is left as it is. (#229)
 - **Test & release**: the agent's **Test & release** page (it was History) holds test questions with what a good answer says, or **Suggest questions** drafts them. **Check the agent** runs every question the way the agent really runs and shows how many answers are good and why. **Release version N** needs a passing check (**Release anyway** asks for a written reason), and **Go back to this release** puts an earlier one in use again, online too. (#178, #191, #193)
 - **What this agent can do**: the Steps tab has cards for long conversations (older parts are shortened or summarized), remembering conversations and customers (a **Remembered** tab on the Learned page, with **Forget this person**), asking other agents for help, and a spending limit per run in money or tokens. Runs show the helpers asked, what was remembered and what was spent. (#199)
@@ -45,7 +49,7 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ### Changed
 
-- **Put it online uses graphrt 0.9.0**: the app downloads the graphrt 0.9.0 tools, so agents put online run graphrt 0.9.0, with the Gemini tool name fix (graphrt#241). The graphrt crates are pinned to the `v0.9.0` tag instead of a commit.
+- **Put it online uses graphrt 0.9.0**: the app downloads the graphrt 0.9.0 tools, so agents put online run graphrt 0.9.0, with the Gemini tool name fix (graphrt#241). The graphrt crates are pinned to the `v0.9.0` tag instead of a commit. (#237)
 - **Agents ask before a tool sends or pays**: the app runs the Graphrt 1.0 runtime. A "Run an agent" step stops and asks you before it calls a plugin tool that sends something to people or moves money, even when the step does not list that tool. A step that runs after an approved "Ask me before continuing" step does not ask again. Put it online always sets an API key for the server. (#214, #219)
 - **Only a release goes online**: Put it online and the agent file for your own server take the release in use; an agent without one must be released first. Changes saved on the chatbot screen are now agent versions, so they can be released. (#178, #191)
 - **Chatbot replies are checked against your facts**: before a customer reads a reply, its claims (prices, times, counts and claims without numbers) are checked against what you told the chatbot and the knowledge it used, here and online. (#203, #218, #224)
@@ -54,7 +58,7 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 - **Knowledge search finds answers by meaning, across languages**: with OpenAI embeddings, an English question finds the Indonesian passage that answers it, and common words no longer count as matches. (#207)
 - **Ollama in Connections**: the card checks whether Ollama runs and has models before it says so, the best installed model becomes the default, and Ollama counts as connected only once it is the default. With no model connected, Connections shows how to connect one instead of an error. (#154, #158, #163, #166)
 - **Plugin setup asks only for what a plugin needs**: settings with a sensible default are not asked for, every setting has a name and an explanation, and folders and files are chosen with a picker. (#159)
-- **Graphrt runtime**: the app runs graphrt 0.9.0, and Put it online downloads graphrt 0.8.0. (#228, #230, #232, #234)
+- **Graphrt runtime**: the app runs graphrt 0.9.0. (#228, #230, #232, #234)
 
 ### Fixed
 
@@ -293,7 +297,8 @@ The first release of Graphrt Desktop, for Apple silicon Macs, signed with Develo
 - **Local crash reports, no telemetry**: scrubbed reports stay on this computer until you choose to share one. (#35)
 - **Windows and Linux support in the app** (wording, keychain, tray, keeping the computer awake). This release ships for Apple silicon Macs only; Linux builds start with 0.1.5. (#32)
 
-[Unreleased]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.1.8...v0.2.0
 [0.1.8]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.1.7...v0.1.8

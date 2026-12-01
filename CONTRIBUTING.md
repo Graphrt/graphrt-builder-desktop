@@ -210,8 +210,8 @@ When `publish` refuses (a Windows or Linux build failed, `latest.json` incomplet
 release stays a draft and the run summary says why. "Re-run failed jobs" on the run, or
 re-run the Release workflow from the Actions tab with the tag (`v0.2.1`): it reuses the
 draft and rebuilds every platform. The `macos_runner` input switches between Intel
-(`macos-26-intel`, the default) and Apple silicon (`macos-latest`) runners when one of
-them has no capacity.
+(`macos-26-intel`, the default, or the older `macos-15-intel` pool) and Apple silicon
+(`macos-latest`) runners when one of them has no capacity.
 
 macOS left out of a published release can only be added from a Mac with the backup script
 (the workflow never changes a published release):
