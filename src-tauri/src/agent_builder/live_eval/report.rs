@@ -184,6 +184,25 @@ async fn plugin_service(app_data_dir: &Path, credentials: Arc<crate::credentials
 
 /// Installs what the draft needs from the catalog, as the person's "Install" click does. With
 /// `GRAPHRT_REPORT_PLUGIN_DIRS=1` it also fills the folder settings of local-file plugins.
+/// The app data folder of this eval (plugins are installed below it).
+static APP_DATA: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Local testing only: the catalog's duckdb 0.1.0 ships without its native binding, so with
+/// `GRAPHRT_REPORT_DUCKDB_BINDINGS=<unpacked @duckdb/node-bindings-<platform> folder>` the eval
+/// copies it into the installed plugin. The app does nothing like this.
+fn add_local_native_bindings(plugin: &str) {
+    let (Ok(bindings), Some(app_data)) = (std::env::var("GRAPHRT_REPORT_DUCKDB_BINDINGS"), APP_DATA.get()) else {
+        return;
+    };
+    if plugin != "duckdb" {
+        return;
+    }
+    let bindings = PathBuf::from(bindings);
+    let Some(folder) = bindings.file_name() else { return };
+    let target = app_data.join("plugins/duckdb/node_modules/@duckdb").join(folder);
+    copy_dir(&bindings, &target);
+}
+
 async fn install_needed(plugins: &PluginService, names: &[String], data: &Path, out: &Path) -> Result<(), String> {
     let catalog = plugins.catalog(false).await.map_err(|error| format!("catalog: {error}"))?;
     for name in names {
@@ -197,6 +216,7 @@ async fn install_needed(plugins: &PluginService, names: &[String], data: &Path, 
         if let Some(problem) = installed.load_error {
             return Err(format!("{name} does not load: {problem}"));
         }
+        add_local_native_bindings(name);
         // The app gives local-file plugins the agent's folder per run; a person sets nothing.
         // `GRAPHRT_REPORT_PLUGIN_DIRS=1` sets the folders globally instead (the 0.9.0 behaviour).
         if std::env::var("GRAPHRT_REPORT_PLUGIN_DIRS").as_deref() != Ok("1") {
@@ -340,6 +360,7 @@ async fn live_eval_report() {
     let EvalSetup { builder, credentials, .. } = eval_setup(&model_name);
     force_path_from_env();
     let app_data = tempfile::tempdir().unwrap();
+    let _ = APP_DATA.set(app_data.path().to_path_buf());
     let plugins = plugin_service(app_data.path(), credentials.clone()).await;
     for index in chosen {
         for attempt in 1..=attempts {
