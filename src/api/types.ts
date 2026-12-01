@@ -310,6 +310,8 @@ export interface WorkflowSecretStatus {
 export interface BuildRequest {
   description: string
   kind: AgentKind | null
+  /** Absolute paths of example files picked on the New agent page; only their structure reaches the model. */
+  exampleFiles?: string[]
 }
 
 export type BuildStage = 'understanding' | 'drafting' | 'checking' | 'repairing' | 'done'

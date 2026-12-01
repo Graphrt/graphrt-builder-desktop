@@ -55,6 +55,17 @@ export const newAgent = defineMessages(
     readyToUseNote: (plugin: string) => `the ${plugin} plugin, nothing else. Click to make it`,
     makingAgent: (title: string) => `Making ${title}…`,
     couldNotMakeAgent: (title: string, reason: string) => `Could not make ${title}: ${reason}`,
+    exampleFiles: {
+      add: 'Add example files',
+      itemDescription: 'example files (Excel, CSV, Parquet, PowerPoint)',
+      choose: 'Choose files…',
+      chooseTitle: 'Choose example files',
+      help: 'graphrt reads only the sheet names, column names and template marks, never the values',
+      chosen: 'Example files',
+      remove: (name: string) => `Remove ${name}`,
+      tooMany: (count: number) => `Up to ${count} example files`,
+      couldNotOpenPicker: (reason: string) => `Could not open the file picker: ${reason}`,
+    },
     // en:end
   },
   {
@@ -110,6 +121,17 @@ export const newAgent = defineMessages(
     readyToUseNote: (plugin) => `plugin ${plugin}, tidak ada yang lain. Klik untuk membuatnya`,
     makingAgent: (title) => `Membuat ${title}…`,
     couldNotMakeAgent: (title, reason) => `Tidak bisa membuat ${title}. ${reason}`,
+    exampleFiles: {
+      add: 'Tambah file contoh',
+      itemDescription: 'file contoh (Excel, CSV, Parquet, PowerPoint)',
+      choose: 'Pilih file…',
+      chooseTitle: 'Pilih file contoh',
+      help: 'Graphrt hanya membaca nama sheet, nama kolom, dan penanda template, tidak pernah isinya',
+      chosen: 'File contoh',
+      remove: (name) => `Hapus ${name}`,
+      tooMany: (count) => `Maksimal ${count} file contoh`,
+      couldNotOpenPicker: (reason) => `Pemilih file gagal dibuka. ${reason}`,
+    },
     // id:end
   },
 )
