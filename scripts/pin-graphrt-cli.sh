@@ -22,6 +22,13 @@
 # Environment (tests): GRAPHRT_RELEASE_BASE_URL replaces
 # https://github.com/Graphrt/graphrt/releases/download (the script appends /v<version>/),
 # GRAPHRT_PIN_OUTPUT_DIR replaces the scripts/ folder the two files are written to.
+#
+# Waiting for the macOS archives: a graphrt release goes out before its macOS jobs finish,
+# and the darwin archives and the new SHA256SUMS follow on the same release. Run with
+# GRAPHRT_PIN_WAIT_SECONDS=<n> (for example 7200) to check SHA256SUMS again every
+# GRAPHRT_PIN_POLL_SECONDS (default 60) until it lists every target or n seconds have
+# passed. Without it a SHA256SUMS that misses a target fails at once, and nothing is
+# written: a pin never misses a target (the app on that platform could not deploy).
 set -euo pipefail
 
 readonly TARGET_ASSETS=(
@@ -69,14 +76,26 @@ main() {
   work_dir="$(mktemp -d)"
   trap 'rm -rf "$work_dir"' EXIT
 
-  download "$base_url/SHA256SUMS" "$work_dir/SHA256SUMS"
+  local wait_seconds="${GRAPHRT_PIN_WAIT_SECONDS:-0}" poll_seconds="${GRAPHRT_PIN_POLL_SECONDS:-60}"
+  [[ "$wait_seconds" =~ ^[0-9]+$ ]] || fail "GRAPHRT_PIN_WAIT_SECONDS must be a number of seconds, got \`$wait_seconds\`"
+  [[ "$poll_seconds" =~ ^[1-9][0-9]*$ ]] || fail "GRAPHRT_PIN_POLL_SECONDS must be a positive number of seconds, got \`$poll_seconds\`"
+  local deadline=$((SECONDS + wait_seconds))
 
-  local missing=() asset checksum
-  for asset in "${TARGET_ASSETS[@]}"; do
-    checksum="$(listed_checksum "$work_dir/SHA256SUMS" "$asset")"
-    [[ "$checksum" =~ ^[0-9a-f]{64}$ ]] || missing+=("$asset")
+  local missing asset checksum
+  while true; do
+    download "$base_url/SHA256SUMS" "$work_dir/SHA256SUMS"
+    missing=()
+    for asset in "${TARGET_ASSETS[@]}"; do
+      checksum="$(listed_checksum "$work_dir/SHA256SUMS" "$asset")"
+      [[ "$checksum" =~ ^[0-9a-f]{64}$ ]] || missing+=("$asset")
+    done
+    [[ ${#missing[@]} -eq 0 ]] && break
+    if ((SECONDS + poll_seconds > deadline)); then
+      fail "SHA256SUMS of v$version does not list ${missing[*]} (the macOS archives follow a release; set GRAPHRT_PIN_WAIT_SECONDS to wait for them)"
+    fi
+    echo "SHA256SUMS of v$version does not list ${missing[*]} yet, checking again in ${poll_seconds}s"
+    sleep "$poll_seconds"
   done
-  [[ ${#missing[@]} -eq 0 ]] || fail "SHA256SUMS of v$version does not list ${missing[*]}"
 
   local lines=() actual size
   for asset in "${TARGET_ASSETS[@]}"; do
