@@ -9,24 +9,24 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
-### Changed
+## [0.3.1] - 2026-12-02
 
-- **The app and Put it online use graphrt 0.11.0**: AI steps with backup models now switch even when the main model has settings only its own service knows (graphrt#265), and Claude Haiku 4.5, Sonnet 4.5 and 4.6 no longer refuse a step that sets both temperature and top_p (graphrt#266). The graphrt crates are pinned to the `v0.11.0` tag.
+The app and Put it online run graphrt 0.11.0.
 
 ### Added
 
 - **The builder speaks your language and asks instead of guessing**: a job written in Indonesian gets the builder's reply, the agent's name, step titles, approval texts and the prompts of its model steps in Indonesian, so what the agent writes is Indonesian too; changes typed in the chat keep that language (technical names such as `WEBSITE_URL` stay as they are). When a job reaches out to people without saying through which app, or names one that several plugins cover (WhatsApp Web and WhatsApp Cloud API), the builder asks which, with how they differ, instead of picking one; it also asks about each key a step needs. A draft that still does not work after the fixes ends with the builder's own explanation and a question in your language instead of a dead end. (#248)
 - **Plain settings in Needs**: a value an agent needs that is not a secret (a website address, a city) is typed in a visible field and saved with the agent as a new version, not in the keychain. A website the job already names is filled in by the builder. (#248)
+- **Plugins built for each computer**: a catalog plugin with native parts (such as DuckDB) can publish one build per platform, and the app installs the one made for this computer (Windows, macOS on Apple silicon or Intel, Linux on x64 or Arm), checked like every plugin download. When there is no build for this computer the install stops and says which platform is missing and which builds exist (#242).
+
+### Changed
+
+- **The app and Put it online use graphrt 0.11.0**: AI steps with backup models now switch even when the main model has settings only its own service knows (graphrt#265), and Claude Haiku 4.5, Sonnet 4.5 and 4.6 no longer refuse a step that sets both temperature and top_p (graphrt#266). The graphrt crates are pinned to the `v0.11.0` tag.
 
 ### Fixed
 
 - "Setiap jam 10 pagi" / "every day at 10 am" schedules the agent daily at 10:00 instead of every hour, and the schedule sentence follows the job's language. (#248)
 - New agents no longer get a question nobody asked for before a read-only lookup ("Confirm business scraping"): the builder proposes trusting the host once instead. Finding businesses uses Google Places with its key, which shows in Needs, instead of an invented scraping address. (#248)
-
-- **Plugins built for each computer**: a catalog plugin with native parts (such as DuckDB) can publish one build per platform, and the app installs the one made for this computer (Windows, macOS on Apple silicon or Intel, Linux on x64 or Arm), checked like every plugin download. When there is no build for this computer the install stops and says which platform is missing and which builds exist (#242).
-
-### Fixed
-
 - **Plugin runtime download behind a VPN or DNS filter**: the one-time Node.js download failed with "error sending request" on computers whose VPN, proxy app ("fake IP" mode) or DNS filter answers with private addresses, while the AI models still worked. That download comes only from the pinned nodejs.org address and is checked against its pinned checksum, so it now connects wherever the computer's DNS points. Failed downloads now say the full reason (for example a DNS, connection or certificate error) instead of only "error sending request" (#246).
 - **Plugin installs and updates behind a VPN or DNS filter**: the official plugin catalog (its GitHub release hosts) now downloads on computers whose VPN, proxy app or DNS filter answers with private addresses, like the plugin runtime. The catalog index is signed with a built-in key and every plugin, skill and detail file is checked against the sha256 in it; other hosts still need public addresses, and a refused one says why (#247).
 
@@ -321,7 +321,8 @@ The first release of Graphrt Desktop, for Apple silicon Macs, signed with Develo
 - **Local crash reports, no telemetry**: scrubbed reports stay on this computer until you choose to share one. (#35)
 - **Windows and Linux support in the app** (wording, keychain, tray, keeping the computer awake). This release ships for Apple silicon Macs only; Linux builds start with 0.1.5. (#32)
 
-[Unreleased]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.1.8...v0.2.0
