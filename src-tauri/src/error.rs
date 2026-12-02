@@ -24,12 +24,11 @@ pub enum AppError {
     #[error("workflow error: {0}")]
     Workflow(String),
     /// The builder's model did not produce a working agent after every repair round.
-    /// `problem` is the last technical problem (for a "details" line, not the headline).
-    #[error(
-        "the AI model could not write a working agent for this request. Try again, describe the job in fewer \
-         steps, or choose a stronger model in Connections > AI models"
-    )]
-    DraftNotValid { problem: String },
+    /// `problem` is the last technical problem (for a "details" line, not the headline);
+    /// `explanation` is the builder's own plain-words account of it in the person's language,
+    /// with a question or suggestion, which becomes the message when there is one.
+    #[error("{}", draft_not_valid_message(explanation.as_deref()))]
+    DraftNotValid { problem: String, explanation: Option<String> },
     #[error("model error: {0}")]
     Model(String),
     #[error("schedule error: {0}")]
@@ -172,6 +171,16 @@ fn humanized_plugin_names(names: &[String]) -> String {
     labels.join(", ")
 }
 
+/// The message of [`AppError::DraftNotValid`]: the builder's explanation, else what to try.
+fn draft_not_valid_message(explanation: Option<&str>) -> String {
+    match explanation.map(str::trim).filter(|explanation| !explanation.is_empty()) {
+        Some(explanation) => explanation.to_owned(),
+        None => "the AI model could not write a working agent for this request. Try again, describe the job in \
+                 fewer steps, or choose a stronger model in Connections > AI models"
+            .to_owned(),
+    }
+}
+
 impl AppError {
     /// Stable machine-readable code sent to the frontend.
     pub fn code(&self) -> &'static str {
@@ -209,7 +218,7 @@ impl AppError {
                 Some(serde_json::json!({ "baseVersion": base_version, "latestVersion": latest_version }))
             }
             Self::CredentialStoreUnavailable(problem) => Some(serde_json::json!({ "reason": problem.reason() })),
-            Self::DraftNotValid { problem } => Some(serde_json::json!({ "problem": problem })),
+            Self::DraftNotValid { problem, .. } => Some(serde_json::json!({ "problem": problem })),
             Self::InvalidGraph(problems) => {
                 serde_json::to_value(problems).ok().map(|problems| serde_json::json!({ "problems": problems }))
             }
@@ -254,7 +263,8 @@ mod tests {
 
     #[test]
     fn a_draft_that_stays_invalid_says_what_to_do_and_keeps_the_technical_problem_apart() {
-        let error = AppError::DraftNotValid { problem: "invalid YAML workflow document: line 3".into() };
+        let error =
+            AppError::DraftNotValid { problem: "invalid YAML workflow document: line 3".into(), explanation: None };
         let serialized = serde_json::to_value(&error).unwrap();
 
         assert_eq!(serialized["code"], "draft_not_valid");
@@ -262,6 +272,17 @@ mod tests {
         let message = serialized["message"].as_str().unwrap();
         assert!(message.contains("Try again") && message.contains("stronger model"), "{message}");
         assert!(!message.contains("YAML"), "the headline stays in plain words: {message}");
+    }
+
+    #[test]
+    fn the_builders_own_explanation_is_the_message_and_the_problem_stays_a_detail() {
+        let error = AppError::DraftNotValid {
+            problem: "these steps send data without asking the user first: Find businesses".into(),
+            explanation: Some("Agennya belum bisa dibuat. Mau kirim lewat WhatsApp atau email?".into()),
+        };
+        let serialized = serde_json::to_value(&error).unwrap();
+        assert_eq!(serialized["message"], "Agennya belum bisa dibuat. Mau kirim lewat WhatsApp atau email?");
+        assert!(serialized["details"]["problem"].as_str().unwrap().contains("Find businesses"));
     }
 
     #[test]

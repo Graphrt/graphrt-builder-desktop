@@ -11,6 +11,14 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ### Added
 
+- **The builder speaks your language and asks instead of guessing**: a job written in Indonesian gets the builder's reply, the agent's name, step titles, approval texts and the prompts of its model steps in Indonesian, so what the agent writes is Indonesian too; changes typed in the chat keep that language (technical names such as `WEBSITE_URL` stay as they are). When a job reaches out to people without saying through which app, or names one that several plugins cover (WhatsApp Web and WhatsApp Cloud API), the builder asks which, with how they differ, instead of picking one; it also asks about each key a step needs. A draft that still does not work after the fixes ends with the builder's own explanation and a question in your language instead of a dead end. (#PR)
+- **Plain settings in Needs**: a value an agent needs that is not a secret (a website address, a city) is typed in a visible field and saved with the agent as a new version, not in the keychain. A website the job already names is filled in by the builder. (#PR)
+
+### Fixed
+
+- "Setiap jam 10 pagi" / "every day at 10 am" schedules the agent daily at 10:00 instead of every hour, and the schedule sentence follows the job's language. (#PR)
+- New agents no longer get a question nobody asked for before a read-only lookup ("Confirm business scraping"): the builder proposes trusting the host once instead. Finding businesses uses Google Places with its key, which shows in Needs, instead of an invented scraping address. (#PR)
+
 - **Plugins built for each computer**: a catalog plugin with native parts (such as DuckDB) can publish one build per platform, and the app installs the one made for this computer (Windows, macOS on Apple silicon or Intel, Linux on x64 or Arm), checked like every plugin download. When there is no build for this computer the install stops and says which platform is missing and which builds exist (#242).
 
 ### Fixed

@@ -40,6 +40,7 @@ export function listBuilderRequirements(
     isConnected: secret.configured || !secret.required,
     connectPath: connectionsTabPath('secrets'),
     secretName: secret.name,
+    isSetting: !secret.isSecret,
   }))
   return [
     ...appRequirements.filter((requirement) => requirement.isConnected),

@@ -6,8 +6,9 @@ Reply with ONE YAML document. Shape:
 version: "1"
 name: short-kebab-name
 description: One sentence.
-env:                                   # secrets the user supplies; read as {{#env.NAME#}}
-  - { name: API_TOKEN, type: secret }
+env:                                   # read as {{#env.NAME#}}
+  - { name: API_TOKEN, type: secret }  # a credential the user supplies (kept in the keychain)
+  - { name: SHOP_URL, type: string, value: "https://shop.test" }  # a setting, with its value
 graph:
   nodes: [ ... ]
   edges: [ ... ]

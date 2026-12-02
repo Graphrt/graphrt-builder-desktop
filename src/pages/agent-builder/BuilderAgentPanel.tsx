@@ -113,11 +113,12 @@ interface StepsTabContentProps {
   highlightedStepIds: Set<string>
   requirements: BuilderRequirement[]
   onSaveSecret?: (secretName: string, value: string) => Promise<void>
+  onSaveSetting?: (settingName: string, value: string) => Promise<void>
   onShowPluginSetup?: () => void
   onPluginSessionChange?: () => unknown
 }
 
-function StepsTabContent({ flowSummary, flowSummaryError, highlightedStepIds, requirements, onSaveSecret, onShowPluginSetup, onPluginSessionChange }: StepsTabContentProps) {
+function StepsTabContent({ flowSummary, flowSummaryError, highlightedStepIds, requirements, onSaveSecret, onSaveSetting, onShowPluginSetup, onPluginSessionChange }: StepsTabContentProps) {
   if (flowSummaryError) return <p className="m-0 text-muted">{messages().builder.couldNotReadTheSteps}{' '}{flowSummaryError.message}</p>
   if (!flowSummary) return <p className="m-0 text-muted">{messages().builder.loadingSteps}</p>
   return (
@@ -127,7 +128,7 @@ function StepsTabContent({ flowSummary, flowSummaryError, highlightedStepIds, re
           <BuilderStepCard key={flowStep.id} flowStep={flowStep} number={stepIndex + 1} isChanged={highlightedStepIds.has(flowStep.id)} />
         ))}
       </ol>
-      <AgentRequirementsList requirements={requirements} onSaveSecret={onSaveSecret} onShowPluginSetup={onShowPluginSetup} onPluginSessionChange={onPluginSessionChange} />
+      <AgentRequirementsList requirements={requirements} onSaveSecret={onSaveSecret} onSaveSetting={onSaveSetting} onShowPluginSetup={onShowPluginSetup} onPluginSessionChange={onPluginSessionChange} />
     </>
   )
 }
@@ -185,6 +186,8 @@ interface BuilderAgentPanelProps {
   requirements: BuilderRequirement[]
   /** Saves a workflow secret pasted in the "Needs" box. */
   onSaveSecret?: (secretName: string, value: string) => Promise<void>
+  /** Saves a plain setting typed in the "Needs" box (a website address), as part of the agent. */
+  onSaveSetting?: (settingName: string, value: string) => Promise<void>
   /** Shows the plugin setup card in the chat ("Set up in chat" and Test while plugins are not ready). */
   onShowPluginSetup?: () => void
   /** Reloads the plugin requirements after the WhatsApp QR link in the "Needs" box ends. */
@@ -217,6 +220,7 @@ export function BuilderAgentPanel({
   highlightedStepIds,
   requirements,
   onSaveSecret,
+  onSaveSetting,
   onShowPluginSetup,
   onPluginSessionChange,
   arePluginsReady,
@@ -272,6 +276,7 @@ export function BuilderAgentPanel({
               highlightedStepIds={highlightedStepIds}
               requirements={requirements}
               onSaveSecret={onSaveSecret}
+              onSaveSetting={onSaveSetting}
               onShowPluginSetup={onShowPluginSetup}
               onPluginSessionChange={onPluginSessionChange}
             />

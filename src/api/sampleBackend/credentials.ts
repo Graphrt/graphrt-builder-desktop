@@ -3,6 +3,7 @@ import type { NewWorkflowSecret, WorkflowSecretOverview } from '../connectionTyp
 import type { ProviderModels } from '../modelCatalogTypes'
 import type { AvailableModel } from '../modelCatalogTypes'
 import type {
+  Agent,
   AzureCheck,
   AzureOpenAiInput,
   AzureOpenAiSettings,
@@ -21,6 +22,7 @@ import type {
   WorkflowSecretStatus,
 } from '../types'
 import { readSampleMcpServers } from './mcpServers'
+import { readStoredAgent } from './sampleAgentStore'
 import { requireText, respondWith } from './sampleResponse'
 import { isLocalCliProvider, localCliProviders, localCliShortNames } from '@/lib/settings'
 
@@ -367,6 +369,17 @@ function storeWorkflowSecret(name: string, value: string): void {
   recordSecretSave(name)
 }
 
+/**
+ * The sample agents declare no plain settings (`listSampleWorkflowSecrets` lists none), so
+ * this only checks the value and returns the agent unchanged.
+ *
+ * @throws BackendError - `invalid_input` for an empty value
+ */
+function saveSampleAgentSetting(agentId: string, name: string, value: string): Agent {
+  if (value.trim() === '') throw new BackendError('invalid_input', `type a value for ${name}`)
+  return readStoredAgent(agentId)
+}
+
 /** @throws BackendError - `invalid_input` for a malformed name, bad value, long note or a name already saved */
 function addSampleWorkflowSecret(secret: NewWorkflowSecret): void {
   const name = secret.name.trim()
@@ -509,6 +522,7 @@ export const sampleCredentialsBackend = {
   listWorkflowSecrets: (agentId: string): Promise<WorkflowSecretStatus[]> => respondWith(() => listSampleWorkflowSecrets(agentId)),
   listAllWorkflowSecrets: (): Promise<WorkflowSecretOverview[]> => respondWith(listAllSampleWorkflowSecrets),
   setWorkflowSecret: (name: string, value: string): Promise<void> => respondWith(() => storeWorkflowSecret(name, value)),
+  setAgentSetting: (agentId: string, name: string, value: string): Promise<Agent> => respondWith(() => saveSampleAgentSetting(agentId, name, value)),
   addWorkflowSecret: (secret: NewWorkflowSecret): Promise<void> => respondWith(() => addSampleWorkflowSecret(secret)),
   deleteWorkflowSecret: (name: string): Promise<void> => respondWith(() => removeSampleWorkflowSecret(name)),
 }

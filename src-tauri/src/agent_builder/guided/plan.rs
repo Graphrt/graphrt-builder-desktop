@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::agent_builder::language::Language;
 use crate::plugins::operations::{FieldType, OfferedOperation, OperationField};
 
 /// Most steps kept from a plan; a guided agent is a short job.
@@ -254,6 +255,20 @@ impl Schedule {
         }
     }
 
+    /// [`Self::in_words`] in `language`: "setiap hari pukul 10:00" for Indonesian, English otherwise.
+    pub(super) fn in_words_in(self, language: Language) -> String {
+        if language != Language::Indonesian {
+            return self.in_words();
+        }
+        match self.repeat {
+            Repeat::Hourly => "setiap jam".to_owned(),
+            Repeat::Daily => format!("setiap hari pukul {:02}:00", self.hour),
+            Repeat::Weekdays => format!("Senin sampai Jumat pukul {:02}:00", self.hour),
+            Repeat::Weekly => format!("setiap Senin pukul {:02}:00", self.hour),
+            Repeat::Monthly => format!("setiap tanggal 1 pukul {:02}:00", self.hour),
+        }
+    }
+
     /// "every day at 08:00", for the sentence that tells the person about the schedule.
     pub(super) fn in_words(self) -> String {
         match self.repeat {
@@ -310,6 +325,7 @@ pub(super) fn schema(rules: &PlanRules<'_>) -> serde_json::Value {
             "looks_up_the_web": { "type": "boolean" },
             "summary": { "type": "string" },
             "name": { "type": "string" },
+            "questions": { "type": "array", "items": { "type": "string" } },
             "inputs": {
                 "type": "array",
                 "items": {
@@ -358,7 +374,7 @@ pub(super) fn schema(rules: &PlanRules<'_>) -> serde_json::Value {
                 "additionalProperties": false
             }
         },
-        "required": ["looks_up_the_web", "summary", "name", "inputs", "steps", "schedule", "job_words"],
+        "required": ["looks_up_the_web", "summary", "name", "questions", "inputs", "steps", "schedule", "job_words"],
         "additionalProperties": false
     })
 }
@@ -372,6 +388,26 @@ fn json_object(reply: &str) -> Result<&str, String> {
         (Some(start), Some(end)) if start < end => Ok(&reply[start..=end]),
         _ => Err("the reply was not a JSON object".to_owned()),
     }
+}
+
+/// The questions of the model's plan (`"questions"`), at most three, blank ones left out.
+/// They are not part of the plan: the builder asks them in the chat.
+pub(super) fn questions(reply: &str) -> Vec<String> {
+    let Ok(answer) = json_object(reply)
+        .and_then(|object| serde_json::from_str::<serde_json::Value>(object).map_err(|error| error.to_string()))
+    else {
+        return Vec::new();
+    };
+    answer
+        .get("questions")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .map(plain_text)
+        .filter(|question| !question.is_empty())
+        .take(3)
+        .collect()
 }
 
 /// Reads the model's plan.
@@ -1855,6 +1891,10 @@ mod tests {
         );
         assert_eq!(Schedule { repeat: Repeat::Monthly, hour: 8 }.cron_expression(), "0 0 8 1 * *");
         assert_eq!(Schedule { repeat: Repeat::Monthly, hour: 8 }.in_words(), "on the 1st of every month at 08:00");
+        let at_ten = Schedule { repeat: Repeat::Daily, hour: 10 };
+        assert_eq!(at_ten.in_words_in(Language::Indonesian), "setiap hari pukul 10:00");
+        assert_eq!(at_ten.in_words_in(Language::English), "every day at 10:00");
+        assert_eq!(at_ten.in_words_in(Language::Unknown), "every day at 10:00");
         for repeat in [Repeat::Hourly, Repeat::Daily, Repeat::Weekdays, Repeat::Weekly, Repeat::Monthly] {
             let cron = Schedule { repeat, hour: 8 }.cron_expression();
             crate::scheduler::next_fire_after(&cron, "Asia/Jakarta", chrono::Utc::now())

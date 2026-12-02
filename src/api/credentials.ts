@@ -3,6 +3,7 @@ import type { NewWorkflowSecret, WorkflowSecretOverview } from './connectionType
 import type { ProviderModels } from './modelCatalogTypes'
 import { sampleCredentialsBackend } from './sampleBackend/credentials'
 import type {
+  Agent,
   AzureCheck,
   AzureOpenAiInput,
   BedrockCheck,
@@ -159,6 +160,18 @@ export function listWorkflowSecrets(agentId: string): Promise<WorkflowSecretStat
 export function listAllWorkflowSecrets(): Promise<WorkflowSecretOverview[]> {
   if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.listAllWorkflowSecrets()
   return callBackend('list_all_workflow_secrets')
+}
+
+/**
+ * Saves the value of a plain setting an agent needs (a website address, a city), e.g.
+ * `setAgentSetting(agentId, 'WEBSITE_URL', 'https://shop.test')`. It is part of the agent's
+ * workflow (a new version), shown as typed, never the keychain.
+ *
+ * @throws BackendError - `invalid_input` for an empty value or a name that is not a plain setting of the agent
+ */
+export function setAgentSetting(agentId: string, name: string, value: string): Promise<Agent> {
+  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.setAgentSetting(agentId, name, value)
+  return callBackend('set_agent_setting', { agentId, name, value })
 }
 
 /** Saves or replaces a workflow secret, e.g. `setWorkflowSecret('MAPS_API_KEY', value)`. */

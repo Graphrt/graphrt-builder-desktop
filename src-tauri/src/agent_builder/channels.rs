@@ -1,0 +1,329 @@
+//! Which app an agent sends through is the person's choice, not the builder's.
+//!
+//! "Promote catalystlabs to 10 businesses" says nothing about how: a model picked WhatsApp
+//! through an invented API, or another channel, on its own. And "send it on WhatsApp" is
+//! two plugins with real differences (WhatsApp Web: the person's own number, easy, but at
+//! risk of a ban when writing to strangers; WhatsApp Cloud API: official, needs a Business
+//! account and templates). So when the job reaches out to people without naming a channel,
+//! or names one that several plugins cover, the builder is told the options and asks; and
+//! when its reply does not ask, the app asks itself ([`fallback_question`]).
+//!
+//! Nothing here is specific to WhatsApp: the channels are the plugins (installed or in the
+//! catalog) with an operation that sends.
+
+use super::language::Language;
+
+/// A plugin that can send or post for the agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Channel {
+    /// Technical name, e.g. `whatsapp-web`.
+    pub name: String,
+    /// What people see, e.g. "WhatsApp Web".
+    pub title: String,
+    pub description: String,
+    /// The catalog's terms-of-service or ban warning, if any.
+    pub warning: Option<String>,
+}
+
+/// Most channels listed when the job names none.
+const MAX_LISTED: usize = 4;
+
+/// Words of a plugin name that say nothing about the channel ("whatsapp-api": "api").
+const GENERIC_NAME_WORDS: &[&str] = &["api", "web", "bot", "cloud", "app", "business", "smtp", "imap"];
+
+/// Everyday short names of a channel: an Indonesian job says "WA" for WhatsApp.
+const ALIASES: &[(&str, &str)] = &[("wa", "whatsapp"), ("surel", "email"), ("mail", "email")];
+
+/// Words that say the job reaches out to people (sends, promotes, contacts), in English and
+/// Indonesian. "Write a greeting" alone is writing, not sending.
+const OUTREACH_WORDS: &[&str] = &[
+    "send",
+    "sends",
+    "promote",
+    "promotes",
+    "promoting",
+    "promotion",
+    "contact",
+    "outreach",
+    "reach",
+    "message",
+    "messages",
+    "post",
+    "broadcast",
+    "blast",
+    "invite",
+    "offer",
+    "pitch",
+    "kirim",
+    "kirimkan",
+    "kirimi",
+    "promosi",
+    "promosikan",
+    "tawarkan",
+    "hubungi",
+    "sebarkan",
+    "posting",
+    "japri",
+];
+
+/// The sending channels the app can offer now: the plugins (installed, or in the catalog)
+/// with at least one operation that sends, in catalog order, each once.
+pub(super) fn available_channels() -> Vec<Channel> {
+    let operations = crate::plugins::operations::offered_operations();
+    let catalog = crate::plugins::active::current_catalog();
+    let mut channels: Vec<Channel> = Vec::new();
+    for operation in operations.iter().filter(|operation| operation.sends && is_messaging_operation(&operation.kind)) {
+        if channels.iter().any(|channel| channel.name == operation.plugin) {
+            continue;
+        }
+        let entry =
+            catalog.as_ref().and_then(|catalog| catalog.plugins.iter().find(|entry| entry.name == operation.plugin));
+        channels.push(Channel {
+            name: operation.plugin.clone(),
+            title: entry.and_then(|entry| entry.display_name.clone()).unwrap_or_else(|| operation.plugin.clone()),
+            description: entry.map(|entry| entry.description.clone()).unwrap_or_else(|| operation.description.clone()),
+            warning: entry.and_then(|entry| entry.warning.clone()),
+        });
+    }
+    // The everyday channels first: a job that names none is shown those.
+    channels.sort_by_key(|channel| {
+        COMMON_CHANNELS.iter().position(|name| *name == channel.name).unwrap_or(COMMON_CHANNELS.len())
+    });
+    channels
+}
+
+/// Channels most people reach businesses and customers through, listed first.
+const COMMON_CHANNELS: &[&str] = &["whatsapp-web", "whatsapp-api", "email", "gmail-api", "telegram-bot", "slack"];
+
+/// Whether a plugin operation sends a message to people (`whatsapp-web.send_message`,
+/// `email.send_email`, `slack.post_message`, `x-api.send_dm`), not just any change
+/// (`github.create_issue`, `stripe.send_invoice`).
+///
+/// @example `is_messaging_operation("telegram-bot.send_message") == true`
+/// @example `is_messaging_operation("paypal.send_invoice") == false`
+fn is_messaging_operation(kind: &str) -> bool {
+    const VERBS: &[&str] = &["send", "post", "broadcast"];
+    const MESSAGE_WORDS: &[&str] =
+        &["message", "messages", "text", "email", "emails", "mail", "sms", "whatsapp", "dm", "template"];
+    let Some((_, operation)) = kind.split_once('.') else { return false };
+    let words: Vec<&str> = operation.split(['_', '-']).collect();
+    words.first().is_some_and(|verb| VERBS.contains(verb)) && words.iter().any(|word| MESSAGE_WORDS.contains(word))
+}
+
+/// The channels the person has to choose between for `job`: the ones it names when more
+/// than one plugin covers that name ("WhatsApp": Web and Cloud API), or, when it reaches out
+/// to people without naming any, the first [`MAX_LISTED`] of them. Empty when the job
+/// names exactly one channel, or sends nothing.
+///
+/// @example "promote my services to 10 businesses" → every channel
+/// @example "send it on WhatsApp" → WhatsApp Web and WhatsApp Cloud API
+/// @example "email it to me" → none (only the email plugin is named)
+pub(super) fn channels_to_choose(job: &str, channels: &[Channel]) -> Vec<Channel> {
+    let words = job_words(job);
+    let named: Vec<Channel> = channels
+        .iter()
+        .filter(|channel| channel_words(channel).iter().any(|word| words.contains(word)))
+        .cloned()
+        .collect();
+    match named.len() {
+        0 if words.iter().any(|word| OUTREACH_WORDS.contains(&word.as_str())) => {
+            channels.iter().take(MAX_LISTED).cloned().collect()
+        }
+        0 | 1 => Vec::new(),
+        _ => named,
+    }
+}
+
+/// The note added to a build request when the person has to choose the channel: the
+/// options, so the model can say how they differ and suggest one.
+pub(super) fn request_note(choices: &[Channel]) -> Option<String> {
+    if choices.is_empty() {
+        return None;
+    }
+    let listed: Vec<String> = choices
+        .iter()
+        .map(|channel| {
+            let warning = channel.warning.as_deref().map(|warning| format!(" Warning: {warning}")).unwrap_or_default();
+            format!(
+                "- {} (plugin `{}`): {}.{warning}",
+                channel.title,
+                channel.name,
+                channel.description.trim_end_matches('.')
+            )
+        })
+        .collect();
+    Some(format!(
+        "Sending channel: the job does not say which app sends, or several plugins could. Do not pick one: build the \
+         agent up to the messages it writes (nothing is sent yet; no sending step, and no step that asks for the \
+         channel) and ask under Questions which of these to use, saying in a few words how they differ and which \
+         you suggest:\n{}",
+        listed.join("\n")
+    ))
+}
+
+/// The question the app asks itself when the builder's own `questions` do not mention any
+/// of the `choices`; `None` when they do, or there is nothing to choose.
+pub(super) fn fallback_question(choices: &[Channel], questions: &[String], language: Language) -> Option<String> {
+    if choices.is_empty() {
+        return None;
+    }
+    let asked = questions
+        .iter()
+        .map(|question| job_words(question))
+        .any(|words| choices.iter().any(|channel| channel_words(channel).iter().any(|word| words.contains(word))));
+    if asked {
+        return None;
+    }
+    let titles: Vec<String> = choices
+        .iter()
+        .map(|channel| match (&channel.warning, language) {
+            (Some(_), Language::Indonesian) => {
+                format!("{} (berisiko diblokir kalau kirim ke banyak orang asing)", channel.title)
+            }
+            (Some(_), _) => format!("{} (risk of a ban when writing to many strangers)", channel.title),
+            (None, _) => channel.title.clone(),
+        })
+        .collect();
+    Some(match language {
+        Language::Indonesian => format!(
+            "Pesannya mau dikirim lewat mana? Pilihan: {}. Sampai kamu pilih, agen ini cuma menulis pesannya.",
+            titles.join(", ")
+        ),
+        Language::English | Language::Unknown => format!(
+            "Which app should send the messages? Options: {}. Until you choose, the agent only writes them.",
+            titles.join(", ")
+        ),
+    })
+}
+
+/// The words that name `channel`: its name's telling words ("whatsapp" of "whatsapp-web")
+/// and its title's ("gmail" of "Gmail").
+fn channel_words(channel: &Channel) -> Vec<String> {
+    let mut words: Vec<String> = job_words(&channel.name.replace('-', " "));
+    words.extend(job_words(&channel.title));
+    words.retain(|word| word.len() >= 3 && !GENERIC_NAME_WORDS.contains(&word.as_str()));
+    words.sort();
+    words.dedup();
+    words
+}
+
+/// Lowercase words of `text`, with everyday short names ("WA") read as the channel's name.
+fn job_words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            ALIASES
+                .iter()
+                .find(|(alias, _)| *alias == word)
+                .map_or_else(|| word.to_owned(), |(_, name)| (*name).to_owned())
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn channel(name: &str, title: &str, warning: Option<&str>) -> Channel {
+        Channel {
+            name: name.into(),
+            title: title.into(),
+            description: format!("{title} plugin"),
+            warning: warning.map(Into::into),
+        }
+    }
+
+    fn catalog() -> Vec<Channel> {
+        vec![
+            channel("email", "Email (SMTP & IMAP)", None),
+            channel("gmail-api", "Gmail", None),
+            channel("telegram-bot", "Telegram Bot", None),
+            channel("whatsapp-api", "WhatsApp Cloud API", None),
+            channel(
+                "whatsapp-web",
+                "WhatsApp Web",
+                Some("Unofficial: WhatsApp may ban numbers that message strangers."),
+            ),
+        ]
+    }
+
+    fn names(channels: &[Channel]) -> Vec<&str> {
+        channels.iter().map(|channel| channel.name.as_str()).collect()
+    }
+
+    #[test]
+    fn only_operations_that_message_people_make_a_channel() {
+        for kind in [
+            "whatsapp-web.send_message",
+            "whatsapp-api.send_text",
+            "email.send_email",
+            "slack.post_message",
+            "x-api.send_dm",
+            "line-messaging.broadcast_message",
+            "qontak.send_whatsapp_template",
+        ] {
+            assert!(is_messaging_operation(kind), "{kind}");
+        }
+        for kind in [
+            "github.create_issue",
+            "paypal.send_invoice",
+            "zerobounce.send_file",
+            "redis.publish",
+            "email",
+            "anthropic.create_message",
+        ] {
+            assert!(!is_messaging_operation(kind), "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_job_that_reaches_out_without_naming_a_channel_lists_every_channel() {
+        let owner_job = "Setiap jam 10 pagi tolong scrape 10 bisnis di bandar lampung. Lalu kamu bikin sapaan yang \
+                         soft untuk promote secara halus jasa catalsytlabs, web nya https://catalystlabs.id";
+        assert_eq!(names(&channels_to_choose(owner_job, &catalog())).len(), MAX_LISTED);
+        assert_eq!(
+            names(&channels_to_choose("Send a thank-you note to each new customer", &catalog())).len(),
+            MAX_LISTED
+        );
+    }
+
+    #[test]
+    fn a_channel_several_plugins_cover_lists_those_plugins() {
+        assert_eq!(
+            names(&channels_to_choose("Kirim promo lewat WA ke pelanggan", &catalog())),
+            ["whatsapp-api", "whatsapp-web"]
+        );
+        assert_eq!(names(&channels_to_choose("Send it on WhatsApp", &catalog())), ["whatsapp-api", "whatsapp-web"]);
+    }
+
+    #[test]
+    fn a_job_that_names_one_channel_or_sends_nothing_has_nothing_to_choose() {
+        assert!(channels_to_choose("Email me a summary of the news every morning", &catalog()).is_empty());
+        assert!(channels_to_choose("Send a Telegram message with the weather", &catalog()).is_empty());
+        assert!(channels_to_choose("Summarize the notes I paste", &catalog()).is_empty());
+        assert!(channels_to_choose("Send it on WhatsApp", &[]).is_empty());
+    }
+
+    #[test]
+    fn the_request_note_lists_the_options_with_their_warning() {
+        let note = request_note(&channels_to_choose("Send it on WhatsApp", &catalog())).unwrap();
+        assert!(note.contains("- WhatsApp Web (plugin `whatsapp-web`)"), "{note}");
+        assert!(note.contains("Warning: Unofficial"), "{note}");
+        assert!(note.contains("ask under Questions"), "{note}");
+        assert_eq!(request_note(&[]), None);
+    }
+
+    #[test]
+    fn the_app_asks_in_the_persons_language_only_when_the_builder_did_not() {
+        let choices = channels_to_choose("Kirim lewat WA", &catalog());
+        let question = fallback_question(&choices, &[], Language::Indonesian).unwrap();
+        assert!(question.starts_with("Pesannya mau dikirim lewat mana?"), "{question}");
+        assert!(question.contains("WhatsApp Web (berisiko diblokir"), "{question}");
+        let english = fallback_question(&choices, &[], Language::English).unwrap();
+        assert!(english.starts_with("Which app should send the messages?"), "{english}");
+        let asked = vec!["Mau pakai WhatsApp Web atau WhatsApp Cloud API?".to_owned()];
+        assert_eq!(fallback_question(&choices, &asked, Language::Indonesian), None);
+        assert_eq!(fallback_question(&[], &[], Language::Indonesian), None);
+    }
+}

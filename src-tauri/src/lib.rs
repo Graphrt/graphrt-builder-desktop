@@ -378,6 +378,7 @@ pub fn run() {
             commands::credentials::set_welcome_choice,
             commands::credentials::list_workflow_secrets,
             commands::credentials::set_workflow_secret,
+            commands::credentials::set_agent_setting,
             commands::credentials::add_workflow_secret,
             commands::credentials::delete_workflow_secret,
             commands::credentials::list_all_workflow_secrets,

@@ -4,7 +4,7 @@ import type { Agent } from '@/api/types'
 import { AppShell, splitPaneMainClassName, type SidebarProps } from '@/components/layout'
 import { useAgent } from '@/hooks/useAgent'
 import { useFlowSummary } from '@/hooks/useFlowSummary'
-import { setWorkflowSecret } from '@/api/credentials'
+import { setAgentSetting, setWorkflowSecret } from '@/api/credentials'
 import { useProviderStatuses } from '@/hooks/useProviderStatuses'
 import { useWorkflowSecrets } from '@/hooks/useWorkflowSecrets'
 import { describeError } from '@/lib/agentDisplay'
@@ -108,6 +108,14 @@ export function BuilderPage() {
     },
     [reloadAgent, reloadFlowSummary, reloadWorkflowSecrets, reloadPluginRequirements, placeAfterRevision],
   )
+  // A plain setting (a website address) is saved in the agent as a new version: steps and Needs reload.
+  const saveAgentSetting = useCallback(
+    async (settingName: string, value: string) => {
+      await setAgentSetting(agentId, settingName, value)
+      await reloadAgentAndSteps(null)
+    },
+    [agentId, reloadAgentAndSteps],
+  )
   const builderHistory = useBuilderHistory(agentId)
   const revisions = useAgentRevisions({ agentId, currentVersion: agentState.data?.currentVersion ?? null, onAgentChanged: reloadAgentAndSteps })
 
@@ -147,6 +155,7 @@ export function BuilderPage() {
           highlightedStepIds={revisions.highlightedStepIds}
           requirements={requirements}
           onSaveSecret={saveWorkflowSecret}
+          onSaveSetting={saveAgentSetting}
           onShowPluginSetup={showPluginSetup}
           onPluginSessionChange={reloadPluginRequirements}
           arePluginsReady={pluginSetup.isReady !== false}

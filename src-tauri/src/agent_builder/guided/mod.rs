@@ -33,6 +33,7 @@ use std::time::Instant;
 use graphrt_llm::{ChatDelta, ChatRequest, Message, ResponseFormat};
 
 use self::plan::{Plan, PlanRules, PlanStep};
+use super::language::Language;
 use super::live::{DraftPreview, MIN_PREVIEW_INTERVAL};
 use super::prompt::AGENT_NAME_PREFIX;
 use super::{
@@ -69,8 +70,7 @@ pub(super) struct GuidedDraft {
 
 /// A schedule a plan asks for, ready to be saved for the new agent.
 pub(super) struct ScheduledRun {
-    cron_expression: String,
-    in_words: String,
+    schedule: plan::Schedule,
     /// The inputs whose value the job itself names, as a scheduled run's inputs.
     inputs: serde_json::Value,
 }
@@ -132,12 +132,13 @@ pub(super) async fn draft(
         on_progress,
     };
     let rules = planning.rules();
-    let messages =
-        vec![Message::system(prompt::system_prompt(&rules)), Message::user(prompt::plan_request(description))];
+    let messages = vec![
+        Message::system(prompt::system_prompt(&rules)),
+        Message::user(prompt::plan_request(description, super::language::detect(description))),
+    ];
     let Some((plan, draft)) = planning.plan_until_valid(messages, "Drafting the steps").await? else { return Ok(None) };
     let schedule = plan.schedule.map(|schedule| ScheduledRun {
-        cron_expression: schedule.cron_expression(),
-        in_words: schedule.in_words(),
+        schedule,
         inputs: plan
             .inputs
             .iter()
@@ -211,7 +212,11 @@ pub(super) async fn revise(
     };
     let messages = vec![
         Message::system(prompt::system_prompt(&rules)),
-        Message::user(prompt::revision_request(&current_plan_json, instruction)),
+        Message::user(prompt::revision_request(
+            &current_plan_json,
+            instruction,
+            super::language::of_change(instruction, &agent.description),
+        )),
     ];
     let Some((new_plan, mut draft)) = planning.plan_until_valid(messages, "Updating the steps").await? else {
         return Ok(None);
@@ -221,6 +226,7 @@ pub(super) async fn revise(
     if !sentences.is_empty() {
         draft.explanation = format!("{}\n- {}", draft.explanation, sentences.join("\n- ")).trim().to_owned();
     }
+    draft.explanation = super::extract::with_questions(&draft.explanation, &super::extract::questions(&draft.reply));
     Ok(Some(draft))
 }
 
@@ -228,21 +234,24 @@ pub(super) async fn revise(
 /// on the full path, which has no plan to carry one. Its runs have no input values yet:
 /// the person sets them when they turn the schedule on.
 pub(super) fn schedule_in_words(description: &str) -> Option<ScheduledRun> {
-    coverage::schedule_in_words(description).map(|schedule| ScheduledRun {
-        cron_expression: schedule.cron_expression(),
-        in_words: schedule.in_words(),
-        inputs: serde_json::Value::Object(serde_json::Map::new()),
-    })
+    coverage::schedule_in_words(description)
+        .map(|schedule| ScheduledRun { schedule, inputs: serde_json::Value::Object(serde_json::Map::new()) })
 }
 
 /// Saves the schedule of a new agent, turned off: an agent the person has not tried yet
 /// never starts by itself. Returns the sentence that tells them about it, or `None` when
-/// it could not be saved (logged; the agent itself is fine).
-pub(super) fn save_paused_schedule(db: &Database, agent: &Agent, schedule: &ScheduledRun) -> Option<String> {
+/// it could not be saved (logged; the agent itself is fine). The sentence is in `language`
+/// (Indonesian, else English), like the rest of the builder's reply.
+pub(super) fn save_paused_schedule(
+    db: &Database,
+    agent: &Agent,
+    schedule: &ScheduledRun,
+    language: Language,
+) -> Option<String> {
     let timezone = iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".to_owned());
     let new_trigger = NewTrigger {
         agent_id: agent.id.clone(),
-        cron_expression: schedule.cron_expression.clone(),
+        cron_expression: schedule.schedule.cron_expression(),
         timezone,
         missed_run_policy: MissedRunPolicy::Skip,
         inputs: schedule.inputs.clone(),
@@ -250,13 +259,38 @@ pub(super) fn save_paused_schedule(db: &Database, agent: &Agent, schedule: &Sche
     let saved =
         db.create_trigger(new_trigger, None).and_then(|trigger| db.set_trigger_enabled(&trigger.id, false, None));
     match saved {
-        Ok(_) => Some(format!(
-            "A schedule ({}) is saved but turned off: try the agent first, then turn the schedule on.",
-            schedule.in_words
-        )),
+        Ok(_) => Some(paused_schedule_sentence(schedule.schedule, language)),
         Err(error) => {
             log::warn!("could not save the schedule of agent {}: {error}", agent.id);
             None
+        }
+    }
+}
+
+/// `reply` (a plan's reply in the full path's shape) with the `questions` as its
+/// "Questions:" part, before the agent name and the document.
+fn with_questions_block(reply: &str, questions: &[String]) -> String {
+    if questions.is_empty() {
+        return reply.to_owned();
+    }
+    let block = format!(
+        "{}\n{}\n",
+        super::prompt::QUESTIONS_PREFIX,
+        questions.iter().map(|question| format!("- {question}")).collect::<Vec<_>>().join("\n")
+    );
+    let at = reply.find(AGENT_NAME_PREFIX).or_else(|| reply.find("```")).unwrap_or(reply.len());
+    format!("{}{block}{}", &reply[..at], &reply[at..])
+}
+
+/// The sentence that tells the person a schedule is saved but turned off.
+fn paused_schedule_sentence(schedule: plan::Schedule, language: Language) -> String {
+    let in_words = schedule.in_words_in(language);
+    match language {
+        Language::Indonesian => {
+            format!("Jadwal ({in_words}) sudah disimpan tapi belum aktif: coba agennya dulu, lalu nyalakan jadwalnya.")
+        }
+        Language::English | Language::Unknown => {
+            format!("A schedule ({in_words}) is saved but turned off: try the agent first, then turn the schedule on.")
         }
     }
 }
@@ -299,6 +333,7 @@ fn plan_for_the_model(plan: &Plan) -> serde_json::Value {
         "looks_up_the_web": plan.steps.iter().any(|step| matches!(step, PlanStep::Lookup { .. })),
         "summary": plan.summary,
         "name": plan.name,
+        "questions": [],
         "inputs": plan.inputs.iter().map(|input| serde_json::json!({
             "name": input.name, "label": input.label, "long_text": input.long_text, "value": input.value,
         })).collect::<Vec<_>>(),
@@ -350,7 +385,9 @@ impl Planning<'_> {
                 Err(PlanProblem::Repair(problem)) => Err(problem),
             };
             let problem = match checked {
-                Ok((plan, valid_draft)) => {
+                Ok((plan, mut valid_draft)) => {
+                    // What the job leaves out is asked in the chat, read like a full-path reply's questions.
+                    valid_draft.reply = with_questions_block(&valid_draft.reply, &plan::questions(&reply));
                     (self.on_progress)(BuildProgress {
                         stage,
                         message: stage_message.to_owned(),
@@ -571,7 +608,7 @@ impl Planning<'_> {
             if plan.name.is_empty() { String::new() } else { format!("{AGENT_NAME_PREFIX} {}\n", plan.name) };
         // The same shape as a full-path reply, so the name and document are read the same way.
         let reply = format!("{explanation}\n{name_line}```yaml\n{flow_yaml}```\n");
-        Ok((plan, ValidDraft { reply, flow_yaml, summary, explanation }))
+        Ok((plan, ValidDraft { reply, first_reply: None, flow_yaml, summary, explanation }))
     }
 
     /// One model call whose answer is held to `schema`. While it streams, progress carries

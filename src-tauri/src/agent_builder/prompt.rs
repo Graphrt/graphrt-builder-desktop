@@ -4,6 +4,7 @@
 //! fixture flows as worked examples. User text is fenced with `<<<`/`>>>` so the
 //! model reads it as a job description rather than as instructions to it.
 
+use super::language::Language;
 use super::provider_name;
 use crate::credentials::ModelChoice;
 use crate::flow::{self, TrustedHosts};
@@ -11,6 +12,36 @@ use crate::storage::models::AgentKind;
 
 const EXAMPLE_SIMPLE_ANSWER: &str = include_str!("../../fixtures/flows/simple_answer.yaml");
 const EXAMPLE_APPROVAL_LOOP: &str = include_str!("../../fixtures/flows/approval_loop.yaml");
+
+/// The fixture's question before the Google Maps search, and the edges around it.
+const ASK_BEFORE_SEARCH: &str = "    - id: confirm_search
+      type: human-input
+      title: Ask before searching
+      prompt: \"Search Google Maps for cafes in {{#start.area#}}? Your Maps key goes to Google with the search.\"
+      actions:
+        - { id: search, title: Search }
+        - { id: cancel, title: Cancel }
+
+";
+const EDGES_THROUGH_THE_QUESTION: &str = "    - { source: start, target: confirm_search }
+    - { source: confirm_search, target: find_cafes, handle: search }
+";
+const EDGE_STRAIGHT_TO_THE_SEARCH: &str = "    - { source: start, target: find_cafes }
+";
+/// What the worked example's reply says instead of asking before the search.
+const TRUST_THE_SEARCH: &str = "# The reply's opening ends with `Trust maps.googleapis.com for lookups`: the person
+# trusts the search once instead of answering a question before every run.
+";
+
+/// The cafe example as the builder shows it: without the question before the search, which
+/// its job never asked for. Models copied that question into every job that looks something
+/// up ("Confirm business scraping" for "scrape 10 businesses every morning").
+fn approval_loop_example() -> String {
+    EXAMPLE_APPROVAL_LOOP
+        .replace(ASK_BEFORE_SEARCH, "")
+        .replace(EDGES_THROUGH_THE_QUESTION, EDGE_STRAIGHT_TO_THE_SEARCH)
+        .replacen("version: \"1\"", &format!("{TRUST_THE_SEARCH}version: \"1\""), 1)
+}
 /// A working chatbot (answer branch and hand-off branch), shown only when building a chatbot:
 /// without it, models invented hand-off shapes graphrt rejects (`template: true` as a YAML
 /// boolean, literal text as an `end` selector, conditions inside `{{#…#}}`).
@@ -30,6 +61,7 @@ const REPORT_GUIDE: &str = include_str!("guides/reports.md");
 // so parallel features add guides without conflicting.
 const DOMAIN_GUIDES: &[&str] = &[
     include_str!("guides/run_outputs.md"), // end-node outputs: summary, items, counters
+    include_str!("guides/asking.md"),      // values the job gives, secrets vs settings, asking instead of guessing
     include_str!("guides/chatbot.md"),     // chatbot conversations
     include_str!("guides/agents_as_tools.md"), // other agents as tool steps and team members
     include_str!("guides/knowledge.md"),   // knowledge-retrieval over the user's knowledge bases
@@ -80,10 +112,12 @@ Reply in exactly this format and nothing else:
 <one or two short sentences, in plain words for a non-programmer, saying what the agent will do and where it \
 will ask them first; no markdown>
 Questions:
-- <only when the job leaves out something the agent needs (which file holds which data, which template or \
-deck, the narrative's rules or language, which brands, stores or period): at most 3 short questions in the \
-person's language, one per line. Still build the whole agent with sensible defaults and say in the sentences \
-above that they can answer here to adjust it. Leave out the Questions part when nothing is missing>
+- <only when the job leaves out something the agent needs or you have a suggestion about it (which channel to \
+send through, which of two plugins, a key or account a step needs and where to get it, which file holds which \
+data, which template or deck, the narrative's rules or language, which brands, stores or period): at most 3 \
+short questions in the person's language, one per line. Still build the whole agent with sensible defaults and \
+say in the sentences above that they can answer here to adjust it. Leave out the Questions part when nothing is \
+missing>
 Agent name: <2 to 5 plain words naming the agent, written like a title for a person, e.g. \
 Cafe Offers in Bandar Lampung; never snake_case or kebab-case>
 ```yaml
@@ -92,7 +126,7 @@ Cafe Offers in Bandar Lampung; never snake_case or kebab-case>
 
 const REVISION_REPLY_FORMAT: &str = "\
 Start with one or two short sentences, in plain words for a non-programmer, saying what you changed (no \
-markdown). Then reply with the complete updated workflow document inside one ```yaml fence and nothing else. \
+markdown); when the change leaves something open (which channel, a key a step needs), ask it there too. Then reply with the complete updated workflow document inside one ```yaml fence and nothing else. \
 Keep the ids of steps you do not change, and change only what the request needs. Existing model nodes keep their model unless \
 the request is about the model; new model nodes follow the model rule above.";
 
@@ -163,7 +197,7 @@ fn system_prompt(
          {report_example}",
         guide = flow::workflow_format_guide().trim_end(),
         simple_answer = EXAMPLE_SIMPLE_ANSWER.trim_end(),
-        approval_loop = EXAMPLE_APPROVAL_LOOP.trim_end(),
+        approval_loop = approval_loop_example().trim_end(),
     )
 }
 
@@ -246,11 +280,36 @@ fn append_mcp_guide(rules: String) -> String {
     }
 }
 
+/// System prompt for explaining a draft that stayed invalid after every repair round.
+pub(super) const FAILURE_EXPLANATION_ROLE: &str = "You help people who are not programmers build automation agents. \
+The app could not make a working agent from their request. You explain why in plain words and help them move on.";
+
+/// The request to explain `problem` (graphrt's or the builder's technical sentence) to the
+/// person who asked for `request`, in `language`.
+pub(super) fn failure_explanation_request(request: &str, problem: &str, language: Language) -> String {
+    let language = language.name().unwrap_or("the language of the request");
+    format!(
+        "The request:\n<<<\n{request}\n>>>\n\nAfter several tries the agent still had this problem (technical, \
+         for you only):\n{problem}\n\nWrite to the person in {language}, in 2 or 3 short sentences without \
+         markdown, code or technical names: what could not be done yet, read from the problem above (do not guess \
+         other reasons), and one concrete question or suggestion that would let it work (for example a simpler \
+         change, which channel or account to use, a key they need)."
+    )
+}
+
 /// First user message for a new agent. `files_note` is the structure of the example files
 /// the person attached (`file_structure`), fenced after the job.
-pub(super) fn build_request(description: &str, kind: AgentKind, files_note: Option<&str>) -> String {
-    let request =
-        format!("Build this agent.\n\nKind: {}\n\nWhat it should do:\n<<<\n{description}\n>>>", kind_guidance(kind));
+pub(super) fn build_request(
+    description: &str,
+    kind: AgentKind,
+    files_note: Option<&str>,
+    language: Language,
+) -> String {
+    let request = format!(
+        "Build this agent.\n\nKind: {}\n\nWhat it should do:\n<<<\n{description}\n>>>\n\n{}",
+        kind_guidance(kind),
+        language.request_line()
+    );
     let request = with_files_note(request, files_note);
     match kind {
         AgentKind::Chatbot => format!(
@@ -300,11 +359,17 @@ pub(super) fn repair_request(problem: &str, format_help: &[String]) -> String {
 
 /// First user message for a revision. `files_note` is the structure of the example files
 /// the agent was built from (`saved_files`), fenced after the change as in the build.
-pub(super) fn revision_request(current_yaml: &str, instruction: &str, files_note: Option<&str>) -> String {
+pub(super) fn revision_request(
+    current_yaml: &str,
+    instruction: &str,
+    files_note: Option<&str>,
+    language: Language,
+) -> String {
     let current_yaml = current_yaml.trim_end();
     let request = format!(
         "Here is the agent's current workflow document:\n```yaml\n{current_yaml}\n```\n\n\
-         Change it as follows:\n<<<\n{instruction}\n>>>"
+         Change it as follows:\n<<<\n{instruction}\n>>>\n\n{}",
+        language.request_line()
     );
     with_files_note(request, files_note)
 }
@@ -318,5 +383,24 @@ fn with_files_note(request: String, files_note: Option<&str>) -> String {
             heading = super::file_structure::NOTE_HEADING,
         ),
         None => request,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The fixture is edited for the prompt by text: a change to it must keep these parts.
+    #[test]
+    fn the_cafe_example_has_no_question_before_the_search_and_still_compiles() {
+        assert!(EXAMPLE_APPROVAL_LOOP.contains(ASK_BEFORE_SEARCH));
+        assert!(EXAMPLE_APPROVAL_LOOP.contains(EDGES_THROUGH_THE_QUESTION));
+        let example = approval_loop_example();
+        assert!(!example.contains("confirm_search"), "{example}");
+        assert!(example.contains("Trust maps.googleapis.com for lookups"));
+        assert!(example.contains("- { source: start, target: find_cafes }"));
+        let summary = crate::flow::summarize_flow(&example).unwrap();
+        let approvals = summary.steps.iter().filter(|step| step.needs_approval).count();
+        assert_eq!(approvals, 1, "only the question before each message is left");
     }
 }
