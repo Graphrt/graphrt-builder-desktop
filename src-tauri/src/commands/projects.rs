@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use crate::error::{AppError, AppResult};
 use crate::plugins::models::InstalledPlugin;
@@ -26,6 +26,30 @@ pub async fn inspect_project_folder(
 ) -> AppResult<ProjectSummary> {
     let (plugins, credentials, db) = (state.plugins.clone(), state.credentials.clone(), state.db.clone());
     run_blocking(move || crate::projects::inspect(&folder, main.as_deref(), &plugins, &credentials, &db)).await
+}
+
+/// "From GitHub": a shallow copy of the repository in the app's data folder, giving the
+/// project folder for [`inspect_project_folder`] (see `crate::projects::github`). A wrong
+/// address, a missing sign-in or a repository without a project comes back as
+/// `CloneOutcome::Failed` with a reason the page words; nothing from the repository runs.
+#[tauri::command]
+pub async fn clone_github_project(
+    app: AppHandle,
+    repository: String,
+    branch: Option<String>,
+    subfolder: Option<String>,
+) -> AppResult<crate::projects::github::CloneOutcome> {
+    use crate::projects::github::{self, CloneOutcome};
+    let source = match github::read_source(&repository, branch.as_deref(), subfolder.as_deref()) {
+        Ok(source) => source,
+        Err(reason) => return Ok(CloneOutcome::Failed { reason, detail: None }),
+    };
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| AppError::Internal(format!("the app's data folder is unknown: {error}")))?;
+    let tools = run_blocking(|| Ok(github::GitTools::find())).await?;
+    Ok(github::clone_project(&source, &data_dir.join(github::GITHUB_PROJECTS_DIR), tools).await)
 }
 
 /// Installs one plugin of the project (its folder relative to the project, as the summary

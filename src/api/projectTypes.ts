@@ -103,3 +103,35 @@ export interface PreparedEnvironment {
   /** E.g. "python 3.12.13". */
   label: string
 }
+
+/** Why "From GitHub" gave no project folder (backend `CloneFailure`); the page words each one. */
+export type GithubCloneFailure =
+  | 'invalid_url'
+  | 'invalid_branch'
+  | 'invalid_subfolder'
+  | 'git_missing'
+  | 'not_found'
+  | 'sign_in_needed'
+  | 'branch_not_found'
+  | 'subfolder_not_found'
+  | 'no_project'
+  | 'network'
+  | 'timed_out'
+  | 'other'
+
+/** What "From GitHub" gives (backend `CloneOutcome`): the project folder of a fresh copy, or why not. */
+export type GithubCloneOutcome =
+  | {
+      status: 'cloned'
+      /** The project folder in the app's data folder (the copy, or the folder inside it). */
+      folder: string
+      /** "owner/repo". */
+      repository: string
+      branch: string | null
+    }
+  | {
+      status: 'failed'
+      reason: GithubCloneFailure
+      /** git's last line, shown small under the message. */
+      detail: string | null
+    }
