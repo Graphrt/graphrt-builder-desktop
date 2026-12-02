@@ -15,6 +15,7 @@ function summary(overrides: Partial<ProjectSummary> = {}): ProjectSummary {
       { name: 'shop_sales', version: '0.1.0', description: '', folder: 'plugins/shop_sales', command: 'python3', environment: 'python 3.12.8', used: true, approved: false, problem: null },
       { name: 'unused', version: '0.1.0', description: '', folder: 'plugins/unused', command: 'python3', environment: null, used: false, approved: false, problem: null },
     ],
+    neededPlugins: [{ name: 'shop_sales', displayName: 'Shop Sales', state: 'project' }],
     credentials: [],
     envFile: null,
     modelOverride: null,

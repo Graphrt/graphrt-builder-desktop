@@ -311,9 +311,12 @@ impl PluginService {
         }
     }
 
-    /// Whether the catalog the app knows (fetched or saved) has a plugin named `name`.
-    pub(crate) fn catalog_has_plugin(&self, name: &str) -> bool {
-        self.known_catalog().is_some_and(|catalog| catalog.plugins.iter().any(|entry| entry.name == name))
+    /// The name people see of the plugin `name` of the catalog the app knows (fetched or
+    /// saved); `None` when the catalog has no such plugin.
+    pub(crate) fn catalog_display_name(&self, name: &str) -> Option<String> {
+        let catalog = self.known_catalog()?;
+        let entry = catalog.plugins.iter().find(|entry| entry.name == name)?;
+        Some(display_name::resolve_display_name(name, [entry.display_name.as_deref()]))
     }
 
     /// The builder prompt section for this service's plugins (installed ones, then

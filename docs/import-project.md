@@ -12,6 +12,9 @@ plugins) can become an agent: **Home › Agents › Import**.
    - the **plugins** the project brings (folders under `plugins:` of `graphrt.yaml`); a catalog
      plugin the workflows use but the project does not bring (`duckdb`, `pptx-template`, ...) is
      not a problem: the agent's page and its first run ask to install it, like for any agent,
+   - the **plugins it needs**: every plugin the workflows use, each with where it comes from
+     (comes with the project, installed, will be installed from the catalog when you first test
+     it, or not found in the catalog, which stops the import),
    - the **credentials** it needs, by the names `graphrt run` reads them from
      (`AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, a workflow's own `env`), and whether each one
      is set up in Connections,

@@ -76,6 +76,31 @@ pub struct ProjectPlugin {
     pub problem: Option<String>,
 }
 
+/// Where a plugin the workflows use comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PluginNeedState {
+    /// In the project's plugin folders (see [`ProjectSummary::plugins`]).
+    Project,
+    /// Already installed in the app.
+    Installed,
+    /// In the catalog, not installed: the agent's first test asks to install it.
+    Catalog,
+    /// Nowhere: the import cannot go ahead.
+    Missing,
+}
+
+/// A plugin the main workflow (or one it runs) uses, so the Check step can say it before the
+/// first run asks for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginNeed {
+    pub name: String,
+    /// What people see (catalog or install record name, else the humanized name).
+    pub display_name: String,
+    pub state: PluginNeedState,
+}
+
 /// The credential file `graphrt.yaml` names (never read here).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,6 +130,8 @@ pub struct ProjectSummary {
     /// Prompt files read, relative to the folder.
     pub prompt_files: Vec<String>,
     pub plugins: Vec<ProjectPlugin>,
+    /// Every plugin the workflows use, in the order the steps first use them.
+    pub needed_plugins: Vec<PluginNeed>,
     pub credentials: Vec<CredentialNeed>,
     pub env_file: Option<EnvFileInfo>,
     /// `model:` of `graphrt.yaml`, applied to every AI step (`provider/name`).
@@ -207,6 +234,7 @@ pub fn inspect(
         sub_workflows: Vec::new(),
         prompt_files: Vec::new(),
         plugins: Vec::new(),
+        needed_plugins: Vec::new(),
         credentials: Vec::new(),
         env_file: config.as_ref().and_then(|config| config.env_file.as_ref()).map(|env_file| EnvFileInfo {
             path: env_file.written.clone(),
@@ -244,19 +272,12 @@ pub fn inspect(
             summary.problems.push(format!("Plugin {}: {problem}", plugin.name));
         }
     }
-    let brought: Vec<&str> = summary.plugins.iter().map(|plugin| plugin.name.as_str()).collect();
-    let installed = plugins.list_installed().unwrap_or_default();
-    for name in &used_plugins {
-        // A catalog plugin is installed like for any agent: the agent's page and its first run
-        // ask for it.
-        if !brought.contains(&name.as_str())
-            && !installed.iter().any(|plugin| plugin.name == *name)
-            && !plugins.catalog_has_plugin(name)
-        {
-            summary.problems.push(format!(
-                "the workflows use the plugin {name}, which is not in the project's plugin folders and not installed"
-            ));
-        }
+    summary.needed_plugins = needed_plugins(&used_plugins, &summary.plugins, plugins);
+    for need in summary.needed_plugins.iter().filter(|need| need.state == PluginNeedState::Missing) {
+        summary.problems.push(format!(
+            "the workflows use the plugin {}, which is not in the project's plugin folders and not installed",
+            need.name
+        ));
     }
     if let Some(env_file) = &summary.env_file {
         if !env_file.exists && !env_file.optional {
@@ -297,6 +318,31 @@ fn plugins_used(documents: &[&Json]) -> Vec<String> {
         }
     }
     names
+}
+
+/// Where each plugin of `used` comes from: the project's folders first, then the installed
+/// plugins, then the catalog. A catalog plugin is installed like for any agent: the agent's
+/// page and its first run ask for it.
+fn needed_plugins(used: &[String], brought: &[ProjectPlugin], plugins: &PluginService) -> Vec<PluginNeed> {
+    let installed = plugins.list_installed().unwrap_or_else(|error| {
+        log::warn!("installed plugins could not be listed for the import check: {error}");
+        Vec::new()
+    });
+    used.iter()
+        .map(|name| {
+            let humanized = || crate::plugins::display_name::humanize_plugin_name(name);
+            let (display_name, state) = if brought.iter().any(|plugin| plugin.name == *name) {
+                (humanized(), PluginNeedState::Project)
+            } else if let Some(plugin) = installed.iter().find(|plugin| plugin.name == *name) {
+                (plugin.display_name.clone(), PluginNeedState::Installed)
+            } else if let Some(display_name) = plugins.catalog_display_name(name) {
+                (display_name, PluginNeedState::Catalog)
+            } else {
+                (humanized(), PluginNeedState::Missing)
+            };
+            PluginNeed { name: name.clone(), display_name, state }
+        })
+        .collect()
 }
 
 /// The plugins in the project's plugin folders.
