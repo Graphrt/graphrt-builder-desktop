@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Changed
+
+- **The app and Put it online use graphrt 0.11.0**: AI steps with backup models now switch even when the main model has settings only its own service knows (graphrt#265), and Claude Haiku 4.5, Sonnet 4.5 and 4.6 no longer refuse a step that sets both temperature and top_p (graphrt#266). The graphrt crates are pinned to the `v0.11.0` tag.
+
 ### Added
 
 - **The builder speaks your language and asks instead of guessing**: a job written in Indonesian gets the builder's reply, the agent's name, step titles, approval texts and the prompts of its model steps in Indonesian, so what the agent writes is Indonesian too; changes typed in the chat keep that language (technical names such as `WEBSITE_URL` stay as they are). When a job reaches out to people without saying through which app, or names one that several plugins cover (WhatsApp Web and WhatsApp Cloud API), the builder asks which, with how they differ, instead of picking one; it also asks about each key a step needs. A draft that still does not work after the fixes ends with the builder's own explanation and a question in your language instead of a dead end. (#248)

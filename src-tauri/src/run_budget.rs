@@ -149,6 +149,7 @@ fn share(usage: &graphrt_core::Usage, count: u64, calls: u64) -> graphrt_core::U
         prompt_tokens: part(usage.prompt_tokens),
         completion_tokens: part(usage.completion_tokens),
         total_tokens: part(usage.total_tokens),
+        ..Default::default()
     }
 }
 
@@ -167,6 +168,7 @@ fn read_usage(usage: &Json) -> Option<graphrt_core::Usage> {
         prompt_tokens: number("prompt_tokens"),
         completion_tokens: number("completion_tokens"),
         total_tokens: number("total_tokens"),
+        ..Default::default()
     };
     (usage.total_tokens > 0 || usage.prompt_tokens > 0 || usage.completion_tokens > 0).then_some(usage)
 }
