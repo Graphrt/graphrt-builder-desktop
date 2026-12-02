@@ -9,12 +9,17 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-03
+
+The app and Put it online run graphrt 0.12.1.
+
 ### Added
 
 - **Told about a new version right away**: the app checks for updates every few hours by the clock, also while its window is closed and the computer slept in between, and again soon after the window comes back. When a version is found (with automatic download off) or is ready to install, a small card says so with **Restart to update** and **Later**, and a system notification says the same; it can be turned off in Settings › Notifications › *A new graphrt version*. Before, the only check after start-up waited six hours of awake time with the window open, and nothing told you outside the window, so a new version showed up only in Settings.
 
 ### Fixed
 
+- **Importing a project with rule checks**: a project whose workflows use `rule-check` steps (declarative checks of values, as in report jobs) now imports and runs; before, the app did not know that step and the import stopped at Check. (#250, #261)
 - **GitHub copies that never became an agent no longer pile up**: Import › From GitHub removes its copy when Check cannot read it, when you go back to choose another project or copy another repository, and when you leave the wizard; copies left behind (the app closed mid-import) are removed at start-up once a day old. A copy an agent or an installed plugin reads from is never removed.
 - **"What's new" reads like a page**: the release notes in Settings › Updates show headings, lists, bold text, code and links instead of raw Markdown (`###`, `**`), in a box that scrolls. Links open in the browser, only web addresses become links, and pull request numbers like (#248) link to the change. Nothing in the notes is ever treated as HTML.
 - **macOS: updating graphrt opened from the disk image**: instead of failing with "Read-only file system (os error 30)", the app says to move graphrt to the Applications folder first, open it from there, then update, and does not download an update it cannot install.
@@ -23,6 +28,12 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 - **The rest of an Indonesian agent is Indonesian too**: the steps and buttons the app itself adds (the question before sending and its Approve / Skip buttons, "Keep the first part of what was found", a chatbot's reply and hand-over steps, a step the model left untitled such as "Ask me before continuing") follow the language of the job; English jobs are unchanged. (#252)
 - **Changes typed in the chat no longer add a question before a read-only lookup**: like a new agent, the builder proposes trusting the host once instead; questions the agent already had stay. A lookup on a well-known public API (Google, Wikipedia, Open-Meteo) gets the Trust proposal instead of a repair round. (#252)
 - **Fewer "could not write a working agent" with small models**: shapes gpt-4o-mini kept repeating after every repair request are now mended by the app (graph references inside a text template, an iteration body wired from its container or leading out of it, dotted or numbered selectors, a question edge without its action, a text with a colon breaking the document), invented `example-…` addresses are sent back like `api.example.com`, and a selector that names no step is explained in plain words. Measured on the owner's Indonesian job and its follow-up change: builds 6/6 and follow-up changes 6/6, Indonesian 3/3 each (#252)
+
+### Changed
+
+- **Plugins come from the plugin marketplace**: the plugin catalog is read from plugins.graphrt.com and checked with the same code as the graphrt CLI (a signed head that has not expired and never goes back in time, and files that match it); a plugin version that was withdrawn is never listed, so updates skip it. When the marketplace cannot be reached, the app uses the static catalog as before. (#264)
+- **An older plugin catalog is refused**: a signed catalog that is older than the newest one the app has seen is not accepted (it could bring back a withdrawn plugin version); the saved copy is used and the error shown. (#257)
+- **Graphrt runtime**: the app and Put it online run graphrt 0.12.1.
 
 ## [0.3.1] - 2026-12-02
 
@@ -338,7 +349,8 @@ The first release of Graphrt Desktop, for Apple silicon Macs, signed with Develo
 - **Local crash reports, no telemetry**: scrubbed reports stay on this computer until you choose to share one. (#35)
 - **Windows and Linux support in the app** (wording, keychain, tray, keeping the computer awake). This release ships for Apple silicon Macs only; Linux builds start with 0.1.5. (#32)
 
-[Unreleased]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.2.0...v0.2.1
