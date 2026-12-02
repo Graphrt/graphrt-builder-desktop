@@ -959,7 +959,7 @@ async fn live_catalog_installs_every_plugin() {
         db: Arc::new(Database::open_in_memory().unwrap()),
         credentials: Arc::new(CredentialStore::in_memory()),
         node_runtime: Arc::new(NodeRuntime::new(app_data.path().to_path_buf())),
-        downloader: Arc::new(super::download::HttpsDownloader::new().unwrap()),
+        downloader: Arc::new(super::download::HttpsDownloader::for_official_catalog().unwrap()),
         events: Arc::new(RecordedEvents::default()),
     });
     let catalog = service.catalog(true).await.unwrap();

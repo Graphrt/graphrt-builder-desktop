@@ -71,13 +71,41 @@ fn system_lookup() -> Lookup {
 /// Which addresses a download may connect to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Addresses {
-    /// graphrt-http's egress rules: public addresses only (URLs that come from a catalog or a person).
+    /// graphrt-http's egress rules: public addresses only.
     PublicOnly,
     /// Whatever the computer's DNS answers. Only for a source pinned in the app whose bytes are
     /// checked against a pinned checksum (the Node.js runtime): VPN and proxy apps in "fake IP"
     /// mode (198.18.0.0/15) and DNS filters answer every name with a non-public address, and
     /// refusing those made the runtime impossible to download on such computers.
     AsResolved,
+    /// [`Addresses::AsResolved`] for the hosts in the list, [`Addresses::PublicOnly`] for every
+    /// other host. For the official plugin catalog ([`OFFICIAL_CATALOG_HOSTS`]): its index is
+    /// signed with a built-in key and every plugin, skill and detail file it lists is checked
+    /// against the sha256 in that signed index, so a VPN or DNS filter answering GitHub's
+    /// names with private addresses no longer stops plugin installs and updates.
+    AsResolvedFor(&'static [&'static str]),
+}
+
+/// Hosts of the official plugin catalog: the `catalog` release and plugin releases on
+/// github.com, and the hosts GitHub redirects release downloads to.
+pub const OFFICIAL_CATALOG_HOSTS: &[&str] =
+    &["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"];
+
+impl Addresses {
+    /// The rule for one host name.
+    fn for_host(self, host: &str) -> Addresses {
+        match self {
+            Addresses::AsResolvedFor(hosts) => {
+                let host = host.trim_end_matches('.');
+                if hosts.iter().any(|allowed| allowed.eq_ignore_ascii_case(host)) {
+                    Addresses::AsResolved
+                } else {
+                    Addresses::PublicOnly
+                }
+            }
+            other => other,
+        }
+    }
 }
 
 /// Resolves names with `lookup`; with [`Addresses::PublicOnly`] it refuses any
@@ -97,7 +125,7 @@ impl reqwest::dns::Resolve for AddressResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_owned();
         let lookup = self.lookup.clone();
-        let addresses = self.addresses;
+        let addresses = self.addresses.for_host(&host);
         Box::pin(async move {
             if addresses == Addresses::PublicOnly {
                 egress_policy().check_host_name(&host)?;
@@ -109,6 +137,9 @@ impl reqwest::dns::Resolve for AddressResolver {
                     return Err(format!("`{host}` did not resolve to any address").into());
                 }
                 Addresses::AsResolved => resolved,
+                Addresses::AsResolvedFor(_) => {
+                    return Err(format!("no address rule for `{host}`").into());
+                }
             };
             Ok(Box::new(allowed.into_iter()) as reqwest::dns::Addrs)
         })
@@ -134,7 +165,7 @@ pub struct HttpsDownloader {
 }
 
 impl HttpsDownloader {
-    /// Downloads from catalog or user-given URLs: public addresses only, up to
+    /// Downloads from other URLs (deploy tools, links people give): public addresses only, up to
     /// [`MAX_REDIRECTS`] https redirects to public addresses.
     ///
     /// # Errors
@@ -153,10 +184,20 @@ impl HttpsDownloader {
         Self::build(Addresses::AsResolved, system_lookup())
     }
 
+    /// Downloads for the plugin service from the official catalog: any address the
+    /// computer's DNS answers with for [`OFFICIAL_CATALOG_HOSTS`] (signed index, sha256-checked
+    /// files), public addresses only for every other host; https redirects as [`Self::new`].
+    ///
+    /// # Errors
+    /// `Internal` when the HTTP client cannot be built.
+    pub fn for_official_catalog() -> AppResult<Self> {
+        Self::build(Addresses::AsResolvedFor(OFFICIAL_CATALOG_HOSTS), system_lookup())
+    }
+
     fn build(addresses: Addresses, lookup: Lookup) -> AppResult<Self> {
         install_crypto_provider();
         let redirect_policy = match addresses {
-            Addresses::PublicOnly => reqwest::redirect::Policy::custom(|attempt| {
+            Addresses::PublicOnly | Addresses::AsResolvedFor(_) => reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() >= MAX_REDIRECTS {
                     return attempt.error("too many redirects");
                 }
@@ -331,7 +372,7 @@ mod tests {
     const NODE_URL: &str = "https://nodejs.org/dist/v22.23.5/node-v22.23.5-darwin-arm64.tar.xz";
 
     #[tokio::test]
-    async fn a_fake_ip_answer_is_refused_for_catalog_downloads_and_the_message_says_why() {
+    async fn a_fake_ip_answer_is_refused_for_other_downloads_and_the_message_says_why() {
         let downloader = HttpsDownloader::build(Addresses::PublicOnly, fixed_lookup(address("198.18.0.7"))).unwrap();
         let error = downloader.fetch(NODE_URL, 1024, Duration::from_secs(10), None).await.unwrap_err().to_string();
         assert!(error.contains("error sending request"), "{error}");
@@ -357,6 +398,62 @@ mod tests {
         assert!(!error.contains("not a public address"), "{error}");
         let detail = error.split("error sending request for url").nth(1).unwrap_or_default();
         assert!(detail.contains("): "), "the causes follow the reqwest message: {error}");
+    }
+
+    #[tokio::test]
+    async fn the_official_catalog_hosts_accept_a_fake_ip_answer_and_other_hosts_do_not() {
+        let resolver = AddressResolver {
+            lookup: fixed_lookup(address("198.18.0.7")),
+            addresses: Addresses::AsResolvedFor(OFFICIAL_CATALOG_HOSTS),
+        };
+        for host in
+            ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "GitHub.com."]
+        {
+            let resolved: Vec<SocketAddr> = resolver.resolve(host.parse().unwrap()).await.unwrap().collect();
+            assert_eq!(resolved, vec![address("198.18.0.7")], "{host}");
+        }
+        for host in ["evil.test", "github.com.evil.test", "raw.githubusercontent.com", "api.github.com"] {
+            let error = resolver.resolve(host.parse().unwrap()).await.err().unwrap();
+            assert!(error.to_string().contains("not a public address"), "{host}: {error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_official_catalog_download_connects_to_the_address_dns_gives_for_github() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepted = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            drop(socket);
+        });
+        let downloader = HttpsDownloader::build(
+            Addresses::AsResolvedFor(OFFICIAL_CATALOG_HOSTS),
+            fixed_lookup(address("127.0.0.1")),
+        )
+        .unwrap();
+        let url = format!("https://github.com:{port}/Graphrt/graphrt-plugins/releases/download/catalog/index-v2.json");
+        let error = downloader.fetch(&url, 1024, Duration::from_secs(10), None).await.unwrap_err().to_string();
+        tokio::time::timeout(Duration::from_secs(5), accepted)
+            .await
+            .expect("the download connected to the address DNS answered with")
+            .unwrap();
+        assert!(!error.contains("not a public address"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn the_official_catalog_download_explains_a_refused_non_catalog_host() {
+        let downloader = HttpsDownloader::build(
+            Addresses::AsResolvedFor(OFFICIAL_CATALOG_HOSTS),
+            fixed_lookup(address("198.18.0.7")),
+        )
+        .unwrap();
+        let error = downloader
+            .fetch("https://cdn.example.com/plugin.tgz", 1024, Duration::from_secs(10), None)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("198.18.0.7 is not a public address"), "{error}");
+        assert!(error.contains("VPN, proxy app or DNS filter"), "{error}");
     }
 
     #[tokio::test]
