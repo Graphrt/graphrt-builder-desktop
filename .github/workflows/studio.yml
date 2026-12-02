@@ -74,7 +74,7 @@ jobs:
       - name: check the front Worker
         run: |
           node --check deploy/studio/cloudflare/src/index.js
-          node --test deploy/studio/cloudflare/test/*.test.js
+          node --test deploy/studio/cloudflare/test/*.nodetest.js
 
   studio-image:
     needs: studio-check

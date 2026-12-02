@@ -1,4 +1,5 @@
-// Tests of the front Worker with a fake fetch: node --test deploy/studio/cloudflare/test/
+// Tests of the front Worker with a fake fetch (node:test, kept out of Vitest by the file name):
+//   node --test deploy/studio/cloudflare/test/*.nodetest.js
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { afterEach, test } from "node:test";
