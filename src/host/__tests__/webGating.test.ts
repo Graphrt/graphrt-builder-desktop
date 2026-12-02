@@ -7,6 +7,7 @@ import { canImportProjects } from '@/api/projects'
 import { isUpdaterAvailable } from '@/api/updates'
 import { pathsOfPageFiles, picksFilesInPage } from '@/api/fileDrop'
 import { offersProjectImport } from '@/api/projects'
+import { placeFilterOptions } from '@/pages/runs/onlineRuns'
 import { webHost } from '../web'
 
 afterEach(() => {
@@ -72,5 +73,12 @@ describe('what Graphrt Studio hides (plan §5)', () => {
     expect(offersProjectImport()).toBe(false)
     setHostKindForTests('sample')
     expect(offersProjectImport()).toBe(true)
+  })
+
+  it('names the Runs filter after the editor and the API', () => {
+    setHostKindForTests('web')
+    expect(placeFilterOptions.map((option) => option.label)).toEqual(['All', 'Tested in the editor', 'Through the API'])
+    setHostKindForTests('tauri')
+    expect(placeFilterOptions.map((option) => option.label)).toEqual(['All', 'On this computer', 'Online'])
   })
 })

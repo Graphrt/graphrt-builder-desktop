@@ -1,3 +1,4 @@
+import { getHost } from '@/host'
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { Run } from '@/api/types'
@@ -101,7 +102,7 @@ export function RunsPage() {
   return (
     <AppShell activeNav="runs" mainClassName="flex flex-wrap">
       <PageFrame ariaLabel={t.allRuns} className="flex-[3_1_560px]">
-        <PageTitleBlock title={t.title} subtitle={t.subtitle} />
+        <PageTitleBlock title={t.title} subtitle={getHost().kind === 'web' ? t.studioSubtitle : t.subtitle} />
         {hasAnyRun && <RunsSummary summary={todaySummary} />}
         {!isNothingToFilter && (
           <RunsToolbar

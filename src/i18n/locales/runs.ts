@@ -11,6 +11,9 @@ export const runs = defineMessages(
     allAgents: 'All agents',
     whereItRan: 'Where it ran',
     places: { all: 'All', local: 'On this computer', online: 'Online' },
+    /** Graphrt Studio: test runs in the editor, and calls of published APIs. */
+    studioPlaces: { all: 'All', local: 'Tested in the editor', online: 'Through the API' },
+    studioSubtitle: 'Everything your agents did, tested in the editor and called through their API, newest first',
     allRuns: 'All runs',
     title: 'Runs',
     subtitle: 'Everything your agents did, on this computer and online, newest first',
@@ -80,6 +83,8 @@ export const runs = defineMessages(
     allAgents: 'Semua agent',
     whereItRan: 'Tempat berjalan',
     places: { all: 'Semua', local: 'Di komputer ini', online: 'Online' },
+    studioPlaces: { all: 'Semua', local: 'Test di editor', online: 'Lewat API' },
+    studioSubtitle: 'Semua yang dikerjakan agent kamu, dari test di editor maupun lewat API, terbaru di atas',
     allRuns: 'Semua run',
     title: 'Riwayat run',
     subtitle: 'Semua yang dikerjakan agent kamu, di komputer ini maupun online, terbaru di atas',

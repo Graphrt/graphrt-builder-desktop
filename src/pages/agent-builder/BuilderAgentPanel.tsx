@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useState } from 'react'
-import { hostCan } from '@/host'
+import { getHost, hostCan } from '@/host'
 import { ScreenLoading, splitPaneColumnClassName, splitPaneScrollClassName } from '@/components/layout'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { SaveGraphResult } from '@/api/agentGraphTypes'
@@ -88,7 +88,7 @@ function BuilderHeaderActions({ agentId, onTestBlocked, showTest, isOnline, test
         </Link>
       )}
       <Link to={agentPath('putOnline', agentId)} className={outlineHeaderLinkClassNames}>
-        {isOnline ? messages().builder.whereItRuns : messages().builder.putItOnline}
+        {getHost().kind === 'web' ? (isOnline ? messages().studio.publish.update : messages().studio.publish.menuLink) : isOnline ? messages().builder.whereItRuns : messages().builder.putItOnline}
       </Link>
       {!showTest ? null : onTestBlocked ? (
         <>

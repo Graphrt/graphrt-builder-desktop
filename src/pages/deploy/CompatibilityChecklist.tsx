@@ -21,6 +21,10 @@ interface CompatibilityChecklistProps {
   onRecheck: () => Promise<void> | void
   onContinue: () => void
   onKeepLocal: () => void
+  /** The words of the way out next to a blocker; "Keep it on this computer" by default. */
+  keepLocalLabel?: string
+  /** The heading once nothing blocks; "Ready to go online" by default. */
+  readyTitle?: string
 }
 
 const levelIcons = {
@@ -29,7 +33,7 @@ const levelIcons = {
   ok: { name: 'check', className: 'text-ok' },
 } as const
 
-function ChecklistRow({ item, agentId, onFixed, onKeepLocal }: { item: CompatibilityItem; agentId: string; onFixed: () => Promise<void> | void; onKeepLocal: () => void }) {
+function ChecklistRow({ item, agentId, onFixed, onKeepLocal, keepLocalLabel }: { item: CompatibilityItem; agentId: string; onFixed: () => Promise<void> | void; onKeepLocal: () => void; keepLocalLabel: string }) {
   const navigate = useNavigate()
   const [isFixing, setIsFixing] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -80,7 +84,7 @@ function ChecklistRow({ item, agentId, onFixed, onKeepLocal }: { item: Compatibi
             </Button>
           )}
           <Button size="sm" variant="ghost" onClick={onKeepLocal}>
-            {messages().deploy.keepItOnThisComputer}
+            {keepLocalLabel}
           </Button>
         </div>
       )}
@@ -97,7 +101,7 @@ function ChecklistRow({ item, agentId, onFixed, onKeepLocal }: { item: Compatibi
  * "Before it can go online": blockers with their one-click fixes, then what goes along. Each
  * fix is a normal, undoable change (History). Continue unlocks once nothing blocks.
  */
-export function CompatibilityChecklist({ agentId, agentName, report, onRecheck, onContinue, onKeepLocal }: CompatibilityChecklistProps) {
+export function CompatibilityChecklist({ agentId, agentName, report, onRecheck, onContinue, onKeepLocal, keepLocalLabel = messages().deploy.keepItOnThisComputer, readyTitle = messages().deploy.readyToGoOnline }: CompatibilityChecklistProps) {
   const blockerCount = report.items.filter((item) => item.level === 'blocker').length
   const [isChecking, setIsChecking] = useState(false)
   async function recheck() {
@@ -112,13 +116,13 @@ export function CompatibilityChecklist({ agentId, agentName, report, onRecheck, 
     <section aria-label={messages().deploy.beforeItCanGoOnline} className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
         <h2 className="m-0 text-[20px] font-semibold tracking-[-0.2px]">
-          {blockerCount === 0 ? messages().deploy.readyToGoOnline : messages().deploy.blockercountThingValueToChangeBefore(blockerCount, blockerCount === 1 ? '' : 's')}
+          {blockerCount === 0 ? readyTitle : messages().deploy.blockercountThingValueToChangeBefore(blockerCount, blockerCount === 1 ? '' : 's')}
         </h2>
         <span className="text-body">{agentName}</span>
       </div>
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
         {report.items.map((item) => (
-          <ChecklistRow key={item.id} item={item} agentId={agentId} onFixed={recheck} onKeepLocal={onKeepLocal} />
+          <ChecklistRow key={item.id} item={item} agentId={agentId} onFixed={recheck} onKeepLocal={onKeepLocal} keepLocalLabel={keepLocalLabel} />
         ))}
       </ul>
       {blockerCount > 0 && <p className="m-0 text-[13px] text-muted">{messages().deploy.eachFixIsANormalChange}</p>}
