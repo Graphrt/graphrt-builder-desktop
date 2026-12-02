@@ -38,6 +38,10 @@ The app runs `git clone --depth 1 --single-branch --no-tags` of `https://github.
 (always built from the owner and name, never the typed text) into
 `<app data>/projects/github/<owner>-<repo>-<time>-<random>`, a new folder each time, so importing a
 repository again never changes the copy an earlier agent reads. A failed or refused copy is removed.
+A copy that does not become an agent is removed too: when Check cannot read it, when you go back
+to choose another project or copy another repository, and when you leave the wizard. Copies left
+behind anyway (the app closed in the middle) are removed at a later start once they are a day old.
+A copy an agent or an installed plugin reads from is never removed.
 
 - **Private repositories** use what the computer already has: Git's credential helpers (macOS
   Keychain, Git Credential Manager, `gh auth setup-git`) and, when the GitHub CLI is installed,

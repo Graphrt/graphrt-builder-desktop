@@ -52,6 +52,29 @@ pub async fn clone_github_project(
     Ok(github::clone_project(&source, &data_dir.join(github::GITHUB_PROJECTS_DIR), tools).await)
 }
 
+/// The page no longer needs a GitHub copy it made (the wizard was left, Check could not read
+/// it, or another repository is copied): removes the whole copy holding `folder`, unless an
+/// agent or an installed plugin reads from it. Folders outside the copies folder are never
+/// touched. See `crate::projects::github_cleanup`.
+#[tauri::command]
+pub async fn discard_github_project(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    folder: String,
+) -> AppResult<crate::projects::github_cleanup::DiscardOutcome> {
+    use crate::projects::{github, github_cleanup};
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| AppError::Internal(format!("the app's data folder is unknown: {error}")))?;
+    let (plugins, db) = (state.plugins.clone(), state.db.clone());
+    run_blocking(move || {
+        let in_use = github_cleanup::folders_in_use(&db, &plugins)?;
+        Ok(github_cleanup::discard_copy(&data_dir.join(github::GITHUB_PROJECTS_DIR), Path::new(&folder), &in_use))
+    })
+    .await
+}
+
 /// Installs one plugin of the project (its folder relative to the project, as the summary
 /// lists it), approving its files as they are now. The page calls it for each plugin in turn
 /// after the person approved them, and shows each one's progress.

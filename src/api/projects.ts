@@ -1,6 +1,6 @@
 import { callBackend, isDesktopApp } from './client'
 import type { InstalledPlugin } from './pluginTypes'
-import type { AgentProject, EnvFileResult, GithubCloneOutcome, PreparedEnvironment, ProjectSummary } from './projectTypes'
+import type { AgentProject, EnvFileResult, GithubCloneOutcome, GithubDiscardOutcome, PreparedEnvironment, ProjectSummary } from './projectTypes'
 import type { Agent } from './types'
 import { getHost } from '@/host'
 
@@ -35,6 +35,15 @@ export async function pickProjectFolder(title: string): Promise<string | null> {
  */
 export function cloneGithubProject(repository: string, branch: string, subfolder: string): Promise<GithubCloneOutcome> {
   return callBackend('clone_github_project', { repository, branch: branch.trim() || null, subfolder: subfolder.trim() || null })
+}
+
+/**
+ * Gives back a GitHub copy the wizard no longer needs (left, Check failed, another repository
+ * copied): the app removes the whole copy holding `folder`, unless an agent or an installed
+ * plugin reads from it. Folders outside the app's copies folder are never touched.
+ */
+export function discardGithubProject(folder: string): Promise<GithubDiscardOutcome> {
+  return callBackend('discard_github_project', { folder })
 }
 
 /**

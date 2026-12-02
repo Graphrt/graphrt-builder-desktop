@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
 import { Button, Card, Icon, LinkButton } from '@/components/ui'
 import type { ProjectSummary } from '@/api/projectTypes'
@@ -6,6 +6,7 @@ import type { Agent } from '@/api/types'
 import {
   canImportProjects,
   cloneGithubProject,
+  discardGithubProject,
   importProject,
   inspectProjectFolder,
   linkProjectPlugin,
@@ -47,9 +48,33 @@ export function ImportProjectPage() {
   const [steps, setSteps] = useState<ProgressStep[]>([])
   const [importing, setImporting] = useState(false)
   const [agent, setAgent] = useState<Agent | null>(null)
+  /** The GitHub copy this wizard made that is not an agent yet (given back when left). */
+  const pendingCopy = useRef<string | null>(null)
+  const importingNow = useRef(false)
 
-  /** Step 1 → 2: read the project folder (chosen, or the GitHub copy). */
-  async function readNewProject(folder: string, origin: GithubOrigin | null) {
+  /** Gives back the GitHub copy not imported; the app keeps it when an agent or plugin uses it. */
+  function discardPendingCopy() {
+    const folder = pendingCopy.current
+    if (!folder) return
+    pendingCopy.current = null
+    // A copy that could not be removed now is removed at a later start of the app.
+    discardGithubProject(folder).catch((discardError: unknown) => console.warn('could not remove the GitHub copy', discardError))
+  }
+
+  // Leaving the wizard gives the copy back, unless an import of it is still running.
+  useEffect(
+    () => () => {
+      if (!importingNow.current) discardPendingCopy()
+    },
+    [],
+  )
+
+  /**
+   * Step 1 → 2: read the project folder (chosen, or the GitHub copy).
+   *
+   * @returns Whether Check could read it
+   */
+  async function readNewProject(folder: string, origin: GithubOrigin | null): Promise<boolean> {
     setSourceBusy('reading')
     setSourceFailure(null)
     try {
@@ -59,8 +84,10 @@ export function ImportProjectPage() {
       setPluginsApproved(false)
       setCheckError(null)
       setStage('check')
+      return true
     } catch (readError) {
       setSourceFailure({ title: t.readFailedTitle, hint: describeError(readError) })
+      return false
     } finally {
       setSourceBusy(null)
     }
@@ -97,6 +124,7 @@ export function ImportProjectPage() {
     setSourceFailure(null)
     setCloningRepository(parsed ? `${parsed.owner}/${parsed.repo}` : githubFields.repository.trim())
     setSourceBusy('cloning')
+    discardPendingCopy()
     try {
       const outcome = await cloneGithubProject(githubFields.repository, githubFields.branch, githubFields.subfolder)
       if (outcome.status === 'failed') {
@@ -105,7 +133,9 @@ export function ImportProjectPage() {
         setSourceBusy(null)
         return
       }
-      await readNewProject(outcome.folder, { repository: outcome.repository, branch: outcome.branch })
+      pendingCopy.current = outcome.folder
+      const read = await readNewProject(outcome.folder, { repository: outcome.repository, branch: outcome.branch })
+      if (!read) discardPendingCopy()
     } catch (cloneError) {
       setSourceFailure({ title: t.githubFailures.other.title, hint: t.githubFailures.other.hint, detail: describeError(cloneError) })
       setSourceBusy(null)
@@ -115,6 +145,7 @@ export function ImportProjectPage() {
   }
 
   function backToSource() {
+    discardPendingCopy()
     setStage('folder')
     setSourceFailure(null)
     setSteps([])
@@ -126,6 +157,7 @@ export function ImportProjectPage() {
     if (!summary || !main) return
     setStage('import')
     setImporting(true)
+    importingNow.current = true
     try {
       const made = await runImport(
         summary,
@@ -138,10 +170,13 @@ export function ImportProjectPage() {
         setSteps,
       )
       notifyAgentsChanged()
+      // The copy is the agent's project folder now.
+      pendingCopy.current = null
       setAgent(made)
     } catch {
       // The failed step says why.
     } finally {
+      importingNow.current = false
       setImporting(false)
     }
   }

@@ -478,3 +478,29 @@ fn a_project_with_rule_check_steps_can_be_imported() {
     assert_eq!(summary.problems, Vec::<String>::new());
     assert!(crate::flow::has_rule_check_node(), "the app's graphrt runs `rule-check` steps");
 }
+
+// Installing the plugin finds `python3`, which Windows runners do not have under that name.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_github_copy_with_an_installed_plugin_or_an_agent_is_kept() {
+    use super::github_cleanup::{discard_copy, folders_in_use, DiscardOutcome};
+    // The corner shop as a GitHub copy: `<projects>/<copy>/corner-shop`.
+    let (parent, root) = corner_shop();
+    let projects = parent.path().to_path_buf();
+    let plugins = Fixture::new();
+    let (db, credentials) = (Database::open_in_memory().unwrap(), CredentialStore::in_memory());
+    assert_eq!(folders_in_use(&db, &plugins.service).unwrap(), Vec::<PathBuf>::new());
+
+    // Plugins installed, the import itself not done yet: the plugin reads from the copy.
+    plugins.service.link_project_plugin(&root.join("plugins/shop_sales")).await.unwrap();
+    let in_use = folders_in_use(&db, &plugins.service).unwrap();
+    assert_eq!(in_use, [root.join("plugins/shop_sales")]);
+    assert_eq!(discard_copy(&projects, &root, &in_use), DiscardOutcome::InUse);
+
+    let agent = import(&text(&root), MAIN, &plugins.service, &credentials, &db).unwrap();
+    let in_use = folders_in_use(&db, &plugins.service).unwrap();
+    assert!(in_use.contains(&root), "{in_use:?}");
+    assert_eq!(discard_copy(&projects, &root, &in_use), DiscardOutcome::InUse);
+    assert!(root.join("graphrt.yaml").is_file());
+    assert!(agent_project(&db, &agent.id).unwrap().unwrap().folder_exists);
+}

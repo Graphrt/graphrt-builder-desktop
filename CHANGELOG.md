@@ -15,6 +15,7 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ### Fixed
 
+- **GitHub copies that never became an agent no longer pile up**: Import › From GitHub removes its copy when Check cannot read it, when you go back to choose another project or copy another repository, and when you leave the wizard; copies left behind (the app closed mid-import) are removed at start-up once a day old. A copy an agent or an installed plugin reads from is never removed.
 - **"What's new" reads like a page**: the release notes in Settings › Updates show headings, lists, bold text, code and links instead of raw Markdown (`###`, `**`), in a box that scrolls. Links open in the browser, only web addresses become links, and pull request numbers like (#248) link to the change. Nothing in the notes is ever treated as HTML.
 - **macOS: updating graphrt opened from the disk image**: instead of failing with "Read-only file system (os error 30)", the app says to move graphrt to the Applications folder first, open it from there, then update, and does not download an update it cannot install.
 - **The rest of an Indonesian agent is Indonesian too**: the steps and buttons the app itself adds (the question before sending and its Approve / Skip buttons, "Keep the first part of what was found", a chatbot's reply and hand-over steps, a step the model left untitled such as "Ask me before continuing") follow the language of the job; English jobs are unchanged. (#252)

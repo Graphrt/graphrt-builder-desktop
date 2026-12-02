@@ -120,6 +120,9 @@ export type GithubCloneFailure =
   | 'other'
 
 /** What "From GitHub" gives (backend `CloneOutcome`): the project folder of a fresh copy, or why not. */
+/** What giving back a GitHub copy did (`in_use`: an agent or plugin reads it, kept). */
+export type GithubDiscardOutcome = 'removed' | 'in_use' | 'not_a_copy'
+
 export type GithubCloneOutcome =
   | {
       status: 'cloned'
