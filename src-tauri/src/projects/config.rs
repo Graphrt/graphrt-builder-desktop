@@ -303,7 +303,7 @@ mod tests {
         assert_eq!(env["MODE"], "fast");
         assert_eq!(
             config.plugin_env["duckdb"]["DUCKDB_ALLOWED_DIRS"],
-            Path::new("/home/me/sales").display().to_string()
+            Path::new("/home/me").join("sales").display().to_string()
         );
         assert!(config.unused_keys.is_empty());
         for bad in ["plugin_env: { a: { BAD-NAME: x } }\n", "plugin_env: { a: { X: [1] } }\n", "plugin_env: [a]\n"] {
