@@ -2,7 +2,7 @@ import type * as ClientModule from '@/api/client'
 
 /**
  * Helpers for tests of desktop-app behaviour. They replace `@/api/client` so that
- * `isDesktopApp()` is true and every Tauri command is answered from a handler table: the
+ * `hasRealBackend()` is true and every Tauri command is answered from a handler table: the
  * real `src/api/*` wrappers then run against fake backend answers instead of the sample
  * backend. Backend events never fire.
  *
@@ -45,7 +45,7 @@ export function createDesktopClient(originalClient: typeof ClientModule, fakeBac
   }
   return {
     ...originalClient,
-    isDesktopApp: () => true,
+    hasRealBackend: () => true,
     callBackend: callFakeBackend as typeof ClientModule.callBackend,
     listenToBackend: async () => () => {},
   }

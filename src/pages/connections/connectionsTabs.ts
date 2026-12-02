@@ -4,6 +4,7 @@ import type { DeployAccount } from '@/api/deployTypes'
 import { connectionsTabPath, legacyConnectionsPluginsSection, routePaths, type ConnectionsTab } from '@/routes'
 import { countConnectedModels } from './modelConnections'
 import { isSecretMissing } from './secretDisplay'
+import { hostCan } from '@/host'
 import { messages } from '@/i18n'
 import { localizedRecord } from '@/i18n/localized'
 
@@ -81,13 +82,16 @@ function describeTabBadge(tab: ConnectionsTab, sources: ConnectionsTabSources): 
 }
 
 /**
- * Whether the tab is shown: Apps only when there are app accounts (the browser preview).
+ * Whether the tab is shown: Apps only when there are app accounts (the browser preview), Online
+ * only where agents are put online from this computer (not in Studio, which publishes from
+ * its server).
  *
  * @param tab - The tab (ConnectionsTab)
  * @param appConnections - Loaded app accounts, null while loading (Connection[] | null)
  * @returns True when the tab belongs in the tab bar (boolean)
  */
 export function isConnectionsTabShown(tab: ConnectionsTab, appConnections: Connection[] | null): boolean {
+  if (tab === 'online') return hostCan('cloudDeploy')
   return tab !== 'apps' || (appConnections?.length ?? 0) > 0
 }
 

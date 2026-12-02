@@ -1,4 +1,4 @@
-import { callBackend, isDesktopApp, listenToBackend } from './client'
+import { callBackend, hasRealBackend, listenToBackend } from './client'
 import { sampleKnowledgeBackend } from './sampleBackend/knowledge'
 import type {
   KnowledgeBase,
@@ -31,27 +31,27 @@ export const SUPPORTED_KNOWLEDGE_EXTENSIONS = [
 ] as const
 
 export function listKnowledgeBases(): Promise<KnowledgeBase[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeBackend.listKnowledgeBases()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeBackend.listKnowledgeBases()
   return callBackend('list_knowledge_bases')
 }
 
 export function getKnowledgeBase(knowledgeBaseId: string): Promise<KnowledgeBaseDetail> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeBackend.getKnowledgeBase(knowledgeBaseId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeBackend.getKnowledgeBase(knowledgeBaseId)
   return callBackend('get_knowledge_base', { knowledgeBaseId })
 }
 
 export function createKnowledgeBase(name: string, description = ''): Promise<KnowledgeBase> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeBackend.createKnowledgeBase(name, description)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeBackend.createKnowledgeBase(name, description)
   return callBackend('create_knowledge_base', { name, description })
 }
 
 export function renameKnowledgeBase(knowledgeBaseId: string, name: string): Promise<KnowledgeBase> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeBackend.renameKnowledgeBase(knowledgeBaseId, name)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeBackend.renameKnowledgeBase(knowledgeBaseId, name)
   return callBackend('rename_knowledge_base', { knowledgeBaseId, name })
 }
 
 export function deleteKnowledgeBase(knowledgeBaseId: string): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeBackend.deleteKnowledgeBase(knowledgeBaseId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeBackend.deleteKnowledgeBase(knowledgeBaseId)
   return callBackend('delete_knowledge_base', { knowledgeBaseId })
 }
 
@@ -61,24 +61,24 @@ export function deleteKnowledgeBase(knowledgeBaseId: string): Promise<void> {
  * @throws BackendError - `invalid_input` for an unreadable type, a missing path or a duplicate
  */
 export function addKnowledgeSource(knowledgeBaseId: string, kind: KnowledgeSourceKind, location: string): Promise<KnowledgeSource> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeBackend.addKnowledgeSource(knowledgeBaseId, kind, location)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeBackend.addKnowledgeSource(knowledgeBaseId, kind, location)
   return callBackend('add_knowledge_source', { knowledgeBaseId, kind, location })
 }
 
 export function removeKnowledgeSource(sourceId: string): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeBackend.removeKnowledgeSource(sourceId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeBackend.removeKnowledgeSource(sourceId)
   return callBackend('remove_knowledge_source', { sourceId })
 }
 
 /** Re-reads every source in the background; unchanged files are skipped. */
 export function syncKnowledgeBase(knowledgeBaseId: string): Promise<KnowledgeBase> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeBackend.syncKnowledgeBase(knowledgeBaseId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeBackend.syncKnowledgeBase(knowledgeBaseId)
   return callBackend('sync_knowledge_base', { knowledgeBaseId })
 }
 
 /** Saves settings. A different embedding model re-indexes the knowledge base in the background. */
 export function updateKnowledgeSettings(knowledgeBaseId: string, settings: KnowledgeSettings): Promise<KnowledgeBase> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeBackend.updateKnowledgeSettings(knowledgeBaseId, settings)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeBackend.updateKnowledgeSettings(knowledgeBaseId, settings)
   return callBackend('update_knowledge_settings', { knowledgeBaseId, settings })
 }
 
@@ -90,13 +90,13 @@ export function updateKnowledgeSettings(knowledgeBaseId: string, settings: Knowl
  * @param limit - Most passages to return (1 to 50)
  */
 export function searchKnowledge(query: string, knowledgeBaseIds?: string[], limit = 8): Promise<KnowledgePassage[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeBackend.searchKnowledge(query, knowledgeBaseIds, limit)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeBackend.searchKnowledge(query, knowledgeBaseIds, limit)
   return callBackend('search_knowledge', { query, knowledgeBaseIds: knowledgeBaseIds ?? null, limit })
 }
 
 /** The indexed documents of a source (one for a file or link, every file of a folder). */
 export function listKnowledgeDocuments(sourceId: string): Promise<KnowledgeDocument[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeBackend.listKnowledgeDocuments(sourceId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeBackend.listKnowledgeDocuments(sourceId)
   return callBackend('list_knowledge_documents', { sourceId })
 }
 
@@ -119,7 +119,7 @@ export function listKnowledgeChunks(
   limit = KNOWLEDGE_CHUNK_PAGE_SIZE,
   focusChunkId: string | null = null,
 ): Promise<KnowledgeChunkPage> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeBackend.listKnowledgeChunks(sourceId, documentId, filter, offset, limit, focusChunkId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeBackend.listKnowledgeChunks(sourceId, documentId, filter, offset, limit, focusChunkId)
   return callBackend('list_knowledge_chunks', { sourceId, documentId, filter, offset, limit, focusChunkId })
 }
 
@@ -130,13 +130,13 @@ export function listKnowledgeChunks(
  * @param topK - Passages to show (1 to 50); the knowledge base's "Passages per answer" when null
  */
 export function previewKnowledgeRetrieval(knowledgeBaseId: string, query: string, topK: number | null = null): Promise<RetrievalPreview> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeBackend.previewKnowledgeRetrieval(knowledgeBaseId, query, topK)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeBackend.previewKnowledgeRetrieval(knowledgeBaseId, query, topK)
   return callBackend('preview_knowledge_retrieval', { knowledgeBaseId, query, topK })
 }
 
 /** Listens to sync progress. Returns an unsubscribe function. */
 export function subscribeToKnowledgeEvents(onKnowledgeEvent: (event: KnowledgeEvent) => void): Promise<() => void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeBackend.subscribeToKnowledgeEvents(onKnowledgeEvent)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeBackend.subscribeToKnowledgeEvents(onKnowledgeEvent)
   return listenToBackend(KNOWLEDGE_EVENT, onKnowledgeEvent)
 }
 

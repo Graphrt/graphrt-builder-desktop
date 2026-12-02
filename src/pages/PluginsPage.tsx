@@ -1,4 +1,5 @@
 import { useSearchParams } from 'react-router-dom'
+import { hostCan } from '@/host'
 import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
 import { useBrowserRuntime } from '@/hooks/useBrowserRuntime'
 import { usePluginRuntime } from '@/hooks/usePluginRuntime'
@@ -210,7 +211,7 @@ export function PluginsPage() {
         )}
         {!plugins.error && !inventory && <p className="m-0 text-muted">{t.loadingPlugins}</p>}
         <CatalogStatus plugins={plugins} catalogRefresh={catalogRefresh} />
-        {inventory && <LocalPluginInstall onInstalled={plugins.reload} />}
+        {inventory && hostCan('localPlugins') && <LocalPluginInstall onInstalled={plugins.reload} />}
         {runtimePluginLabels.length > 0 && <PluginRuntimeBanner runtime={pluginRuntime} pluginLabels={runtimePluginLabels} />}
         {browserPluginLabels.length > 0 && <BrowserRuntimeBanner runtime={browserRuntime} pluginLabels={browserPluginLabels} />}
         {inventory && <PluginCatalog items={items} plugins={plugins} />}

@@ -1,4 +1,4 @@
-import { callBackend, isDesktopApp } from './client'
+import { callBackend, hasRealBackend } from './client'
 import { sampleKnowledgeConnectorBackend } from './sampleBackend/knowledgeConnectors'
 import type {
   ConnectorSignInResult,
@@ -16,29 +16,29 @@ import type {
  */
 
 export function addConnectorSource(knowledgeBaseId: string, source: NewConnectorSource): Promise<KnowledgeSource> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeConnectorBackend.addConnectorSource(knowledgeBaseId, source)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeConnectorBackend.addConnectorSource(knowledgeBaseId, source)
   return callBackend('add_knowledge_connector_source', { knowledgeBaseId, source })
 }
 
 export function setSourceSchedule(sourceId: string, schedule: SyncSchedule): Promise<KnowledgeSource> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeConnectorBackend.setSourceSchedule(sourceId, schedule)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeConnectorBackend.setSourceSchedule(sourceId, schedule)
   return callBackend('set_knowledge_source_schedule', { sourceId, schedule })
 }
 
 /** "Sync now" on one source. */
 export function syncKnowledgeSource(sourceId: string): Promise<KnowledgeSource> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeConnectorBackend.syncKnowledgeSource(sourceId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeConnectorBackend.syncKnowledgeSource(sourceId)
   return callBackend('sync_knowledge_source', { sourceId })
 }
 
 export function connectorSignInSetup(provider: OAuthProvider): Promise<ConnectorSignInSetup> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeConnectorBackend.connectorSignInSetup(provider)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeConnectorBackend.connectorSignInSetup(provider)
   return callBackend('knowledge_connector_sign_in_setup', { provider })
 }
 
 /** Opens the browser to sign in (read only access); resolves when the sign-in is done. */
 export function signInConnector(provider: OAuthProvider, client?: { clientId?: string; clientSecret?: string }): Promise<ConnectorSignInResult> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleKnowledgeConnectorBackend.signInConnector(provider)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeConnectorBackend.signInConnector(provider)
   return callBackend('sign_in_knowledge_connector', { provider, client: client ?? null })
 }
 

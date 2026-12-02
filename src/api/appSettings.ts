@@ -1,4 +1,4 @@
-import { callBackend, isDesktopApp, listenToBackend } from './client'
+import { callBackend, hasRealBackend, listenToBackend } from './client'
 import { sampleAppSettingsBackend } from './sampleBackend/appSettings'
 import { getHost } from '@/host'
 import type { AppSettings, DeletionSummary, ExportSummary, OpenRunRequest } from './appSettingsTypes'
@@ -9,13 +9,13 @@ import type { AppSettings, DeletionSummary, ExportSummary, OpenRunRequest } from
 export const OPEN_RUN_EVENT = 'open-run'
 
 export function getAppSettings(): Promise<AppSettings> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleAppSettingsBackend.getAppSettings()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleAppSettingsBackend.getAppSettings()
   return callBackend('get_app_settings')
 }
 
 /** Stores every field and applies launch at login, the menu bar icon and keep awake. */
 export function updateAppSettings(settings: AppSettings): Promise<AppSettings> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleAppSettingsBackend.updateAppSettings(settings)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleAppSettingsBackend.updateAppSettings(settings)
   return callBackend('update_app_settings', { settings })
 }
 
@@ -24,13 +24,13 @@ export function updateAppSettings(settings: AppSettings): Promise<AppSettings> {
  * an absolute path ending in `.json`.
  */
 export function exportAgents(path: string): Promise<ExportSummary> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleAppSettingsBackend.exportAgents(path)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleAppSettingsBackend.exportAgents(path)
   return callBackend('export_agents', { path })
 }
 
 /** Deletes agents, runs, schedules and settings; optionally the saved keys too. */
 export function deleteAllData(removeKeychainItems: boolean): Promise<DeletionSummary> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleAppSettingsBackend.deleteAllData(removeKeychainItems)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleAppSettingsBackend.deleteAllData(removeKeychainItems)
   return callBackend('delete_all_data', { removeKeychainItems })
 }
 
@@ -42,7 +42,7 @@ export function deleteAllData(removeKeychainItems: boolean): Promise<DeletionSum
  */
 export async function defaultExportPath(today: Date = new Date()): Promise<string> {
   const fileName = `graphrt-agents-${today.toISOString().slice(0, 10)}.json`
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return `~/Downloads/${fileName}`
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return `~/Downloads/${fileName}`
   return getHost().paths.inDownloads(fileName)
 }
 

@@ -1,5 +1,6 @@
 import { useRef, type ReactElement } from 'react'
-import { isDesktopApp } from '@/api/client'
+import { pathsOfPageFiles, picksFilesInPage } from '@/api/fileDrop'
+import { hostCan } from '@/host'
 import { pickKnowledgeFiles, pickKnowledgeFolder, SUPPORTED_KNOWLEDGE_EXTENSIONS } from '@/api/knowledge'
 import type { KnowledgeSourceKind } from '@/api/knowledgeTypes'
 
@@ -21,8 +22,9 @@ const acceptedFileTypes = SUPPORTED_KNOWLEDGE_EXTENSIONS.map((extension) => `.${
 
 /**
  * Lets buttons pick documents or a folder for a knowledge base. The desktop app
- * uses the system dialog (which returns real paths); the browser preview falls
- * back to hidden `<input type="file">` elements and passes file names only.
+ * uses the system dialog (which returns real paths); the browser preview and Studio fall
+ * back to hidden `<input type="file">` elements. Studio uploads what was picked (a folder as
+ * its files) and passes the server's paths; the preview passes file names only.
  *
  * @param onPicked - Called with what was picked (nothing when the dialog is closed)
  * @param onError - Called when the picker cannot open
@@ -40,7 +42,7 @@ export function useSourcePicker(
   const folderInputRef = useRef<HTMLInputElement>(null)
 
   const pickFiles = () => {
-    if (!isDesktopApp()) {
+    if (picksFilesInPage()) {
       fileInputRef.current?.click()
       return
     }
@@ -52,7 +54,7 @@ export function useSourcePicker(
   }
 
   const pickFolder = () => {
-    if (!isDesktopApp()) {
+    if (picksFilesInPage()) {
       folderInputRef.current?.click()
       return
     }
@@ -75,9 +77,12 @@ export function useSourcePicker(
         accept={acceptedFileTypes}
         aria-label={labels.files}
         onChange={(event) => {
-          const fileNames = Array.from(event.target.files ?? []).map((file) => file.name)
-          if (fileNames.length > 0) onPicked({ kind: 'file', locations: fileNames })
+          const pickedFiles = Array.from(event.target.files ?? [])
           event.target.value = ''
+          if (pickedFiles.length === 0) return
+          pathsOfPageFiles(pickedFiles)
+            .then((paths) => onPicked({ kind: 'file', locations: paths }))
+            .catch(onError)
         }}
       />
       <input
@@ -87,10 +92,20 @@ export function useSourcePicker(
         aria-label={labels.folder}
         {...folderInputAttributes}
         onChange={(event) => {
-          const firstFile = event.target.files?.[0]
+          const pickedFiles = Array.from(event.target.files ?? [])
+          event.target.value = ''
+          if (hostCan('fileUploads')) {
+            // The server has no folder of the person: the folder's documents become files.
+            const documents = pickedFiles.filter((file) => SUPPORTED_KNOWLEDGE_EXTENSIONS.some((extension) => file.name.toLowerCase().endsWith(`.${extension}`)))
+            if (documents.length === 0) return
+            pathsOfPageFiles(documents)
+              .then((paths) => onPicked({ kind: 'file', locations: paths }))
+              .catch(onError)
+            return
+          }
+          const firstFile = pickedFiles[0]
           const folderName = firstFile?.webkitRelativePath.split('/')[0] || firstFile?.name
           if (folderName) onPicked({ kind: 'folder', locations: [folderName] })
-          event.target.value = ''
         }}
       />
     </>

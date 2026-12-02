@@ -1,4 +1,4 @@
-import { callBackend, isDesktopApp } from './client'
+import { callBackend, hasRealBackend } from './client'
 import type { AvailablePluginTrigger, TriggerRef } from './pluginTriggerTypes'
 
 /**
@@ -8,7 +8,7 @@ import type { AvailablePluginTrigger, TriggerRef } from './pluginTriggerTypes'
  */
 
 function hasBackend(): boolean {
-  return !(__SAMPLE_BACKEND__ && !isDesktopApp())
+  return !(__SAMPLE_BACKEND__ && !hasRealBackend())
 }
 
 /** Every trigger of the installed plugins. */

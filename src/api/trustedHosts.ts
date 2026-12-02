@@ -1,4 +1,4 @@
-import { callBackend, isDesktopApp } from './client'
+import { callBackend, hasRealBackend } from './client'
 import { sampleTrustedHostsBackend } from './sampleBackend/trustedHosts'
 
 /**
@@ -32,7 +32,7 @@ function announce(agentId: string, hosts: string[]): string[] {
 
 /** The agent's trusted hosts, in the order they were added. */
 export function listTrustedLookupHosts(agentId: string): Promise<string[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleTrustedHostsBackend.listTrustedLookupHosts(agentId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleTrustedHostsBackend.listTrustedLookupHosts(agentId)
   return callBackend('list_trusted_lookup_hosts', { agentId })
 }
 
@@ -43,14 +43,14 @@ export function listTrustedLookupHosts(agentId: string): Promise<string[]> {
  */
 export async function addTrustedLookupHost(agentId: string, host: string): Promise<string[]> {
   const hosts =
-    __SAMPLE_BACKEND__ && !isDesktopApp() ? await sampleTrustedHostsBackend.addTrustedLookupHost(agentId, host) : await callBackend<string[]>('add_trusted_lookup_host', { agentId, host })
+    __SAMPLE_BACKEND__ && !hasRealBackend() ? await sampleTrustedHostsBackend.addTrustedLookupHost(agentId, host) : await callBackend<string[]>('add_trusted_lookup_host', { agentId, host })
   return announce(agentId, hosts)
 }
 
 /** Stops trusting `host` for the agent's lookups; returns the new list. */
 export async function removeTrustedLookupHost(agentId: string, host: string): Promise<string[]> {
   const hosts =
-    __SAMPLE_BACKEND__ && !isDesktopApp()
+    __SAMPLE_BACKEND__ && !hasRealBackend()
       ? await sampleTrustedHostsBackend.removeTrustedLookupHost(agentId, host)
       : await callBackend<string[]>('remove_trusted_lookup_host', { agentId, host })
   return announce(agentId, hosts)

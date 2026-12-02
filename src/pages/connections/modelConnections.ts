@@ -1,4 +1,5 @@
-import { isDesktopApp } from '@/api/client'
+import { hasRealBackend } from '@/api/client'
+import { hostCan } from '@/host'
 import { getCredentialStoreShortName } from '@/lib/platform'
 import type { AzureOpenAiSettings, BedrockSettings, LocalCliStatus, ModelChoice, ModelProvider, ProviderStatus } from '@/api/types'
 import { listModelCardTemplates } from '@/pages/connections/modelCardTemplates'
@@ -82,11 +83,13 @@ function describeConnectedLabel(provider: ModelProvider, isDefault: boolean): st
 export function buildModelConnections(
   statuses: ProviderStatus[],
   defaultModel: ModelChoice | null,
-  { useDesignText = !isDesktopApp() }: { useDesignText?: boolean } = {},
+  { useDesignText = !hasRealBackend() }: { useDesignText?: boolean } = {},
 ): ModelConnection[] {
   return listModelCardTemplates().flatMap((template) => {
     const status = statuses.find((candidate) => candidate.provider === template.id)
     if (!status || !isModelProvider(template.id)) return []
+    // A command line tool signed in on the person's computer: not something Studio's server has.
+    if (isLocalCliProvider(status.provider) && !hostCan('localCli')) return []
     const state: Connection['state'] = !status.configured ? 'available' : status.provider === defaultModel?.provider ? 'default' : 'connected'
     const isDefault = state === 'default'
     // Azure OpenAI always says which resource and how many deployments: the design has no text for it.
