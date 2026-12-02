@@ -6,6 +6,7 @@ import { categorizePlugin } from './pluginCategories'
 import { buildPluginListItems, countPluginsByTab, describeMaturity, describePluginStatus, pluginMonogram } from './pluginDisplay'
 import { applyTabAndSearch, countPluginCategories, readPluginListFilters, writePluginListFilters } from './pluginListFilters'
 import { findPluginUsers } from './usePluginUsers'
+import { pluginMarketplaceBadge } from './PluginMarketplaceSections'
 
 const noPermissions = { network: false, secrets: false, env: [] }
 
@@ -152,5 +153,41 @@ describe('findPluginUsers', () => {
       ['a2', [{ ...requirement, name: 'postgres' }]],
     ])
     expect(findPluginUsers(agents, requirementsByAgentId, 'stripe')).toEqual([{ agentId: 'a1', agentName: 'Leads', usedBySteps: ['Charge'], isReady: false }])
+  })
+})
+
+describe('marketplace search ranking and notices', () => {
+  it('adds what the marketplace matched, best first, and keeps the own match offline', () => {
+    const items = buildPluginListItems(
+      { plugins: [catalogEntry('duckdb', { description: 'SQL over files' }), catalogEntry('postgres'), catalogEntry('slack')], generatedAt: null, fromCache: false, fetchedAt: null, fetchError: null },
+      [],
+    )
+    const filters = { tab: 'all' as const, searchText: 'sql', category: null }
+    expect(applyTabAndSearch(items, filters).map((item) => item.name)).toEqual(['duckdb'])
+    expect(applyTabAndSearch(items, filters, ['postgres', 'duckdb']).map((item) => item.name)).toEqual(['postgres', 'duckdb'])
+    expect(applyTabAndSearch(items, { ...filters, searchText: '' }, ['postgres']).map((item) => item.name)).toEqual(['duckdb', 'postgres', 'slack'])
+  })
+
+  it('carries yank and deprecation into the list and the card badge', () => {
+    const items = buildPluginListItems(
+      {
+        plugins: [
+          catalogEntry('echo', { installedVersion: '0.9.0', installedVersionYanked: 'broken', otherVersions: true }),
+          catalogEntry('old', { deprecated: 'Use echo' }),
+          catalogEntry('fine'),
+        ],
+        generatedAt: null,
+        fromCache: false,
+        fetchedAt: null,
+        fetchError: null,
+      },
+      [installedPlugin('echo', { version: '0.9.0' })],
+    )
+    const byName = new Map(items.map((item) => [item.name, item]))
+    expect(byName.get('echo')?.installedVersionYanked).toBe('broken')
+    expect(byName.get('echo')?.otherVersions).toBe(true)
+    expect(pluginMarketplaceBadge(byName.get('echo')!)).toBe('Version withdrawn')
+    expect(pluginMarketplaceBadge(byName.get('old')!)).toBe('Deprecated')
+    expect(pluginMarketplaceBadge(byName.get('fine')!)).toBeNull()
   })
 })

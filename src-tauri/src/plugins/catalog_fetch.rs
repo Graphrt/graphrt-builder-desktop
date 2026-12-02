@@ -139,7 +139,9 @@ impl PluginService {
                 }
             },
         };
-        Ok(catalog::catalog_view(&index, &self.catalog_matched_plugins(), origin, &self.app_version))
+        let mut view = catalog::catalog_view(&index, &self.catalog_matched_plugins(), origin, &self.app_version);
+        self.annotate_catalog(&mut view);
+        Ok(view)
     }
 
     pub(super) fn session_catalog(&self) -> Option<FetchedCatalog> {

@@ -7,6 +7,7 @@ use tauri::State;
 use crate::error::AppResult;
 use crate::node_runtime::BrowserRuntimeStatus;
 use crate::plugins::auto_update::{PluginAutoUpdate, PluginBulkUpdateSummary};
+use crate::plugins::marketplace::PluginVersionInfo;
 use crate::plugins::models::{
     InstalledPlugin, PluginActionResult, PluginCatalog, PluginNodeInfo, PluginPermissions, PluginTemplateInfo,
 };
@@ -69,6 +70,32 @@ pub async fn install_local_plugin(
     replace: Option<bool>,
 ) -> AppResult<InstalledPlugin> {
     state.plugins.install_local(&path, replace.unwrap_or(false)).await
+}
+
+/// Every version the marketplace has of a plugin (earlier ones, betas, withdrawn ones), for
+/// its page. Empty when the marketplace is not in use.
+#[tauri::command]
+pub async fn list_plugin_versions(state: State<'_, AppState>, name: String) -> AppResult<Vec<PluginVersionInfo>> {
+    state.plugins.plugin_versions(name.trim()).await
+}
+
+/// Installs one version from the marketplace (an earlier one or a beta); a withdrawn one is
+/// refused. `permissions` is what the page showed and the user approved.
+#[tauri::command]
+pub async fn install_plugin_version(
+    state: State<'_, AppState>,
+    name: String,
+    version: String,
+    permissions: PluginPermissions,
+) -> AppResult<InstalledPlugin> {
+    state.plugins.install_version(name.trim(), version.trim(), &permissions).await
+}
+
+/// Plugin names matching `query` in the marketplace's order; empty offline (the page then
+/// filters its own list).
+#[tauri::command]
+pub async fn search_plugin_catalog(state: State<'_, AppState>, query: String) -> AppResult<Vec<String>> {
+    Ok(state.plugins.search_catalog_names(&query).await)
 }
 
 #[tauri::command]

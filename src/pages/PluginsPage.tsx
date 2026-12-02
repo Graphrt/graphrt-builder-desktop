@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { searchPluginCatalog } from '@/api/plugins'
 import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
 import { useBrowserRuntime } from '@/hooks/useBrowserRuntime'
 import { usePluginRuntime } from '@/hooks/usePluginRuntime'
@@ -92,11 +94,41 @@ interface PluginCatalogProps {
   plugins: PluginsState
 }
 
+const SERVER_SEARCH_DELAY_MS = 300
+
+/**
+ * The marketplace's ranking for the search text (plugin names, best first), asked once typing
+ * pauses. Empty while waiting, offline or without the marketplace: the page then filters its own list.
+ */
+function useServerSearch(searchText: string): string[] {
+  const [ranking, setRanking] = useState<{ query: string; names: string[] }>({ query: '', names: [] })
+  const query = searchText.trim()
+  useEffect(() => {
+    if (query === '') return
+    let isCurrent = true
+    const timer = setTimeout(() => {
+      searchPluginCatalog(query)
+        .then((names) => {
+          if (isCurrent) setRanking({ query, names })
+        })
+        .catch(() => {
+          if (isCurrent) setRanking({ query, names: [] })
+        })
+    }, SERVER_SEARCH_DELAY_MS)
+    return () => {
+      isCurrent = false
+      clearTimeout(timer)
+    }
+  }, [query])
+  return ranking.query === query ? ranking.names : []
+}
+
 /** Tabs, search and category chips over the card grid; the filters live in the URL. */
 function PluginCatalog({ items, plugins }: PluginCatalogProps) {
   const [searchParams, setSearchParams] = useSearchParams()
   const filters = readPluginListFilters(searchParams)
-  const tabAndSearchItems = applyTabAndSearch(items, filters)
+  const serverRanking = useServerSearch(filters.searchText)
+  const tabAndSearchItems = applyTabAndSearch(items, filters, serverRanking)
   const visibleItems = filters.category ? tabAndSearchItems.filter((item) => item.category === filters.category) : tabAndSearchItems
   const categoryCounts = countPluginCategories(tabAndSearchItems)
   const shownCategoryCounts =

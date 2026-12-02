@@ -25,6 +25,7 @@ import {
 } from './plugins/PluginDetailSections'
 import { buildPluginListItems, describeCommunityInstallNote, pluginInstallTrustNote, describeMaturity, describePluginSource, describePluginStatus, type PluginListItem } from './plugins/pluginDisplay'
 import { PluginIcon } from './plugins/PluginIcon'
+import { PluginMarketplaceNotice, PluginVersionsSection } from './plugins/PluginMarketplaceSections'
 import { PluginNewerAppNotice } from './plugins/PluginNewerAppNotice'
 import { PluginToolApprovalsSection } from './plugins/PluginToolApprovals'
 import { pluginRuntimeInstallNote } from './plugins/PluginRuntimeCard'
@@ -155,6 +156,7 @@ function PluginDetailBody({ item, plugins }: { item: PluginListItem; plugins: Pl
     <>
       <PluginHeader item={item} plugins={plugins} pluginRuntime={pluginRuntime} />
       <PluginOperationFeedback pluginName={item.name} plugins={plugins} />
+      <PluginMarketplaceNotice item={item} />
       <PluginWarningBox item={item} />
       <PluginMcpServerNote item={item} />
       {installed && <PluginLoadNotes installed={installed} />}
@@ -172,6 +174,7 @@ function PluginDetailBody({ item, plugins }: { item: PluginListItem; plugins: Pl
           <PluginAsksForSection item={item} />
           <PluginUsersSection pluginLabel={item.displayName} users={users.data} loadError={users.error} />
           <PluginAboutSection item={item} />
+          <PluginVersionsSection item={item} plugins={plugins} />
         </aside>
       </div>
     </>

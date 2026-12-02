@@ -14,6 +14,7 @@ import {
   type PluginPermissions,
   type PluginRuntimeInfo,
   type PluginTemplateInfo,
+  type PluginVersionInfo,
 } from './pluginTypes'
 import type { PluginRequirement, PluginSessionState } from './pluginRequirementTypes'
 import { samplePluginsBackend, subscribeToSampleBrowserRuntimeEvents, subscribeToSamplePluginEvents } from './sampleBackend/plugins'
@@ -64,6 +65,44 @@ export function listPluginCatalog(refresh = false): Promise<PluginCatalog> {
 export function listPluginCatalogSteps(name: string): Promise<PluginNodeInfo[]> {
   if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.listPluginCatalogSteps(name)
   return callBackend('list_plugin_catalog_steps', { name })
+}
+
+/**
+ * Every version the marketplace has of a plugin (earlier, beta and withdrawn ones), newest
+ * first. Empty when the app reads only the static catalog (and in the browser preview).
+ *
+ * @param name - Plugin name, e.g. "duckdb" (string)
+ * @returns The versions (PluginVersionInfo[])
+ */
+export function listPluginVersions(name: string): Promise<PluginVersionInfo[]> {
+  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return Promise.resolve([])
+  return callBackend('list_plugin_versions', { name })
+}
+
+/**
+ * Installs one marketplace version of a plugin (an earlier one or a beta), replacing the
+ * installed one. A withdrawn version is refused.
+ *
+ * @param name - Plugin name (string)
+ * @param version - e.g. "0.9.0" or "1.1.0-beta.1" (string)
+ * @param approvedPermissions - What the page showed; a version asking for more is refused (PluginPermissions)
+ * @throws BackendError - `not_found` for a version the marketplace does not have, `invalid_input` for a withdrawn one
+ */
+export function installPluginVersion(name: string, version: string, approvedPermissions: PluginPermissions): Promise<InstalledPlugin> {
+  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return Promise.reject(new Error(messages().plugins.versionsNeedDesktop))
+  return callBackend('install_plugin_version', { name, version, permissions: approvedPermissions })
+}
+
+/**
+ * Plugin names matching `query` in the marketplace's order (it also matches words the app's own
+ * list does not have). Empty offline or without the marketplace: the page filters its own list.
+ *
+ * @param query - What was typed (string)
+ * @returns Plugin names, best match first (string[])
+ */
+export function searchPluginCatalog(query: string): Promise<string[]> {
+  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return Promise.resolve([])
+  return callBackend('search_plugin_catalog', { query })
 }
 
 export function listInstalledPlugins(): Promise<InstalledPlugin[]> {

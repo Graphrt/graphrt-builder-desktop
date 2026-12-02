@@ -41,6 +41,12 @@ export interface PluginListItem {
   mcpServer?: McpServerSummary | null
   /** The catalog's version needs a newer app: no install, and no update to that version, until the app is updated. */
   needsNewerApp?: NewerAppNeeded | null
+  /** Why the marketplace deprecated the plugin. */
+  deprecated?: string | null
+  /** Why the marketplace withdrew the installed version. */
+  installedVersionYanked?: string | null
+  /** The marketplace has earlier or beta versions to pick from. */
+  otherVersions?: boolean
 }
 
 function fromInstalledPlugin(installedPlugin: InstalledPlugin): PluginListItem {
@@ -107,6 +113,9 @@ export function buildPluginListItems(catalog: PluginCatalog | null, installedPlu
     localPath: null,
     mcpServer: entry.mcpServer ?? installedByName.get(entry.name)?.mcpServer ?? null,
     needsNewerApp: entry.needsNewerApp ?? null,
+    deprecated: entry.deprecated ?? null,
+    installedVersionYanked: entry.installedVersionYanked ?? null,
+    otherVersions: entry.otherVersions ?? false,
   }))
   const catalogNames = new Set(catalogItems.map((item) => item.name))
   const installedOnlyItems = installedPlugins.filter((installedPlugin) => !catalogNames.has(installedPlugin.name)).map(fromInstalledPlugin)

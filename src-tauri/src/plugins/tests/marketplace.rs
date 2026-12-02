@@ -17,12 +17,33 @@ fn sign_with_comment(bytes: &[u8], comment: &str) -> String {
     minisign::sign(Some(&pair.pk), &pair.sk, bytes, Some(comment), None).unwrap().into_string()
 }
 
+/// The fixture plugin packed with its manifest at `version`.
+fn tarball_at(version: &str) -> Vec<u8> {
+    let files: Vec<(String, Vec<u8>)> = fixture_files()
+        .into_iter()
+        .map(|(path, bytes)| {
+            if path.ends_with("graphrt-plugin.json") {
+                let mut manifest: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                manifest["version"] = version.into();
+                (path, serde_json::to_vec(&manifest).unwrap())
+            } else {
+                (path, bytes)
+            }
+        })
+        .collect();
+    tarball(&files, &[])
+}
+
+fn tarball_url_at(version: &str) -> String {
+    format!("https://plugins.example.test/{PLUGIN}-{version}.tar.gz")
+}
+
 /// The fixture plugin's catalog entry at `version`, with the real tarball checksum.
 fn entry(version: &str) -> serde_json::Value {
-    let tarball = good_tarball();
+    let tarball = tarball_at(version);
     let index: serde_json::Value = serde_json::from_slice(&catalog_json(
         version,
-        TARBALL_URL,
+        &tarball_url_at(version),
         &super::super::archive::sha256_hex(&tarball),
         tarball.len(),
     ))
@@ -36,28 +57,46 @@ struct Published {
 
 /// Serves a marketplace with these plugin versions (`stable` = the last one), `seq` and yanked versions.
 fn publish_marketplace(fixture: &Fixture, versions: &[&str], seq: u64, yanked: &[&str]) -> Published {
+    publish_marketplace_with(fixture, versions, seq, yanked, None)
+}
+
+/// [`publish_marketplace`] with a deprecation; every version's statement and tarball are served too.
+fn publish_marketplace_with(
+    fixture: &Fixture,
+    versions: &[&str],
+    seq: u64,
+    yanked: &[&str],
+    deprecated: Option<&str>,
+) -> Published {
     let mut pins = serde_json::Map::new();
     let mut statements = Vec::new();
     for version in versions {
         let text = format!(
             "{}\n",
             serde_json::json!({"schema": "graphrt.release/1", "kind": "plugin", "name": PLUGIN, "version": version,
-                               "channel": "stable", "published_at": "2026-12-01T00:00:00Z", "entry": entry(version)})
+                               "channel": if version.contains('-') { "beta" } else { "stable" }, "published_at": "2026-12-01T00:00:00Z", "entry": entry(version)})
         );
         let sha = sha_hex(text.as_bytes());
         let signature =
             sign_with_comment(text.as_bytes(), &format!("graphrt release plugin {PLUGIN}@{version} sha256={sha}"));
         pins.insert((*version).to_owned(), sha.into());
+        fixture.downloader.serve_raw(
+            &format!("{MARKET}/v1/plugins/{PLUGIN}/{version}"),
+            serde_json::to_vec(&serde_json::json!({"statement": text, "signature": signature})).unwrap(),
+        );
+        fixture.downloader.serve_raw(&tarball_url_at(version), tarball_at(version));
         statements.push((text, signature));
     }
     let yanked: serde_json::Map<String, serde_json::Value> =
         yanked.iter().map(|version| ((*version).to_owned(), "broken".into())).collect();
+    let stable = versions.iter().rev().find(|version| !version.contains('-'));
+    let beta = versions.iter().rev().find(|version| version.contains('-'));
     let head = format!(
         "{}\n",
         serde_json::json!({"schema": "graphrt.head/1", "seq": seq, "generated_at": "2026-12-01T00:00:00Z",
                            "expires_at": "2099-01-01T00:00:00Z",
-                           "plugins": {PLUGIN: {"stable": versions.last(), "beta": null, "statements": pins,
-                                                "yanked": yanked, "deprecated": null}},
+                           "plugins": {PLUGIN: {"stable": stable, "beta": beta, "statements": pins,
+                                                "yanked": yanked, "deprecated": deprecated}},
                            "skills": {}})
     );
     let head_signature =
@@ -250,4 +289,78 @@ async fn live_static_index_when_the_marketplace_is_down() {
         .await
         .unwrap();
     println!("installed {} {} from the static index", installed.name, installed.version);
+}
+
+#[tokio::test]
+async fn versions_list_earlier_beta_and_withdrawn_ones() {
+    let fixture = Fixture::new();
+    publish_marketplace(&fixture, &["0.9.0", "1.0.0", "1.1.0-beta.1"], 3, &["0.9.0"]);
+    let service = marketplace_service(&fixture);
+    service.catalog(true).await.unwrap();
+
+    let versions = service.plugin_versions(PLUGIN).await.unwrap();
+
+    let summary: Vec<(String, String, bool, bool, bool)> = versions
+        .iter()
+        .map(|info| (info.version.clone(), info.channel.clone(), info.yanked.is_some(), info.latest, info.latest_beta))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("1.1.0-beta.1".into(), "beta".into(), false, false, true),
+            ("1.0.0".into(), "stable".into(), false, true, false),
+            ("0.9.0".into(), "stable".into(), true, false, false),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_earlier_or_beta_version_installs_and_a_withdrawn_one_is_refused() {
+    let fixture = Fixture::new();
+    publish_marketplace(&fixture, &["0.9.0", "0.9.5", "1.0.0", "1.1.0-beta.1"], 3, &["0.9.0"]);
+    let service = marketplace_service(&fixture);
+    service.catalog(true).await.unwrap();
+
+    let earlier = service.install_version(PLUGIN, "0.9.5", &echo_catalog_permissions()).await.unwrap();
+    assert_eq!(earlier.version, "0.9.5");
+    let beta = service.install_version(PLUGIN, "1.1.0-beta.1", &echo_catalog_permissions()).await.unwrap();
+    assert_eq!(beta.version, "1.1.0-beta.1");
+
+    let error = service.install_version(PLUGIN, "0.9.0", &echo_catalog_permissions()).await.unwrap_err();
+    assert!(matches!(&error, AppError::InvalidInput(message) if message.contains("yanked")), "{error}");
+    let error = service.install_version(PLUGIN, "5.0.0", &echo_catalog_permissions()).await.unwrap_err();
+    assert!(matches!(error, AppError::NotFound(_)), "{error}");
+}
+
+#[tokio::test]
+async fn an_installed_version_that_is_withdrawn_and_a_deprecated_plugin_are_flagged() {
+    let fixture = Fixture::new();
+    publish_marketplace(&fixture, &["0.9.0", "1.0.0"], 3, &[]);
+    let service = marketplace_service(&fixture);
+    service.catalog(true).await.unwrap();
+    service.install_version(PLUGIN, "0.9.0", &echo_catalog_permissions()).await.unwrap();
+
+    publish_marketplace_with(&fixture, &["0.9.0", "1.0.0"], 4, &["0.9.0"], Some("Use another echo plugin"));
+    let catalog = service.catalog(true).await.unwrap();
+
+    let entry = catalog.plugins.iter().find(|plugin| plugin.name == PLUGIN).unwrap();
+    assert_eq!(entry.installed_version.as_deref(), Some("0.9.0"));
+    assert_eq!(entry.installed_version_yanked.as_deref(), Some("broken"));
+    assert_eq!(entry.deprecated.as_deref(), Some("Use another echo plugin"));
+    assert!(entry.other_versions);
+    assert!(entry.update_available, "the withdrawn version can be updated to 1.0.0");
+}
+
+#[tokio::test]
+async fn search_uses_the_marketplace_ranking_and_is_empty_offline() {
+    let fixture = Fixture::new();
+    let service = marketplace_service(&fixture);
+    fixture.downloader.serve_raw(
+        &format!("{MARKET}/v1/plugins?limit=200&q=echo%20text"),
+        br#"{"items": [{"name": "fixture-echo"}, {"name": "other"}]}"#.to_vec(),
+    );
+
+    assert_eq!(service.search_catalog_names("echo text").await, ["fixture-echo", "other"]);
+    assert!(service.search_catalog_names("nothing served").await.is_empty());
+    assert!(service.search_catalog_names("  ").await.is_empty());
 }

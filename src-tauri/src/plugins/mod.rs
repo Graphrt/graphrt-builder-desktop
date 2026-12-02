@@ -36,7 +36,7 @@ pub mod events;
 pub(crate) mod host;
 mod icons;
 mod install;
-mod marketplace;
+pub(crate) mod marketplace;
 pub mod models;
 pub(crate) mod operations;
 mod optional_settings;
@@ -118,25 +118,40 @@ struct InstallMode {
     permission_limit: Option<install::PermissionLimit>,
     /// Sends `install_progress` events (off for background updates).
     reports_progress: bool,
+    /// A version the marketplace pins (an earlier or a beta one) instead of the catalog's current.
+    version: Option<String>,
 }
 
 impl InstallMode {
     /// The user started an update on screen (Update on the plugin card).
     fn user_update() -> Self {
-        Self { permission_limit: None, reports_progress: true }
+        Self { permission_limit: None, reports_progress: true, version: None }
     }
 
     /// The user approved `permissions` on screen (install card, builder requirement card):
     /// a manifest asking for more is refused.
     fn approved(permissions: PluginPermissions) -> Self {
         let origin = install::PermissionLimitOrigin::UserApproval;
-        Self { permission_limit: Some(install::PermissionLimit { permissions, origin }), reports_progress: true }
+        Self {
+            permission_limit: Some(install::PermissionLimit { permissions, origin }),
+            reports_progress: true,
+            version: None,
+        }
     }
 
     /// An update the user did not approve one by one: no new permissions, no progress.
     fn within(permissions: PluginPermissions) -> Self {
         let origin = install::PermissionLimitOrigin::InstalledVersion;
-        Self { permission_limit: Some(install::PermissionLimit { permissions, origin }), reports_progress: false }
+        Self {
+            permission_limit: Some(install::PermissionLimit { permissions, origin }),
+            reports_progress: false,
+            version: None,
+        }
+    }
+
+    /// [`InstallMode::approved`] for one marketplace version.
+    fn approved_version(permissions: PluginPermissions, version: &str) -> Self {
+        Self { version: Some(version.to_owned()), ..Self::approved(permissions) }
     }
 }
 
@@ -197,6 +212,8 @@ pub struct PluginService {
     /// The plugin marketplace read before the static index (see [`marketplace`]); `None`
     /// reads only the static index.
     marketplace: Option<marketplace::MarketplaceSource>,
+    /// The last verified marketplace head (fetched or saved): yanks, deprecations, versions.
+    marketplace_head: Mutex<Option<graphrt_plugin::marketplace::Head>>,
 }
 
 impl std::fmt::Debug for PluginService {
@@ -274,6 +291,7 @@ impl PluginService {
             publishes_globally: Arc::new(AtomicBool::new(false)),
             app_version: app_requirement::APP_VERSION.to_owned(),
             marketplace: None,
+            marketplace_head: Mutex::new(None),
         };
         service.catalog_files.remove_obsolete_v1();
         service.reload();
@@ -883,6 +901,22 @@ impl PluginService {
         result
     }
 
+    /// Installs (or switches an installed plugin to) one version the marketplace pins: an
+    /// earlier one or a beta. A yanked version is refused. Auto-update later only moves it to a
+    /// newer stable version.
+    ///
+    /// # Errors
+    /// `NotFound` when the marketplace is not in use or does not pin it, `InvalidInput` when it
+    /// was yanked; otherwise as [`PluginService::install`].
+    pub async fn install_version(
+        &self,
+        name: &str,
+        version: &str,
+        approved: &PluginPermissions,
+    ) -> AppResult<InstalledPlugin> {
+        self.install_with(name, &InstallMode::approved_version(approved.clone(), version)).await
+    }
+
     /// Reinstalls an installed plugin from the catalog's current version.
     ///
     /// # Errors
@@ -900,7 +934,10 @@ impl PluginService {
                 "plugin {name} was installed from a folder or archive on this computer; remove it before installing the catalog version"
             )));
         }
-        let entry = self.catalog_entry(name).await?;
+        let entry = match &mode.version {
+            Some(version) => self.marketplace_entry(name, version).await?,
+            None => self.catalog_entry(name).await?,
+        };
         if let Some(needed) = app_requirement::newer_app_needed(entry.min_app_version.as_deref(), &self.app_version) {
             log::info!(
                 "plugin {name} {} needs a newer app ({:?}); nothing was downloaded",

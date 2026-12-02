@@ -24,15 +24,15 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use graphrt_plugin::marketplace::{
-    now_unix_seconds, parse_utc_seconds, verify_head, verify_statement, Channel, Head, MarketplaceError, ReleaseKind,
-    SignedHead, SignedStatement, MAX_HEAD_BYTES,
+    now_unix_seconds, parse_utc_seconds, select_version, verify_head, verify_statement, Channel, Head,
+    MarketplaceError, ReleaseKind, SignedHead, SignedStatement, MAX_HEAD_BYTES, MAX_STATEMENT_BYTES,
 };
 use serde::{Deserialize, Serialize};
 
 use super::catalog::{self, CATALOG_SCHEMA_V2};
-use super::models::CatalogIndex;
+use super::models::{CatalogIndex, CatalogPlugin};
 use super::PluginService;
-use crate::error::AppError;
+use crate::error::{AppError, AppResult};
 
 /// The official marketplace.
 pub const DEFAULT_MARKETPLACE_URL: &str = graphrt_plugin::marketplace::DEFAULT_MARKETPLACE_URL;
@@ -43,6 +43,8 @@ const MAX_PAGES: usize = 100;
 /// One page of up to 200 statements.
 const MAX_PAGE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_SAVED_BYTES: u64 = 256 * 1024 * 1024;
+const STATEMENT_TIMEOUT: Duration = Duration::from_secs(30);
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Where the marketplace is and where its copies are kept.
 #[derive(Debug, Clone)]
@@ -222,6 +224,7 @@ impl PluginService {
             Ok(bytes) => catalog::write_cache(&source.saved, &bytes),
             Err(error) => log::warn!("could not save the marketplace catalog: {error}"),
         }
+        self.remember_head(head.head);
         Ok(index)
     }
 
@@ -251,6 +254,7 @@ impl PluginService {
             let head = verify_head(&keys, &signed, generated, None).map_err(|error| error.to_string())?;
             let mut index = build_index(&keys, &head.head, &saved.statements).map_err(|error| error.to_string())?;
             catalog::restrict_asset_urls(&mut index, &self.catalog_files.asset_prefixes);
+            self.remember_head_if_newer(head.head);
             Ok(index)
         })();
         match result {
@@ -261,6 +265,193 @@ impl PluginService {
             }
         }
     }
+}
+
+/// One published version of a plugin, for its page (Versions).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginVersionInfo {
+    pub version: String,
+    /// `stable` or `beta` (a pre-release).
+    pub channel: String,
+    /// Why the version was withdrawn; it cannot be installed.
+    pub yanked: Option<String>,
+    /// The version the catalog offers (the stable channel).
+    pub latest: bool,
+    /// The newest beta, when it is newer than the stable version.
+    pub latest_beta: bool,
+    /// The version installed on this computer.
+    pub installed: bool,
+}
+
+/// `deprecated` is a reason string (or an object with one).
+fn deprecation_text(deprecated: Option<&serde_json::Value>) -> Option<String> {
+    match deprecated? {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(reason) => Some(reason.clone()),
+        other => Some(other.get("reason").and_then(serde_json::Value::as_str).unwrap_or("deprecated").to_owned()),
+    }
+}
+
+impl PluginService {
+    fn remember_head(&self, head: Head) {
+        if let Ok(mut slot) = self.marketplace_head.lock() {
+            *slot = Some(head);
+        }
+    }
+
+    /// Keeps a saved head only when nothing newer was fetched this session.
+    fn remember_head_if_newer(&self, head: Head) {
+        if let Ok(mut slot) = self.marketplace_head.lock() {
+            if slot.as_ref().is_none_or(|known| known.seq < head.seq) {
+                *slot = Some(head);
+            }
+        }
+    }
+
+    fn known_head(&self) -> Option<Head> {
+        self.marketplace_head.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    /// Fills `deprecated` and `installed_version_yanked` of the catalog view from the head.
+    pub(super) fn annotate_catalog(&self, catalog: &mut super::models::PluginCatalog) {
+        let Some(head) = self.known_head() else { return };
+        for entry in &mut catalog.plugins {
+            let Some(head_entry) = head.entry(ReleaseKind::Plugin, &entry.name) else { continue };
+            entry.deprecated = deprecation_text(head_entry.deprecated.as_ref());
+            entry.installed_version_yanked =
+                entry.installed_version.as_ref().and_then(|installed| head_entry.yanked.get(installed).cloned());
+            entry.other_versions = head_entry.statements.len() > 1;
+        }
+    }
+
+    /// Every version the marketplace pins for `name`, newest first; empty when the marketplace
+    /// is not in use (the static index knows one version).
+    ///
+    /// # Errors
+    /// Only when the catalog cannot be read at all.
+    pub async fn plugin_versions(&self, name: &str) -> AppResult<Vec<PluginVersionInfo>> {
+        if self.marketplace.is_none() {
+            return Ok(Vec::new());
+        }
+        if self.known_head().is_none() {
+            self.fetch_catalog().await?;
+        }
+        let Some(head) = self.known_head() else { return Ok(Vec::new()) };
+        let Some(entry) = head.entry(ReleaseKind::Plugin, name) else { return Ok(Vec::new()) };
+        let installed = self.snapshot().plugin(name).map(|plugin| plugin.version.clone());
+        let mut versions: Vec<PluginVersionInfo> = entry
+            .statements
+            .keys()
+            .map(|version| PluginVersionInfo {
+                version: version.clone(),
+                channel: if version.contains('-') { "beta" } else { "stable" }.to_owned(),
+                yanked: entry.yanked.get(version).cloned(),
+                latest: entry.stable.as_deref() == Some(version.as_str()),
+                latest_beta: entry.beta.as_deref() == Some(version.as_str()),
+                installed: installed.as_deref() == Some(version.as_str()),
+            })
+            .collect();
+        versions.sort_by(|left, right| compare_versions(&right.version, &left.version));
+        Ok(versions)
+    }
+
+    /// The catalog entry of one version the head pins, from its verified statement. A yanked
+    /// version is refused.
+    ///
+    /// # Errors
+    /// `NotFound` without a marketplace or for a version it does not pin, `InvalidInput` for a
+    /// yanked one or a statement that does not verify, the download error otherwise.
+    pub(super) async fn marketplace_entry(&self, name: &str, version: &str) -> AppResult<CatalogPlugin> {
+        let source = self
+            .marketplace
+            .as_ref()
+            .ok_or_else(|| AppError::NotFound(format!("plugin {name} {version}: the marketplace is not in use")))?;
+        if self.known_head().is_none() {
+            self.fetch_catalog().await?;
+        }
+        let head = self
+            .known_head()
+            .ok_or_else(|| AppError::NotFound(format!("plugin {name} {version}: the marketplace is not available")))?;
+        select_version(&head, ReleaseKind::Plugin, name, Some(version), Channel::Stable, false).map_err(|error| {
+            match error {
+                MarketplaceError::NotPinned { .. } | MarketplaceError::UnknownName { .. } => {
+                    AppError::NotFound(format!("plugin {name} {version} in the marketplace"))
+                }
+                other => AppError::InvalidInput(other.to_string()),
+            }
+        })?;
+        let url = format!("{}/v1/plugins/{name}/{version}", source.base_url);
+        let bytes = self.downloader.fetch(&url, MAX_STATEMENT_BYTES as u64 + 8192, STATEMENT_TIMEOUT, None).await?;
+        let item: ListItem = serde_json::from_slice(&bytes)
+            .map_err(|error| AppError::InvalidInput(format!("{url} is not a signed statement: {error}")))?;
+        let keys = self.catalog_files.keys.shared()?;
+        let signed = SignedStatement { statement: item.statement, signature: item.signature };
+        let verified = verify_statement(&keys, &head, &signed).map_err(|error| refused(&source.base_url, &error))?;
+        let statement = verified.statement;
+        if statement.kind != ReleaseKind::Plugin || statement.name != name || statement.version != version {
+            return Err(AppError::InvalidInput(format!(
+                "{url}: the signed statement is for {} {}",
+                statement.name, statement.version
+            )));
+        }
+        let document = serde_json::json!({ "schema": CATALOG_SCHEMA_V2, "plugins": [statement.entry] });
+        let bytes = serde_json::to_vec(&document).map_err(|error| AppError::Internal(error.to_string()))?;
+        let mut index = catalog::parse_catalog_v2(&bytes)?;
+        catalog::restrict_asset_urls(&mut index, &self.catalog_files.asset_prefixes);
+        index.plugins.into_iter().next().ok_or_else(|| {
+            AppError::InvalidInput(format!("plugin {name} {version}: the marketplace entry is not usable"))
+        })
+    }
+
+    /// Plugin names matching `query` in the marketplace's ranking (unverified order, only used to
+    /// sort the verified catalog). Empty when the marketplace is not in use or unreachable.
+    pub async fn search_catalog_names(&self, query: &str) -> Vec<String> {
+        let Some(source) = &self.marketplace else { return Vec::new() };
+        let query = query.trim();
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let url = format!("{}/v1/plugins?limit={PAGE_SIZE}&q={}", source.base_url, urlencoding_digits(query));
+        let page = match self.downloader.fetch(&url, MAX_PAGE_BYTES, SEARCH_TIMEOUT, None).await {
+            Ok(bytes) => serde_json::from_slice::<SearchPage>(&bytes).ok(),
+            Err(error) => {
+                log::info!("plugin search on the marketplace failed ({error}); the app filters its own list");
+                None
+            }
+        };
+        page.map(|page| page.items.into_iter().map(|item| item.name).collect()).unwrap_or_default()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct SearchPage {
+    #[serde(default)]
+    items: Vec<SearchItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SearchItem {
+    name: String,
+}
+
+/// Newest first for semver strings; numeric parts compared as numbers, a pre-release before its release.
+fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
+    let parse = |version: &str| -> (Vec<u64>, Option<String>) {
+        let (core, pre) = match version.split_once('-') {
+            Some((core, pre)) => (core, Some(pre.to_owned())),
+            None => (version, None),
+        };
+        (core.split('.').map(|part| part.parse().unwrap_or(0)).collect(), pre)
+    };
+    let (left_core, left_pre) = parse(left);
+    let (right_core, right_pre) = parse(right);
+    left_core.cmp(&right_core).then_with(|| match (left_pre, right_pre) {
+        (None, None) => std::cmp::Ordering::Equal,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (Some(left), Some(right)) => left.cmp(&right),
+    })
 }
 
 /// A cursor is what the API returned (digits); anything else is percent-encoded.

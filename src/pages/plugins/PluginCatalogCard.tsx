@@ -12,6 +12,7 @@ import { PluginNewerAppNotice } from './PluginNewerAppNotice'
 import { PluginPermissionChips } from './PluginPermissionList'
 import { pluginRuntimeInstallNote } from './PluginRuntimeCard'
 import { messages, useT } from '@/i18n'
+import { pluginMarketplaceBadge } from './PluginMarketplaceSections'
 
 interface PluginCatalogCardProps {
   item: PluginListItem
@@ -112,6 +113,7 @@ export function PluginCatalogCard({ item, plugins, listSearch }: PluginCatalogCa
   const [isApproving, setIsApproving] = useState(false)
   const status = describePluginStatus(item)
   const sourceBadge = describePluginSource(item.source)
+  const marketplaceBadge = pluginMarketplaceBadge(item)
   const noticeId = useId()
   // Too old an app only matters for what the catalog offers: an install, or an update of an installed plugin.
   const newerAppNeeded = (!item.installed || item.updateAvailable) && item.needsNewerApp ? item.needsNewerApp : null
@@ -130,6 +132,11 @@ export function PluginCatalogCard({ item, plugins, listSearch }: PluginCatalogCa
             {sourceBadge && (
               <Badge tone={sourceBadge.tone} className="shrink-0 !px-2 !text-[11px]">
                 {sourceBadge.label}
+              </Badge>
+            )}
+            {marketplaceBadge && (
+              <Badge tone="amber" className="shrink-0 !px-2 !text-[11px]">
+                {marketplaceBadge}
               </Badge>
             )}
             <span className="truncate text-[12px] text-muted">{describeCardMeta(item)}</span>

@@ -627,6 +627,9 @@ pub(super) fn catalog_view(
                     plugin.min_app_version.as_deref(),
                     app_version,
                 ),
+                deprecated: None,
+                installed_version_yanked: None,
+                other_versions: false,
             }
         })
         .collect();
