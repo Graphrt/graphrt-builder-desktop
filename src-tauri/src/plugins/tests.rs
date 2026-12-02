@@ -24,6 +24,7 @@ mod auto_update;
 mod catalog_plugins;
 mod catalog_signature;
 mod catalog_v2;
+mod marketplace;
 mod mcp_presets;
 mod platform_builds;
 mod plugin_display_names;
