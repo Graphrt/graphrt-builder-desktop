@@ -84,6 +84,9 @@ pub struct CatalogPlugin {
     pub permissions: CatalogPermissions,
     #[serde(default)]
     pub needs_browser: bool,
+    /// Oldest graphrt runtime the plugin loads on (`min_graphrt_version`); `None` for any.
+    #[serde(default, deserialize_with = "string_or_none")]
+    pub min_graphrt_version: Option<String>,
     /// Node.js version range the plugin needs, e.g. `>=20`.
     #[serde(default)]
     pub node: Option<String>,

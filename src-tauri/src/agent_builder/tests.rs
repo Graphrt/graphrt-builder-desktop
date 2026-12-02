@@ -826,7 +826,9 @@ async fn the_maps_whatsapp_template_builds_with_the_real_plugin_kinds() {
 
 /// The worked report example: a sales CSV and a targets spreadsheet of a fictional coffee
 /// chain, numbers computed by SQL, checked, worded by one grounded model step, filled into a deck.
-const REPORT_FROM_DATA: &str = include_str!("../../fixtures/flows/report_from_data.yaml");
+/// The report example as this app's graphrt runs it (without `rule-check` before graphrt 0.10).
+static REPORT_FROM_DATA: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(report_job::report_example_for_this_runtime);
 
 const REPORT_REQUEST: &str = "Every month I make a report per store from our targets Excel and the sales \
 transactions CSV, and update last month's PowerPoint deck: tables of numbers plus a short narrative insight.";
@@ -840,7 +842,7 @@ async fn a_report_job_is_drafted_in_full_with_the_report_guide_and_its_questions
         "I compute each store's numbers from your files, check them and fill last month's deck. Answer the \
          questions below here to adjust it.\nQuestions:\n- Which sheet of the Excel file holds the targets?\n\
          - Should the narrative be in English or Indonesian?\n{}",
-        fenced_reply("Monthly Store Report", REPORT_FROM_DATA)
+        fenced_reply("Monthly Store Report", &REPORT_FROM_DATA)
     );
     let mock = Arc::new(MockModel::new(vec![MockModel::text(&reply)]));
     // OpenAI task agents take the guided path, except a report from data files.
@@ -855,8 +857,8 @@ async fn a_report_job_is_drafted_in_full_with_the_report_guide_and_its_questions
         progress.record(update)
     })
     .await;
-    let checked = validate_draft(REPORT_FROM_DATA, &builder, &no_trust());
-    let unapproved = flow::find_unapproved_sending_steps(REPORT_FROM_DATA, &TrustedHosts::none());
+    let checked = validate_draft(&REPORT_FROM_DATA, &builder, &no_trust());
+    let unapproved = flow::find_unapproved_sending_steps(&REPORT_FROM_DATA, &TrustedHosts::none());
     crate::plugins::active::publish_catalog(None);
 
     let agent = built.unwrap();
@@ -865,9 +867,11 @@ async fn a_report_job_is_drafted_in_full_with_the_report_guide_and_its_questions
     assert_eq!(requests.len(), 1, "no plan call and no repair round");
     assert!(requests[0].response_format.is_none());
     let system_prompt = message_text(&requests[0], 0);
+    // The report guide and its example come only where this app's graphrt runs the pattern.
+    let pattern = report_job::report_pattern_available();
+    assert_eq!(system_prompt.contains("# Example: a monthly report from data files"), pattern);
+    assert_eq!(system_prompt.contains("Compute every number with `duckdb.query`"), pattern);
     for needle in [
-        "# Example: a monthly report from data files",
-        "Compute every number with `duckdb.query`",
         "Plugin `duckdb` (not installed yet)",
         "Plugin `excel-csv` (not installed yet)",
         "Plugin `pptx-template` (not installed yet)",
@@ -895,13 +899,16 @@ async fn a_report_job_is_drafted_in_full_with_the_report_guide_and_its_questions
 
 #[test]
 fn other_jobs_get_neither_the_report_guide_nor_its_example() {
+    // The catalog decides whether the report pattern is offered: no other test may change it meanwhile.
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.blocking_lock();
     let choice = ModelChoice { provider: ModelProvider::Openai, name: "gpt-4o-mini".into() };
 
     let plain = prompt::build_system_prompt(&choice, &[], "Write a polite reply to a complaint");
     let report = prompt::build_system_prompt(&choice, &[], REPORT_REQUEST);
 
     assert!(!plain.contains("monthly-store-report") && !plain.contains("Compute every number"), "{plain}");
-    assert!(report.contains("monthly-store-report") && report.contains("Compute every number"));
+    let pattern = report_job::report_pattern_available();
+    assert_eq!(report.contains("monthly-store-report") && report.contains("Compute every number"), pattern);
 }
 
 #[tokio::test]

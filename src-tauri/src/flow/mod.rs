@@ -122,7 +122,26 @@ pub struct FlowSummary {
 
 /// Compact description of the workflow document format, written for the
 /// agent builder's model prompt.
-const WORKFLOW_FORMAT_GUIDE: &str = include_str!("format_guide.md");
+const WORKFLOW_FORMAT_GUIDE_TEXT: &str = include_str!("format_guide.md");
+
+/// Where the `rule-check` entry goes in [`WORKFLOW_FORMAT_GUIDE_TEXT`].
+const RULE_CHECK_MARKER: &str = "<!-- rule-check -->\n";
+
+/// The `rule-check` entry, shown only when this app's graphrt has the node: graphrt before
+/// 0.10 has none, and a guide must not offer a step the app cannot run.
+const RULE_CHECK_ENTRY: &str = include_str!("format_guide_rule_check.md");
+
+/// The format guide for this app's graphrt (see [`RULE_CHECK_ENTRY`]).
+static WORKFLOW_FORMAT_GUIDE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    // The entry and a blank line after it, or nothing at all (not even the marker's line).
+    let entry = if has_rule_check_node() { format!("{}\n\n", RULE_CHECK_ENTRY.trim_end()) } else { String::new() };
+    WORKFLOW_FORMAT_GUIDE_TEXT.replace(RULE_CHECK_MARKER, &entry)
+});
+
+/// Whether this app's graphrt has the `rule-check` node (graphrt 0.10 with its `rule-check` feature).
+pub fn has_rule_check_node() -> bool {
+    builtin_node_registry().contains("rule-check")
+}
 
 /// Node kinds enabled in the desktop: graphrt builtins + `graphrt-llm` + `graphrt-http`,
 /// plus the node kinds of the installed plugins (see `crate::plugins::active`).
@@ -454,7 +473,7 @@ pub fn model_providers_of(graph: &graphrt_core::Graph) -> Vec<String> {
 
 /// The workflow format cheat-sheet the agent builder includes in its prompt.
 pub fn workflow_format_guide() -> &'static str {
-    WORKFLOW_FORMAT_GUIDE
+    WORKFLOW_FORMAT_GUIDE.as_str()
 }
 
 /// True when the text has no content besides whitespace and YAML comments.

@@ -67,8 +67,8 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 pub use active::{add_plugin_tools, register_catalog_placeholders, register_plugin_nodes};
-pub(crate) use catalog::is_newer_version;
 pub use catalog::DEFAULT_CATALOG_URL;
+pub(crate) use catalog::{is_newer_version, runs_on_this_graphrt};
 use display_name::resolve_display_name;
 use download::{require_https, Downloader, ProgressCallback};
 use events::PluginEventSink;
@@ -312,11 +312,12 @@ impl PluginService {
     }
 
     /// The name people see of the plugin `name` of the catalog the app knows (fetched or
-    /// saved); `None` when the catalog has no such plugin.
-    pub(crate) fn catalog_display_name(&self, name: &str) -> Option<String> {
+    /// saved), and whether it loads on this app's graphrt ([`runs_on_this_graphrt`]); `None`
+    /// when the catalog has no such plugin.
+    pub(crate) fn catalog_display_name(&self, name: &str) -> Option<(String, bool)> {
         let catalog = self.known_catalog()?;
         let entry = catalog.plugins.iter().find(|entry| entry.name == name)?;
-        Some(display_name::resolve_display_name(name, [entry.display_name.as_deref()]))
+        Some((display_name::resolve_display_name(name, [entry.display_name.as_deref()]), runs_on_this_graphrt(entry)))
     }
 
     /// The builder prompt section for this service's plugins (installed ones, then

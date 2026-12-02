@@ -28,14 +28,14 @@ export interface ProjectPlugin {
 }
 
 /** Where a plugin the workflows use comes from (backend `PluginNeedState`). */
-export type PluginNeedState = 'project' | 'installed' | 'catalog' | 'missing'
+export type PluginNeedState = 'project' | 'installed' | 'catalog' | 'newerApp' | 'missing'
 
 /** A plugin the main workflow (or one it runs) uses (backend `PluginNeed`). */
 export interface PluginNeed {
   name: string
   /** What people see, e.g. "Excel & CSV". */
   displayName: string
-  /** `catalog`: installed when the agent is first tested; `missing`: blocks the import. */
+  /** `catalog`: installed when the agent is first tested; `newerApp` and `missing` block the import. */
   state: PluginNeedState
 }
 

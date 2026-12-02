@@ -6,6 +6,7 @@ const tones: Record<PluginNeedState, StatusDotTone> = {
   project: 'brand',
   installed: 'ok',
   catalog: 'amber',
+  newerApp: 'danger',
   missing: 'danger',
 }
 
@@ -19,6 +20,7 @@ export function NeededPluginsList({ plugins }: { plugins: PluginNeed[] }) {
     project: t.neededPluginProject,
     installed: t.neededPluginInstalled,
     catalog: t.neededPluginCatalog,
+    newerApp: t.neededPluginNewerApp,
     missing: t.neededPluginMissing,
   }
   return (
@@ -27,7 +29,7 @@ export function NeededPluginsList({ plugins }: { plugins: PluginNeed[] }) {
         <li key={plugin.name} className="flex flex-wrap items-center gap-2">
           <StatusDot tone={tones[plugin.state]} />
           <span className="font-medium">{plugin.displayName}</span>
-          <span className={plugin.state === 'missing' ? 'text-[12px] text-danger' : 'text-[12px] text-ink-2'}>{stateLabels[plugin.state]}</span>
+          <span className={plugin.state === 'missing' || plugin.state === 'newerApp' ? 'text-[12px] text-danger' : 'text-[12px] text-ink-2'}>{stateLabels[plugin.state]}</span>
         </li>
       ))}
     </ul>

@@ -335,6 +335,26 @@ fn with_echo_and_mail_steps(root: &Path) {
 }
 
 #[tokio::test]
+async fn a_catalog_plugin_for_a_newer_graphrt_stops_the_import_and_says_so() {
+    let plugins = crate::plugins::tests::fixture_with_known_catalog_needing("fixture-mail", "99.0.0").await;
+    plugins.service.install("fixture-echo", &crate::plugins::tests::echo_catalog_permissions()).await.unwrap();
+    let (_parent, root) = corner_shop();
+    with_echo_and_mail_steps(&root);
+    let (db, credentials) = (Database::open_in_memory().unwrap(), CredentialStore::in_memory());
+
+    let summary = inspect(&text(&root), None, &plugins.service, &credentials, &db).unwrap();
+
+    let mail = summary.needed_plugins.iter().find(|need| need.name == "fixture-mail").unwrap();
+    assert_eq!(mail.state, PluginNeedState::NewerApp);
+    assert_eq!(serde_json::to_value(mail).unwrap()["state"], "newerApp");
+    assert!(
+        summary.problems.iter().any(|problem| problem.contains("fixture-mail, whose catalog version needs a newer")),
+        "{:?}",
+        summary.problems
+    );
+}
+
+#[tokio::test]
 async fn the_check_lists_every_plugin_the_workflows_need_and_where_it_comes_from() {
     let plugins = crate::plugins::tests::fixture_with_known_catalog().await;
     plugins.service.install("fixture-echo", &crate::plugins::tests::echo_catalog_permissions()).await.unwrap();

@@ -127,6 +127,7 @@ pub(crate) fn plugin_guide(plugins: &[PluginState], catalog: Option<&CatalogInde
                 .plugins
                 .iter()
                 .filter(|entry| !entry.nodes.is_empty())
+                .filter(|entry| super::runs_on_this_graphrt(entry))
                 .filter(|entry| !loaded.iter().any(|plugin| plugin.name == entry.name))
                 .collect()
         })
@@ -356,6 +357,25 @@ mod tests {
         assert!(guide.contains("Other plugins in the catalog") && guide.contains("service7-api"), "{guide}");
         // 150 plugins by name stay far below what a model reads (all steps were ~130,000 tokens).
         assert!(guide.len() < 6_000, "{} bytes", guide.len());
+    }
+
+    #[test]
+    fn a_catalog_plugin_that_needs_a_newer_graphrt_is_never_offered() {
+        let mut catalog = large_catalog(0);
+        catalog.plugins[0].min_graphrt_version = Some("99.0.0".into());
+        let job = "Look up the Wikipedia page summary for Jakarta";
+
+        let guide = plugin_guide(&[], Some(&catalog), job);
+        let operations = crate::plugins::operations::operations_of(&[], Some(&catalog));
+        let mut registry = graphrt_core::Registry::with_builtins();
+        crate::plugins::placeholder::register_placeholders(&mut registry, &catalog);
+
+        assert!(!guide.contains("wikipedia"), "{guide}");
+        assert!(operations.iter().all(|operation| !operation.kind.starts_with("wikipedia.")));
+        assert!(!registry.contains("wikipedia.get_summary"), "a draft using it does not compile");
+
+        catalog.plugins[0].min_graphrt_version = Some(crate::plugins::catalog::GRAPHRT_RUNTIME_VERSION.into());
+        assert!(plugin_guide(&[], Some(&catalog), job).contains("Plugin `wikipedia` (not installed yet)"));
     }
 
     #[test]

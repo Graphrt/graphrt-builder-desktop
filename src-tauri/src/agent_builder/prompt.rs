@@ -144,7 +144,7 @@ fn system_prompt(
 ) -> String {
     let rules = SHARED_RULES.replace("{provider}", provider_name(model.provider)).replace("{model}", &model.name);
     let rules = append_domain_guides(rules);
-    let is_report = super::report_job::is_report_job(job);
+    let is_report = super::report_job::is_report_job(job) && super::report_job::report_pattern_available();
     let rules = if is_report { format!("{rules}\n{}", REPORT_GUIDE.trim()) } else { rules };
     let rules = append_plugin_guide(rules, job);
     let rules = append_mcp_guide(rules);

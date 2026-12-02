@@ -207,7 +207,11 @@ async fn a_report_from_data_files_is_drafted_in_full_without_a_plan_call() {
         let requests = mock.requests();
         assert_eq!(requests.len(), 1, "{description}: no plan call");
         assert!(requests[0].response_format.is_none(), "{description}: the full document is drafted at once");
-        assert!(requests[0].messages[0].text().contains("monthly report from data files"), "{description}");
+        assert_eq!(
+            requests[0].messages[0].text().contains("monthly report from data files"),
+            crate::agent_builder::report_job::report_pattern_available(),
+            "{description}: the report example follows the runtime"
+        );
     }
 }
 

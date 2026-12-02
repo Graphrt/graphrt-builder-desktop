@@ -70,7 +70,11 @@ mod tests {
     use crate::storage::test_support::{create_test_agent, test_database};
 
     /// The worked report example: hashes `order_id`, drops `customer_email` and `customer_phone`.
-    const REPORT_FROM_DATA: &str = include_str!("../../fixtures/flows/report_from_data.yaml");
+    /// The report example as written in the prompt.
+    const EXAMPLE: &str = include_str!("../../fixtures/flows/report_from_data.yaml");
+    /// The report example as this app's graphrt runs it (see `report_example_for_this_runtime`).
+    static REPORT_FROM_DATA: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(crate::agent_builder::report_job::report_example_for_this_runtime);
     /// Header of the fictional sales file the agent is built from.
     const SALES_HEADER: &str = "order_id,order_date,store,amount,customer_email,customer_phone";
     /// Cell values of that file: none of them may be kept.
@@ -93,12 +97,16 @@ mod tests {
 
     /// The report example retitled, so a revision changes something.
     fn retitled_report() -> String {
-        REPORT_FROM_DATA.replace("title: Compute the numbers per store", "title: Compute the store numbers")
+        crate::agent_builder::report_job::for_this_runtime(
+            &EXAMPLE.replace("title: Compute the numbers per store", "title: Compute the store numbers"),
+        )
     }
 
     /// The report example hashing `phone`, a column the sales file does not have.
     fn report_hashing_phone() -> String {
-        REPORT_FROM_DATA.replace("hash_columns: [order_id]", "hash_columns: [order_id, phone]")
+        crate::agent_builder::report_job::for_this_runtime(
+            &EXAMPLE.replace("hash_columns: [order_id]", "hash_columns: [order_id, phone]"),
+        )
     }
 
     /// Builds the report agent from a fictional `sales.csv`, then revises it; returns the
@@ -111,7 +119,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let csv = dir.path().join("sales.csv");
         std::fs::write(&csv, format!("{SALES_HEADER}\n{SALES_ROW}\n")).unwrap();
-        let mut replies = vec![reply(REPORT_FROM_DATA)];
+        let mut replies = vec![reply(&REPORT_FROM_DATA)];
         replies.extend_from_slice(revision_replies);
         let (mock, builder) = mock_builder(&replies);
         let db = test_database();
@@ -172,7 +180,12 @@ mod tests {
         );
         assert!(user_prompt.contains(&format!("```text\n{note}\n```")), "{user_prompt}");
         let system_prompt = requests[1].messages[0].text();
-        assert!(system_prompt.contains("# Example: a monthly report from data files"), "the report guide applies");
+        // The report guide applies where this app's graphrt runs the report pattern.
+        assert_eq!(
+            system_prompt.contains("# Example: a monthly report from data files"),
+            crate::agent_builder::report_job::report_pattern_available(),
+            "the report guide follows the runtime"
+        );
     }
 
     #[tokio::test]
@@ -197,7 +210,7 @@ mod tests {
                 name: "Monthly store report".into(),
                 kind: AgentKind::Task,
                 description: "Each month a short note per store".into(),
-                flow_yaml: REPORT_FROM_DATA.into(),
+                flow_yaml: REPORT_FROM_DATA.clone(),
             })
             .unwrap();
         let (mock, builder) = mock_builder(&[reply(&report_hashing_phone())]);

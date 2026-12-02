@@ -61,6 +61,80 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether this app can run the report pattern of `guides/reports.md`: its graphrt has the
+/// `rule-check` node and loads the catalog's `duckdb` plugin. Until then the guide and its
+/// example stay out of the prompt, so a report job never gets steps the app cannot run.
+pub(super) fn report_pattern_available() -> bool {
+    let duckdb_loads = crate::plugins::active::current_catalog().is_some_and(|catalog| {
+        catalog.plugins.iter().any(|entry| entry.name == "duckdb" && crate::plugins::runs_on_this_graphrt(entry))
+    });
+    duckdb_loads && crate::flow::has_rule_check_node()
+}
+
+/// The report example of the prompt as this app's graphrt can run it: without its
+/// `rule-check` steps (their neighbours joined) when graphrt has no such node. For tests of
+/// the build and revision paths, which run on whichever graphrt is pinned.
+#[cfg(test)]
+pub(super) fn report_example_for_this_runtime() -> String {
+    for_this_runtime(super::prompt::EXAMPLE_REPORT)
+}
+
+/// `flow_yaml` without its `rule-check` steps when this app's graphrt has no such node.
+#[cfg(test)]
+pub(super) fn for_this_runtime(flow_yaml: &str) -> String {
+    use serde_json::Value as Json;
+    let example = flow_yaml.to_owned();
+    if crate::flow::has_rule_check_node() {
+        return example;
+    }
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&example) else { return example };
+    let Some(graph) = document.get_mut("graph").and_then(Json::as_object_mut) else { return example };
+    let removed: Vec<String> = graph
+        .get("nodes")
+        .and_then(Json::as_array)
+        .map(|nodes| {
+            nodes
+                .iter()
+                .filter(|node| node.get("type").and_then(Json::as_str) == Some("rule-check"))
+                .filter_map(|node| node.get("id").and_then(Json::as_str).map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let edge_end = |edge: &Json, end: &str| edge.get(end).and_then(Json::as_str).map(str::to_owned).unwrap_or_default();
+    if let Some(edges) = graph.get_mut("edges").and_then(Json::as_array_mut) {
+        for id in &removed {
+            let sources: Vec<String> = edges
+                .iter()
+                .filter(|edge| edge_end(edge, "target") == *id)
+                .map(|edge| edge_end(edge, "source"))
+                .collect();
+            let targets: Vec<String> = edges
+                .iter()
+                .filter(|edge| edge_end(edge, "source") == *id)
+                .map(|edge| edge_end(edge, "target"))
+                .collect();
+            edges.retain(|edge| edge_end(edge, "source") != *id && edge_end(edge, "target") != *id);
+            for source in &sources {
+                for target in &targets {
+                    edges.push(serde_json::json!({ "source": source, "target": target }));
+                }
+            }
+        }
+    }
+    if let Some(nodes) = graph.get_mut("nodes").and_then(Json::as_array_mut) {
+        nodes.retain(|node| !removed.iter().any(|id| node.get("id").and_then(Json::as_str) == Some(id.as_str())));
+        for node in nodes.iter_mut() {
+            if let Some(outputs) = node.get_mut("outputs").and_then(Json::as_array_mut) {
+                outputs.retain(|output| {
+                    let source = output.pointer("/value_selector/0").and_then(Json::as_str).unwrap_or_default();
+                    !removed.iter().any(|id| id == source)
+                });
+            }
+        }
+    }
+    serde_saphyr::to_string(&Json::Object(document)).unwrap_or(example)
+}
+
 #[cfg(test)]
 mod tests {
     use super::is_report_job;

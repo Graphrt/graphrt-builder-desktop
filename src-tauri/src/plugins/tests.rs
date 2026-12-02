@@ -384,6 +384,24 @@ pub(crate) async fn fixture_with_known_catalog() -> Fixture {
     fixture
 }
 
+/// [`fixture_with_known_catalog`] whose catalog says `plugin` needs graphrt `minimum`.
+pub(crate) async fn fixture_with_known_catalog_needing(plugin: &str, minimum: &str) -> Fixture {
+    let fixture = Fixture::new();
+    let tarball = good_tarball();
+    let sha = super::archive::sha256_hex(&tarball);
+    let mut catalog: serde_json::Value =
+        serde_json::from_slice(&catalog_json_with_extras("1.0.0", TARBALL_URL, &sha, tarball.len())).unwrap();
+    for entry in catalog["plugins"].as_array_mut().unwrap() {
+        if entry["name"] == plugin {
+            entry["min_graphrt_version"] = serde_json::json!(minimum);
+        }
+    }
+    fixture.downloader.serve(CATALOG_URL, serde_json::to_vec(&catalog).unwrap());
+    fixture.downloader.serve(TARBALL_URL, tarball);
+    fixture.service.catalog(true).await.unwrap();
+    fixture
+}
+
 /// A fixture with the echo plugin installed.
 pub(crate) async fn installed_fixture() -> Fixture {
     let fixture = Fixture::new();

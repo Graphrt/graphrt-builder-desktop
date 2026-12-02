@@ -485,7 +485,11 @@ async fn a_build_with_example_files_sends_their_structure_and_the_report_guide()
     let requests = mock.requests();
     assert_eq!(requests.len(), 1, "drafted in full, no plan call");
     let system_prompt = requests[0].messages[0].text();
-    assert!(system_prompt.contains("Files the person attached (structure only)\", those are the files"));
+    // The report guide (which tells how to use the files) comes where graphrt runs the report pattern.
+    assert_eq!(
+        system_prompt.contains("Files the person attached (structure only)\", those are the files"),
+        crate::agent_builder::report_job::report_pattern_available()
+    );
     let user_prompt = requests[0].messages[1].text();
     assert!(user_prompt.contains("Files the person attached (structure only). Use exactly these"), "{user_prompt}");
     assert!(

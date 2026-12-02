@@ -86,6 +86,8 @@ pub enum PluginNeedState {
     Installed,
     /// In the catalog, not installed: the agent's first test asks to install it.
     Catalog,
+    /// In the catalog, but for a newer graphrt than this app's: the import cannot go ahead.
+    NewerApp,
     /// Nowhere: the import cannot go ahead.
     Missing,
 }
@@ -279,6 +281,12 @@ pub fn inspect(
             need.name
         ));
     }
+    for need in summary.needed_plugins.iter().filter(|need| need.state == PluginNeedState::NewerApp) {
+        summary.problems.push(format!(
+            "the workflows use the plugin {}, whose catalog version needs a newer version of this app",
+            need.name
+        ));
+    }
     if let Some(env_file) = &summary.env_file {
         if !env_file.exists && !env_file.optional {
             // Not blocking: the person can enter the values in the app instead.
@@ -335,8 +343,8 @@ fn needed_plugins(used: &[String], brought: &[ProjectPlugin], plugins: &PluginSe
                 (humanized(), PluginNeedState::Project)
             } else if let Some(plugin) = installed.iter().find(|plugin| plugin.name == *name) {
                 (plugin.display_name.clone(), PluginNeedState::Installed)
-            } else if let Some(display_name) = plugins.catalog_display_name(name) {
-                (display_name, PluginNeedState::Catalog)
+            } else if let Some((display_name, runs_here)) = plugins.catalog_display_name(name) {
+                (display_name, if runs_here { PluginNeedState::Catalog } else { PluginNeedState::NewerApp })
             } else {
                 (humanized(), PluginNeedState::Missing)
             };

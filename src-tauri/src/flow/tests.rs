@@ -197,10 +197,12 @@ fn format_guide_is_compact_and_covers_key_nodes() {
     // Feature-specific rules live in `agent_builder/guides/`; this cheat-sheet only
     // lists node types. The cap keeps the builder's system prompt small.
     assert!(guide.lines().count() <= 195, "{} lines", guide.lines().count());
-    for needle in ["human-input", "http-request", "iteration-start", "{{#", "handle", "llm", "text-check", "rule-check"]
-    {
+    for needle in ["human-input", "http-request", "iteration-start", "{{#", "handle", "llm", "text-check"] {
         assert!(guide.contains(needle), "missing {needle}");
     }
+    // `rule-check` is shown only when this app's graphrt has the node (graphrt 0.10 and later).
+    assert_eq!(guide.contains("`rule-check`"), super::has_rule_check_node());
+    assert!(!guide.contains("<!--"), "the marker never reaches the prompt");
 }
 
 /// The check steps and model checks exactly as the format guide shows them, so the guide
@@ -232,27 +234,48 @@ graph:
         attribution: { entities: [{ from: [numbers, data, value, stores], label: store }] }
         on_fail: output
       revise: { max_rounds: 2, checks: { forbid: [{ text: ";", message: "use a full stop" }] } }
-    - id: qc
-      type: rule-check
-      values: { facts: [numbers, data, value] }
-      rules:
-        - { id: missed, for_each: facts.stores, when: "item.attainment is number and item.attainment < 0.8",
-            severity: warning, section: "{{ item.store }}", message: "{{ item.store }} missed its target" }
-      on_fail: output
     - id: end
       type: end
       outputs:
         - { variable: summary, value_selector: [write, structured_output] }
         - { variable: unsupported, value_selector: [write, unsupported] }
-        - { variable: flags, value_selector: [qc, flags] }
         - { variable: passed, value_selector: [guard, passed] }
   edges:
     - { source: start, target: numbers }
     - { source: numbers, target: guard }
     - { source: guard, target: write }
-    - { source: write, target: qc }
+    - { source: write, target: end }
+"#;
+
+/// The `rule-check` entry of the format guide, checked only where graphrt has the node.
+const GUIDE_RULE_CHECK: &str = r#"
+version: "1"
+name: guide-rule-check
+graph:
+  nodes:
+    - { id: start, type: start, variables: [{ variable: facts, type: json, required: true }] }
+    - id: qc
+      type: rule-check
+      values: { facts: [start, facts] }
+      rules:
+        - { id: missed, for_each: facts.stores, when: "item.attainment is number and item.attainment < 0.8",
+            severity: warning, section: "{{ item.store }}", message: "{{ item.store }} missed its target" }
+      on_fail: output
+    - { id: end, type: end, outputs: [{ variable: flags, value_selector: [qc, flags] }] }
+  edges:
+    - { source: start, target: qc }
     - { source: qc, target: end }
 "#;
+
+#[test]
+fn the_rule_check_entry_compiles_where_graphrt_has_the_node() {
+    let guide = workflow_format_guide();
+    let snippet = "when: \"item.attainment is number and item.attainment < 0.8\"";
+    assert_eq!(guide.contains(snippet), super::has_rule_check_node());
+    if super::has_rule_check_node() {
+        assert_eq!(compile_draft(GUIDE_RULE_CHECK).map(|_| ()).map_err(|error| error.to_string()), Ok(()));
+    }
+}
 
 #[tokio::test]
 async fn the_check_steps_of_the_format_guide_compile() {
@@ -261,7 +284,6 @@ async fn the_check_steps_of_the_format_guide_compile() {
         "forbid: [{ detect: email }, { detect: phone }, { text: \"Spring Sale\", message: \"the sale ended\" }]",
         "attribution: { entities: [{ from: [numbers, data, value, stores], label: store }] }",
         "revise: { max_rounds: 2, checks: { forbid: [{ text: \";\", message: \"use a full stop\" }] } }",
-        "when: \"item.attainment is number and item.attainment < 0.8\"",
     ] {
         assert!(guide.contains(snippet), "the guide no longer shows {snippet}");
     }

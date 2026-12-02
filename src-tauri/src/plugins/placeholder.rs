@@ -38,7 +38,8 @@ pub(crate) fn catalog_descriptor(node: &CatalogNode, plugin: &str) -> NodeDescri
 /// Registers a placeholder for every catalog node kind `registry` does not know yet
 /// (installed plugins keep their real kinds).
 pub(crate) fn register_placeholders(registry: &mut graphrt_core::Registry, catalog: &CatalogIndex) {
-    for plugin in &catalog.plugins {
+    // A plugin this app's graphrt cannot load is not a step a draft may use.
+    for plugin in catalog.plugins.iter().filter(|plugin| super::runs_on_this_graphrt(plugin)) {
         for node in &plugin.nodes {
             if registry.contains(&node.kind) {
                 continue;

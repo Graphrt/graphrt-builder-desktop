@@ -12,7 +12,7 @@ const OPTIONS_HEADING: &str = "## Per-node options";
 
 /// The guide's section about node type `kind` (e.g. `end`, `template-transform`), if it has one.
 pub fn node_section(kind: &str) -> Option<String> {
-    let nodes_part = WORKFLOW_FORMAT_GUIDE.split_once(NODES_HEADING)?.1;
+    let nodes_part = WORKFLOW_FORMAT_GUIDE.as_str().split_once(NODES_HEADING)?.1;
     let header = format!("`{kind}`");
     let mut lines = nodes_part.lines().skip_while(|line| !starts_section(line, &header));
     let first = lines.next()?;
@@ -32,7 +32,7 @@ pub fn options_section() -> Option<String> {
 }
 
 fn heading_section(heading: &str) -> Option<String> {
-    let rest = WORKFLOW_FORMAT_GUIDE.split_once(heading)?.1;
+    let rest = WORKFLOW_FORMAT_GUIDE.as_str().split_once(heading)?.1;
     let body = rest.split("\n## ").next()?;
     Some(format!("{heading}{}", body.trim_end()))
 }
