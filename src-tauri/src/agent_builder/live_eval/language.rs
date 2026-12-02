@@ -47,7 +47,7 @@ const JOBS: &[(&str, &str, &str)] = &[
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a real model (Ollama or OPENAI_API_KEY)"]
 async fn live_eval_language() {
-    let _ = log::set_logger(&PrintLogger).map(|()| log::set_max_level(log::LevelFilter::Info));
+    let _ = log::set_logger(&PrintLogger).map(|()| log::set_max_level(log::LevelFilter::Debug));
     force_path_from_env();
     let model_name = env_or("GRAPHRT_EVAL_MODEL", "gpt-4o-mini");
     let attempts: usize = env_or("GRAPHRT_EVAL_ATTEMPTS", "1").parse().unwrap();
@@ -100,6 +100,9 @@ async fn live_eval_language() {
                     println!("REPLY: {}", revision.explanation);
                     println!("SUMMARY: {}", revision.summary);
                     print_steps(&revision.agent.flow_yaml);
+                    if std::env::var("GRAPHRT_EVAL_SHOW").is_ok() {
+                        println!("{}", revision.agent.flow_yaml);
+                    }
                 }
                 Err(error) => println!("--- follow-up FAILED: {}", first_line(&error.to_string())),
             }

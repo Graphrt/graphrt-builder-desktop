@@ -1362,3 +1362,47 @@ fn validate_draft_refuses_invented_file_tools_and_keeps_real_ones() {
         assert!(validate_draft(&draft, &builder, &no_trust()).is_ok(), "{draft}");
     }
 }
+
+#[tokio::test]
+async fn a_change_that_adds_a_question_before_a_lookup_gets_a_trust_proposal_and_keeps_the_agents_own_approvals() {
+    let db = test_database();
+    // The agent as built: no question before the search, one before every message.
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Cafe offers".into(),
+            kind: AgentKind::Task,
+            description: CAFE_REQUEST.into(),
+            flow_yaml: cafe_flow_as_built(),
+        })
+        .unwrap();
+    // The change brings the question before the search back, its "cancel" leading to the report.
+    let changed = APPROVAL_LOOP
+        .replace(
+            "    - { source: confirm_search, target: find_cafes, handle: search }",
+            "    - { source: confirm_search, target: find_cafes, handle: search }\n    - { source: confirm_search, target: write_report, handle: cancel }",
+        )
+        .replace("in the same order: {{#each_cafe.output#}}", "in the same order, with each phone: {{#each_cafe.output#}}");
+    let (_mock, builder) =
+        mock_builder(&[format!("I added the phone numbers to the report.\n```yaml\n{changed}```\n")]);
+
+    let result = revise_agent_with_model(&db, &builder, &agent.id, "Also add the phone numbers to the report", &|_| {})
+        .await
+        .unwrap();
+
+    let approvals = needs::approval_ids(&result.agent.flow_yaml);
+    assert_eq!(approvals, ["approve_message"], "{}", result.agent.flow_yaml);
+    assert!(result.explanation.contains("Trust maps.googleapis.com for lookups"), "{}", result.explanation);
+}
+
+#[tokio::test]
+async fn a_change_keeps_a_question_before_a_lookup_the_agent_already_had() {
+    let db = test_database();
+    let agent = create_cafe_agent(&db);
+    let changed = APPROVAL_LOOP.replace("No more than 60 words.", "No more than 40 words.");
+    let (_mock, builder) = mock_builder(&[format!("I shortened the messages.\n```yaml\n{changed}```\n")]);
+
+    let result = revise_agent_with_model(&db, &builder, &agent.id, "Make the messages shorter", &|_| {}).await.unwrap();
+
+    assert_eq!(needs::approval_ids(&result.agent.flow_yaml), ["confirm_search", "approve_message"]);
+    assert!(!result.explanation.contains("Trust "), "{}", result.explanation);
+}

@@ -135,6 +135,17 @@ pub(super) struct Plan {
     /// small model writes about the rupiah when the job asked for it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub job: String,
+    /// The language of the job ("id", "en"; empty when unknown or for plans saved before it
+    /// was kept): the titles and buttons the app writes into the document follow it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub language: String,
+}
+
+impl Plan {
+    /// [`Self::language`] as a [`Language`].
+    pub(super) fn language(&self) -> Language {
+        Language::from_code(&self.language)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -658,6 +669,7 @@ pub(super) fn normalize(raw: RawPlan, rules: &PlanRules<'_>) -> Result<Plan, Str
         schedule: schedule(&raw.schedule),
         job_words,
         job: String::new(),
+        language: String::new(),
     })
 }
 
@@ -1920,6 +1932,7 @@ mod tests {
             schedule: None,
             job_words: Default::default(),
             job: String::new(),
+            language: String::new(),
         }
     }
 
