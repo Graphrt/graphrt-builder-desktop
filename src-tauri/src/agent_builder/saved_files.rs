@@ -180,10 +180,11 @@ mod tests {
         );
         assert!(user_prompt.contains(&format!("```text\n{note}\n```")), "{user_prompt}");
         let system_prompt = requests[1].messages[0].text();
-        // The report guide applies where this app's graphrt runs the report pattern.
+        // The report guide applies where this app's graphrt runs the report pattern. The
+        // revision saw the report catalog, whose duckdb loads anywhere: `rule-check` decides.
         assert_eq!(
             system_prompt.contains("# Example: a monthly report from data files"),
-            crate::agent_builder::report_job::report_pattern_available(),
+            crate::flow::has_rule_check_node(),
             "the report guide follows the runtime"
         );
     }
