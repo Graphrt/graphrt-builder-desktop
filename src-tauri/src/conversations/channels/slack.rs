@@ -100,7 +100,7 @@ struct RunningApp {
     bot: SlackBot,
     record: SlackAppRecord,
     state: Arc<Mutex<SlackState>>,
-    task: tauri::async_runtime::JoinHandle<()>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 /// The Slack apps of every chatbot. One per app, shared as `Arc<SlackService>`.
@@ -303,8 +303,7 @@ impl SlackService {
     fn start(self: &Arc<Self>, agent_id: &str, tokens: &SlackTokens, record: SlackAppRecord) -> AppResult<()> {
         let (bot, socket) = self.clients(tokens)?;
         let state = Arc::new(Mutex::new(SlackState::Starting));
-        let task =
-            tauri::async_runtime::spawn(listen(self.clone(), agent_id.to_owned(), bot.clone(), socket, state.clone()));
+        let task = crate::host::spawn(listen(self.clone(), agent_id.to_owned(), bot.clone(), socket, state.clone()));
         let running = RunningApp { bot, record, state, task };
         let mut apps = self.lock_apps()?;
         if let Some(previous) = apps.insert(agent_id.to_owned(), running) {
@@ -391,7 +390,7 @@ async fn listen(
                 Ok(Some(SocketEvent::Event(InboundEvent::Message(message)))) => {
                     if let Some(stored) = receive(&service, &manager, &agent_id, &bot, &message).await {
                         let manager = manager.clone();
-                        tauri::async_runtime::spawn(async move {
+                        crate::host::spawn(async move {
                             if let Err(error) = manager.answer_channel_message(stored).await {
                                 log::warn!("slack: could not answer a message: {error}");
                             }

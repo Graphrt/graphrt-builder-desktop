@@ -466,7 +466,7 @@ impl KnowledgeService {
     /// Starts [`KnowledgeService::sync_knowledge_base`] in the background.
     pub fn spawn_sync(self: &Arc<Self>, knowledge_base_id: String) {
         let service = Arc::clone(self);
-        tauri::async_runtime::spawn(async move {
+        crate::host::spawn(async move {
             if let Err(error) = service.sync_knowledge_base(&knowledge_base_id).await {
                 log::warn!("knowledge base {knowledge_base_id} could not sync: {error}");
             }

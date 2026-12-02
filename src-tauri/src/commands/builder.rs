@@ -1,5 +1,5 @@
-use tauri::ipc::Channel;
-use tauri::State;
+use crate::host::Channel;
+use crate::host::State;
 
 use crate::agent_builder::{self, BuildProgress, BuildRequest, RevisionResult};
 use crate::error::{AppError, AppResult};
@@ -8,7 +8,7 @@ use crate::state::AppState;
 use crate::storage::models::{Agent, BuilderMessage};
 
 /// Progress arrives on `on_progress` while the agent is drafted (screen 03).
-#[tauri::command]
+#[crate::host::command]
 pub async fn build_agent(
     state: State<'_, AppState>,
     request: BuildRequest,
@@ -26,7 +26,7 @@ pub async fn build_agent(
     agent_builder::build_agent(&state.db, &state.credentials, request, &report).await
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub async fn revise_agent(
     state: State<'_, AppState>,
     agent_id: String,
@@ -46,19 +46,19 @@ pub async fn revise_agent(
 /// "Stop the builder": cancels the running chat change of `agent_id` (its model call is
 /// dropped, the Nodes view can edit again and the chat notes "Stopped by you").
 /// Returns false when no change was running.
-#[tauri::command]
+#[crate::host::command]
 pub fn stop_agent_revision(agent_id: String) -> bool {
     agent_builder::stop::stop_revisions(&agent_id)
 }
 
 /// The agent's saved builder chat, oldest first, shown before new changes on screen 04.
-#[tauri::command]
+#[crate::host::command]
 pub fn list_builder_messages(state: State<'_, AppState>, agent_id: String) -> AppResult<Vec<BuilderMessage>> {
     state.db.list_builder_messages(&agent_id)
 }
 
 /// Steps and inputs of an agent's current version, for the builder and run screens.
-#[tauri::command]
+#[crate::host::command]
 pub fn get_flow_summary(state: State<'_, AppState>, agent_id: String) -> AppResult<FlowSummary> {
     let agent = state.db.get_agent(&agent_id)?;
     flow::summarize_flow(&agent.flow_yaml)

@@ -272,7 +272,7 @@ impl RunEventSink for ChainingSink {
         self.inner.send(payload);
         if let Some((run_id, agent_id, status)) = finished_run {
             let runner = self.runner.clone();
-            tauri::async_runtime::spawn(async move { runner.handle_finished_run(run_id, agent_id, status).await });
+            crate::host::spawn(async move { runner.handle_finished_run(run_id, agent_id, status).await });
         }
     }
 }

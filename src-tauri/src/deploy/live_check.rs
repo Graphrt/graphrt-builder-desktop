@@ -106,6 +106,7 @@ fn live_service(temp: &tempfile::TempDir) -> (DeployService, Arc<Database>, Arc<
         downloader: None,
         http: Arc::new(ReqwestDeployHttp::new().unwrap()),
         events: Arc::new(NoEvents),
+        server: None,
     });
     (service, db, credentials, agent)
 }

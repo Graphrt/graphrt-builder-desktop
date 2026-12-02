@@ -1,7 +1,7 @@
 //! Teams (screen 13): activity, guardrails and the coordinator chat.
 //! See `crate::teams`.
 
-use tauri::State;
+use crate::host::State;
 
 use crate::error::AppResult;
 use crate::state::AppState;
@@ -10,18 +10,18 @@ use crate::teams::guardrails::{self, TeamGuardrails};
 use crate::teams::{self, CoordinatorExchange, TeamActivityEntry};
 
 /// What the team and its members did lately, newest first.
-#[tauri::command]
+#[crate::host::command]
 pub fn list_team_activity(state: State<'_, AppState>, agent_id: String) -> AppResult<Vec<TeamActivityEntry>> {
     teams::list_team_activity(&state.db, &agent_id)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn get_team_guardrails(state: State<'_, AppState>, agent_id: String) -> AppResult<TeamGuardrails> {
     guardrails::get_team_guardrails(&state.db, &agent_id)
 }
 
 /// Sets (or clears with `null`) the most member-agent calls in one team run.
-#[tauri::command]
+#[crate::host::command]
 pub fn set_team_max_agent_calls(
     state: State<'_, AppState>,
     agent_id: String,
@@ -31,13 +31,13 @@ pub fn set_team_max_agent_calls(
 }
 
 /// The team agent's recent runs as chat exchanges, oldest first.
-#[tauri::command]
+#[crate::host::command]
 pub fn list_coordinator_chat(state: State<'_, AppState>, agent_id: String) -> AppResult<Vec<CoordinatorExchange>> {
     teams::list_coordinator_chat(&state.db, &agent_id)
 }
 
 /// Starts a run of the team agent with `message` as its goal.
-#[tauri::command]
+#[crate::host::command]
 pub async fn send_coordinator_message(state: State<'_, AppState>, agent_id: String, message: String) -> AppResult<Run> {
     let team_agent = state.db.get_agent(&agent_id)?;
     let inputs = teams::coordinator_run_inputs(&team_agent, &message)?;

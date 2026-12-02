@@ -88,6 +88,7 @@ fn harness(flow_yaml: &str) -> Harness {
         downloader: None,
         http: http.clone(),
         events: events.clone(),
+        server: None,
     });
     Harness {
         service,

@@ -37,6 +37,11 @@ fn main() {
         }
     }
     // A development Node fetched later is picked up at run time; nothing to rebuild.
+    // Tauri sets `desktop` / `mobile`; declared here too for builds without it.
+    println!("cargo:rustc-check-cfg=cfg(desktop)");
+    println!("cargo:rustc-check-cfg=cfg(mobile)");
+    // Tauri's codegen only for the desktop app (Graphrt Studio builds without Tauri).
+    #[cfg(feature = "desktop")]
     tauri_build::build()
 }
 

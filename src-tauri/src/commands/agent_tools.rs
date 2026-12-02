@@ -4,8 +4,8 @@
 //! (see `agent_steps::instructions`), so it is validated, versioned and shown
 //! like any other change.
 
-use tauri::ipc::Channel;
-use tauri::State;
+use crate::host::Channel;
+use crate::host::State;
 
 use crate::agent_builder::{self, BuildProgress, RevisionResult};
 use crate::agent_steps::{self, AgentStepInfo, TeamOverview};
@@ -13,20 +13,20 @@ use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
 /// Every agent with its inputs and outputs, and whether it can run as a step.
-#[tauri::command]
+#[crate::host::command]
 pub fn list_agent_steps(state: State<'_, AppState>) -> AppResult<Vec<AgentStepInfo>> {
     agent_steps::list_agent_steps(&state.db)
 }
 
 /// A team agent's coordinator step and member agents.
-#[tauri::command]
+#[crate::host::command]
 pub fn get_team(state: State<'_, AppState>, agent_id: String) -> AppResult<TeamOverview> {
     agent_steps::team_overview(&state.db, &agent_id)
 }
 
 /// Adds `step_agent_id` as a `tool` step of `target_agent_id` (a new version).
 /// `placement` is optional plain words such as "after Search Google Maps".
-#[tauri::command]
+#[crate::host::command]
 pub async fn add_agent_step(
     state: State<'_, AppState>,
     target_agent_id: String,
@@ -45,7 +45,7 @@ pub async fn add_agent_step(
 }
 
 /// Gives the team's coordinator `member_agent_id` as a tool (a new version of the team agent).
-#[tauri::command]
+#[crate::host::command]
 pub async fn add_team_member(
     state: State<'_, AppState>,
     team_agent_id: String,

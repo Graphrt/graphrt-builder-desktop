@@ -547,7 +547,7 @@ impl ConversationManager {
     fn clean_closed_conversation_soon(&self, conversation_id: &str) {
         let Some(agent_files) = self.agent_files.clone() else { return };
         let (db, conversation_id) = (self.db.clone(), conversation_id.to_owned());
-        tauri::async_runtime::spawn(async move {
+        crate::host::spawn(async move {
             if let Err(error) = file_cleanup::clean_one(&db, &agent_files, &conversation_id).await {
                 log::warn!("could not clean up the files of closed conversation {conversation_id}: {error}");
             }
@@ -880,14 +880,14 @@ impl ConversationManager {
 
     /// Shows "typing" on the customer's channel at once, and again every few seconds until
     /// the returned task is aborted.
-    async fn keep_typing(&self, conversation: &Conversation) -> Option<tauri::async_runtime::JoinHandle<()>> {
+    async fn keep_typing(&self, conversation: &Conversation) -> Option<tokio::task::JoinHandle<()>> {
         if conversation.channel == TEST_CHANNEL {
             return None;
         }
         let adapter = self.channels.find(&conversation.channel)?;
         adapter.typing(conversation).await;
         let conversation = conversation.clone();
-        Some(tauri::async_runtime::spawn(async move {
+        Some(crate::host::spawn(async move {
             loop {
                 tokio::time::sleep(TYPING_INTERVAL).await;
                 adapter.typing(&conversation).await;
@@ -917,7 +917,7 @@ impl ConversationManager {
             return;
         };
         let (db, sink, conversation) = (self.db.clone(), self.sink.clone(), conversation.clone());
-        tauri::async_runtime::spawn(async move {
+        crate::host::spawn(async move {
             if let Err(error) = adapter.status_changed(&conversation).await {
                 log::warn!("could not tell the channel of conversation {} about its status: {error}", conversation.id);
                 let text = format!("The online chatbot was not told about this · {error}");

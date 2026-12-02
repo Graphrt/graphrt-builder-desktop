@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use tauri::State;
+use crate::host::State;
 
 use crate::deploy::cli::ManageAction;
 use crate::deploy::compatibility::{CompatibilityFix, CompatibilityReport, WHATSAPP_CLOUD_PLUGIN};
@@ -44,24 +44,24 @@ fn compatibility_for(state: &AppState, agent: &Agent) -> AppResult<(Compatibilit
 }
 
 /// Whether the graphrt tools are available, downloaded or downloading, and their size.
-#[tauri::command]
+#[crate::host::command]
 pub fn graphrt_cli_info(state: State<'_, AppState>) -> CliInfo {
     state.deploy.cli_info()
 }
 
 /// Downloads the pinned graphrt tools. Only for an explicit "Allow download".
-#[tauri::command]
+#[crate::host::command]
 pub async fn install_graphrt_cli(state: State<'_, AppState>) -> AppResult<CliInfo> {
     state.deploy.install_cli().await
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn list_deploy_accounts(state: State<'_, AppState>) -> AppResult<Vec<DeployAccount>> {
     state.deploy.list_accounts()
 }
 
 /// Checks and saves an online account in the keychain. Key files are given as paths and read here.
-#[tauri::command]
+#[crate::host::command]
 pub async fn connect_deploy_account(
     state: State<'_, AppState>,
     account: DeployAccountInput,
@@ -70,46 +70,46 @@ pub async fn connect_deploy_account(
 }
 
 /// Forgets an online account (a Google sign in is also revoked at Google).
-#[tauri::command]
+#[crate::host::command]
 pub async fn disconnect_deploy_account(state: State<'_, AppState>, provider: DeployProvider) -> AppResult<()> {
     state.deploy.disconnect_account(provider).await
 }
 
 /// The AWS profiles of this computer (`~/.aws`), never their keys.
-#[tauri::command]
+#[crate::host::command]
 pub fn list_aws_profiles(state: State<'_, AppState>) -> Vec<crate::deploy::aws::AwsProfile> {
     state.deploy.aws_profiles()
 }
 
 /// Connects AWS with the access key of a profile of this computer (checked with AWS, kept in
 /// the keychain).
-#[tauri::command]
+#[crate::host::command]
 pub async fn connect_aws_profile(state: State<'_, AppState>, profile: String) -> AppResult<DeployAccount> {
     state.deploy.connect_aws_profile(&profile).await
 }
 
 /// "Sign in with Google" for Google Cloud: opens the browser, waits for the sign in (at most
 /// five minutes) and keeps the sign in in the keychain.
-#[tauri::command]
+#[crate::host::command]
 pub async fn sign_in_google_cloud(state: State<'_, AppState>) -> AppResult<DeployAccount> {
     let open_browser = |url: &str| crate::crash_reports::sharing::open_in_browser(url).map_err(|e| e.to_string());
     state.deploy.sign_in_google_cloud(&open_browser).await
 }
 
 /// "Cancel" while "Sign in with Google" waits for the browser.
-#[tauri::command]
+#[crate::host::command]
 pub fn cancel_google_cloud_sign_in(state: State<'_, AppState>) {
     state.deploy.cancel_google_cloud_sign_in();
 }
 
 /// The signed-in Google account's active projects, with whether billing is on.
-#[tauri::command]
+#[crate::host::command]
 pub async fn list_google_cloud_projects(state: State<'_, AppState>) -> AppResult<Vec<GoogleProject>> {
     state.deploy.google_cloud_projects().await
 }
 
 /// Opens a Google Cloud console page of a project (billing, permissions...) in the browser.
-#[tauri::command]
+#[crate::host::command]
 pub fn open_google_cloud_page(page: ConsolePage, project: Option<String>) -> AppResult<()> {
     crate::crash_reports::sharing::open_in_browser(&google_cloud::console_url(page, project.as_deref())?)
 }
@@ -118,7 +118,7 @@ pub fn open_google_cloud_page(page: ConsolePage, project: Option<String>) -> App
 ///
 /// # Errors
 /// `InvalidInput` for any other address.
-#[tauri::command]
+#[crate::host::command]
 pub fn open_deploy_fix(url: String) -> AppResult<()> {
     if !google_cloud::is_fix_url(&url) {
         return Err(AppError::InvalidInput("this page cannot be opened from here".into()));
@@ -127,24 +127,24 @@ pub fn open_deploy_fix(url: String) -> AppResult<()> {
 }
 
 /// The contexts of a dropped kubeconfig, so the person can pick one before connecting.
-#[tauri::command]
+#[crate::host::command]
 pub fn read_kubeconfig_contexts(path: String) -> AppResult<Vec<String>> {
     crate::deploy::providers::kubeconfig_contexts(&crate::deploy::providers::read_key_file(&path)?)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn check_deploy_compatibility(state: State<'_, AppState>, agent_id: String) -> AppResult<CompatibilityReport> {
     let agent = state.db.released_agent(agent_id.trim())?;
     Ok(compatibility_for(&state, &agent)?.0)
 }
 
 /// Applies a model switch from the checklist (a new, undoable agent version).
-#[tauri::command]
+#[crate::host::command]
 pub fn apply_deploy_fix(state: State<'_, AppState>, agent_id: String, fix: CompatibilityFix) -> AppResult<Agent> {
     state.deploy.apply_model_fix(agent_id.trim(), &fix)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn get_deploy_review(
     state: State<'_, AppState>,
     agent_id: String,
@@ -156,7 +156,7 @@ pub fn get_deploy_review(
 }
 
 /// Puts the agent online, or updates its online copy with the latest version.
-#[tauri::command]
+#[crate::host::command]
 pub async fn deploy_agent(
     state: State<'_, AppState>,
     agent_id: String,
@@ -168,18 +168,18 @@ pub async fn deploy_agent(
 }
 
 /// Stops a running deploy. Returns whether one was running.
-#[tauri::command]
+#[crate::host::command]
 pub fn cancel_deploy(state: State<'_, AppState>, agent_id: String) -> bool {
     state.deploy.cancel_deploy(agent_id.trim())
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn get_agent_deployment(state: State<'_, AppState>, agent_id: String) -> AppResult<Option<DeploymentView>> {
     state.deploy.view(agent_id.trim())
 }
 
 /// Checks the online copy and returns its state.
-#[tauri::command]
+#[crate::host::command]
 pub async fn refresh_agent_deployment(
     state: State<'_, AppState>,
     agent_id: String,
@@ -188,7 +188,7 @@ pub async fn refresh_agent_deployment(
 }
 
 /// Pause, resume, roll back or take offline (`None` once it is offline).
-#[tauri::command]
+#[crate::host::command]
 pub async fn manage_agent_deployment(
     state: State<'_, AppState>,
     agent_id: String,
@@ -198,7 +198,7 @@ pub async fn manage_agent_deployment(
 }
 
 /// "Make a new key" (Connection details for developers): the new key, shown once.
-#[tauri::command]
+#[crate::host::command]
 pub async fn rotate_deployment_api_key(state: State<'_, AppState>, agent_id: String) -> AppResult<RotatedApiKey> {
     state.deploy.rotate_api_key(agent_id.trim()).await
 }
@@ -222,35 +222,35 @@ fn sending_tools(state: &AppState) -> crate::agent_graph::auto_approve::SendingT
 }
 
 /// What "Update" would do for an online agent: the graphrt it moves to and what changes for it.
-#[tauri::command]
+#[crate::host::command]
 pub fn plan_runtime_update(state: State<'_, AppState>, agent_id: String) -> AppResult<RuntimeUpdatePlan> {
     state.deploy.plan_runtime_update(agent_id.trim(), &sending_tools(&state))
 }
 
 /// "Update": moves the online agent to the graphrt of this app's tools (same agent version),
 /// and back to the old version when the new one does not answer.
-#[tauri::command]
+#[crate::host::command]
 pub async fn update_agent_runtime(state: State<'_, AppState>, agent_id: String) -> AppResult<RuntimeUpdateResult> {
     state.deploy.update_runtime(agent_id.trim()).await
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub async fn list_deployed_versions(state: State<'_, AppState>, agent_id: String) -> AppResult<Vec<DeployedVersion>> {
     state.deploy.list_versions(agent_id.trim()).await
 }
 
 /// Runs of every online agent and connected server.
-#[tauri::command]
+#[crate::host::command]
 pub async fn list_online_runs(state: State<'_, AppState>, limit: Option<u32>) -> AppResult<OnlineRuns> {
     state.deploy.online_runs(limit.unwrap_or(50)).await
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub async fn list_own_servers(state: State<'_, AppState>) -> AppResult<Vec<OwnServerView>> {
     state.deploy.list_own_servers().await
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub async fn connect_own_server(
     state: State<'_, AppState>,
     name: String,
@@ -260,13 +260,13 @@ pub async fn connect_own_server(
     state.deploy.connect_own_server(&name, &url, &api_key).await
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn remove_own_server(state: State<'_, AppState>, server_id: String) -> AppResult<()> {
     state.deploy.remove_own_server(server_id.trim())
 }
 
 /// Saves the agent file for an IT team (`.grt`, or `.yaml`) at `path`.
-#[tauri::command]
+#[crate::host::command]
 pub fn export_agent_file(state: State<'_, AppState>, agent_id: String, path: String) -> AppResult<String> {
     let saved = state.deploy.export_agent_file(agent_id.trim(), &PathBuf::from(path.trim()))?;
     Ok(saved.to_string_lossy().into_owned())
@@ -274,7 +274,7 @@ pub fn export_agent_file(state: State<'_, AppState>, agent_id: String, path: Str
 
 /// The Docker instructions of "My own server" for the agent, with the chosen chat page and
 /// phone page as environment variables of `graphrt serve`.
-#[tauri::command]
+#[crate::host::command]
 pub fn get_own_server_instructions(
     state: State<'_, AppState>,
     agent_id: String,
@@ -286,13 +286,13 @@ pub fn get_own_server_instructions(
 }
 
 /// What an online agent or a connected server offers right now (chat page, phone page).
-#[tauri::command]
+#[crate::host::command]
 pub async fn get_live_online_features(state: State<'_, AppState>, target: OnlineTarget) -> AppResult<LiveFeatures> {
     state.deploy.live_features(&target).await
 }
 
 /// The phones paired with an online agent or a connected server.
-#[tauri::command]
+#[crate::host::command]
 pub async fn list_paired_devices(state: State<'_, AppState>, target: OnlineTarget) -> AppResult<Vec<PairedDevice>> {
     if target == OnlineTarget::Computer {
         return state.phone_access.list_devices();
@@ -301,7 +301,7 @@ pub async fn list_paired_devices(state: State<'_, AppState>, target: OnlineTarge
 }
 
 /// Pairs a new phone and returns its code (a link that is the phone's key).
-#[tauri::command]
+#[crate::host::command]
 pub async fn pair_device(state: State<'_, AppState>, target: OnlineTarget, name: String) -> AppResult<DevicePairing> {
     if target == OnlineTarget::Computer {
         return state.phone_access.pair(&name).await;
@@ -310,7 +310,7 @@ pub async fn pair_device(state: State<'_, AppState>, target: OnlineTarget, name:
 }
 
 /// The kept code of a paired phone. Call only for an explicit "Show code".
-#[tauri::command]
+#[crate::host::command]
 pub fn show_device_pairing(
     state: State<'_, AppState>,
     target: OnlineTarget,
@@ -320,7 +320,7 @@ pub fn show_device_pairing(
 }
 
 /// Removes a paired phone: its key stops working at once.
-#[tauri::command]
+#[crate::host::command]
 pub async fn revoke_paired_device(
     state: State<'_, AppState>,
     target: OnlineTarget,
@@ -364,7 +364,7 @@ impl DeployLink {
 }
 
 /// Opens a provider page (token page, pricing, guide) in the default browser.
-#[tauri::command]
+#[crate::host::command]
 pub fn open_deploy_link(link: DeployLink) -> AppResult<()> {
     crate::crash_reports::sharing::open_in_browser(link.url())
 }

@@ -21,13 +21,16 @@ pub mod scrub;
 pub mod sharing;
 pub mod store;
 
+#[cfg(feature = "desktop")]
 use std::sync::Arc;
 
+#[cfg(feature = "desktop")]
 use tauri::Manager;
 
 pub use report::{CrashReport, CrashReportKind, FrontendErrorInput};
 pub use store::{CrashReportStore, CRASH_REPORTS_DIR_NAME};
 
+#[cfg(feature = "desktop")]
 /// Creates the store for this app data folder, installs the panic hook and
 /// registers the store as Tauri state. Call first in `setup`, so panics while
 /// the rest of the app starts are reported too.

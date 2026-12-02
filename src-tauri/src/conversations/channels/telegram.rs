@@ -125,7 +125,7 @@ struct RunningBot {
     bot: TelegramBot,
     record: TelegramBotRecord,
     state: Arc<Mutex<TelegramState>>,
-    task: tauri::async_runtime::JoinHandle<()>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 impl std::fmt::Debug for RunningBot {
@@ -333,7 +333,7 @@ impl TelegramService {
 
     fn start(self: &Arc<Self>, agent_id: &str, bot: TelegramBot, record: TelegramBotRecord) {
         let state = Arc::new(Mutex::new(TelegramState::Starting));
-        let task = tauri::async_runtime::spawn(poll(self.clone(), agent_id.to_owned(), bot.clone(), state.clone()));
+        let task = crate::host::spawn(poll(self.clone(), agent_id.to_owned(), bot.clone(), state.clone()));
         let running = RunningBot { bot, record, state, task };
         match self.lock_bots() {
             Ok(mut bots) => {
@@ -480,7 +480,7 @@ async fn handle_update(
     }
     if let Some(stored) = accepted {
         let manager = manager.clone();
-        tauri::async_runtime::spawn(async move {
+        crate::host::spawn(async move {
             if let Err(error) = manager.answer_channel_message(stored).await {
                 log::warn!("telegram: could not answer a message: {error}");
             }

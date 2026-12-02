@@ -1,16 +1,16 @@
 //! Emits run events to every window as the Tauri event [`super::RUN_EVENT`].
 
-use tauri::{AppHandle, Emitter};
+use crate::host::EventHandle;
 
 use super::{RunEventPayload, RunEventSink, RUN_EVENT};
 
 #[derive(Debug)]
 pub struct TauriRunEventSink {
-    app_handle: AppHandle,
+    app_handle: EventHandle,
 }
 
 impl TauriRunEventSink {
-    pub fn new(app_handle: AppHandle) -> Self {
+    pub fn new(app_handle: EventHandle) -> Self {
         Self { app_handle }
     }
 }

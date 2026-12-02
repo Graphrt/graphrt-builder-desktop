@@ -1,7 +1,7 @@
 //! Chatbot setup (screen 14): persona, hand-off rules, knowledge and channels.
 //! See `crate::chatbot_setup` for how the saved setup reaches the bot.
 
-use tauri::State;
+use crate::host::State;
 
 use crate::chatbot_setup::{self, ChannelLink, ChatbotSettings, ChatbotSetup};
 use crate::conversations::ConversationManager;
@@ -9,7 +9,7 @@ use crate::error::AppResult;
 use crate::state::AppState;
 
 /// The chatbot's setup; defaults derived from the agent until saved once.
-#[tauri::command]
+#[crate::host::command]
 pub fn get_chatbot_setup(state: State<'_, AppState>, agent_id: String) -> AppResult<ChatbotSetup> {
     let conversations = state.conversations.clone();
     let links = channel_links(&conversations, &agent_id);
@@ -17,7 +17,7 @@ pub fn get_chatbot_setup(state: State<'_, AppState>, agent_id: String) -> AppRes
 }
 
 /// Saves the setup; the bot's next reply uses it.
-#[tauri::command]
+#[crate::host::command]
 pub fn save_chatbot_settings(
     state: State<'_, AppState>,
     agent_id: String,
@@ -29,7 +29,7 @@ pub fn save_chatbot_settings(
 }
 
 /// Lets the chatbot answer from a knowledge base.
-#[tauri::command]
+#[crate::host::command]
 pub fn attach_chatbot_knowledge(
     state: State<'_, AppState>,
     agent_id: String,
@@ -41,7 +41,7 @@ pub fn attach_chatbot_knowledge(
 }
 
 /// Stops the chatbot answering from a knowledge base.
-#[tauri::command]
+#[crate::host::command]
 pub fn detach_chatbot_knowledge(
     state: State<'_, AppState>,
     agent_id: String,

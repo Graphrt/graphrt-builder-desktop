@@ -1,7 +1,7 @@
 //! Sync progress sent to the UI as the Tauri event [`KNOWLEDGE_EVENT`].
 
+use crate::host::EventHandle;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
 
 use super::models::{KnowledgeBase, KnowledgeSource};
 
@@ -30,11 +30,11 @@ pub trait KnowledgeEventSink: Send + Sync + std::fmt::Debug {
 /// Emits [`KNOWLEDGE_EVENT`] to every window.
 #[derive(Debug)]
 pub struct TauriKnowledgeEventSink {
-    app_handle: AppHandle,
+    app_handle: EventHandle,
 }
 
 impl TauriKnowledgeEventSink {
-    pub fn new(app_handle: AppHandle) -> Self {
+    pub fn new(app_handle: EventHandle) -> Self {
         Self { app_handle }
     }
 }

@@ -1,11 +1,11 @@
-use tauri::State;
+use crate::host::State;
 
 use crate::conversations::models::{Conversation, ConversationCounts, ConversationDetail, ConversationFilter, Message};
 use crate::conversations::visuals::CardAnswer;
 use crate::error::AppResult;
 use crate::state::AppState;
 
-#[tauri::command]
+#[crate::host::command]
 pub fn list_conversations(
     state: State<'_, AppState>,
     filter: Option<ConversationFilter>,
@@ -13,17 +13,17 @@ pub fn list_conversations(
     state.conversations.list_conversations(&filter.unwrap_or_default())
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn count_conversations(state: State<'_, AppState>, agent_id: Option<String>) -> AppResult<ConversationCounts> {
     state.conversations.count_conversations(agent_id.as_deref())
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn get_conversation(state: State<'_, AppState>, conversation_id: String) -> AppResult<ConversationDetail> {
     state.conversations.get_conversation(&conversation_id)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn start_test_conversation(state: State<'_, AppState>, agent_id: String) -> AppResult<ConversationDetail> {
     state.conversations.start_test_conversation(&agent_id)
 }
@@ -31,7 +31,7 @@ pub fn start_test_conversation(state: State<'_, AppState>, agent_id: String) -> 
 /// Simulated inbound message for the "Try it" panel; resolves after the bot's turn.
 /// `attachments` are the references of files attached to this conversation
 /// (`commands::agent_files::pick_chat_attachments`).
-#[tauri::command]
+#[crate::host::command]
 pub async fn send_customer_message(
     state: State<'_, AppState>,
     conversation_id: String,
@@ -43,7 +43,7 @@ pub async fn send_customer_message(
 }
 
 /// A card button pressed in the "Try it" panel; resolves after the bot's turn.
-#[tauri::command]
+#[crate::host::command]
 pub async fn send_customer_card_answer(
     state: State<'_, AppState>,
     conversation_id: String,
@@ -52,18 +52,18 @@ pub async fn send_customer_card_answer(
     state.conversations.send_customer_card_answer(&conversation_id, answer).await
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn take_over(state: State<'_, AppState>, conversation_id: String) -> AppResult<Conversation> {
     state.conversations.take_over(&conversation_id)
 }
 
 /// Gives the chat back to the bot. A customer message that came in while the owner held the
 /// chat is answered in the background (the reply arrives as a `conversation-event`).
-#[tauri::command]
+#[crate::host::command]
 pub fn hand_back(state: State<'_, AppState>, conversation_id: String) -> AppResult<Conversation> {
     let conversation = state.conversations.hand_back(&conversation_id)?;
     let conversations = state.conversations.clone();
-    tauri::async_runtime::spawn(async move {
+    crate::host::spawn(async move {
         if let Err(error) = conversations.answer_after_hand_back(&conversation_id).await {
             log::warn!("could not answer conversation {conversation_id} after the hand back: {error}");
         }
@@ -71,7 +71,7 @@ pub fn hand_back(state: State<'_, AppState>, conversation_id: String) -> AppResu
     Ok(conversation)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub async fn send_operator_reply(
     state: State<'_, AppState>,
     conversation_id: String,
@@ -82,17 +82,17 @@ pub async fn send_operator_reply(
     state.conversations.send_operator_reply_with_files(&conversation_id, &text, &attachments).await
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn close_conversation(state: State<'_, AppState>, conversation_id: String) -> AppResult<Conversation> {
     state.conversations.close_conversation(&conversation_id)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn set_bot_enabled(state: State<'_, AppState>, agent_id: String, enabled: bool) -> AppResult<bool> {
     state.conversations.set_bot_enabled(&agent_id, enabled)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn get_bot_enabled(state: State<'_, AppState>, agent_id: String) -> AppResult<bool> {
     state.conversations.is_bot_enabled(&agent_id)
 }

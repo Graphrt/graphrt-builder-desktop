@@ -1,8 +1,12 @@
 //! Settings screen (22): desktop preferences, export and delete all data.
+// Parts of this file only exist in the desktop app; Graphrt Studio builds the rest.
+#![cfg_attr(not(feature = "desktop"), allow(unused_imports, dead_code))]
 
 use std::path::PathBuf;
 
-use tauri::{AppHandle, State};
+use crate::host::State;
+#[cfg(feature = "desktop")]
+use tauri::AppHandle;
 
 use crate::desktop as desktop_integration;
 use crate::desktop::app_settings::AppSettings;
@@ -13,14 +17,14 @@ use crate::error::AppResult;
 use crate::state::AppState;
 use crate::storage::models::{RunFilter, RunStatus};
 
-#[tauri::command]
+#[crate::host::command]
 pub fn get_app_settings(state: State<'_, AppState>) -> AppResult<AppSettings> {
     AppSettings::load(&state.db)
 }
 
 /// Stores every field, then applies launch at login, the tray icon and keep awake.
 /// A shorter run history retention prunes old run logs right away.
-#[tauri::command]
+#[crate::host::command]
 pub fn update_app_settings(
     app_handle: AppHandle,
     state: State<'_, AppState>,
@@ -39,13 +43,13 @@ pub fn update_app_settings(
 }
 
 /// Whether the onboarding tour was completed, skipped or not seen yet.
-#[tauri::command]
+#[crate::host::command]
 pub fn get_onboarding_tour_status(state: State<'_, AppState>) -> AppResult<OnboardingTourStatus> {
     OnboardingTourStatus::load(&state.db)
 }
 
 /// Remembers how the onboarding tour ended, so it opens by itself only once.
-#[tauri::command]
+#[crate::host::command]
 pub fn set_onboarding_tour_status(
     state: State<'_, AppState>,
     status: OnboardingTourStatus,
@@ -55,19 +59,19 @@ pub fn set_onboarding_tour_status(
 }
 
 /// Absolute path of the folder holding the database, knowledge bases and plugins.
-#[tauri::command]
+#[crate::host::command]
 pub fn get_data_folder_path(app_handle: AppHandle) -> AppResult<String> {
     Ok(data_folder::data_folder(&app_handle)?.display().to_string())
 }
 
 /// Opens the data folder in Finder (Explorer / the file manager elsewhere).
-#[tauri::command]
+#[crate::host::command]
 pub fn reveal_data_folder(app_handle: AppHandle) -> AppResult<()> {
     data_folder::open_in_file_manager(&data_folder::data_folder(&app_handle)?)
 }
 
 /// Writes every agent (workflow, versions, schedules; no secrets) as JSON to `path`.
-#[tauri::command]
+#[crate::host::command]
 pub fn export_agents(state: State<'_, AppState>, path: String) -> AppResult<ExportSummary> {
     data::export_agents_to_file(&state.db, &PathBuf::from(path.trim()))
 }
@@ -75,7 +79,7 @@ pub fn export_agents(state: State<'_, AppState>, path: String) -> AppResult<Expo
 /// Stops open runs, then deletes agents, runs, schedules, knowledge stores,
 /// installed plugins and their data, and settings; with `remove_keychain_items`
 /// also the saved provider keys, workflow secrets and plugin settings.
-#[tauri::command]
+#[crate::host::command]
 pub async fn delete_all_data(
     app_handle: AppHandle,
     state: State<'_, AppState>,

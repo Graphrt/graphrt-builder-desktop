@@ -57,6 +57,9 @@ run_step pnpm build
 run_step cargo fmt --manifest-path "$cargo_manifest" --all -- --check
 run_step cargo clippy --manifest-path "$cargo_manifest" --all-targets -- -D warnings
 run_step cargo test --manifest-path "$cargo_manifest"
+# Graphrt Studio: the same backend without Tauri (docs/studio.md).
+run_step cargo clippy --manifest-path "$cargo_manifest" --no-default-features --features studio --all-targets -- -D warnings
+run_step cargo test --manifest-path "$cargo_manifest" --no-default-features --features studio
 
 # bundle
 if [ "$with_bundle" -eq 1 ]; then

@@ -49,6 +49,7 @@ pub mod desktop;
 pub mod engine;
 pub mod error;
 pub mod flow;
+pub mod host;
 pub mod knowledge;
 pub mod learning;
 #[cfg(target_os = "linux")]
@@ -90,270 +91,29 @@ pub mod workflow_secrets;
 #[cfg(all(test, unix))]
 mod test_support;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
+#[cfg(feature = "desktop")]
 use tauri::Manager;
 
 use crate::chains::{ChainRunner, ChainingSink};
+use crate::conversations::ConversationEventSink;
 use crate::credentials::CredentialStore;
-use crate::desktop::notify::{NotifyingSink, TauriRunNotifier};
-use crate::desktop::RunActivitySink;
 use crate::engine::tauri_sink::TauriRunEventSink;
 use crate::engine::{RunEventSink, RunManager};
+use crate::host::EventHandle;
 use crate::state::AppState;
 use crate::storage::Database;
 
-const DATABASE_FILE_NAME: &str = "graphrt.db";
-
-/// Opens storage, wires the run engine and scheduler, and registers state.
-///
-/// Only what the first screen and the first runs need happens here: migrations,
-/// interrupted-run recovery, the installed plugins and MCP servers (published before
-/// the scheduler starts, since its first tick may start a run at once). Pruning old
-/// run events and publishing the saved plugin catalog wait for
-/// [`spawn_deferred_startup`], after the window is shown.
-fn initialize_app_state(app: &tauri::App) -> Result<AppState, Box<dyn std::error::Error>> {
-    let data_dir = app.path().app_data_dir()?;
-    std::fs::create_dir_all(&data_dir)?;
-    let db = Arc::new(Database::open(&data_dir.join(DATABASE_FILE_NAME))?);
-    match db.fail_interrupted_runs() {
-        Ok(count) if count > 0 => log::info!("marked {count} interrupted runs as failed"),
-        Ok(_) => {}
-        Err(error) => log::warn!("could not clean up interrupted runs: {error}"),
-    }
-    let credentials = Arc::new(CredentialStore::keychain());
-    let live_view_waker = live_view::spawn(
-        data_dir.join(live_view::LIVE_VIEW_DIR_NAME),
-        Arc::new(live_view::TauriLiveViewSink::new(app.handle().clone())),
-    );
-    let tauri_sink: Arc<dyn RunEventSink> = Arc::new(TauriRunEventSink::new(app.handle().clone()));
-    let notifier = Arc::new(TauriRunNotifier::install(app.handle().clone()));
-    let notifying_sink = Arc::new(NotifyingSink::new(tauri_sink, notifier.clone(), db.clone()));
-    let status_listener = desktop::desktop_status_listener(app.handle().clone());
-    let activity_sink = Arc::new(RunActivitySink::new(notifying_sink, status_listener));
-    let chain_runner = Arc::new(ChainRunner::new(db.clone()));
-    let chaining_sink = Arc::new(ChainingSink::new(activity_sink, chain_runner.clone()));
-    let sink = Arc::new(live_view::WakeOnRunActivity::new(chaining_sink, live_view_waker));
-    #[cfg(feature = "phone-access")]
-    let phone_access = Arc::new(phone_access::PhoneAccess::new(
-        db.clone(),
-        &data_dir,
-        Arc::new(phone_access::TauriPhoneAccessEvents::new(app.handle().clone())),
-    ));
-    #[cfg(feature = "phone-access")]
-    let sink = Arc::new(phone_access::push::PhonePushSink::new(sink, phone_access.clone()));
-    #[cfg(not(feature = "phone-access"))]
-    let phone_access = Arc::new(phone_access::PhoneAccess);
-    let agent_files = Arc::new(agent_files::AgentFiles::new(&data_dir));
-    let runs = Arc::new(RunManager::new(db.clone(), credentials.clone(), sink).with_agent_files(agent_files.clone()));
-    chain_runner.attach(&runs);
-    phone_access.attach(runs.clone());
-    let conversation_sink = Arc::new(desktop::chat_notify::ChatNotifyingSink::new(
-        Arc::new(conversations::tauri_sink::TauriConversationEventSink::new(app.handle().clone())),
-        notifier.clone(),
-        db.clone(),
-    ));
-    let telegram = Arc::new(conversations::channels::telegram::TelegramService::new(db.clone(), credentials.clone())?);
-    let slack = Arc::new(conversations::channels::slack::SlackService::new(db.clone(), credentials.clone())?);
-    let knowledge = Arc::new(knowledge::KnowledgeService::new(
-        db.clone(),
-        credentials.clone(),
-        data_dir.join(knowledge::KNOWLEDGE_DIR_NAME),
-        Arc::new(knowledge::events::TauriKnowledgeEventSink::new(app.handle().clone())),
-    ));
-    let downloader: Arc<dyn plugins::download::Downloader> = Arc::new(plugins::download::HttpsDownloader::new()?);
-    let deploy = Arc::new(deploy::DeployService::new(deploy::DeployServiceConfig {
-        app_data_dir: data_dir.clone(),
-        db: db.clone(),
-        credentials: credentials.clone(),
-        downloader: Some(downloader),
-        http: Arc::new(deploy::http::ReqwestDeployHttp::new()?),
-        events: Arc::new(deploy::TauriDeployEventSink::new(app.handle().clone())),
-    }));
-    let node_runtime = Arc::new(
-        node_runtime::NodeRuntime::new(data_dir.clone())
-            // nodejs.org is pinned and the archive checked against a pinned SHA-256, so this
-            // download accepts the addresses VPN / proxy apps answer with (see `for_pinned_source`).
-            .with_downloader(Arc::new(plugins::download::HttpsDownloader::for_pinned_source()?))
-            .with_event_sink(Arc::new(node_runtime::TauriNodeRuntimeEventSink::new(app.handle().clone()))),
-    );
-    // The official catalog is signed and lists a sha256 for every file, so its GitHub hosts
-    // accept the addresses VPN / proxy apps answer with (see `for_official_catalog`).
-    let catalog_downloader: Arc<dyn plugins::download::Downloader> =
-        Arc::new(plugins::download::HttpsDownloader::for_official_catalog()?);
-    let plugins = Arc::new(plugins::PluginService::new(plugins::PluginServiceConfig {
-        app_data_dir: data_dir.clone(),
-        catalog_url: plugins::DEFAULT_CATALOG_URL.to_owned(),
-        db: db.clone(),
-        credentials: credentials.clone(),
-        node_runtime: node_runtime.clone(),
-        downloader: catalog_downloader,
-        events: Arc::new(plugins::events::TauriPluginEventSink::new(app.handle().clone())),
-    }));
-    plugins.activate_installed();
-    let whatsapp_web =
-        Arc::new(conversations::channels::whatsapp_web::WhatsAppWebService::new(db.clone(), plugins.clone()));
-    let whatsapp_online = Arc::new(conversations::channels::whatsapp_online::WhatsAppOnlineService::new(
-        db.clone(),
-        credentials.clone(),
-        deploy.clone(),
-        Arc::new(deploy::http::ReqwestDeployHttp::new()?),
-    )?);
-    let teams_online = Arc::new(conversations::channels::teams_online::TeamsOnlineService::new(
-        db.clone(),
-        credentials.clone(),
-        deploy.clone(),
-        Arc::new(deploy::http::ReqwestDeployHttp::new()?),
-    )?);
-    // Customer channels: messages land in the Inbox, the bot answers, the owner takes over.
-    let conversations = Arc::new(
-        conversations::ConversationManager::new(db.clone(), credentials.clone(), conversation_sink)
-            .with_agent_files(agent_files.clone())
-            .with_channel(telegram.adapter())
-            .with_channel(slack.adapter())
-            .with_channel(whatsapp_web.adapter())
-            .with_channel(whatsapp_online.adapter())
-            .with_channel(teams_online.adapter()),
-    );
-    telegram.attach(&conversations);
-    slack.attach(&conversations);
-    whatsapp_web.attach(&conversations);
-    whatsapp_online.attach(&conversations);
-    teams_online.attach(&conversations);
-    let draft_model = Arc::new(skills::DefaultDraftModel { db: db.clone(), credentials: credentials.clone() });
-    let skills = Arc::new(skills::SkillService::new(&data_dir, plugins.clone(), draft_model.clone()));
-    let moved_skills = skills.migrate_legacy_origins();
-    if moved_skills > 0 {
-        log::info!("skills: updated how {moved_skills} skill(s) are saved");
-    }
-    skills.activate();
-    let quality = Arc::new(quality::QualityService::new(
-        quality::target::CheckDependencies {
-            db: db.clone(),
-            credentials: credentials.clone(),
-            model_source: Arc::new(engine::KeychainModelRegistrySource),
-            agent_files: Some(agent_files.clone()),
-        },
-        draft_model.clone(),
-        Arc::new(quality::TauriCheckSink::new(app.handle().clone())),
-    ));
-    let learning = Arc::new(learning::LearningService::new(&data_dir, db.clone(), credentials.clone(), draft_model));
-    learning.activate();
-    let memory = Arc::new(memory::MemoryService::new(&data_dir, db.clone()));
-    memory.activate();
-    mcp::publish_from_database(&db);
-    conversations::file_cleanup::spawn(conversations.clone());
-    telegram.start_saved();
-    slack.start_saved();
-    whatsapp_web.spawn();
-    whatsapp_online.spawn();
-    teams_online.spawn();
-    let unanswered = conversations.clone();
-    tauri::async_runtime::spawn(async move {
-        match unanswered.answer_unanswered_channel_messages().await {
-            Ok(0) => {}
-            Ok(count) => log::info!("answered {count} customer message(s) left unanswered at the last stop"),
-            Err(error) => log::warn!("could not answer customer messages left unanswered: {error}"),
-        }
-    });
-    engine::spawn_approval_expiry(runs.clone());
-    let scheduler = scheduler::spawn(db.clone(), runs.clone());
-    knowledge::connector_schedule::spawn(knowledge.clone());
-    desktop::daily_summary::spawn(db.clone(), notifier.clone());
-    plugins::auto_update::spawn(plugins.clone());
-    let plugin_triggers =
-        Arc::new(plugin_triggers::PluginTriggerService::new(db.clone(), plugins.clone(), runs.clone()));
-    plugin_triggers.spawn();
-    phone_access.spawn();
-    let collab = Arc::new(collab::Collab::new(
-        db.clone(),
-        credentials.clone(),
-        Arc::new(collab::TauriCollabEvents::new(app.handle().clone())),
-    ));
-    // Shared agents sync again (only when this computer is signed in to a team server).
-    collab.start_shared();
-    Ok(AppState {
-        collab,
-        db,
-        credentials,
-        runs,
-        scheduler,
-        conversations,
-        chains: chain_runner,
-        knowledge,
-        node_runtime,
-        plugins,
-        skills,
-        learning,
-        memory,
-        model_catalog: Arc::new(model_catalog::ModelCatalog::with_http()?),
-        deploy,
-        quality,
-        agent_files,
-        plugin_triggers,
-        phone_access,
-        telegram,
-        slack,
-        whatsapp_web,
-        whatsapp_online,
-        teams_online,
-    })
-}
-
-/// Start-up work nothing on the first screen waits for, run on a blocking thread once
-/// the window is up: pruning old run events (a large delete) and publishing the saved
-/// plugin catalog (signature check and parse of a multi-megabyte file) for the builder.
-fn spawn_deferred_startup(state: &AppState) {
-    let db = state.db.clone();
-    let plugins = state.plugins.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let started = std::time::Instant::now();
-        // Keep the event logs of finished runs for the chosen days (Settings > Privacy and
-        // data, 30 by default); running / paused runs keep theirs.
-        match desktop::app_settings::AppSettings::load_or_default(&db).prune_run_history(&db) {
-            Ok(pruned) if pruned > 0 => log::info!("pruned {pruned} old run events"),
-            Ok(_) => {}
-            Err(error) => log::warn!("could not prune old run events: {error}"),
-        }
-        plugins.publish_known_catalog();
-        log::info!("deferred start-up work took {} ms", started.elapsed().as_millis());
-    });
-}
-
-/// `on_window_event` handler: records the files dropped onto a window, so a chat can
-/// attach exactly those by path (`agent_files::AgentFiles::remember_dropped`). The webview
-/// gets the same paths from Tauri, but a path it sends is taken only when it is known here.
-fn remember_dropped_files(window: &tauri::Window, event: &tauri::WindowEvent) {
-    let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event else { return };
-    if let Some(state) = window.app_handle().try_state::<AppState>() {
-        state.agent_files.remember_dropped(paths);
-    }
-}
-
-/// Builds and runs the Tauri application.
-///
-/// # Panics
-/// Panics if the Tauri runtime fails to start (for example, a malformed `tauri.conf.json`).
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    desktop::register_plugins(tauri::Builder::default())
-        .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            // First, so a panic while the rest starts up is reported too.
-            crash_reports::install(app)?;
-            if cfg!(debug_assertions) {
-                app.handle().plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())?;
-            }
-            let app_state = initialize_app_state(app)?;
-            spawn_deferred_startup(&app_state);
-            app.manage(app_state);
-            commands::agent_graph::emit_edit_state_changes(app.handle().clone());
-            desktop::setup(app)?;
-            Ok(())
-        })
-        .on_window_event(desktop::window::handle_window_event)
-        .on_window_event(remember_dropped_files)
-        .invoke_handler(tauri::generate_handler![
+/// Calls `$callback!` with every command the UI can call: the one list both hosts serve
+/// (Tauri's `invoke_handler` in the app, `/rpc/<name>` in Graphrt Studio, where the
+/// desktop-only ones answer `desktop_only`).
+#[macro_export]
+#[doc(hidden)]
+macro_rules! for_each_command {
+    ($callback:ident) => {
+        $callback! {
             commands::agents::list_agents,
             commands::agents::get_agent,
             commands::agents::rename_agent,
@@ -667,7 +427,371 @@ pub fn run() {
             commands::plugin_triggers::list_plugin_triggers,
             commands::plugin_triggers::get_agent_plugin_trigger,
             commands::plugin_triggers::set_agent_plugin_trigger,
-        ])
+        }
+    };
+}
+
+/// `tauri::generate_handler!` over [`for_each_command!`].
+#[cfg(feature = "desktop")]
+macro_rules! tauri_handler {
+    ($($($segment:ident)::+),* $(,)?) => {
+        tauri::generate_handler![$($($segment)::+),*]
+    };
+}
+
+/// Graphrt Studio's command table over [`for_each_command!`]: `(name, handler)` pairs.
+#[cfg(all(feature = "studio", not(feature = "desktop")))]
+macro_rules! rpc_table {
+    ($($($segment:ident)::+),* $(,)?) => {
+        &[$(($($segment)::+::NAME, $($segment)::+::rpc as $crate::host::rpc::RpcHandler)),*]
+    };
+}
+
+/// Every command Graphrt Studio serves, by name.
+#[cfg(all(feature = "studio", not(feature = "desktop")))]
+pub fn rpc_commands() -> &'static [(&'static str, host::rpc::RpcHandler)] {
+    for_each_command!(rpc_table)
+}
+
+#[cfg(all(feature = "studio", feature = "desktop"))]
+compile_error!("build Graphrt Studio without the desktop app: --no-default-features --features studio");
+
+pub const DATABASE_FILE_NAME: &str = "graphrt.db";
+
+/// What the host program adds around the backend: the desktop app's notifications, tray
+/// and keep-awake; nothing in Graphrt Studio.
+pub trait HostHooks {
+    /// Wraps the sink that sends run events to the UI.
+    fn run_sink(&self, ui_sink: Arc<dyn RunEventSink>, _db: &Arc<Database>) -> Arc<dyn RunEventSink> {
+        ui_sink
+    }
+
+    /// Wraps the sink that sends conversation events to the UI.
+    fn conversation_sink(
+        &self,
+        ui_sink: Arc<dyn ConversationEventSink>,
+        _db: &Arc<Database>,
+    ) -> Arc<dyn ConversationEventSink> {
+        ui_sink
+    }
+
+    /// Starts the host's own background work once every service is up.
+    fn started(&self, _db: &Arc<Database>) {}
+}
+
+/// A host without additions (Graphrt Studio, tools).
+#[derive(Debug, Default)]
+pub struct NoHostHooks;
+
+impl HostHooks for NoHostHooks {}
+
+/// Where a host keeps the backend's data and how the backend reaches the UI.
+pub struct HostSetup<'h> {
+    /// The folder of `graphrt.db`, knowledge bases, plugins and agent files.
+    pub data_dir: PathBuf,
+    /// Where keys and secrets are kept (the OS keychain in the app, the encrypted
+    /// store in Studio).
+    pub credentials: Arc<CredentialStore>,
+    /// UI events (Tauri events in the app, the SSE broadcast in Studio).
+    pub events: EventHandle,
+    pub hooks: &'h dyn HostHooks,
+    /// Graphrt Studio: publish to Lambda with the server's role (`None` in the app).
+    pub deploy_server: Option<deploy::server::ServerDeploy>,
+}
+
+/// Opens storage, wires the run engine and scheduler, and returns the state every
+/// command uses.
+///
+/// Only what the first screen and the first runs need happens here: migrations,
+/// interrupted-run recovery, the installed plugins and MCP servers (published before
+/// the scheduler starts, since its first tick may start a run at once). Pruning old
+/// run events and publishing the saved plugin catalog wait for
+/// [`spawn_deferred_startup`], after the UI is shown.
+///
+/// @throws Box<dyn Error> - when the data folder or the database cannot be opened, or an
+///         HTTP client cannot be built
+pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::error::Error>> {
+    let HostSetup { data_dir, credentials, events, hooks, deploy_server } = setup;
+    std::fs::create_dir_all(&data_dir)?;
+    let db = Arc::new(Database::open(&data_dir.join(DATABASE_FILE_NAME))?);
+    match db.fail_interrupted_runs() {
+        Ok(count) if count > 0 => log::info!("marked {count} interrupted runs as failed"),
+        Ok(_) => {}
+        Err(error) => log::warn!("could not clean up interrupted runs: {error}"),
+    }
+    let live_view_waker = live_view::spawn(
+        data_dir.join(live_view::LIVE_VIEW_DIR_NAME),
+        Arc::new(live_view::TauriLiveViewSink::new(events.clone())),
+    );
+    let ui_sink: Arc<dyn RunEventSink> = Arc::new(TauriRunEventSink::new(events.clone()));
+    let host_sink = hooks.run_sink(ui_sink, &db);
+    let chain_runner = Arc::new(ChainRunner::new(db.clone()));
+    let chaining_sink = Arc::new(ChainingSink::new(host_sink, chain_runner.clone()));
+    let sink = Arc::new(live_view::WakeOnRunActivity::new(chaining_sink, live_view_waker));
+    #[cfg(feature = "phone-access")]
+    let phone_access = Arc::new(phone_access::PhoneAccess::new(
+        db.clone(),
+        &data_dir,
+        Arc::new(phone_access::TauriPhoneAccessEvents::new(events.clone())),
+    ));
+    #[cfg(feature = "phone-access")]
+    let sink = Arc::new(phone_access::push::PhonePushSink::new(sink, phone_access.clone()));
+    #[cfg(not(feature = "phone-access"))]
+    let phone_access = Arc::new(phone_access::PhoneAccess);
+    let agent_files = Arc::new(agent_files::AgentFiles::new(&data_dir));
+    let runs = Arc::new(RunManager::new(db.clone(), credentials.clone(), sink).with_agent_files(agent_files.clone()));
+    chain_runner.attach(&runs);
+    phone_access.attach(runs.clone());
+    let conversation_sink = hooks
+        .conversation_sink(Arc::new(conversations::tauri_sink::TauriConversationEventSink::new(events.clone())), &db);
+    let telegram = Arc::new(conversations::channels::telegram::TelegramService::new(db.clone(), credentials.clone())?);
+    let slack = Arc::new(conversations::channels::slack::SlackService::new(db.clone(), credentials.clone())?);
+    let knowledge = Arc::new(knowledge::KnowledgeService::new(
+        db.clone(),
+        credentials.clone(),
+        data_dir.join(knowledge::KNOWLEDGE_DIR_NAME),
+        Arc::new(knowledge::events::TauriKnowledgeEventSink::new(events.clone())),
+    ));
+    let downloader: Arc<dyn plugins::download::Downloader> = Arc::new(plugins::download::HttpsDownloader::new()?);
+    let deploy = Arc::new(deploy::DeployService::new(deploy::DeployServiceConfig {
+        app_data_dir: data_dir.clone(),
+        db: db.clone(),
+        credentials: credentials.clone(),
+        downloader: Some(downloader),
+        http: Arc::new(deploy::http::ReqwestDeployHttp::new()?),
+        events: Arc::new(deploy::TauriDeployEventSink::new(events.clone())),
+        server: deploy_server,
+    }));
+    let node_runtime = Arc::new(
+        node_runtime::NodeRuntime::new(data_dir.clone())
+            // nodejs.org is pinned and the archive checked against a pinned SHA-256, so this
+            // download accepts the addresses VPN / proxy apps answer with (see `for_pinned_source`).
+            .with_downloader(Arc::new(plugins::download::HttpsDownloader::for_pinned_source()?))
+            .with_event_sink(Arc::new(node_runtime::TauriNodeRuntimeEventSink::new(events.clone()))),
+    );
+    // The official catalog is signed and lists a sha256 for every file, so its GitHub hosts
+    // accept the addresses VPN / proxy apps answer with (see `for_official_catalog`).
+    let catalog_downloader: Arc<dyn plugins::download::Downloader> =
+        Arc::new(plugins::download::HttpsDownloader::for_official_catalog()?);
+    let plugins = Arc::new(plugins::PluginService::new(plugins::PluginServiceConfig {
+        app_data_dir: data_dir.clone(),
+        catalog_url: plugins::DEFAULT_CATALOG_URL.to_owned(),
+        db: db.clone(),
+        credentials: credentials.clone(),
+        node_runtime: node_runtime.clone(),
+        downloader: catalog_downloader,
+        events: Arc::new(plugins::events::TauriPluginEventSink::new(events.clone())),
+    }));
+    plugins.activate_installed();
+    let whatsapp_web =
+        Arc::new(conversations::channels::whatsapp_web::WhatsAppWebService::new(db.clone(), plugins.clone()));
+    let whatsapp_online = Arc::new(conversations::channels::whatsapp_online::WhatsAppOnlineService::new(
+        db.clone(),
+        credentials.clone(),
+        deploy.clone(),
+        Arc::new(deploy::http::ReqwestDeployHttp::new()?),
+    )?);
+    let teams_online = Arc::new(conversations::channels::teams_online::TeamsOnlineService::new(
+        db.clone(),
+        credentials.clone(),
+        deploy.clone(),
+        Arc::new(deploy::http::ReqwestDeployHttp::new()?),
+    )?);
+    // Customer channels: messages land in the Inbox, the bot answers, the owner takes over.
+    let conversations = Arc::new(
+        conversations::ConversationManager::new(db.clone(), credentials.clone(), conversation_sink)
+            .with_agent_files(agent_files.clone())
+            .with_channel(telegram.adapter())
+            .with_channel(slack.adapter())
+            .with_channel(whatsapp_web.adapter())
+            .with_channel(whatsapp_online.adapter())
+            .with_channel(teams_online.adapter()),
+    );
+    telegram.attach(&conversations);
+    slack.attach(&conversations);
+    whatsapp_web.attach(&conversations);
+    whatsapp_online.attach(&conversations);
+    teams_online.attach(&conversations);
+    let draft_model = Arc::new(skills::DefaultDraftModel { db: db.clone(), credentials: credentials.clone() });
+    let skills = Arc::new(skills::SkillService::new(&data_dir, plugins.clone(), draft_model.clone()));
+    let moved_skills = skills.migrate_legacy_origins();
+    if moved_skills > 0 {
+        log::info!("skills: updated how {moved_skills} skill(s) are saved");
+    }
+    skills.activate();
+    let quality = Arc::new(quality::QualityService::new(
+        quality::target::CheckDependencies {
+            db: db.clone(),
+            credentials: credentials.clone(),
+            model_source: Arc::new(engine::KeychainModelRegistrySource),
+            agent_files: Some(agent_files.clone()),
+        },
+        draft_model.clone(),
+        Arc::new(quality::TauriCheckSink::new(events.clone())),
+    ));
+    let learning = Arc::new(learning::LearningService::new(&data_dir, db.clone(), credentials.clone(), draft_model));
+    learning.activate();
+    let memory = Arc::new(memory::MemoryService::new(&data_dir, db.clone()));
+    memory.activate();
+    mcp::publish_from_database(&db);
+    conversations::file_cleanup::spawn(conversations.clone());
+    telegram.start_saved();
+    slack.start_saved();
+    whatsapp_web.spawn();
+    whatsapp_online.spawn();
+    teams_online.spawn();
+    let unanswered = conversations.clone();
+    crate::host::spawn(async move {
+        match unanswered.answer_unanswered_channel_messages().await {
+            Ok(0) => {}
+            Ok(count) => log::info!("answered {count} customer message(s) left unanswered at the last stop"),
+            Err(error) => log::warn!("could not answer customer messages left unanswered: {error}"),
+        }
+    });
+    engine::spawn_approval_expiry(runs.clone());
+    let scheduler = scheduler::spawn(db.clone(), runs.clone());
+    knowledge::connector_schedule::spawn(knowledge.clone());
+    hooks.started(&db);
+    plugins::auto_update::spawn(plugins.clone());
+    let plugin_triggers =
+        Arc::new(plugin_triggers::PluginTriggerService::new(db.clone(), plugins.clone(), runs.clone()));
+    plugin_triggers.spawn();
+    phone_access.spawn();
+    let collab = Arc::new(collab::Collab::new(
+        db.clone(),
+        credentials.clone(),
+        Arc::new(collab::TauriCollabEvents::new(events.clone())),
+    ));
+    // Shared agents sync again (only when this computer is signed in to a team server).
+    collab.start_shared();
+    Ok(AppState {
+        collab,
+        db,
+        credentials,
+        runs,
+        scheduler,
+        conversations,
+        chains: chain_runner,
+        knowledge,
+        node_runtime,
+        plugins,
+        skills,
+        learning,
+        memory,
+        model_catalog: Arc::new(model_catalog::ModelCatalog::with_http()?),
+        deploy,
+        quality,
+        agent_files,
+        plugin_triggers,
+        phone_access,
+        telegram,
+        slack,
+        whatsapp_web,
+        whatsapp_online,
+        teams_online,
+    })
+}
+
+/// The desktop app's additions: notifications, the tray status and keep-awake.
+#[cfg(feature = "desktop")]
+struct DesktopHooks {
+    app_handle: tauri::AppHandle,
+    notifier: Arc<desktop::notify::TauriRunNotifier>,
+}
+
+#[cfg(feature = "desktop")]
+impl HostHooks for DesktopHooks {
+    fn run_sink(&self, ui_sink: Arc<dyn RunEventSink>, db: &Arc<Database>) -> Arc<dyn RunEventSink> {
+        let notifying_sink = Arc::new(desktop::notify::NotifyingSink::new(ui_sink, self.notifier.clone(), db.clone()));
+        let status_listener = desktop::desktop_status_listener(self.app_handle.clone());
+        Arc::new(desktop::RunActivitySink::new(notifying_sink, status_listener))
+    }
+
+    fn conversation_sink(
+        &self,
+        ui_sink: Arc<dyn ConversationEventSink>,
+        db: &Arc<Database>,
+    ) -> Arc<dyn ConversationEventSink> {
+        Arc::new(desktop::chat_notify::ChatNotifyingSink::new(ui_sink, self.notifier.clone(), db.clone()))
+    }
+
+    fn started(&self, db: &Arc<Database>) {
+        desktop::daily_summary::spawn(db.clone(), self.notifier.clone());
+    }
+}
+
+/// The desktop app's state: the OS keychain, Tauri events and the desktop additions.
+#[cfg(feature = "desktop")]
+fn initialize_app_state(app: &tauri::App) -> Result<AppState, Box<dyn std::error::Error>> {
+    let hooks = DesktopHooks {
+        app_handle: app.handle().clone(),
+        notifier: Arc::new(desktop::notify::TauriRunNotifier::install(app.handle().clone())),
+    };
+    build_app_state(HostSetup {
+        data_dir: app.path().app_data_dir()?,
+        credentials: Arc::new(CredentialStore::keychain()),
+        events: EventHandle::tauri(app.handle().clone()),
+        hooks: &hooks,
+        deploy_server: None,
+    })
+}
+
+/// Start-up work nothing on the first screen waits for, run on a blocking thread once
+/// the window is up: pruning old run events (a large delete) and publishing the saved
+/// plugin catalog (signature check and parse of a multi-megabyte file) for the builder.
+pub fn spawn_deferred_startup(state: &AppState) {
+    let db = state.db.clone();
+    let plugins = state.plugins.clone();
+    crate::host::spawn_blocking(move || {
+        let started = std::time::Instant::now();
+        // Keep the event logs of finished runs for the chosen days (Settings > Privacy and
+        // data, 30 by default); running / paused runs keep theirs.
+        match desktop::app_settings::AppSettings::load_or_default(&db).prune_run_history(&db) {
+            Ok(pruned) if pruned > 0 => log::info!("pruned {pruned} old run events"),
+            Ok(_) => {}
+            Err(error) => log::warn!("could not prune old run events: {error}"),
+        }
+        plugins.publish_known_catalog();
+        log::info!("deferred start-up work took {} ms", started.elapsed().as_millis());
+    });
+}
+
+#[cfg(feature = "desktop")]
+/// `on_window_event` handler: records the files dropped onto a window, so a chat can
+/// attach exactly those by path (`agent_files::AgentFiles::remember_dropped`). The webview
+/// gets the same paths from Tauri, but a path it sends is taken only when it is known here.
+fn remember_dropped_files(window: &tauri::Window, event: &tauri::WindowEvent) {
+    let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event else { return };
+    if let Some(state) = window.app_handle().try_state::<AppState>() {
+        state.agent_files.remember_dropped(paths);
+    }
+}
+
+#[cfg(feature = "desktop")]
+/// Builds and runs the Tauri application.
+///
+/// # Panics
+/// Panics if the Tauri runtime fails to start (for example, a malformed `tauri.conf.json`).
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    desktop::register_plugins(tauri::Builder::default())
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            // First, so a panic while the rest starts up is reported too.
+            crash_reports::install(app)?;
+            if cfg!(debug_assertions) {
+                app.handle().plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())?;
+            }
+            let app_state = initialize_app_state(app)?;
+            spawn_deferred_startup(&app_state);
+            app.manage(app_state);
+            commands::agent_graph::emit_edit_state_changes(EventHandle::tauri(app.handle().clone()));
+            desktop::setup(app)?;
+            Ok(())
+        })
+        .on_window_event(desktop::window::handle_window_event)
+        .on_window_event(remember_dropped_files)
+        .invoke_handler(for_each_command!(tauri_handler))
         .build(tauri::generate_context!())
         .expect("failed to start the graphrt desktop app")
         .run(desktop::handle_run_event);

@@ -2,7 +2,7 @@
 //! step with its schedules: an agent with an enabled trigger is `Active`, and an
 //! `Active` agent whose last enabled trigger goes away is `Paused`.
 
-use tauri::State;
+use crate::host::State;
 
 use crate::error::{AppError, AppResult};
 use crate::scheduler;
@@ -79,33 +79,33 @@ fn delete_trigger_in(db: &Database, trigger_id: &str) -> AppResult<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn list_triggers(state: State<'_, AppState>, agent_id: Option<String>) -> AppResult<Vec<Trigger>> {
     state.db.list_triggers(agent_id.as_deref())
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn create_trigger(state: State<'_, AppState>, new_trigger: NewTrigger) -> AppResult<Trigger> {
     create_trigger_in(&state.db, new_trigger)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn update_trigger(state: State<'_, AppState>, trigger_id: String, changes: NewTrigger) -> AppResult<Trigger> {
     update_trigger_in(&state.db, &trigger_id, changes)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn set_trigger_enabled(state: State<'_, AppState>, trigger_id: String, enabled: bool) -> AppResult<Trigger> {
     set_trigger_enabled_in(&state.db, &trigger_id, enabled)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn delete_trigger(state: State<'_, AppState>, trigger_id: String) -> AppResult<()> {
     delete_trigger_in(&state.db, &trigger_id)
 }
 
 /// Upcoming fire times for the schedule dialog, without saving anything.
-#[tauri::command]
+#[crate::host::command]
 pub fn preview_schedule(cron_expression: String, timezone: String, count: Option<usize>) -> AppResult<Vec<String>> {
     let count = count.unwrap_or(5);
     if count == 0 || count > 50 {

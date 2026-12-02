@@ -1,5 +1,6 @@
 //! Model provider API keys in the OS keychain (macOS Keychain, Windows Credential
-//! Manager, Secret Service on Linux), and the graphrt `ModelRegistry` built from them.
+//! Manager, Secret Service on Linux; [`keychain`]) or, in Graphrt Studio, an encrypted
+//! file on the server ([`sealed`]), and the graphrt `ModelRegistry` built from them.
 //!
 //! Keys never leave the backend: the frontend can set or delete a key and ask
 //! whether one is configured, but it can never read a key back. Keys are also
@@ -18,6 +19,11 @@ use serde::{Deserialize, Serialize};
 use crate::error::{AppError, AppResult, CredentialStoreProblem};
 use crate::local_cli::{self, LocalCli, LocalCliStatus};
 use crate::storage::Database;
+
+#[cfg(feature = "desktop")]
+pub mod keychain;
+#[cfg(feature = "studio")]
+pub mod sealed;
 
 /// Keychain service name under which every key is stored.
 pub const KEYCHAIN_SERVICE: &str = "dev.graphrt.desktop";
@@ -173,107 +179,45 @@ pub struct ModelChoice {
     pub name: String,
 }
 
-/// Opens the keychain entry of `(service, account)`.
-type OpenKeychainEntry = fn(&str, &str) -> keyring::Result<keyring::Entry>;
-
-/// The OS keychain: one entry per account under `service`.
-struct Keychain {
-    service: String,
-    /// `keyring::Entry::new` in the app; tests swap in a keychain that fails the way a
-    /// broken one does.
-    open_entry: OpenKeychainEntry,
+/// A failed read, save or delete in a [`SecretStore`]. Never includes the value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecretStoreError {
+    /// What went wrong, for logs and error messages.
+    pub message: String,
+    /// A known state of the store the person can fix (the Linux keyring), if it is one.
+    pub problem: Option<CredentialStoreProblem>,
 }
 
-impl Keychain {
-    /// The stored value of `account`, or `None` when there is none. A keychain that
-    /// cannot hold anything yet (see [`CredentialStoreProblem::holds_no_secrets`]) has
-    /// none either, so what needs no key keeps working there.
-    fn read(&self, account: &str) -> keyring::Result<Option<String>> {
-        match (self.open_entry)(&self.service, account)?.get_password() {
-            Ok(value) => Ok(Some(value)),
-            Err(error) if is_absent(&error) => Ok(None),
-            Err(error) => Err(error),
-        }
+impl SecretStoreError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self { message: message.into(), problem: None }
     }
+}
 
+impl std::error::Error for SecretStoreError {}
+
+impl fmt::Display for SecretStoreError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+/// Where secrets are physically kept: one value per account name. The desktop app uses
+/// the OS keychain ([`keychain::Keychain`]); Graphrt Studio an encrypted file on the
+/// server ([`sealed::SealedStore`]).
+pub trait SecretStore: Send + Sync + fmt::Debug {
+    /// The stored value of `account`, or `None` when there is none.
+    fn read(&self, account: &str) -> Result<Option<String>, SecretStoreError>;
     /// Saves or replaces the value of `account`.
-    fn save(&self, account: &str, value: &str) -> keyring::Result<()> {
-        (self.open_entry)(&self.service, account)?.set_password(value)
-    }
-
+    fn save(&self, account: &str, value: &str) -> Result<(), SecretStoreError>;
     /// Removes the value of `account`; succeeds if none was stored.
-    fn delete(&self, account: &str) -> keyring::Result<()> {
-        match (self.open_entry)(&self.service, account)?.delete_credential() {
-            Err(error) if is_absent(&error) => Ok(()),
-            result => result,
-        }
-    }
-}
-
-/// Whether a read or delete failed only because nothing is stored: no such entry, or a
-/// keychain that holds no secrets at all (logged once, since every read hits it).
-fn is_absent(error: &keyring::Error) -> bool {
-    if matches!(error, keyring::Error::NoEntry) {
-        return true;
-    }
-    match credential_store_problem(error) {
-        Some(problem) if problem.holds_no_secrets() => {
-            static LOGGED: std::sync::Once = std::sync::Once::new();
-            LOGGED.call_once(|| log::warn!("treating every key as not set: {} ({error})", problem.message()));
-            true
-        }
-        _ => false,
-    }
-}
-
-/// Why the Secret Service (Linux) cannot be used, if `error` is one of the known cases.
-///
-/// `keyring` reports them as generic storage failures wrapping the D-Bus client's error:
-/// - no default collection: looking up an entry that does not exist falls back to the
-///   default collection, and saving creates the item there (`NoResult`);
-/// - no secret service, or no session bus to reach one (`ServiceUnknown` and the like);
-/// - a locked collection, or an unlock prompt the user dismissed.
-#[cfg(target_os = "linux")]
-fn credential_store_problem(error: &keyring::Error) -> Option<CredentialStoreProblem> {
-    use dbus_secret_service::Error as SecretServiceError;
-
-    /// D-Bus errors that mean nothing answers on the secret service name, or there is no bus.
-    const NOT_RUNNING_DBUS_ERRORS: [&str; 5] = [
-        "org.freedesktop.DBus.Error.ServiceUnknown",
-        "org.freedesktop.DBus.Error.NameHasNoOwner",
-        "org.freedesktop.DBus.Error.FileNotFound",
-        "org.freedesktop.DBus.Error.NoServer",
-        "org.freedesktop.DBus.Error.NotSupported",
-    ];
-
-    let (keyring::Error::NoStorageAccess(source) | keyring::Error::PlatformFailure(source)) = error else {
-        return None;
-    };
-    match source.downcast_ref::<SecretServiceError>()? {
-        SecretServiceError::NoResult => Some(CredentialStoreProblem::NoDefaultKeyring),
-        SecretServiceError::Locked | SecretServiceError::Prompt => Some(CredentialStoreProblem::Locked),
-        SecretServiceError::Unavailable => Some(CredentialStoreProblem::NotRunning),
-        SecretServiceError::Dbus(dbus_error) => {
-            let name = dbus_error.name()?;
-            let not_running =
-                NOT_RUNNING_DBUS_ERRORS.contains(&name) || name.starts_with("org.freedesktop.DBus.Error.Spawn.");
-            not_running.then_some(CredentialStoreProblem::NotRunning)
-        }
-        _ => None,
-    }
-}
-
-/// macOS Keychain and Windows Credential Manager are always there; their failures stay
-/// plain credential store errors.
-#[cfg(not(target_os = "linux"))]
-fn credential_store_problem(_error: &keyring::Error) -> Option<CredentialStoreProblem> {
-    None
+    fn delete(&self, account: &str) -> Result<(), SecretStoreError>;
 }
 
 /// Where keys are physically kept.
 enum CredentialBackend {
-    /// OS keychain; one entry per provider under `service`.
-    Keychain(Keychain),
+    /// A secret store: the OS keychain in the app, the sealed file in Studio.
+    Store(Box<dyn SecretStore>),
     /// Process memory only (tests).
     InMemory(Mutex<HashMap<ModelProvider, String>>),
 }
@@ -289,11 +233,9 @@ pub struct CredentialStore {
 impl fmt::Debug for CredentialStore {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => formatter
-                .debug_struct("CredentialStore")
-                .field("backend", &"keychain")
-                .field("service", &keychain.service)
-                .finish(),
+            CredentialBackend::Store(store) => {
+                formatter.debug_struct("CredentialStore").field("backend", store).finish()
+            }
             CredentialBackend::InMemory(keys) => {
                 let mut stored_providers: Vec<ModelProvider> = match keys.lock() {
                     Ok(guard) => guard.keys().copied().collect(),
@@ -312,9 +254,9 @@ impl fmt::Debug for CredentialStore {
 
 /// Converts a keychain error into an `AppError` naming the provider and operation only
 /// (or the keyring problem to fix, when it is a known one).
-/// `keyring::Error`'s `Display` never includes the password, so it is safe to include.
-fn keychain_error(operation: &str, provider: ModelProvider, error: &keyring::Error) -> AppError {
-    if let Some(problem) = credential_store_problem(error) {
+/// A [`SecretStoreError`] never includes the value, so it is safe to include.
+fn keychain_error(operation: &str, provider: ModelProvider, error: &SecretStoreError) -> AppError {
+    if let Some(problem) = error.problem {
         return AppError::CredentialStoreUnavailable(problem);
     }
     AppError::Credentials(format!("could not {operation} the {} key: {error}", provider.registry_name()))
@@ -326,21 +268,26 @@ fn model_error(provider: ModelProvider, error: &LlmError) -> AppError {
 
 impl CredentialStore {
     /// Store backed by the OS keychain under [`KEYCHAIN_SERVICE`].
+    #[cfg(feature = "desktop")]
     pub fn keychain() -> Self {
         Self::keychain_for_service(KEYCHAIN_SERVICE)
     }
 
     /// Store backed by the OS keychain under a custom service name.
+    #[cfg(feature = "desktop")]
     fn keychain_for_service(service: &str) -> Self {
         Self::keychain_with_entries(service, keyring::Entry::new)
     }
 
     /// Store backed by a keychain whose entries `open_entry` opens.
-    fn keychain_with_entries(service: &str, open_entry: OpenKeychainEntry) -> Self {
-        Self {
-            backend: CredentialBackend::Keychain(Keychain { service: service.to_owned(), open_entry }),
-            in_memory_workflow_secrets: Mutex::new(HashMap::new()),
-        }
+    #[cfg(feature = "desktop")]
+    fn keychain_with_entries(service: &str, open_entry: keychain::OpenKeychainEntry) -> Self {
+        Self::with_store(Box::new(keychain::Keychain::new(service, open_entry)))
+    }
+
+    /// Store backed by `store` (Graphrt Studio's sealed file, or the keychain).
+    pub fn with_store(store: Box<dyn SecretStore>) -> Self {
+        Self { backend: CredentialBackend::Store(store), in_memory_workflow_secrets: Mutex::new(HashMap::new()) }
     }
 
     /// Store that keeps keys in memory only (tests).
@@ -367,7 +314,7 @@ impl CredentialStore {
             return Err(AppError::InvalidInput("API key is empty".into()));
         }
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => keychain
+            CredentialBackend::Store(keychain) => keychain
                 .save(provider.registry_name(), api_key)
                 .map_err(|error| keychain_error("save", provider, &error)),
             CredentialBackend::InMemory(keys) => {
@@ -380,7 +327,7 @@ impl CredentialStore {
     /// Removes a key; succeeds if none was stored.
     pub fn delete_api_key(&self, provider: ModelProvider) -> AppResult<()> {
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.delete(provider.registry_name()).map_err(|error| keychain_error("delete", provider, &error))
             }
             CredentialBackend::InMemory(keys) => {
@@ -396,7 +343,7 @@ impl CredentialStore {
             return Ok(None);
         }
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.read(provider.registry_name()).map_err(|error| keychain_error("read", provider, &error))
             }
             CredentialBackend::InMemory(keys) => Ok(lock_keys(keys)?.get(&provider).cloned()),
@@ -432,7 +379,7 @@ impl CredentialStore {
             return Err(AppError::InvalidInput(format!("the value for {name} is empty")));
         }
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => keychain
+            CredentialBackend::Store(keychain) => keychain
                 .save(&workflow_secret_account(name), value)
                 .map_err(|error| secret_keychain_error("save", name, &error)),
             CredentialBackend::InMemory(_) => {
@@ -446,7 +393,7 @@ impl CredentialStore {
     pub fn delete_workflow_secret(&self, name: &str) -> AppResult<()> {
         validate_workflow_secret_name(name)?;
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => keychain
+            CredentialBackend::Store(keychain) => keychain
                 .delete(&workflow_secret_account(name))
                 .map_err(|error| secret_keychain_error("delete", name, &error)),
             CredentialBackend::InMemory(_) => {
@@ -460,7 +407,7 @@ impl CredentialStore {
     pub(crate) fn read_workflow_secret(&self, name: &str) -> AppResult<Option<String>> {
         validate_workflow_secret_name(name)?;
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => keychain
+            CredentialBackend::Store(keychain) => keychain
                 .read(&workflow_secret_account(name))
                 .map_err(|error| secret_keychain_error("read", name, &error)),
             CredentialBackend::InMemory(_) => Ok(lock_secrets(&self.in_memory_workflow_secrets)?.get(name).cloned()),
@@ -523,7 +470,7 @@ impl CredentialStore {
             return Err(AppError::InvalidInput(format!("the value for {variable} is empty")));
         }
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.save(&account, value).map_err(|error| secret_keychain_error("save", variable, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -537,7 +484,7 @@ impl CredentialStore {
     pub fn delete_plugin_config(&self, plugin: &str, variable: &str) -> AppResult<()> {
         let account = plugin_config_account(plugin, variable)?;
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.delete(&account).map_err(|error| secret_keychain_error("delete", variable, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -552,7 +499,7 @@ impl CredentialStore {
     pub(crate) fn read_plugin_config(&self, plugin: &str, variable: &str) -> AppResult<Option<String>> {
         let account = plugin_config_account(plugin, variable)?;
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.read(&account).map_err(|error| secret_keychain_error("read", variable, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -579,7 +526,7 @@ impl CredentialStore {
             return Err(AppError::InvalidInput("the value is empty".into()));
         }
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.save(&account, value).map_err(|error| secret_keychain_error("save", name, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -593,7 +540,7 @@ impl CredentialStore {
     pub fn delete_deploy_secret(&self, name: &str) -> AppResult<()> {
         let account = deploy_secret_account(name)?;
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.delete(&account).map_err(|error| secret_keychain_error("delete", name, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -608,7 +555,7 @@ impl CredentialStore {
     pub(crate) fn read_deploy_secret(&self, name: &str) -> AppResult<Option<String>> {
         let account = deploy_secret_account(name)?;
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.read(&account).map_err(|error| secret_keychain_error("read", name, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -634,7 +581,7 @@ impl CredentialStore {
             return Err(AppError::InvalidInput("the value is empty".into()));
         }
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.save(&account, value).map_err(|error| secret_keychain_error("save", name, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -648,7 +595,7 @@ impl CredentialStore {
     pub(crate) fn delete_collab_secret(&self, name: &str) -> AppResult<()> {
         let account = collab_secret_account(name)?;
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.delete(&account).map_err(|error| secret_keychain_error("delete", name, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -662,7 +609,7 @@ impl CredentialStore {
     pub(crate) fn read_collab_secret(&self, name: &str) -> AppResult<Option<String>> {
         let account = collab_secret_account(name)?;
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.read(&account).map_err(|error| secret_keychain_error("read", name, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -685,7 +632,7 @@ impl CredentialStore {
             return Err(AppError::InvalidInput("the value is empty".into()));
         }
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.save(&account, value).map_err(|error| secret_keychain_error("save", name, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -699,7 +646,7 @@ impl CredentialStore {
     pub fn delete_channel_secret(&self, name: &str) -> AppResult<()> {
         let account = channel_secret_account(name)?;
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.delete(&account).map_err(|error| secret_keychain_error("delete", name, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -714,7 +661,7 @@ impl CredentialStore {
     pub(crate) fn read_channel_secret(&self, name: &str) -> AppResult<Option<String>> {
         let account = channel_secret_account(name)?;
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.read(&account).map_err(|error| secret_keychain_error("read", name, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -737,7 +684,7 @@ impl CredentialStore {
             return Err(AppError::InvalidInput("the value is empty".into()));
         }
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.save(&account, value).map_err(|error| secret_keychain_error("save", &account, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -751,7 +698,7 @@ impl CredentialStore {
     pub fn delete_knowledge_secret(&self, source_id: &str, name: &str) -> AppResult<()> {
         let account = knowledge_secret_account(source_id, name)?;
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.delete(&account).map_err(|error| secret_keychain_error("delete", &account, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -766,7 +713,7 @@ impl CredentialStore {
     pub(crate) fn read_knowledge_secret(&self, source_id: &str, name: &str) -> AppResult<Option<String>> {
         let account = knowledge_secret_account(source_id, name)?;
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.read(&account).map_err(|error| secret_keychain_error("read", &account, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -788,7 +735,7 @@ impl CredentialStore {
             return Err(AppError::InvalidInput("the value is empty".into()));
         }
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.save(&account, value).map_err(|error| secret_keychain_error("save", &account, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -802,7 +749,7 @@ impl CredentialStore {
     pub fn delete_mcp_oauth(&self, server: &str, part: McpOAuthPart) -> AppResult<()> {
         let account = mcp_oauth_account(server, part)?;
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.delete(&account).map_err(|error| secret_keychain_error("delete", &account, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -816,7 +763,7 @@ impl CredentialStore {
     pub(crate) fn read_mcp_oauth(&self, server: &str, part: McpOAuthPart) -> AppResult<Option<String>> {
         let account = mcp_oauth_account(server, part)?;
         match &self.backend {
-            CredentialBackend::Keychain(keychain) => {
+            CredentialBackend::Store(keychain) => {
                 keychain.read(&account).map_err(|error| secret_keychain_error("read", &account, &error))
             }
             CredentialBackend::InMemory(_) => {
@@ -959,9 +906,9 @@ fn workflow_secret_account(name: &str) -> String {
 }
 
 /// Names the secret and operation only (or the keyring problem to fix, when it is a known
-/// one); `keyring::Error` never includes the value.
-fn secret_keychain_error(operation: &str, name: &str, error: &keyring::Error) -> AppError {
-    if let Some(problem) = credential_store_problem(error) {
+/// one); a [`SecretStoreError`] never includes the value.
+fn secret_keychain_error(operation: &str, name: &str, error: &SecretStoreError) -> AppError {
+    if let Some(problem) = error.problem {
         return AppError::CredentialStoreUnavailable(problem);
     }
     AppError::Credentials(format!("could not {operation} the secret {name}: {error}"))
@@ -1352,8 +1299,11 @@ mod tests {
         assert!(!debug_output.contains(SECRET_KEY), "{debug_output}");
         assert!(debug_output.contains("Openai"), "{debug_output}");
 
-        let keychain_debug = format!("{:?}", CredentialStore::keychain());
-        assert!(keychain_debug.contains(KEYCHAIN_SERVICE), "{keychain_debug}");
+        #[cfg(feature = "desktop")]
+        {
+            let keychain_debug = format!("{:?}", CredentialStore::keychain());
+            assert!(keychain_debug.contains(KEYCHAIN_SERVICE), "{keychain_debug}");
+        }
     }
 
     #[test]
@@ -1435,7 +1385,7 @@ mod tests {
 
     /// The Secret Service states that broke a fresh Linux install: each fake keychain
     /// fails every call with the exact error `keyring` returns in that state.
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
     mod unusable_keyring {
         use dbus_secret_service::Error as SecretServiceError;
 
@@ -1469,14 +1419,14 @@ mod tests {
             Ok(keyring::Entry::new_with_credential(Box::new(FailingCredential { error })))
         }
 
-        fn store_failing_with(open_entry: OpenKeychainEntry) -> CredentialStore {
+        fn store_failing_with(open_entry: keychain::OpenKeychainEntry) -> CredentialStore {
             CredentialStore::keychain_with_entries("dev.graphrt.desktop.test", open_entry)
         }
 
-        const NO_DEFAULT_COLLECTION: OpenKeychainEntry = |_, _| failing_entry(no_default_collection);
-        const NO_SECRET_SERVICE: OpenKeychainEntry = |_, _| failing_entry(no_secret_service);
-        const LOCKED_COLLECTION: OpenKeychainEntry = |_, _| failing_entry(locked_collection);
-        const UNKNOWN_FAILURE: OpenKeychainEntry = |_, _| failing_entry(unknown_failure);
+        const NO_DEFAULT_COLLECTION: keychain::OpenKeychainEntry = |_, _| failing_entry(no_default_collection);
+        const NO_SECRET_SERVICE: keychain::OpenKeychainEntry = |_, _| failing_entry(no_secret_service);
+        const LOCKED_COLLECTION: keychain::OpenKeychainEntry = |_, _| failing_entry(locked_collection);
+        const UNKNOWN_FAILURE: keychain::OpenKeychainEntry = |_, _| failing_entry(unknown_failure);
 
         /// GNOME Keyring on a fresh install: the service answers, but the `default`
         /// alias points to no collection.
@@ -1607,6 +1557,7 @@ mod tests {
     }
 
     /// Touches the real OS keychain (may show a permission prompt); run with `--ignored`.
+    #[cfg(feature = "desktop")]
     #[test]
     #[ignore]
     fn keychain_round_trip() {

@@ -35,20 +35,28 @@ pub mod keep_awake;
 pub mod notify;
 pub mod onboarding_tour;
 pub mod run_limits;
+#[cfg(feature = "desktop")]
 pub mod tray;
 pub mod ui_language;
+#[cfg(feature = "desktop")]
 pub mod updater;
+#[cfg(feature = "desktop")]
 pub mod window;
 
 use std::fmt;
 use std::sync::Arc;
 
+#[cfg(feature = "desktop")]
 use tauri::{AppHandle, Manager};
 
+#[cfg(feature = "desktop")]
 use self::app_settings::AppSettings;
+#[cfg(feature = "desktop")]
 use self::keep_awake::KeepAwake;
 use crate::engine::{RunEventPayload, RunEventSink};
+#[cfg(feature = "desktop")]
 use crate::state::AppState;
+#[cfg(feature = "desktop")]
 use crate::storage::models::{RunFilter, RunStatus};
 
 /// Called after every run status change.
@@ -82,17 +90,20 @@ impl RunEventSink for RunActivitySink {
     }
 }
 
+#[cfg(feature = "desktop")]
 /// The app's [`RunStatusListener`]: refreshes the tray menu and the keep-awake assertion.
 pub fn desktop_status_listener(app_handle: AppHandle) -> RunStatusListener {
     Arc::new(move |_payload| refresh_desktop_state(&app_handle))
 }
 
+#[cfg(feature = "desktop")]
 /// Re-reads storage and updates the tray menu and the keep-awake assertion.
 pub fn refresh_desktop_state(app_handle: &AppHandle) {
     tray::refresh_tray(app_handle);
     update_keep_awake(app_handle);
 }
 
+#[cfg(feature = "desktop")]
 fn update_keep_awake(app_handle: &AppHandle) {
     let (Some(state), Some(keep_awake)) = (app_handle.try_state::<AppState>(), app_handle.try_state::<KeepAwake>())
     else {
@@ -110,6 +121,7 @@ fn update_keep_awake(app_handle: &AppHandle) {
     keep_awake.update(keep_awake::should_keep_awake(&settings, running_run_count), settings.keep_awake_only_on_power);
 }
 
+#[cfg(feature = "desktop")]
 /// Applies settings that live outside the database: launch at login, the tray
 /// icon's visibility and the keep-awake assertion.
 pub fn apply_settings(app_handle: &AppHandle, settings: &AppSettings) {
@@ -117,7 +129,7 @@ pub fn apply_settings(app_handle: &AppHandle, settings: &AppSettings) {
     refresh_desktop_state(app_handle);
 }
 
-#[cfg(desktop)]
+#[cfg(all(feature = "desktop", desktop))]
 fn apply_launch_at_login(app_handle: &AppHandle, open_at_login: bool) {
     use tauri_plugin_autostart::ManagerExt;
 
@@ -132,9 +144,10 @@ fn apply_launch_at_login(app_handle: &AppHandle, open_at_login: bool) {
     }
 }
 
-#[cfg(not(desktop))]
+#[cfg(all(feature = "desktop", not(desktop)))]
 fn apply_launch_at_login(_app_handle: &AppHandle, _open_at_login: bool) {}
 
+#[cfg(feature = "desktop")]
 /// Registers the plugins this module uses on the builder.
 pub fn register_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     let builder = builder.plugin(tauri_plugin_notification::init());
@@ -147,6 +160,7 @@ pub fn register_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<t
     updater::register_plugins(builder)
 }
 
+#[cfg(feature = "desktop")]
 /// Creates the tray icon and keep-awake state. Call from `setup` after `AppState` is managed.
 ///
 /// A tray icon that cannot be created (e.g. a Linux desktop without the
@@ -169,6 +183,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "desktop")]
 /// Handles app-level run events: Dock click shows the window (macOS); exit releases the assertion.
 pub fn handle_run_event(app_handle: &AppHandle, event: tauri::RunEvent) {
     match event {
@@ -191,6 +206,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::storage::models::RunStatus;
 
     #[derive(Debug, Default)]
     struct CountingSink {

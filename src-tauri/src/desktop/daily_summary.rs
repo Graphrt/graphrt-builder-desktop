@@ -29,7 +29,7 @@ const KEY_LAST_SENT_DATE: &str = "app.daily_summary_last_sent";
 
 /// Starts the daily summary loop on the Tauri async runtime.
 pub fn spawn(db: Arc<Database>, notifier: Arc<dyn PlainNotifier>) {
-    tauri::async_runtime::spawn(async move {
+    crate::host::spawn(async move {
         let mut ticker = tokio::time::interval(CHECK_INTERVAL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {

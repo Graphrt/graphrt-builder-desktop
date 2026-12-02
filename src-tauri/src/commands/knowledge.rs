@@ -1,7 +1,7 @@
 //! Knowledge base commands. Indexing runs in the background; progress arrives
 //! as `knowledge-event` Tauri events (see `knowledge::events`).
 
-use tauri::State;
+use crate::host::State;
 
 use crate::error::AppResult;
 use crate::knowledge::models::{
@@ -16,17 +16,17 @@ const DEFAULT_SEARCH_LIMIT: usize = 8;
 /// Passages per page of the passage viewer when the caller does not say.
 const DEFAULT_CHUNK_PAGE: usize = 20;
 
-#[tauri::command]
+#[crate::host::command]
 pub fn list_knowledge_bases(state: State<'_, AppState>) -> AppResult<Vec<KnowledgeBase>> {
     state.knowledge.list_knowledge_bases()
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn get_knowledge_base(state: State<'_, AppState>, knowledge_base_id: String) -> AppResult<KnowledgeBaseDetail> {
     state.knowledge.get_knowledge_base(&knowledge_base_id)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn create_knowledge_base(
     state: State<'_, AppState>,
     name: String,
@@ -35,7 +35,7 @@ pub fn create_knowledge_base(
     state.knowledge.create_knowledge_base(&name, description.as_deref().unwrap_or_default())
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn rename_knowledge_base(
     state: State<'_, AppState>,
     knowledge_base_id: String,
@@ -44,13 +44,13 @@ pub fn rename_knowledge_base(
     state.knowledge.rename_knowledge_base(&knowledge_base_id, &name)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn delete_knowledge_base(state: State<'_, AppState>, knowledge_base_id: String) -> AppResult<()> {
     state.knowledge.delete_knowledge_base(&knowledge_base_id)
 }
 
 /// Adds a file, folder or link and starts indexing it in the background.
-#[tauri::command]
+#[crate::host::command]
 pub fn add_knowledge_source(
     state: State<'_, AppState>,
     knowledge_base_id: String,
@@ -62,13 +62,13 @@ pub fn add_knowledge_source(
     Ok(source)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub async fn remove_knowledge_source(state: State<'_, AppState>, source_id: String) -> AppResult<()> {
     state.knowledge.remove_source(&source_id).await
 }
 
 /// Re-reads every source in the background; unchanged files are skipped.
-#[tauri::command]
+#[crate::host::command]
 pub fn sync_knowledge_base(state: State<'_, AppState>, knowledge_base_id: String) -> AppResult<KnowledgeBase> {
     let knowledge_base = state.knowledge.knowledge_base_summary(&knowledge_base_id)?;
     state.knowledge.spawn_sync(knowledge_base_id);
@@ -76,7 +76,7 @@ pub fn sync_knowledge_base(state: State<'_, AppState>, knowledge_base_id: String
 }
 
 /// Saves settings; a new embedding model re-indexes in the background.
-#[tauri::command]
+#[crate::host::command]
 pub async fn update_knowledge_settings(
     state: State<'_, AppState>,
     knowledge_base_id: String,
@@ -90,7 +90,7 @@ pub async fn update_knowledge_settings(
 }
 
 /// Searches the given knowledge bases (all when omitted), best match first.
-#[tauri::command]
+#[crate::host::command]
 pub async fn search_knowledge(
     state: State<'_, AppState>,
     query: String,
@@ -103,7 +103,7 @@ pub async fn search_knowledge(
 /// Adds a source that syncs from a web site, an API, Google Drive, Notion or
 /// SharePoint, and starts its first sync in the background. Credentials go to
 /// the keychain and are never sent back.
-#[tauri::command]
+#[crate::host::command]
 pub fn add_knowledge_connector_source(
     state: State<'_, AppState>,
     knowledge_base_id: String,
@@ -112,7 +112,7 @@ pub fn add_knowledge_connector_source(
     let added = state.knowledge.add_connector_source(&knowledge_base_id, source)?;
     let knowledge = state.knowledge.clone();
     let source_id = added.id.clone();
-    tauri::async_runtime::spawn(async move {
+    crate::host::spawn(async move {
         if let Err(error) = knowledge.sync_sources(&knowledge_base_id, &[source_id]).await {
             log::warn!("first sync of a knowledge connector failed: {error}");
         }
@@ -121,7 +121,7 @@ pub fn add_knowledge_connector_source(
 }
 
 /// Changes when a connector source syncs by itself.
-#[tauri::command]
+#[crate::host::command]
 pub fn set_knowledge_source_schedule(
     state: State<'_, AppState>,
     source_id: String,
@@ -131,12 +131,12 @@ pub fn set_knowledge_source_schedule(
 }
 
 /// "Sync now" on one source, in the background (progress arrives as `knowledge-event`s).
-#[tauri::command]
+#[crate::host::command]
 pub fn sync_knowledge_source(state: State<'_, AppState>, source_id: String) -> AppResult<KnowledgeSource> {
     let source = state.knowledge.source(&source_id)?;
     let knowledge = state.knowledge.clone();
     let (knowledge_base_id, id) = (source.knowledge_base_id.clone(), source.id.clone());
-    tauri::async_runtime::spawn(async move {
+    crate::host::spawn(async move {
         if let Err(error) = knowledge.sync_sources(&knowledge_base_id, &[id]).await {
             log::warn!("knowledge source sync failed: {error}");
         }
@@ -146,7 +146,7 @@ pub fn sync_knowledge_source(state: State<'_, AppState>, source_id: String) -> A
 
 /// Whether Google Drive or SharePoint can be signed in to with the app's own
 /// registration, and what an own registration needs.
-#[tauri::command]
+#[crate::host::command]
 pub fn knowledge_connector_sign_in_setup(
     provider: crate::knowledge::connectors::OAuthProvider,
 ) -> crate::knowledge::connector_oauth::ProviderSetup {
@@ -155,7 +155,7 @@ pub fn knowledge_connector_sign_in_setup(
 
 /// Signs in to Google Drive or SharePoint / OneDrive in the browser (read only
 /// access). Returns an id to pass with the new source; tokens stay in the backend.
-#[tauri::command]
+#[crate::host::command]
 pub async fn sign_in_knowledge_connector(
     provider: crate::knowledge::connectors::OAuthProvider,
     client: Option<crate::knowledge::connector_oauth::ClientChoice>,
@@ -171,14 +171,14 @@ pub async fn sign_in_knowledge_connector(
 }
 
 /// The indexed documents of a source (one for a file or link, every file of a folder).
-#[tauri::command]
+#[crate::host::command]
 pub fn list_knowledge_documents(state: State<'_, AppState>, source_id: String) -> AppResult<Vec<KnowledgeDocument>> {
     state.knowledge.list_source_documents(&source_id)
 }
 
 /// One page of a document's passages in document order, optionally filtered by words,
 /// or the page holding passage `focus_chunk_id` ("Show in Indexing results").
-#[tauri::command]
+#[crate::host::command]
 pub async fn list_knowledge_chunks(
     state: State<'_, AppState>,
     source_id: String,
@@ -203,7 +203,7 @@ pub async fn list_knowledge_chunks(
 
 /// "Test retrieval": the passages an agent would get from one knowledge base for
 /// `query`, ranked, with the search mode used. `top_k` defaults to "Passages per answer".
-#[tauri::command]
+#[crate::host::command]
 pub async fn preview_knowledge_retrieval(
     state: State<'_, AppState>,
     knowledge_base_id: String,

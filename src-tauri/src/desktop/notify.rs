@@ -9,6 +9,8 @@
 //!
 //! The app's notifier is [`TauriRunNotifier`]; clicking a notification shows
 //! the main window and emits [`OPEN_RUN_EVENT`] so the frontend opens the run.
+// Parts of this file only exist in the desktop app; Graphrt Studio builds the rest.
+#![cfg_attr(not(feature = "desktop"), allow(unused_imports))]
 
 use std::collections::HashMap;
 use std::fmt;
@@ -16,7 +18,9 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
+#[cfg(feature = "desktop")]
 use tauri::{AppHandle, Emitter};
+#[cfg(feature = "desktop")]
 use tauri_plugin_notification::NotificationExt;
 
 use super::app_settings::AppSettings;
@@ -132,6 +136,7 @@ fn describe_run(strings: UiStrings, agent_name: &str, run: &Run, status: RunStat
     RunNotification { title: strings.failed_title(agent_name), body, target }
 }
 
+#[cfg(feature = "desktop")]
 /// Shows notifications through `tauri-plugin-notification` and remembers which
 /// run each one is about, so a click can open it.
 #[derive(Clone)]
@@ -141,15 +146,18 @@ pub struct TauriRunNotifier {
     next_notification_id: Arc<AtomicI32>,
 }
 
+#[cfg(feature = "desktop")]
 impl fmt::Debug for TauriRunNotifier {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("TauriRunNotifier").finish_non_exhaustive()
     }
 }
 
+#[cfg(feature = "desktop")]
 /// Clicks are only remembered for this many recent notifications.
 const REMEMBERED_NOTIFICATIONS: usize = 200;
 
+#[cfg(feature = "desktop")]
 impl TauriRunNotifier {
     /// Creates the notifier and registers the click handler (once per app).
     pub fn install(app_handle: AppHandle) -> Self {
@@ -199,6 +207,7 @@ impl TauriRunNotifier {
     }
 }
 
+#[cfg(feature = "desktop")]
 impl RunNotifier for TauriRunNotifier {
     fn notify(&self, notification: RunNotification) {
         let notification_id = self.next_notification_id.fetch_add(1, Ordering::Relaxed);
@@ -217,6 +226,7 @@ impl RunNotifier for TauriRunNotifier {
     }
 }
 
+#[cfg(feature = "desktop")]
 impl PlainNotifier for TauriRunNotifier {
     /// The id is not remembered as a run target, so a click only shows the window.
     fn notify_plain(&self, title: String, body: String) {

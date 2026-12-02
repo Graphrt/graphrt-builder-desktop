@@ -75,7 +75,7 @@ pub(crate) fn spawn(collab: Weak<Collab>, agent_id: String, link: Link) -> Sessi
     let (focus, focus_rx) = mpsc::unbounded_channel();
     let snapshot = Arc::new(Mutex::new(Snapshot { connection: "connecting".into(), ..Snapshot::default() }));
     let shared = Arc::clone(&snapshot);
-    tauri::async_runtime::spawn(async move {
+    crate::host::spawn(async move {
         if let Err(error) = run(collab, &agent_id, link, stopped, focus_rx, &shared).await {
             eprintln!("warning: collab: the session of {agent_id} ended: {error}");
             if let Ok(mut snapshot) = shared.lock() {

@@ -1,7 +1,7 @@
 //! Skills commands (the Skills page and its wizards). Logic lives in `crate::skills` and
 //! `crate::agent_graph::skills`; these only gather what it reads from the app.
 
-use tauri::State;
+use crate::host::State;
 
 use crate::agent_graph::skills::{self as agent_skills, AgentSkills};
 use crate::agent_graph::{self, GraphContext};
@@ -12,19 +12,19 @@ use crate::skills::models::{
 };
 use crate::state::AppState;
 
-#[tauri::command]
+#[crate::host::command]
 pub fn list_installed_skills(state: State<'_, AppState>) -> AppResult<Vec<InstalledSkill>> {
     state.skills.list_installed()
 }
 
 /// The catalog's skills with their install state (`refresh` fetches the catalog again).
-#[tauri::command]
+#[crate::host::command]
 pub async fn list_skill_catalog(state: State<'_, AppState>, refresh: Option<bool>) -> AppResult<SkillCatalog> {
     state.skills.catalog(refresh.unwrap_or(false)).await
 }
 
 /// Downloads and checks a catalog skill for the confirmation screens; installs nothing.
-#[tauri::command]
+#[crate::host::command]
 pub async fn review_catalog_skill(state: State<'_, AppState>, name: String) -> AppResult<SkillReview> {
     state.skills.review_catalog_skill(name.trim()).await
 }
@@ -32,7 +32,7 @@ pub async fn review_catalog_skill(state: State<'_, AppState>, name: String) -> A
 /// Installs a catalog skill as reviewed (`review_id` from the review) with exactly the
 /// tools in `permissions`. `accept_findings` is the person's second confirmation of a
 /// finding that blocks.
-#[tauri::command]
+#[crate::host::command]
 pub async fn install_catalog_skill(
     state: State<'_, AppState>,
     name: String,
@@ -44,25 +44,25 @@ pub async fn install_catalog_skill(
 }
 
 /// Asks the person's model to draft a skill from plain words or an example conversation.
-#[tauri::command]
+#[crate::host::command]
 pub async fn draft_skill(state: State<'_, AppState>, source: SkillDraftSource) -> AppResult<SkillDraftView> {
     state.skills.draft_skill(&source).await
 }
 
 /// A skill written in the app as its editor shows it, to change it and save it again.
-#[tauri::command]
+#[crate::host::command]
 pub fn get_authored_skill_draft(state: State<'_, AppState>, name: String) -> AppResult<SkillDraftView> {
     state.skills.authored_draft(name.trim())
 }
 
 /// Checks the draft as the person left it, for the confirmation screens.
-#[tauri::command]
+#[crate::host::command]
 pub fn review_authored_skill(state: State<'_, AppState>, input: AuthoredSkillInput) -> AppResult<SkillReview> {
     state.skills.review_authored_skill(&input)
 }
 
 /// Installs the draft, as reviewed.
-#[tauri::command]
+#[crate::host::command]
 pub fn install_authored_skill(
     state: State<'_, AppState>,
     input: AuthoredSkillInput,
@@ -74,7 +74,7 @@ pub fn install_authored_skill(
 }
 
 /// Replaces what an installed skill may use.
-#[tauri::command]
+#[crate::host::command]
 pub fn set_skill_permissions(
     state: State<'_, AppState>,
     name: String,
@@ -83,13 +83,13 @@ pub fn set_skill_permissions(
     state.skills.set_permissions(name.trim(), &permissions)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn set_skill_enabled(state: State<'_, AppState>, name: String, enabled: bool) -> AppResult<InstalledSkill> {
     state.skills.set_enabled(name.trim(), enabled)
 }
 
 /// Takes the skill off every agent that uses it, then removes it.
-#[tauri::command]
+#[crate::host::command]
 pub fn remove_skill(state: State<'_, AppState>, name: String) -> AppResult<()> {
     let name = name.trim();
     state.skills.installed(name)?;
@@ -98,14 +98,14 @@ pub fn remove_skill(state: State<'_, AppState>, name: String) -> AppResult<()> {
 }
 
 /// Every agent with its steps that can use skills.
-#[tauri::command]
+#[crate::host::command]
 pub fn list_agent_skills(state: State<'_, AppState>) -> AppResult<Vec<AgentSkills>> {
     with_skill_context(|context| agent_skills::list_agent_skills(&state.db, context))
 }
 
 /// Sets the skills of one step of an agent (a new version of the agent). Every skill must
 /// be installed.
-#[tauri::command]
+#[crate::host::command]
 pub fn set_agent_step_skills(
     state: State<'_, AppState>,
     agent_id: String,

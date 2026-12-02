@@ -37,10 +37,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use crate::host::EventHandle;
 use graphrt_cli::devices::Devices;
 use graphrt_cli::notify::webpush::WebPush;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
 
 pub use self::audit::Activity;
 use self::audit::{ActivityKind, ActivityLog};
@@ -128,11 +128,11 @@ pub trait PhoneAccessEvents: Send + Sync + std::fmt::Debug {
 /// Sends [`PHONE_ACCESS_EVENT`] to every window.
 #[derive(Debug)]
 pub struct TauriPhoneAccessEvents {
-    app_handle: AppHandle,
+    app_handle: EventHandle,
 }
 
 impl TauriPhoneAccessEvents {
-    pub fn new(app_handle: AppHandle) -> Self {
+    pub fn new(app_handle: EventHandle) -> Self {
         Self { app_handle }
     }
 }
@@ -170,7 +170,7 @@ struct Plan {
 #[derive(Debug)]
 struct Running {
     plan: Plan,
-    task: tauri::async_runtime::JoinHandle<()>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -269,7 +269,7 @@ impl PhoneAccess {
     /// Starts serving at app start when the person had it on, and watches the network.
     pub fn spawn(self: &Arc<Self>) {
         let access = Arc::clone(self);
-        tauri::async_runtime::spawn(async move {
+        crate::host::spawn(async move {
             if access.settings().enabled {
                 access.apply().await;
             }
@@ -459,7 +459,7 @@ impl PhoneAccess {
         });
         let app = server::router(context).into_make_service_with_connect_info::<SocketAddr>();
         log::info!("phone access: serving {} on {}", plan.address, plan.bind);
-        let task = tauri::async_runtime::spawn(async move {
+        let task = crate::host::spawn(async move {
             if let Err(error) = axum::serve(listener, app).await {
                 log::warn!("phone access: the server stopped: {error}");
             }
@@ -494,7 +494,7 @@ impl PhoneAccess {
     /// None today; the signature matches the build without Phone access.
     pub async fn status(&self) -> AppResult<PhoneAccessStatus> {
         let settings = self.settings();
-        let serving = self.running.lock().await.as_ref().is_some_and(|running| !running.task.inner().is_finished());
+        let serving = self.running.lock().await.as_ref().is_some_and(|running| !running.task.is_finished());
         let snapshot = self.snapshot.lock().map(|snapshot| snapshot.clone()).unwrap_or_default();
         let tailscale = match TailscaleCli::find() {
             Some(cli) => cli.status().await,
