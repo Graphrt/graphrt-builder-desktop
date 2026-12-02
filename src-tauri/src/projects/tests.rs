@@ -398,3 +398,83 @@ async fn the_check_lists_every_plugin_the_workflows_need_and_where_it_comes_from
         summary.problems
     );
 }
+
+/// A report's quality checks as `rule-check` steps, like the monthly business review projects
+/// written for the graphrt CLI (graphrt 0.10+): the main workflow and the sub workflow it runs.
+const REPORT_QC: &str = r#"version: "1"
+name: report-qc
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: facts, type: json }
+    - id: qc
+      type: rule-check
+      values: { facts: [start, facts] }
+      rules:
+        - id: unknown_market
+          for_each: facts.markets
+          when: item.revenue is number and item.revenue < 0
+          severity: error
+          section: "{{ item.name }}"
+          message: "{{ item.name }} has negative revenue ({{ item.revenue | number(0) }})."
+    - id: summary
+      type: workflow
+      workflow: qc-summary
+      inputs: { facts: "{{#start.facts#}}" }
+    - id: end
+      type: end
+      outputs:
+        - { variable: passed, value_selector: [qc, passed] }
+        - { variable: summary, value_selector: [summary, passed] }
+  edges:
+    - { source: start, target: qc }
+    - { source: qc, target: summary }
+    - { source: summary, target: end }
+"#;
+
+const SUMMARY_QC: &str = r#"version: "1"
+name: qc-summary
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: facts, type: json }
+    - id: checks
+      type: rule-check
+      values: { facts: [start, facts] }
+      rules:
+        - id: few_orders
+          when: facts.orders is number and facts.orders < 30
+          message: "Only {{ facts.orders }} orders this month."
+    - id: end
+      type: end
+      outputs:
+        - { variable: passed, value_selector: [checks, passed] }
+  edges:
+    - { source: start, target: checks }
+    - { source: checks, target: end }
+"#;
+
+/// graphrt Desktop 0.3.1 refused these projects ("unknown node type `rule-check`"): its
+/// graphrt was built without the `rule-check` feature. The import check compiles with the
+/// registry runs use, so it must know every node kind of the graphrt CLI's workflows.
+#[test]
+fn a_project_with_rule_check_steps_can_be_imported() {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("report");
+    std::fs::create_dir_all(root.join("workflows")).unwrap();
+    std::fs::write(root.join("workflows/mbr.yaml"), REPORT_QC).unwrap();
+    std::fs::write(root.join("workflows/qc-summary.yaml"), SUMMARY_QC).unwrap();
+    let plugins = Fixture::new();
+    let (db, credentials) = (Database::open_in_memory().unwrap(), CredentialStore::in_memory());
+
+    let summary = inspect(&text(&root), None, &plugins.service, &credentials, &db).unwrap();
+
+    assert_eq!(summary.main.map(|main| main.file), Some("workflows/mbr.yaml".to_owned()));
+    assert_eq!(summary.sub_workflows, ["qc-summary"]);
+    assert_eq!(summary.problems, Vec::<String>::new());
+    assert!(crate::flow::has_rule_check_node(), "the app's graphrt runs `rule-check` steps");
+}
