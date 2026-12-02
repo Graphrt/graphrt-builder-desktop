@@ -36,6 +36,7 @@ pub mod events;
 pub(crate) mod host;
 mod icons;
 mod install;
+mod marketplace;
 pub mod models;
 pub(crate) mod operations;
 mod optional_settings;
@@ -61,7 +62,7 @@ pub mod tool_approvals;
 pub(crate) mod tests;
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
@@ -73,6 +74,7 @@ use display_name::resolve_display_name;
 use download::{require_https, Downloader, ProgressCallback};
 use events::PluginEventSink;
 use host::{build_snapshot, HostInputs, PluginSnapshot, PluginState, SharedSnapshot};
+pub use marketplace::DEFAULT_MARKETPLACE_URL;
 use models::{
     InstallRecord, InstalledPlugin, McpServerSummary, PluginActionResult, PluginEvent, PluginInstallStage,
     PluginPermissions, PluginTemplateInfo, SettingDeclaration,
@@ -192,6 +194,9 @@ pub struct PluginService {
     /// This app's version, compared with a catalog entry's `min_app_version`
     /// (see [`app_requirement`]); tests set another one.
     app_version: String,
+    /// The plugin marketplace read before the static index (see [`marketplace`]); `None`
+    /// reads only the static index.
+    marketplace: Option<marketplace::MarketplaceSource>,
 }
 
 impl std::fmt::Debug for PluginService {
@@ -212,6 +217,16 @@ impl PluginService {
         Self::with_catalog_keys(config, catalog_signature::CatalogKeys::built_in())
     }
 
+    /// Reads the catalog from the plugin marketplace at `base_url` first (the static index
+    /// stays the fallback), and allows its `/blobs/` for icons and detail files.
+    pub(crate) fn with_marketplace(mut self, base_url: &str) -> Self {
+        let app_data_dir = self.catalog_files.v2.parent().map(Path::to_path_buf).unwrap_or_default();
+        let source = marketplace::MarketplaceSource::new(base_url, &app_data_dir);
+        self.catalog_files.asset_prefixes.push(source.blob_prefix());
+        self.marketplace = Some(source);
+        self
+    }
+
     /// The same service as an app of `app_version` would run it.
     #[cfg(test)]
     pub(crate) fn with_app_version(mut self, app_version: &str) -> Self {
@@ -230,7 +245,7 @@ impl PluginService {
                 v2: config.app_data_dir.join(CATALOG_V2_CACHE_FILE_NAME),
                 v2_marker: config.app_data_dir.join(CATALOG_V2_MARKER_FILE_NAME),
                 newest_seen: config.app_data_dir.join(CATALOG_NEWEST_SEEN_FILE_NAME),
-                asset_prefix: catalog::release_asset_prefix(&config.catalog_url),
+                asset_prefixes: catalog::release_asset_prefix(&config.catalog_url).into_iter().collect(),
                 keys: catalog_keys,
             },
             details: Arc::new(details::DetailStore::new(
@@ -258,6 +273,7 @@ impl PluginService {
             changes: tokio::sync::Mutex::new(()),
             publishes_globally: Arc::new(AtomicBool::new(false)),
             app_version: app_requirement::APP_VERSION.to_owned(),
+            marketplace: None,
         };
         service.catalog_files.remove_obsolete_v1();
         service.reload();
@@ -824,8 +840,7 @@ impl PluginService {
         }?;
         require_https(&icon_url).ok()?;
         // Install records written before the host check may hold any https link.
-        let prefix = self.catalog_files.asset_prefix.as_deref()?;
-        catalog::is_under_prefix(&icon_url, prefix).then_some(icon_url)
+        catalog::AssetPrefixes(&self.catalog_files.asset_prefixes).allows(&icon_url).then_some(icon_url)
     }
 
     async fn download_icon(&self, icon_url: &str) -> AppResult<Vec<u8>> {

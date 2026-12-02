@@ -33,6 +33,7 @@ use super::catalog::{self, CatalogOrigin, CATALOG_SCHEMA_V2};
 use super::catalog_signature::{self, MAX_SIGNATURE_BYTES, REQUIRE_CATALOG_SIGNATURE};
 use super::details::{self, DetailRef, DetailStore, RetryFailed};
 use super::download::require_https;
+use super::marketplace::MarketplaceFetchError;
 use super::models::{CatalogIndex, CatalogPlugin, PluginCatalog, PluginNodeInfo};
 use super::{active, PluginService, BUILDER_CATALOG_TIMEOUT, CATALOG_TIMEOUT};
 use crate::error::{AppError, AppResult};
@@ -159,7 +160,16 @@ impl PluginService {
     /// The newest saved copy, read and verified once per session catalog (see [`KnownCatalogMemo`]).
     pub(super) fn saved_catalog(&self) -> Option<Arc<CatalogIndex>> {
         memoized(&self.known_catalog_memo.saved, self.known_catalog_memo.generation(), || {
-            self.catalog_files.read_newest().map(Arc::new)
+            let static_copy = self.catalog_files.read_newest_with_time();
+            let marketplace_copy = self.read_saved_marketplace();
+            let newest = match (static_copy, marketplace_copy) {
+                (Some((static_index, static_at)), Some((market_index, market_at))) => {
+                    Some(if market_at >= static_at { market_index } else { static_index })
+                }
+                (Some((index, _)), None) | (None, Some((index, _))) => Some(index),
+                (None, None) => None,
+            };
+            newest.map(Arc::new)
         })
     }
 
@@ -258,8 +268,29 @@ impl PluginService {
         Ok(fetched)
     }
 
+    /// The marketplace's catalog when it is reachable and verifies (see `marketplace`), else
     /// `index-v2.json` when it is usable, else v1 `index.json`; the one used is saved and logged.
     async fn download_index(&self, timeout: Duration) -> AppResult<CatalogIndex> {
+        if let Some(source) = &self.marketplace {
+            match self.download_marketplace_index(source, timeout).await {
+                Ok(index) => {
+                    log::info!(
+                        "plugin catalog: using the marketplace {} ({} plugins)",
+                        source.base_url,
+                        index.plugins.len()
+                    );
+                    self.catalog_files.remember_v2();
+                    return Ok(index);
+                }
+                Err(MarketplaceFetchError::Unavailable(error)) => {
+                    log::info!("plugin catalog: the marketplace is not available ({error}); using the static index");
+                }
+                Err(MarketplaceFetchError::Refused(error)) => {
+                    log::warn!("plugin catalog: {error}; the saved copy is used");
+                    return Err(error);
+                }
+            }
+        }
         if let Some(v2_url) = &self.catalog_v2_url {
             match self
                 .download_and_parse(v2_url, catalog::MAX_CATALOG_V2_BYTES, timeout, catalog::parse_catalog_v2)
@@ -314,7 +345,7 @@ impl PluginService {
             .check_not_rolled_back(index.schema, index.generated_at.as_deref())
             .map_err(IndexError::Signature)?;
         self.catalog_files.save(index.schema, &bytes, signature.as_deref());
-        catalog::restrict_asset_urls(&mut index, self.catalog_files.asset_prefix.as_deref());
+        catalog::restrict_asset_urls(&mut index, &self.catalog_files.asset_prefixes);
         Ok(index)
     }
 

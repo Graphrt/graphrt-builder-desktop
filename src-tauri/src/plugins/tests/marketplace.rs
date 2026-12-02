@@ -1,0 +1,253 @@
+//! The catalog from the plugin marketplace: verified with the shared `graphrt-plugin` checks,
+//! the static index as the fallback when it is unavailable, never when it does not verify.
+//! Documents are signed with the throwaway test key (see `tests.rs`).
+
+use sha2::{Digest, Sha256};
+
+use super::*;
+
+const MARKET: &str = "https://market.example.test";
+
+fn sha_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn sign_with_comment(bytes: &[u8], comment: &str) -> String {
+    let pair = &*TEST_CATALOG_KEY_PAIR;
+    minisign::sign(Some(&pair.pk), &pair.sk, bytes, Some(comment), None).unwrap().into_string()
+}
+
+/// The fixture plugin's catalog entry at `version`, with the real tarball checksum.
+fn entry(version: &str) -> serde_json::Value {
+    let tarball = good_tarball();
+    let index: serde_json::Value = serde_json::from_slice(&catalog_json(
+        version,
+        TARBALL_URL,
+        &super::super::archive::sha256_hex(&tarball),
+        tarball.len(),
+    ))
+    .unwrap();
+    index["plugins"][0].clone()
+}
+
+struct Published {
+    statements: Vec<(String, String)>,
+}
+
+/// Serves a marketplace with these plugin versions (`stable` = the last one), `seq` and yanked versions.
+fn publish_marketplace(fixture: &Fixture, versions: &[&str], seq: u64, yanked: &[&str]) -> Published {
+    let mut pins = serde_json::Map::new();
+    let mut statements = Vec::new();
+    for version in versions {
+        let text = format!(
+            "{}\n",
+            serde_json::json!({"schema": "graphrt.release/1", "kind": "plugin", "name": PLUGIN, "version": version,
+                               "channel": "stable", "published_at": "2026-12-01T00:00:00Z", "entry": entry(version)})
+        );
+        let sha = sha_hex(text.as_bytes());
+        let signature =
+            sign_with_comment(text.as_bytes(), &format!("graphrt release plugin {PLUGIN}@{version} sha256={sha}"));
+        pins.insert((*version).to_owned(), sha.into());
+        statements.push((text, signature));
+    }
+    let yanked: serde_json::Map<String, serde_json::Value> =
+        yanked.iter().map(|version| ((*version).to_owned(), "broken".into())).collect();
+    let head = format!(
+        "{}\n",
+        serde_json::json!({"schema": "graphrt.head/1", "seq": seq, "generated_at": "2026-12-01T00:00:00Z",
+                           "expires_at": "2099-01-01T00:00:00Z",
+                           "plugins": {PLUGIN: {"stable": versions.last(), "beta": null, "statements": pins,
+                                                "yanked": yanked, "deprecated": null}},
+                           "skills": {}})
+    );
+    let head_signature =
+        sign_with_comment(head.as_bytes(), &format!("graphrt head seq={seq} sha256={}", sha_hex(head.as_bytes())));
+    fixture.downloader.serve_raw(
+        &format!("{MARKET}/v1/head"),
+        serde_json::to_vec(&serde_json::json!({"head": head, "signature": head_signature})).unwrap(),
+    );
+    serve_list(fixture, &statements);
+    fixture.downloader.serve_raw(&format!("{MARKET}/v1/skills?limit=200"), br#"{"items": []}"#.to_vec());
+    Published { statements }
+}
+
+fn serve_list(fixture: &Fixture, statements: &[(String, String)]) {
+    let items: Vec<serde_json::Value> = statements
+        .iter()
+        .map(|(statement, signature)| serde_json::json!({"statement": statement, "signature": signature}))
+        .collect();
+    fixture.downloader.serve_raw(
+        &format!("{MARKET}/v1/plugins?limit=200"),
+        serde_json::to_vec(&serde_json::json!({"items": items})).unwrap(),
+    );
+}
+
+fn marketplace_service(fixture: &Fixture) -> PluginService {
+    fixture.restarted().with_marketplace(MARKET)
+}
+
+#[tokio::test]
+async fn the_catalog_comes_from_the_marketplace_when_it_verifies() {
+    let fixture = Fixture::new();
+    fixture.publish("0.9.0", good_tarball());
+    publish_marketplace(&fixture, &["0.9.0", "1.0.0"], 3, &[]);
+    let service = marketplace_service(&fixture);
+
+    let catalog = service.catalog(true).await.unwrap();
+
+    assert!(!catalog.from_cache);
+    assert_eq!(catalog.plugins.len(), 1);
+    assert_eq!(catalog.plugins[0].version, "1.0.0", "the stable pointer, not the static index's 0.9.0");
+    assert_eq!(fixture.downloader.request_count(CATALOG_URL), 0, "the static index is not needed");
+}
+
+#[tokio::test]
+async fn an_unreachable_marketplace_falls_back_to_the_static_index() {
+    let fixture = Fixture::new();
+    fixture.publish("0.9.0", good_tarball());
+    let service = marketplace_service(&fixture);
+
+    let catalog = service.catalog(true).await.unwrap();
+
+    assert!(!catalog.from_cache);
+    assert_eq!(catalog.plugins[0].version, "0.9.0");
+}
+
+#[tokio::test]
+async fn a_statement_that_does_not_verify_never_falls_back() {
+    let fixture = Fixture::new();
+    fixture.publish("0.9.0", good_tarball());
+    let published = publish_marketplace(&fixture, &["1.0.0"], 3, &[]);
+    let (text, signature) = &published.statements[0];
+    serve_list(&fixture, &[(text.replace("Echoes", "Xchoes"), signature.clone())]);
+    let service = marketplace_service(&fixture);
+
+    let error = service.catalog(true).await.unwrap_err();
+
+    assert!(error.to_string().contains("marketplace"), "{error}");
+    assert_eq!(fixture.downloader.request_count(CATALOG_URL), 0);
+}
+
+#[tokio::test]
+async fn an_older_head_is_refused_as_a_rollback() {
+    let fixture = Fixture::new();
+    publish_marketplace(&fixture, &["1.0.0"], 5, &[]);
+    assert!(marketplace_service(&fixture).catalog(true).await.is_ok());
+
+    publish_marketplace(&fixture, &["1.0.0"], 4, &[]);
+    let catalog = marketplace_service(&fixture).catalog(true).await.unwrap();
+
+    assert!(catalog.from_cache, "the saved copy is used");
+    assert!(
+        catalog.fetch_error.as_deref().is_some_and(|error| error.contains("rollback")),
+        "{:?}",
+        catalog.fetch_error
+    );
+}
+
+#[tokio::test]
+async fn a_yanked_version_is_never_offered() {
+    let fixture = Fixture::new();
+    publish_marketplace(&fixture, &["1.0.0"], 3, &["1.0.0"]);
+
+    let catalog = marketplace_service(&fixture).catalog(true).await.unwrap();
+
+    assert!(catalog.plugins.is_empty(), "{:?}", catalog.plugins);
+}
+
+#[tokio::test]
+async fn the_saved_marketplace_catalog_is_verified_again_offline() {
+    let fixture = Fixture::new();
+    publish_marketplace(&fixture, &["1.0.0"], 3, &[]);
+    assert!(marketplace_service(&fixture).catalog(true).await.is_ok());
+    for url in [format!("{MARKET}/v1/head"), format!("{MARKET}/v1/plugins?limit=200")] {
+        fixture.downloader.forget(&url);
+    }
+
+    let catalog = marketplace_service(&fixture).catalog(true).await.unwrap();
+    assert!(catalog.from_cache);
+    assert_eq!(catalog.plugins[0].version, "1.0.0");
+
+    // A saved copy changed on disk no longer verifies.
+    let saved = fixture.app_data.path().join("plugin-catalog-marketplace.json");
+    let text = std::fs::read_to_string(&saved).unwrap().replace("Echoes", "Xchoes");
+    std::fs::write(&saved, text).unwrap();
+    assert!(marketplace_service(&fixture).catalog(true).await.is_err());
+}
+
+#[tokio::test]
+async fn a_marketplace_plugin_installs_from_its_verified_entry() {
+    let fixture = Fixture::new();
+    fixture.downloader.serve(TARBALL_URL, good_tarball());
+    publish_marketplace(&fixture, &["1.0.0"], 3, &[]);
+    let service = marketplace_service(&fixture);
+    service.catalog(true).await.unwrap();
+
+    let installed = service.install(PLUGIN, &echo_catalog_permissions()).await.unwrap();
+
+    assert_eq!(installed.version, "1.0.0");
+}
+
+/// The app's own path against the live service: the real downloader, the built-in keys and
+/// plugins.graphrt.com, installing a small plugin into a temporary folder.
+#[tokio::test]
+#[ignore = "live: reads plugins.graphrt.com and GitHub releases"]
+async fn live_marketplace_catalog_and_install() {
+    let app_data = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let config = PluginServiceConfig {
+        app_data_dir: app_data.path().to_path_buf(),
+        catalog_url: super::super::DEFAULT_CATALOG_URL.to_owned(),
+        db,
+        credentials: Arc::new(CredentialStore::in_memory()),
+        node_runtime: Arc::new(NodeRuntime::new(app_data.path().to_path_buf())),
+        downloader: Arc::new(super::super::download::HttpsDownloader::for_official_catalog().unwrap()),
+        events: Arc::new(RecordedEvents::default()),
+    };
+    let service = PluginService::with_catalog_keys(config, super::super::catalog_signature::CatalogKeys::built_in())
+        .with_marketplace(super::super::DEFAULT_MARKETPLACE_URL);
+
+    let catalog = service.catalog(true).await.unwrap();
+    assert!(!catalog.from_cache, "{:?}", catalog.fetch_error);
+    assert!(catalog.plugins.len() > 100, "{}", catalog.plugins.len());
+    assert!(app_data.path().join("plugin-catalog-marketplace.json").is_file(), "the marketplace was used");
+    let entry = service.catalog_entry("open-meteo").await.unwrap();
+    assert!(entry.icon_url.as_deref().is_some_and(|url| url.starts_with("https://plugins.graphrt.com/blobs/")));
+
+    let installed = service
+        .install("open-meteo", &super::super::models::PluginPermissions::from(&entry.permissions))
+        .await
+        .unwrap();
+    println!("installed {} {} from the marketplace", installed.name, installed.version);
+}
+
+/// The same with a marketplace that cannot be reached: the static index on GitHub is used.
+#[tokio::test]
+#[ignore = "live: reads plugins.graphrt.com and GitHub releases"]
+async fn live_static_index_when_the_marketplace_is_down() {
+    let app_data = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let config = PluginServiceConfig {
+        app_data_dir: app_data.path().to_path_buf(),
+        catalog_url: super::super::DEFAULT_CATALOG_URL.to_owned(),
+        db,
+        credentials: Arc::new(CredentialStore::in_memory()),
+        node_runtime: Arc::new(NodeRuntime::new(app_data.path().to_path_buf())),
+        downloader: Arc::new(super::super::download::HttpsDownloader::for_official_catalog().unwrap()),
+        events: Arc::new(RecordedEvents::default()),
+    };
+    let service = PluginService::with_catalog_keys(config, super::super::catalog_signature::CatalogKeys::built_in())
+        .with_marketplace("https://marketplace.invalid");
+
+    let catalog = service.catalog(true).await.unwrap();
+    assert!(!catalog.from_cache, "{:?}", catalog.fetch_error);
+    assert!(catalog.plugins.len() > 100, "{}", catalog.plugins.len());
+    assert!(!app_data.path().join("plugin-catalog-marketplace.json").exists(), "the static index was used");
+    let entry = service.catalog_entry("open-meteo").await.unwrap();
+
+    let installed = service
+        .install("open-meteo", &super::super::models::PluginPermissions::from(&entry.permissions))
+        .await
+        .unwrap();
+    println!("installed {} {} from the static index", installed.name, installed.version);
+}

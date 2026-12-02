@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use super::catalog::{is_sha256_hex, is_under_prefix};
+use super::catalog::is_sha256_hex;
 use super::download::require_https;
 use super::models::{CatalogPlatformBuild, CatalogPlugin};
 use crate::error::{AppError, AppResult};
@@ -125,10 +125,11 @@ pub(super) fn clean_platform_builds(plugin: &mut CatalogPlugin) {
 
 /// Drops builds whose tarball is not under `prefix` (logged), like the top-level tarball
 /// (see `catalog::restrict_asset_urls`).
-pub(super) fn restrict_platform_builds(plugin: &mut CatalogPlugin, prefix: &str) {
+pub(super) fn restrict_platform_builds(plugin: &mut CatalogPlugin, prefixes: &[String]) {
     let Some(builds) = &mut plugin.platforms else { return };
+    let prefix = super::catalog::AssetPrefixes(prefixes);
     builds.retain(|platform, build| {
-        let allowed = is_under_prefix(&build.tarball_url, prefix);
+        let allowed = prefix.allows(&build.tarball_url);
         if !allowed {
             log::warn!("ignoring the {platform} build of catalog entry `{}`: it is not under {prefix}", plugin.name);
         }
@@ -231,7 +232,7 @@ mod tests {
             "win32-x64": { "tarball_url": "https://evil.test/w.tar.gz", "sha256": "b".repeat(64) }
         });
         let mut index = parse_catalog(&catalog(1, Some(platforms))).unwrap();
-        restrict_asset_urls(&mut index, Some(PREFIX));
+        restrict_asset_urls(&mut index, &[PREFIX.to_owned()]);
         assert_eq!(platform_keys(&index), Some(vec!["linux-x64"]));
         let error = install_artifact(&index.plugins[0], "win32-x64").unwrap_err();
         assert!(error.to_string().contains("has no build for win32-x64 (builds: linux-x64)"), "{error}");

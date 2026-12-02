@@ -181,15 +181,18 @@ fn initialize_app_state(app: &tauri::App) -> Result<AppState, Box<dyn std::error
     // accept the addresses VPN / proxy apps answer with (see `for_official_catalog`).
     let catalog_downloader: Arc<dyn plugins::download::Downloader> =
         Arc::new(plugins::download::HttpsDownloader::for_official_catalog()?);
-    let plugins = Arc::new(plugins::PluginService::new(plugins::PluginServiceConfig {
-        app_data_dir: data_dir.clone(),
-        catalog_url: plugins::DEFAULT_CATALOG_URL.to_owned(),
-        db: db.clone(),
-        credentials: credentials.clone(),
-        node_runtime: node_runtime.clone(),
-        downloader: catalog_downloader,
-        events: Arc::new(plugins::events::TauriPluginEventSink::new(app.handle().clone())),
-    }));
+    let plugins = Arc::new(
+        plugins::PluginService::new(plugins::PluginServiceConfig {
+            app_data_dir: data_dir.clone(),
+            catalog_url: plugins::DEFAULT_CATALOG_URL.to_owned(),
+            db: db.clone(),
+            credentials: credentials.clone(),
+            node_runtime: node_runtime.clone(),
+            downloader: catalog_downloader,
+            events: Arc::new(plugins::events::TauriPluginEventSink::new(app.handle().clone())),
+        })
+        .with_marketplace(plugins::DEFAULT_MARKETPLACE_URL),
+    );
     plugins.activate_installed();
     let whatsapp_web =
         Arc::new(conversations::channels::whatsapp_web::WhatsAppWebService::new(db.clone(), plugins.clone()));
