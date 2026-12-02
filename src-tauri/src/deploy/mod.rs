@@ -792,6 +792,13 @@ impl DeployService {
         self.google_token.set(Some(google_cloud::CachedToken::for_test(access_token, Duration::from_secs(3000)))).await;
     }
 
+    /// Tests: publish as a Graphrt Studio server does.
+    #[cfg(all(test, unix))]
+    pub(crate) fn with_server_deploy(mut self, server: server::ServerDeploy) -> Self {
+        self.server = Some(server);
+        self
+    }
+
     /// Tests: run this executable as `graphrt` (the fake CLIs are shell scripts, so Unix only).
     #[cfg(all(test, unix))]
     pub(crate) fn with_cli_executable(mut self, executable: PathBuf) -> Self {
@@ -2129,10 +2136,17 @@ impl DeployService {
             tempfile::tempdir().map_err(|error| AppError::Internal(format!("no temporary folder: {error}")))?;
         let OnlineFile { agent, path: agent_file, remembers, rebuilt_note } =
             self.online_file(&record, &version_label, work_dir.path())?;
+        // Lambda never takes a label twice: the same agent version goes out under the next one.
+        let new_label = (record.provider == DeployProvider::Aws).then(|| {
+            let history = self.history(agent_id).unwrap_or_default();
+            next_version_label(highest_version_label(
+                history.iter().map(|entry| entry.label.as_str()).chain(std::iter::once(version_label.as_str())),
+            ))
+        });
         let request = DeployRequest {
             target: record.provider,
             deployment: record.deployment_name.clone(),
-            version_label,
+            version_label: new_label.clone().unwrap_or(version_label),
             region: record.region.clone(),
             project: place.as_ref().map(|place| place.project.clone()),
             mode: record.mode,
@@ -2191,6 +2205,13 @@ impl DeployService {
                 self.deploying_cli_version().as_deref(),
             );
             self.db.set_deployment_runtime(agent_id, runtime.image.as_deref(), runtime.version.as_deref())?;
+            if let (Some(label), Some(CliEvent::Result { version, .. })) = (&new_label, output.result()) {
+                let mut moved = self.require_deployment(agent_id)?;
+                moved.deployed_version_label = Some(version.clone());
+                self.db.save_deployment(&moved)?;
+                self.append_history(&agent, label, &runtime)?;
+                self.keep_shipped_file(agent_id, label, &request.agent_file);
+            }
         }
         let view = self.view(agent_id)?.ok_or_else(|| AppError::Internal("deployment lost".into()))?;
         // A file made again goes as a deploy would today: say what of the limit stays here.
