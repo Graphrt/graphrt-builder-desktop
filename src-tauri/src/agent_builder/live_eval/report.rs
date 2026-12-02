@@ -175,7 +175,7 @@ async fn plugin_service(app_data_dir: &Path, credentials: Arc<crate::credentials
         db: Arc::new(Database::open_in_memory().unwrap()),
         credentials,
         node_runtime: Arc::new(crate::node_runtime::NodeRuntime::new(app_data_dir.to_path_buf())),
-        downloader: Arc::new(HttpsDownloader::new().unwrap()),
+        downloader: Arc::new(HttpsDownloader::for_official_catalog().unwrap()),
         events: Arc::new(QuietSink),
     });
     service.activate();

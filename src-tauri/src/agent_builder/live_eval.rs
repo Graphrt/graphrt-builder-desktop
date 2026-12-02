@@ -289,7 +289,7 @@ async fn install_plugins(credentials: Arc<CredentialStore>) -> (PluginService, O
         db: Arc::new(Database::open_in_memory().unwrap()),
         credentials,
         node_runtime: Arc::new(crate::node_runtime::NodeRuntime::new(app_data_dir)),
-        downloader: Arc::new(HttpsDownloader::new().unwrap()),
+        downloader: Arc::new(HttpsDownloader::for_official_catalog().unwrap()),
         events: Arc::new(QuietSink),
     });
     let catalog = service.catalog(true).await.unwrap();

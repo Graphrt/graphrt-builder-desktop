@@ -166,7 +166,7 @@ fn initialize_app_state(app: &tauri::App) -> Result<AppState, Box<dyn std::error
         app_data_dir: data_dir.clone(),
         db: db.clone(),
         credentials: credentials.clone(),
-        downloader: Some(downloader.clone()),
+        downloader: Some(downloader),
         http: Arc::new(deploy::http::ReqwestDeployHttp::new()?),
         events: Arc::new(deploy::TauriDeployEventSink::new(app.handle().clone())),
     }));
@@ -177,13 +177,17 @@ fn initialize_app_state(app: &tauri::App) -> Result<AppState, Box<dyn std::error
             .with_downloader(Arc::new(plugins::download::HttpsDownloader::for_pinned_source()?))
             .with_event_sink(Arc::new(node_runtime::TauriNodeRuntimeEventSink::new(app.handle().clone()))),
     );
+    // The official catalog is signed and lists a sha256 for every file, so its GitHub hosts
+    // accept the addresses VPN / proxy apps answer with (see `for_official_catalog`).
+    let catalog_downloader: Arc<dyn plugins::download::Downloader> =
+        Arc::new(plugins::download::HttpsDownloader::for_official_catalog()?);
     let plugins = Arc::new(plugins::PluginService::new(plugins::PluginServiceConfig {
         app_data_dir: data_dir.clone(),
         catalog_url: plugins::DEFAULT_CATALOG_URL.to_owned(),
         db: db.clone(),
         credentials: credentials.clone(),
         node_runtime: node_runtime.clone(),
-        downloader,
+        downloader: catalog_downloader,
         events: Arc::new(plugins::events::TauriPluginEventSink::new(app.handle().clone())),
     }));
     plugins.activate_installed();
