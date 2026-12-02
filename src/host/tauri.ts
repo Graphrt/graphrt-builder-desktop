@@ -16,7 +16,21 @@ async function openDialog(options: OpenDialogOptions): Promise<string[]> {
 
 export const tauriHost: Host = {
   kind: 'tauri',
-  capabilities: { nativeFileDialogs: true, windowFileDrop: true, updater: true },
+  capabilities: {
+    nativeFileDialogs: true,
+    windowFileDrop: true,
+    fileUploads: false,
+    updater: true,
+    localModels: true,
+    localCli: true,
+    localPlugins: true,
+    phoneAccess: true,
+    osKeyring: true,
+    cloudDeploy: true,
+    backgroundRunner: true,
+    teamServerSettings: true,
+    localDataFolder: true,
+  },
 
   async invoke<Result>(command: string, commandArguments?: Record<string, unknown>): Promise<Result> {
     const { invoke } = await import('@tauri-apps/api/core')
@@ -48,6 +62,14 @@ export const tauriHost: Host = {
       const { downloadDir, join } = await import('@tauri-apps/api/path')
       return join(await downloadDir(), fileName)
     },
+  },
+
+  // Picked and dropped files are already on this computer: their paths are the answer.
+  files: {
+    upload: async () => {
+      throw new Error('The desktop app reads files from their paths; it never uploads them')
+    },
+    download: async () => {},
   },
 
   // Tauri reports drags for the whole webview with real filesystem paths and physical pixel

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { getHost, isTauriWindow, sampleHost, selectHostKind, tauriHost } from '..'
+import { getHost, isTauriWindow, sampleHost, selectHostKind, tauriHost, webHost } from '..'
 
 function setTauriWindow(inside: boolean) {
   const globalWindow = window as unknown as Record<string, unknown>
@@ -11,16 +11,20 @@ afterEach(() => setTauriWindow(false))
 
 describe('selectHostKind', () => {
   it('picks tauri inside the Tauri window, whatever the build', () => {
-    expect(selectHostKind({ sampleBackendBuilt: true, insideTauriWindow: true })).toBe('tauri')
-    expect(selectHostKind({ sampleBackendBuilt: false, insideTauriWindow: true })).toBe('tauri')
+    expect(selectHostKind({ sampleBackendBuilt: true, webBuild: false, insideTauriWindow: true })).toBe('tauri')
+    expect(selectHostKind({ sampleBackendBuilt: false, webBuild: true, insideTauriWindow: true })).toBe('tauri')
   })
 
   it('picks the sample host in a browser when the build has the sample backend', () => {
-    expect(selectHostKind({ sampleBackendBuilt: true, insideTauriWindow: false })).toBe('sample')
+    expect(selectHostKind({ sampleBackendBuilt: true, webBuild: false, insideTauriWindow: false })).toBe('sample')
+  })
+
+  it('picks the web host in the Studio build outside the Tauri window', () => {
+    expect(selectHostKind({ sampleBackendBuilt: false, webBuild: true, insideTauriWindow: false })).toBe('web')
   })
 
   it('keeps tauri in a production build, which has no sample backend', () => {
-    expect(selectHostKind({ sampleBackendBuilt: false, insideTauriWindow: false })).toBe('tauri')
+    expect(selectHostKind({ sampleBackendBuilt: false, webBuild: false, insideTauriWindow: false })).toBe('tauri')
   })
 })
 
@@ -35,9 +39,13 @@ describe('getHost', () => {
 
   it('gives each host the capabilities of its kind', () => {
     expect(tauriHost.kind).toBe('tauri')
-    expect(tauriHost.capabilities).toEqual({ nativeFileDialogs: true, windowFileDrop: true, updater: true })
+    // The desktop app can do everything but upload: its files are already on the computer.
+    expect(Object.entries(tauriHost.capabilities).filter(([, can]) => !can).map(([name]) => name)).toEqual(['fileUploads'])
     expect(sampleHost.kind).toBe('sample')
-    expect(sampleHost.capabilities).toEqual({ nativeFileDialogs: false, windowFileDrop: false, updater: false })
+    expect(sampleHost.capabilities).toMatchObject({ nativeFileDialogs: false, windowFileDrop: false, fileUploads: false, updater: false, phoneAccess: true })
+    expect(webHost.kind).toBe('web')
+    // Studio uploads files and nothing else: no system dialogs, nothing of the person's computer.
+    expect(Object.entries(webHost.capabilities).filter(([, can]) => can).map(([name]) => name)).toEqual(['fileUploads'])
   })
 })
 

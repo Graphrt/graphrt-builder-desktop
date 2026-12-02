@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react'
-import { isDesktopApp } from '@/api/client'
-import { pickFilePaths } from '@/api/fileDrop'
+import { pathsOfPageFiles, pickFilePaths, picksFilesInPage } from '@/api/fileDrop'
 import { FileDropZone, type FileDropAccept } from '@/components/fileDrop'
 import { Icon } from '@/components/ui'
 import { lastPathSegment } from '@/lib/fileDrop'
@@ -41,7 +40,7 @@ export function ExampleFilesPicker({ paths, onChange }: ExampleFilesPickerProps)
   }
 
   const choose = () => {
-    if (!isDesktopApp()) {
+    if (picksFilesInPage()) {
       browserInputRef.current?.click()
       return
     }
@@ -83,8 +82,11 @@ export function ExampleFilesPicker({ paths, onChange }: ExampleFilesPickerProps)
         accept={exampleFileExtensions.map((extension) => `.${extension}`).join(',')}
         aria-label={t.chooseTitle}
         onChange={(event) => {
-          addPaths(Array.from(event.target.files ?? []).map((file) => file.name))
+          const pickedFiles = Array.from(event.target.files ?? [])
           event.target.value = ''
+          pathsOfPageFiles(pickedFiles)
+            .then(addPaths)
+            .catch((error: unknown) => setPickError(messages().platform.couldNotUploadFiles(toError(error).message)))
         }}
       />
       {pickError && (

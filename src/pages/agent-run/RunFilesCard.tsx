@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { hostCan } from '@/host'
 import { openRunFile, openRunFileFolder } from '@/api/runSummary'
 import type { RunFile } from '@/api/runSummaryTypes'
 import { Button } from '@/components/ui'
@@ -29,6 +30,8 @@ export function RunFilesCard({ runId, files }: RunFilesCardProps) {
     }
   }
 
+  // Studio hands every file to the browser as a download; there is no folder to show.
+  const canDownloadFiles = hostCan('fileUploads')
   return (
     <section aria-label={t.filesFromThisRun(files.length)} className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
       <h3 className="m-0 text-[13px] font-semibold text-ink-2">{t.filesFromThisRun(files.length)}</h3>
@@ -40,14 +43,16 @@ export function RunFilesCard({ runId, files }: RunFilesCardProps) {
               <span className="text-[12px] text-muted [overflow-wrap:anywhere]">{t.savedInFolder(file.folder)}</span>
             </span>
             <span className="flex shrink-0 flex-wrap gap-2">
-              {file.canOpen && (
+              {(file.canOpen || canDownloadFiles) && (
                 <Button size="sm" aria-label={t.openFileNamed(file.name)} onClick={() => void open(file, openRunFile)}>
                   {t.openFile}
                 </Button>
               )}
-              <Button size="sm" variant="secondary" aria-label={t.openFolderOf(file.name)} onClick={() => void open(file, openRunFileFolder)}>
-                {t.openFolder}
-              </Button>
+              {hostCan('localDataFolder') && (
+                <Button size="sm" variant="secondary" aria-label={t.openFolderOf(file.name)} onClick={() => void open(file, openRunFileFolder)}>
+                  {t.openFolder}
+                </Button>
+              )}
             </span>
           </li>
         ))}

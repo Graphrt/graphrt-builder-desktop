@@ -1,7 +1,7 @@
-import { isDesktopApp } from './client'
+import { hasRealBackend } from './client'
 import { listRuns } from './runs'
 import { sampleAppInfoBackend } from './sampleBackend/appInfo'
-import { getHost, type HostUpdate } from '@/host'
+import { getHost, hostCan, type HostUpdate } from '@/host'
 import { messages } from '@/i18n'
 
 /**
@@ -36,14 +36,14 @@ export interface DownloadProgress {
 /** The plugin's handle of the last update found; download and install act on it. */
 let foundUpdate: HostUpdate | null = null
 
-/** True in the desktop app; false in the browser preview, where nothing can be installed. */
+/** True in the desktop app; false in the browser preview and Studio, where nothing can be installed. */
 export function isUpdaterAvailable(): boolean {
-  return isDesktopApp()
+  return hostCan('updater')
 }
 
 /** The version running now (the sample version in the browser preview). */
 export async function getCurrentVersion(): Promise<string> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return (await sampleAppInfoBackend.getAppInfo()).version
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return (await sampleAppInfoBackend.getAppInfo()).version
   return getHost().app.version()
 }
 

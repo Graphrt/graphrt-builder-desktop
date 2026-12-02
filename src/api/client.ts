@@ -1,4 +1,4 @@
-import { getHost, isTauriWindow, type ProgressChannel } from '@/host'
+import { getHost, hasRealBackend as hostHasRealBackend, type ProgressChannel } from '@/host'
 import { messages } from '@/i18n'
 import { genericErrorMessage } from '@/lib/errors'
 import type { GraphProblem } from './agentGraphTypes'
@@ -8,16 +8,21 @@ import type { BackendErrorCode } from './types'
 /**
  * Low-level bridge to the Rust backend.
  *
- * Every call goes through the host (`src/host`): Tauri `invoke` in the desktop app. In the browser
- * (`pnpm dev`) and in tests there is no backend, so feature modules fall back to
- * sample data: they check `__SAMPLE_BACKEND__ && !isDesktopApp()` and return mocks
+ * Every call goes through the host (`src/host`): Tauri `invoke` in the desktop app, HTTP to the
+ * builder server in Graphrt Studio. In the browser preview (`pnpm dev`) and in tests there is
+ * no backend, so feature modules fall back to
+ * sample data: they check `__SAMPLE_BACKEND__ && !hasRealBackend()` and return mocks
  * instead. `__SAMPLE_BACKEND__` is a build-time constant (see vite.config.ts), false in
  * the production desktop build, so the sample backend is not shipped there.
  */
 
-/** True inside the Tauri window; false in a plain browser or jsdom. */
-export function isDesktopApp(): boolean {
-  return isTauriWindow()
+/**
+ * True when a real backend answers (the desktop app or the Studio server); false in the
+ * browser preview and jsdom, where feature modules answer from the sample backend. What the
+ * person's own computer can do is a host capability instead (`hostCan` in `src/host`).
+ */
+export function hasRealBackend(): boolean {
+  return hostHasRealBackend()
 }
 
 /** `version_conflict`: the edit was made on `baseVersion`, the agent is at `latestVersion` now. */
@@ -243,7 +248,7 @@ export async function callBackend<Result>(command: string, commandArguments?: Re
  * it is a no-op.
  */
 export async function listenToBackend<Payload>(eventName: string, onPayload: (payload: Payload) => void): Promise<() => void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return () => {}
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return () => {}
   return getHost().listen<Payload>(eventName, onPayload)
 }
 

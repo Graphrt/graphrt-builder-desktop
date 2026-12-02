@@ -1,5 +1,5 @@
 import type { Connection } from '@/api/appConnectionTypes'
-import { isDesktopApp } from './client'
+import { hasRealBackend } from './client'
 import { sampleAppConnectionsBackend } from './sampleBackend/appConnections'
 
 /**
@@ -8,6 +8,6 @@ import { sampleAppConnectionsBackend } from './sampleBackend/appConnections'
  * preview shows the design's sample apps.
  */
 export function listAppConnections(): Promise<Connection[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleAppConnectionsBackend.listAppConnections()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleAppConnectionsBackend.listAppConnections()
   return Promise.resolve([])
 }

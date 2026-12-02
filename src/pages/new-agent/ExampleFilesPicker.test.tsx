@@ -5,8 +5,7 @@ import { centerOf, createFakeWindowDragDrop, placeElement } from '@/test/fileDro
 import { ExampleFilesPicker, maxExampleFiles } from './ExampleFilesPicker'
 
 const desktop = vi.hoisted(() => ({ isDesktop: true, pick: vi.fn<(title: string, multiple: boolean) => Promise<string[]>>() }))
-vi.mock('@/api/client', async (importOriginal) => ({ ...(await importOriginal<object>()), isDesktopApp: () => desktop.isDesktop }))
-vi.mock('@/api/fileDrop', async (importOriginal) => ({ ...(await importOriginal<object>()), pickFilePaths: desktop.pick }))
+vi.mock('@/api/fileDrop', async (importOriginal) => ({ ...(await importOriginal<object>()), pickFilePaths: desktop.pick, picksFilesInPage: () => !desktop.isDesktop }))
 
 const zoneBox = { left: 0, top: 0, width: 400, height: 120 }
 

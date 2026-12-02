@@ -1,6 +1,7 @@
 import { Link, useLocation } from 'react-router-dom'
 import { Icon, LogoLockup, StatusDot, joinClassNames, type IconName } from '@/components/ui'
-import { isDesktopApp } from '@/api/client'
+import { hasRealBackend } from '@/api/client'
+import { hostCan } from '@/host'
 import type { Agent } from '@/api/types'
 import { useAgents } from '@/hooks/useAgents'
 import { useConversationCounts } from '@/hooks/useConversations'
@@ -35,7 +36,9 @@ export interface SidebarProps {
   inboxCount?: number
 }
 
-const primaryNavItems: Array<{ key: 'home' | 'inbox' | 'runs' | 'schedule' | 'knowledge' | 'skills' | 'plugins'; path: string; icon: IconName }> = [
+type PrimaryNavKey = 'home' | 'inbox' | 'runs' | 'schedule' | 'knowledge' | 'skills' | 'plugins'
+
+const primaryNavItems: Array<{ key: PrimaryNavKey; path: string; icon: IconName }> = [
   { key: 'home', path: routePaths.home, icon: 'home' },
   { key: 'inbox', path: routePaths.inbox, icon: 'inbox' },
   { key: 'runs', path: routePaths.runs, icon: 'activity' },
@@ -44,6 +47,11 @@ const primaryNavItems: Array<{ key: 'home' | 'inbox' | 'runs' | 'schedule' | 'kn
   { key: 'plugins', path: routePaths.plugins, icon: 'puzzle' },
   { key: 'skills', path: routePaths.skills, icon: 'lightbulb' },
 ]
+
+/** Schedules run on the person's computer; Studio's editor sleeps when idle, so it has none (yet). */
+function isPrimaryNavItemShown(key: PrimaryNavKey): boolean {
+  return key !== 'schedule' || hostCan('backgroundRunner')
+}
 
 const navLinkBase = 'group flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 no-underline'
 
@@ -186,7 +194,7 @@ export function Sidebar({ activeNav, agents = { kind: 'list' }, runnerStatus, in
         {t.newAgent}
       </Link>
       <div className="flex flex-col gap-0.5">
-        {primaryNavItems.map((item) => (
+        {primaryNavItems.filter((item) => isPrimaryNavItemShown(item.key)).map((item) => (
           <Link key={item.key} to={item.path} aria-current={activeNav === item.key ? 'page' : undefined} className={navLinkClassNames(activeNav === item.key)}>
             <NavLabel icon={item.icon} label={t[item.key]} isActive={activeNav === item.key} />
             {item.key === 'plugins' && <PluginUpdateBadge />}
@@ -206,9 +214,9 @@ export function Sidebar({ activeNav, agents = { kind: 'list' }, runnerStatus, in
         <div className="flex flex-col gap-1 rounded-[10px] border border-line bg-surface p-3">
           <span className="flex items-center gap-2 font-medium">
             <StatusDot tone="ok" />
-            {t.runnerOnThisComputer}
+            {hostCan('backgroundRunner') ? t.runnerOnThisComputer : t.runnerOnTeamServer}
           </span>
-          {isDesktopApp() ? <DesktopRunnerStatusLine /> : <span className="text-[12px] text-muted">{runnerStatus ?? t.previewRunnerStatus}</span>}
+          {hasRealBackend() ? <DesktopRunnerStatusLine /> : <span className="text-[12px] text-muted">{runnerStatus ?? t.previewRunnerStatus}</span>}
         </div>
         <Link to={connectionsTabPath('models')} aria-current={activeNav === 'connections' ? 'page' : undefined} className={navLinkClassNames(activeNav === 'connections')}>
           <NavLabel icon="plug" label={t.connections} isActive={activeNav === 'connections'} />

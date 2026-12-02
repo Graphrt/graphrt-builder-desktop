@@ -1,4 +1,4 @@
-import { callBackend, isDesktopApp } from './client'
+import { callBackend, hasRealBackend } from './client'
 import { sampleSkillsBackend } from './sampleBackend/skills'
 import type { AgentSkills, AuthoredSkillInput, InstalledSkill, SkillCatalog, SkillDraft, SkillDraftSource, SkillInstallChoices, SkillReview, ToolPermission } from './skillTypes'
 
@@ -8,7 +8,7 @@ import type { AgentSkills, AuthoredSkillInput, InstalledSkill, SkillCatalog, Ski
  */
 
 export function listInstalledSkills(): Promise<InstalledSkill[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleSkillsBackend.listInstalledSkills()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleSkillsBackend.listInstalledSkills()
   return callBackend('list_installed_skills')
 }
 
@@ -18,7 +18,7 @@ export function listInstalledSkills(): Promise<InstalledSkill[]> {
  * @param refresh - Fetch the catalog again instead of using this session's copy (boolean)
  */
 export function listSkillCatalog(refresh = false): Promise<SkillCatalog> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleSkillsBackend.listSkillCatalog()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleSkillsBackend.listSkillCatalog()
   return callBackend('list_skill_catalog', { refresh })
 }
 
@@ -29,7 +29,7 @@ export function listSkillCatalog(refresh = false): Promise<SkillCatalog> {
  *   the download does not match the catalog or is not a valid skill
  */
 export function reviewCatalogSkill(name: string): Promise<SkillReview> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleSkillsBackend.reviewCatalogSkill(name)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleSkillsBackend.reviewCatalogSkill(name)
   return callBackend('review_catalog_skill', { name })
 }
 
@@ -40,7 +40,7 @@ export function reviewCatalogSkill(name: string): Promise<SkillReview> {
  *   `invalid_input` for a finding that was not confirmed
  */
 export function installCatalogSkill(name: string, choices: SkillInstallChoices): Promise<InstalledSkill> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleSkillsBackend.installCatalogSkill(name, choices)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleSkillsBackend.installCatalogSkill(name, choices)
   return callBackend('install_catalog_skill', { name, ...choices })
 }
 
@@ -52,7 +52,7 @@ export function installCatalogSkill(name: string, choices: SkillInstallChoices):
  *   model fails or does not answer with a skill, `invalid_input` for an empty source
  */
 export function draftSkill(source: SkillDraftSource): Promise<SkillDraft> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleSkillsBackend.draftSkill(source)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleSkillsBackend.draftSkill(source)
   return callBackend('draft_skill', { source })
 }
 
@@ -65,7 +65,7 @@ export function draftSkill(source: SkillDraftSource): Promise<SkillDraft> {
  *   model fails or does not answer with a skill
  */
 export function draftSkillFromNotes(agentId: string): Promise<SkillDraft | null> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleSkillsBackend.draftSkillFromNotes(agentId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleSkillsBackend.draftSkillFromNotes(agentId)
   return callBackend('draft_skill_from_notes', { agentId })
 }
 
@@ -76,7 +76,7 @@ export function draftSkillFromNotes(agentId: string): Promise<SkillDraft | null>
  *   not written in the app
  */
 export function getAuthoredSkillDraft(name: string): Promise<SkillDraft> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleSkillsBackend.getAuthoredSkillDraft(name)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleSkillsBackend.getAuthoredSkillDraft(name)
   return callBackend('get_authored_skill_draft', { name })
 }
 
@@ -86,37 +86,37 @@ export function getAuthoredSkillDraft(name: string): Promise<SkillDraft> {
  * @throws BackendError - `invalid_input` when the draft cannot be a skill
  */
 export function reviewAuthoredSkill(input: AuthoredSkillInput): Promise<SkillReview> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleSkillsBackend.reviewAuthoredSkill(input)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleSkillsBackend.reviewAuthoredSkill(input)
   return callBackend('review_authored_skill', { input })
 }
 
 /** Installs the draft, as reviewed. */
 export function installAuthoredSkill(input: AuthoredSkillInput, choices: SkillInstallChoices): Promise<InstalledSkill> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleSkillsBackend.installAuthoredSkill(input, choices)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleSkillsBackend.installAuthoredSkill(input, choices)
   return callBackend('install_authored_skill', { input, ...choices })
 }
 
 /** Replaces what an installed skill may use. */
 export function setSkillPermissions(name: string, permissions: ToolPermission[]): Promise<InstalledSkill> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleSkillsBackend.setSkillPermissions(name, permissions)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleSkillsBackend.setSkillPermissions(name, permissions)
   return callBackend('set_skill_permissions', { name, permissions })
 }
 
 /** Turns a skill on or off. A skill that is off is offered to no agent. */
 export function setSkillEnabled(name: string, enabled: boolean): Promise<InstalledSkill> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleSkillsBackend.setSkillEnabled(name, enabled)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleSkillsBackend.setSkillEnabled(name, enabled)
   return callBackend('set_skill_enabled', { name, enabled })
 }
 
 /** Takes the skill off every agent that uses it, then removes it. */
 export function removeSkill(name: string): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleSkillsBackend.removeSkill(name)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleSkillsBackend.removeSkill(name)
   return callBackend('remove_skill', { name })
 }
 
 /** Every agent with its steps that can use skills. */
 export function listAgentSkills(): Promise<AgentSkills[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleSkillsBackend.listAgentSkills()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleSkillsBackend.listAgentSkills()
   return callBackend('list_agent_skills')
 }
 
@@ -126,6 +126,6 @@ export function listAgentSkills(): Promise<AgentSkills[]> {
  * @throws BackendError - `builder_busy` while the builder is changing the agent
  */
 export function setAgentStepSkills(agentId: string, stepId: string, skills: string[]): Promise<AgentSkills> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleSkillsBackend.setAgentStepSkills(agentId, stepId, skills)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleSkillsBackend.setAgentStepSkills(agentId, stepId, skills)
   return callBackend('set_agent_step_skills', { agentId, stepId, skills })
 }

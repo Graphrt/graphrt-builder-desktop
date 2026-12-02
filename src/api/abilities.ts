@@ -1,4 +1,4 @@
-import { callBackend, isDesktopApp } from './client'
+import { callBackend, hasRealBackend } from './client'
 import type { AbilityChange, AgentAbilities, AgentMemory, ForgottenPerson, MemoryGraph, MemoryNote, SpendingLimit } from './abilitiesTypes'
 import { sampleAbilitiesBackend } from './sampleBackend/abilities'
 
@@ -7,7 +7,7 @@ import { sampleAbilitiesBackend } from './sampleBackend/abilities'
  * Outside the desktop app every call goes to the sample backend.
  */
 
-const useSample = () => __SAMPLE_BACKEND__ && !isDesktopApp()
+const useSample = () => __SAMPLE_BACKEND__ && !hasRealBackend()
 
 export function getAgentAbilities(agentId: string): Promise<AgentAbilities> {
   if (useSample()) return sampleAbilitiesBackend.getAgentAbilities(agentId)

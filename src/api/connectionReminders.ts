@@ -1,4 +1,4 @@
-import { isDesktopApp } from './client'
+import { hasRealBackend } from './client'
 import type { ConnectionReminder } from './connectionReminderTypes'
 import { sampleConnectionRemindersBackend } from './sampleBackend/connectionReminders'
 
@@ -11,6 +11,6 @@ import { sampleConnectionRemindersBackend } from './sampleBackend/connectionRemi
  * @returns Reminders, most urgent first (ConnectionReminder[])
  */
 export function listConnectionReminders(): Promise<ConnectionReminder[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleConnectionRemindersBackend.listConnectionReminders()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleConnectionRemindersBackend.listConnectionReminders()
   return Promise.resolve([])
 }

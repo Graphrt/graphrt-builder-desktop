@@ -1,3 +1,4 @@
+import { hostCan } from '@/host'
 import { messages } from '@/i18n'
 /**
  * Which desktop system the app runs on, and the few names that differ per system.
@@ -52,9 +53,13 @@ function platformFromHint(hint: string | undefined): DesktopPlatform | undefined
   return undefined
 }
 
-/** Where provider keys and secrets are saved: "macOS Keychain", "Windows Credential Manager" or "your system keyring". */
+/**
+ * Where provider keys and secrets are saved: "macOS Keychain", "Windows Credential Manager" or
+ * "your system keyring"; in Studio, the team server (encrypted).
+ */
 export function getCredentialStoreName(platform: DesktopPlatform = detectDesktopPlatform()): string {
   const t = messages().platform
+  if (!hostCan('osKeyring')) return t.serverStore
   if (platform === 'macos') return t.keychainMac
   if (platform === 'windows') return t.keychainWindows
   return t.keychainLinux
@@ -63,6 +68,7 @@ export function getCredentialStoreName(platform: DesktopPlatform = detectDesktop
 /** Short form for tight labels: "Keychain", "Credential Manager" or "keyring". */
 export function getCredentialStoreShortName(platform: DesktopPlatform = detectDesktopPlatform()): string {
   const t = messages().platform
+  if (!hostCan('osKeyring')) return t.serverStoreShort
   if (platform === 'macos') return t.keychainShortMac
   if (platform === 'windows') return t.keychainShortWindows
   return t.keychainShortLinux

@@ -1,4 +1,4 @@
-import { callBackend, isDesktopApp, listenToBackend } from './client'
+import { callBackend, hasRealBackend, listenToBackend } from './client'
 import type { PhoneAccessSettings, PhoneAccessStatus, PhoneActivity } from './phoneAccessTypes'
 import { samplePhoneAccessBackend, subscribeToSamplePhoneAccess } from './sampleBackend/phoneAccess'
 
@@ -8,7 +8,7 @@ import { samplePhoneAccessBackend, subscribeToSamplePhoneAccess } from './sample
  * Sample data outside the desktop app.
  */
 
-const useSample = () => __SAMPLE_BACKEND__ && !isDesktopApp()
+const useSample = () => __SAMPLE_BACKEND__ && !hasRealBackend()
 
 /** The Tauri event sent when a phone paired, was removed or answered a request. */
 const PHONE_ACCESS_EVENT = 'phone-access-changed'

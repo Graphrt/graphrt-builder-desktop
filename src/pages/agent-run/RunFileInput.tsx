@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react'
-import { isDesktopApp } from '@/api/client'
-import { pickFilePaths } from '@/api/fileDrop'
+import { pathsOfPageFiles, pickFilePaths, picksFilesInPage } from '@/api/fileDrop'
 import { FileDropZone, type FileDropAccept } from '@/components/fileDrop'
 import { Icon } from '@/components/ui'
 import { lastPathSegment } from '@/lib/fileDrop'
@@ -41,7 +40,7 @@ export function RunFileInput({ label, multiple, paths, onChange }: RunFileInputP
   }
 
   const choose = () => {
-    if (!isDesktopApp()) {
+    if (picksFilesInPage()) {
       browserInputRef.current?.click()
       return
     }
@@ -69,8 +68,11 @@ export function RunFileInput({ label, multiple, paths, onChange }: RunFileInputP
         multiple={multiple}
         aria-label={multiple ? messages().agentRun.chooseFilesFor(label) : messages().agentRun.chooseFileFor(label)}
         onChange={(event) => {
-          addPaths(Array.from(event.target.files ?? []).map((file) => file.name))
+          const pickedFiles = Array.from(event.target.files ?? [])
           event.target.value = ''
+          pathsOfPageFiles(pickedFiles)
+            .then(addPaths)
+            .catch((error: unknown) => setPickError(messages().platform.couldNotUploadFiles(toError(error).message)))
         }}
       />
       {pickError && (

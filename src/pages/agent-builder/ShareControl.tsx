@@ -16,7 +16,7 @@ import {
   stopSharingAgent,
 } from '@/api/collab'
 import type { AgentCollab, CollabRole, CollabStatus, CollabWorkspace, CollabWorkspaceDetail, InvitePreview } from '@/api/collabTypes'
-import { isDesktopApp } from '@/api/client'
+import { hasRealBackend } from '@/api/client'
 import type { Agent } from '@/api/types'
 import { Badge, Button, Icon } from '@/components/ui'
 import { notifyAgentsChanged } from '@/hooks/useAgents'
@@ -70,7 +70,7 @@ export function ShareControl({ agent, onRemoteChange }: ShareControlProps) {
     return () => stops.forEach((stop) => void stop.then((unlisten) => unlisten()))
   }, [agent.id, reload, onRemoteChange])
 
-  if (!isDesktopApp()) return null
+  if (!hasRealBackend()) return null
   const people = state?.people ?? []
   return (
     <div className="flex flex-wrap items-center gap-2">
