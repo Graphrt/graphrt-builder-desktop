@@ -567,6 +567,9 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
     if let Some(problem) = plugin_steps::file_paths_without_uploads(flow_yaml) {
         return Err(problem);
     }
+    if let Some(problem) = plugin_steps::literal_upload_paths(flow_yaml) {
+        return Err(problem);
+    }
     if let Some(problem) = plugin_steps::personal_columns_problem(flow_yaml, trust.columns) {
         return Err(problem);
     }

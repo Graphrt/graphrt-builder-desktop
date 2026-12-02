@@ -232,6 +232,39 @@ pub(super) fn personal_columns_problem(flow_yaml: &str, columns: &[String]) -> O
     Some(format!("{}; {hint}", problems.join("; ")))
 }
 
+/// The problem to send back when a local-file plugin step names a file in `uploads/` by its
+/// own name (`uploads/sales-2026-10.xlsx`, `uploads/`): only a picked file is kept there,
+/// under the name the person's file has that month, so the path must read the input
+/// (`uploads/{{#start.sales#}}`); `None` otherwise.
+pub(super) fn literal_upload_paths(flow_yaml: &str) -> Option<String> {
+    let workflow = Workflow::parse(flow_yaml).ok()?;
+    let mut problems = Vec::new();
+    for node in &workflow.graph.nodes {
+        let plugin = node.kind.split_once('.').map(|(plugin, _)| plugin).unwrap_or_default();
+        if !LOCAL_FILE_PLUGINS.contains(&plugin) {
+            continue;
+        }
+        let config = serde_json::Value::Object(node.config.clone());
+        let mut texts = Vec::new();
+        strings_in(&config, &mut texts);
+        let literal = texts.iter().find(|text| {
+            text.trim().strip_prefix("uploads/").is_some_and(|rest| !rest.trim_start().starts_with("{{#"))
+        });
+        if let Some(path) = literal {
+            problems.push(format!("step `{}` reads `{}`", node.id, path.trim()));
+        }
+    }
+    if problems.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{}: a file in `uploads/` exists only when the person picks it for a `file` start input, and it keeps the \
+         name of the file they pick each run, so read it as `uploads/{{{{#start.<input>#}}}}` with one `file` input \
+         per file",
+        problems.join("; ")
+    ))
+}
+
 /// Every string inside `value`, depth first.
 fn strings_in<'a>(value: &'a serde_json::Value, found: &mut Vec<&'a str>) {
     match value {
@@ -279,6 +312,24 @@ graph:
 
         assert!(problem.contains("`numbers`"), "{problem}");
         assert!(problem.contains("uploads/{{#start.<input>#}}"), "{problem}");
+    }
+
+    #[test]
+    fn a_file_named_in_uploads_without_the_input_is_a_problem() {
+        let literal =
+            draft("    - id: numbers\n      type: excel-csv.read\n      input: uploads/monthly-segment-campaign.xlsx");
+        let empty = draft("    - id: numbers\n      type: excel-csv.read\n      input: uploads/");
+        let read_from_input =
+            draft("    - id: numbers\n      type: excel-csv.read\n      input: \"uploads/{{#start.sales#}}\"");
+
+        let problem = literal_upload_paths(&literal).unwrap();
+
+        assert!(problem.contains("`uploads/monthly-segment-campaign.xlsx`"), "{problem}");
+        assert!(problem.contains("uploads/{{#start.<input>#}}"), "{problem}");
+        assert!(literal_upload_paths(&empty).is_some());
+        assert_eq!(literal_upload_paths(&read_from_input), None);
+        let other_plugin = draft("    - id: numbers\n      type: email.send_email\n      attachment: uploads/x.pdf");
+        assert_eq!(literal_upload_paths(&other_plugin), None);
     }
 
     #[test]
