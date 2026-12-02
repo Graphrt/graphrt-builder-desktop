@@ -160,7 +160,7 @@ fn the_agents_spending_limit_bounds_its_engine() {
     .unwrap();
     let trusted_hosts = crate::flow::TrustedHosts::none();
     let build = |agent_id: Option<&str>| {
-        let scope = preparation::RunScope { agent_id, trusted_hosts: &trusted_hosts, files: None };
+        let scope = preparation::RunScope { agent_id, trusted_hosts: &trusted_hosts, files: None, plugin_env: None };
         preparation::build_engine(
             &agent.flow_yaml,
             &scope,
@@ -269,6 +269,7 @@ fn helpers_of_helpers_are_linked_once_and_a_loop_ends() {
         &crate::flow::TrustedHosts::none(),
         graphrt_core::tool::ToolRegistry::new(),
         None,
+        &RunPluginEnv::default(),
     );
 
     // Every agent of the chain is linked, the loop included, and building stops.
@@ -294,6 +295,7 @@ fn a_helper_that_needs_a_file_to_start_is_refused_when_linked() {
         &crate::flow::TrustedHosts::none(),
         graphrt_core::tool::ToolRegistry::new(),
         None,
+        &RunPluginEnv::default(),
     );
 
     assert!(matches!(refused, Err(AppError::InvalidInput(message)) if message.contains("cannot be asked for help")));

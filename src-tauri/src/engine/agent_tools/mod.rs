@@ -209,6 +209,7 @@ impl AgentToolRuntime {
             agent_id: Some(&agent.id),
             trusted_hosts: &trusted_hosts,
             files: file_access.as_ref(),
+            plugin_env: None,
         };
         let flow_yaml = match self.dependencies.read_only_memory {
             true => crate::agent_graph::abilities::without_memory_writes(&agent.flow_yaml)?,

@@ -57,6 +57,16 @@ structured_output_enabled: true          # optional
 structured_output: { schema: { type: object, properties: { score: { type: number } } } }
 ```
 Providers: `openai`, `anthropic`, `gemini`, `ollama`.
+Optional checks of the answer (outputs `grounded`, `unsupported`, `revisions`, `issues`):
+```yaml
+grounding:                               # every number must be one of the facts
+  facts: [[numbers, data, value]]
+  check: numbers
+  numbers: { tolerance: rounding, ratios_as_percent: true }
+  attribution: { entities: [{ from: [numbers, data, value, stores], label: store }] }  # optional
+  on_fail: output                        # or error
+revise: { max_rounds: 2, checks: { forbid: [{ text: ";", message: "use a full stop" }] } }  # ask again
+```
 
 `agent` - model with tool loop. Outputs `text`:
 ```yaml
@@ -125,6 +135,15 @@ template: "{% for c in cafes %}- {{ c.name }}\n{% endfor %}"
 variables: [{ variable: cafes, value_selector: [find, json, results] }]
 ```
 
+`text-check` - checks the text of values; outputs `passed`, `issues`, `notes`, `fixed`:
+```yaml
+text: [numbers, data]                    # a selector or a list of selectors
+forbid: [{ detect: email }, { detect: phone }, { text: "Spring Sale", message: "the sale ended" }]
+require: [{ field: summary, text: "12.5%" }]   # optional; also `pattern`, `paragraphs: { highlights: 2 }`
+on_fail: error                           # stop the run on an issue; or output
+```
+
+<!-- rule-check -->
 `list-operator` - outputs `result`, `first_record`:
 ```yaml
 variable: [find, json, results]

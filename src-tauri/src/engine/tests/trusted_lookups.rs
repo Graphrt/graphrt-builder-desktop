@@ -9,7 +9,7 @@ fn weather_trusted() -> TrustedHosts {
 }
 
 fn build(harness: &Harness, flow_yaml: &str, trusted_hosts: &TrustedHosts) -> AppResult<graphrt_core::Engine> {
-    let scope = preparation::RunScope { agent_id: None, trusted_hosts, files: None };
+    let scope = preparation::RunScope { agent_id: None, trusted_hosts, files: None, plugin_env: None };
     preparation::build_engine(
         flow_yaml,
         &scope,
@@ -50,7 +50,7 @@ fn a_chatbot_lookup_runs_on_a_trusted_host() {
     let harness = harness_with_answers(&[]);
     let chatbot = test_fixtures::chatbot_weather_lookup();
     let prepare = |trusted_hosts: &TrustedHosts| {
-        let scope = preparation::RunScope { agent_id: None, trusted_hosts, files: None };
+        let scope = preparation::RunScope { agent_id: None, trusted_hosts, files: None, plugin_env: None };
         prepare_engine_and_env(
             &chatbot,
             &scope,

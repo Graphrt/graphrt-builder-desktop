@@ -102,9 +102,18 @@ const SENDING_WORDS: &[&str] = &[
     "share",
 ];
 
+/// Steps of local-only catalog plugins (no network, no secrets) whose operation name does
+/// not start with a reading verb but that reach no one: `duckdb.query` runs read-only SQL
+/// over the agent's files, `pptx-template.fill` writes a new deck into the agent's own
+/// output folder. A report made from the person's files needs no approval for them.
+const LOCAL_WORK_KINDS: &[&str] = &["duckdb.query", "pptx-template.fill"];
+
 /// Whether a plugin node kind (`whatsapp-api.send_text`) sends or changes
 /// something. Kinds without a `plugin.` prefix are not plugin kinds.
 pub fn is_sending_plugin_kind(kind: &str) -> bool {
+    if LOCAL_WORK_KINDS.contains(&kind) {
+        return false;
+    }
     kind.split_once('.').is_some_and(|(_, operation)| is_sending_operation(operation))
 }
 
@@ -173,6 +182,8 @@ mod tests {
             "rss-reader.fetch_feed",
             "notion-api.listPages",
             "fixture-echo.echo",
+            "duckdb.query",
+            "pptx-template.fill",
         ] {
             assert!(!is_sending_plugin_kind(kind), "{kind}");
         }

@@ -431,6 +431,15 @@ impl SavedCatalogFiles {
 /// Numeric dot parts are compared in order; a pre-release (`1.2.0-beta`) counts as
 /// older than its release. Versions that don't parse are never "newer", so an odd
 /// or older catalog entry can't downgrade an installed plugin.
+/// Version of the graphrt crates this app is built with (see `build.rs`).
+pub(crate) const GRAPHRT_RUNTIME_VERSION: &str = env!("GRAPHRT_RUNTIME_VERSION");
+
+/// Whether a catalog plugin loads on this app's graphrt: its `min_graphrt_version` is not newer.
+/// The builder offers only these, so a draft never needs a plugin the app cannot install.
+pub(crate) fn runs_on_this_graphrt(entry: &super::models::CatalogPlugin) -> bool {
+    entry.min_graphrt_version.as_deref().is_none_or(|minimum| !is_newer_version(minimum, GRAPHRT_RUNTIME_VERSION))
+}
+
 pub(crate) fn is_newer_version(candidate: &str, installed: &str) -> bool {
     match (parse_version(candidate), parse_version(installed)) {
         (Some(candidate), Some(installed)) => candidate > installed,
@@ -567,7 +576,22 @@ pub(super) fn catalog_view(
 
 #[cfg(test)]
 mod version_order_tests {
-    use super::is_newer_version;
+    use super::{is_newer_version, runs_on_this_graphrt, GRAPHRT_RUNTIME_VERSION};
+
+    #[test]
+    fn a_plugin_runs_on_this_graphrt_unless_it_needs_a_newer_one() {
+        let mut entry: super::super::models::CatalogPlugin = serde_json::from_value(serde_json::json!({
+            "name": "duckdb", "version": "0.1.1", "tarball_url": "https://example.test/d.tgz", "sha256": "00"
+        }))
+        .unwrap();
+        assert!(runs_on_this_graphrt(&entry), "no minimum");
+        entry.min_graphrt_version = Some(GRAPHRT_RUNTIME_VERSION.to_owned());
+        assert!(runs_on_this_graphrt(&entry), "the same version");
+        entry.min_graphrt_version = Some("0.1.0".into());
+        assert!(runs_on_this_graphrt(&entry), "an older minimum");
+        entry.min_graphrt_version = Some("99.0.0".into());
+        assert!(!runs_on_this_graphrt(&entry), "a newer graphrt");
+    }
 
     #[test]
     fn only_newer_versions_count_as_updates() {

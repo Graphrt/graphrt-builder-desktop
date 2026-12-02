@@ -152,10 +152,17 @@ pub(super) fn file_inputs_unread(flow_yaml: &str) -> Option<String> {
     if problems.is_empty() {
         return None;
     }
+    // The data plugins are named only where this app's graphrt can run them.
+    let data_steps = if super::report_job::report_pattern_available() {
+        " For numbers a report is made from, read the file with a plugin step instead (`excel-csv.read`, \
+         `duckdb.query` with `uploads/{{#start.<input>#}}` as its path) and give the model only the computed numbers"
+    } else {
+        ""
+    };
     Some(format!(
         "{}. A file in a template is only its name: read each file in an `agent` step with `tools: [files/*]` \
          (it reads CSV, Excel, PDF, Word and PowerPoint) whose instruction says to read `uploads/{{{{#start.<input>#}}}}` \
-         with the file tools, and pass that step's `text` on",
+         with the file tools, and pass that step's `text` on.{data_steps}",
         problems.join("; ")
     ))
 }

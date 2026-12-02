@@ -13,6 +13,7 @@ import {
 } from '@/pages/new-agent/agentTemplates'
 import type { BuildRequestLocationState } from './agent-builder/buildRequestState'
 import { ModelPickerChip } from './new-agent/ModelPickerChip'
+import { ExampleFilesPicker } from './new-agent/ExampleFilesPicker'
 import { messages, useLocale } from '@/i18n'
 import { createAgentFromPluginTemplate, listPluginTemplates } from '@/api/plugins'
 import { describeError } from '@/lib/agentDisplay'
@@ -95,7 +96,8 @@ function TemplateCard({ template, isDisabled, onPick }: { template: AgentTemplat
  * pick a kind, describe the job in plain words and press "Build agent",
  * or pick a template below to fill in the description and kind as a starting point
  * (`?template=<id>` opens it with that template already picked, e.g. from Home).
- * The chip under the prompt shows the real default model. "Build agent" hands the request
+ * The chip under the prompt shows the real default model. A task agent can take example files
+ * ("Add example files"): their paths go with the request and the builder reads their structure. "Build agent" hands the request
  * (`{ buildRequest }` router state) to Generating (03), whatever the kind: the backend builds a
  * new agent of that kind, and a chatbot then opens its own setup (14). A "Ready to use" card of an
  * installed plugin skips all of that: the agent is made from the plugin's workflow and its
@@ -110,6 +112,8 @@ export function NewAgentPage() {
   const [selectedKind, setSelectedKind] = useState<AgentKind>(initialTemplate?.kind ?? 'task')
   const [jobDescription, setJobDescription] = useState(initialTemplate ? templatePromptText(initialTemplate) : '')
   const jobDescriptionRef = useRef<HTMLTextAreaElement>(null)
+  /** Example files for a task agent (an Excel summary, a CSV, last month's deck); optional. */
+  const [exampleFiles, setExampleFiles] = useState<string[]>([])
   const canBuild = jobDescription.trim().length > 0
   const locale = useLocale()
   /** Title of the ready-made agent being made; every card waits meanwhile. */
@@ -141,7 +145,10 @@ export function NewAgentPage() {
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!canBuild) return
-    const locationState: BuildRequestLocationState = { buildRequest: { description: jobDescription.trim(), kind: selectedKind } }
+    const buildRequest: BuildRequestLocationState['buildRequest'] = { description: jobDescription.trim(), kind: selectedKind }
+    // Only a task agent takes example files; switching kind keeps them for switching back.
+    if (selectedKind === 'task' && exampleFiles.length > 0) buildRequest.exampleFiles = exampleFiles
+    const locationState: BuildRequestLocationState = { buildRequest }
     navigate(routePaths.generating, { state: locationState })
   }
 
@@ -181,6 +188,7 @@ export function NewAgentPage() {
             </button>
           </div>
         </div>
+        {selectedKind === 'task' && <ExampleFilesPicker paths={exampleFiles} onChange={setExampleFiles} />}
         <p className="m-0 text-center text-muted">{messages().newAgent.notSureWhichKindJustDescribe}</p>
       </form>
 

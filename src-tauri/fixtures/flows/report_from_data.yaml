@@ -1,0 +1,129 @@
+# Monthly store report of a fictional coffee chain: every number computed by SQL, checked,
+# worded by one model step that may only state those numbers, then filled into last month's deck.
+version: "1"
+name: monthly-store-report
+description: Turns the sales CSV and the targets spreadsheet into last month's deck with this month's numbers.
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: month, type: text-input, required: true, label: "Month (YYYY-MM)" }
+        - { variable: sales, type: file, required: true, label: Sales transactions (CSV) }
+        - { variable: targets, type: file, required: true, label: Store targets (Excel) }
+        - { variable: last_deck, type: file, required: true, label: "Last month's deck (PowerPoint)" }
+
+    - id: read_targets
+      type: excel-csv.read
+      title: Read the targets sheet
+      input: "uploads/{{#start.targets#}}"
+      sheet: Targets
+
+    - id: numbers
+      type: duckdb.query
+      title: Compute the numbers per store
+      tables:
+        sales: { path: "uploads/{{#start.sales#}}", hash_columns: [order_id], drop_columns: [customer_email, customer_phone] }
+        targets: { rows: "{{#read_targets.data.rows#}}" }
+      params: { month: "{{#start.month#}}" }
+      queries:
+        - name: per_store
+          sql: >-
+            SELECT store, round(sum(amount), 2) AS revenue, count(DISTINCT order_id) AS orders
+            FROM sales WHERE strftime(CAST(order_date AS DATE), '%Y-%m') = $month GROUP BY store
+        - name: vs_target
+          sql: >-
+            SELECT p.store, p.revenue, p.orders, TRY_CAST(t.target AS DOUBLE) AS target,
+            round(p.revenue / TRY_CAST(t.target AS DOUBLE), 4) AS attainment
+            FROM per_store p JOIN targets t ON t.store = p.store
+      sql: >-
+        SELECT {'month': $month, 'total_revenue': round(sum(v.revenue), 2),
+        'stores': list(v ORDER BY v.revenue DESC),
+        'store_table': list(json_array(v.store, v.revenue, v.target, v.attainment) ORDER BY v.revenue DESC)} AS facts
+        FROM vs_target v
+
+    - id: no_personal_data
+      type: text-check
+      title: Make sure no email or phone number is left
+      text: [numbers, data, value]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: write
+      type: llm
+      title: Write the monthly insight
+      model: { provider: openai, name: gpt-4o-mini, completion_params: { temperature: 0.2 } }
+      prompt_template:
+        - role: system
+          text: >-
+            You write the monthly store report of a coffee chain. Use only the numbers in the facts, with the
+            store each belongs to. Short plain sentences, no semicolons. `summary` is two sentences about the
+            whole chain, `highlights` one sentence per store.
+        - { role: user, text: "Facts for {{#start.month#}}: {{#numbers.data.value#}}" }
+      structured_output_enabled: true
+      structured_output:
+        schema:
+          type: object
+          properties:
+            summary: { type: string }
+            highlights: { type: array, items: { type: string } }
+          required: [summary, highlights]
+      grounding:
+        facts: [[numbers, data, value]]
+        check: numbers
+        numbers: { tolerance: rounding, ratios_as_percent: true }
+        attribution:
+          entities: [{ from: [numbers, data, value, stores], label: store }]
+        on_fail: output
+      revise:
+        max_rounds: 2
+        checks:
+          forbid: [{ name: semicolon, text: ";", message: "split the sentence with a full stop" }]
+
+    - id: qc
+      type: rule-check
+      title: Check the numbers
+      values: { facts: [numbers, data, value] }
+      rules:
+        - id: no_sales
+          when: facts.stores | length == 0
+          severity: error
+          message: "No sales found for {{ facts.month }}: check the month and the CSV."
+        - id: below_target
+          for_each: facts.stores
+          when: item.attainment is number and item.attainment < 0.8
+          severity: warning
+          section: "{{ item.store }}"
+          message: "{{ item.store }} reached only {{ (item.attainment * 100) | round(1) }}% of its target."
+      on_fail: output
+
+    - id: fill_deck
+      type: pptx-template.fill
+      title: Fill last month's deck
+      template: "uploads/{{#start.last_deck#}}"
+      values:
+        month: "{{#start.month#}}"
+        summary: "{{#write.structured_output.summary#}}"
+        highlights: "{{#write.structured_output.highlights#}}"
+        store_table: "{{#numbers.data.value.store_table#}}"
+      output_name: "store-report-{{#start.month#}}.pptx"
+
+    - id: end
+      type: end
+      outputs:
+        - { variable: summary, value_selector: [write, structured_output, summary] }
+        - { variable: deck, value_selector: [fill_deck, data, deck] }
+        - { variable: deck_flags, value_selector: [fill_deck, data, flags] }
+        - { variable: qc_flags, value_selector: [qc, flags] }
+        - { variable: unsupported_numbers, value_selector: [write, unsupported] }
+
+  edges:
+    - { source: start, target: read_targets }
+    - { source: read_targets, target: numbers }
+    - { source: numbers, target: no_personal_data }
+    - { source: no_personal_data, target: write }
+    - { source: write, target: qc }
+    - { source: qc, target: fill_deck }
+    - { source: fill_deck, target: end }

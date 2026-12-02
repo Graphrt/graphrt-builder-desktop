@@ -51,6 +51,7 @@ use self::active_runs::ActiveRuns;
 pub(crate) use self::agent_tools::EngineDependencies;
 pub(crate) use self::approval_expiry::spawn_approval_expiry;
 use self::approval_pauses::PauseSettings;
+pub(crate) use self::chosen_files::{check_chosen_path, MAX_CHOSEN_FILE_BYTES};
 use self::chunk_buffer::ChunkBufferLimits;
 use self::driver::RunDriver;
 pub(crate) use self::helpers::link_helper_agents;
@@ -65,6 +66,18 @@ enum InputFiles {
     Refuse,
     /// The user chose the files in the app: check and attach them.
     AttachChosen,
+}
+
+/// Where the plugins of one run read and write files (see [`RunManager::run_folders`]).
+#[derive(Debug, Default)]
+struct RunFolders {
+    /// Plugin settings of this run only: an imported project's `plugin_env`, or the agent's
+    /// folder for the folder settings of local-file plugins the person left empty (input
+    /// folders: the workspace; output folder: its `reports/`).
+    plugin_env: RunPluginEnv,
+    /// The workspace of an agent made in the app whose steps use local-file plugins: sent as
+    /// `sys.workflow_dir` and `sys.run_dir`, so such a plugin's project folder is the workspace.
+    agent_folder: Option<std::path::PathBuf>,
 }
 
 /// `sys` name of the main workflow's folder (graphrt CLI's `sys.workflow_dir`).
@@ -108,6 +121,7 @@ use crate::agent_files::{AgentFiles, FileAccess, FileScope};
 use crate::credentials::CredentialStore;
 use crate::error::{AppError, AppResult};
 use crate::flow::TrustedHosts;
+use crate::plugins::run_env::RunPluginEnv;
 use crate::storage::models::{Run, RunStatus, RunTrigger};
 use crate::storage::Database;
 
@@ -235,6 +249,37 @@ impl RunManager {
         self
     }
 
+    /// Where the plugins of a top-level run of `agent_id` on `flow_yaml` work: an imported
+    /// project's `plugin_env`, or, for an agent made in the app whose steps use plugins that
+    /// read and write local files, its workspace (see [`RunFolders`]).
+    ///
+    /// # Errors
+    /// `Internal` when the agent's folder cannot be created.
+    fn run_folders(
+        &self,
+        agent_id: &str,
+        flow_yaml: &str,
+        project: Option<&crate::projects::ProjectRun>,
+    ) -> AppResult<RunFolders> {
+        if let Some(project) = project {
+            let plugin_env = RunPluginEnv { project: project.plugin_env.clone(), defaults: Default::default() };
+            return Ok(RunFolders { plugin_env, agent_folder: None });
+        }
+        let plugins = crate::agent_files::abilities::local_file_plugins(flow_yaml);
+        let Some(files) = self.agent_files.as_ref().filter(|_| !plugins.is_empty()) else {
+            return Ok(RunFolders::default());
+        };
+        let root = files.agent_folder(agent_id)?;
+        let output = root.join(crate::agent_files::REPORTS_DIR);
+        let defaults = crate::plugins::run_env::folder_defaults(&plugins, &root, &output);
+        let output_text = output.to_string_lossy();
+        if defaults.values().flat_map(|values| values.values()).any(|value| *value == output_text) {
+            std::fs::create_dir_all(&output)
+                .map_err(|error| AppError::Internal(format!("could not create the agent's reports folder: {error}")))?;
+        }
+        Ok(RunFolders { plugin_env: RunPluginEnv { project: Default::default(), defaults }, agent_folder: Some(root) })
+    }
+
     /// The engine of a top-level run of `agent` on `flow_yaml`, its helper agents linked, and
     /// for an imported agent the workflows of its project and the project's budgets.
     fn engine_for(
@@ -244,9 +289,15 @@ impl RunManager {
         trusted_hosts: &TrustedHosts,
         tools: graphrt_core::tool::ToolRegistry,
         project: Option<&crate::projects::ProjectRun>,
+        plugin_env: &RunPluginEnv,
     ) -> AppResult<graphrt_core::Engine> {
         let files = self.file_access(&agent.id);
-        let scope = preparation::RunScope { agent_id: Some(&agent.id), trusted_hosts, files: files.as_ref() };
+        let scope = preparation::RunScope {
+            agent_id: Some(&agent.id),
+            trusted_hosts,
+            files: files.as_ref(),
+            plugin_env: Some(plugin_env),
+        };
         let engine =
             preparation::build_engine(flow_yaml, &scope, &self.credentials, &self.db, &*self.model_source, tools)?;
         let Some(project) = project else {
@@ -333,13 +384,21 @@ impl RunManager {
         let (agent, project) = crate::projects::prepare_run(&self.db, agent)?;
         let tools = self.agent_tools(&agent.id);
         let trusted_hosts = self.db.trusted_lookup_hosts(&agent.id)?;
-        let engine = self.engine_for(&agent, &agent.flow_yaml, &trusted_hosts, tools, project.as_ref())?;
+        let folders = self.run_folders(&agent.id, &agent.flow_yaml, project.as_ref())?;
+        let engine =
+            self.engine_for(&agent, &agent.flow_yaml, &trusted_hosts, tools, project.as_ref(), &folders.plugin_env)?;
         let mut run_input = RunInput::new();
-        // Like `graphrt run`: plugins read paths relative to the workflow's folder.
-        if let Some(project) = &project {
+        // Like `graphrt run`: plugins read paths relative to the workflow's folder. An agent
+        // made in the app has its workspace as its project folder.
+        let workflow_and_run_dir = match (&project, &folders.agent_folder) {
+            (Some(project), _) => Some((project.workflow_dir.clone(), project.run_dir.clone())),
+            (None, Some(folder)) => Some((folder.clone(), folder.clone())),
+            (None, None) => None,
+        };
+        if let Some((workflow_dir, run_dir)) = workflow_and_run_dir {
             run_input = run_input
-                .sys(PROJECT_WORKFLOW_DIR, project.workflow_dir.to_string_lossy().as_ref())
-                .sys(PROJECT_RUN_DIR, project.run_dir.to_string_lossy().as_ref());
+                .sys(PROJECT_WORKFLOW_DIR, workflow_dir.to_string_lossy().as_ref())
+                .sys(PROJECT_RUN_DIR, run_dir.to_string_lossy().as_ref());
         }
         // Runs started in the app are the owner's: an agent that remembers people keeps
         // what they say under the owner (schedules and chains run for nobody in particular).
@@ -390,7 +449,9 @@ impl RunManager {
         let tools = self.agent_tools(&agent.id);
         let trusted_hosts = self.db.trusted_lookup_hosts(&agent.id)?;
         let project = crate::projects::run_for_version(&self.db, &agent.id, run.agent_version)?;
-        let engine = self.engine_for(&agent, &flow_yaml, &trusted_hosts, tools, project.as_ref())?;
+        let folders = self.run_folders(&agent.id, &flow_yaml, project.as_ref())?;
+        let engine =
+            self.engine_for(&agent, &flow_yaml, &trusted_hosts, tools, project.as_ref(), &folders.plugin_env)?;
         let snapshot = Snapshot::from_json(&self.db.get_run_snapshot(run_id)?)?;
         // After a restart the allow-list is empty: the files the run started with are readable again.
         if let Ok(Some(stored_inputs)) = self.db.get_run_inputs(run_id) {

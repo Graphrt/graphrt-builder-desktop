@@ -25,7 +25,7 @@ use graphrt_core::file::{ChainResolver, FileBytes, FileError, FileResolver};
 use graphrt_core::value::{File, FileKind, FileTransfer};
 use graphrt_core::{IndexMap, Value};
 
-use crate::agent_files::abilities::FlowFileUse;
+use crate::agent_files::abilities::{local_file_plugins, FlowFileUse};
 use crate::agent_files::{FileAbilities, FileAccess};
 use crate::error::{AppError, AppResult};
 use crate::flow;
@@ -108,6 +108,19 @@ fn not_a_path(label: &str) -> AppError {
 
 /// Checks `path` and returns it as a `local_file` graphrt file.
 fn chosen_file(label: &str, path: &str) -> AppResult<Value> {
+    let (real_path, size) = check_chosen_path(label, path, MAX_CHOSEN_FILE_BYTES)?;
+    remember(&real_path);
+    Ok(Value::from(local_file(&real_path, size)))
+}
+
+/// The checks of a path the person chose on this computer (picked or dropped): absolute, an
+/// existing regular file once symlinks are resolved, at most `max_bytes`. Returns the
+/// canonical path and the file's size. Used for run inputs and for the builder's example
+/// files (`agent_builder::file_structure`); it does not add the path to the run allow-list.
+///
+/// # Errors
+/// `InvalidInput` starting with `label` when a check fails.
+pub(crate) fn check_chosen_path(label: &str, path: &str, max_bytes: u64) -> AppResult<(PathBuf, u64)> {
     let invalid = |reason: String| AppError::InvalidInput(format!("{label}: {reason}"));
     let given_path = Path::new(path.trim());
     if !given_path.is_absolute() {
@@ -118,11 +131,10 @@ fn chosen_file(label: &str, path: &str) -> AppResult<Value> {
     if !metadata.is_file() {
         return Err(invalid(format!("{path} is not a file")));
     }
-    if metadata.len() > MAX_CHOSEN_FILE_BYTES {
-        return Err(invalid(format!("{path} is larger than {} MB", MAX_CHOSEN_FILE_BYTES / (1024 * 1024))));
+    if metadata.len() > max_bytes {
+        return Err(invalid(format!("{path} is larger than {} MB", max_bytes / (1024 * 1024))));
     }
-    remember(&real_path);
-    Ok(Value::from(local_file(&real_path, metadata.len())))
+    Ok((real_path, metadata.len()))
 }
 
 fn local_file(real_path: &Path, size: u64) -> File {
@@ -171,11 +183,12 @@ fn kind_and_mime_type(extension: &str) -> (FileKind, Option<&'static str>) {
 }
 
 /// Copies the files chosen for the flow's file inputs into the agent's workspace, when a
-/// step of the flow works on files with tools (`files/*`, `image/*`): those tools only
-/// see the workspace, never a path on this computer. Each chosen file is stored as
+/// step of the flow works on files with tools (`files/*`, `image/*`) or with a plugin that
+/// reads local files (`agent_files::abilities::LOCAL_FILE_PLUGINS`): those only see the
+/// workspace, never a path on this computer. Each chosen file is stored as
 /// `uploads/<name>` with the checks of a chat attachment (`crate::agent_files`), and the
 /// input becomes that workspace file, so `uploads/{{#start.<input>#}}` is the path the
-/// tools take. Other flows keep the chosen files where they are.
+/// tools and plugin steps take. Other flows keep the chosen files where they are.
 ///
 /// # Errors
 /// `InvalidInput` naming the input when the agent does not take that kind of file, or
@@ -186,10 +199,13 @@ pub(super) async fn copy_file_inputs_to_workspace(
     inputs: &mut IndexMap<String, Value>,
 ) -> AppResult<()> {
     let file_use = FlowFileUse::of(flow_yaml);
-    if !(file_use.file_tools || file_use.image_tools) {
+    let plugin_files = !local_file_plugins(flow_yaml).is_empty();
+    if !(file_use.file_tools || file_use.image_tools || plugin_files) {
         return Ok(());
     }
-    let abilities = file_use.abilities();
+    let mut abilities = file_use.abilities();
+    // Plugin steps read documents and data files (CSV, Excel, Parquet, PowerPoint templates).
+    abilities.reads_files |= plugin_files;
     for flow_input in flow::summarize_flow(flow_yaml)?.inputs {
         if file_input_kind(&flow_input.input_type).is_none() {
             continue;

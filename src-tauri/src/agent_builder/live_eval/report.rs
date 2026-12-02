@@ -11,6 +11,10 @@
 //! `GRAPHRT_REPORT_OUT/<model>/b<brief>-a<attempt>/`: `brief.txt`, `flow.yaml`, `build.txt`
 //! (path, time, failure), `inputs.json`, `run.json` (status, outputs, error, questions),
 //! `events.jsonl` and the files the run made. Judging is done afterwards from those files.
+//! `GRAPHRT_REPORT_FIX_ROUNDS=N` asks the builder to fix a failed step up to N times, as the
+//! run page's "Ask the builder to fix this step" does, and runs again.
+//! `GRAPHRT_REPORT_EXAMPLES=1` attaches the dataset files as example files, as the New agent
+//! page does.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,7 +23,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::{env_or, eval_setup, first_line, force_path_from_env, EvalSetup, PrintLogger, QuietSink, NO_OLLAMA};
-use crate::agent_builder::{build_agent_with_model, BuildRequest};
+use crate::agent_builder::{build_agent_with_model, revise_agent_with_model, BuildRequest};
 use crate::agent_files::AgentFiles;
 use crate::engine::RunManager;
 use crate::flow;
@@ -67,6 +71,15 @@ pub(super) const BRIEFS: &[&str] = &[
     // 5: English, medium, numbers check
     "Turn our monthly CRM numbers (an Excel summary per brand plus a CSV of transactions) into a short insight \
      report per brand with a table of key numbers. Make sure every number in the text comes from the data.",
+];
+
+/// The dataset's files, attached as examples with `GRAPHRT_REPORT_EXAMPLES=1`.
+const EXAMPLE_FILES: &[&str] = &[
+    "template-detail-report.xlsx",
+    "monthly-segment-campaign.xlsx",
+    "raw-transactions.csv",
+    "sku-2026-10.parquet",
+    "aurora-mbr-2026-09.pptx",
 ];
 
 fn data_dir() -> PathBuf {
@@ -125,6 +138,8 @@ fn report_inputs(flow_yaml: &str, data: &Path) -> serde_json::Value {
             "number" => json!(5),
             "checkbox" => json!(true),
             "select" => json!(input.options.first().cloned().unwrap_or_default()),
+            // A sheet or tab name is text the person knows, not a file.
+            _ if mentions(&["sheet name", "tab name", "nama sheet", "nama tab"]) => json!("summary not welcom"),
             _ if mentions(&["folder", "dir", "lokasi", "location"]) => json!(data.display().to_string()),
             _ if mentions(&[
                 "file", "excel", "xlsx", "csv", "sheet", "deck", "ppt", "parquet", "summary", "transa",
@@ -164,11 +179,32 @@ async fn plugin_service(app_data_dir: &Path, credentials: Arc<crate::credentials
         events: Arc::new(QuietSink),
     });
     service.activate();
+    // As the app does at start: drafts may then use catalog plugins that are not installed.
+    service.catalog(true).await.expect("the plugin catalog");
     service
 }
 
-/// Installs what the draft needs from the catalog, as the person's "Install" click does, and fills
-/// the folder settings a local-file plugin asks for with the data folder (input) and `out` (output).
+/// Installs what the draft needs from the catalog, as the person's "Install" click does. With
+/// `GRAPHRT_REPORT_PLUGIN_DIRS=1` it also fills the folder settings of local-file plugins.
+/// The app data folder of this eval (plugins are installed below it).
+static APP_DATA: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Local testing only: the catalog's duckdb 0.1.0 ships without its native binding, so with
+/// `GRAPHRT_REPORT_DUCKDB_BINDINGS=<unpacked @duckdb/node-bindings-<platform> folder>` the eval
+/// copies it into the installed plugin. The app does nothing like this.
+fn add_local_native_bindings(plugin: &str) {
+    let (Ok(bindings), Some(app_data)) = (std::env::var("GRAPHRT_REPORT_DUCKDB_BINDINGS"), APP_DATA.get()) else {
+        return;
+    };
+    if plugin != "duckdb" {
+        return;
+    }
+    let bindings = PathBuf::from(bindings);
+    let Some(folder) = bindings.file_name() else { return };
+    let target = app_data.join("plugins/duckdb/node_modules/@duckdb").join(folder);
+    copy_dir(&bindings, &target);
+}
+
 async fn install_needed(plugins: &PluginService, names: &[String], data: &Path, out: &Path) -> Result<(), String> {
     let catalog = plugins.catalog(false).await.map_err(|error| format!("catalog: {error}"))?;
     for name in names {
@@ -181,6 +217,12 @@ async fn install_needed(plugins: &PluginService, names: &[String], data: &Path, 
             plugins.install(name, &entry.permissions).await.map_err(|error| format!("install {name}: {error}"))?;
         if let Some(problem) = installed.load_error {
             return Err(format!("{name} does not load: {problem}"));
+        }
+        add_local_native_bindings(name);
+        // The app gives local-file plugins the agent's folder per run; a person sets nothing.
+        // `GRAPHRT_REPORT_PLUGIN_DIRS=1` sets the folders globally instead (the 0.9.0 behaviour).
+        if std::env::var("GRAPHRT_REPORT_PLUGIN_DIRS").as_deref() != Ok("1") {
+            continue;
         }
         for variable in &entry.permissions.env {
             let value = if variable.ends_with("_INPUT_DIRS") || variable.ends_with("_ALLOWED_DIRS") {
@@ -320,6 +362,7 @@ async fn live_eval_report() {
     let EvalSetup { builder, credentials, .. } = eval_setup(&model_name);
     force_path_from_env();
     let app_data = tempfile::tempdir().unwrap();
+    let _ = APP_DATA.set(app_data.path().to_path_buf());
     let plugins = plugin_service(app_data.path(), credentials.clone()).await;
     for index in chosen {
         for attempt in 1..=attempts {
@@ -331,7 +374,13 @@ async fn live_eval_report() {
             let db = Arc::new(Database::open_in_memory().unwrap());
             db.set_setting(crate::credentials::SETTING_OLLAMA_BASE_URL, NO_OLLAMA).unwrap();
             let started = Instant::now();
-            let request = BuildRequest { description: BRIEFS[index].into(), kind: None };
+            // `GRAPHRT_REPORT_EXAMPLES=1`: the person also attaches the dataset files as examples.
+            let example_files = if std::env::var("GRAPHRT_REPORT_EXAMPLES").as_deref() == Ok("1") {
+                EXAMPLE_FILES.iter().map(|name| data.join(name).display().to_string()).collect()
+            } else {
+                Vec::new()
+            };
+            let request = BuildRequest { description: BRIEFS[index].into(), kind: None, example_files };
             let built = build_agent_with_model(&db, &builder, request, &|_| {}).await;
             let build_seconds = started.elapsed().as_secs();
             let agent = match built {
@@ -357,37 +406,83 @@ async fn live_eval_report() {
                 println!("[{model_name}] b{index} a{attempt} BUILT {build_seconds}s");
                 continue;
             }
-            let inputs = report_inputs(&agent.flow_yaml, &data);
-            std::fs::write(dir.join("inputs.json"), serde_json::to_string_pretty(&inputs).unwrap()).unwrap();
+            let fix_rounds: usize = env_or("GRAPHRT_REPORT_FIX_ROUNDS", "0").parse().unwrap_or(0);
             let files_dir = tempfile::tempdir().unwrap();
             let agent_files = Arc::new(AgentFiles::new(files_dir.path()));
             let runs = RunManager::new(db.clone(), credentials.clone(), Arc::new(QuietSink))
                 .with_agent_files(agent_files.clone());
-            match run_report(&db, &runs, &plugins, &agent, inputs, &data, &out).await {
-                Ok((run_id, outcome)) => {
-                    let events = db.list_run_events(&run_id).unwrap_or_default();
-                    let lines: Vec<String> = events.iter().map(|record| record.event.to_string()).collect();
-                    std::fs::write(dir.join("events.jsonl"), lines.join("\n")).unwrap();
-                    let record = json!({
-                        "status": outcome.status,
-                        "error": outcome.error,
-                        "seconds": outcome.seconds,
-                        "questions": outcome.questions,
-                        "outputs": outcome.outputs,
-                    });
-                    std::fs::write(dir.join("run.json"), serde_json::to_string_pretty(&record).unwrap()).unwrap();
-                    copy_dir(files_dir.path(), &dir.join("workspace"));
-                    println!(
-                        "[{model_name}] b{index} a{attempt} RUN {} build {build_seconds}s run {}s {}",
-                        outcome.status,
-                        outcome.seconds,
-                        first_line(&outcome.error.unwrap_or_default())
-                    );
-                }
-                Err(problem) => {
-                    std::fs::write(dir.join("run.json"), json!({"status": "harness", "error": problem}).to_string())
+            let mut agent = agent;
+            for round in 0..=fix_rounds {
+                // Round 1 and later: the person clicks "Ask the builder to fix this step" with
+                // the failed step and its error, the builder revises, and the test runs again.
+                let suffix = if round == 0 { String::new() } else { format!("-fix{round}") };
+                let inputs = report_inputs(&agent.flow_yaml, &data);
+                std::fs::write(
+                    dir.join(format!("inputs{suffix}.json")),
+                    serde_json::to_string_pretty(&inputs).unwrap(),
+                )
+                .unwrap();
+                let (run_id, outcome) = match run_report(&db, &runs, &plugins, &agent, inputs, &data, &out).await {
+                    Ok(result) => result,
+                    Err(problem) => {
+                        std::fs::write(
+                            dir.join("run.json"),
+                            json!({"status": "harness", "error": problem, "round": round}).to_string(),
+                        )
                         .unwrap();
-                    println!("[{model_name}] b{index} a{attempt} RUN-HARNESS {}", first_line(&problem));
+                        println!("[{model_name}] b{index} a{attempt} r{round} RUN-HARNESS {}", first_line(&problem));
+                        break;
+                    }
+                };
+                let events = db.list_run_events(&run_id).unwrap_or_default();
+                let lines: Vec<String> = events.iter().map(|record| record.event.to_string()).collect();
+                std::fs::write(dir.join(format!("events{suffix}.jsonl")), lines.join("\n")).unwrap();
+                // The last round's events are what the judge reads.
+                std::fs::write(dir.join("events.jsonl"), lines.join("\n")).unwrap();
+                let record = json!({
+                    "status": outcome.status,
+                    "error": outcome.error,
+                    "seconds": outcome.seconds,
+                    "questions": outcome.questions,
+                    "outputs": outcome.outputs,
+                    "round": round,
+                });
+                let record_text = serde_json::to_string_pretty(&record).unwrap();
+                std::fs::write(dir.join(format!("run{suffix}.json")), &record_text).unwrap();
+                std::fs::write(dir.join("run.json"), &record_text).unwrap();
+                copy_dir(files_dir.path(), &dir.join("workspace"));
+                println!(
+                    "[{model_name}] b{index} a{attempt} r{round} RUN {} build {build_seconds}s run {}s {}",
+                    outcome.status,
+                    outcome.seconds,
+                    first_line(&outcome.error.clone().unwrap_or_default())
+                );
+                if outcome.status == "succeeded" || round == fix_rounds {
+                    break;
+                }
+                let failed_step = events
+                    .iter()
+                    .rev()
+                    .find(|record| record.event.get("type").and_then(serde_json::Value::as_str) == Some("node_failed"))
+                    .and_then(|record| record.event.get("node_id").and_then(serde_json::Value::as_str))
+                    .unwrap_or("?")
+                    .to_owned();
+                let error: String = outcome.error.unwrap_or_default().chars().take(500).collect();
+                let request = format!("The step \"{failed_step}\" failed with: {error}. Please fix this step.");
+                match revise_agent_with_model(&db, &builder, &agent.id, &request, &|_| {}).await {
+                    Ok(revision) => {
+                        agent = revision.agent;
+                        std::fs::write(dir.join(format!("flow-fix{}.yaml", round + 1)), &agent.flow_yaml).unwrap();
+                        std::fs::write(dir.join("flow.yaml"), &agent.flow_yaml).unwrap();
+                    }
+                    Err(error) => {
+                        println!(
+                            "[{model_name}] b{index} a{attempt} r{} FIX-FAIL {}",
+                            round + 1,
+                            first_line(&error.to_string())
+                        );
+                        break;
+                    }
                 }
             }
         }

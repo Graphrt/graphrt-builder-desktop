@@ -107,7 +107,7 @@ pub(crate) fn operations_of(plugins: &[PluginState], catalog: Option<&CatalogInd
         }
     }
     for entry in catalog_entries {
-        if loaded.iter().any(|plugin| plugin.name == entry.name) {
+        if loaded.iter().any(|plugin| plugin.name == entry.name) || !super::runs_on_this_graphrt(entry) {
             continue;
         }
         for node in &entry.nodes {

@@ -38,7 +38,8 @@ pub(crate) fn catalog_descriptor(node: &CatalogNode, plugin: &str) -> NodeDescri
 /// Registers a placeholder for every catalog node kind `registry` does not know yet
 /// (installed plugins keep their real kinds).
 pub(crate) fn register_placeholders(registry: &mut graphrt_core::Registry, catalog: &CatalogIndex) {
-    for plugin in &catalog.plugins {
+    // A plugin this app's graphrt cannot load is not a step a draft may use.
+    for plugin in catalog.plugins.iter().filter(|plugin| super::runs_on_this_graphrt(plugin)) {
         for node in &plugin.nodes {
             if registry.contains(&node.kind) {
                 continue;
@@ -76,6 +77,28 @@ impl Node for PlaceholderNode {
             Err(NodeError::fatal(NOT_INSTALLED_ERROR, format!("the plugin `{}` is not installed", self.plugin)))
         })
     }
+}
+
+/// The problem with a plugin step's config by the catalog's schema of `kind`, for drafts of
+/// installed plugins too (an installed plugin's step is only checked by the plugin when it
+/// runs); `None` when the config fits or the catalog does not list `kind`.
+pub(crate) fn catalog_config_problem(kind: &str, config: &Map<String, Json>) -> Option<String> {
+    let schema = catalog_config_schema(kind)?;
+    check_config(&schema, config).err()
+}
+
+/// The catalog's config schema of plugin step `kind`, when the catalog lists it.
+pub(crate) fn catalog_config_schema(kind: &str) -> Option<Json> {
+    let catalog = super::active::current_catalog()?;
+    catalog
+        .plugins
+        .iter()
+        .flat_map(|plugin| plugin.nodes.iter())
+        .find(|node| node.kind == kind)?
+        .config_schema
+        .as_ref()
+        .filter(|schema| schema.is_object())
+        .cloned()
 }
 
 /// Checks a step's config against the parts of a JSON Schema the builder's

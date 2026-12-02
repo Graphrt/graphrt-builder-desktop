@@ -86,7 +86,12 @@ pub(crate) fn link_helper_agents_with(
         let trusted_hosts = dependencies.db.trusted_lookup_hosts(&helper.id)?;
         let files =
             dependencies.agent_files.clone().map(|files| FileAccess { files, scope: FileScope::agent(&helper.id) });
-        let scope = RunScope { agent_id: Some(&helper.id), trusted_hosts: &trusted_hosts, files: files.as_ref() };
+        let scope = RunScope {
+            agent_id: Some(&helper.id),
+            trusted_hosts: &trusted_hosts,
+            files: files.as_ref(),
+            plugin_env: None,
+        };
         let tools = agent_tool_registry(dependencies, vec![helper.id.clone()]);
         let (helper_engine, env) = preparation::prepare_engine_and_env(
             &helper_flow,

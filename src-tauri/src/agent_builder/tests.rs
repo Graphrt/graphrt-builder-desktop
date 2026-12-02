@@ -9,7 +9,7 @@ static NO_TRUSTED_HOSTS: TrustedHosts = TrustedHosts::none();
 
 /// A draft of an agent that trusts no hosts and whose reply proposes none.
 fn no_trust() -> DraftTrust<'static> {
-    DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &[], agents: &[] }
+    DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &[], agents: &[], columns: &[] }
 }
 
 const SIMPLE_ANSWER: &str = include_str!("../../fixtures/flows/simple_answer.yaml");
@@ -62,7 +62,7 @@ fn test_database() -> Database {
 }
 
 fn request(description: &str, kind: Option<AgentKind>) -> BuildRequest {
-    BuildRequest { description: description.into(), kind }
+    BuildRequest { description: description.into(), kind, ..Default::default() }
 }
 
 fn message_text(request: &ChatRequest, index: usize) -> String {
@@ -824,6 +824,93 @@ async fn the_maps_whatsapp_template_builds_with_the_real_plugin_kinds() {
     assert!(unapproved.unwrap().is_empty());
 }
 
+/// The worked report example: a sales CSV and a targets spreadsheet of a fictional coffee
+/// chain, numbers computed by SQL, checked, worded by one grounded model step, filled into a deck.
+/// The report example as this app's graphrt runs it (without `rule-check` before graphrt 0.10).
+static REPORT_FROM_DATA: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(report_job::report_example_for_this_runtime);
+
+const REPORT_REQUEST: &str = "Every month I make a report per store from our targets Excel and the sales \
+transactions CSV, and update last month's PowerPoint deck: tables of numbers plus a short narrative insight.";
+
+#[tokio::test]
+async fn a_report_job_is_drafted_in_full_with_the_report_guide_and_its_questions_reach_the_chat() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::report_catalog())));
+    let db = test_database();
+    let reply = format!(
+        "I compute each store's numbers from your files, check them and fill last month's deck. Answer the \
+         questions below here to adjust it.\nQuestions:\n- Which sheet of the Excel file holds the targets?\n\
+         - Should the narrative be in English or Indonesian?\n{}",
+        fenced_reply("Monthly Store Report", &REPORT_FROM_DATA)
+    );
+    let mock = Arc::new(MockModel::new(vec![MockModel::text(&reply)]));
+    // OpenAI task agents take the guided path, except a report from data files.
+    let builder = BuilderModel {
+        model: mock.clone(),
+        choice: ModelChoice { provider: ModelProvider::Openai, name: "gpt-4o-mini".into() },
+        available_providers: vec!["openai".into()],
+    };
+    let progress = ProgressLog::default();
+
+    let built = build_agent_with_model(&db, &builder, request(REPORT_REQUEST, Some(AgentKind::Task)), &|update| {
+        progress.record(update)
+    })
+    .await;
+    let checked = validate_draft(&REPORT_FROM_DATA, &builder, &no_trust());
+    let unapproved = flow::find_unapproved_sending_steps(&REPORT_FROM_DATA, &TrustedHosts::none());
+    crate::plugins::active::publish_catalog(None);
+
+    let agent = built.unwrap();
+    assert_eq!(agent.flow_yaml.trim(), REPORT_FROM_DATA.trim(), "the example is accepted as it is");
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1, "no plan call and no repair round");
+    assert!(requests[0].response_format.is_none());
+    let system_prompt = message_text(&requests[0], 0);
+    // The report guide and its example come only where this app's graphrt runs the pattern.
+    let pattern = report_job::report_pattern_available();
+    assert_eq!(system_prompt.contains("# Example: a monthly report from data files"), pattern);
+    assert_eq!(system_prompt.contains("Compute every number with `duckdb.query`"), pattern);
+    for needle in [
+        "Plugin `duckdb` (not installed yet)",
+        "Plugin `excel-csv` (not installed yet)",
+        "Plugin `pptx-template` (not installed yet)",
+        "`text-check` - checks the text of values",
+        "Questions:",
+    ] {
+        assert!(system_prompt.contains(needle), "missing {needle}");
+    }
+    let done = progress.0.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(done.message, "Your agent is ready · needs 3 plugins");
+    let explanation = db.list_builder_messages(&agent.id).unwrap()[0].explanation.clone().unwrap();
+    assert!(explanation.starts_with("I compute each store's numbers"), "{explanation}");
+    assert!(
+        explanation.ends_with(
+            "\n\n- Which sheet of the Excel file holds the targets?\n- Should the narrative be in English or Indonesian?"
+        ),
+        "{explanation}"
+    );
+
+    let summary = checked.unwrap();
+    let input_names: Vec<&str> = summary.inputs.iter().map(|input| input.name.as_str()).collect();
+    assert_eq!(input_names, ["month", "sales", "targets", "last_deck"]);
+    assert!(unapproved.unwrap().is_empty(), "reading files and filling a deck need no approval");
+}
+
+#[test]
+fn other_jobs_get_neither_the_report_guide_nor_its_example() {
+    // The catalog decides whether the report pattern is offered: no other test may change it meanwhile.
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.blocking_lock();
+    let choice = ModelChoice { provider: ModelProvider::Openai, name: "gpt-4o-mini".into() };
+
+    let plain = prompt::build_system_prompt(&choice, &[], "Write a polite reply to a complaint");
+    let report = prompt::build_system_prompt(&choice, &[], REPORT_REQUEST);
+
+    assert!(!plain.contains("monthly-store-report") && !plain.contains("Compute every number"), "{plain}");
+    let pattern = report_job::report_pattern_available();
+    assert_eq!(report.contains("monthly-store-report") && report.contains("Compute every number"), pattern);
+}
+
 #[tokio::test]
 async fn a_maps_whatsapp_draft_that_sends_without_asking_is_rejected() {
     let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
@@ -950,11 +1037,12 @@ fn validate_draft_asks_to_trust_the_host_of_an_untrusted_lookup() {
     assert!(problem.contains(&format!("Trust {WEATHER_HOST} for lookups")), "{problem}");
 
     let proposed = [WEATHER_HOST.to_owned()];
-    let proposing = DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &proposed, agents: &[] };
+    let proposing =
+        DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &proposed, agents: &[], columns: &[] };
     assert!(validate_draft(&lookup, &builder, &proposing).is_ok(), "a proposed host is the user's decision");
 
     let trusted = weather_trusted();
-    let trusting = DraftTrust { trusted_hosts: &trusted, proposed_hosts: &[], agents: &[] };
+    let trusting = DraftTrust { trusted_hosts: &trusted, proposed_hosts: &[], agents: &[], columns: &[] };
     assert!(validate_draft(&lookup, &builder, &trusting).is_ok());
 }
 
@@ -964,7 +1052,8 @@ fn proposing_a_host_never_excuses_a_write_to_it() {
     let url = format!("https://{WEATHER_HOST}/v1/forecast?q={{{{#start.note#}}}}");
     let write = flow::test_fixtures::weather_lookup("post", &url);
     let proposed = [WEATHER_HOST.to_owned()];
-    let proposing = DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &proposed, agents: &[] };
+    let proposing =
+        DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &proposed, agents: &[], columns: &[] };
     let problem = validate_draft(&write, &builder, &proposing).unwrap_err();
     assert!(problem.contains("without asking"), "{problem}");
     assert!(!problem.contains("Trust "), "{problem}");
@@ -1073,13 +1162,13 @@ fn a_chatbot_build_shows_a_working_chatbot_that_passes_every_check() {
     assert!(summary.steps.iter().any(|step| step.node_type == "question-classifier"));
     assert!(flow::find_unrun_references(prompt::EXAMPLE_CHATBOT).unwrap().is_empty());
 
-    let chatbot_request = prompt::build_request("Answer questions about my bakery", AgentKind::Chatbot);
+    let chatbot_request = prompt::build_request("Answer questions about my bakery", AgentKind::Chatbot, None);
     assert!(chatbot_request.contains(prompt::EXAMPLE_CHATBOT.trim_end()));
     assert!(chatbot_request.contains("template: \"true\""));
     // Each step that writes to the customer names the language rule with examples (see guides/chatbot.md).
     assert_eq!(prompt::EXAMPLE_CHATBOT.matches("English if they write English").count(), 2);
     for kind in [AgentKind::Task, AgentKind::Chain, AgentKind::Team] {
-        assert!(!prompt::build_request("Summarize my notes", kind).contains("A working chatbot"), "{kind:?}");
+        assert!(!prompt::build_request("Summarize my notes", kind, None).contains("A working chatbot"), "{kind:?}");
     }
 }
 

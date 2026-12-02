@@ -22,7 +22,11 @@ export function readBuildRequest(locationState: unknown): BuildRequest | null {
   if (!locationState || typeof locationState !== 'object' || !('buildRequest' in locationState)) return null
   const { buildRequest } = locationState as { buildRequest: unknown }
   if (!buildRequest || typeof buildRequest !== 'object') return null
-  const { description, kind } = buildRequest as { description?: unknown; kind?: unknown }
+  const { description, kind, exampleFiles } = buildRequest as { description?: unknown; kind?: unknown; exampleFiles?: unknown }
   if (typeof description !== 'string' || !isAgentKindOrNull(kind ?? null)) return null
-  return { description, kind: (kind ?? null) as AgentKind | null }
+  const request: BuildRequest = { description, kind: (kind ?? null) as AgentKind | null }
+  if (Array.isArray(exampleFiles) && exampleFiles.length > 0 && exampleFiles.every((path) => typeof path === 'string')) {
+    request.exampleFiles = exampleFiles as string[]
+  }
+  return request
 }

@@ -499,11 +499,12 @@ async fn full_document_build(db: &Database, builder: &BuilderModel, request: Bui
     let kind = kind::infer_kind(&request.description);
     let messages = vec![
         Message::system(prompt::build_system_prompt(&builder.choice, &[], &request.description)),
-        Message::user(prompt::build_request(&request.description, kind)),
+        Message::user(prompt::build_request(&request.description, kind, None)),
     ];
     let agents = super::callable_agents(db, None)?;
     let draft =
-        draft_until_valid(builder, messages, &|_| {}, "Drafting the steps", &TrustedHosts::none(), &agents).await?;
+        draft_until_valid(builder, messages, &|_| {}, "Drafting the steps", &TrustedHosts::none(), &agents, &[])
+            .await?;
     db.create_agent(NewAgent {
         name: "Eval".into(),
         kind,
@@ -543,7 +544,8 @@ async fn live_eval() {
             // Runs read the Ollama address from the app's settings.
             db.set_setting(crate::credentials::SETTING_OLLAMA_BASE_URL, &ollama_base_url).unwrap();
             let started = Instant::now();
-            let request = BuildRequest { description: scenario.description.into(), kind: scenario.kind };
+            let request =
+                BuildRequest { description: scenario.description.into(), kind: scenario.kind, ..Default::default() };
             let mut build_result = if full_document_only {
                 full_document_build(&db, &builder, request).await
             } else {
@@ -693,7 +695,11 @@ async fn live_eval_chatbots() {
                     repairs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
             };
-            let request = BuildRequest { description: (*description).into(), kind: Some(AgentKind::Chatbot) };
+            let request = BuildRequest {
+                description: (*description).into(),
+                kind: Some(AgentKind::Chatbot),
+                ..Default::default()
+            };
             let agent = match build_agent_with_model(&db, &builder, request, &on_progress).await {
                 Ok(agent) => agent,
                 Err(error) => {
@@ -1019,7 +1025,7 @@ async fn live_eval_grounding() {
             let built = build_agent_with_model(
                 &db,
                 &builder,
-                BuildRequest { description: request.clone(), kind: Some(AgentKind::Chatbot) },
+                BuildRequest { description: request.clone(), kind: Some(AgentKind::Chatbot), ..Default::default() },
                 &|_| {},
             )
             .await;

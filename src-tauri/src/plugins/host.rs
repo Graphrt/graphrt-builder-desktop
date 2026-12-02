@@ -105,6 +105,18 @@ pub(crate) struct PluginSnapshot {
     pub tools: ToolRegistry,
     /// Every plugin folder, sorted by name, with load errors.
     pub plugins: Vec<PluginState>,
+    /// What [`Self::host`] was built from, for a run that gives some plugins other settings
+    /// (see `run_env`).
+    pub(super) build: HostBuild,
+}
+
+/// The manifests the host holds as it got them (the app's policy applied, see
+/// [`prepare_for_host`]), with the trust and environments of the host.
+#[derive(Default)]
+pub(super) struct HostBuild {
+    pub prepared: BTreeMap<String, LoadedManifest>,
+    pub trusted: BTreeSet<String>,
+    pub environments: Option<std::sync::Arc<dyn graphrt_plugin::EnvironmentProvider>>,
 }
 
 impl std::fmt::Debug for PluginSnapshot {
@@ -116,7 +128,7 @@ impl std::fmt::Debug for PluginSnapshot {
 
 impl PluginSnapshot {
     pub fn empty() -> Self {
-        Self { host: PluginHost::new(), tools: ToolRegistry::new(), plugins: Vec::new() }
+        Self { host: PluginHost::new(), tools: ToolRegistry::new(), plugins: Vec::new(), build: HostBuild::default() }
     }
 
     /// Registers the loaded plugins' node kinds into `registry`. Never fails
@@ -177,13 +189,13 @@ pub(crate) fn build_snapshot(plugins_dir: &Path, inputs: &HostInputs<'_>) -> Plu
     let mut excluded: BTreeMap<String, String> = BTreeMap::new();
     // Each pass drops at most the plugins that failed; a handful of passes
     // settles even when several conflict.
-    let (host, tools) = loop {
+    let (host, tools, prepared) = loop {
         match try_build(&loadable, &excluded, inputs) {
             Ok(built) => break built,
             Err((name, message)) => {
                 let already_excluded = excluded.insert(name, message).is_some();
                 if already_excluded || excluded.len() > loadable.len() {
-                    break (PluginHost::new(), ToolRegistry::new());
+                    break (PluginHost::new(), ToolRegistry::new(), BTreeMap::new());
                 }
             }
         }
@@ -196,20 +208,24 @@ pub(crate) fn build_snapshot(plugins_dir: &Path, inputs: &HostInputs<'_>) -> Plu
     }
     states.sort_by(|left, right| left.name.cmp(&right.name));
     attach_host_warnings(&host, &mut states);
-    PluginSnapshot { host, tools, plugins: states }
+    let build = HostBuild { prepared, trusted: inputs.trusted.clone(), environments: inputs.environments.clone() };
+    PluginSnapshot { host, tools, plugins: states, build }
 }
 
 /// Builds a host from every loadable plugin not excluded, checking
 /// registration against the base registry. On failure names the plugin to drop.
+/// Also returns the manifests as added (by plugin name).
+#[allow(clippy::type_complexity)]
 fn try_build(
     loadable: &[(LoadedManifest, PluginState)],
     excluded: &BTreeMap<String, String>,
     inputs: &HostInputs<'_>,
-) -> Result<(PluginHost, ToolRegistry), (String, String)> {
+) -> Result<(PluginHost, ToolRegistry, BTreeMap<String, LoadedManifest>), (String, String)> {
     let mut host = PluginHost::new().with_trusted(inputs.trusted.iter().cloned());
     if let Some(environments) = &inputs.environments {
         host = host.with_environments(environments.clone());
     }
+    let mut added = BTreeMap::new();
     for (manifest, state) in loadable {
         // An MCP preset has no code: its server goes to Connections > MCP servers instead.
         if excluded.contains_key(&state.name) || state.mcp_server.is_some() {
@@ -217,13 +233,14 @@ fn try_build(
         }
         let prepared = prepare_for_host(manifest.clone(), state.trusted, inputs)
             .map_err(|error| (state.name.clone(), error.to_string()))?;
-        host.add(prepared).map_err(|error| (state.name.clone(), error.to_string()))?;
+        host.add(prepared.clone()).map_err(|error| (state.name.clone(), error.to_string()))?;
+        added.insert(state.name.clone(), prepared);
     }
     let mut registry = inputs.base_registry.clone();
     let mut tools = ToolRegistry::new();
     host.register(&mut registry, &mut tools)
         .map_err(|error| (culprit(&error, loadable, excluded), error.to_string()))?;
-    Ok((host, tools))
+    Ok((host, tools, added))
 }
 
 /// The plugin a registration error is about (first loadable one as a fallback).

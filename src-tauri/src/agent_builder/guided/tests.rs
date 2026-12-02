@@ -58,7 +58,7 @@ fn local_builder(replies: &[&str]) -> (Arc<MockModel>, BuilderModel) {
 }
 
 fn request(description: &str) -> BuildRequest {
-    BuildRequest { description: description.into(), kind: None }
+    BuildRequest { description: description.into(), kind: None, ..Default::default() }
 }
 
 fn full_reply() -> String {
@@ -189,9 +189,30 @@ async fn jobs_out_of_a_plans_reach_and_teams_are_drafted_in_full() {
     // A team is never planned.
     let db = Database::open_in_memory().unwrap();
     let (mock, builder) = local_builder(&[&full_reply()]);
-    let team = BuildRequest { description: "Answer my question".into(), kind: Some(AgentKind::Team) };
+    let team =
+        BuildRequest { description: "Answer my question".into(), kind: Some(AgentKind::Team), ..Default::default() };
     build_agent_with_model(&db, &builder, team, &|_| {}).await.unwrap();
     assert!(mock.requests()[0].response_format.is_none());
+}
+
+#[tokio::test]
+async fn a_report_from_data_files_is_drafted_in_full_without_a_plan_call() {
+    for description in [
+        "Every month I make a report per brand from an Excel summary and a transactions CSV",
+        "Tiap bulan isi deck PowerPoint bulan lalu dengan angka baru",
+    ] {
+        let db = Database::open_in_memory().unwrap();
+        let (mock, builder) = local_builder(&[&full_reply()]);
+        build_agent_with_model(&db, &builder, request(description), &|_| {}).await.unwrap();
+        let requests = mock.requests();
+        assert_eq!(requests.len(), 1, "{description}: no plan call");
+        assert!(requests[0].response_format.is_none(), "{description}: the full document is drafted at once");
+        assert_eq!(
+            requests[0].messages[0].text().contains("monthly report from data files"),
+            crate::agent_builder::report_job::report_pattern_available(),
+            "{description}: the report example follows the runtime"
+        );
+    }
 }
 
 #[tokio::test]
@@ -210,8 +231,11 @@ async fn words_the_job_does_not_hold_are_no_evidence() {
 async fn a_chatbot_plan_answers_the_customers_message() {
     let db = Database::open_in_memory().unwrap();
     let (_mock, builder) = local_builder(&[&reply_plan()]);
-    let build =
-        BuildRequest { description: "Reply kindly to what the customer writes".into(), kind: Some(AgentKind::Chatbot) };
+    let build = BuildRequest {
+        description: "Reply kindly to what the customer writes".into(),
+        kind: Some(AgentKind::Chatbot),
+        ..Default::default()
+    };
 
     let agent = build_agent_with_model(&db, &builder, build, &|_| {}).await.unwrap();
 
@@ -520,6 +544,7 @@ async fn a_chatbot_whose_job_says_when_the_owner_takes_over_hands_over() {
     let build = BuildRequest {
         description: "Answer questions about my bakery's prices. Hand over to me for custom orders.".into(),
         kind: Some(AgentKind::Chatbot),
+        ..Default::default()
     };
 
     let agent = build_agent_with_model(&db, &builder, build, &|_| {}).await.unwrap();
@@ -534,6 +559,7 @@ async fn a_chatbot_whose_job_says_when_the_owner_takes_over_hands_over() {
     let plain = BuildRequest {
         description: "Answer questions about my bakery's prices.".into(),
         kind: Some(AgentKind::Chatbot),
+        ..Default::default()
     };
     let agent = build_agent_with_model(&db, &builder, plain, &|_| {}).await.unwrap();
     assert!(!agent.flow_yaml.contains("decide_handoff"));
@@ -552,6 +578,7 @@ async fn a_chatbot_does_not_look_up_a_site_its_job_never_names() {
     let build = BuildRequest {
         description: "Answer WhatsApp questions about our catering menu (nasi box 25k)".into(),
         kind: Some(AgentKind::Chatbot),
+        ..Default::default()
     };
 
     let agent = build_agent_with_model(&db, &builder, build, &|_| {}).await.unwrap();
@@ -575,6 +602,7 @@ async fn a_chatbot_never_looks_up_the_chat_channel_it_is_reached_through() {
     let build = BuildRequest {
         description: "Answer WhatsApp questions about our catering menu (nasi box 25k, tumpeng 350k) and pass confirmed orders to me.".into(),
         kind: Some(AgentKind::Chatbot),
+        ..Default::default()
     };
 
     let agent = build_agent_with_model(&db, &builder, build, &|_| {}).await.unwrap();
@@ -596,8 +624,11 @@ async fn a_job_on_text_the_person_gives_reads_no_site_it_never_names() {
             {NO_SCHEDULE}, "job_words": {{"given": "meeting notes I paste"}}}}"#
     );
     let (_mock, builder) = local_builder(&[&guessed]);
-    let build =
-        BuildRequest { description: "Summarize the meeting notes I paste in three bullet points".into(), kind: None };
+    let build = BuildRequest {
+        description: "Summarize the meeting notes I paste in three bullet points".into(),
+        kind: None,
+        ..Default::default()
+    };
 
     let agent = build_agent_with_model(&db, &builder, build, &|_| {}).await.unwrap();
 

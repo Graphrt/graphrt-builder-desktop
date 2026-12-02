@@ -173,6 +173,23 @@ describe('NewAgentPage', () => {
     expect(screen.getByText(/Generating screen/)).toHaveTextContent(JSON.stringify({ buildRequest: { description: 'Send invoice reminders', kind: 'task' } }))
   })
 
+  it('sends example files with a task agent, and only with a task agent', async () => {
+    renderNewAgentPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Add example files' }))
+    fireEvent.change(screen.getByLabelText('Choose example files'), {
+      target: { files: [new File(['a'], 'summary.xlsx'), new File(['b'], 'last.pptx')] },
+    })
+    expect(await screen.findByRole('button', { name: 'Remove last.pptx' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'Answer customers' }))
+    expect(screen.queryByRole('list', { name: 'Example files' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'Do a task' }))
+    fireEvent.change(screen.getByLabelText('Describe the job'), { target: { value: 'Monthly report per brand' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Build agent' }))
+    expect(screen.getByText(/Generating screen/)).toHaveTextContent(
+      JSON.stringify({ buildRequest: { description: 'Monthly report per brand', kind: 'task', exampleFiles: ['summary.xlsx', 'last.pptx'] } }),
+    )
+  })
+
   it('builds a new chatbot from "Answer customers" instead of opening the sample chatbot, and needs a description', () => {
     renderNewAgentPage()
     fireEvent.click(screen.getByRole('radio', { name: 'Answer customers' }))

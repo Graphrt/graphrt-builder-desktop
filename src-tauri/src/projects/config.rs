@@ -4,15 +4,18 @@
 //!
 //! The app uses `plugins` (plugin folders), `env_file` (where the project keeps its
 //! credentials, only ever read after the person says so), `workflows` (the folder of the
-//! workflow files), `model` (every AI step's model, when it names a provider the app connects)
-//! and the `run` budgets. The other keys are listed back as settings the app does not use
+//! workflow files), `model` (every AI step's model, when it names a provider the app connects),
+//! `plugin_env` (settings of plugins for the project's runs, see `plugins::run_env`) and the
+//! `run` budgets. The other keys are listed back as settings the app does not use
 //! (`providers`, `mcp`, `knowledge`, ...; see `docs/import-project.md` for why).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
 use crate::error::{AppError, AppResult};
+use crate::plugins::run_env::PluginEnv;
 
 /// File names of a project config, in the order they are looked for.
 pub const FILE_NAMES: [&str; 2] = ["graphrt.yaml", "graphrt.yml"];
@@ -58,6 +61,8 @@ struct ProjectFile {
     workflows: Option<String>,
     model: Option<String>,
     #[serde(default)]
+    plugin_env: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
+    #[serde(default)]
     run: RunDefaults,
 }
 
@@ -88,6 +93,8 @@ pub struct ProjectConfig {
     /// `model: provider/name`, applied to every AI step like `graphrt run --model`, when the
     /// provider is one the app connects.
     pub model: Option<(crate::credentials::ModelProvider, String)>,
+    /// `plugin_env`: variables per plugin name, `./` and `~/` items made absolute.
+    pub plugin_env: PluginEnv,
     /// Keys the app reads but does not apply, by name (`providers`, `mcp`, ...).
     pub unused_keys: Vec<String>,
 }
@@ -142,17 +149,71 @@ fn parse(text: &str, file_name: &str, base: &Path, home: Option<&Path>) -> AppRe
         };
         EnvFileRef { path: resolve(&written), written, optional }
     });
+    let plugin_env = plugin_env(&file.plugin_env, base, home).map_err(invalid)?;
     Ok(ProjectConfig {
         file_name: file_name.to_owned(),
         plugin_dirs: file.plugins.iter().map(|dir| resolve(dir)).collect(),
         env_file,
         workflows: file.workflows.as_deref().map(resolve),
         model,
+        plugin_env,
         timeout_ms: file.run.timeout_ms,
         max_steps: file.run.max_steps,
         max_tokens_per_run: file.run.max_tokens_per_run,
         unused_keys,
     })
+}
+
+/// The `plugin_env` block as `graphrt run` reads it: every value a text (numbers and booleans
+/// as written), and every comma-separated item that starts with `./`, `../` or `~/` (or is `.`,
+/// `..` or `~`) made absolute against `base`, so the project's folders work wherever it is.
+fn plugin_env(
+    raw: &BTreeMap<String, BTreeMap<String, serde_json::Value>>,
+    base: &Path,
+    home: Option<&Path>,
+) -> Result<PluginEnv, String> {
+    let mut env = PluginEnv::new();
+    for (plugin, variables) in raw {
+        let mut resolved = BTreeMap::new();
+        for (name, value) in variables {
+            if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return Err(format!("plugin_env.{plugin}: `{name}` is not an environment variable name"));
+            }
+            let text = match value {
+                serde_json::Value::String(text) => text.clone(),
+                serde_json::Value::Number(number) => number.to_string(),
+                serde_json::Value::Bool(flag) => flag.to_string(),
+                _ => return Err(format!("plugin_env.{plugin}.{name} must be a text, number or boolean")),
+            };
+            resolved.insert(name.clone(), resolve_path_items(&text, base, home));
+        }
+        env.insert(plugin.clone(), resolved);
+    }
+    Ok(env)
+}
+
+/// `./data,./templates` -> `/repo/data,/repo/templates`; other items as written.
+fn resolve_path_items(value: &str, base: &Path, home: Option<&Path>) -> String {
+    value
+        .split(',')
+        .map(|item| {
+            let trimmed = item.trim();
+            let relative = [".", "..", "~"].contains(&trimmed)
+                || ["./", "../", "~/", ".\\", "..\\", "~\\"].iter().any(|prefix| trimmed.starts_with(prefix));
+            if !relative {
+                return item.to_owned();
+            }
+            let inside = trimmed.strip_prefix("./").or_else(|| trimmed.strip_prefix(".\\")).unwrap_or(trimmed);
+            let home_rest = inside.strip_prefix("~\\").or_else(|| (inside == "~").then_some(""));
+            let path = match (home_rest, home) {
+                (Some(rest), Some(home)) => home.join(rest),
+                _ if inside == "." => base.to_path_buf(),
+                _ => resolve_path(inside, base, home),
+            };
+            path.display().to_string()
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// `provider/name` with a provider the app connects (not a CLI of this computer, which the app
@@ -224,6 +285,30 @@ mod tests {
     #[test]
     fn an_empty_file_is_a_config_without_settings() {
         assert_eq!(parse_text("  \n").unwrap().plugin_dirs, Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn plugin_env_paths_are_read_against_the_config_folder() {
+        let config = parse_text(
+            "plugin_env:\n  pptx-template:\n    PPTX_TEMPLATE_INPUT_DIRS: ./data, ../shared,/abs\n    \
+             PPTX_TEMPLATE_OUTPUT_DIR: .\n    PPTX_TEMPLATE_TIMEOUT_MS: 60000\n    MODE: fast\n  duckdb:\n    \
+             DUCKDB_ALLOWED_DIRS: ~/sales\n",
+        )
+        .unwrap();
+        let env = &config.plugin_env["pptx-template"];
+        let shop = |rest: &str| Path::new("/work/shop").join(rest).display().to_string();
+        assert_eq!(env["PPTX_TEMPLATE_INPUT_DIRS"], format!("{},{},/abs", shop("data"), shop("../shared")));
+        assert_eq!(env["PPTX_TEMPLATE_OUTPUT_DIR"], "/work/shop");
+        assert_eq!(env["PPTX_TEMPLATE_TIMEOUT_MS"], "60000");
+        assert_eq!(env["MODE"], "fast");
+        assert_eq!(
+            config.plugin_env["duckdb"]["DUCKDB_ALLOWED_DIRS"],
+            Path::new("/home/me").join("sales").display().to_string()
+        );
+        assert!(config.unused_keys.is_empty());
+        for bad in ["plugin_env: { a: { BAD-NAME: x } }\n", "plugin_env: { a: { X: [1] } }\n", "plugin_env: [a]\n"] {
+            assert!(parse_text(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

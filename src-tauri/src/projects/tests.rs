@@ -320,3 +320,81 @@ async fn a_catalog_plugin_of_the_same_name_is_not_replaced() {
 
     assert!(matches!(error, AppError::Conflict(message) if message.contains("already installed from the catalog")));
 }
+
+/// The corner shop's main workflow with an installed echo step and a catalog-only mail step
+/// after the note.
+fn with_echo_and_mail_steps(root: &Path) {
+    let main = std::fs::read_to_string(root.join(MAIN)).unwrap();
+    let steps = "    - { id: echo, type: fixture-echo.echo, title: Echo the note, text: \"{{#note.text#}}\" }\n    \
+                 - { id: mail, type: fixture-mail.send_mail, title: Mail the note, to: owner@shop.test, body: \
+                 \"{{#note.text#}}\" }\n\n    - id: end\n";
+    let edges = "- { source: note, target: echo }\n    - { source: echo, target: mail }\n    - { source: mail, \
+                 target: end }";
+    let edited = main.replacen("    - id: end\n", steps, 1).replace("- { source: note, target: end }", edges);
+    std::fs::write(root.join(MAIN), edited).unwrap();
+}
+
+#[tokio::test]
+async fn a_catalog_plugin_for_a_newer_graphrt_stops_the_import_and_says_so() {
+    let plugins = crate::plugins::tests::fixture_with_known_catalog_needing("fixture-mail", "99.0.0").await;
+    plugins.service.install("fixture-echo", &crate::plugins::tests::echo_catalog_permissions()).await.unwrap();
+    let (_parent, root) = corner_shop();
+    with_echo_and_mail_steps(&root);
+    let (db, credentials) = (Database::open_in_memory().unwrap(), CredentialStore::in_memory());
+
+    let summary = inspect(&text(&root), None, &plugins.service, &credentials, &db).unwrap();
+
+    let mail = summary.needed_plugins.iter().find(|need| need.name == "fixture-mail").unwrap();
+    assert_eq!(mail.state, PluginNeedState::NewerApp);
+    assert_eq!(serde_json::to_value(mail).unwrap()["state"], "newerApp");
+    assert!(
+        summary.problems.iter().any(|problem| problem.contains("fixture-mail, whose catalog version needs a newer")),
+        "{:?}",
+        summary.problems
+    );
+}
+
+#[tokio::test]
+async fn the_check_lists_every_plugin_the_workflows_need_and_where_it_comes_from() {
+    let plugins = crate::plugins::tests::fixture_with_known_catalog().await;
+    plugins.service.install("fixture-echo", &crate::plugins::tests::echo_catalog_permissions()).await.unwrap();
+    let (_parent, root) = corner_shop();
+    with_echo_and_mail_steps(&root);
+    let (db, credentials) = (Database::open_in_memory().unwrap(), CredentialStore::in_memory());
+
+    let summary = inspect(&text(&root), None, &plugins.service, &credentials, &db).unwrap();
+
+    let needs: Vec<(&str, &str, PluginNeedState)> = summary
+        .needed_plugins
+        .iter()
+        .map(|need| (need.name.as_str(), need.display_name.as_str(), need.state))
+        .collect();
+    // The sub workflow's plugin comes after the main workflow's steps.
+    assert_eq!(
+        needs,
+        [
+            ("fixture-echo", "Fixture Echo", PluginNeedState::Installed),
+            ("fixture-mail", "Fixture Mail", PluginNeedState::Catalog),
+            ("shop_sales", "Shop Sales", PluginNeedState::Project),
+        ]
+    );
+    assert_eq!(summary.problems, Vec::<String>::new());
+    let json = serde_json::to_value(&summary.needed_plugins[1]).unwrap();
+    assert_eq!(json, serde_json::json!({"name": "fixture-mail", "displayName": "Fixture Mail", "state": "catalog"}));
+
+    // A plugin that is nowhere stops the import, as before.
+    let main =
+        std::fs::read_to_string(root.join(MAIN)).unwrap().replace("fixture-mail.send_mail", "nowhere-tools.send");
+    std::fs::write(root.join(MAIN), main).unwrap();
+    let summary = inspect(&text(&root), None, &plugins.service, &credentials, &db).unwrap();
+    let missing = summary.needed_plugins.iter().find(|need| need.name == "nowhere-tools").unwrap();
+    assert_eq!((missing.display_name.as_str(), missing.state), ("Nowhere Tools", PluginNeedState::Missing));
+    assert!(
+        summary
+            .problems
+            .iter()
+            .any(|problem| problem.contains("the plugin nowhere-tools, which is not in the project")),
+        "{:?}",
+        summary.problems
+    );
+}

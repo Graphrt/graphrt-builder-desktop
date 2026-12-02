@@ -27,6 +27,18 @@ export interface ProjectPlugin {
   problem: string | null
 }
 
+/** Where a plugin the workflows use comes from (backend `PluginNeedState`). */
+export type PluginNeedState = 'project' | 'installed' | 'catalog' | 'newerApp' | 'missing'
+
+/** A plugin the main workflow (or one it runs) uses (backend `PluginNeed`). */
+export interface PluginNeed {
+  name: string
+  /** What people see, e.g. "Excel & CSV". */
+  displayName: string
+  /** `catalog`: installed when the agent is first tested; `newerApp` and `missing` block the import. */
+  state: PluginNeedState
+}
+
 /** One credential the project needs (backend `CredentialNeed`); never a value. */
 export interface CredentialNeed {
   kind: 'model_provider' | 'workflow_secret'
@@ -56,6 +68,8 @@ export interface ProjectSummary {
   subWorkflows: string[]
   promptFiles: string[]
   plugins: ProjectPlugin[]
+  /** Every plugin the workflows use, in the order the steps first use them. */
+  neededPlugins: PluginNeed[]
   credentials: CredentialNeed[]
   envFile: EnvFileInfo | null
   /** `model:` of graphrt.yaml applied to every AI step ("azure-openai/gpt-5.4-mini"). */

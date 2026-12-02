@@ -2022,6 +2022,7 @@ version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
+ "calamine",
  "chrono",
  "chrono-tz",
  "cron",
@@ -2062,6 +2063,7 @@ dependencies = [
  "minijinja",
  "minisign",
  "minisign-verify",
+ "quick-xml",
  "regex",
  "reqwest",
  "rusqlite",

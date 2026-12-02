@@ -22,7 +22,10 @@ use std::path::Path;
 const NODE_PLATFORMS: &[&str] = &["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win-arm64", "win-x64"];
 
 fn main() {
-    if let Err(message) = generate_node_release().and_then(|()| generate_graphrt_cli_release()) {
+    if let Err(message) = generate_node_release()
+        .and_then(|()| generate_graphrt_cli_release())
+        .and_then(|()| emit_graphrt_runtime_version())
+    {
         eprintln!("error: {message}");
         std::process::exit(1);
     }
@@ -35,6 +38,27 @@ fn main() {
     }
     // A development Node fetched later is picked up at run time; nothing to rebuild.
     tauri_build::build()
+}
+
+/// `GRAPHRT_RUNTIME_VERSION`: the version of the graphrt crates the app is built with (the
+/// `graphrt-plugin` package in `Cargo.lock`), compared with a catalog plugin's
+/// `min_graphrt_version` so the builder never offers a plugin this runtime cannot load.
+fn emit_graphrt_runtime_version() -> Result<(), String> {
+    println!("cargo:rerun-if-changed=Cargo.lock");
+    let lock = std::fs::read_to_string("Cargo.lock").map_err(|error| format!("cannot read Cargo.lock: {error}"))?;
+    let mut lines = lock.lines();
+    while let Some(line) = lines.next() {
+        if line.trim() == "name = \"graphrt-plugin\"" {
+            let version = lines
+                .next()
+                .and_then(|next| next.trim().strip_prefix("version = \""))
+                .and_then(|rest| rest.strip_suffix('"'))
+                .ok_or("Cargo.lock: graphrt-plugin has no version line")?;
+            println!("cargo:rustc-env=GRAPHRT_RUNTIME_VERSION={version}");
+            return Ok(());
+        }
+    }
+    Err("Cargo.lock has no graphrt-plugin package".to_owned())
 }
 
 /// One pinned archive: `(platform, file name, sha256)`.

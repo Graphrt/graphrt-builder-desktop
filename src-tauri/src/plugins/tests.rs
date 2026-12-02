@@ -279,6 +279,12 @@ pub(crate) fn maps_whatsapp_catalog() -> super::models::CatalogIndex {
     catalog_of_entries(include_str!("../../fixtures/plugins/catalog-maps-whatsapp.json"))
 }
 
+/// A catalog of the real `duckdb`, `excel-csv` and `pptx-template` entries (node kinds,
+/// fields and outputs copied from their manifests in graphrt-plugins), never installed.
+pub(crate) fn report_catalog() -> super::models::CatalogIndex {
+    catalog_of_entries(include_str!("../../fixtures/plugins/catalog-report.json"))
+}
+
 fn catalog_of_entries(entries_json: &str) -> super::models::CatalogIndex {
     let entries: Vec<serde_json::Value> = serde_json::from_str(entries_json).unwrap();
     let catalog = serde_json::json!({ "schema": 1, "plugins": entries });
@@ -367,6 +373,33 @@ fn build_service(
         events: events.clone(),
     };
     PluginService::with_catalog_keys(config, test_catalog_keys())
+}
+
+/// A fixture whose service knows a catalog with the never-installed fixture plugins
+/// (`fixture-mail`, `fixture-browser`) and the echo plugin; nothing is installed.
+pub(crate) async fn fixture_with_known_catalog() -> Fixture {
+    let fixture = Fixture::new();
+    fixture.publish_with_extras("1.0.0", good_tarball());
+    fixture.service.catalog(true).await.unwrap();
+    fixture
+}
+
+/// [`fixture_with_known_catalog`] whose catalog says `plugin` needs graphrt `minimum`.
+pub(crate) async fn fixture_with_known_catalog_needing(plugin: &str, minimum: &str) -> Fixture {
+    let fixture = Fixture::new();
+    let tarball = good_tarball();
+    let sha = super::archive::sha256_hex(&tarball);
+    let mut catalog: serde_json::Value =
+        serde_json::from_slice(&catalog_json_with_extras("1.0.0", TARBALL_URL, &sha, tarball.len())).unwrap();
+    for entry in catalog["plugins"].as_array_mut().unwrap() {
+        if entry["name"] == plugin {
+            entry["min_graphrt_version"] = serde_json::json!(minimum);
+        }
+    }
+    fixture.downloader.serve(CATALOG_URL, serde_json::to_vec(&catalog).unwrap());
+    fixture.downloader.serve(TARBALL_URL, tarball);
+    fixture.service.catalog(true).await.unwrap();
+    fixture
 }
 
 /// A fixture with the echo plugin installed.

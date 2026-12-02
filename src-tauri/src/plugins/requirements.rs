@@ -108,6 +108,9 @@ pub(crate) struct RequirementSources<'a> {
     /// For plugins that need a linked account session (see `session.rs`): whether it is
     /// known to be linked. `None` for plugins without a session.
     pub session_linked: &'a dyn Fn(&str) -> Option<bool>,
+    /// Settings the runs get without the keychain (an imported project's `plugin_env`, see
+    /// `run_env`): they count as set.
+    pub run_values: &'a super::run_env::PluginEnv,
 }
 
 /// One requirement per plugin whose node kinds `flow_yaml` uses, in the order
@@ -184,7 +187,11 @@ fn requirement(usage: PluginUsage, sources: &RequirementSources<'_>) -> AppResul
         state.map(|state| state.settings.as_slice()).unwrap_or_default(),
         entry.map(|entry| entry.settings.as_slice()).unwrap_or_default(),
     );
-    let missing_settings = missing_settings(name, &permissions.env, &node_kinds, &declarations, sources.credentials)?;
+    let given = sources.run_values.get(name);
+    let missing_settings = missing_settings(name, &permissions.env, &node_kinds, &declarations, sources.credentials)?
+        .into_iter()
+        .filter(|setting| !given.is_some_and(|values| values.contains_key(&setting.name)))
+        .collect::<Vec<_>>();
     let missing_config: Vec<String> = missing_settings.iter().map(|setting| setting.name.clone()).collect();
     let installed = state.is_some();
     let trusted = state.is_some_and(|state| state.trusted);

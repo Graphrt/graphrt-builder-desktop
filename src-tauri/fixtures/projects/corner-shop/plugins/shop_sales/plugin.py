@@ -1,11 +1,14 @@
 """Test plugin of the corner-shop project: newline-delimited JSON-RPC on stdin/stdout.
 
-It reads data/sales.csv of the project, found from the workflow folder graphrt sends
-(`workflow_dir`, the project's workflows/ folder), like plugins of real projects do.
+It reads the sales file the project names in `plugin_env` of graphrt.yaml
+(`SHOP_SALES_FILE`), else data/sales.csv of the project, found from the workflow folder
+graphrt sends (`workflow_dir`, the project's workflows/ folder), like plugins of real
+projects do.
 """
 
 import csv
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -25,7 +28,8 @@ def month_total(params):
     workflow_dir = params.get("workflow_dir")
     if not workflow_dir:
         raise ValueError("graphrt did not send the workflow folder (workflow_dir)")
-    sales = Path(workflow_dir).parent / "data" / "sales.csv"
+    named = os.environ.get("SHOP_SALES_FILE")
+    sales = Path(named) if named else Path(workflow_dir).parent / "data" / "sales.csv"
     total = 0
     with sales.open(newline="") as rows:
         for row in csv.DictReader(rows):

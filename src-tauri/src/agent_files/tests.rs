@@ -149,6 +149,32 @@ fn a_workflow_without_file_steps_uses_nothing() {
 }
 
 #[test]
+fn local_file_plugins_are_read_from_steps_and_agent_tools() {
+    let flow = r#"
+version: "1"
+name: monthly-report
+description: uses duckdb words only here
+graph:
+  nodes:
+    - { id: start, type: start }
+    - { id: fill, type: pptx-template.fill, template: uploads/t.pptx }
+    - id: agent
+      type: agent
+      model: { provider: openai, name: gpt-4o-mini }
+      query: Check the sheet
+      tools: [excel-csv/read, { provider: local-files, tool: read_file }]
+    - { id: end, type: end }
+  edges:
+    - { source: start, target: fill }
+    - { source: fill, target: agent }
+    - { source: agent, target: end }
+"#;
+    assert_eq!(super::abilities::local_file_plugins(flow), ["pptx-template", "excel-csv", "local-files"]);
+    assert!(super::abilities::local_file_plugins(PLAIN_FLOW).is_empty());
+    assert!(super::abilities::local_file_plugins(FILES_AGENT_FLOW).is_empty());
+}
+
+#[test]
 fn file_features_are_read_from_the_steps() {
     assert_eq!(
         FlowFileUse::of(FILES_AGENT_FLOW),
@@ -725,6 +751,46 @@ async fn a_run_shows_the_files_its_steps_made() {
         events.iter().filter(|event| event["type"] != "run_succeeded").cloned().collect();
     assert_eq!(references_in_run_events(&without_outputs), ["workspace:notes/stock.md"]);
     // Another agent's run cannot show it.
+    assert!(fixture.files.run_file_cards("agent-2", &events).await.unwrap().is_empty());
+}
+
+/// `pptx-template.fill` reports the deck it saved as an absolute path: inside the agent's
+/// folder it is a file of the run; inputs below `uploads/`, paths outside the folder, a link
+/// that leaves it and files that are gone are not.
+#[tokio::test]
+async fn files_a_plugin_step_saved_in_the_agent_folder_are_files_of_the_run() {
+    let fixture = Fixture::new();
+    let folder = fixture.files.agent_folder("agent-1").unwrap();
+    std::fs::create_dir_all(folder.join(REPORTS_DIR)).unwrap();
+    std::fs::create_dir_all(folder.join("uploads")).unwrap();
+    let deck = folder.join(REPORTS_DIR).join("report-2026-11.pptx");
+    std::fs::write(&deck, b"deck").unwrap();
+    let input = folder.join("uploads").join("sales.csv");
+    std::fs::write(&input, b"region,total\n").unwrap();
+    let outside = fixture.host_file("elsewhere.pptx", b"not the agent's");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, folder.join(REPORTS_DIR).join("link.pptx")).unwrap();
+    let events = [json!({
+        "type": "node_succeeded",
+        "outputs": { "data": {
+            "deck": deck,
+            "tables": [{ "path": input }],
+            "other": outside,
+            "link": folder.join(REPORTS_DIR).join("link.pptx"),
+            "gone": folder.join(REPORTS_DIR).join("gone.pptx"),
+            "relative": "reports/report-2026-11.pptx",
+        } }
+    })];
+
+    let cards = fixture.files.run_file_cards("agent-1", &events).await.unwrap();
+
+    let shown: Vec<(&str, &str, FileCardKind)> =
+        cards.iter().map(|card| (card.reference.as_str(), card.name.as_str(), card.kind)).collect();
+    assert_eq!(shown, [("workspace:reports/report-2026-11.pptx", "report-2026-11.pptx", FileCardKind::Text)]);
+    // The run's own outputs name it too: then it is one of the run's chosen files.
+    let in_outputs = [json!({ "type": "run_succeeded", "outputs": { "deck": deck } })];
+    assert_eq!(fixture.files.run_file_cards("agent-1", &in_outputs).await.unwrap().len(), 1);
+    // Another agent's run does not show it.
     assert!(fixture.files.run_file_cards("agent-2", &events).await.unwrap().is_empty());
 }
 

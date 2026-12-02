@@ -46,6 +46,7 @@ pub(crate) use project_link::check_before_run as check_project_plugins_before_ru
 mod prompt_guide;
 pub(crate) mod ready_agents;
 pub mod requirements;
+pub(crate) mod run_env;
 mod sending;
 pub(crate) mod session;
 mod setting_spec;
@@ -66,8 +67,8 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 pub use active::{add_plugin_tools, register_catalog_placeholders, register_plugin_nodes};
-pub(crate) use catalog::is_newer_version;
 pub use catalog::DEFAULT_CATALOG_URL;
+pub(crate) use catalog::{is_newer_version, runs_on_this_graphrt};
 use display_name::resolve_display_name;
 use download::{require_https, Downloader, ProgressCallback};
 use events::PluginEventSink;
@@ -76,7 +77,9 @@ use models::{
     InstallRecord, InstalledPlugin, McpServerSummary, PluginActionResult, PluginEvent, PluginInstallStage,
     PluginPermissions, PluginTemplateInfo, SettingDeclaration,
 };
+pub(crate) use placeholder::{catalog_config_problem, catalog_config_schema};
 pub use prompt_guide::installed_plugins_guide;
+pub(crate) use prompt_guide::plugins_aliased_by;
 pub use sending::{is_sending_operation, is_sending_plugin_kind};
 
 use crate::credentials::CredentialStore;
@@ -296,10 +299,25 @@ impl PluginService {
     /// catalog plugins that are not installed: validates drafts, never runs.
     pub fn draft_node_registry(&self) -> graphrt_core::Registry {
         let mut registry = self.node_registry();
-        if let Some(catalog) = self.known_catalog() {
-            placeholder::register_placeholders(&mut registry, &catalog);
-        }
+        self.add_catalog_placeholders(&mut registry);
         registry
+    }
+
+    /// Adds placeholders for the node kinds of known catalog plugins that `registry` does not
+    /// have yet: validates, never runs.
+    pub(crate) fn add_catalog_placeholders(&self, registry: &mut graphrt_core::Registry) {
+        if let Some(catalog) = self.known_catalog() {
+            placeholder::register_placeholders(registry, &catalog);
+        }
+    }
+
+    /// The name people see of the plugin `name` of the catalog the app knows (fetched or
+    /// saved), and whether it loads on this app's graphrt ([`runs_on_this_graphrt`]); `None`
+    /// when the catalog has no such plugin.
+    pub(crate) fn catalog_display_name(&self, name: &str) -> Option<(String, bool)> {
+        let catalog = self.known_catalog()?;
+        let entry = catalog.plugins.iter().find(|entry| entry.name == name)?;
+        Some((display_name::resolve_display_name(name, [entry.display_name.as_deref()]), runs_on_this_graphrt(entry)))
     }
 
     /// The builder prompt section for this service's plugins (installed ones, then
@@ -313,6 +331,19 @@ impl PluginService {
     /// # Errors
     /// `Database` / `Credentials` when install records or the keychain cannot be read.
     pub fn requirements(&self, flow_yaml: &str) -> AppResult<Vec<requirements::PluginRequirement>> {
+        self.requirements_with(flow_yaml, &run_env::PluginEnv::new())
+    }
+
+    /// [`Self::requirements`] of a workflow whose runs get `run_values` (an imported project's
+    /// `plugin_env`): a setting given there counts as set.
+    ///
+    /// # Errors
+    /// As [`Self::requirements`].
+    pub fn requirements_with(
+        &self,
+        flow_yaml: &str,
+        run_values: &run_env::PluginEnv,
+    ) -> AppResult<Vec<requirements::PluginRequirement>> {
         let snapshot = self.snapshot();
         let records = settings::install_records(&self.db)?;
         let catalog = self.known_catalog();
@@ -327,6 +358,7 @@ impl PluginService {
             browser_ready: &browser_ready,
             node_runtime_ready,
             session_linked: &session_linked,
+            run_values,
         };
         requirements::plugin_requirements(flow_yaml, &sources)
     }

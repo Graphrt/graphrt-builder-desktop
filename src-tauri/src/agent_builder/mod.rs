@@ -8,7 +8,11 @@
 //!
 //! Layout:
 //! - `prompt`: system and user prompts (rules, format guide, fixture examples).
-//! - `extract`: pulls the YAML document and the agent name out of a model reply.
+//! - `extract`: pulls the YAML document, the agent name and the questions out of a model reply.
+//! - `report_job`: jobs that make a report from data files (report guide and example, full path).
+//! - `file_structure`: example files attached to a build, turned into a note of their sheets,
+//!   columns and deck marks (never their values) for the prompt.
+//! - `saved_files`: that note and the files' columns, kept per agent for chat revisions.
 //! - `guided`: the short path for local models: the model fills in a small plan and the app
 //!   writes the document (new agents made of writing and lookup steps).
 //! - `kind`: infers the agent kind when the user did not pick one.
@@ -27,14 +31,18 @@ pub(crate) mod diff;
 pub mod edit_lock;
 mod extract;
 mod file_inputs;
+mod file_structure;
 mod guided;
 pub mod history;
 mod kind;
 mod live;
 #[cfg(test)]
 mod live_eval;
+mod plugin_steps;
 mod prompt;
 mod repair;
+mod report_job;
+mod saved_files;
 pub mod stop;
 #[cfg(test)]
 mod tests;
@@ -60,12 +68,17 @@ pub const MAX_REPAIR_ATTEMPTS: usize = 2;
 /// Upper bound on a drafted document's length; a full workflow fits easily.
 const MAX_REPLY_TOKENS: u32 = 8192;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BuildRequest {
     pub description: String,
     /// `None` lets the builder pick (it infers the kind from the description).
     pub kind: Option<AgentKind>,
+    /// Absolute paths of example files the person picked or dropped on the New agent page
+    /// (an Excel summary, a CSV, last month's deck). Only their structure reaches the model
+    /// (`file_structure`); they are checked like run inputs and never copied.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub example_files: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,11 +210,13 @@ pub(crate) async fn build_agent_with_model(
         return Err(AppError::InvalidInput("describe what the agent should do".into()));
     }
     report(on_progress, BuildStage::Understanding, "Understanding the job");
+    let attached = file_structure::attached_files_note(&request.example_files).await?;
     let kind = request.kind.unwrap_or_else(|| kind::infer_kind(description));
     log::info!("building a {kind:?} agent with {}/{}", provider_name(builder.choice.provider), builder.choice.name);
     // A local model fills in a small plan and the app writes the document; anything
     // that path does not cover, or does not get a usable plan for, is drafted in full.
-    let guided_draft = if guided::takes_guided_path(&builder.choice, kind) {
+    // A plan has no place for example files, so a build with files is drafted in full.
+    let guided_draft = if attached.is_none() && guided::takes_guided_path(&builder.choice, kind) {
         guided::draft(builder, description, kind, on_progress).await?
     } else {
         None
@@ -209,16 +224,31 @@ pub(crate) async fn build_agent_with_model(
     let (draft, schedule) = match guided_draft {
         Some(guided) => (guided.draft, guided.schedule),
         None => {
+            // The example files' names count as job words: `transactions.csv` picks the report guide.
+            let job = [description.to_owned(), file_structure::example_file_names(&request.example_files).join(" ")]
+                .join(" ");
             let messages = vec![
-                Message::system(prompt::build_system_prompt(&builder.choice, &saved_secret_names(db), description)),
-                Message::user(prompt::build_request(description, kind)),
+                Message::system(prompt::build_system_prompt(&builder.choice, &saved_secret_names(db), &job)),
+                Message::user(prompt::build_request(
+                    description,
+                    kind,
+                    attached.as_ref().map(|files| files.note.as_str()),
+                )),
             ];
             report(on_progress, BuildStage::Drafting, "Drafting the steps");
             let trusted_hosts = TrustedHosts::none();
             let agents = callable_agents(db, None)?;
-            let draft =
-                draft_until_valid(builder, messages, on_progress, "Drafting the steps", &trusted_hosts, &agents)
-                    .await?;
+            let columns = attached.as_ref().map(|files| files.columns.as_slice()).unwrap_or_default();
+            let draft = draft_until_valid(
+                builder,
+                messages,
+                on_progress,
+                "Drafting the steps",
+                &trusted_hosts,
+                &agents,
+                columns,
+            )
+            .await?;
             // A workflow document has no schedule; the job's own words can still ask for one.
             (draft, guided::schedule_in_words(description))
         }
@@ -230,12 +260,21 @@ pub(crate) async fn build_agent_with_model(
     let done_message = with_plugin_note("Your agent is ready", &draft.flow_yaml);
     let agent =
         db.create_agent(NewAgent { name, kind, description: description.to_owned(), flow_yaml: draft.flow_yaml })?;
+    // Revisions (chat changes, "fix this step") need the files' structure as much as the build did.
+    if let Some(files) = &attached {
+        let file_names = file_structure::example_file_names(&request.example_files);
+        if let Err(error) = saved_files::save(db, &agent.id, files, file_names) {
+            log::warn!("could not keep the example file structure of agent {}: {error}", agent.id);
+        }
+    }
     // A schedule the job asks for is saved turned off, and the person is told so.
     let schedule_note = schedule.and_then(|schedule| guided::save_paused_schedule(db, &agent, &schedule));
     let explanation = match schedule_note {
         Some(note) => format!("{} {note}", as_sentence(&draft.explanation)).trim().to_owned(),
         None => draft.explanation,
     };
+    // What the job left out is asked in the chat; the agent is built with defaults meanwhile.
+    let explanation = extract::with_questions(&explanation, &extract::questions(&draft.reply));
     history::record_build(db, &agent, &explanation);
     report(on_progress, BuildStage::Done, &done_message);
     Ok(agent)
@@ -270,9 +309,12 @@ pub(crate) async fn revise_agent_with_model(
     let before = current_summary(&agent);
     // Read from the database, never from the draft: the model cannot trust a host.
     let trusted_hosts = db.trusted_lookup_hosts(agent_id)?;
+    // The structure of the example files the agent was built from, if any.
+    let files = saved_files::load(db, agent_id)?;
     // An agent drafted from a plan is changed by changing the plan; anything else, and a
-    // change that gets no usable plan, is revised as a whole document.
-    let guided_draft = if guided::takes_guided_path(&builder.choice, agent.kind) {
+    // change that gets no usable plan, is revised as a whole document. A plan has no place
+    // for example files, so an agent built with files is revised in full, like its build.
+    let guided_draft = if files.is_none() && guided::takes_guided_path(&builder.choice, agent.kind) {
         guided::revise(builder, &agent, instruction, &trusted_hosts, on_progress).await?
     } else {
         None
@@ -280,19 +322,28 @@ pub(crate) async fn revise_agent_with_model(
     let draft = match guided_draft {
         Some(draft) => draft,
         None => {
+            // The example files' names count as job words, as in the build.
+            let file_names = files.as_ref().map(|files| files.file_names.join(" ")).unwrap_or_default();
+            let job = format!("{}\n{instruction}\n{file_names}", agent.description);
             let messages = vec![
                 Message::system(prompt::revision_system_prompt(
                     &builder.choice,
                     &saved_secret_names(db),
                     &trusted_hosts,
-                    &format!("{}\n{instruction}", agent.description),
+                    job.trim_end(),
                     &agent.flow_yaml,
                 )),
-                Message::user(prompt::revision_request(&agent.flow_yaml, instruction)),
+                Message::user(prompt::revision_request(
+                    &agent.flow_yaml,
+                    instruction,
+                    files.as_ref().map(|files| files.note.as_str()),
+                )),
             ];
             report(on_progress, BuildStage::Drafting, "Updating the steps");
             let agents = callable_agents(db, Some(agent_id))?;
-            draft_until_valid(builder, messages, on_progress, "Updating the steps", &trusted_hosts, &agents).await?
+            let columns = files.as_ref().map(|files| files.columns.as_slice()).unwrap_or_default();
+            draft_until_valid(builder, messages, on_progress, "Updating the steps", &trusted_hosts, &agents, columns)
+                .await?
         }
     };
     if extract::same_document(&draft.flow_yaml, &agent.flow_yaml) {
@@ -364,6 +415,7 @@ async fn draft_until_valid(
     drafting_message: &str,
     trusted_hosts: &TrustedHosts,
     agents: &[KnownAgent],
+    columns: &[String],
 ) -> AppResult<ValidDraft> {
     let mut reply = ask_model(builder, &messages, on_progress, BuildStage::Drafting, drafting_message).await?;
     let mut repair_attempts = 0;
@@ -379,12 +431,22 @@ async fn draft_until_valid(
         let flow_yaml = unused_env::drop_unused_env(unused_env::tidy_plugin_fields(flow_yaml));
         // `type: file-input` and the like are graphrt's `file` / `file-list`.
         let flow_yaml = file_inputs::name_file_input_types(flow_yaml);
+        // `row_format: object` and a column both hashed and dropped are mended without a repair round.
+        let flow_yaml = plugin_steps::tidy(flow_yaml);
         let explanation = live::opening_text(&reply);
         let proposed_hosts = extract::proposed_trusted_hosts(&explanation);
-        let trust = DraftTrust { trusted_hosts, proposed_hosts: &proposed_hosts, agents };
-        let problem = match validate_draft(&flow_yaml, builder, &trust) {
-            Ok(summary) => return Ok(ValidDraft { reply, flow_yaml, summary, explanation }),
-            Err(problem) => problem,
+        let trust = DraftTrust { trusted_hosts, proposed_hosts: &proposed_hosts, agents, columns };
+        // A repair reply that only says what was fixed ("I fixed the private-data lists") holds
+        // no document; say so instead of reporting its text as a broken workflow.
+        let problem = if !extract::has_workflow_document(&reply) {
+            "the reply has no workflow document: reply with one or two sentences and then the complete corrected \
+             workflow document inside one ```yaml fence"
+                .to_owned()
+        } else {
+            match validate_draft(&flow_yaml, builder, &trust) {
+                Ok(summary) => return Ok(ValidDraft { reply, flow_yaml, summary, explanation }),
+                Err(problem) => problem,
+            }
         };
         log::info!("drafted workflow is invalid (attempt {}): {problem}", repair_attempts + 1);
         if repair_attempts >= MAX_REPAIR_ATTEMPTS {
@@ -438,6 +500,9 @@ pub(crate) struct DraftTrust<'a> {
     pub proposed_hosts: &'a [String],
     /// The user's agents a step may call (`agents/<id>`); see [`callable_agents`].
     pub agents: &'a [KnownAgent],
+    /// Column names of the example files the person attached (empty without files): the
+    /// columns a SQL step hashes or drops must be among them.
+    pub columns: &'a [String],
 }
 
 /// Compiles the document and checks its model nodes use configured providers.
@@ -492,6 +557,20 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
     }
     // A file in a template is only its name: a model step without file tools invents the content.
     if let Some(problem) = file_inputs::file_inputs_unread(flow_yaml) {
+        return Err(problem);
+    }
+    // An installed plugin checks its fields only when it runs; the catalog knows them now.
+    let config_problems = plugin_steps::config_problems(flow_yaml);
+    if !config_problems.is_empty() {
+        return Err(config_problems.join("; "));
+    }
+    if let Some(problem) = plugin_steps::file_paths_without_uploads(flow_yaml) {
+        return Err(problem);
+    }
+    if let Some(problem) = plugin_steps::literal_upload_paths(flow_yaml) {
+        return Err(problem);
+    }
+    if let Some(problem) = plugin_steps::personal_columns_problem(flow_yaml, trust.columns) {
         return Err(problem);
     }
     let template_problems = flow::find_template_problems(flow_yaml).map_err(|error| error.to_string())?;

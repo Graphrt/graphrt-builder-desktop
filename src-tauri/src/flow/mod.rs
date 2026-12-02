@@ -122,7 +122,26 @@ pub struct FlowSummary {
 
 /// Compact description of the workflow document format, written for the
 /// agent builder's model prompt.
-const WORKFLOW_FORMAT_GUIDE: &str = include_str!("format_guide.md");
+const WORKFLOW_FORMAT_GUIDE_TEXT: &str = include_str!("format_guide.md");
+
+/// Where the `rule-check` entry goes in [`WORKFLOW_FORMAT_GUIDE_TEXT`].
+const RULE_CHECK_MARKER: &str = "<!-- rule-check -->\n";
+
+/// The `rule-check` entry, shown only when this app's graphrt has the node: graphrt before
+/// 0.10 has none, and a guide must not offer a step the app cannot run.
+const RULE_CHECK_ENTRY: &str = include_str!("format_guide_rule_check.md");
+
+/// The format guide for this app's graphrt (see [`RULE_CHECK_ENTRY`]).
+static WORKFLOW_FORMAT_GUIDE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    // The entry and a blank line after it, or nothing at all (not even the marker's line).
+    let entry = if has_rule_check_node() { format!("{}\n\n", RULE_CHECK_ENTRY.trim_end()) } else { String::new() };
+    WORKFLOW_FORMAT_GUIDE_TEXT.replace(RULE_CHECK_MARKER, &entry)
+});
+
+/// Whether this app's graphrt has the `rule-check` node (graphrt 0.10 with its `rule-check` feature).
+pub fn has_rule_check_node() -> bool {
+    builtin_node_registry().contains("rule-check")
+}
 
 /// Node kinds enabled in the desktop: graphrt builtins + `graphrt-llm` + `graphrt-http`,
 /// plus the node kinds of the installed plugins (see `crate::plugins::active`).
@@ -161,16 +180,21 @@ pub fn compile_flow(flow_yaml: &str) -> AppResult<graphrt_core::Graph> {
     compile_with(flow_yaml, &node_registry())
 }
 
-/// [`compile_flow`], with the env variables named in `secret_env_names`
+/// [`compile_flow`] with `registry` (the app's, or a run's own, see
+/// `plugins::run_env`), with the env variables named in `secret_env_names`
 /// declared `type: secret` whatever the document says: a value the app supplies
 /// from the keychain is always a masked secret, and graphrt checks supplied env
 /// values against their declared type.
 ///
 /// # Errors
 /// Same as [`compile_flow`].
-pub fn compile_flow_with_secret_env(flow_yaml: &str, secret_env_names: &[String]) -> AppResult<graphrt_core::Graph> {
+pub fn compile_flow_with_secret_env(
+    flow_yaml: &str,
+    secret_env_names: &[String],
+    registry: &graphrt_core::Registry,
+) -> AppResult<graphrt_core::Graph> {
     if secret_env_names.is_empty() {
-        return compile_flow(flow_yaml);
+        return compile_with(flow_yaml, registry);
     }
     if is_blank_document(flow_yaml) {
         return Err(AppError::InvalidInput("the workflow document is empty".into()));
@@ -180,7 +204,7 @@ pub fn compile_flow_with_secret_env(flow_yaml: &str, secret_env_names: &[String]
     for declaration in workflow.env.iter_mut().filter(|declaration| secret_env_names.contains(&declaration.name)) {
         declaration.ty = graphrt_core::value::ValueType::Secret;
     }
-    graphrt_core::Graph::build(workflow, &node_registry()).map_err(|error| AppError::Workflow(error.to_string()))
+    graphrt_core::Graph::build(workflow, registry).map_err(|error| AppError::Workflow(error.to_string()))
 }
 
 /// Compiles the document with [`draft_node_registry`]: catalog plugin steps
@@ -449,7 +473,7 @@ pub fn model_providers_of(graph: &graphrt_core::Graph) -> Vec<String> {
 
 /// The workflow format cheat-sheet the agent builder includes in its prompt.
 pub fn workflow_format_guide() -> &'static str {
-    WORKFLOW_FORMAT_GUIDE
+    WORKFLOW_FORMAT_GUIDE.as_str()
 }
 
 /// True when the text has no content besides whitespace and YAML comments.

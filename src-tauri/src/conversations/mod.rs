@@ -653,7 +653,12 @@ impl ConversationManager {
         );
         let file_access = self.file_access(conversation);
         let trusted_hosts = self.db.trusted_lookup_hosts(&agent.id)?;
-        let scope = RunScope { agent_id: Some(&agent.id), trusted_hosts: &trusted_hosts, files: file_access.as_ref() };
+        let scope = RunScope {
+            agent_id: Some(&agent.id),
+            trusted_hosts: &trusted_hosts,
+            files: file_access.as_ref(),
+            plugin_env: None,
+        };
         let (engine, env) = prepare_engine_and_env(
             &prepared.flow_text,
             &scope,

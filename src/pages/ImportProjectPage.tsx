@@ -19,6 +19,7 @@ import { describeError } from '@/lib/agentDisplay'
 import { modelProviderNames } from '@/lib/settings'
 import { agentPath, connectionsTabPath } from '@/routes'
 import { canImport, pluginsToInstall, runImport, type ProgressStep } from './import-project/importSteps'
+import { NeededPluginsList } from './import-project/NeededPluginsList'
 
 type Stage = 'folder' | 'check' | 'import'
 
@@ -205,6 +206,11 @@ function SummaryCard({
             <Section title={t.promptFiles}>
               <span className="text-body">{summary.promptFiles.join(', ')}</span>
               <span className="text-[12px] text-ink-2">{t.promptFilesNote}</span>
+            </Section>
+          )}
+          {summary.neededPlugins.length > 0 && (
+            <Section title={t.neededPlugins}>
+              <NeededPluginsList plugins={summary.neededPlugins} />
             </Section>
           )}
           {summary.plugins.length > 0 && (
