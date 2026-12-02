@@ -1,10 +1,12 @@
-import { useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { connectAzureOpenAi } from '@/api/credentials'
 import type { AzureOpenAiSettings, AzureProblem } from '@/api/types'
 import { Button } from '@/components/ui'
 import { describeError } from '@/lib/agentDisplay'
 import { getCredentialStoreName } from '@/lib/platform'
+import { DeployDialog, DevelopersDetails } from '@/pages/deploy/DeployDialog'
 import { messages } from '@/i18n'
+import { DialogError, DialogField, dialogInputClassNames, dialogTextAreaClassNames } from './providerDialogParts'
 
 /**
  * Words one problem Azure reported for people who run a business: what is wrong and what to
@@ -61,16 +63,16 @@ interface AzureOpenAiFormProps {
   onCancel: () => void
 }
 
-const inputClassNames = 'box-border h-9 rounded-[9px] border border-line-strong bg-surface px-3 text-[14px] text-ink outline-none focus:border-ink'
-
 /**
- * Inline card for connecting Azure OpenAI on the AI models tab: endpoint, key (kept in the
- * OS credential store, never shown again), deployment names and, under Advanced, an optional
- * API version. "Check and connect" asks Azure before anything is saved and words each
- * problem it finds.
+ * Popup for connecting (or editing) Azure OpenAI on the AI models tab: endpoint, key (kept in
+ * the OS credential store, never shown again), deployment names, an optional embedding
+ * deployment and, under Advanced, an optional API version. "Check and connect" asks Azure
+ * before anything is saved and words each problem it finds inside the popup; the caller
+ * closes it once connected.
  */
 export function AzureOpenAiForm({ saved, onConnected, onCancel }: AzureOpenAiFormProps) {
   const t = messages().connections
+  const formId = useId()
   const [endpoint, setEndpoint] = useState(saved?.endpoint ?? '')
   const [apiKey, setApiKey] = useState('')
   const [deploymentText, setDeploymentText] = useState(saved?.deployments.join('\n') ?? '')
@@ -106,74 +108,53 @@ export function AzureOpenAiForm({ saved, onConnected, onCancel }: AzureOpenAiFor
     setIsChecking(false)
   }
 
+  const footer = (
+    <>
+      <Button variant="ghost" onClick={onCancel}>
+        {t.cancel}
+      </Button>
+      <Button type="submit" form={formId} disabled={!canConnect}>
+        {isChecking ? t.azureChecking : t.azureConnect}
+      </Button>
+    </>
+  )
+
   return (
-    <form
-      onSubmit={handleSubmit}
-      aria-label={t.providernameKey('Azure OpenAI')}
-      className="flex h-full min-w-0 flex-col gap-2.5 rounded-[14px] border border-line-heavy bg-surface p-4 shadow-[0_2px_8px_rgba(0,0,0,0.06)]"
+    <DeployDialog
+      title={saved ? t.editProviderTitle('Azure OpenAI') : t.connectProviderTitle('Azure OpenAI')}
+      onClose={onCancel}
+      footer={footer}
+      initialFocus="firstField"
+      closeOnOverlayClick
     >
-      <div className="flex flex-col gap-0.5">
-        <b className="text-[14px] font-semibold">Azure OpenAI</b>
-        <span className="text-[12px] text-muted">{t.azureFormHint}</span>
-      </div>
-      <label className="flex flex-col gap-1 text-[12px] font-medium text-body">
-        {t.azureEndpoint}
-        <input type="url" value={endpoint} placeholder={t.azureEndpointPlaceholder} autoFocus onChange={(event) => setEndpoint(event.target.value)} className={inputClassNames} />
-      </label>
-      <label className="flex flex-col gap-1 text-[12px] font-medium text-body">
-        {t.azureApiKey}
-        <input
-          type="password"
-          value={apiKey}
-          placeholder={saved ? t.azureKeepSavedKey : t.pasteYourApiKey}
-          autoComplete="off"
-          onChange={(event) => setApiKey(event.target.value)}
-          className={inputClassNames}
-        />
-        <span className="font-normal text-muted">
-          {t.savedIn} {getCredentialStoreName()}
-          {t.neverShownAgain}
-        </span>
-      </label>
-      <label className="flex flex-col gap-1 text-[12px] font-medium text-body">
-        {t.azureDeployments}
-        <textarea
-          value={deploymentText}
-          rows={3}
-          placeholder={t.azureDeploymentsPlaceholder}
-          onChange={(event) => setDeploymentText(event.target.value)}
-          className="box-border rounded-[9px] border border-line-strong bg-surface px-3 py-2 font-mono text-[13px] text-ink outline-none focus:border-ink"
-        />
-        <span className="font-normal text-muted">{t.azureDeploymentsHint}</span>
-      </label>
-      <label className="flex flex-col gap-1 text-[12px] font-medium text-body">
-        {t.azureEmbeddingDeployment}
-        <input type="text" value={embeddingDeployment} placeholder="text-embedding-3-small" onChange={(event) => setEmbeddingDeployment(event.target.value)} className={inputClassNames} />
-        <span className="font-normal text-muted">{t.azureEmbeddingDeploymentHint}</span>
-      </label>
-      <details className="text-[12px]" open={Boolean(saved?.apiVersion)}>
-        <summary className="cursor-pointer text-muted">{t.azureAdvanced}</summary>
-        <label className="mt-2 flex flex-col gap-1 font-medium text-body">
-          {t.azureApiVersion}
-          <input type="text" value={apiVersion} placeholder="preview" onChange={(event) => setApiVersion(event.target.value)} className={inputClassNames} />
-          <span className="font-normal text-muted">{t.azureApiVersionHint}</span>
-        </label>
-      </details>
-      {problems.length > 0 && (
-        <ul role="alert" className="m-0 flex list-none flex-col gap-1 p-0 text-[13px] leading-normal text-danger">
-          {problems.map((problem) => (
-            <li key={problem}>{problem}</li>
-          ))}
-        </ul>
-      )}
-      <div className="mt-auto flex justify-end gap-2 border-t border-chip pt-3">
-        <Button variant="ghost" size="sm" onClick={onCancel}>
-          {t.cancel}
-        </Button>
-        <Button type="submit" size="sm" disabled={!canConnect}>
-          {isChecking ? t.azureChecking : t.azureConnect}
-        </Button>
-      </div>
-    </form>
+      <form id={formId} onSubmit={(event) => void handleSubmit(event)} aria-label={t.providernameKey('Azure OpenAI')} className="flex flex-col gap-4">
+        <p className="m-0 text-[13px] leading-normal text-muted">{t.azureFormHint}</p>
+        <DialogField label={t.azureEndpoint}>
+          <input type="url" value={endpoint} placeholder={t.azureEndpointPlaceholder} spellCheck={false} onChange={(event) => setEndpoint(event.target.value)} className={dialogInputClassNames} />
+        </DialogField>
+        <DialogField label={t.azureApiKey} hint={`${t.savedIn} ${getCredentialStoreName()}${t.neverShownAgain}`}>
+          <input
+            type="password"
+            value={apiKey}
+            placeholder={saved ? t.azureKeepSavedKey : t.pasteYourApiKey}
+            autoComplete="off"
+            onChange={(event) => setApiKey(event.target.value)}
+            className={dialogInputClassNames}
+          />
+        </DialogField>
+        <DialogField label={t.azureDeployments} hint={t.azureDeploymentsHint}>
+          <textarea value={deploymentText} rows={3} placeholder={t.azureDeploymentsPlaceholder} spellCheck={false} onChange={(event) => setDeploymentText(event.target.value)} className={dialogTextAreaClassNames} />
+        </DialogField>
+        <DialogField label={t.azureEmbeddingDeployment} hint={t.azureEmbeddingDeploymentHint}>
+          <input type="text" value={embeddingDeployment} placeholder="text-embedding-3-small" spellCheck={false} onChange={(event) => setEmbeddingDeployment(event.target.value)} className={dialogInputClassNames} />
+        </DialogField>
+        <DevelopersDetails summary={t.azureAdvanced} open={Boolean(saved?.apiVersion)}>
+          <DialogField label={t.azureApiVersion} hint={t.azureApiVersionHint}>
+            <input type="text" value={apiVersion} placeholder="preview" spellCheck={false} onChange={(event) => setApiVersion(event.target.value)} className={dialogInputClassNames} />
+          </DialogField>
+        </DevelopersDetails>
+        {problems.length > 0 && <DialogError problems={problems} />}
+      </form>
+    </DeployDialog>
   )
 }

@@ -19,8 +19,8 @@ import { AzureOpenAiForm } from './AzureOpenAiForm'
 import { BedrockForm } from './BedrockForm'
 import { messages } from '@/i18n'
 
-/** Same column rule as the Apps grid, so cards line up across tabs. */
-export const connectionCardGridClassNames = 'grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3'
+/** Same column rule as the Apps grid, so cards line up across tabs; every row as tall as the tallest card. */
+export const connectionCardGridClassNames = 'grid auto-rows-fr grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3'
 
 interface KeyActionsProps {
   connection: ModelConnection
@@ -93,7 +93,8 @@ interface ModelProvidersSectionProps {
 
 /**
  * The AI models tab of screen 21: one card per provider, the default one highlighted, backed by the keychain commands: Add key / Replace key open
- * an inline form that calls `setApiKey`; Remove calls `deleteApiKey`. Below them, the
+ * a popup that calls `setApiKey` (Azure OpenAI and Amazon Bedrock get their own popups, which
+ * check before saving); Remove calls `deleteApiKey`. Cards never grow a form inside them. Below them, the
  * Experimental local CLIs (Claude Code, Codex on this computer) get their own cards, and
  * the other CLIs follow under "More AI tools on this computer" (found ones first, the
  * rest collapsed under "Other AI tools you can use").
@@ -126,7 +127,7 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
   }
 
   /** After Azure OpenAI or Amazon Bedrock was connected or edited: its deployments or models are new models to pick. */
-  async function saveAzureConnection() {
+  async function finishCheckedConnection() {
     await onKeysChanged()
     await availableModelsState.reload()
     setEditingProvider(null)
@@ -147,23 +148,6 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
 
   function renderCard(connection: ModelConnection) {
     if (connection.provider === 'ollama') return <OllamaCard key={connection.id} connection={connection} defaultModel={defaultModel} onChanged={onKeysChanged} />
-    if (editingProvider === connection.provider && connection.provider === 'azure-openai') {
-      return <AzureOpenAiForm key={connection.id} saved={connection.azureOpenai} onConnected={() => saveAzureConnection()} onCancel={() => setEditingProvider(null)} />
-    }
-    if (editingProvider === connection.provider && connection.provider === 'bedrock') {
-      return <BedrockForm key={connection.id} saved={connection.bedrock} onConnected={() => saveAzureConnection()} onCancel={() => setEditingProvider(null)} />
-    }
-    if (editingProvider === connection.provider) {
-      return (
-        <ProviderKeyForm
-          key={connection.id}
-          providerName={connection.name}
-          isReplacing={connection.state !== 'available'}
-          onSave={(apiKey) => saveKey(connection.provider, apiKey)}
-          onCancel={() => setEditingProvider(null)}
-        />
-      )
-    }
     const hasStoredKey = connection.usesApiKey && connection.state !== 'available'
     const hasActions = hasStoredKey || connection.state === 'connected'
     const footer = hasActions ? (
@@ -178,6 +162,23 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
       />
     ) : undefined
     return <ConnectionCard key={connection.id} connection={connection} onSetUp={() => setEditingProvider(connection.provider)} footer={footer} />
+  }
+
+  /** The popup of the card being set up or edited: one per provider kind, never inside the card. */
+  function renderSetupDialog() {
+    const connection = connections?.find((candidate) => candidate.provider === editingProvider)
+    if (!connection) return null
+    const close = () => setEditingProvider(null)
+    if (connection.provider === 'azure-openai') return <AzureOpenAiForm saved={connection.azureOpenai} onConnected={finishCheckedConnection} onCancel={close} />
+    if (connection.provider === 'bedrock') return <BedrockForm saved={connection.bedrock} onConnected={finishCheckedConnection} onCancel={close} />
+    return (
+      <ProviderKeyForm
+        providerName={connection.name}
+        isReplacing={connection.state !== 'available'}
+        onSave={(apiKey) => saveKey(connection.provider, apiKey)}
+        onCancel={close}
+      />
+    )
   }
 
   /** After a CLI was turned on or off: statuses, the default and its model list may all change. */
@@ -235,6 +236,7 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
         </div>
       )}
       <MoreLocalCliSection connections={moreLocalCliConnections} renderCard={renderLocalCliCard} />
+      {renderSetupDialog()}
       {removeErrorMessage && (
         <p aria-live="polite" className="m-0 text-[13px] text-danger">
           {removeErrorMessage}
