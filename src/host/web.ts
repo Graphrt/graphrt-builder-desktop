@@ -9,7 +9,7 @@ import { csrfToken, reportStudioSignedOut } from './webSession'
  * - Events: one Server-Sent Events stream, `GET /events`, with `event: <Tauri event name>`.
  * - Progress channels: `GET /channels/{id}` (SSE, `message` events then `end`); the id is made
  *   here and goes in the command arguments as `{"__channel": "<id>"}` instead of a Tauri Channel.
- * - Files: `POST /files` (multipart, one file in field `file`) answers `{path}`; `GET /files?path=`
+ * - Files: `POST /files` (multipart, one file in field `file`) answers `{paths: [path]}`; `GET /files?path=`
  *   downloads a file the server wrote for this session.
  * - Session: an httpOnly cookie, plus `X-CSRF-Token` from `GET /session` (`./webSession.ts`).
  */
@@ -139,6 +139,20 @@ function channelsIn(commandArguments: Record<string, unknown> | undefined): WebP
   return Object.values(commandArguments).filter((value): value is WebProgressChannel<unknown> => value instanceof WebProgressChannel)
 }
 
+// ── Uploads ──
+
+/**
+ * The paths of an answer of `POST /files`: `{paths: string[]}` as the contract has it, or a
+ * single `{path}` from an older server.
+ */
+export function uploadedPaths(body: unknown): string[] {
+  if (!isRecord(body)) return []
+  if (Array.isArray(body.paths)) {
+    return body.paths.every((path): path is string => typeof path === 'string' && path.length > 0) ? body.paths : []
+  }
+  return typeof body.path === 'string' && body.path.length > 0 ? [body.path] : []
+}
+
 // ── Downloads ──
 
 /** The address that downloads `path`, a file the server wrote for this session. */
@@ -215,16 +229,17 @@ export const webHost: Host = {
 
   files: {
     async upload(files) {
-      // One file per request, as the contract has it: `POST /files` answers `{path}`.
+      // One file per request: `POST /files` answers `{paths: [path]}`.
       const paths: string[] = []
       for (const file of files) {
         const form = new FormData()
         form.append('file', file, file.name)
         const body = await send('/files', { method: 'POST', headers: { Accept: 'application/json' }, body: form })
-        if (!isRecord(body) || typeof body.path !== 'string' || body.path.length === 0) {
+        const uploaded = uploadedPaths(body)
+        if (uploaded.length === 0) {
           throw { code: 'internal', message: `The Studio server answered the upload of ${file.name} with something unexpected` }
         }
-        paths.push(body.path)
+        paths.push(...uploaded)
       }
       return paths
     },

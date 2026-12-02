@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { downloadUrl, webHost } from '../web'
+import { downloadUrl, uploadedPaths, webHost } from '../web'
 import { fetchStudioSession, onStudioSignedOut, parseStudioSession, resetStudioSessionForTests } from '../webSession'
 
 type Listener = (event: MessageEvent) => void
@@ -221,7 +221,7 @@ describe('webHost progress channels', () => {
 describe('webHost.files', () => {
   it('uploads each file as multipart and returns the server paths in order', async () => {
     await signIn('csrf-up')
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, { path: 'uploads/1/a.pdf' })).mockResolvedValueOnce(jsonResponse(200, { path: 'uploads/1/b.csv' }))
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { paths: ['uploads/1/a.pdf'] })).mockResolvedValueOnce(jsonResponse(200, { paths: ['uploads/1/b.csv'] }))
     const paths = await webHost.files.upload([new File(['a'], 'a.pdf'), new File(['b'], 'b.csv')])
     expect(paths).toEqual(['uploads/1/a.pdf', 'uploads/1/b.csv'])
     const uploads = fetchMock.mock.calls.slice(1)
@@ -230,9 +230,17 @@ describe('webHost.files', () => {
     expect((uploads[0][1]?.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-up')
   })
 
-  it('refuses an upload answer without a path', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, { paths: ['a.pdf'] }))
+  it('refuses an upload answer without paths', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { paths: [] }))
     await expect(webHost.files.upload([new File(['a'], 'a.pdf')])).rejects.toMatchObject({ code: 'internal' })
+  })
+
+  it('reads {paths} as the contract has it and a single {path} as a fallback', () => {
+    expect(uploadedPaths({ paths: ['uploads/1/a.pdf'] })).toEqual(['uploads/1/a.pdf'])
+    expect(uploadedPaths({ path: 'uploads/1/a.pdf' })).toEqual(['uploads/1/a.pdf'])
+    expect(uploadedPaths({ paths: ['ok', 3] })).toEqual([])
+    expect(uploadedPaths({ paths: [''] })).toEqual([])
+    expect(uploadedPaths('nope')).toEqual([])
   })
 
   it('uploads nothing for no files', async () => {
