@@ -13,6 +13,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 - **Plugins built for each computer**: a catalog plugin with native parts (such as DuckDB) can publish one build per platform, and the app installs the one made for this computer (Windows, macOS on Apple silicon or Intel, Linux on x64 or Arm), checked like every plugin download. When there is no build for this computer the install stops and says which platform is missing and which builds exist (#242).
 
+### Fixed
+
+- **Plugin runtime download behind a VPN or DNS filter**: the one-time Node.js download failed with "error sending request" on computers whose VPN, proxy app ("fake IP" mode) or DNS filter answers with private addresses, while the AI models still worked. That download comes only from the pinned nodejs.org address and is checked against its pinned checksum, so it now connects wherever the computer's DNS points. Failed downloads now say the full reason (for example a DNS, connection or certificate error) instead of only "error sending request" (#246).
+
 ## [0.3.0] - 2026-12-01
 
 The app and Put it online run graphrt 0.9.0. macOS users move up from 0.2.0 (there was no macOS 0.2.1).
