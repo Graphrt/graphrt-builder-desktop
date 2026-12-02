@@ -627,6 +627,7 @@ pub fn run() {
             commands::plugins::install_plugin,
             commands::plugins::install_local_plugin,
             commands::projects::inspect_project_folder,
+            commands::projects::clone_github_project,
             commands::projects::prepare_project_plugin_environment,
             commands::projects::link_project_plugin,
             commands::projects::import_project,

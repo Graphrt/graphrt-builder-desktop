@@ -85,7 +85,7 @@ impl Locator {
     }
 
     /// `PATH` for a CLI process: the binary's folder first, then every searched folder.
-    fn child_path(&self, binary: &Path) -> Option<OsString> {
+    pub(crate) fn child_path(&self, binary: &Path) -> Option<OsString> {
         let mut dirs = self.search_dirs();
         if let Some(binary_dir) = binary.parent() {
             dirs.retain(|dir| dir != binary_dir);
