@@ -1,6 +1,7 @@
 import type { OnlineRun } from '@/api/deployTypes'
 import type { RunRecord, RunStatus } from './runRecordTypes'
 import { formatDurationMs } from '@/pages/agent-run/runResultSummary'
+import { getHost } from '@/host'
 import { intlTag, messages } from '@/i18n'
 import { formatTokens, formatUsd } from '@/pages/agent-builder/abilities/abilitiesDisplay'
 
@@ -12,7 +13,8 @@ const placeFilterKeys: readonly RunsPlaceFilter[] = ['all', 'local', 'online']
 export const placeFilterOptions: ReadonlyArray<{ key: RunsPlaceFilter; readonly label: string }> = placeFilterKeys.map((key) => ({
   key,
   get label() {
-    return messages().runs.places[key]
+    // Studio has no "this computer": its runs are editor tests and calls of published APIs.
+    return getHost().kind === 'web' ? messages().runs.studioPlaces[key] : messages().runs.places[key]
   },
 }))
 
