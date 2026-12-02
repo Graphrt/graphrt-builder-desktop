@@ -12,8 +12,10 @@ export interface BuilderRequirement {
   isConnected: boolean
   /** Opened by the Connect / Set up link while not connected (connections, model keys, plugins). */
   connectPath: string
-  /** Set for workflow secrets (`env.*`): they are added inline instead of on another screen. */
+  /** Set for workflow values (`env.*`): they are added inline instead of on another screen. */
   secretName?: string
+  /** A plain setting (a website address, a city), not a secret: typed in a visible field and saved with the agent. */
+  isSetting?: boolean
   /** Set for plugins the steps use (`<plugin>.<kind>` node types). */
   pluginName?: string
   /**
@@ -29,6 +31,8 @@ interface AgentRequirementsListProps {
   requirements: BuilderRequirement[]
   /** Saves a workflow secret's value; required when any requirement has a `secretName`. */
   onSaveSecret?: (secretName: string, value: string) => Promise<void>
+  /** Saves a plain setting's value in the agent; used for requirements with `isSetting`. */
+  onSaveSetting?: (settingName: string, value: string) => Promise<void>
   /** Shows the plugin setup card in the chat; without it, plugins not ready link to their plugin page. */
   onShowPluginSetup?: () => void
   /** Called after a plugin account link (QR scan) ends, to reload the plugin requirements. */
@@ -77,12 +81,12 @@ function RequirementAction({ requirement, isSecretFormOpen, onOpenSecretForm, on
 }
 
 /** The "Needs" box under the steps on screen 04: each connection with its status or a Connect action. */
-export function AgentRequirementsList({ requirements, onSaveSecret, onShowPluginSetup, onPluginSessionChange }: AgentRequirementsListProps) {
+export function AgentRequirementsList({ requirements, onSaveSecret, onSaveSetting, onShowPluginSetup, onPluginSessionChange }: AgentRequirementsListProps) {
   const [openSecretName, setOpenSecretName] = useState<string | null>(null)
   if (requirements.length === 0) return null
 
-  async function saveSecret(secretName: string, value: string) {
-    await onSaveSecret?.(secretName, value)
+  async function saveValue(requirement: BuilderRequirement, secretName: string, value: string) {
+    await (requirement.isSetting ? onSaveSetting : onSaveSecret)?.(secretName, value)
     setOpenSecretName(null)
   }
 
@@ -109,7 +113,7 @@ export function AgentRequirementsList({ requirements, onSaveSecret, onShowPlugin
                 />
               </div>
               {isFormOpen && secretName !== undefined && (
-                <SecretRequirementForm secretName={secretName} onSave={(value) => saveSecret(secretName, value)} onCancel={() => setOpenSecretName(null)} />
+                <SecretRequirementForm secretName={secretName} isSetting={requirement.isSetting} onSave={(value) => saveValue(requirement, secretName, value)} onCancel={() => setOpenSecretName(null)} />
               )}
             </li>
           )

@@ -357,6 +357,18 @@ pub fn set_workflow_secret(state: State<'_, AppState>, name: String, value: Stri
     crate::workflow_secrets::saved::replace_workflow_secret(&state.db, &state.credentials, &name, &value)
 }
 
+/// Saves the value of a plain setting the agent needs (a website address, a city): it is
+/// part of the agent's workflow, as a new version, never the keychain. Returns the agent.
+#[tauri::command]
+pub fn set_agent_setting(
+    state: State<'_, AppState>,
+    agent_id: String,
+    name: String,
+    value: String,
+) -> AppResult<crate::storage::models::Agent> {
+    crate::workflow_secrets::set_agent_setting(&state.db, &agent_id, &name, &value)
+}
+
 /// Adds a secret the user names themselves (Connections > Advanced > Secrets > Add secret).
 #[tauri::command]
 pub fn add_workflow_secret(

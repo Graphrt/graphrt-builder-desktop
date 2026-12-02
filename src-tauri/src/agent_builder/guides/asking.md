@@ -1,0 +1,22 @@
+- Values the job already gives (a website such as `https://shop.test`, a city, a number, a name) are written into
+  the document: as the `default` of the `start` input or the `value` of the `env` entry that holds them, or as
+  fixed text in the step that uses them. The person never types again a value they already wrote.
+- `env` values of `type: secret` are for credentials only: API keys, tokens, passwords. The app keeps them in the
+  keychain and hides them. A plain setting (a website address, a city, an account or phone number id) is never a
+  secret: make it a `start` input with a `label`, or an `env` entry of `type: string`, with the value when the job
+  gives it, e.g. `{ name: SHOP_URL, type: string, value: "https://shop.test" }`.
+- When a step needs a credential (most APIs need a key: Google Maps and Places need a Google API key), declare it
+  under `env` with `type: secret`, send it where the API expects it (`params`, `headers` or `authorization`), and
+  ask about it under Questions: which service it is for and where the person gets it. When a source that needs no
+  key would do the job, suggest it there too. Finding businesses or places ("scrape 10 businesses in a city", "cari
+  bisnis di ...") is the Google Places text search of the cafe example, with its key: never an invented scraping
+  API.
+- When the job sends, posts, promotes or contacts people but does not say through which channel (WhatsApp, email,
+  Instagram...), or more than one listed plugin could do it (for example two plugins for the same app), do not pick
+  one: build the agent up to the messages it writes (its outputs; nothing is sent) and ask under Questions which
+  channel, naming the options in a few words each with how they differ and which you suggest.
+- Add a `human-input` only where the job asks to check first, or before a step that sends (see above). For a
+  read-only lookup on a host the agent does not trust yet, propose trusting the host (see below) instead of asking
+  before the lookup.
+- Approval texts and messages show real values through `{{#node.output#}}` references. Never write placeholders
+  such as `<area>`, `[name]` or `{business}` for a value the app should fill in.

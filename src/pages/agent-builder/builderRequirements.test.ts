@@ -40,6 +40,16 @@ describe('listBuilderRequirements', () => {
     expect(requirements.every((requirement) => requirement.isConnected)).toBe(true)
   })
 
+  it('marks plain settings (not secrets) so the Needs box asks for them in a visible field', () => {
+    const [setting, key] = listBuilderRequirements('new-agent', [], null, [
+      secret({ name: 'WEBSITE_URL', isSecret: false }),
+      secret({}),
+    ])
+
+    expect(setting).toMatchObject({ secretName: 'WEBSITE_URL', isSetting: true, isConnected: false })
+    expect(key).toMatchObject({ secretName: 'MAPS_API_KEY', isSetting: false })
+  })
+
   it('shows no secret rows while secrets are loading', () => {
     expect(listBuilderRequirements('new-agent', [], null, null)).toEqual([])
   })

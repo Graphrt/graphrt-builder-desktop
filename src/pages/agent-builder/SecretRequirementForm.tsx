@@ -6,15 +6,18 @@ import { messages } from '@/i18n'
 
 interface SecretRequirementFormProps {
   secretName: string
+  /** A plain setting (a website address, a city): shown as typed and saved with the agent, not in the keychain. */
+  isSetting?: boolean
   onSave: (value: string) => Promise<void>
   onCancel: () => void
 }
 
 /**
- * Inline form under a "Needs" row to paste a workflow secret (API key, token).
- * The value goes straight to the OS keychain and is never shown again.
+ * Inline form under a "Needs" row to paste a workflow secret (API key, token): the value goes
+ * straight to the OS keychain and is never shown again. A plain setting (`isSetting`) is typed
+ * in a visible field and saved with the agent instead.
  */
-export function SecretRequirementForm({ secretName, onSave, onCancel }: SecretRequirementFormProps) {
+export function SecretRequirementForm({ secretName, isSetting = false, onSave, onCancel }: SecretRequirementFormProps) {
   const inputId = useId()
   const [secretValue, setSecretValue] = useState('')
   const [isSaving, setIsSaving] = useState(false)
@@ -35,12 +38,13 @@ export function SecretRequirementForm({ secretName, onSave, onCancel }: SecretRe
   return (
     <form onSubmit={(event) => void handleSubmit(event)} className="flex flex-col gap-2 px-4 pb-3">
       <label htmlFor={inputId} className="text-[12px] text-muted">
-        {messages().builder.valueFor}{' '}<code className="font-mono">{secretName}</code> {messages().builder.savedIn}{' '}{getCredentialStoreName()}
+        {messages().builder.valueFor}{' '}<code className="font-mono">{secretName}</code>{' '}
+        {isSetting ? messages().builder.savedWithTheAgent : `${messages().builder.savedIn} ${getCredentialStoreName()}`}
       </label>
       <div className="flex flex-wrap gap-2">
         <input
           id={inputId}
-          type="password"
+          type={isSetting ? 'text' : 'password'}
           autoComplete="off"
           value={secretValue}
           onChange={(event) => setSecretValue(event.target.value)}

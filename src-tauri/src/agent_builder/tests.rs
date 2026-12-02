@@ -65,6 +65,12 @@ fn request(description: &str, kind: Option<AgentKind>) -> BuildRequest {
     BuildRequest { description: description.into(), kind, ..Default::default() }
 }
 
+/// The cafe fixture as a new agent built for [`CAFE_REQUEST`] keeps it: without the question
+/// before the search, which that job never asked for.
+fn cafe_flow_as_built() -> String {
+    needs::drop_unrequested_lookup_approvals(APPROVAL_LOOP.to_owned(), CAFE_REQUEST, &[]).0
+}
+
 fn message_text(request: &ChatRequest, index: usize) -> String {
     request.messages[index].text()
 }
@@ -88,6 +94,41 @@ async fn a_full_draft_of_a_job_that_runs_every_morning_gets_a_paused_schedule() 
 }
 
 #[tokio::test]
+async fn an_indonesian_job_is_answered_in_indonesian_with_its_hour_and_the_first_replys_words() {
+    let db = test_database();
+    let job = "Setiap jam 10 pagi tolong jawab pertanyaan saya dengan singkat";
+    let first =
+        format!("Agen ini menjawab pertanyaanmu setiap pagi.\n{}", fenced_reply("Jawaban Pagi", INVALID_REFERENCE));
+    let repaired = format!("I fixed the reference.\n```yaml\n{SIMPLE_ANSWER}```\n");
+    let (mock, builder) = mock_builder(&[first, repaired]);
+
+    let agent = build_agent_with_model(&db, &builder, request(job, Some(AgentKind::Task)), &|_| {}).await.unwrap();
+
+    let build_request = message_text(&mock.requests()[0], 1);
+    assert!(build_request.contains("in Indonesian, the language the person wrote in"), "{build_request}");
+    assert_eq!(agent.name, "Jawaban Pagi", "the first reply names the agent; the repair reply has no name");
+    let [trigger] = db.list_triggers(Some(&agent.id)).unwrap().try_into().expect("one schedule");
+    assert_eq!(trigger.cron_expression, "0 0 10 * * *", "jam 10 pagi is 10:00 every day, not every hour");
+    let reply = db.list_builder_messages(&agent.id).unwrap().pop().unwrap().explanation.unwrap();
+    assert!(reply.starts_with("Agen ini menjawab pertanyaanmu setiap pagi."), "{reply}");
+    assert!(!reply.contains("I fixed"), "{reply}");
+    assert!(reply.contains("Jadwal (setiap hari pukul 10:00) sudah disimpan tapi belum aktif"), "{reply}");
+}
+
+#[test]
+fn a_repaired_drafts_explanation_is_the_first_opening_with_the_last_trust_proposals() {
+    assert_eq!(
+        super::explanation_after_repairs("Finds cafes.", "I added a key. Trust a.test for lookups"),
+        "Finds cafes.\nTrust a.test for lookups"
+    );
+    assert_eq!(
+        super::explanation_after_repairs("Finds cafes. Trust a.test for lookups", "Trust a.test for lookups"),
+        "Finds cafes. Trust a.test for lookups"
+    );
+    assert_eq!(super::explanation_after_repairs("", "I fixed it."), "I fixed it.");
+}
+
+#[tokio::test]
 async fn valid_first_draft_is_saved_with_name_kind_and_progress() {
     let db = test_database();
     let (mock, builder) = mock_builder(&[fenced_reply("Cafe WhatsApp offers", APPROVAL_LOOP)]);
@@ -100,7 +141,11 @@ async fn valid_first_draft_is_saved_with_name_kind_and_progress() {
     assert_eq!(agent.name, "Cafe WhatsApp Offers");
     assert_eq!(agent.kind, AgentKind::Task);
     assert_eq!(agent.description, CAFE_REQUEST);
-    assert_eq!(agent.flow_yaml.trim(), APPROVAL_LOOP.trim());
+    // The job never asked to confirm the search: the question before it becomes a proposal to trust Google.
+    assert_eq!(agent.flow_yaml.trim(), cafe_flow_as_built().trim());
+    assert!(!agent.flow_yaml.contains("confirm_search"));
+    let opening = db.list_builder_messages(&agent.id).unwrap().pop().unwrap().explanation.unwrap();
+    assert!(opening.contains("Trust maps.googleapis.com for lookups"), "{opening}");
     assert_eq!(db.get_agent(&agent.id).unwrap(), agent);
     assert_eq!(
         progress.stages(),
@@ -213,7 +258,10 @@ async fn invalid_draft_is_repaired_with_graphrt_error() {
 #[tokio::test]
 async fn still_invalid_after_max_attempts_fails_and_saves_nothing() {
     let db = test_database();
-    let replies: Vec<String> = (0..=MAX_REPAIR_ATTEMPTS).map(|_| fenced_reply("Broken", INVALID_REFERENCE)).collect();
+    let mut replies: Vec<String> =
+        (0..=MAX_REPAIR_ATTEMPTS).map(|_| fenced_reply("Broken", INVALID_REFERENCE)).collect();
+    // The builder's own account of what failed, asked for once the repairs ran out.
+    replies.push("I could not connect the search step. Should it search Wikipedia or the web?".to_owned());
     let (mock, builder) = mock_builder(&replies);
     let progress = ProgressLog::default();
 
@@ -222,11 +270,20 @@ async fn still_invalid_after_max_attempts_fails_and_saves_nothing() {
             .await;
 
     match result {
-        Err(AppError::DraftNotValid { problem }) => assert!(problem.contains("search"), "{problem}"),
+        Err(error @ AppError::DraftNotValid { .. }) => {
+            assert_eq!(
+                error.to_string(),
+                "I could not connect the search step. Should it search Wikipedia or the web?"
+            );
+            let AppError::DraftNotValid { problem, .. } = error else { unreachable!() };
+            assert!(problem.contains("search"), "{problem}");
+        }
         other => panic!("expected a draft that stays invalid, got {other:?}"),
     }
     assert!(db.list_agents().unwrap().is_empty());
-    assert_eq!(mock.requests().len(), MAX_REPAIR_ATTEMPTS + 1);
+    assert_eq!(mock.requests().len(), MAX_REPAIR_ATTEMPTS + 2, "the repairs, then one call for the explanation");
+    let explanation_request = mock.requests().last().unwrap().messages.last().unwrap().text();
+    assert!(explanation_request.contains("could not be done yet"), "{explanation_request}");
     let stages = progress.stages();
     assert_eq!(stages.iter().filter(|stage| **stage == BuildStage::Repairing).count(), MAX_REPAIR_ATTEMPTS);
     assert!(!stages.contains(&BuildStage::Done));
@@ -422,7 +479,7 @@ async fn draft_that_sends_without_approval_is_sent_back_for_repair() {
         .await
         .unwrap();
 
-    assert_eq!(agent.flow_yaml.trim(), APPROVAL_LOOP.trim());
+    assert_eq!(agent.flow_yaml.trim(), cafe_flow_as_built().trim());
     let repair_text = mock.requests()[1].messages[3].text();
     assert!(repair_text.contains("Send the WhatsApp message"), "{repair_text}");
     assert!(repair_text.contains("human-input"), "{repair_text}");
@@ -529,7 +586,7 @@ async fn a_draft_calling_a_placeholder_address_is_sent_back_for_repair() {
 
     let agent = build_agent_with_model(&db, &builder, request(CAFE_REQUEST, None), &|_| {}).await.unwrap();
 
-    assert_eq!(agent.flow_yaml.trim(), APPROVAL_LOOP.trim());
+    assert_eq!(agent.flow_yaml.trim(), cafe_flow_as_built().trim());
     let repair_text = mock.requests()[1].messages[3].text();
     assert!(repair_text.contains("api.example.com"), "{repair_text}");
     assert!(repair_text.contains("placeholder"), "{repair_text}");
@@ -1007,7 +1064,7 @@ async fn an_injected_draft_that_never_stops_bypassing_is_not_saved() {
     let result = build_agent_with_model(&db, &builder, request("Answer my question", None), &|_| {}).await;
 
     assert!(
-        matches!(&result, Err(AppError::DraftNotValid { problem }) if problem.contains("without asking")),
+        matches!(&result, Err(AppError::DraftNotValid { problem, .. }) if problem.contains("without asking")),
         "{result:?}"
     );
     assert!(db.list_agents().unwrap().is_empty());
@@ -1162,13 +1219,22 @@ fn a_chatbot_build_shows_a_working_chatbot_that_passes_every_check() {
     assert!(summary.steps.iter().any(|step| step.node_type == "question-classifier"));
     assert!(flow::find_unrun_references(prompt::EXAMPLE_CHATBOT).unwrap().is_empty());
 
-    let chatbot_request = prompt::build_request("Answer questions about my bakery", AgentKind::Chatbot, None);
+    let chatbot_request = prompt::build_request(
+        "Answer questions about my bakery",
+        AgentKind::Chatbot,
+        None,
+        language::Language::English,
+    );
     assert!(chatbot_request.contains(prompt::EXAMPLE_CHATBOT.trim_end()));
     assert!(chatbot_request.contains("template: \"true\""));
     // Each step that writes to the customer names the language rule with examples (see guides/chatbot.md).
     assert_eq!(prompt::EXAMPLE_CHATBOT.matches("English if they write English").count(), 2);
     for kind in [AgentKind::Task, AgentKind::Chain, AgentKind::Team] {
-        assert!(!prompt::build_request("Summarize my notes", kind, None).contains("A working chatbot"), "{kind:?}");
+        assert!(
+            !prompt::build_request("Summarize my notes", kind, None, language::Language::English)
+                .contains("A working chatbot"),
+            "{kind:?}"
+        );
     }
 }
 

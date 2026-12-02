@@ -227,11 +227,17 @@ pub(super) fn checked_schedule(plan: &Plan) -> Option<Schedule> {
         return None;
     }
     let from_words = schedule_in_words(&plan.job_words.when);
-    match (plan.schedule, from_words) {
-        (Some(planned), Some(said)) if planned.repeat != said.repeat && said.repeat != Repeat::Daily => Some(said),
-        (Some(planned), _) => Some(planned),
-        (None, Some(said)) => Some(said),
-        (None, None) => Some(Schedule::daily()),
+    let schedule = match (plan.schedule, from_words) {
+        (Some(planned), Some(said)) if planned.repeat != said.repeat && said.repeat != Repeat::Daily => said,
+        (Some(planned), _) => planned,
+        (None, Some(said)) => said,
+        (None, None) => Schedule::daily(),
+    };
+    // An hour the words name ("jam 10 pagi") wins over the plan's, and is never "every hour".
+    match clock_hour(&plan.job_words.when) {
+        Some(hour) if schedule.repeat == Repeat::Hourly => Some(Schedule { repeat: Repeat::Daily, hour }),
+        Some(hour) => Some(Schedule { hour, ..schedule }),
+        None => Some(schedule),
     }
 }
 
@@ -312,7 +318,10 @@ pub(super) fn schedule_in_words(description: &str) -> Option<Schedule> {
     if !is_scheduled {
         return None;
     }
-    let repeat = if has(&["hourly"]) || follows_each(&["hour", "jam"]) {
+    let clock_hour = clock_hour(description);
+    // "setiap jam 10 pagi" is every day at 10, not every hour: a number after "jam" is the hour.
+    let says_every_hour = has(&["hourly"]) || (follows_each(&["hour", "jam"]) && clock_hour.is_none());
+    let repeat = if says_every_hour {
         Repeat::Hourly
     } else if has(&["monthly", "bulanan"])
         || follows_each(&["month", "bulan"])
@@ -330,7 +339,9 @@ pub(super) fn schedule_in_words(description: &str) -> Option<Schedule> {
     } else {
         Repeat::Daily
     };
-    let hour = if has(&["evening", "afternoon", "sore"]) {
+    let hour = if let Some(hour) = clock_hour {
+        hour
+    } else if has(&["evening", "afternoon", "sore"]) {
         17
     } else if has(&["night", "malam"]) {
         20
@@ -338,6 +349,68 @@ pub(super) fn schedule_in_words(description: &str) -> Option<Schedule> {
         Schedule::daily().hour
     };
     Some(Schedule { repeat, hour })
+}
+
+/// Words before an hour of the day: "jam 10", "pukul 7", "at 10".
+const CLOCK_WORDS: &[&str] = &["jam", "pukul", "at"];
+
+/// The hour of the day `text` names, 0 to 23: "jam 10 pagi" → 10, "pukul 7 malam" → 19,
+/// "at 10 am" / "10am" → 10, "at 3 pm" → 15, "at 17:30" → 17 (minutes are dropped: a
+/// schedule runs on the hour). `None` when it names no hour.
+///
+/// @example `clock_hour("Setiap jam 10 pagi tolong scrape") == Some(10)`
+/// @example `clock_hour("Check prices every hour") == None`
+pub(super) fn clock_hour(text: &str) -> Option<u8> {
+    let words = words(text);
+    for (index, word) in words.iter().enumerate() {
+        let next = words.get(index + 1).map(String::as_str);
+        let after_next = words.get(index + 2).map(String::as_str);
+        // "10am", "3pm"
+        for (suffix, is_afternoon) in [("am", false), ("pm", true)] {
+            if let Some(number) = word.strip_suffix(suffix).and_then(|digits| digits.parse::<u8>().ok()) {
+                if (1..=12).contains(&number) {
+                    return Some(twelve_hour(number, is_afternoon));
+                }
+            }
+        }
+        let Ok(number) = word.parse::<u8>() else { continue };
+        if number > 23 {
+            continue;
+        }
+        let previous = index.checked_sub(1).and_then(|before| words.get(before)).map(String::as_str);
+        let after_a_clock_word = previous.is_some_and(|previous| CLOCK_WORDS.contains(&previous));
+        // "17:30" or "07.30" (split into "17", "30"), with or without "jam"/"at" before it.
+        let has_minutes = next.is_some_and(|minutes| minutes.len() == 2 && minutes.parse::<u8>().is_ok_and(|m| m < 60))
+            && text_has_clock_separator(text, word, next.unwrap_or_default());
+        // The part of the day after the number: "10 pagi", "7 malam", "3 pm".
+        let part_of_day = if has_minutes { after_next } else { next };
+        let shifts_to_afternoon = match part_of_day {
+            Some("pm" | "sore" | "malam") => Some(true),
+            Some("siang") => Some(number < 11),
+            Some("am" | "pagi") => Some(false),
+            _ => None,
+        };
+        if let Some(is_afternoon) = shifts_to_afternoon.filter(|_| number <= 12) {
+            return Some(twelve_hour(number, is_afternoon));
+        }
+        if after_a_clock_word || has_minutes {
+            return Some(number);
+        }
+    }
+    None
+}
+
+/// 12-hour clock → 0..23: 12 am is 0, 12 pm is 12.
+fn twelve_hour(number: u8, is_afternoon: bool) -> u8 {
+    match (number % 12, is_afternoon) {
+        (hour, false) => hour,
+        (hour, true) => hour + 12,
+    }
+}
+
+/// Whether `hours` and `minutes` are written as one time ("17:30", "07.30") in `text`.
+fn text_has_clock_separator(text: &str, hours: &str, minutes: &str) -> bool {
+    [':', '.'].iter().any(|separator| text.contains(&format!("{hours}{separator}{minutes}")))
 }
 
 /// Words that say the person hands the agent a web address.
@@ -519,6 +592,18 @@ mod tests {
     }
 
     #[test]
+    fn the_hour_the_words_name_wins_over_the_plans() {
+        let mut plan = plan_with(vec![write_step()]);
+        // What gpt-4o-mini planned for "Setiap jam 10 pagi ...": "setiap jam" read as every hour.
+        plan.schedule = Some(Schedule { repeat: Repeat::Hourly, hour: 0 });
+        plan.job_words.when = "Setiap jam 10 pagi".into();
+        assert_eq!(checked_schedule(&plan), Some(Schedule { repeat: Repeat::Daily, hour: 10 }));
+        plan.schedule = Some(Schedule { repeat: Repeat::Weekly, hour: 8 });
+        plan.job_words.when = "every Monday at 3 pm".into();
+        assert_eq!(checked_schedule(&plan), Some(Schedule { repeat: Repeat::Weekly, hour: 15 }));
+    }
+
+    #[test]
     fn a_link_the_person_gives_is_told_apart_from_a_site_the_job_names() {
         assert!(gives_a_link("Read the web page at a link I give and summarize it in three bullet points"));
         assert!(gives_a_link("Ringkas halaman dari tautan yang saya kirim"));
@@ -539,7 +624,52 @@ mod tests {
         assert_eq!(schedule_in_words("Check prices every hour"), Some(Schedule { repeat: Repeat::Hourly, hour: 8 }));
         assert_eq!(schedule_in_words("Laporan mingguan penjualan"), Some(Schedule { repeat: Repeat::Weekly, hour: 8 }));
         assert_eq!(schedule_in_words("Write a reply to every complaint I paste"), None);
+        assert_eq!(
+            schedule_in_words("Setiap jam ringkas harga emas"),
+            Some(Schedule { repeat: Repeat::Hourly, hour: 8 })
+        );
         assert_eq!(schedule_in_words("Translate a text"), None);
+    }
+
+    #[test]
+    fn a_time_of_day_is_the_hour_of_a_daily_run_not_every_hour() {
+        let at_ten = Some(Schedule { repeat: Repeat::Daily, hour: 10 });
+        assert_eq!(
+            schedule_in_words(
+                "Setiap jam 10 pagi tolong scrape 10 bisnis di bandar lampung. Setiap hari harus berbeda beda ya"
+            ),
+            at_ten
+        );
+        assert_eq!(schedule_in_words("Every day at 10 am find ten cafes"), at_ten);
+        assert_eq!(
+            schedule_in_words("Tiap hari pukul 07.30 kirim ringkasan"),
+            Some(Schedule { repeat: Repeat::Daily, hour: 7 })
+        );
+        assert_eq!(
+            schedule_in_words("Setiap malam jam 9 malam rangkum"),
+            Some(Schedule { repeat: Repeat::Daily, hour: 21 })
+        );
+        assert_eq!(
+            schedule_in_words("Every Monday at 3pm send the report"),
+            Some(Schedule { repeat: Repeat::Weekly, hour: 15 })
+        );
+        assert_eq!(
+            schedule_in_words("Every day at 17:30 check prices"),
+            Some(Schedule { repeat: Repeat::Daily, hour: 17 })
+        );
+    }
+
+    #[test]
+    fn clock_hours_are_read_from_plain_words() {
+        assert_eq!(clock_hour("Setiap jam 10 pagi"), Some(10));
+        assert_eq!(clock_hour("jam 2 siang"), Some(14));
+        assert_eq!(clock_hour("at 12 am"), Some(0));
+        assert_eq!(clock_hour("at 12 pm"), Some(12));
+        assert_eq!(clock_hour("10am"), Some(10));
+        assert_eq!(clock_hour("scrape 10 bisnis"), None);
+        assert_eq!(clock_hour("every hour"), None);
+        assert_eq!(clock_hour("Setiap jam"), None);
+        assert_eq!(clock_hour("find 10 cafes at 25 places"), None);
     }
 
     #[test]

@@ -25,6 +25,7 @@ use serde_json::json;
 
 use super::*;
 
+mod language;
 mod report;
 use crate::engine::{RunEventPayload, RunEventSink, RunManager};
 use crate::plugins::download::HttpsDownloader;
@@ -499,12 +500,23 @@ async fn full_document_build(db: &Database, builder: &BuilderModel, request: Bui
     let kind = kind::infer_kind(&request.description);
     let messages = vec![
         Message::system(prompt::build_system_prompt(&builder.choice, &[], &request.description)),
-        Message::user(prompt::build_request(&request.description, kind, None)),
+        Message::user(prompt::build_request(
+            &request.description,
+            kind,
+            None,
+            crate::agent_builder::language::detect(&request.description),
+        )),
     ];
     let agents = super::callable_agents(db, None)?;
-    let draft =
-        draft_until_valid(builder, messages, &|_| {}, "Drafting the steps", &TrustedHosts::none(), &agents, &[])
-            .await?;
+    let trusted_hosts = TrustedHosts::none();
+    let context = DraftContext {
+        trusted_hosts: &trusted_hosts,
+        agents: &agents,
+        columns: &[],
+        job: &request.description,
+        kept_approvals: &[],
+    };
+    let draft = draft_until_valid(builder, messages, &|_| {}, "Drafting the steps", context).await?;
     db.create_agent(NewAgent {
         name: "Eval".into(),
         kind,

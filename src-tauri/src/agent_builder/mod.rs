@@ -27,6 +27,7 @@
 //! `*_with_model` functions hold the logic and take any [`ChatModel`], so tests
 //! drive them with `graphrt_llm::mock::MockModel`.
 
+mod channels;
 pub(crate) mod diff;
 pub mod edit_lock;
 mod extract;
@@ -35,9 +36,11 @@ mod file_structure;
 mod guided;
 pub mod history;
 mod kind;
+mod language;
 mod live;
 #[cfg(test)]
 mod live_eval;
+mod needs;
 mod plugin_steps;
 mod prompt;
 mod repair;
@@ -212,11 +215,19 @@ pub(crate) async fn build_agent_with_model(
     report(on_progress, BuildStage::Understanding, "Understanding the job");
     let attached = file_structure::attached_files_note(&request.example_files).await?;
     let kind = request.kind.unwrap_or_else(|| kind::infer_kind(description));
+    // The builder answers, and the agent speaks, in the language the job is written in.
+    let language = language::detect(description);
+    // Which app sends is the person's choice: the options when the job leaves it open.
+    let channel_choices = channels::channels_to_choose(description, &channels::available_channels());
     log::info!("building a {kind:?} agent with {}/{}", provider_name(builder.choice.provider), builder.choice.name);
     // A local model fills in a small plan and the app writes the document; anything
     // that path does not cover, or does not get a usable plan for, is drafted in full.
     // A plan has no place for example files, so a build with files is drafted in full.
-    let guided_draft = if attached.is_none() && guided::takes_guided_path(&builder.choice, kind) {
+    // A plan cannot leave the channel open and ask which: a model that can write the whole
+    // document does so (gpt-4o-mini planned "scrape 10 businesses and promote us" as one
+    // writing step). A local model keeps the plan, and the app asks the question itself.
+    let channel_left_open = !channel_choices.is_empty() && builder.choice.provider != ModelProvider::Ollama;
+    let guided_draft = if attached.is_none() && !channel_left_open && guided::takes_guided_path(&builder.choice, kind) {
         guided::draft(builder, description, kind, on_progress).await?
     } else {
         None
@@ -229,31 +240,37 @@ pub(crate) async fn build_agent_with_model(
                 .join(" ");
             let messages = vec![
                 Message::system(prompt::build_system_prompt(&builder.choice, &saved_secret_names(db), &job)),
-                Message::user(prompt::build_request(
-                    description,
-                    kind,
-                    attached.as_ref().map(|files| files.note.as_str()),
+                Message::user(with_note(
+                    prompt::build_request(
+                        description,
+                        kind,
+                        attached.as_ref().map(|files| files.note.as_str()),
+                        language,
+                    ),
+                    channels::request_note(&channel_choices),
                 )),
             ];
             report(on_progress, BuildStage::Drafting, "Drafting the steps");
             let trusted_hosts = TrustedHosts::none();
             let agents = callable_agents(db, None)?;
             let columns = attached.as_ref().map(|files| files.columns.as_slice()).unwrap_or_default();
-            let draft = draft_until_valid(
-                builder,
-                messages,
-                on_progress,
-                "Drafting the steps",
-                &trusted_hosts,
-                &agents,
+            let context = DraftContext {
+                trusted_hosts: &trusted_hosts,
+                agents: &agents,
                 columns,
-            )
-            .await?;
+                job: description,
+                kept_approvals: &[],
+            };
+            let drafted = draft_until_valid(builder, messages, on_progress, "Drafting the steps", context).await;
+            let draft = explained_failure(drafted, builder, description, language).await?;
             // A workflow document has no schedule; the job's own words can still ask for one.
             (draft, guided::schedule_in_words(description))
         }
     };
+    // A website the job names is the value of the setting for it, not something left to fill in.
+    let draft = ValidDraft { flow_yaml: needs::fill_given_values(draft.flow_yaml, description), ..draft };
     let name = extract::agent_name(&draft.reply)
+        .or_else(|| draft.first_reply.as_deref().and_then(extract::agent_name))
         .or_else(|| extract::document_name(&draft.flow_yaml))
         .unwrap_or_else(|| extract::name_from_description(description));
     let name = extract::humanize_name(&name);
@@ -268,16 +285,38 @@ pub(crate) async fn build_agent_with_model(
         }
     }
     // A schedule the job asks for is saved turned off, and the person is told so.
-    let schedule_note = schedule.and_then(|schedule| guided::save_paused_schedule(db, &agent, &schedule));
+    let schedule_note = schedule.and_then(|schedule| guided::save_paused_schedule(db, &agent, &schedule, language));
     let explanation = match schedule_note {
         Some(note) => format!("{} {note}", as_sentence(&draft.explanation)).trim().to_owned(),
         None => draft.explanation,
     };
     // What the job left out is asked in the chat; the agent is built with defaults meanwhile.
-    let explanation = extract::with_questions(&explanation, &extract::questions(&draft.reply));
+    // The app adds what the builder did not ask: which channel, and each key a step needs.
+    let mut questions = extract::questions(&draft.reply);
+    if questions.is_empty() {
+        questions = draft.first_reply.as_deref().map(extract::questions).unwrap_or_default();
+    }
+    let app_questions: Vec<String> = channels::fallback_question(&channel_choices, &questions, language)
+        .into_iter()
+        .chain(needs::key_questions(&agent.flow_yaml, &questions, language))
+        .collect();
+    questions.extend(app_questions);
+    questions.truncate(MAX_CHAT_QUESTIONS);
+    let explanation = extract::with_questions(&explanation, &questions);
     history::record_build(db, &agent, &explanation);
     report(on_progress, BuildStage::Done, &done_message);
     Ok(agent)
+}
+
+/// Most questions the builder's first reply asks: its own, then the app's.
+const MAX_CHAT_QUESTIONS: usize = 4;
+
+/// `request` followed by `note`, when there is one.
+fn with_note(request: String, note: Option<String>) -> String {
+    match note {
+        Some(note) => format!("{request}\n\n{note}"),
+        None => request,
+    }
 }
 
 /// `text` ending in a full stop, so another sentence can follow it ("Daily note on Jakarta").
@@ -337,14 +376,30 @@ pub(crate) async fn revise_agent_with_model(
                     &agent.flow_yaml,
                     instruction,
                     files.as_ref().map(|files| files.note.as_str()),
+                    language::of_change(instruction, &agent.description),
                 )),
             ];
             report(on_progress, BuildStage::Drafting, "Updating the steps");
             let agents = callable_agents(db, Some(agent_id))?;
             let columns = files.as_ref().map(|files| files.columns.as_slice()).unwrap_or_default();
-            draft_until_valid(builder, messages, on_progress, "Updating the steps", &trusted_hosts, &agents, columns)
+            // An approval already in the agent may be the person's own: a change keeps it.
+            let kept_approvals = needs::approval_ids(&agent.flow_yaml);
+            let whole_job = format!("{}\n{instruction}", agent.description);
+            let context = DraftContext {
+                trusted_hosts: &trusted_hosts,
+                agents: &agents,
+                columns,
+                job: &whole_job,
+                kept_approvals: &kept_approvals,
+            };
+            let drafted = draft_until_valid(builder, messages, on_progress, "Updating the steps", context).await;
+            explained_failure(drafted, builder, instruction, language::of_change(instruction, &agent.description))
                 .await?
         }
+    };
+    let draft = ValidDraft {
+        flow_yaml: needs::fill_given_values(draft.flow_yaml, &format!("{}\n{instruction}", agent.description)),
+        ..draft
     };
     if extract::same_document(&draft.flow_yaml, &agent.flow_yaml) {
         return Err(AppError::InvalidInput("No changes were needed".into()));
@@ -396,6 +451,9 @@ fn current_summary(agent: &Agent) -> FlowSummary {
 struct ValidDraft {
     /// The model's full reply (holds the agent name line).
     reply: String,
+    /// The first reply, when repairs followed: its name and questions stand when the
+    /// repair reply has none (a repair reply only says what it fixed).
+    first_reply: Option<String>,
     flow_yaml: String,
     summary: FlowSummary,
     /// The reply's plain-language opening (the last round's, after repairs).
@@ -413,11 +471,13 @@ async fn draft_until_valid(
     mut messages: Vec<Message>,
     on_progress: ProgressSink<'_>,
     drafting_message: &str,
-    trusted_hosts: &TrustedHosts,
-    agents: &[KnownAgent],
-    columns: &[String],
+    context: DraftContext<'_>,
 ) -> AppResult<ValidDraft> {
+    let DraftContext { trusted_hosts, agents, columns, job, kept_approvals } = context;
     let mut reply = ask_model(builder, &messages, on_progress, BuildStage::Drafting, drafting_message).await?;
+    // The first reply says what the agent does, names it and asks the questions; a repair
+    // reply only says what it fixed ("I added an approval step"), so the person reads the first.
+    let first_reply = reply.clone();
     let mut repair_attempts = 0;
     loop {
         let check_message = if repair_attempts == 0 { "Checking the steps" } else { "Checking it again" };
@@ -433,7 +493,9 @@ async fn draft_until_valid(
         let flow_yaml = file_inputs::name_file_input_types(flow_yaml);
         // `row_format: object` and a column both hashed and dropped are mended without a repair round.
         let flow_yaml = plugin_steps::tidy(flow_yaml);
-        let explanation = live::opening_text(&reply);
+        // A question before a lookup the job never asked for becomes a proposal to trust its host.
+        let (flow_yaml, lookup_hosts) = needs::drop_unrequested_lookup_approvals(flow_yaml, job, kept_approvals);
+        let explanation = with_trust_proposals(live::opening_text(&reply), &lookup_hosts);
         let proposed_hosts = extract::proposed_trusted_hosts(&explanation);
         let trust = DraftTrust { trusted_hosts, proposed_hosts: &proposed_hosts, agents, columns };
         // A repair reply that only says what was fixed ("I fixed the private-data lists") holds
@@ -444,13 +506,20 @@ async fn draft_until_valid(
                 .to_owned()
         } else {
             match validate_draft(&flow_yaml, builder, &trust) {
-                Ok(summary) => return Ok(ValidDraft { reply, flow_yaml, summary, explanation }),
+                Ok(summary) if repair_attempts == 0 => {
+                    return Ok(ValidDraft { reply, first_reply: None, flow_yaml, summary, explanation })
+                }
+                Ok(summary) => {
+                    let explanation = explanation_after_repairs(&live::opening_text(&first_reply), &explanation);
+                    let first_reply = Some(first_reply);
+                    return Ok(ValidDraft { reply, first_reply, flow_yaml, summary, explanation });
+                }
                 Err(problem) => problem,
             }
         };
         log::info!("drafted workflow is invalid (attempt {}): {problem}", repair_attempts + 1);
         if repair_attempts >= MAX_REPAIR_ATTEMPTS {
-            return Err(AppError::DraftNotValid { problem });
+            return Err(AppError::DraftNotValid { problem, explanation: None });
         }
         repair_attempts += 1;
         report(on_progress, BuildStage::Repairing, "Fixing a problem in the draft");
@@ -458,6 +527,91 @@ async fn draft_until_valid(
         messages.push(Message::user(prompt::repair_request(&problem, &repair::format_help(&problem, &flow_yaml))));
         reply =
             ask_model(builder, &messages, on_progress, BuildStage::Repairing, "Fixing a problem in the draft").await?;
+    }
+}
+
+/// What a draft is checked against besides the format.
+#[derive(Clone, Copy)]
+struct DraftContext<'a> {
+    /// The agent's trusted lookup hosts (none for a new agent).
+    trusted_hosts: &'a TrustedHosts,
+    /// The user's agents a step may call.
+    agents: &'a [KnownAgent],
+    /// Column names of the attached example files.
+    columns: &'a [String],
+    /// What the person asked for, in their words (for a change: the agent's job and the change).
+    job: &'a str,
+    /// Approvals the agent already has (none for a new agent): a change never drops them,
+    /// they may be the person's own; only questions the draft added before a lookup go.
+    kept_approvals: &'a [String],
+}
+
+/// `explanation` followed by a "Trust <host> for lookups" line for each of `hosts` it does
+/// not propose yet: the app shows each as a button.
+fn with_trust_proposals(explanation: String, hosts: &[String]) -> String {
+    let proposed = extract::proposed_trusted_hosts(&explanation);
+    let lines: Vec<String> =
+        hosts.iter().filter(|host| !proposed.contains(host)).map(|host| format!("Trust {host} for lookups")).collect();
+    if lines.is_empty() {
+        explanation
+    } else {
+        format!("{}\n{}", explanation.trim_end(), lines.join("\n"))
+    }
+}
+
+/// Most tokens of the builder's plain-words account of a draft that stayed invalid.
+const MAX_FAILURE_EXPLANATION_TOKENS: u32 = 300;
+
+/// `drafted`, with the builder's own account added when the draft stayed invalid: what
+/// could not be done, in plain words and in the person's `language`, and a question or a
+/// suggestion that would let it work. So the chat does not end at "could not write a working
+/// agent" with nothing to answer. When that call fails too, the error stays as it was.
+async fn explained_failure(
+    drafted: AppResult<ValidDraft>,
+    builder: &BuilderModel,
+    request: &str,
+    language: language::Language,
+) -> AppResult<ValidDraft> {
+    let Err(AppError::DraftNotValid { problem, explanation: None }) = drafted else { return drafted };
+    let messages = vec![
+        Message::system(prompt::FAILURE_EXPLANATION_ROLE),
+        Message::user(prompt::failure_explanation_request(request, &problem, language)),
+    ];
+    let request =
+        ChatRequest::new(builder.choice.name.clone(), messages).with_max_tokens(MAX_FAILURE_EXPLANATION_TOKENS);
+    let answer = match builder.model.chat(request).await {
+        Ok(stream) => graphrt_llm::collect(stream, |_| {}).await,
+        Err(error) => Err(error),
+    };
+    let explanation = match answer {
+        Ok(response) => Some(response.text.trim().to_owned()).filter(|text| !text.is_empty()),
+        Err(error) => {
+            log::warn!("could not ask the model to explain the invalid draft: {error}");
+            None
+        }
+    };
+    Err(AppError::DraftNotValid { problem, explanation })
+}
+
+/// The opening of the first reply, followed by the "Trust <host> for lookups" lines of the
+/// last one (the buttons the app shows for the hosts the repaired document looks up).
+/// A first reply without an opening keeps the last one.
+///
+/// @example `explanation_after_repairs("Finds cafes.", "I added a key. Trust a.test for lookups")`
+/// is "Finds cafes.\nTrust a.test for lookups"
+fn explanation_after_repairs(first_opening: &str, last_opening: &str) -> String {
+    if first_opening.trim().is_empty() {
+        return last_opening.to_owned();
+    }
+    let proposals: Vec<String> = extract::proposed_trusted_hosts(last_opening)
+        .into_iter()
+        .filter(|host| !extract::proposed_trusted_hosts(first_opening).contains(host))
+        .map(|host| format!("Trust {host} for lookups"))
+        .collect();
+    if proposals.is_empty() {
+        first_opening.to_owned()
+    } else {
+        format!("{}\n{}", first_opening.trim_end(), proposals.join("\n"))
     }
 }
 
@@ -540,9 +694,12 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
     if !placeholders.is_empty() {
         return Err(format!(
             "these steps call placeholder addresses that do not exist: {}. Use the real API of the service, or a \
-             plugin step if a listed plugin covers it; if neither is available, read the address from an \
-             `env` value (e.g. `{{{{#env.SEND_URL#}}}}`) and say in your opening sentence which service or plugin \
-             the user should connect",
+             plugin step if a listed plugin covers it. To find businesses or places, use the Google Places text \
+             search of the cafe example (`https://maps.googleapis.com/maps/api/place/textsearch/json` with a \
+             `GOOGLE_MAPS_API_KEY` secret in the `key` param), keep it a lookup and propose trusting its host; ask \
+             about the key under Questions. Only if no real API or plugin fits, read the address from an `env` value \
+             (e.g. `{{{{#env.SEND_URL#}}}}`) and say in your opening sentence which service or plugin the user \
+             should connect",
             placeholders.join(", ")
         ));
     }
@@ -576,6 +733,14 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
     let template_problems = flow::find_template_problems(flow_yaml).map_err(|error| error.to_string())?;
     if !template_problems.is_empty() {
         return Err(template_problems.join("; "));
+    }
+    // The person reads an approval text as written: "<area>" is never filled in.
+    if let Some(problem) = needs::placeholder_problem(flow_yaml) {
+        return Err(problem);
+    }
+    // A key the draft does not declare never shows in Needs, and the step fails when it runs.
+    if let Some(problem) = needs::missing_key_problem(flow_yaml) {
+        return Err(problem);
     }
     // graphrt accepts reading a step that has not run yet; the value is then empty
     // (a chatbot built like that answers nothing).
@@ -621,11 +786,12 @@ fn unapproved_steps_problem(steps: &[&flow::UnapprovedStep]) -> String {
     );
     for step in steps {
         if let Some(host) = &step.trustable_host {
+            // An approval the job never asked for ("Confirm business scraping") is a question
+            // the person has to answer on every run: trusting the host once is the usual fix.
             problem.push_str(&format!(
-                ". {label} is a read-only lookup on {host}, which the user has not trusted: either put a \
-                 `human-input` before it, or keep it as it is and end your opening sentences with the line \
-                 `Trust {host} for lookups` so the user can trust it (chatbots cannot ask, so for them always \
-                 propose trusting the host)",
+                ". {label} is a read-only lookup on {host}, which the user has not trusted: keep it as it is \
+                 and end your opening sentences with the line `Trust {host} for lookups` so the user can trust \
+                 it; put a `human-input` before it only when the job asks to check first",
                 label = step.label
             ));
         }
