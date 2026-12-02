@@ -293,5 +293,5 @@ fn success_output(outputs: IndexMap<String, Value>) -> ToolOutput {
         Some(Value::String(only_text)) if outputs.len() == 1 => only_text.to_string(),
         _ => serde_json::to_string(&outputs).unwrap_or_default(),
     };
-    ToolOutput { text, data: Value::from(outputs), is_error: false, images: Vec::new() }
+    ToolOutput { text, data: Value::from(outputs), is_error: false, images: Vec::new(), ..Default::default() }
 }
