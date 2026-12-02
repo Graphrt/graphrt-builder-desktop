@@ -194,6 +194,8 @@ impl SecretStoreError {
     }
 }
 
+impl std::error::Error for SecretStoreError {}
+
 impl fmt::Display for SecretStoreError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.message)

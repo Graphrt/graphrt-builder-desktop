@@ -21,7 +21,7 @@ pub use tauri::{ipc::Channel, State};
 #[cfg(not(feature = "desktop"))]
 mod standalone;
 #[cfg(not(feature = "desktop"))]
-pub use standalone::{Channel, State};
+pub use standalone::{Channel, ChannelSink, State};
 
 pub mod events;
 #[cfg(all(feature = "studio", not(feature = "desktop")))]

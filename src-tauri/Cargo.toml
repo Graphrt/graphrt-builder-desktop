@@ -19,11 +19,6 @@ name = "graphrt"
 path = "src/main.rs"
 required-features = ["desktop"]
 
-# Graphrt Studio: the builder in the browser (`src/studio`, docs in `docs/studio.md`).
-[[bin]]
-name = "graphrt-studio"
-path = "src/bin/graphrt-studio.rs"
-required-features = ["studio"]
 
 [build-dependencies]
 tauri-build = { version = "2.0.2", features = [], optional = true }
@@ -46,8 +41,9 @@ desktop = [
     "dep:dbus-secret-service",
     "dep:windows-sys",
 ]
-# Graphrt Studio's web server (`graphrt-studio`): no Tauri, no OS keychain.
-studio = ["dep:axum", "axum/multipart", "tokio/net", "tokio/signal", "tokio/fs", "dep:tower-http", "dep:tokio-rustls", "dep:ring"]
+# The backend without Tauri or the OS keychain, for Graphrt Studio's web server (a
+# separate program that uses this crate as a library).
+studio = ["dep:ring"]
 # Phone access (Settings > Phone access): this computer serves the monitoring page of
 # graphrt to paired phones, on the local network or the person's own Tailscale. Off at
 # run time until the person turns it on; a build without the feature has none of its code.
@@ -118,10 +114,8 @@ graphrt-collab = { git = "https://github.com/Graphrt/graphrt", tag = "v0.9.0", f
 graphrt-cli = { git = "https://github.com/Graphrt/graphrt", tag = "v0.9.0", default-features = false, features = ["web-push", "approvals", "plugin-env"] }
 # The small HTTP server of Phone access (the same axum version graphrt serve uses).
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"], optional = true }
-# Graphrt Studio: static UI files, TLS with the Cloudflare Origin CA certificate, and
-# AES-256-GCM / HKDF for the server's secret store (ring, as rustls and graphrt-console use).
-tower-http = { version = "0.6", default-features = false, features = ["fs"], optional = true }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
+# Graphrt Studio: AES-256-GCM / HKDF for the server's secret store (ring, as rustls and
+# graphrt-console use).
 ring = { version = "0.17", default-features = false, features = ["alloc"], optional = true }
 # The computer's network addresses, to serve Phone access on the Wi-Fi / cable one only.
 if-addrs = { version = "0.15", optional = true }

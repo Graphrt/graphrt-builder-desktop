@@ -495,6 +495,8 @@ pub struct HostSetup<'h> {
     /// UI events (Tauri events in the app, the SSE broadcast in Studio).
     pub events: EventHandle,
     pub hooks: &'h dyn HostHooks,
+    /// Graphrt Studio: publish to Lambda with the server's role (`None` in the app).
+    pub deploy_server: Option<deploy::server::ServerDeploy>,
 }
 
 /// Opens storage, wires the run engine and scheduler, and returns the state every
@@ -509,7 +511,7 @@ pub struct HostSetup<'h> {
 /// @throws Box<dyn Error> - when the data folder or the database cannot be opened, or an
 ///         HTTP client cannot be built
 pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::error::Error>> {
-    let HostSetup { data_dir, credentials, events, hooks } = setup;
+    let HostSetup { data_dir, credentials, events, hooks, deploy_server } = setup;
     std::fs::create_dir_all(&data_dir)?;
     let db = Arc::new(Database::open(&data_dir.join(DATABASE_FILE_NAME))?);
     match db.fail_interrupted_runs() {
@@ -558,6 +560,7 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
         downloader: Some(downloader),
         http: Arc::new(deploy::http::ReqwestDeployHttp::new()?),
         events: Arc::new(deploy::TauriDeployEventSink::new(events.clone())),
+        server: deploy_server,
     }));
     let node_runtime = Arc::new(
         node_runtime::NodeRuntime::new(data_dir.clone())
@@ -729,6 +732,7 @@ fn initialize_app_state(app: &tauri::App) -> Result<AppState, Box<dyn std::error
         credentials: Arc::new(CredentialStore::keychain()),
         events: EventHandle::tauri(app.handle().clone()),
         hooks: &hooks,
+        deploy_server: None,
     })
 }
 

@@ -36,6 +36,7 @@ pub mod phone;
 pub mod plan;
 pub mod providers;
 pub mod runtime_update;
+pub mod server;
 #[cfg(test)]
 mod tests;
 
@@ -641,6 +642,8 @@ pub struct DeployServiceConfig {
     pub downloader: Option<Arc<dyn Downloader>>,
     pub http: Arc<dyn DeployHttp>,
     pub events: Arc<dyn DeployEventSink>,
+    /// Graphrt Studio: publish to Lambda with the server's role ([`server::ServerDeploy`]).
+    pub server: Option<server::ServerDeploy>,
 }
 
 /// See the module docs. Cheap to share (`Arc<DeployService>`).
@@ -669,6 +672,8 @@ pub struct DeployService {
     /// The agents whose unknown graphrt was asked about while the app runs
     /// ([`DeployService::learn_runtime`]).
     runtime_asked: Mutex<HashSet<String>>,
+    /// Graphrt Studio: how the server publishes (`None` in the desktop app).
+    server: Option<server::ServerDeploy>,
 }
 
 impl std::fmt::Debug for DeployService {
@@ -742,7 +747,8 @@ impl DeployService {
         let cli_override = cfg!(debug_assertions)
             .then(|| std::env::var_os(DEV_CLI_PATH_ENV).map(PathBuf::from))
             .flatten()
-            .filter(|path| path.is_file());
+            .filter(|path| path.is_file())
+            .or_else(|| config.server.as_ref().map(|server| server.cli.clone()));
         Self {
             runtime_dir: config.app_data_dir.join(crate::node_runtime::release::RUNTIME_DIR_NAME),
             shipped_dir: config.app_data_dir.join(SHIPPED_FILES_DIR),
@@ -759,6 +765,21 @@ impl DeployService {
             google_token: google_cloud::TokenCache::default(),
             google_sign_in_cancel: google_cloud::SignInCancel::default(),
             runtime_asked: Mutex::new(HashSet::new()),
+            server: config.server,
+        }
+    }
+
+    /// How this server publishes (Graphrt Studio), `None` in the desktop app.
+    pub fn server(&self) -> Option<&server::ServerDeploy> {
+        self.server.as_ref()
+    }
+
+    /// The deployment name of a new deployment of `agent` (with the team prefix in Studio).
+    fn new_deployment_name(&self, agent: &Agent) -> String {
+        let base = deployment_name_for(agent);
+        match &self.server {
+            Some(server) => server.deployment_name(&base),
+            None => base,
         }
     }
 
@@ -1128,6 +1149,10 @@ impl DeployService {
             let token = self.google_access_token().await?;
             return Ok(vec![(google_cloud::ACCESS_TOKEN_ENV.to_owned(), token)]);
         }
+        if let (DeployProvider::Aws, Some(server)) = (provider, &self.server) {
+            // The server's own role (ECS task role), found by the CLI; no key is stored.
+            return Ok(server.environment(|name| std::env::var(name).ok()));
+        }
         if provider == DeployProvider::Aws {
             let stored = self.credentials.read_deploy_secret(&Self::account_secret_name(provider))?;
             let keys = stored.as_deref().and_then(|stored| serde_json::from_str::<aws::AwsKeys>(stored).ok());
@@ -1420,7 +1445,7 @@ impl DeployService {
     ) -> AppResult<DeployReview> {
         let existing = self.db.get_deployment(&agent.id)?;
         let deployment_name =
-            existing.as_ref().map_or_else(|| deployment_name_for(agent), |record| record.deployment_name.clone());
+            existing.as_ref().map_or_else(|| self.new_deployment_name(agent), |record| record.deployment_name.clone());
         let expected_address = existing
             .as_ref()
             .filter(|record| record.provider == provider)
@@ -1593,6 +1618,24 @@ impl DeployService {
     /// # Errors
     /// `InvalidInput` when something is turned on and the installed tools are too old for it.
     fn feature_arguments(
+        &self,
+        agent: &Agent,
+        provider: DeployProvider,
+        features: &OnlineFeatures,
+        remembers: bool,
+    ) -> AppResult<Vec<String>> {
+        let Some(server) = self.server.as_ref().filter(|_| provider == DeployProvider::Aws) else {
+            return self.chosen_feature_arguments(agent, provider, features, remembers);
+        };
+        // Studio: runs made through the API are always kept, so Runs lists them.
+        let features = OnlineFeatures { phone: true, ..features.clone() };
+        let mut arguments = self.chosen_feature_arguments(agent, provider, &features, remembers)?;
+        arguments.extend(server.extra_arguments());
+        Ok(arguments)
+    }
+
+    /// The flags of the chosen online features.
+    fn chosen_feature_arguments(
         &self,
         agent: &Agent,
         provider: DeployProvider,
@@ -1809,7 +1852,10 @@ impl DeployService {
             _ => None,
         };
         let region = match options.provider {
-            DeployProvider::Aws => Some(aws::checked_region(options.region.as_deref())?),
+            DeployProvider::Aws => Some(match &self.server {
+                Some(server) => server.region.clone(),
+                None => aws::checked_region(options.region.as_deref())?,
+            }),
             _ => None,
         };
         // Lambda only scales to zero: nothing runs (or is billed) while idle.
@@ -1914,7 +1960,7 @@ impl DeployService {
         let mut record = previous.clone().unwrap_or_else(|| DeploymentRecord {
             agent_id: agent.id.clone(),
             provider: options.provider,
-            deployment_name: deployment_name_for(agent),
+            deployment_name: self.new_deployment_name(agent),
             app: None,
             url: None,
             region: None,

@@ -46,6 +46,8 @@ impl EventHandle {
 pub struct HostEvent {
     pub name: Arc<str>,
     pub data: Arc<str>,
+    /// A subscriber that does not get it (in Studio: the browser session that made the change).
+    pub except: Option<Arc<str>>,
 }
 
 /// How many events a slow subscriber may fall behind before it misses some.
@@ -74,16 +76,17 @@ impl BroadcastEvents {
         self.sender.subscribe()
     }
 
-    /// Sends an event that is already JSON (`data`).
-    pub fn send_raw(&self, name: &str, data: String) {
+    /// Sends an event that is already JSON (`data`), to everyone but `except`.
+    pub fn send_raw(&self, name: &str, data: String, except: Option<&str>) {
         // No subscriber is not an error: nobody has the UI open.
-        let _receivers = self.sender.send(HostEvent { name: Arc::from(name), data: Arc::from(data) });
+        let _receivers =
+            self.sender.send(HostEvent { name: Arc::from(name), data: Arc::from(data), except: except.map(Arc::from) });
     }
 }
 
 impl EventEmitter for BroadcastEvents {
     fn emit_value(&self, event: &str, payload: Value) -> Result<(), String> {
-        self.send_raw(event, payload.to_string());
+        self.send_raw(event, payload.to_string(), None);
         Ok(())
     }
 }
