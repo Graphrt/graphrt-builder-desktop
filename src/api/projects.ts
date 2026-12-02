@@ -68,7 +68,8 @@ export function useProjectEnvFile(folder: string, main: string): Promise<EnvFile
 
 /** The project of an imported agent; null for other agents (and in the browser preview). */
 export async function getAgentProject(agentId: string): Promise<AgentProject | null> {
-  if (!hasRealBackend()) return null
+  // Studio imports no folders, so no agent has a project there.
+  if (!canImportProjects()) return null
   return callBackend('get_agent_project', { agentId })
 }
 

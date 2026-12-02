@@ -55,6 +55,8 @@ export const runs = defineMessages(
     showRun: (agent: string, when: string) => `Show run: ${agent}, ${when}`,
     online: 'Online',
     onThisComputer: 'On this computer',
+    /** Graphrt Studio: where a run came from. */
+    studioRow: { online: 'API', local: 'Editor test', startedByApi: 'API call' },
     filterRuns: 'Filter runs',
     statusFilter: 'Status',
     summaryLabel: 'Today at a glance',
@@ -126,6 +128,7 @@ export const runs = defineMessages(
     showRun: (agent, when) => `Tampilkan run ${agent}, ${when}`,
     online: 'Online',
     onThisComputer: 'Di komputer ini',
+    studioRow: { online: 'API', local: 'Test di editor', startedByApi: 'Panggilan API' },
     filterRuns: 'Filter run',
     statusFilter: 'Status',
     summaryLabel: 'Ringkasan hari ini',

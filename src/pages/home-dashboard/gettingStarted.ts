@@ -2,6 +2,7 @@ import type { PluginRequirement } from '@/api/pluginRequirementTypes'
 import type { Agent, ModelChoice, ProviderStatus, Run, Trigger } from '@/api/types'
 import { isModelConnected } from '@/lib/firstLaunch'
 import { agentPath, connectionsTabPath, routePaths } from '@/routes'
+import { hostCan } from '@/host'
 import { messages } from '@/i18n'
 
 /** The Home "Getting started" checklist (09), each step derived from real data. */
@@ -43,7 +44,7 @@ function hasPassedTest(agent: Agent, runs: Run[]): boolean {
 }
 
 /**
- * The five steps from a fresh install to a scheduled agent.
+ * The five steps from a fresh install to a scheduled agent (four in Studio, without the schedule).
  *
  * @param sources - Backend data (GettingStartedSources)
  * @returns The steps in order (GettingStartedStep[])
@@ -58,7 +59,7 @@ export function deriveGettingStartedSteps(sources: GettingStartedSources): Getti
   const untestedAgent = agents.find((agent) => !hasPassedTest(agent, runs)) ?? firstAgent
   const testedAgent = agents.find((agent) => hasPassedTest(agent, runs)) ?? firstAgent
   const t = messages().home.steps
-  return [
+  const steps: GettingStartedStep[] = [
     { id: 'model', label: t.model, isDone: isModelConnected(providerStatuses, sources.defaultModel ?? null), path: connectionsTabPath('models') },
     { id: 'agent', label: t.agent, isDone: agents.length > 0, path: routePaths.newAgent },
     {
@@ -80,6 +81,8 @@ export function deriveGettingStartedSteps(sources: GettingStartedSources): Getti
       path: testedAgent ? agentPath('scheduleAgent', testedAgent.id) : routePaths.scheduler,
     },
   ]
+  // Studio has no schedules (its editor sleeps when idle): the list ends at a passed test.
+  return hostCan('backgroundRunner') ? steps : steps.filter((step) => step.id !== 'schedule')
 }
 
 /** True once every step is done, so the checklist goes away. */

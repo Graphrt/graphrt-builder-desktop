@@ -1,3 +1,4 @@
+import { getHost } from '@/host'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import type { Agent } from '@/api/types'
@@ -22,7 +23,7 @@ import { useChatRailPreference } from './agent-builder/useChatRailPreference'
 import { messages } from '@/i18n'
 import { localizedRecord } from '@/i18n/localized'
 
-const draftStatusLabels: Readonly<Partial<Record<Agent['status'], string>>> = localizedRecord(() => messages().builder.draftStatus)
+const draftStatusLabels: Readonly<Partial<Record<Agent['status'], string>>> = localizedRecord(() => (getHost().kind === 'web' ? messages().builder.studioDraftStatus : messages().builder.draftStatus))
 
 /** Drafts and tested agents are highlighted on their own; active and paused ones show in the full list. */
 function getSidebarAgents(agentId: string, agent: Agent | null): SidebarProps['agents'] {

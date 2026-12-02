@@ -18,7 +18,7 @@ import { messages } from '@/i18n'
 /** "On this computer" or "Online · working / paused / needs attention" under the agent's name. */
 export function RunPlaceBadge({ view }: { view: DeploymentView | null }) {
   if (!view || view.deployment.status === 'failed') {
-    return <Badge>{messages().deploy.onThisComputer}</Badge>
+    return <Badge>{getHost().kind === 'web' ? messages().studio.publish.notPublished : messages().deploy.onThisComputer}</Badge>
   }
   const display = describeDeploymentStatus(view.deployment.status)
   return (
@@ -265,7 +265,8 @@ export function AgentOnlinePanel({ agentId, agentName, view, onViewChange }: Age
           )
         )}
       </div>
-      {deployment.url && !isPaused && <OnlineFeaturesPanel target={{ kind: 'agent', agentId }} chosen={view.features} changeTo={agentPath('putOnline', agentId, { screen: 'review' })} />}
+      {/* Studio publishes APIs: the chat page and phone pairing of the desktop's Put it online come later. */}
+      {deployment.url && !isPaused && getHost().kind !== 'web' && <OnlineFeaturesPanel target={{ kind: 'agent', agentId }} chosen={view.features} changeTo={agentPath('putOnline', agentId, { screen: 'review' })} />}
       <DeployHistory versions={versions} isBusy={busyAction !== null} canRollback={canManage} onRollback={(version) => void run({ action: 'rollback', version }, 'rollback')} />
       <DevelopersDetails>
         <span>

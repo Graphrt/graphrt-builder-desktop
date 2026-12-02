@@ -48,9 +48,11 @@ const primaryNavItems: Array<{ key: PrimaryNavKey; path: string; icon: IconName 
   { key: 'skills', path: routePaths.skills, icon: 'lightbulb' },
 ]
 
-/** Schedules run on the person's computer; Studio's editor sleeps when idle, so it has none (yet). */
+/** Schedules run on the person's computer and Studio's editor sleeps when idle; knowledge comes to Studio later. */
 function isPrimaryNavItemShown(key: PrimaryNavKey): boolean {
-  return key !== 'schedule' || hostCan('backgroundRunner')
+  if (key === 'schedule') return hostCan('backgroundRunner')
+  if (key === 'knowledge') return hostCan('knowledgeBases')
+  return true
 }
 
 const navLinkBase = 'group flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 no-underline'

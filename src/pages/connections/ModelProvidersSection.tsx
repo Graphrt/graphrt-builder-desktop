@@ -1,3 +1,4 @@
+import { getHost } from '@/host'
 import { useState } from 'react'
 import { deleteApiKey, setApiKey, setDefaultModel } from '@/api/credentials'
 import type { ModelChoice, ModelProvider } from '@/api/types'
@@ -76,7 +77,7 @@ function NoModelYet({ hasLocalCli }: { hasLocalCli: boolean }) {
       <h3 id="connections-no-model-h" className="m-0 text-[15px] font-semibold">
         {messages().connections.noModelYetTitle}
       </h3>
-      <p className="m-0 max-w-[640px] text-[13px] leading-normal text-muted">{messages().connections.noModelYetBody}</p>
+      <p className="m-0 max-w-[640px] text-[13px] leading-normal text-muted">{getHost().kind === 'web' ? messages().connections.studioNoModelYetBody : messages().connections.noModelYetBody}</p>
       <Button onClick={showChoices}>{messages().connections.connectAModel}</Button>
     </div>
   )
@@ -211,7 +212,7 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
     <ConnectionsSection
       id="connections-models"
       title={connectionCategoryTitles.models}
-      description={messages().connections.theModelsYourAgentsThinkWith(getCredentialStoreName())}
+      description={getHost().kind === 'web' ? messages().connections.studioModelsDescription(getCredentialStoreName()) : messages().connections.theModelsYourAgentsThinkWith(getCredentialStoreName())}
     >
       {loadError && <ConnectionsNotice tone="danger">{messages().connections.couldNotLoadAiModels}{' '}{describeError(loadError)}</ConnectionsNotice>}
       {!loadError && !connections && <ConnectionsNotice>{messages().connections.loadingAiModels}</ConnectionsNotice>}

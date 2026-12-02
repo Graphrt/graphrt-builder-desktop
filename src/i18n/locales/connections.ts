@@ -78,6 +78,8 @@ export const connections = defineMessages(
     couldNotLoadAiModels: 'Could not load AI models:',
     loadingAiModels: 'Loading AI models…',
     noModelYetTitle: 'Connect an AI model to get started',
+    studioNoModelYetBody: 'Your agents need an AI model to understand what you ask them. Add your company’s API key for one of the services below.',
+    studioModelsDescription: (credentialStoreName: string) => `The models your team’s agents think with, by API key. Keys stay in ${credentialStoreName}; new agents use the default`,
     noModelYetBody:
       'Your agents need an AI model to understand what you ask them. Pick one below: an AI app you are already signed in to on this computer, your company’s API key, or a free model that runs on this computer.',
     connectAModel: 'Connect a model',
@@ -377,6 +379,8 @@ export const connections = defineMessages(
     couldNotLoadAiModels: 'Model AI gagal dimuat.',
     loadingAiModels: 'Memuat model AI…',
     noModelYetTitle: 'Hubungkan model AI untuk mulai',
+    studioNoModelYetBody: 'Agent kamu butuh model AI untuk memahami permintaanmu. Tambahkan API key perusahaan untuk salah satu layanan di bawah.',
+    studioModelsDescription: (credentialStoreName) => `Model yang dipakai agent tim untuk berpikir, lewat API key. Key tetap di ${credentialStoreName}, dan agent baru memakai model bawaan`,
     noModelYetBody:
       'Agent butuh model AI untuk memahami permintaanmu. Pilih salah satu di bawah, misalnya aplikasi AI yang sudah kamu pakai di komputer ini, API key perusahaanmu, atau model gratis yang jalan di komputer ini.',
     connectAModel: 'Hubungkan model',
