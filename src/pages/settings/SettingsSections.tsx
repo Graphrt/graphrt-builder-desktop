@@ -318,6 +318,12 @@ export function NotificationsSection({ appSettings, updateAppSetting }: AppSetti
         description={t.notifyDailyHint}
         isChecked={appSettings.notifyDailySummary}
         onToggle={(isChecked) => void updateAppSetting('notifyDailySummary', isChecked)}
+      />
+      <ToggleRow
+        title={t.notifyUpdate}
+        description={t.notifyUpdateHint}
+        isChecked={appSettings.notifyOnUpdate}
+        onToggle={(isChecked) => void updateAppSetting('notifyOnUpdate', isChecked)}
         hasDivider={false}
       />
     </SettingsGroup>

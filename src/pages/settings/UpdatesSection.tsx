@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
 import type { AppSettings } from '@/api/appSettingsTypes'
 import type { AvailableUpdate } from '@/api/updates'
+import { InstallBlockedNote } from '../updates/InstallBlockedNote'
+import { ReleaseNotes } from '../updates/ReleaseNotes'
 import { RestartControls } from '../updates/RestartControls'
 import { useAppUpdates, type AppUpdateControls, type UpdateStatus } from '../updates/updateContext'
 import { ActionRow, SettingsGroup, ToggleRow, settingsButtonClassNames } from './SettingRows'
@@ -62,17 +64,6 @@ function DownloadProgressLine({ update, percent }: { update: AvailableUpdate; pe
   )
 }
 
-function ReleaseNotes({ update }: { update: AvailableUpdate }) {
-  const t = useT().settings
-  if (!update.releaseNotes) return null
-  return (
-    <details className="text-[13px] text-body">
-      <summary className="cursor-pointer font-medium text-ink">{t.whatsNew(update.version)}</summary>
-      <p className="m-0 mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap">{update.releaseNotes}</p>
-    </details>
-  )
-}
-
 /** Status, release notes and the action that fits it (download or restart). */
 function UpdateDetails({ updateControls }: { updateControls: AppUpdateControls }) {
   const t = useT().settings
@@ -87,7 +78,8 @@ function UpdateDetails({ updateControls }: { updateControls: AppUpdateControls }
         </p>
       )}
       {hasUpdate && <ReleaseNotes update={status.update} />}
-      {status.kind === 'available' && (
+      {status.kind === 'available' && updateControls.installBlocker && <InstallBlockedNote />}
+      {status.kind === 'available' && !updateControls.installBlocker && (
         <button type="button" onClick={() => void downloadNow()} className={`${settingsButtonClassNames} h-[34px] self-start`}>
           {t.downloadVersion(status.update.version)}
         </button>

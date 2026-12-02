@@ -22,6 +22,7 @@ function createInitialSettings(): AppSettings {
     missedRunDefaultPolicy: 'run_once',
     notifyOnChatHandoff: false,
     notifyDailySummary: false,
+    notifyOnUpdate: true,
     runHistoryRetentionDays: 30,
     autoDownloadUpdates: true,
     autoUpdatePlugins: true,

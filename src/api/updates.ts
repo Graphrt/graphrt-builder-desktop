@@ -1,4 +1,4 @@
-import { isDesktopApp } from './client'
+import { callBackend, isDesktopApp, listenToBackend } from './client'
 import { listRuns } from './runs'
 import { sampleAppInfoBackend } from './sampleBackend/appInfo'
 import { getHost, type HostUpdate } from '@/host'
@@ -32,6 +32,18 @@ export interface DownloadProgress {
   /** Null when the server does not send the size. */
   totalBytes: number | null
 }
+
+/** Tauri event (no payload) the backend sends every few minutes so a check can run if due. */
+export const UPDATE_CHECK_TICK_EVENT = 'app-update-check-tick'
+
+/** Which moment of an update a system notification is about. */
+export type UpdateNoticeStage = 'available' | 'ready'
+
+/**
+ * Why this copy of graphrt cannot replace itself (macOS): it was started from the mounted
+ * disk image, or from a folder it cannot write to.
+ */
+export type UpdateInstallBlocker = 'runningFromDiskImage' | 'folderNotWritable'
 
 /** The plugin's handle of the last update found; download and install act on it. */
 let foundUpdate: HostUpdate | null = null
@@ -91,8 +103,51 @@ export async function downloadUpdate(onProgress: (progress: DownloadProgress) =>
  * @throws Error - when nothing was downloaded or the install fails
  */
 export async function installUpdateAndRelaunch(): Promise<void> {
-  await requireFoundUpdate().install()
+  const update = requireFoundUpdate()
+  if (await getUpdateInstallBlocker()) throw new Error(messages().lib.moveToApplicationsBeforeUpdating)
+  await update.install()
   await getHost().updater.relaunch()
+}
+
+/**
+ * Why this copy of graphrt cannot install an update, or null when it can (always null
+ * outside macOS and in the browser preview).
+ *
+ * @throws BackendError - when the backend cannot be reached
+ */
+export async function getUpdateInstallBlocker(): Promise<UpdateInstallBlocker | null> {
+  if (!isDesktopApp()) return null
+  return (await callBackend<UpdateInstallBlocker | null>('get_update_install_blocker')) ?? null
+}
+
+/**
+ * Shows the system notification about a new version when "A new graphrt version" is on in
+ * Settings > Notifications (the backend reads the setting).
+ *
+ * @returns Whether a notification was shown (Promise<boolean>)
+ * @throws BackendError - when the notification cannot be shown
+ */
+export async function notifyAppUpdate(version: string, stage: UpdateNoticeStage): Promise<boolean> {
+  if (!isDesktopApp()) return false
+  return callBackend<boolean>('notify_app_update', { version, stage })
+}
+
+/**
+ * Opens a link of the release notes in the browser. The backend accepts only http and https.
+ *
+ * @throws BackendError - `invalid_input` for any other link
+ */
+export async function openReleaseNotesLink(url: string): Promise<void> {
+  if (!isDesktopApp()) {
+    console.info(`Browser preview: would open ${url}`)
+    return
+  }
+  await callBackend<void>('open_release_notes_link', { url })
+}
+
+/** Calls `onTick` each time the backend wakes the background check. Returns an unsubscribe function. */
+export function subscribeToUpdateCheckTicks(onTick: () => void): Promise<() => void> {
+  return listenToBackend<null>(UPDATE_CHECK_TICK_EVENT, () => onTick())
 }
 
 /** How many agent runs are in progress now (a restart would stop them). */
