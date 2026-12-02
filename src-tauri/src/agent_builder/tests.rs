@@ -916,6 +916,8 @@ async fn a_report_job_is_drafted_in_full_with_the_report_guide_and_its_questions
     .await;
     let checked = validate_draft(&REPORT_FROM_DATA, &builder, &no_trust());
     let unapproved = flow::find_unapproved_sending_steps(&REPORT_FROM_DATA, &TrustedHosts::none());
+    // Read while the catalog the build saw is still published.
+    let pattern = report_job::report_pattern_available();
     crate::plugins::active::publish_catalog(None);
 
     let agent = built.unwrap();
@@ -925,7 +927,6 @@ async fn a_report_job_is_drafted_in_full_with_the_report_guide_and_its_questions
     assert!(requests[0].response_format.is_none());
     let system_prompt = message_text(&requests[0], 0);
     // The report guide and its example come only where this app's graphrt runs the pattern.
-    let pattern = report_job::report_pattern_available();
     assert_eq!(system_prompt.contains("# Example: a monthly report from data files"), pattern);
     assert_eq!(system_prompt.contains("Compute every number with `duckdb.query`"), pattern);
     for needle in [
