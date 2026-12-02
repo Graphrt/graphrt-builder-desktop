@@ -172,7 +172,9 @@ fn initialize_app_state(app: &tauri::App) -> Result<AppState, Box<dyn std::error
     }));
     let node_runtime = Arc::new(
         node_runtime::NodeRuntime::new(data_dir.clone())
-            .with_downloader(downloader.clone())
+            // nodejs.org is pinned and the archive checked against a pinned SHA-256, so this
+            // download accepts the addresses VPN / proxy apps answer with (see `for_pinned_source`).
+            .with_downloader(Arc::new(plugins::download::HttpsDownloader::for_pinned_source()?))
             .with_event_sink(Arc::new(node_runtime::TauriNodeRuntimeEventSink::new(app.handle().clone()))),
     );
     let plugins = Arc::new(plugins::PluginService::new(plugins::PluginServiceConfig {

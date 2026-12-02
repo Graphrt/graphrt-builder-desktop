@@ -61,19 +61,56 @@ fn egress_policy() -> graphrt_http::EgressPolicy {
     graphrt_http::EgressPolicy::default()
 }
 
-/// Resolves names like the system does, then refuses any name with a
-/// non-public address among its records.
-#[derive(Debug)]
-struct PublicAddressResolver;
+/// Looks a host name up (the system resolver in the app; a fixed answer in tests).
+type Lookup = Arc<dyn Fn(String) -> BoxFuture<'static, std::io::Result<Vec<SocketAddr>>> + Send + Sync>;
 
-impl reqwest::dns::Resolve for PublicAddressResolver {
+fn system_lookup() -> Lookup {
+    Arc::new(|host: String| Box::pin(async move { Ok(tokio::net::lookup_host((host.as_str(), 0)).await?.collect()) }))
+}
+
+/// Which addresses a download may connect to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Addresses {
+    /// graphrt-http's egress rules: public addresses only (URLs that come from a catalog or a person).
+    PublicOnly,
+    /// Whatever the computer's DNS answers. Only for a source pinned in the app whose bytes are
+    /// checked against a pinned checksum (the Node.js runtime): VPN and proxy apps in "fake IP"
+    /// mode (198.18.0.0/15) and DNS filters answer every name with a non-public address, and
+    /// refusing those made the runtime impossible to download on such computers.
+    AsResolved,
+}
+
+/// Resolves names with `lookup`; with [`Addresses::PublicOnly`] it refuses any
+/// name with a non-public address among its records.
+struct AddressResolver {
+    lookup: Lookup,
+    addresses: Addresses,
+}
+
+impl fmt::Debug for AddressResolver {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("AddressResolver").field("addresses", &self.addresses).finish_non_exhaustive()
+    }
+}
+
+impl reqwest::dns::Resolve for AddressResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_owned();
+        let lookup = self.lookup.clone();
+        let addresses = self.addresses;
         Box::pin(async move {
-            egress_policy().check_host_name(&host)?;
-            let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
-            let public = public_addresses(&host, resolved)?;
-            Ok(Box::new(public.into_iter()) as reqwest::dns::Addrs)
+            if addresses == Addresses::PublicOnly {
+                egress_policy().check_host_name(&host)?;
+            }
+            let resolved = lookup(host.clone()).await?;
+            let allowed = match addresses {
+                Addresses::PublicOnly => public_addresses(&host, resolved)?,
+                Addresses::AsResolved if resolved.is_empty() => {
+                    return Err(format!("`{host}` did not resolve to any address").into());
+                }
+                Addresses::AsResolved => resolved,
+            };
+            Ok(Box::new(allowed.into_iter()) as reqwest::dns::Addrs)
         })
     }
 }
@@ -97,26 +134,46 @@ pub struct HttpsDownloader {
 }
 
 impl HttpsDownloader {
+    /// Downloads from catalog or user-given URLs: public addresses only, up to
+    /// [`MAX_REDIRECTS`] https redirects to public addresses.
+    ///
     /// # Errors
     /// `Internal` when the HTTP client cannot be built.
     pub fn new() -> AppResult<Self> {
+        Self::build(Addresses::PublicOnly, system_lookup())
+    }
+
+    /// Downloads from a source pinned in the app (the Node.js runtime from nodejs.org,
+    /// checked against its pinned SHA-256 afterwards): any address the computer's DNS
+    /// answers with, no redirects.
+    ///
+    /// # Errors
+    /// `Internal` when the HTTP client cannot be built.
+    pub fn for_pinned_source() -> AppResult<Self> {
+        Self::build(Addresses::AsResolved, system_lookup())
+    }
+
+    fn build(addresses: Addresses, lookup: Lookup) -> AppResult<Self> {
         install_crypto_provider();
-        let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= MAX_REDIRECTS {
-                return attempt.error("too many redirects");
-            }
-            if attempt.url().scheme() != "https" {
-                return attempt.error("redirect to a non-https URL");
-            }
-            if let Err(error) = egress_policy().check_url(attempt.url()) {
-                return attempt.error(format!("redirect to a non-public address: {error}"));
-            }
-            attempt.follow()
-        });
+        let redirect_policy = match addresses {
+            Addresses::PublicOnly => reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= MAX_REDIRECTS {
+                    return attempt.error("too many redirects");
+                }
+                if attempt.url().scheme() != "https" {
+                    return attempt.error("redirect to a non-https URL");
+                }
+                if let Err(error) = egress_policy().check_url(attempt.url()) {
+                    return attempt.error(format!("redirect to a non-public address: {error}"));
+                }
+                attempt.follow()
+            }),
+            Addresses::AsResolved => reqwest::redirect::Policy::none(),
+        };
         let client = reqwest::Client::builder()
             .redirect(redirect_policy)
             .https_only(true)
-            .dns_resolver(Arc::new(PublicAddressResolver))
+            .dns_resolver(Arc::new(AddressResolver { lookup, addresses }))
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(READ_TIMEOUT)
             .user_agent(concat!("graphrt-desktop/", env!("CARGO_PKG_VERSION")))
@@ -127,10 +184,17 @@ impl HttpsDownloader {
 
     async fn fetch_inner(&self, url: &str, max_bytes: u64, progress: Option<ProgressCallback>) -> AppResult<Vec<u8>> {
         require_https(url)?;
-        let download_error = |error: reqwest::Error| AppError::Internal(format!("download failed: {error}"));
+        let download_error =
+            |error: reqwest::Error| AppError::Internal(format!("download failed: {}", describe_error(&error)));
         let mut response = self.client.get(url).send().await.map_err(download_error)?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
             return Err(AppError::NotFound(url.to_owned()));
+        }
+        if response.status().is_redirection() {
+            return Err(AppError::Internal(format!(
+                "download failed: {url} answered {} (redirects are not followed for this download)",
+                response.status()
+            )));
         }
         if !response.status().is_success() {
             return Err(AppError::Internal(format!("download failed: {url} answered {}", response.status())));
@@ -174,6 +238,36 @@ fn too_large(max_bytes: u64) -> AppError {
     const MIB: u64 = 1024 * 1024;
     let limit = if max_bytes >= MIB { format!("{} MB", max_bytes / MIB) } else { format!("{} KB", max_bytes / 1024) };
     AppError::InvalidInput(format!("the download is larger than the {limit} limit"))
+}
+
+/// `error` and every error under it (`error sending request for url (…): client error
+/// (Connect): dns error: …`), so a failed download says why it failed. A cause whose text
+/// the message already holds is skipped. A refused non-public address gets a hint: on a
+/// person's computer that is almost always a VPN, proxy app or DNS filter.
+pub fn describe_error(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut text = error.to_string();
+    let mut blocked_address = false;
+    let mut cause = Some(error);
+    while let Some(current) = cause {
+        if let Some(graphrt_http::EgressError::BlockedAddress(_)) = current.downcast_ref::<graphrt_http::EgressError>()
+        {
+            blocked_address = true;
+        }
+        if !std::ptr::addr_eq(current, error) {
+            let part = current.to_string();
+            if !part.is_empty() && !text.contains(&part) {
+                text.push_str(": ");
+                text.push_str(&part);
+            }
+        }
+        cause = current.source();
+    }
+    if blocked_address {
+        text.push_str(
+            "; the network on this computer gave a private address for this site, which a VPN, proxy app or DNS filter usually does",
+        );
+    }
+    text
 }
 
 /// Uses the `ring` rustls backend, like graphrt-http. Installing fails
@@ -224,7 +318,80 @@ mod tests {
     #[tokio::test]
     async fn the_resolver_refuses_a_name_that_resolves_to_loopback() {
         let name: reqwest::dns::Name = "localhost".parse().unwrap();
-        let resolved = PublicAddressResolver.resolve(name).await;
+        let resolver = AddressResolver { lookup: system_lookup(), addresses: Addresses::PublicOnly };
+        let resolved = resolver.resolve(name).await;
         assert!(resolved.is_err(), "localhost must not be reachable for downloads");
+    }
+
+    /// DNS the way a VPN or proxy app in "fake IP" mode (Clash, Surge, sing-box…) answers it.
+    fn fixed_lookup(answer: SocketAddr) -> Lookup {
+        Arc::new(move |_host: String| Box::pin(async move { Ok(vec![answer]) }))
+    }
+
+    const NODE_URL: &str = "https://nodejs.org/dist/v22.23.5/node-v22.23.5-darwin-arm64.tar.xz";
+
+    #[tokio::test]
+    async fn a_fake_ip_answer_is_refused_for_catalog_downloads_and_the_message_says_why() {
+        let downloader = HttpsDownloader::build(Addresses::PublicOnly, fixed_lookup(address("198.18.0.7"))).unwrap();
+        let error = downloader.fetch(NODE_URL, 1024, Duration::from_secs(10), None).await.unwrap_err().to_string();
+        assert!(error.contains("error sending request"), "{error}");
+        assert!(error.contains("198.18.0.7 is not a public address"), "the cause is spelled out: {error}");
+        assert!(error.contains("VPN, proxy app or DNS filter"), "with a hint: {error}");
+    }
+
+    #[tokio::test]
+    async fn the_pinned_source_connects_to_whatever_address_dns_gives() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepted = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            drop(socket);
+        });
+        let downloader = HttpsDownloader::build(Addresses::AsResolved, fixed_lookup(address("127.0.0.1"))).unwrap();
+        let url = format!("https://nodejs.org:{port}/dist/x.tar.xz");
+        let error = downloader.fetch(&url, 1024, Duration::from_secs(10), None).await.unwrap_err().to_string();
+        tokio::time::timeout(Duration::from_secs(5), accepted)
+            .await
+            .expect("the download connected to the address DNS answered with")
+            .unwrap();
+        assert!(!error.contains("not a public address"), "{error}");
+        let detail = error.split("error sending request for url").nth(1).unwrap_or_default();
+        assert!(detail.contains("): "), "the causes follow the reqwest message: {error}");
+    }
+
+    #[tokio::test]
+    async fn the_pinned_source_still_needs_a_dns_answer() {
+        let lookup: Lookup = Arc::new(|_host: String| Box::pin(async { Ok(Vec::new()) }));
+        let resolver = AddressResolver { lookup, addresses: Addresses::AsResolved };
+        let error = resolver.resolve("nodejs.org".parse().unwrap()).await.err().unwrap();
+        assert!(error.to_string().contains("did not resolve"), "{error}");
+    }
+
+    #[derive(Debug)]
+    struct Layer(&'static str, Option<Box<Layer>>);
+
+    impl fmt::Display for Layer {
+        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str(self.0)
+        }
+    }
+
+    impl std::error::Error for Layer {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.1.as_deref().map(|layer| layer as &(dyn std::error::Error + 'static))
+        }
+    }
+
+    #[test]
+    fn the_description_lists_every_cause_once() {
+        let error = Layer(
+            "error sending request",
+            Some(Box::new(Layer(
+                "client error (Connect)",
+                Some(Box::new(Layer("Connect", Some(Box::new(Layer("tls handshake eof", None)))))),
+            ))),
+        );
+        assert_eq!(describe_error(&error), "error sending request: client error (Connect): tls handshake eof");
+        assert_eq!(describe_error(&Layer("plain", None)), "plain");
     }
 }

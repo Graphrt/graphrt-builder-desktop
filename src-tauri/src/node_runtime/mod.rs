@@ -1467,7 +1467,7 @@ mod tests {
     #[ignore = "downloads Node.js from nodejs.org"]
     async fn real_node_download_installs_a_working_node() {
         let temp = tempfile::tempdir().unwrap();
-        let downloader = Arc::new(crate::plugins::download::HttpsDownloader::new().unwrap());
+        let downloader = Arc::new(crate::plugins::download::HttpsDownloader::for_pinned_source().unwrap());
         let runtime =
             NodeRuntime::with_parts(temp.path().to_path_buf(), NodeLocation::MISSING, Arc::new(PlaywrightCliInstaller))
                 .with_downloader(downloader);
