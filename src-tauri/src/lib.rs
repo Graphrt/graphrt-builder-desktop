@@ -349,6 +349,7 @@ pub fn run() {
             app.manage(app_state);
             commands::agent_graph::emit_edit_state_changes(app.handle().clone());
             desktop::setup(app)?;
+            desktop::updater::spawn_check_ticks(app.handle().clone());
             Ok(())
         })
         .on_window_event(desktop::window::handle_window_event)
@@ -516,6 +517,9 @@ pub fn run() {
             commands::knowledge::list_knowledge_chunks,
             commands::knowledge::preview_knowledge_retrieval,
             commands::app_settings::get_app_settings,
+            commands::app_update::notify_app_update,
+            commands::app_update::get_update_install_blocker,
+            commands::app_update::open_release_notes_link,
             commands::app_settings::update_app_settings,
             commands::app_settings::export_agents,
             commands::app_settings::delete_all_data,

@@ -9,8 +9,14 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Added
+
+- **Told about a new version right away**: the app checks for updates every few hours by the clock, also while its window is closed and the computer slept in between, and again soon after the window comes back. When a version is found (with automatic download off) or is ready to install, a small card says so with **Restart to update** and **Later**, and a system notification says the same; it can be turned off in Settings › Notifications › *A new graphrt version*. Before, the only check after start-up waited six hours of awake time with the window open, and nothing told you outside the window, so a new version showed up only in Settings.
+
 ### Fixed
 
+- **"What's new" reads like a page**: the release notes in Settings › Updates show headings, lists, bold text, code and links instead of raw Markdown (`###`, `**`), in a box that scrolls. Links open in the browser, only web addresses become links, and pull request numbers like (#248) link to the change. Nothing in the notes is ever treated as HTML.
+- **macOS: updating graphrt opened from the disk image**: instead of failing with "Read-only file system (os error 30)", the app says to move graphrt to the Applications folder first, open it from there, then update, and does not download an update it cannot install.
 - **The rest of an Indonesian agent is Indonesian too**: the steps and buttons the app itself adds (the question before sending and its Approve / Skip buttons, "Keep the first part of what was found", a chatbot's reply and hand-over steps, a step the model left untitled such as "Ask me before continuing") follow the language of the job; English jobs are unchanged. (#252)
 - **Changes typed in the chat no longer add a question before a read-only lookup**: like a new agent, the builder proposes trusting the host once instead; questions the agent already had stay. A lookup on a well-known public API (Google, Wikipedia, Open-Meteo) gets the Trust proposal instead of a repair round. (#252)
 - **Fewer "could not write a working agent" with small models**: shapes gpt-4o-mini kept repeating after every repair request are now mended by the app (graph references inside a text template, an iteration body wired from its container or leading out of it, dotted or numbered selectors, a question edge without its action, a text with a colon breaking the document), invented `example-…` addresses are sent back like `api.example.com`, and a selector that names no step is explained in plain words. Measured on the owner's Indonesian job and its follow-up change: builds 6/6 and follow-up changes 6/6, Indonesian 3/3 each (#252)

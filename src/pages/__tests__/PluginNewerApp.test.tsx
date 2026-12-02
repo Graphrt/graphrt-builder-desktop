@@ -17,6 +17,7 @@ function createUpdateControls(status: UpdateStatus): AppUpdateControls {
   return {
     status,
     restartState: { kind: 'none' },
+    installBlocker: null,
     currentVersion: '0.2.1',
     checkNow: vi.fn(async () => undefined),
     downloadNow: vi.fn(async () => undefined),
