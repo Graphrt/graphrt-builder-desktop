@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { StrokeIcon } from '@/components/ui'
+import { StrokeIcon, joinClassNames, popupBorderClassNames } from '@/components/ui'
 import { keepTabFocusInside, useFocusOnOpenAndRestore } from '@/pages/onboarding/useDialogFocusTrap'
 import { messages } from '@/i18n'
 
@@ -46,7 +46,7 @@ export function LiveBrowserLightbox({ src, aspectRatio, onClose }: LiveBrowserLi
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex w-full flex-col gap-3 rounded-[16px] bg-surface p-4 shadow-[0_24px_64px_rgba(0,0,0,0.3)]"
+        className={joinClassNames('flex w-full flex-col gap-3 rounded-[16px] bg-surface p-4 shadow-[0_24px_64px_rgba(0,0,0,0.3)]', popupBorderClassNames)}
         // As wide as fits without the picture overflowing the window's height.
         style={{ maxWidth: `min(1280px, calc((100vh - 120px) * ${aspectRatio}))` }}
       >

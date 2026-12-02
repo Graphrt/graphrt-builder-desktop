@@ -3,7 +3,7 @@ import { getCredentialStoreName } from '@/lib/platform'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getAgent } from '@/api/agents'
 import type { AgentKind } from '@/api/types'
-import { Icon } from '@/components/ui'
+import { Icon, joinClassNames, popupBorderClassNames } from '@/components/ui'
 import { useBrowserRuntime } from '@/hooks/useBrowserRuntime'
 import { usePlugins } from '@/hooks/usePlugins'
 import { agentPath, routePaths } from '@/routes'
@@ -120,7 +120,7 @@ export function ConnectWhatsAppPage() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="wa-title"
-          className="box-border flex max-h-full w-full max-w-[1040px] flex-col gap-5 overflow-y-auto rounded-[20px] bg-surface p-8 shadow-[0_24px_64px_rgba(0,0,0,0.18)]"
+          className={joinClassNames('box-border flex max-h-full w-full max-w-[1040px] flex-col gap-5 overflow-y-auto rounded-[20px] bg-surface p-8 shadow-[0_24px_64px_rgba(0,0,0,0.18)]', popupBorderClassNames)}
         >
           <div className="flex items-start justify-between gap-3">
             <h2 id="wa-title" className="m-0 text-[24px] font-semibold">

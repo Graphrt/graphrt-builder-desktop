@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
-import { Icon } from '@/components/ui'
+import { Icon, joinClassNames, popupBorderClassNames } from '@/components/ui'
 import { keepTabFocusInside, useFocusOnOpenAndRestore } from '@/pages/onboarding/useDialogFocusTrap'
 import { messages } from '@/i18n'
 
@@ -67,7 +67,7 @@ export function DeployDialog({ title, leading, onClose, children, footer, initia
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="box-border flex max-h-full w-full max-w-[560px] flex-col gap-5 rounded-[20px] bg-surface py-6 text-[14px] text-ink shadow-[0_24px_64px_rgba(0,0,0,0.18)]"
+        className={joinClassNames('box-border flex max-h-full w-full max-w-[560px] flex-col gap-5 rounded-[20px] bg-surface py-6 text-[14px] text-ink shadow-[0_24px_64px_rgba(0,0,0,0.18)]', popupBorderClassNames)}
       >
         <div className="flex items-center gap-3 px-6">
           {leading}

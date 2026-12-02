@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { createTrigger } from '@/api/triggers'
 import type { NewTrigger } from '@/api/types'
-import { Icon } from '@/components/ui'
+import { Icon, joinClassNames, popupBorderClassNames } from '@/components/ui'
 import {
   approvalModeOptions,
   defaultScheduleSettings,
@@ -136,7 +136,7 @@ export function ScheduleAgentPage() {
           aria-modal="true"
           aria-labelledby={titleId}
           onSubmit={(event) => void activateAgent(event)}
-          className="box-border flex w-full max-w-[620px] flex-col gap-6 rounded-[20px] bg-surface p-8 shadow-[0_24px_64px_rgba(0,0,0,0.18)]"
+          className={joinClassNames('box-border flex w-full max-w-[620px] flex-col gap-6 rounded-[20px] bg-surface p-8 shadow-[0_24px_64px_rgba(0,0,0,0.18)]', popupBorderClassNames)}
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex flex-col gap-1">
