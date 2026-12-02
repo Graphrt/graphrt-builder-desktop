@@ -2,8 +2,8 @@
 //! saving an edited graph, node positions, and whether the builder is busy.
 //! Logic lives in `crate::agent_graph`; these only gather what it reads from the app.
 
+use crate::host::{EventHandle, State};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
 
 use crate::agent_builder::edit_lock;
 use crate::agent_graph::library::{self, LibrarySources, NodeKindInfo};
@@ -27,7 +27,7 @@ pub struct EditStateChange {
 }
 
 /// Sends [`AGENT_EDIT_STATE_EVENT`] for every busy / idle change (called once at start-up).
-pub fn emit_edit_state_changes(app_handle: AppHandle) {
+pub fn emit_edit_state_changes(app_handle: EventHandle) {
     edit_lock::set_edit_state_listener(Box::new(move |agent_id, builder_busy| {
         let change = EditStateChange { agent_id: agent_id.to_owned(), builder_busy };
         if let Err(error) = app_handle.emit(AGENT_EDIT_STATE_EVENT, change) {
@@ -37,7 +37,7 @@ pub fn emit_edit_state_changes(app_handle: AppHandle) {
 }
 
 /// The graph of `version` (current when absent), with ports and validation problems.
-#[tauri::command]
+#[crate::host::command]
 pub fn get_agent_graph(state: State<'_, AppState>, agent_id: String, version: Option<i64>) -> AppResult<AgentGraph> {
     with_graph_context(&state, &agent_id, |context| {
         agent_graph::load_agent_graph(&state.db, &agent_id, version, context)
@@ -45,7 +45,7 @@ pub fn get_agent_graph(state: State<'_, AppState>, agent_id: String, version: Op
 }
 
 /// Every node kind the app offers or can read, builtins first, then plugin actions.
-#[tauri::command]
+#[crate::host::command]
 pub async fn get_node_kinds(state: State<'_, AppState>) -> AppResult<Vec<NodeKindInfo>> {
     // Catalog plugins are listed too; a slow network only delays this briefly.
     state.plugins.refresh_catalog_for_builder().await;
@@ -63,7 +63,7 @@ pub async fn get_node_kinds(state: State<'_, AppState>) -> AppResult<Vec<NodeKin
 ///
 /// Errors the UI handles: `builder_busy`, `version_conflict` (`details.latestVersion`),
 /// `invalid_graph` (`details.problems`).
-#[tauri::command]
+#[crate::host::command]
 pub fn save_agent_graph(
     state: State<'_, AppState>,
     agent_id: String,
@@ -76,7 +76,7 @@ pub fn save_agent_graph(
 }
 
 /// The problems an edited graph would have on `base_version`; saves nothing (Validate).
-#[tauri::command]
+#[crate::host::command]
 pub fn validate_agent_graph(
     state: State<'_, AppState>,
     agent_id: String,
@@ -89,7 +89,7 @@ pub fn validate_agent_graph(
 }
 
 /// Saved positions of `version` (current when absent) and the agent's canvas viewport.
-#[tauri::command]
+#[crate::host::command]
 pub fn get_node_layout(state: State<'_, AppState>, agent_id: String, version: Option<i64>) -> AppResult<NodeLayoutSet> {
     let version = match version {
         Some(version) => version,
@@ -99,7 +99,7 @@ pub fn get_node_layout(state: State<'_, AppState>, agent_id: String, version: Op
 }
 
 /// Replaces the positions of `version` (moving nodes adds no version) and saves the viewport when given.
-#[tauri::command]
+#[crate::host::command]
 pub fn save_node_layout(
     state: State<'_, AppState>,
     agent_id: String,
@@ -111,7 +111,7 @@ pub fn save_node_layout(
 }
 
 /// Sticky notes on the canvas of `version` (current when absent).
-#[tauri::command]
+#[crate::host::command]
 pub fn get_canvas_notes(
     state: State<'_, AppState>,
     agent_id: String,
@@ -125,7 +125,7 @@ pub fn get_canvas_notes(
 }
 
 /// Replaces the sticky notes of `version` (adds no version; copied forward to new ones).
-#[tauri::command]
+#[crate::host::command]
 pub fn save_canvas_notes(
     state: State<'_, AppState>,
     agent_id: String,
@@ -137,14 +137,14 @@ pub fn save_canvas_notes(
 
 /// Input schemas of the plugin and MCP server tools a "Use a tool" or "Run an agent" step
 /// can call (manifest schemas, and what each server reported on its last connection test).
-#[tauri::command]
+#[crate::host::command]
 pub fn get_tool_input_schemas(state: State<'_, AppState>) -> AppResult<Vec<ToolInputSchema>> {
     let servers = crate::mcp::definitions::load_definitions(&state.db)?;
     Ok(tool_schemas::collect_tool_input_schemas(&state.plugins.tool_specs(), &servers))
 }
 
 /// Whether the builder is changing the agent right now (cheap; also see [`AGENT_EDIT_STATE_EVENT`]).
-#[tauri::command]
+#[crate::host::command]
 pub fn get_agent_edit_state(state: State<'_, AppState>, agent_id: String) -> AppResult<AgentEditState> {
     agent_graph::agent_edit_state(&state.db, &agent_id)
 }

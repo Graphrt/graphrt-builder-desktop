@@ -187,6 +187,13 @@ jobs:
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       # Tests that touch the real OS credential store are #[ignore]d.
       - run: cargo test --manifest-path src-tauri/Cargo.toml
+      # Graphrt Studio: the same backend without Tauri (feature `studio`, docs/studio.md).
+      - name: cargo clippy (Graphrt Studio)
+        if: runner.os == 'Linux'
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --no-default-features --features studio --all-targets -- -D warnings
+      - name: cargo test (Graphrt Studio)
+        if: runner.os == 'Linux'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features studio
 
   bundle:
     name: desktop bundle (${{ matrix.platform }})

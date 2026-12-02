@@ -14,24 +14,55 @@ rust-version = "1.90"
 name = "graphrt_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[[bin]]
+name = "graphrt"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+# Graphrt Studio: the builder in the browser (`src/studio`, docs in `docs/studio.md`).
+[[bin]]
+name = "graphrt-studio"
+path = "src/bin/graphrt-studio.rs"
+required-features = ["studio"]
+
 [build-dependencies]
-tauri-build = { version = "2.0.2", features = [] }
+tauri-build = { version = "2.0.2", features = [], optional = true }
 
 [features]
-default = ["phone-access"]
+default = ["desktop", "phone-access"]
+# The desktop app: Tauri (window, tray, notifications, updater) and the OS keychain.
+# Without it the crate builds the backend alone, for Graphrt Studio.
+desktop = [
+    "dep:tauri",
+    "dep:tauri-build",
+    "dep:tauri-plugin-log",
+    "dep:tauri-plugin-dialog",
+    "dep:tauri-plugin-notification",
+    "dep:tauri-plugin-autostart",
+    "dep:tauri-plugin-single-instance",
+    "dep:tauri-plugin-updater",
+    "dep:tauri-plugin-process",
+    "dep:keyring",
+    "dep:dbus-secret-service",
+    "dep:windows-sys",
+]
+# Graphrt Studio's web server (`graphrt-studio`): no Tauri, no OS keychain.
+studio = ["dep:axum", "axum/multipart", "tokio/net", "tokio/signal", "tokio/fs", "dep:tower-http", "dep:tokio-rustls", "dep:ring"]
 # Phone access (Settings > Phone access): this computer serves the monitoring page of
 # graphrt to paired phones, on the local network or the person's own Tailscale. Off at
 # run time until the person turns it on; a build without the feature has none of its code.
-phone-access = ["dep:axum", "dep:if-addrs", "tokio/net"]
+phone-access = ["desktop", "dep:axum", "dep:if-addrs", "tokio/net"]
 
 [dependencies]
+# `#[command]`: one attribute for the Tauri command and its Graphrt Studio RPC handler.
+graphrt-command-macro = { path = "command-macro" }
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
-tauri-plugin-log = "2.0.0"
-tauri-plugin-dialog = "2.4"
-tauri-plugin-notification = "2.8.1"
+tauri = { version = "2.12", features = ["tray-icon", "image-png"], optional = true }
+tauri-plugin-log = { version = "2.0.0", optional = true }
+tauri-plugin-dialog = { version = "2.4", optional = true }
+tauri-plugin-notification = { version = "2.8.1", optional = true }
 
 # The builder checks the Jinja names of `template-transform` drafts with the same parser graphrt
 # renders them with (same major version and features as graphrt-core's).
@@ -87,6 +118,11 @@ graphrt-collab = { git = "https://github.com/Graphrt/graphrt", tag = "v0.9.0", f
 graphrt-cli = { git = "https://github.com/Graphrt/graphrt", tag = "v0.9.0", default-features = false, features = ["web-push", "approvals", "plugin-env"] }
 # The small HTTP server of Phone access (the same axum version graphrt serve uses).
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"], optional = true }
+# Graphrt Studio: static UI files, TLS with the Cloudflare Origin CA certificate, and
+# AES-256-GCM / HKDF for the server's secret store (ring, as rustls and graphrt-console use).
+tower-http = { version = "0.6", default-features = false, features = ["fs"], optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
+ring = { version = "0.17", default-features = false, features = ["alloc"], optional = true }
 # The computer's network addresses, to serve Phone access on the Wi-Fi / cable one only.
 if-addrs = { version = "0.15", optional = true }
 
@@ -101,7 +137,7 @@ thiserror = "2"
 rusqlite = { version = "0.43", features = ["bundled", "fallible_uint"] }
 # OS credential stores: macOS Keychain, Windows Credential Manager, and the
 # Secret Service on Linux (GNOME Keyring / KWallet over D-Bus; needs libdbus-1 to build).
-keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"], optional = true }
 cron = "0.17"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
@@ -138,14 +174,14 @@ minisign-verify = "0.3"
 
 # Launch at login and one running instance are desktop-only
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-autostart = "2.7.0"
+tauri-plugin-autostart = { version = "2.7.0", optional = true }
 # Starting graphrt again focuses the running window (the only way back on Linux
 # desktops that hide tray icons, e.g. GNOME without the AppIndicator extension).
-tauri-plugin-single-instance = "2"
+tauri-plugin-single-instance = { version = "2", optional = true }
 # Auto-update from GitHub Releases (signed `latest.json`, see `desktop::updater`) and
 # the relaunch after installing. rustls-tls only, like the rest of the app.
-tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["rustls-tls", "zip"] }
-tauri-plugin-process = "=2.4.0"
+tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["rustls-tls", "zip"], optional = true }
+tauri-plugin-process = { version = "=2.4.0", optional = true }
 
 # Sideloading opens each file with O_NOFOLLOW, so a link swapped in is never followed
 [target.'cfg(unix)'.dependencies]
@@ -154,11 +190,11 @@ libc = "0.2"
 # The Secret Service client `keyring` uses on Linux, to tell its failures apart (no
 # default keyring, no keyring service, locked) when `keyring` reports them all the same.
 [target.'cfg(target_os = "linux")'.dependencies]
-dbus-secret-service = "4"
+dbus-secret-service = { version = "4", optional = true }
 
 # "Keep the computer awake while an agent runs" on Windows (SetThreadExecutionState)
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Power"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Power"], optional = true }
 
 [dev-dependencies]
 minisign = "0.10.0"

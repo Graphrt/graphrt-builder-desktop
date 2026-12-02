@@ -268,7 +268,7 @@ impl TeamsOnlineService {
     /// Reads the Teams chats of every online chatbot every [`SYNC_INTERVAL`].
     pub fn spawn(self: &Arc<Self>) {
         let service = self.clone();
-        tauri::async_runtime::spawn(async move {
+        crate::host::spawn(async move {
             loop {
                 for agent_id in service.online.teams_agents() {
                     if let Err(error) = service.sync(&agent_id).await {

@@ -3,14 +3,14 @@
 
 use std::path::PathBuf;
 
-use tauri::State;
+use crate::host::State;
 
 use crate::error::AppResult;
 use crate::node_runtime::NodeRuntimeInfo;
 use crate::state::AppState;
 
 /// Plugin runtime status, version and location plus whether the browser is installed.
-#[tauri::command]
+#[crate::host::command]
 pub async fn node_runtime_info(state: State<'_, AppState>) -> AppResult<NodeRuntimeInfo> {
     let node_runtime = state.node_runtime.clone();
     Ok(node_runtime.info().await)
@@ -19,7 +19,7 @@ pub async fn node_runtime_info(state: State<'_, AppState>) -> AppResult<NodeRunt
 /// Downloads Chromium with the Playwright of the plugin in `plugin_dir`, or of
 /// the newest installed plugin that ships Playwright when it is omitted.
 /// Returns once the browser is ready; safe to call repeatedly or concurrently.
-#[tauri::command]
+#[crate::host::command]
 pub async fn install_browser_runtime(state: State<'_, AppState>, plugin_dir: Option<String>) -> AppResult<()> {
     let node_runtime = state.node_runtime.clone();
     match plugin_dir {
@@ -32,7 +32,7 @@ pub async fn install_browser_runtime(state: State<'_, AppState>, plugin_dir: Opt
 /// verifies it and installs it into the app data folder. The UI calls this only for an
 /// explicit user action (an Install button, or installing a plugin the user approved with the
 /// runtime download shown). Returns once it is ready; safe to call repeatedly or concurrently.
-#[tauri::command]
+#[crate::host::command]
 pub async fn install_node_runtime(state: State<'_, AppState>) -> AppResult<()> {
     let node_runtime = state.node_runtime.clone();
     let result = node_runtime.install_node_runtime().await;
@@ -42,7 +42,7 @@ pub async fn install_node_runtime(state: State<'_, AppState>) -> AppResult<()> {
 
 /// Removes the downloaded plugin runtime (Settings). Plugins stop working until it is
 /// installed again. Returns whether anything was removed.
-#[tauri::command]
+#[crate::host::command]
 pub async fn remove_node_runtime(state: State<'_, AppState>) -> AppResult<bool> {
     let node_runtime = state.node_runtime.clone();
     let removed = node_runtime.remove_node_runtime().await?;

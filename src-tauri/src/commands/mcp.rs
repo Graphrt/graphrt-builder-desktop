@@ -2,14 +2,14 @@
 //! remove, test the connection, sign in / out (OAuth) and per-tool approvals.
 //! Every change republishes the list so new runs and the builder prompt see it.
 
-use tauri::State;
+use crate::host::State;
 
 use crate::error::{AppError, AppResult};
 use crate::mcp::oauth::{self, McpSignInStatus, OAuthError, SignInOptions};
 use crate::mcp::{self, definitions, McpAuthKind, McpServerInput, McpServerTransport, McpServerView};
 use crate::state::AppState;
 
-#[tauri::command]
+#[crate::host::command]
 pub fn list_mcp_servers(state: State<'_, AppState>) -> AppResult<Vec<McpServerView>> {
     Ok(definitions::load_definitions(&state.db)?
         .into_iter()
@@ -18,7 +18,7 @@ pub fn list_mcp_servers(state: State<'_, AppState>) -> AppResult<Vec<McpServerVi
 }
 
 /// Stores a new server (no connection yet: use `test_mcp_server`).
-#[tauri::command]
+#[crate::host::command]
 pub fn add_mcp_server(state: State<'_, AppState>, server: McpServerInput) -> AppResult<McpServerView> {
     let (added, all_definitions) = definitions::add_definition(&state.db, server)?;
     mcp::publish(all_definitions);
@@ -26,7 +26,7 @@ pub fn add_mcp_server(state: State<'_, AppState>, server: McpServerInput) -> App
 }
 
 /// Removes a server; an OAuth server is signed out first (tokens revoked when possible).
-#[tauri::command]
+#[crate::host::command]
 pub async fn remove_mcp_server(state: State<'_, AppState>, name: String) -> AppResult<()> {
     let name = name.trim();
     let definition = find_definition(&state, name)?;
@@ -44,7 +44,7 @@ pub async fn remove_mcp_server(state: State<'_, AppState>, name: String) -> AppR
 }
 
 /// Connects, lists the tools and disconnects; the outcome is stored in `lastCheck`.
-#[tauri::command]
+#[crate::host::command]
 pub async fn test_mcp_server(state: State<'_, AppState>, name: String) -> AppResult<McpServerView> {
     let checked = mcp::check_connection(&state.db, &state.credentials, name.trim()).await?;
     Ok(mcp::view(checked, &state.credentials))
@@ -52,7 +52,7 @@ pub async fn test_mcp_server(state: State<'_, AppState>, name: String) -> AppRes
 
 /// Opens the server's sign-in page in the browser and waits (up to 5 minutes)
 /// for the user to finish; then tests the connection so the tools are listed.
-#[tauri::command]
+#[crate::host::command]
 pub async fn sign_in_mcp_server(state: State<'_, AppState>, name: String) -> AppResult<McpServerView> {
     let name = name.trim();
     let definition = find_definition(&state, name)?;
@@ -74,13 +74,13 @@ pub async fn sign_in_mcp_server(state: State<'_, AppState>, name: String) -> App
 }
 
 /// Stops a sign-in that is waiting for the browser.
-#[tauri::command]
+#[crate::host::command]
 pub fn cancel_mcp_sign_in(name: String) {
     oauth::cancel_sign_in(name.trim());
 }
 
 /// Revokes the tokens (when the server supports it) and forgets the sign-in.
-#[tauri::command]
+#[crate::host::command]
 pub async fn sign_out_mcp_server(state: State<'_, AppState>, name: String) -> AppResult<McpServerView> {
     let name = name.trim();
     let definition = find_definition(&state, name)?;
@@ -90,7 +90,7 @@ pub async fn sign_out_mcp_server(state: State<'_, AppState>, name: String) -> Ap
 }
 
 /// Lets one tool run without asking first (`ask: false`) or makes it ask again.
-#[tauri::command]
+#[crate::host::command]
 pub fn set_mcp_tool_approval(
     state: State<'_, AppState>,
     name: String,

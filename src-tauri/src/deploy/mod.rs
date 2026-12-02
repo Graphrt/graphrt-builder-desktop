@@ -44,8 +44,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::host::EventHandle;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
 
 use self::cli::{CliEvent, CliLine, DeployRequest, DeployStep, ManageAction, ManagePlace, StepStatus};
 use self::compatibility::{
@@ -322,11 +322,11 @@ pub trait DeployEventSink: Send + Sync + std::fmt::Debug {
 
 #[derive(Debug)]
 pub struct TauriDeployEventSink {
-    app_handle: AppHandle,
+    app_handle: EventHandle,
 }
 
 impl TauriDeployEventSink {
-    pub fn new(app_handle: AppHandle) -> Self {
+    pub fn new(app_handle: EventHandle) -> Self {
         Self { app_handle }
     }
 }

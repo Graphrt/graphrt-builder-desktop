@@ -223,7 +223,7 @@ pub fn resume_pause_timer(app_handle: &AppHandle) {
 /// meanwhile makes this a harmless extra refresh.
 fn schedule_pause_end(app_handle: AppHandle, duration: Duration) {
     let wait = duration.to_std().unwrap_or_default() + std::time::Duration::from_secs(1);
-    tauri::async_runtime::spawn(async move {
+    crate::host::spawn(async move {
         tokio::time::sleep(wait).await;
         if let Some(state) = app_handle.try_state::<AppState>() {
             state.scheduler.request_tick();

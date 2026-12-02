@@ -315,7 +315,7 @@ impl WhatsAppOnlineService {
     /// Reads the WhatsApp chats of every online chatbot every [`SYNC_INTERVAL`].
     pub fn spawn(self: &Arc<Self>) {
         let service = self.clone();
-        tauri::async_runtime::spawn(async move {
+        crate::host::spawn(async move {
             loop {
                 for agent_id in service.online.whatsapp_agents() {
                     if let Err(error) = service.sync(&agent_id).await {

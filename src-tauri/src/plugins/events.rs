@@ -1,6 +1,6 @@
 //! Install progress and load errors sent to the UI as the Tauri event [`PLUGIN_EVENT`].
 
-use tauri::{AppHandle, Emitter};
+use crate::host::EventHandle;
 
 use super::models::PluginEvent;
 
@@ -15,11 +15,11 @@ pub trait PluginEventSink: Send + Sync + std::fmt::Debug {
 /// Emits [`PLUGIN_EVENT`] to every window.
 #[derive(Debug)]
 pub struct TauriPluginEventSink {
-    app_handle: AppHandle,
+    app_handle: EventHandle,
 }
 
 impl TauriPluginEventSink {
-    pub fn new(app_handle: AppHandle) -> Self {
+    pub fn new(app_handle: EventHandle) -> Self {
         Self { app_handle }
     }
 }

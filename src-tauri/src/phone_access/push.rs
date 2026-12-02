@@ -47,7 +47,7 @@ impl PhonePushSink {
             database.get_agent(&run.agent_id).map(|agent| agent.name).unwrap_or_else(|_| "Agent".to_owned());
         let record = wire::run_record(&run, &agent_name, 0, None);
         let Some(notice) = notice_for(&record) else { return };
-        tauri::async_runtime::spawn(async move {
+        crate::host::spawn(async move {
             if let Err(error) = push.notify(&notice).await {
                 log::warn!("phone access: run {}: notification failed: {error}", notice.run_id);
             }

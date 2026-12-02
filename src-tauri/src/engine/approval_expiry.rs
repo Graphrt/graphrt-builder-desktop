@@ -36,7 +36,7 @@ pub(crate) const TIMED_OUT_STOP_MESSAGE: &str = "No answer before the time limit
 
 /// Starts the background task that expires approvals.
 pub(crate) fn spawn_approval_expiry(runs: Arc<RunManager>) {
-    tauri::async_runtime::spawn(async move {
+    crate::host::spawn(async move {
         let wakeup = runs.approval_wakeup.clone();
         loop {
             let expired_count = runs.expire_due_approvals(Utc::now()).await;

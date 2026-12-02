@@ -51,9 +51,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::host::EventHandle;
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
 
 use crate::error::{AppError, AppResult};
 use crate::plugins::download::{Downloader, ProgressCallback as DownloadProgressCallback};
@@ -195,11 +195,11 @@ pub trait NodeRuntimeEventSink: Send + Sync + std::fmt::Debug {
 /// Emits [`NODE_RUNTIME_EVENT`] to every window.
 #[derive(Debug)]
 pub struct TauriNodeRuntimeEventSink {
-    app_handle: AppHandle,
+    app_handle: EventHandle,
 }
 
 impl TauriNodeRuntimeEventSink {
-    pub fn new(app_handle: AppHandle) -> Self {
+    pub fn new(app_handle: EventHandle) -> Self {
         Self { app_handle }
     }
 }

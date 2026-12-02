@@ -308,7 +308,7 @@ pub(super) fn record_auto_updates(db: &Database, changes: &[PluginVersionChange]
 
 /// Starts the automatic update loop on the Tauri async runtime.
 pub fn spawn(plugins: Arc<PluginService>) {
-    tauri::async_runtime::spawn(async move {
+    crate::host::spawn(async move {
         tokio::time::sleep(FIRST_CHECK_DELAY).await;
         loop {
             let outcome = plugins.run_auto_update_cycle().await;

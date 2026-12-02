@@ -104,18 +104,17 @@ pub trait CheckProgressSink: Send + Sync + std::fmt::Debug {
 /// Sends check progress to every window.
 #[derive(Debug)]
 pub struct TauriCheckSink {
-    app_handle: tauri::AppHandle,
+    app_handle: crate::host::EventHandle,
 }
 
 impl TauriCheckSink {
-    pub fn new(app_handle: tauri::AppHandle) -> Self {
+    pub fn new(app_handle: crate::host::EventHandle) -> Self {
         Self { app_handle }
     }
 }
 
 impl CheckProgressSink for TauriCheckSink {
     fn send(&self, progress: CheckProgress) {
-        use tauri::Emitter;
         if let Err(error) = self.app_handle.emit(CHECK_EVENT, progress) {
             log::warn!("could not emit check progress: {error}");
         }
@@ -251,7 +250,7 @@ impl QualityService {
             sink: self.sink.clone(),
             running: self.running.clone(),
         };
-        tauri::async_runtime::spawn(async move { task.run(check, prepared).await });
+        crate::host::spawn(async move { task.run(check, prepared).await });
         Ok(view)
     }
 

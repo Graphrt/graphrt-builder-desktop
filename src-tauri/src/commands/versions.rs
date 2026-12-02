@@ -6,8 +6,8 @@
 //! saved) does not fail the comparison: that side carries its error instead of
 //! steps, and no per-step changes are listed.
 
+use crate::host::State;
 use serde::{Deserialize, Serialize};
-use tauri::State;
 
 use crate::agent_builder::diff::{match_steps, StepMatch};
 use crate::error::{AppError, AppResult};
@@ -85,7 +85,7 @@ pub struct VersionComparison {
 /// # Errors
 /// `NotFound` when the agent or either version does not exist. A version that
 /// does not compile is reported inside the result, not as an error.
-#[tauri::command]
+#[crate::host::command]
 pub fn compare_agent_versions(
     state: State<'_, AppState>,
     agent_id: String,
@@ -100,7 +100,7 @@ pub fn compare_agent_versions(
 /// # Errors
 /// `NotFound` for an unknown agent or version; `Workflow` when the version's
 /// document no longer compiles.
-#[tauri::command]
+#[crate::host::command]
 pub fn get_version_flow_summary(state: State<'_, AppState>, agent_id: String, version: i64) -> AppResult<FlowSummary> {
     summarize_version(&state.db, &agent_id, version)
 }

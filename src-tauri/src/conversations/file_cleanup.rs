@@ -129,7 +129,7 @@ pub(super) async fn clean_one(
 
 /// Runs the cleanup in the background for as long as the app is open.
 pub fn spawn(conversations: Arc<ConversationManager>) {
-    tauri::async_runtime::spawn(async move {
+    crate::host::spawn(async move {
         tokio::time::sleep(FIRST_ROUND_DELAY).await;
         loop {
             match conversations.clean_up_files().await {

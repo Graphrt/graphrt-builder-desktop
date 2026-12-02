@@ -146,7 +146,7 @@ impl WhatsAppWebService {
     /// Looks for unread chats every [`POLL_INTERVAL`] while a chatbot answers the number.
     pub fn spawn(self: &Arc<Self>) {
         let service = self.clone();
-        tauri::async_runtime::spawn(async move {
+        crate::host::spawn(async move {
             loop {
                 if let Err(error) = service.poll_once().await {
                     log::info!("personal whatsapp: {error}");

@@ -255,7 +255,7 @@ pub struct PluginTriggerService {
     db: Arc<Database>,
     host: Arc<dyn TriggerHost>,
     runs: Arc<dyn TriggerRunStarter>,
-    watchers: Mutex<HashMap<TriggerRef, tauri::async_runtime::JoinHandle<()>>>,
+    watchers: Mutex<HashMap<TriggerRef, tokio::task::JoinHandle<()>>>,
     wake: tokio::sync::Notify,
 }
 
@@ -293,7 +293,7 @@ impl PluginTriggerService {
     /// woken), for as long as the app runs.
     pub fn spawn(self: &Arc<Self>) {
         let service = Arc::clone(self);
-        tauri::async_runtime::spawn(async move {
+        crate::host::spawn(async move {
             loop {
                 service.reconcile();
                 let _woken = tokio::time::timeout(RECONCILE_INTERVAL, service.wake.notified()).await;
@@ -301,7 +301,7 @@ impl PluginTriggerService {
         });
     }
 
-    fn watchers(&self) -> std::sync::MutexGuard<'_, HashMap<TriggerRef, tauri::async_runtime::JoinHandle<()>>> {
+    fn watchers(&self) -> std::sync::MutexGuard<'_, HashMap<TriggerRef, tokio::task::JoinHandle<()>>> {
         self.watchers.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
@@ -330,7 +330,7 @@ impl PluginTriggerService {
             log::info!("plugin trigger {trigger}: watching");
             let service = Arc::clone(self);
             let key = trigger.clone();
-            let handle = tauri::async_runtime::spawn(async move { service.watch_loop(key).await });
+            let handle = crate::host::spawn(async move { service.watch_loop(key).await });
             watchers.insert(trigger, handle);
         }
     }

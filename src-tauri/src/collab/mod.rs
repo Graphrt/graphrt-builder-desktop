@@ -68,25 +68,23 @@ pub trait CollabEvents: Send + Sync + std::fmt::Debug {
 /// Events to the webview.
 #[derive(Debug)]
 pub struct TauriCollabEvents {
-    app_handle: tauri::AppHandle,
+    app_handle: crate::host::EventHandle,
 }
 
 impl TauriCollabEvents {
-    pub fn new(app_handle: tauri::AppHandle) -> Self {
+    pub fn new(app_handle: crate::host::EventHandle) -> Self {
         Self { app_handle }
     }
 }
 
 impl CollabEvents for TauriCollabEvents {
     fn changed(&self, agent_id: &str) {
-        use tauri::Emitter as _;
         if let Err(error) = self.app_handle.emit(COLLAB_CHANGED_EVENT, json!({ "agentId": agent_id })) {
             eprintln!("warning: collab: {error}");
         }
     }
 
     fn agent(&self, agent_id: &str) {
-        use tauri::Emitter as _;
         if let Err(error) = self.app_handle.emit(COLLAB_AGENT_EVENT, json!({ "agentId": agent_id })) {
             eprintln!("warning: collab: {error}");
         }

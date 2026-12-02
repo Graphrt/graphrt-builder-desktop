@@ -1,31 +1,31 @@
-use tauri::State;
+use crate::host::State;
 
 use crate::agent_builder;
 use crate::error::AppResult;
 use crate::state::AppState;
 use crate::storage::models::{Agent, AgentStatus, AgentVersion, RunFilter, RunStatus};
 
-#[tauri::command]
+#[crate::host::command]
 pub fn list_agents(state: State<'_, AppState>) -> AppResult<Vec<Agent>> {
     state.db.list_agents()
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn get_agent(state: State<'_, AppState>, agent_id: String) -> AppResult<Agent> {
     state.db.get_agent(&agent_id)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn rename_agent(state: State<'_, AppState>, agent_id: String, name: String) -> AppResult<Agent> {
     state.db.rename_agent(&agent_id, &name)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn set_agent_status(state: State<'_, AppState>, agent_id: String, status: AgentStatus) -> AppResult<Agent> {
     state.db.set_agent_status(&agent_id, status)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn delete_agent(state: State<'_, AppState>, agent_id: String) -> AppResult<()> {
     // Stop the agent's running or paused runs first, so no run task keeps writing
     // events for an agent that no longer exists. Versions, runs, schedules and
@@ -58,12 +58,12 @@ pub fn delete_agent(state: State<'_, AppState>, agent_id: String) -> AppResult<(
     Ok(())
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn list_agent_versions(state: State<'_, AppState>, agent_id: String) -> AppResult<Vec<AgentVersion>> {
     state.db.list_agent_versions(&agent_id)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn restore_agent_version(state: State<'_, AppState>, agent_id: String, version: i64) -> AppResult<Agent> {
     let agent_before = state.db.get_agent(&agent_id)?;
     let restored_agent = state.db.restore_agent_version(&agent_id, version)?;
