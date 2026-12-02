@@ -175,7 +175,12 @@ pub async fn list_available_models(
 #[crate::host::command]
 pub async fn check_ollama(state: State<'_, AppState>) -> AppResult<crate::ollama_check::OllamaCheck> {
     let db = state.db.clone();
-    let base_url = run_blocking(move || Ok(credentials::ollama_base_url(&db))).await?;
+    let (base_url, configured) =
+        run_blocking(move || Ok((credentials::ollama_base_url(&db), credentials::ollama_configured(&db)))).await?;
+    if !configured {
+        // A server (Graphrt Studio) only asks an Ollama whose address was set on purpose.
+        return Ok(crate::ollama_check::summarize(&base_url, None, false));
+    }
     let server_models = state.model_catalog.ask_ollama(&base_url).await;
     // The app is only looked for when the server is silent: a running server settles it.
     let is_installed = match server_models {

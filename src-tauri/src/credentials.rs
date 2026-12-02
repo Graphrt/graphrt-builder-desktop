@@ -354,7 +354,7 @@ impl CredentialStore {
     /// counts when the user turned it on and it is installed).
     fn is_configured(&self, provider: ModelProvider, db: &Database) -> AppResult<bool> {
         if provider == ModelProvider::Ollama {
-            return Ok(true);
+            return Ok(ollama_configured(db));
         }
         if let Some(cli) = provider.local_cli() {
             return Ok(local_cli::is_enabled(cli, db) && local_cli::detect::cached(cli, false).binary.is_some());
@@ -940,6 +940,12 @@ pub(crate) fn ollama_base_url(db: &Database) -> String {
     read_optional_setting(db, SETTING_OLLAMA_BASE_URL).unwrap_or_else(|| DEFAULT_OLLAMA_BASE_URL.to_owned())
 }
 
+/// Whether Ollama may be used: always in the desktop app (this computer's own), only with
+/// an address set on purpose on a server (Graphrt Studio never asks its own localhost).
+pub(crate) fn ollama_configured(db: &Database) -> bool {
+    cfg!(feature = "desktop") || cfg!(test) || read_optional_setting(db, SETTING_OLLAMA_BASE_URL).is_some()
+}
+
 /// Builds the client for a key-based provider, mirroring `ModelRegistry::from_vars`.
 fn build_keyed_model(provider: ModelProvider, api_key: String) -> AppResult<Arc<dyn ChatModel>> {
     let model: Arc<dyn ChatModel> = match provider {
@@ -1002,7 +1008,9 @@ pub fn build_model_registry(store: &CredentialStore, db: &Database) -> AppResult
     if let Some((settings, secret)) = bedrock_connection(store, db)? {
         registry.add(ModelProvider::Bedrock.registry_name(), settings.chat_model(secret)?);
     }
-    registry.add(ModelProvider::Ollama.registry_name(), build_ollama_model(&ollama_base_url(db))?);
+    if ollama_configured(db) {
+        registry.add(ModelProvider::Ollama.registry_name(), build_ollama_model(&ollama_base_url(db))?);
+    }
     add_local_cli_models(&mut registry, db, |cli| local_cli::detect::cached(cli, false));
     Ok(registry)
 }
@@ -1118,8 +1126,14 @@ pub fn default_model(store: &CredentialStore, db: &Database) -> AppResult<ModelC
 }
 
 /// What `MissingCredentials` names when no model can be used at all.
+#[cfg(feature = "desktop")]
 pub const NO_MODEL_CONNECTED: &str =
     "an AI model (connect Claude Code, Codex, another AI tool on this computer, Ollama or an API key in Connections > AI models)";
+/// What `MissingCredentials` names when no model can be used at all (Graphrt Studio: keys
+/// are the team's, kept on the server).
+#[cfg(not(feature = "desktop"))]
+pub const NO_MODEL_CONNECTED: &str =
+    "an AI model (an owner of the team adds a model provider's API key in Connections > AI models)";
 
 /// Whether `provider` can be used right now (key stored, Ollama, or a CLI turned on and installed).
 pub fn is_provider_ready(store: &CredentialStore, db: &Database, provider: ModelProvider) -> AppResult<bool> {
