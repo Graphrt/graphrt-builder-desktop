@@ -97,6 +97,8 @@ const CATALOG_CACHE_FILE_NAME: &str = "plugin-catalog.json";
 const CATALOG_V2_CACHE_FILE_NAME: &str = "plugin-catalog-v2.json";
 /// Written once a v2 index was fetched: v1 is never used again (see `catalog_fetch.rs`).
 const CATALOG_V2_MARKER_FILE_NAME: &str = "plugin-catalog-v2.seen";
+/// The newest `generated_at` accepted per catalog index (rollback protection).
+const CATALOG_NEWEST_SEEN_FILE_NAME: &str = "plugin-catalog-newest.json";
 /// Largest plugin tarball accepted.
 const MAX_TARBALL_BYTES: u64 = 256 * 1024 * 1024;
 const CATALOG_TIMEOUT: Duration = Duration::from_secs(20);
@@ -227,6 +229,7 @@ impl PluginService {
                 v1: config.app_data_dir.join(CATALOG_CACHE_FILE_NAME),
                 v2: config.app_data_dir.join(CATALOG_V2_CACHE_FILE_NAME),
                 v2_marker: config.app_data_dir.join(CATALOG_V2_MARKER_FILE_NAME),
+                newest_seen: config.app_data_dir.join(CATALOG_NEWEST_SEEN_FILE_NAME),
                 asset_prefix: catalog::release_asset_prefix(&config.catalog_url),
                 keys: catalog_keys,
             },
