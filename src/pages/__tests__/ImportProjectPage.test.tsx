@@ -11,6 +11,7 @@ import { ImportProjectPage } from '../ImportProjectPage'
 const calls: Array<{ command: string; args: Record<string, unknown> }> = []
 let cloneOutcome: GithubCloneOutcome | Promise<GithubCloneOutcome>
 let pickedFolder: string | null = '/home/me/corner-shop'
+let inspectFails = false
 
 function summaryFor(folder: string): ProjectSummary {
   const main = { file: 'workflows/daily.yaml', name: 'Daily sales report', description: null }
@@ -38,7 +39,12 @@ function answerBackend(command: string, args: Record<string, unknown>): unknown 
     case 'clone_github_project':
       return cloneOutcome
     case 'inspect_project_folder':
+      if (inspectFails) throw new Error('graphrt.yaml: unknown key `nme`')
       return summaryFor(String(args.folder))
+    case 'discard_github_project':
+      return 'removed'
+    case 'import_project':
+      return { id: 'agent-1', name: 'Daily sales report' }
     default:
       return command.startsWith('list_') ? [] : null
   }
@@ -66,6 +72,18 @@ function renderPage() {
   )
 }
 
+const COPY = '/data/projects/github/acme-shop-1'
+
+function discarded(): unknown[] {
+  return calls.filter((call) => call.command === 'discard_github_project').map((call) => call.args.folder)
+}
+
+async function copyFromGithub(repository = 'acme/shop') {
+  fireEvent.click(screen.getByRole('tab', { name: 'From GitHub' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'GitHub repository' }), { target: { value: repository } })
+  fireEvent.click(screen.getByRole('button', { name: 'Get the project' }))
+}
+
 function currentStep(): string {
   const stepper = screen.getByRole('list', { name: 'Import steps' })
   const current = within(stepper)
@@ -77,6 +95,7 @@ function currentStep(): string {
 beforeEach(() => {
   calls.length = 0
   pickedFolder = '/home/me/corner-shop'
+  inspectFails = false
   cloneOutcome = { status: 'cloned', folder: '/data/projects/github/acme-shop-1', repository: 'acme/shop', branch: 'dev' }
 })
 
@@ -209,5 +228,54 @@ describe('ImportProjectPage', () => {
     await Promise.resolve()
     expect(calls.some((call) => call.command === 'inspect_project_folder')).toBe(false)
     expect(currentStep()).toContain('Project')
+  })
+
+  describe('gives back a GitHub copy that was not imported', () => {
+    it('when Check cannot read it', async () => {
+      inspectFails = true
+      renderPage()
+      await copyFromGithub()
+      expect(await screen.findByText(/unknown key/)).toBeInTheDocument()
+      expect(discarded()).toEqual([COPY])
+    })
+
+    it('when going back to choose another project', async () => {
+      renderPage()
+      await copyFromGithub()
+      await screen.findByRole('heading', { name: 'acme/shop' })
+      expect(discarded()).toEqual([])
+
+      fireEvent.click(screen.getByRole('button', { name: 'Choose another project' }))
+      expect(discarded()).toEqual([COPY])
+    })
+
+    it('when the wizard is left, once', async () => {
+      const page = renderPage()
+      await copyFromGithub()
+      await screen.findByRole('heading', { name: 'acme/shop' })
+
+      page.unmount()
+      expect(discarded()).toEqual([COPY])
+    })
+
+    it('never once it is an agent', async () => {
+      const page = renderPage()
+      await copyFromGithub()
+      await screen.findByRole('heading', { name: 'acme/shop' })
+      fireEvent.click(screen.getByRole('button', { name: 'Import project' }))
+      expect(await screen.findByText('Test the agent')).toBeInTheDocument()
+
+      page.unmount()
+      expect(discarded()).toEqual([])
+    })
+
+    it('a local folder is never given back', async () => {
+      const page = renderPage()
+      fireEvent.click(screen.getByRole('button', { name: 'Choose folder…' }))
+      await screen.findByRole('heading', { name: 'corner-shop' })
+      fireEvent.click(screen.getByRole('button', { name: 'Choose another project' }))
+      page.unmount()
+      expect(discarded()).toEqual([])
+    })
   })
 })

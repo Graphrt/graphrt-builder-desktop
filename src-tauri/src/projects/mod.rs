@@ -20,11 +20,13 @@
 //!    person chooses "Use this file" ([`env_file`]).
 //!
 //! "From GitHub" ([`github`]) is another way to get the folder: a shallow copy of the
-//! repository in the app's data folder; everything after "which folder" is the same.
+//! repository in the app's data folder; everything after "which folder" is the same. Copies
+//! that never became an agent are removed ([`github_cleanup`]).
 
 pub mod config;
 pub mod env_file;
 pub mod github;
+pub mod github_cleanup;
 pub mod needs;
 pub mod store;
 pub mod workflows;
