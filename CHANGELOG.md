@@ -15,7 +15,7 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ### Fixed
 
-- **Plugin runtime download behind a VPN or DNS filter**: the one-time Node.js download failed with "error sending request" on computers whose VPN, proxy app ("fake IP" mode) or DNS filter answers with private addresses, while the AI models still worked. That download comes only from the pinned nodejs.org address and is checked against its pinned checksum, so it now connects wherever the computer's DNS points. Failed downloads now say the full reason (for example a DNS, connection or certificate error) instead of only "error sending request" (#PR).
+- **Plugin runtime download behind a VPN or DNS filter**: the one-time Node.js download failed with "error sending request" on computers whose VPN, proxy app ("fake IP" mode) or DNS filter answers with private addresses, while the AI models still worked. That download comes only from the pinned nodejs.org address and is checked against its pinned checksum, so it now connects wherever the computer's DNS points. Failed downloads now say the full reason (for example a DNS, connection or certificate error) instead of only "error sending request" (#246).
 
 ## [0.3.0] - 2026-12-01
 
