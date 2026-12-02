@@ -1,3 +1,4 @@
+import { hostCan } from '@/host'
 import { useState } from 'react'
 import { Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { listAppConnections } from '@/api/appConnections'
@@ -75,7 +76,8 @@ function ConnectionsScreen({ activeTab }: { activeTab: ConnectionsTab }) {
   const providerSetup = providerSetupState.data
   const secretsState = useAsyncData(listAllWorkflowSecrets, [])
   const mcpServersState = useAsyncData(listMcpServers, [])
-  const deployAccountsState = useAsyncData(listDeployAccounts, [])
+  // Online accounts belong to Put it online from this computer; Studio publishes with the server's role.
+  const deployAccountsState = useAsyncData(() => (hostCan('cloudDeploy') ? listDeployAccounts() : Promise.resolve([])), [])
   const modelConnections = providerSetup ? buildModelConnections(providerSetup.statuses, providerSetup.defaultModel) : null
   const tabs = buildConnectionsTabs({ modelConnections, secrets: secretsState.data, mcpServers: mcpServersState.data, appConnections, deployAccounts: deployAccountsState.data })
   const signedOutConnections = appConnections?.filter((connection) => connection.state === 'signedOut') ?? []

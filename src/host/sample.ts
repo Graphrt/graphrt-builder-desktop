@@ -30,6 +30,7 @@ export const sampleHost: Host = {
     backgroundRunner: true,
     teamServerSettings: true,
     localDataFolder: true,
+    knowledgeBases: true,
   },
 
   invoke: async (command) => {

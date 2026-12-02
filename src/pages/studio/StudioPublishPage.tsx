@@ -3,10 +3,12 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { isBackendErrorWithCode } from '@/api/client'
 import { checkDeployCompatibility, getAgentDeployment, getDeployReview } from '@/api/deploy'
 import { noOnlineFeatures, type CompatibilityReport, type DeployOutcome, type DeployReview } from '@/api/deployTypes'
+import type { FlowInput } from '@/api/types'
 import { getStudioPublishInfo, type StudioPublishInfo } from '@/api/studioPublish'
 import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
 import { Badge, Button, Icon, LinkButton, StatusDot } from '@/components/ui'
 import { useAgent } from '@/hooks/useAgent'
+import { useFlowSummary } from '@/hooks/useFlowSummary'
 import { useT } from '@/i18n'
 import { agentPath, routePaths, sampleAgentId } from '@/routes'
 import { awsRegionLabel } from '@/pages/deploy/aws'
@@ -40,16 +42,46 @@ export function runsEndpointOf(outcome: DeployOutcome): string {
   return `${url}/v1/workflows/${outcome.workflow ?? 'agent'}/runs`
 }
 
+/** A value to put in the example call for one input: its default, else something of its type. */
+function exampleValueOf(input: FlowInput): unknown {
+  if (input.defaultValue !== undefined && input.defaultValue !== null) return input.defaultValue
+  switch (input.inputType) {
+    case 'number':
+      return 1
+    case 'checkbox':
+      return true
+    case 'select':
+      return input.options?.[0] ?? ''
+    case 'json':
+      return {}
+    default:
+      return input.label || input.name
+  }
+}
+
 /**
- * A ready-to-run `curl` of the published API: with the key when it is shown (once), with
- * `$GRAPHRT_API_KEY` otherwise.
+ * The `inputs` of an example call: every input of the agent by name, so the call works as it is
+ * (the person replaces the values).
  *
  * @example
- * curlExampleOf('https://x.on.aws/v1/workflows/agent/runs', null) // 'curl -X POST https://x… -H "Authorization: Bearer $GRAPHRT_API_KEY" …'
+ * exampleInputsOf([{ name: 'question', label: 'Question', required: true }]) // { question: 'Question' }
  */
-export function curlExampleOf(runsEndpoint: string, apiKey: string | null): string {
+export function exampleInputsOf(inputs: readonly FlowInput[]): Record<string, unknown> {
+  return Object.fromEntries(inputs.map((input) => [input.name, exampleValueOf(input)]))
+}
+
+/**
+ * A ready-to-run `curl` of the published API: with the key when it is shown (once), with
+ * `$GRAPHRT_API_KEY` otherwise, and the agent's inputs in the body.
+ *
+ * @example
+ * curlExampleOf('https://x.on.aws/v1/workflows/agent/runs', null, { question: 'Hi' }) // 'curl -X POST https://x… -H "Authorization: Bearer $GRAPHRT_API_KEY" … -d '{"inputs":{"question":"Hi"}}''
+ */
+export function curlExampleOf(runsEndpoint: string, apiKey: string | null, inputs: Record<string, unknown> = {}): string {
   const authorization = `Bearer ${apiKey ?? '$GRAPHRT_API_KEY'}`
-  return [`curl -X POST ${runsEndpoint} \\`, `  -H "Authorization: ${authorization}" \\`, `  -H "Content-Type: application/json" \\`, `  -d '{"inputs":{}}'`].join('\n')
+  // Single quotes around the body: a quote inside it ends the shell string, so it is spelled '\''.
+  const body = JSON.stringify({ inputs }).replace(/'/g, `'\\''`)
+  return [`curl -X POST ${runsEndpoint} \\`, `  -H "Authorization: ${authorization}" \\`, `  -H "Content-Type: application/json" \\`, `  -d '${body}'`].join('\n')
 }
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
@@ -82,10 +114,10 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
-function CopyableValue({ label, value, note }: { label: string; value: string; note?: string }) {
+function CopyableValue({ label, value, note }: { label?: string; value: string; note?: string }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="font-medium text-ink-2">{label}</span>
+      {label && <span className="font-medium text-ink-2">{label}</span>}
       <code className="rounded-lg bg-subtle px-3 py-2 font-mono text-[12px] break-all whitespace-pre-wrap">{value}</code>
       <span className="flex flex-wrap items-center gap-2">
         <CopyButton text={value} />
@@ -124,7 +156,7 @@ function AccessStep({ context, onPublish, onBack }: AccessStepProps) {
         <Card title={t.limits}>
           <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-[13px] leading-normal text-body">
             <li>{t.maxRequest(minutes)}</li>
-            <li>{t.runsKept(info.runsKept)}</li>
+            {info.runsKept !== null && <li>{t.runsKept(info.runsKept)}</li>}
             <li>{t.noChatApps}</li>
           </ul>
         </Card>
@@ -174,6 +206,7 @@ function AccessStep({ context, onPublish, onBack }: AccessStepProps) {
 function DoneStep({ agentId, agentName, outcome }: { agentId: string; agentName: string; outcome: DeployOutcome }) {
   const t = useT().studio.publish
   const runsEndpoint = runsEndpointOf(outcome)
+  const { data: flow } = useFlowSummary(agentId)
   return (
     <section aria-label={t.steps.done} className="flex flex-col gap-5">
       <div className="flex flex-col gap-2">
@@ -188,11 +221,11 @@ function DoneStep({ agentId, agentName, outcome }: { agentId: string; agentName:
           <CopyableValue label="POST" value={runsEndpoint} />
         </Card>
         <Card title={t.apiKey}>
-          {outcome.apiKey ? <CopyableValue label={t.apiKey} value={outcome.apiKey} note={t.apiKeyOnce} /> : <span className="text-[13px] text-body">{t.apiKeySame}</span>}
+          {outcome.apiKey ? <CopyableValue value={outcome.apiKey} note={t.apiKeyOnce} /> : <span className="text-[13px] text-body">{t.apiKeySame}</span>}
         </Card>
       </div>
       <Card title={t.example}>
-        <CopyableValue label="curl" value={curlExampleOf(runsEndpoint, outcome.apiKey)} />
+        <CopyableValue label="curl" value={curlExampleOf(runsEndpoint, outcome.apiKey, exampleInputsOf(flow?.inputs ?? []))} />
       </Card>
       <div className="flex flex-wrap gap-2">
         <LinkButton to={`${routePaths.runs}?where=online`}>{t.openRuns}</LinkButton>

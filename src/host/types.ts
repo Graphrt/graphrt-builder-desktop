@@ -48,6 +48,8 @@ export interface HostCapabilities {
    * data folder or a run's files in the file manager.
    */
   localDataFolder: boolean
+  /** Knowledge bases (files, folders and websites agents look things up in). Studio adds them in phase 2. */
+  knowledgeBases: boolean
 }
 
 /** The name of one capability. */

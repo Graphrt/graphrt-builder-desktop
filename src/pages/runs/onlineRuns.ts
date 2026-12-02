@@ -108,7 +108,8 @@ export function toOnlineRunRecord(onlineRun: OnlineRun, now: Date = new Date()):
     id: `online:${onlineRun.place}:${run.id}`,
     agentId: onlineRun.agentId ?? undefined,
     agentName: onlineRun.sourceName,
-    startedBy: onlineRun.place,
+    // Studio publishes every API to the same place: what matters there is that the API was called.
+    startedBy: getHost().kind === 'web' ? messages().runs.studioRow.startedByApi : onlineRun.place,
     when: formatWhen(run.startedAt, now),
     startedAt: run.startedAt ?? undefined,
     duration: durationSeconds === null ? undefined : formatDurationMs(durationSeconds * 1000),

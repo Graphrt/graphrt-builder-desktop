@@ -178,8 +178,8 @@ export function describeAwsProblem(problem: DeployProblem): { text: string; fixL
     region_unavailable: () => words.problems.region_unavailable(problem.project ?? ''),
     rate_limited: () => words.problems.rate_limited,
     aws_unavailable: () => words.problems.aws_unavailable,
-    health_check_failed: () => messages().deploy.googleCloud.problems.health_check_failed,
-    image_not_found: () => messages().deploy.googleCloud.problems.image_not_found,
+    health_check_failed: () => words.problems.health_check_failed,
+    image_not_found: () => words.problems.image_not_found,
   }
   const wording = texts[problem.kind]
   const text = wording ? wording() : problem.message

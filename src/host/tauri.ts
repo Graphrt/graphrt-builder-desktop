@@ -30,6 +30,7 @@ export const tauriHost: Host = {
     backgroundRunner: true,
     teamServerSettings: true,
     localDataFolder: true,
+    knowledgeBases: true,
   },
 
   async invoke<Result>(command: string, commandArguments?: Record<string, unknown>): Promise<Result> {

@@ -18,8 +18,11 @@ export interface StudioPublishInfo {
   functionName: string | null
   /** The server can publish: its AWS role for the team's APIs is set up. */
   roleConfigured: boolean
-  /** How many days calls through the API stay in Runs. */
-  runsKept: number
+  /**
+   * How many days calls through the API stay in Runs; null when they are not kept. The server
+   * may answer `true` (kept, for the store's 30 days) instead of a number.
+   */
+  runsKept: number | null
   /** The longest one call may take, in seconds (900 on Lambda). */
   maxRequestSeconds: number
   /** The signed-in person may publish (operator or owner of the team). */
@@ -49,6 +52,12 @@ function readNumber(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
 }
 
+/** Days kept of `runsKept`: a number as is, `true` as the store's 30 days, anything else as not kept. */
+function readRunsKept(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value
+  return value === true ? 30 : null
+}
+
 /**
  * Reads an answer of `studio_publish_info`, keeping only the fields of the contract.
  *
@@ -66,7 +75,7 @@ export function parseStudioPublishInfo(body: unknown): StudioPublishInfo {
     deploymentName: readString(record.deploymentName),
     functionName: readString(record.functionName),
     roleConfigured: record.roleConfigured === true,
-    runsKept: readNumber(record.runsKept, 30),
+    runsKept: readRunsKept(record.runsKept),
     maxRequestSeconds: readNumber(record.maxRequestSeconds, 900),
     canPublish: record.canPublish === true,
   }

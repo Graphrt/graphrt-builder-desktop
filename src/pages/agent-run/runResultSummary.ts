@@ -1,3 +1,4 @@
+import { getHost } from '@/host'
 import type { RunSummary } from '@/api/runSummaryTypes'
 import type { RunResultStat } from '@/pages/agent-run/testRunTypes'
 import type { StatusPillTone } from './StatusPill'
@@ -202,7 +203,7 @@ export function buildRunResultView(summary: RunSummary): RunResultView {
     table: buildItemTable(summary.items),
     activity: buildActivity(summary),
     hasNoOutputs: summary.items.length === 0 && summary.counters.length === 0,
-    meta: messages().agentRun.onThisComputer(formatRunDay(summary.startedAt)),
+    meta: (getHost().kind === 'web' ? messages().agentRun.inTheEditor : messages().agentRun.onThisComputer)(formatRunDay(summary.startedAt)),
     builderReply,
   }
 }

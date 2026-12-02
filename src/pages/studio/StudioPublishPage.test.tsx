@@ -9,7 +9,7 @@ import { setHostKindForTests, webHost } from '@/host'
 import { agentRoutePatterns, routePaths, sampleAgentId } from '@/routes'
 import { PutOnlinePage } from '@/pages/PutOnlinePage'
 import { AgentOnlinePanel } from '@/pages/deploy/AgentOnlinePanel'
-import { curlExampleOf } from './StudioPublishPage'
+import { curlExampleOf, exampleInputsOf } from './StudioPublishPage'
 
 const publishInfo: StudioPublishInfo = {
   team: 'insignia',
@@ -165,9 +165,21 @@ describe('Versions of a published API in Studio', () => {
 describe('studio_publish_info and the curl example', () => {
   it('reads the contract fields and refuses an answer without a team', () => {
     expect(parseStudioPublishInfo({ ...publishInfo, extra: 1 })).toEqual(publishInfo)
-    expect(parseStudioPublishInfo({ team: 'insignia' })).toMatchObject({ region: 'ap-southeast-1', canPublish: false, roleConfigured: false, maxRequestSeconds: 900, runsKept: 30, deploymentName: null })
+    expect(parseStudioPublishInfo({ team: 'insignia' })).toMatchObject({ region: 'ap-southeast-1', canPublish: false, roleConfigured: false, maxRequestSeconds: 900, runsKept: null, deploymentName: null })
+    expect(parseStudioPublishInfo({ team: 'insignia', runsKept: true }).runsKept).toBe(30)
     expect(() => parseStudioPublishInfo({ region: 'ap-southeast-1' })).toThrow(/without a team/)
     expect(() => parseStudioPublishInfo(null)).toThrow()
+  })
+
+  it('fills the example call with the agent inputs', () => {
+    const inputs = exampleInputsOf([
+      { name: 'question', label: 'Customer question', required: true },
+      { name: 'limit', label: 'Limit', required: false, inputType: 'number' },
+      { name: 'tone', label: 'Tone', required: false, inputType: 'select', options: ['friendly', 'formal'] },
+      { name: 'city', label: 'City', required: false, defaultValue: 'Jakarta' },
+    ])
+    expect(inputs).toEqual({ question: 'Customer question', limit: 1, tone: 'friendly', city: 'Jakarta' })
+    expect(curlExampleOf('https://x/runs', 'grk_1', { question: "Rock'n'roll?" })).toContain(`-d '{"inputs":{"question":"Rock'\\''n'\\''roll?"}}'`)
   })
 
   it('puts the key in the curl only when it is shown', () => {

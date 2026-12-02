@@ -9,6 +9,11 @@ import { pathsOfPageFiles, picksFilesInPage } from '@/api/fileDrop'
 import { offersProjectImport } from '@/api/projects'
 import { placeFilterOptions } from '@/pages/runs/onlineRuns'
 import { webHost } from '../web'
+import { hostCan } from '..'
+import { getLocale, setLocale } from '@/i18n/locale'
+import { saveLocale, STUDIO_LOCALE_STORAGE_KEY, syncLocaleWithSettings } from '@/i18n/persistLocale'
+import { deriveGettingStartedSteps } from '@/pages/home-dashboard/gettingStarted'
+import { buildModelConnections } from '@/pages/connections/modelConnections'
 
 afterEach(() => {
   setHostKindForTests(null)
@@ -80,5 +85,30 @@ describe('what Graphrt Studio hides (plan §5)', () => {
     expect(placeFilterOptions.map((option) => option.label)).toEqual(['All', 'Tested in the editor', 'Through the API'])
     setHostKindForTests('tauri')
     expect(placeFilterOptions.map((option) => option.label)).toEqual(['All', 'On this computer', 'Online'])
+  })
+
+  it('keeps the UI language in the browser instead of the team server', async () => {
+    setHostKindForTests('web')
+    const invoke = vi.spyOn(webHost, 'invoke')
+    await saveLocale('id')
+    expect(window.localStorage.getItem(STUDIO_LOCALE_STORAGE_KEY)).toBe('id')
+    setLocale('en')
+    await syncLocaleWithSettings()
+    expect(getLocale()).toBe('id')
+    expect(invoke).not.toHaveBeenCalled()
+    setLocale('en')
+    window.localStorage.removeItem(STUDIO_LOCALE_STORAGE_KEY)
+  })
+
+  it('ends Getting started at a passed test and hides Ollama and Knowledge', () => {
+    const sources = { providerStatuses: [], agents: [], runs: [], triggers: [], pluginRequirements: new Map(), agentIdsNeedingSetup: new Set<string>() }
+    setHostKindForTests('web')
+    expect(deriveGettingStartedSteps(sources).map((step) => step.id)).toEqual(['model', 'agent', 'plugins', 'test'])
+    expect(buildModelConnections([{ provider: 'ollama', configured: true, baseUrl: 'http://localhost:11434', localCli: null }], null).map((card) => card.provider)).toEqual([])
+    expect(hostCan('knowledgeBases')).toBe(false)
+    setHostKindForTests('tauri')
+    expect(deriveGettingStartedSteps(sources).map((step) => step.id)).toContain('schedule')
+    expect(buildModelConnections([{ provider: 'ollama', configured: true, baseUrl: 'http://localhost:11434', localCli: null }], null).map((card) => card.provider)).toEqual(['ollama'])
+    expect(hostCan('knowledgeBases')).toBe(true)
   })
 })

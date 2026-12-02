@@ -181,6 +181,8 @@ export const agentRun = defineMessages(
     waitingCount: (count: number) => `${count} waiting for you`,
     runDidNotFinish: (reason: string | null) => `The run did not finish: ${reason ?? 'something went wrong'}`,
     onThisComputer: (day: string) => `${day} · on this computer`,
+    /** Graphrt Studio: a run started in the editor. */
+    inTheEditor: (day: string) => `${day} · in the editor`,
     itemsCount: (count: number) => `${count} items`,
     andMore: (count: number) => `… and ${count} more`,
     foundCount: (count: number, noun: string) => `found ${count} ${noun}`,
@@ -496,6 +498,7 @@ export const agentRun = defineMessages(
     waitingCount: (count) => `${count} menunggu kamu`,
     runDidNotFinish: (reason) => `Run tidak selesai. ${reason ?? 'Ada yang tidak beres'}`,
     onThisComputer: (day) => `${day} · di komputer ini`,
+    inTheEditor: (day) => `${day} · di editor`,
     itemsCount: (count) => `${count} item`,
     andMore: (count) => `… dan ${count} lainnya`,
     foundCount: (count, noun) => `menemukan ${count} ${noun}`,

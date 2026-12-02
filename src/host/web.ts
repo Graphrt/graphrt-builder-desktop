@@ -180,6 +180,7 @@ export const webHost: Host = {
     backgroundRunner: false,
     teamServerSettings: false,
     localDataFolder: false,
+    knowledgeBases: false,
   },
 
   async invoke<Result>(command: string, commandArguments?: Record<string, unknown>): Promise<Result> {

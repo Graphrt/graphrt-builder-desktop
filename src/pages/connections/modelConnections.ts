@@ -90,6 +90,8 @@ export function buildModelConnections(
     if (!status || !isModelProvider(template.id)) return []
     // A command line tool signed in on the person's computer: not something Studio's server has.
     if (isLocalCliProvider(status.provider) && !hostCan('localCli')) return []
+    // Ollama on localhost is the person's own computer; Studio's server has none of its own (yet).
+    if (status.provider === 'ollama' && !hostCan('localModels')) return []
     const state: Connection['state'] = !status.configured ? 'available' : status.provider === defaultModel?.provider ? 'default' : 'connected'
     const isDefault = state === 'default'
     // Azure OpenAI always says which resource and how many deployments: the design has no text for it.

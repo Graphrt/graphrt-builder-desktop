@@ -1,3 +1,4 @@
+import { getHost } from '@/host'
 import { Badge, Icon, joinClassNames } from '@/components/ui'
 import type { RunRecord } from '@/pages/runs/runRecordTypes'
 import { formatRelativeTime } from '@/pages/home-dashboard/homeLinks'
@@ -52,6 +53,7 @@ function describeRunLength(run: RunRecord): string | null {
 function RunRow({ run, isSelected, now, onSelectRun }: { run: RunRecord; isSelected: boolean; now: Date; onSelectRun: (runId: string) => void }) {
   const t = messages().runs
   const isOnline = run.place === 'online'
+  const isStudio = getHost().kind === 'web'
   const cellClassNames = 'px-4 py-3 align-middle'
   const relativeWhen = run.startedAt ? formatRelativeTime(run.startedAt, now) : run.when
   const runLength = describeRunLength(run)
@@ -83,12 +85,12 @@ function RunRow({ run, isSelected, now, onSelectRun }: { run: RunRecord; isSelec
             {run.place &&
               (isOnline ? (
                 <Badge tone="brand" className="self-start !px-2 !text-[11px]">
-                  {t.online}
+                  {isStudio ? t.studioRow.online : t.online}
                 </Badge>
               ) : (
                 <span className="flex items-center gap-1 text-[12px] text-muted">
                   <Icon name="monitor" size={12} />
-                  {t.onThisComputer}
+                  {isStudio ? t.studioRow.local : t.onThisComputer}
                 </span>
               ))}
           </div>
