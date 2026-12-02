@@ -9,6 +9,8 @@
 //! The plan is saved as the document's first line (a YAML comment), so a later change in
 //! the builder chat can edit the plan instead of the YAML ([`plan_of_document`]).
 
+use crate::agent_builder::app_texts::AppText;
+use crate::agent_builder::language::Language;
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -198,6 +200,8 @@ impl From<&ModelChoice> for StepModel {
 /// Builds the node list of a plan, one step at a time.
 struct Builder<'a> {
     plan: &'a Plan,
+    /// The language of the job: the titles and buttons the app writes follow it.
+    language: Language,
     model: &'a StepModel,
     is_chatbot: bool,
     sending_operations: Vec<&'a str>,
@@ -230,6 +234,7 @@ pub(super) fn workflow_yaml(plan: &Plan, model: &StepModel, kind: AgentKind) -> 
         .collect();
     let mut builder = Builder {
         plan,
+        language: plan.language(),
         model,
         is_chatbot: kind == AgentKind::Chatbot,
         sending_operations,
@@ -286,7 +291,7 @@ impl Builder<'_> {
                 // `text` is the page without markup; the first part of it has to be enough.
                 self.shorten(
                     &shorten_id,
-                    "Keep the first part of what was found",
+                    AppText::KeepFirstPart.in_language(self.language),
                     "page",
                     [lookup_id, "text".to_owned()],
                 );
@@ -354,7 +359,7 @@ impl Builder<'_> {
                 if sends && !was_just_asked {
                     self.ask(
                         format!("confirm_{number}"),
-                        format!("Ask before: {title}"),
+                        format!("{}: {title}", AppText::AskBefore.in_language(self.language)),
                         sending_question(title, &rendered),
                     );
                 }
@@ -405,8 +410,8 @@ impl Builder<'_> {
             config: NodeConfig::Ask {
                 prompt,
                 actions: vec![
-                    AskAction { id: APPROVE_ACTION, title: "Approve" },
-                    AskAction { id: "skip", title: "Skip" },
+                    AskAction { id: APPROVE_ACTION, title: AppText::Approve.in_language(self.language) },
+                    AskAction { id: "skip", title: AppText::Skip.in_language(self.language) },
                 ],
             },
         });
@@ -429,7 +434,7 @@ impl Builder<'_> {
         self.nodes.push(Node {
             id: id.to_owned(),
             node_type: "template-transform".to_owned(),
-            title: Some("Keep the first part of what was found".to_owned()),
+            title: Some(AppText::KeepFirstPart.in_language(self.language).to_owned()),
             config: NodeConfig::Shorten {
                 template: format!("{{{{ (data | tojson)[:{MAX_MATERIAL_CHARS}] }}}}"),
                 variables: vec![TemplateVariable { variable: "data".to_owned(), value_selector: source }],
@@ -467,7 +472,7 @@ impl Builder<'_> {
             self.nodes.push(Node {
                 id: "reply".to_owned(),
                 node_type: "answer".to_owned(),
-                title: Some("Send the reply".to_owned()),
+                title: Some(AppText::SendTheReply.in_language(self.language).to_owned()),
                 config: NodeConfig::Answer { answer: format!("{{{{#{last_write_id}.text#}}}}") },
             });
         }
@@ -518,7 +523,7 @@ impl Builder<'_> {
         self.nodes.push(Node {
             id: "decide_handoff".to_owned(),
             node_type: "llm".to_owned(),
-            title: Some("Decide whether the owner takes over".to_owned()),
+            title: Some(AppText::DecideHandOver.in_language(self.language).to_owned()),
             config: NodeConfig::Write {
                 model: Model {
                     provider: self.model.provider.clone(),
@@ -545,7 +550,7 @@ impl Builder<'_> {
         self.nodes.push(Node {
             id: HANDOFF.to_owned(),
             node_type: "template-transform".to_owned(),
-            title: Some("Hand over to the owner?".to_owned()),
+            title: Some(AppText::HandOverToTheOwner.in_language(self.language).to_owned()),
             config: NodeConfig::Shorten {
                 template: "{{ 'true' if 'yes' in answer | lower else 'false' }}".to_owned(),
                 variables: vec![TemplateVariable {
@@ -557,7 +562,7 @@ impl Builder<'_> {
         self.nodes.push(Node {
             id: HANDOFF_REASON.to_owned(),
             node_type: "template-transform".to_owned(),
-            title: Some("Why the owner takes over".to_owned()),
+            title: Some(AppText::WhyTheOwnerTakesOver.in_language(self.language).to_owned()),
             config: NodeConfig::Shorten { template: "owner_needed".to_owned(), variables: Vec::new() },
         });
     }
@@ -841,6 +846,21 @@ mod tests {
             *step_fields = fields;
         }
         plan
+    }
+
+    #[test]
+    fn the_steps_and_buttons_the_app_adds_follow_the_plans_language() {
+        let mut plan = email_plan(false);
+        plan.language = "id".to_owned();
+        let yaml = workflow_yaml(&plan, &local_model(), AgentKind::Task).unwrap();
+        assert!(yaml.contains("Tanya dulu sebelum: Send the note"), "{yaml}");
+        assert!(yaml.contains("title: Setujui") && yaml.contains("title: Lewati"), "{yaml}");
+        assert!(!yaml.contains("Approve"), "{yaml}");
+        // The plan keeps its language, so the document is still read back as the plan's.
+        let (read_back, _) = plan_of_document(&yaml, AgentKind::Task).expect("the plan's document");
+        assert_eq!(read_back.language, "id");
+        let english = workflow_yaml(&email_plan(false), &local_model(), AgentKind::Task).unwrap();
+        assert!(english.contains("Ask before: Send the note") && english.contains("title: Approve"), "{english}");
     }
 
     #[test]

@@ -27,6 +27,7 @@
 //! `*_with_model` functions hold the logic and take any [`ChatModel`], so tests
 //! drive them with `graphrt_llm::mock::MockModel`.
 
+mod app_texts;
 mod channels;
 pub(crate) mod diff;
 pub mod edit_lock;
@@ -46,6 +47,7 @@ mod prompt;
 mod repair;
 mod report_job;
 mod saved_files;
+mod shape;
 pub mod stop;
 #[cfg(test)]
 mod tests;
@@ -260,6 +262,7 @@ pub(crate) async fn build_agent_with_model(
                 columns,
                 job: description,
                 kept_approvals: &[],
+                language,
             };
             let drafted = draft_until_valid(builder, messages, on_progress, "Drafting the steps", context).await;
             let draft = explained_failure(drafted, builder, description, language).await?;
@@ -391,6 +394,7 @@ pub(crate) async fn revise_agent_with_model(
                 columns,
                 job: &whole_job,
                 kept_approvals: &kept_approvals,
+                language: language::of_change(instruction, &agent.description),
             };
             let drafted = draft_until_valid(builder, messages, on_progress, "Updating the steps", context).await;
             explained_failure(drafted, builder, instruction, language::of_change(instruction, &agent.description))
@@ -473,7 +477,7 @@ async fn draft_until_valid(
     drafting_message: &str,
     context: DraftContext<'_>,
 ) -> AppResult<ValidDraft> {
-    let DraftContext { trusted_hosts, agents, columns, job, kept_approvals } = context;
+    let DraftContext { trusted_hosts, agents, columns, job, kept_approvals, language } = context;
     let mut reply = ask_model(builder, &messages, on_progress, BuildStage::Drafting, drafting_message).await?;
     // The first reply says what the agent does, names it and asks the questions; a repair
     // reply only says what it fixed ("I added an approval step"), so the person reads the first.
@@ -483,6 +487,8 @@ async fn draft_until_valid(
         let check_message = if repair_attempts == 0 { "Checking the steps" } else { "Checking it again" };
         report(on_progress, BuildStage::Checking, check_message);
         let written = extract::workflow_yaml(&reply);
+        // `text: Ringkas ini: {{#a.b#}}` breaks the YAML; quoting it is always the fix.
+        let written = shape::quote_plain_text_values(written);
         let written = flow::quote_text_fields(&written).unwrap_or(written);
         let flow_yaml = use_available_models(written, builder);
         // A model step that reads a guessed path into a response gets the whole response instead.
@@ -493,8 +499,15 @@ async fn draft_until_valid(
         let flow_yaml = file_inputs::name_file_input_types(flow_yaml);
         // `row_format: object` and a column both hashed and dropped are mended without a repair round.
         let flow_yaml = plugin_steps::tidy(flow_yaml);
+        // Graph references in a Jinja template, a body wired from its container, dotted selectors.
+        let flow_yaml = shape::tidy(flow_yaml);
+        // Steps the model left untitled get a title in the job's language, not the app's English one.
+        let flow_yaml = app_texts::title_untitled_steps(flow_yaml, language);
         // A question before a lookup the job never asked for becomes a proposal to trust its host.
-        let (flow_yaml, lookup_hosts) = needs::drop_unrequested_lookup_approvals(flow_yaml, job, kept_approvals);
+        let (flow_yaml, mut lookup_hosts) = needs::drop_unrequested_lookup_approvals(flow_yaml, job, kept_approvals);
+        // A lookup on a well-known public API is proposed for trust rather than sent back:
+        // the repair round made models add a question nobody asked for.
+        lookup_hosts.extend(needs::well_known_lookup_hosts(&flow_yaml, trusted_hosts));
         let explanation = with_trust_proposals(live::opening_text(&reply), &lookup_hosts);
         let proposed_hosts = extract::proposed_trusted_hosts(&explanation);
         let trust = DraftTrust { trusted_hosts, proposed_hosts: &proposed_hosts, agents, columns };
@@ -518,6 +531,7 @@ async fn draft_until_valid(
             }
         };
         log::info!("drafted workflow is invalid (attempt {}): {problem}", repair_attempts + 1);
+        log::debug!(target: "graphrt_lib::agent_builder::invalid_drafts", "the invalid draft:\n{flow_yaml}");
         if repair_attempts >= MAX_REPAIR_ATTEMPTS {
             return Err(AppError::DraftNotValid { problem, explanation: None });
         }
@@ -544,6 +558,8 @@ struct DraftContext<'a> {
     /// Approvals the agent already has (none for a new agent): a change never drops them,
     /// they may be the person's own; only questions the draft added before a lookup go.
     kept_approvals: &'a [String],
+    /// The language of the job (for a change: of the change, else the agent's).
+    language: language::Language,
 }
 
 /// `explanation` followed by a "Trust <host> for lookups" line for each of `hosts` it does

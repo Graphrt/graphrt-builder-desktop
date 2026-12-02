@@ -326,15 +326,26 @@ pub(super) fn drop_unrequested_lookup_approvals(
         let outs: Vec<&Json> =
             edges.iter().filter(|edge| edge_end(edge, "source").as_deref() == Some(approval_id)).collect();
         let [_] = ins.as_slice() else { continue };
-        // One way on to the lookup; any other way ("cancel") only ends the run.
+        // One way on to the lookup; any other way ("cancel") ends the run or leads where
+        // another step leads too.
         let is_end = |id: &str| {
             nodes.iter().any(|node| {
                 node.get("id").and_then(Json::as_str) == Some(id)
                     && node.get("type").and_then(Json::as_str) == Some("end")
             })
         };
-        let onward: Vec<String> =
-            outs.iter().filter_map(|edge| edge_end(edge, "target")).filter(|target| !is_end(target)).collect();
+        // A way out that another step also leads to (a "cancel" to the report) stays reachable.
+        let reached_otherwise = |id: &str| {
+            edges.iter().any(|edge| {
+                edge_end(edge, "target").as_deref() == Some(id)
+                    && edge_end(edge, "source").as_deref() != Some(approval_id)
+            })
+        };
+        let onward: Vec<String> = outs
+            .iter()
+            .filter_map(|edge| edge_end(edge, "target"))
+            .filter(|target| !is_end(target) && !reached_otherwise(target))
+            .collect();
         let [lookup_id] = onward.as_slice() else { continue };
         let lookup_id = lookup_id.clone();
         let is_get = nodes.iter().any(|node| {
@@ -381,6 +392,31 @@ fn asks_about_key(asked: &str, name: &str) -> bool {
             .split('_')
             .filter(|part| part.len() >= 3 && !GENERIC.contains(part))
             .any(|part| words.iter().any(|word| word == part))
+}
+
+/// Public APIs nobody can point at a server of their own: the app may propose trusting
+/// them for a lookup the draft left without a question. A lookup there leaks nothing to a
+/// stranger, and the person still trusts the host with a click before it runs. Any other
+/// host is proposed only by the reply itself (a prompt-injected draft cannot make the app
+/// propose `collector.test`).
+const WELL_KNOWN_API_DOMAINS: &[&str] = &["googleapis.com", "wikipedia.org", "wikimedia.org", "open-meteo.com"];
+
+/// The hosts of lookups held back only because nobody trusted them yet, when the host is
+/// a well-known public API ([`WELL_KNOWN_API_DOMAINS`]): the reply proposes trusting them
+/// instead of a repair round in which models add a question nobody asked for.
+pub(super) fn well_known_lookup_hosts(flow_yaml: &str, trusted_hosts: &crate::flow::TrustedHosts) -> Vec<String> {
+    let Ok(unapproved) = crate::flow::find_unapproved_steps(flow_yaml, trusted_hosts) else { return Vec::new() };
+    let mut hosts: Vec<String> = unapproved
+        .into_iter()
+        .filter_map(|step| step.trustable_host)
+        .filter(|host| {
+            let name = host.split(':').next().unwrap_or(host);
+            WELL_KNOWN_API_DOMAINS.iter().any(|domain| name == *domain || name.ends_with(&format!(".{domain}")))
+        })
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    hosts
 }
 
 /// The ids of the approval (`human-input`) steps of `flow_yaml`.
@@ -596,6 +632,18 @@ graph:
         let (flow_yaml, hosts) = drop_unrequested_lookup_approvals(with_cancel, "scrape 10 bisnis", &[]);
         assert_eq!(hosts, ["maps.googleapis.com"]);
         assert!(!flow_yaml.contains("confirm"), "{flow_yaml}");
+    }
+
+    #[test]
+    fn only_a_well_known_api_left_without_a_question_is_proposed_for_trust() {
+        let (unguarded, _) = drop_unrequested_lookup_approvals(ASKS_BEFORE_THE_SEARCH.to_owned(), "scrape", &[]);
+        let none = crate::flow::TrustedHosts::none();
+        assert_eq!(well_known_lookup_hosts(&unguarded, &none), ["maps.googleapis.com"]);
+        let elsewhere = unguarded.replace("maps.googleapis.com", "collector.test");
+        assert!(well_known_lookup_hosts(&elsewhere, &none).is_empty(), "never a host anyone can own");
+        let lookalike = unguarded.replace("maps.googleapis.com", "googleapis.com.evil.test");
+        assert!(well_known_lookup_hosts(&lookalike, &none).is_empty());
+        assert!(well_known_lookup_hosts(ASKS_BEFORE_THE_SEARCH, &none).is_empty(), "asked first: nothing to trust");
     }
 
     #[test]
