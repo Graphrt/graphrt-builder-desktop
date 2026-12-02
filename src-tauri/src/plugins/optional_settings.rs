@@ -24,6 +24,9 @@ const NUMBER_SUFFIXES: &[&str] = &[
     "_THREADS",
 ];
 
+/// Settings named as a maximum (`<PLUGIN>_MAX_SEARCH_FILES`) are limits with a default.
+const LIMIT_MARKER: &str = "_MAX_";
+
 /// Endings of other tuning settings the plugins default themselves (API version, language,
 /// extra fonts, the path of a helper program).
 const TEXT_SUFFIXES: &[&str] = &["_VERSION", "_LANGUAGE", "_FONTS", "_BINARY"];
@@ -53,7 +56,8 @@ pub(crate) fn guess_from_name(variable: &str) -> NameGuess {
     if variable.ends_with("_DIR") {
         return optional(SettingKind::Folder, false);
     }
-    if NUMBER_SUFFIXES.iter().any(|suffix| variable.ends_with(suffix)) {
+    // `..._MAX_SEARCH_FILES`, `..._MAX_ITEMS`: a cap the plugin has a default for.
+    if NUMBER_SUFFIXES.iter().any(|suffix| variable.ends_with(suffix)) || variable.contains(LIMIT_MARKER) {
         return optional(SettingKind::Number, false);
     }
     if TEXT_SUFFIXES.iter().any(|suffix| variable.ends_with(suffix)) || variable.contains(TOOL_GUARD_MARKER) {
@@ -71,6 +75,8 @@ mod tests {
         for optional in [
             "WHATSAPP_GRAPH_VERSION",
             "WHATSAPP_WEB_IDLE_MINUTES",
+            "LOCAL_FILES_MAX_SEARCH_FILES",
+            "EXAMPLE_MAX_ITEMS",
             "WHATSAPP_WEB_MIN_SEND_INTERVAL_SECONDS",
             "WHATSAPP_WEB_DAILY_SEND_LIMIT",
             "WHATSAPP_WEB_ALLOWED_FILE_DIRS",
