@@ -1,0 +1,137 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Graphrt Studio shared network and cluster (stack graphrt-studio-shared): a public VPC
+  in two zones with no NAT gateway (tasks get a public IP and reach the internet through
+  the internet gateway), the ECS cluster every team service runs in, and the AWS Backup vault
+  of the team file systems.
+
+Parameters:
+  VpcCidr:
+    Type: String
+    Default: 10.42.0.0/16
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags: [{ Key: Name, Value: graphrt-studio }, { Key: graphrt:studio, Value: "true" }]
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{ Key: Name, Value: graphrt-studio }, { Key: graphrt:studio, Value: "true" }]
+
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: graphrt-studio-public }, { Key: graphrt:studio, Value: "true" }]
+
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref RouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      CidrBlock: !Select [0, !Cidr [!Ref VpcCidr, 4, 12]]
+      MapPublicIpOnLaunch: true
+      Tags: [{ Key: Name, Value: graphrt-studio-public-a }, { Key: graphrt:studio, Value: "true" }]
+
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      CidrBlock: !Select [1, !Cidr [!Ref VpcCidr, 4, 12]]
+      MapPublicIpOnLaunch: true
+      Tags: [{ Key: Name, Value: graphrt-studio-public-b }, { Key: graphrt:studio, Value: "true" }]
+
+  SubnetARoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref SubnetA, RouteTableId: !Ref RouteTable }
+
+  SubnetBRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref SubnetB, RouteTableId: !Ref RouteTable }
+
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: graphrt-studio
+      CapacityProviders: [FARGATE]
+      DefaultCapacityProviderStrategy:
+        - { CapacityProvider: FARGATE, Weight: 1 }
+      ClusterSettings:
+        - { Name: containerInsights, Value: disabled }
+      Tags: [{ Key: graphrt:studio, Value: "true" }]
+
+  # Cloudflare's IPv4 ranges (https://www.cloudflare.com/ips-v4, 2026-12-02): the only
+  # sources allowed to reach a team task's port 8443.
+  CloudflarePrefixList:
+    Type: AWS::EC2::PrefixList
+    Properties:
+      PrefixListName: cloudflare-ipv4
+      AddressFamily: IPv4
+      MaxEntries: 30
+      Entries:
+        - { Cidr: 173.245.48.0/20 }
+        - { Cidr: 103.21.244.0/22 }
+        - { Cidr: 103.22.200.0/22 }
+        - { Cidr: 103.31.4.0/22 }
+        - { Cidr: 141.101.64.0/18 }
+        - { Cidr: 108.162.192.0/18 }
+        - { Cidr: 190.93.240.0/20 }
+        - { Cidr: 188.114.96.0/20 }
+        - { Cidr: 197.234.240.0/22 }
+        - { Cidr: 198.41.128.0/17 }
+        - { Cidr: 162.158.0.0/15 }
+        - { Cidr: 104.16.0.0/13 }
+        - { Cidr: 104.24.0.0/14 }
+        - { Cidr: 172.64.0.0/13 }
+        - { Cidr: 131.0.72.0/22 }
+      Tags: [{ Key: graphrt:studio, Value: "true" }]
+
+  BackupVault:
+    Type: AWS::Backup::BackupVault
+    Properties:
+      BackupVaultName: graphrt-studio
+      BackupVaultTags: { graphrt:studio: "true" }
+
+Outputs:
+  VpcId:
+    Value: !Ref Vpc
+    Export: { Name: graphrt-studio-vpc }
+  SubnetA:
+    Value: !Ref SubnetA
+    Export: { Name: graphrt-studio-subnet-a }
+  SubnetB:
+    Value: !Ref SubnetB
+    Export: { Name: graphrt-studio-subnet-b }
+  ClusterName:
+    Value: !Ref Cluster
+    Export: { Name: graphrt-studio-cluster }
+  ClusterArn:
+    Value: !GetAtt Cluster.Arn
+    Export: { Name: graphrt-studio-cluster-arn }
+  CloudflarePrefixList:
+    Value: !GetAtt CloudflarePrefixList.PrefixListId
+    Export: { Name: graphrt-studio-cloudflare-prefix-list }
+  BackupVaultName:
+    Value: !Ref BackupVault
+    Export: { Name: graphrt-studio-backup-vault }

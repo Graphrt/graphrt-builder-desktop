@@ -1,0 +1,19 @@
+# Front Worker of the INSIGNIA Studio. Deployed by the studio-worker CI job:
+#   npx wrangler deploy --config deploy/studio/cloudflare/teams/insignia.toml
+# The secret WAKER_HMAC (graphrt-studio/hub/waker-hmac) is set by the same job.
+name = "studio-insignia"
+main = "../src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "insignia.studio.graphrt.com", custom_domain = true }]
+
+[observability]
+enabled = true
+
+[vars]
+TEAM = "insignia"
+PUBLIC_HOST = "insignia.studio.graphrt.com"
+ORIGIN_HOST = "insignia-studio-origin.graphrt.com"
+# Output WakerUrl of the stack graphrt-studio-hub.
+WAKER_URL = "https://wdozhzurpnier5msuj5dcw2bk40dnppg.lambda-url.ap-southeast-1.on.aws/"

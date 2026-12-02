@@ -1,0 +1,472 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Graphrt Studio of one team (stack graphrt-studio-<team>): the editor as an ECS Fargate
+  service that is either asleep (desiredCount 0) or running one task (never two: min 0 /
+  max 100 percent), its own EFS file system with daily AWS Backup, the task role that
+  publishes the team's agents to Lambda (graphrt-<team>-*), the Lambda execution role of
+  those agents, and the office-hours wake schedule. Needs graphrt-studio-bootstrap,
+  graphrt-studio-shared, graphrt-studio-hub and graphrt-studio-<team>-secrets.
+
+Parameters:
+  Team:
+    Type: String
+    AllowedPattern: "^[a-z][a-z0-9-]{2,30}$"
+  ImageUri:
+    Type: String
+    Description: The Studio image, <account>.dkr.ecr.<region>.amazonaws.com/graphrt-studio:<tag>.
+  Cpu:
+    Type: Number
+    Default: 1024
+  Memory:
+    Type: Number
+    Default: 4096
+  DesiredCount:
+    Type: String
+    Default: ""
+    Description: >-
+      Empty (the default) keeps the service's current count on update, so a deploy
+      never wakes a sleeping editor nor puts a running one to sleep. A new stack
+      starts with one task.
+    AllowedValues: ["", "0", "1"]
+  IdleMinutes:
+    Type: Number
+    Default: 30
+  CollabUrl:
+    Type: String
+    Default: https://collab.graphrt.com
+  CollabWorkspace:
+    Type: String
+    Default: ""
+    Description: >-
+      The team's workspace id (ws_...) at the hub collab; a person's role in Studio is
+      their role there. Empty lets the first owner who signs in pick one of theirs.
+  StudioDomain:
+    Type: String
+    Default: studio.graphrt.com
+  OriginDomain:
+    Type: String
+    Default: graphrt.com
+    Description: The origin record is <team>-studio-origin.<OriginDomain> (one level, Universal SSL).
+  CloudflareZoneId:
+    Type: String
+    Default: 86ff4e3b22b51e4569b366754359659e
+  WakeSchedule:
+    Type: String
+    Default: cron(50 7 ? * MON-FRI *)
+    Description: Office-hours wake, Asia/Jakarta time. Empty turns it off.
+  LogLevel:
+    Type: String
+    Default: info
+
+Conditions:
+  HasDesiredCount: !Not [!Equals [!Ref DesiredCount, ""]]
+  HasWakeSchedule: !Not [!Equals [!Ref WakeSchedule, ""]]
+
+Resources:
+  TaskSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub graphrt-studio-${Team}-task
+      GroupDescription: !Sub Studio ${Team} task, port 8443 from Cloudflare only
+      VpcId: !ImportValue graphrt-studio-vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8443
+          ToPort: 8443
+          SourcePrefixListId: !ImportValue graphrt-studio-cloudflare-prefix-list
+      Tags: [{ Key: graphrt:studio, Value: "true" }, { Key: graphrt:team, Value: !Ref Team }]
+
+  FileSystemSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub graphrt-studio-${Team}-efs
+      GroupDescription: !Sub Studio ${Team} file system, NFS from the task only
+      VpcId: !ImportValue graphrt-studio-vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 2049
+          ToPort: 2049
+          SourceSecurityGroupId: !Ref TaskSecurityGroup
+      Tags: [{ Key: graphrt:studio, Value: "true" }, { Key: graphrt:team, Value: !Ref Team }]
+
+  # One file system per team (deleting a team deletes its file system and backups).
+  FileSystem:
+    Type: AWS::EFS::FileSystem
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Encrypted: true
+      PerformanceMode: generalPurpose
+      ThroughputMode: elastic
+      LifecyclePolicies:
+        - TransitionToIA: AFTER_30_DAYS
+        - TransitionToPrimaryStorageClass: AFTER_1_ACCESS
+      FileSystemTags:
+        - { Key: Name, Value: !Sub "graphrt-studio-${Team}" }
+        - { Key: graphrt:studio, Value: "true" }
+        - { Key: graphrt:team, Value: !Ref Team }
+
+  MountTargetA:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref FileSystem
+      SubnetId: !ImportValue graphrt-studio-subnet-a
+      SecurityGroups: [!Ref FileSystemSecurityGroup]
+
+  MountTargetB:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref FileSystem
+      SubnetId: !ImportValue graphrt-studio-subnet-b
+      SecurityGroups: [!Ref FileSystemSecurityGroup]
+
+  AccessPoint:
+    Type: AWS::EFS::AccessPoint
+    Properties:
+      FileSystemId: !Ref FileSystem
+      PosixUser: { Uid: "65532", Gid: "65532" }
+      RootDirectory:
+        Path: /studio
+        CreationInfo: { OwnerUid: "65532", OwnerGid: "65532", Permissions: "0750" }
+      AccessPointTags:
+        - { Key: graphrt:studio, Value: "true" }
+        - { Key: graphrt:team, Value: !Ref Team }
+
+  BackupPlan:
+    Type: AWS::Backup::BackupPlan
+    Properties:
+      BackupPlan:
+        BackupPlanName: !Sub graphrt-studio-${Team}
+        BackupPlanRule:
+          - RuleName: daily
+            TargetBackupVault: !ImportValue graphrt-studio-backup-vault
+            ScheduleExpression: cron(30 19 * * ? *) # 02:30 WIB
+            ScheduleExpressionTimezone: UTC
+            StartWindowMinutes: 60
+            Lifecycle: { DeleteAfterDays: 14 }
+      BackupPlanTags: { graphrt:studio: "true", graphrt:team: !Ref Team }
+
+  BackupSelection:
+    Type: AWS::Backup::BackupSelection
+    Properties:
+      BackupPlanId: !Ref BackupPlan
+      BackupSelection:
+        SelectionName: !Sub graphrt-studio-${Team}
+        IamRoleArn: !ImportValue graphrt-studio-backup-role
+        Resources:
+          - !Sub arn:aws:elasticfilesystem:${AWS::Region}:${AWS::AccountId}:file-system/${FileSystem}
+
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /graphrt-studio/${Team}
+      RetentionInDays: 30
+      Tags: [{ Key: graphrt:studio, Value: "true" }, { Key: graphrt:team, Value: !Ref Team }]
+
+  # Execution role of the published agents (graphrt deploy ... --set role_arn=<this>):
+  # logs, and the store bucket graphrt-<team>-*-<account>-<region> of each deployment.
+  LambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub graphrt-${Team}-lambda
+      PermissionsBoundary: !ImportValue graphrt-studio-boundary
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: graphrt-store
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [s3:ListBucket]
+                Resource: !Sub arn:aws:s3:::graphrt-${Team}-*
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource: !Sub arn:aws:s3:::graphrt-${Team}-*/*
+      Tags: [{ Key: graphrt:studio, Value: "true" }, { Key: graphrt:team, Value: !Ref Team }]
+
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub graphrt-studio-${Team}-exec
+      PermissionsBoundary: !ImportValue graphrt-studio-boundary
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: team-secrets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:graphrt-studio/${Team}/*
+      Tags: [{ Key: graphrt:studio, Value: "true" }, { Key: graphrt:team, Value: !Ref Team }]
+
+  # What the editor itself may do: publish the team's agents (only graphrt-<team>-*,
+  # with the team's Lambda role, never creating roles), find its own public IP, put
+  # itself to sleep, and mount its file system.
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub graphrt-studio-${Team}-task
+      PermissionsBoundary: !ImportValue graphrt-studio-boundary
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: publish-agents
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Lambda
+                Effect: Allow
+                Action:
+                  - lambda:GetFunction
+                  - lambda:GetFunctionConfiguration
+                  - lambda:CreateFunction
+                  - lambda:UpdateFunctionConfiguration
+                  - lambda:UpdateFunctionCode
+                  - lambda:PublishVersion
+                  - lambda:ListVersionsByFunction
+                  - lambda:DeleteFunction
+                  - lambda:TagResource
+                  - lambda:GetAlias
+                  - lambda:CreateAlias
+                  - lambda:UpdateAlias
+                  - lambda:GetFunctionUrlConfig
+                  - lambda:CreateFunctionUrlConfig
+                  - lambda:DeleteFunctionUrlConfig
+                  - lambda:AddPermission
+                  - lambda:InvokeFunction
+                  - lambda:GetFunctionConcurrency
+                  - lambda:PutFunctionConcurrency
+                  - lambda:DeleteFunctionConcurrency
+                  - lambda:ListTags
+                Resource: !Sub arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:graphrt-${Team}-*
+              - Sid: Images
+                Effect: Allow
+                Action:
+                  - ecr:CreateRepository
+                  - ecr:DeleteRepository
+                  - ecr:DescribeRepositories
+                  - ecr:DescribeImages
+                  - ecr:TagResource
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:InitiateLayerUpload
+                  - ecr:UploadLayerPart
+                  - ecr:CompleteLayerUpload
+                  - ecr:PutImage
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:BatchDeleteImage
+                  - ecr:GetRepositoryPolicy
+                  - ecr:SetRepositoryPolicy
+                Resource: !Sub arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/graphrt-${Team}-*
+              - Sid: Unscoped
+                Effect: Allow
+                Action:
+                  - ecr:GetAuthorizationToken
+                  - sts:GetCallerIdentity
+                  - ec2:DescribeNetworkInterfaces
+                Resource: "*"
+              - Sid: PassLambdaRole
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt LambdaRole.Arn
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: lambda.amazonaws.com
+              - Sid: ReadLambdaRole
+                Effect: Allow
+                Action: [iam:GetRole, iam:ListRoleTags]
+                Resource: !GetAtt LambdaRole.Arn
+              - Sid: Store
+                Effect: Allow
+                Action:
+                  - s3:CreateBucket
+                  - s3:PutBucketTagging
+                  - s3:PutBucketPublicAccessBlock
+                  - s3:PutEncryptionConfiguration
+                  - s3:PutLifecycleConfiguration
+                  - s3:GetBucketLocation
+                  - s3:ListBucket
+                  - s3:GetObject
+                  - s3:DeleteObject
+                  - s3:DeleteBucket
+                Resource:
+                  - !Sub arn:aws:s3:::graphrt-${Team}-*
+                  - !Sub arn:aws:s3:::graphrt-${Team}-*/*
+              - Sid: AgentLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:PutRetentionPolicy
+                  - logs:DeleteLogGroup
+                  - logs:TagResource
+                  - logs:DescribeLogGroups
+                  - logs:FilterLogEvents
+                  - logs:GetLogEvents
+                Resource:
+                  - !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/graphrt-${Team}-*
+                  - !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/graphrt-${Team}-*:*
+              - Sid: SleepItself
+                Effect: Allow
+                Action: [ecs:DescribeServices, ecs:UpdateService]
+                Resource: !Sub arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:service/graphrt-studio/graphrt-studio-${Team}
+              - Sid: FileSystem
+                Effect: Allow
+                Action: [elasticfilesystem:ClientMount, elasticfilesystem:ClientWrite]
+                Resource: !Sub arn:aws:elasticfilesystem:${AWS::Region}:${AWS::AccountId}:file-system/${FileSystem}
+                Condition:
+                  StringEquals:
+                    elasticfilesystem:AccessPointArn: !GetAtt AccessPoint.Arn
+      Tags: [{ Key: graphrt:studio, Value: "true" }, { Key: graphrt:team, Value: !Ref Team }]
+
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub graphrt-studio-${Team}
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: !Ref Cpu
+      Memory: !Ref Memory
+      RuntimePlatform: { CpuArchitecture: ARM64, OperatingSystemFamily: LINUX }
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      EphemeralStorage: { SizeInGiB: 21 }
+      Volumes:
+        - Name: data
+          EFSVolumeConfiguration:
+            FilesystemId: !Ref FileSystem
+            TransitEncryption: ENABLED
+            AuthorizationConfig:
+              AccessPointId: !Ref AccessPoint
+              IAM: ENABLED
+        - Name: tmp
+      ContainerDefinitions:
+        - Name: studio
+          Image: !Ref ImageUri
+          Essential: true
+          User: "65532:65532"
+          ReadonlyRootFilesystem: true
+          StopTimeout: 120
+          PortMappings:
+            - { ContainerPort: 8443, Protocol: tcp }
+          MountPoints:
+            - { SourceVolume: data, ContainerPath: /data, ReadOnly: false }
+            - { SourceVolume: tmp, ContainerPath: /tmp, ReadOnly: false }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref Logs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: studio
+              mode: non-blocking
+          Environment:
+            - { Name: STUDIO_TEAM, Value: !Ref Team }
+            - { Name: STUDIO_PUBLIC_URL, Value: !Sub "https://${Team}.${StudioDomain}" }
+            - { Name: STUDIO_COLLAB_URL, Value: !Ref CollabUrl }
+            - { Name: STUDIO_COLLAB_CLIENT_ID, Value: !Sub "${Team}-studio" }
+            - { Name: STUDIO_COLLAB_WORKSPACE, Value: !Ref CollabWorkspace }
+            - { Name: STUDIO_DATA_DIR, Value: /data }
+            - { Name: STUDIO_DIST_DIR, Value: /app/dist }
+            - { Name: STUDIO_GRAPHRT_CLI, Value: /usr/local/bin/graphrt }
+            - { Name: STUDIO_LISTEN, Value: "0.0.0.0:8443" }
+            - { Name: STUDIO_IDLE_MINUTES, Value: !Ref IdleMinutes }
+            - { Name: STUDIO_ORIGIN_HOSTNAME, Value: !Sub "${Team}-studio-origin.${OriginDomain}" }
+            - { Name: STUDIO_CLOUDFLARE_ZONE_ID, Value: !Ref CloudflareZoneId }
+            - { Name: STUDIO_ECS_CLUSTER, Value: !ImportValue graphrt-studio-cluster }
+            - { Name: STUDIO_ECS_SERVICE, Value: !Sub "graphrt-studio-${Team}" }
+            - { Name: STUDIO_DEPLOY_PREFIX, Value: !Ref Team }
+            - { Name: STUDIO_LAMBDA_ROLE_ARN, Value: !GetAtt LambdaRole.Arn }
+            - { Name: AWS_REGION, Value: !Ref AWS::Region }
+            - { Name: HOME, Value: /tmp }
+            - { Name: RUST_LOG, Value: !Ref LogLevel }
+          Secrets:
+            - Name: STUDIO_SESSION_KEY
+              ValueFrom: !ImportValue { "Fn::Sub": "graphrt-studio-${Team}-session-key" }
+            - Name: STUDIO_SECRETS_KEY
+              ValueFrom: !ImportValue { "Fn::Sub": "graphrt-studio-${Team}-secrets-key" }
+            - Name: STUDIO_COLLAB_CLIENT_SECRET
+              ValueFrom: !ImportValue { "Fn::Sub": "graphrt-studio-${Team}-collab-client-secret" }
+            - Name: STUDIO_TLS_CERT_PEM
+              ValueFrom: !Join ["", [!ImportValue { "Fn::Sub": "graphrt-studio-${Team}-origin-tls" }, ":cert::"]]
+            - Name: STUDIO_TLS_KEY_PEM
+              ValueFrom: !Join ["", [!ImportValue { "Fn::Sub": "graphrt-studio-${Team}-origin-tls" }, ":key::"]]
+            - Name: STUDIO_TLS_CLIENT_CA_PEM
+              ValueFrom: !Join ["", [!ImportValue { "Fn::Sub": "graphrt-studio-${Team}-origin-tls" }, ":client_ca::"]]
+            - Name: STUDIO_CLOUDFLARE_DNS_TOKEN
+              ValueFrom: !Join ["", [!ImportValue { "Fn::Sub": "graphrt-studio-${Team}-cloudflare" }, ":dns_token::"]]
+      Tags: [{ Key: graphrt:studio, Value: "true" }, { Key: graphrt:team, Value: !Ref Team }]
+
+  Service:
+    Type: AWS::ECS::Service
+    DependsOn: [MountTargetA, MountTargetB]
+    Properties:
+      ServiceName: !Sub graphrt-studio-${Team}
+      Cluster: !ImportValue graphrt-studio-cluster
+      LaunchType: FARGATE
+      PlatformVersion: LATEST
+      TaskDefinition: !Ref TaskDefinition
+      DesiredCount: !If [HasDesiredCount, !Ref DesiredCount, !Ref AWS::NoValue]
+      # One writer of the SQLite database on EFS: stop the old task before starting a new one.
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 0
+        MaximumPercent: 100
+        DeploymentCircuitBreaker: { Enable: true, Rollback: true }
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          Subnets:
+            - !ImportValue graphrt-studio-subnet-a
+            - !ImportValue graphrt-studio-subnet-b
+          SecurityGroups: [!Ref TaskSecurityGroup]
+      PropagateTags: SERVICE
+      EnableECSManagedTags: true
+      Tags: [{ Key: graphrt:studio, Value: "true" }, { Key: graphrt:team, Value: !Ref Team }]
+
+  OfficeHoursWake:
+    Type: AWS::Scheduler::Schedule
+    Condition: HasWakeSchedule
+    Properties:
+      Name: !Sub graphrt-studio-${Team}-office-hours
+      Description: !Sub Wake the ${Team} Studio editor before office hours.
+      ScheduleExpression: !Ref WakeSchedule
+      ScheduleExpressionTimezone: Asia/Jakarta
+      FlexibleTimeWindow: { Mode: "OFF" }
+      Target:
+        Arn: !ImportValue graphrt-studio-waker-arn
+        RoleArn: !ImportValue graphrt-studio-scheduler-role
+        Input: !Sub '{"team":"${Team}","action":"wake"}'
+
+Outputs:
+  ServiceName:
+    Value: !GetAtt Service.Name
+  FileSystemId:
+    Value: !Ref FileSystem
+  FileSystemArn:
+    Value: !Sub arn:aws:elasticfilesystem:${AWS::Region}:${AWS::AccountId}:file-system/${FileSystem}
+  LambdaRoleArn:
+    Value: !GetAtt LambdaRole.Arn
+  TaskRoleArn:
+    Value: !GetAtt TaskRole.Arn
+  LogGroup:
+    Value: !Ref Logs

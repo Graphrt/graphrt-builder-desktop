@@ -1,0 +1,325 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Graphrt Studio bootstrap (stack graphrt-studio-bootstrap). Deployed once by an
+  admin from a laptop (deploy/studio/aws/bootstrap.sh); everything else is deployed
+  by GitHub Actions through the role made here. Holds: the GitHub deploy role, the
+  CloudFormation service role the deploy role hands stacks to, the permissions
+  boundary every team role must carry, and the ECR repository of the Studio image.
+
+Parameters:
+  GitHubOidcProviderArn:
+    Type: String
+    Description: The account's existing token.actions.githubusercontent.com provider.
+    Default: arn:aws:iam::389831884942:oidc-provider/token.actions.githubusercontent.com
+  GitHubSubject:
+    Type: String
+    Description: >-
+      OIDC subject the deploy role trusts. The repository uses GitHub's immutable
+      subject (owner@id/repo@id), and only the `studio` environment may deploy.
+    Default: repo:Graphrt@361351958/graphrt-builder-desktop@1462378970:environment:studio
+
+Resources:
+  # Every role a Studio stack makes (task roles, Lambda execution roles of a team)
+  # must carry this boundary: the CloudFormation service role may only create roles
+  # with it, so no stack can mint a role stronger than this.
+  Boundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: graphrt-studio-boundary
+      Description: Permissions boundary of every Graphrt Studio team role.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: GraphrtDeployments
+            Effect: Allow
+            Action:
+              - lambda:*
+              - ecr:*
+              - s3:*
+              - logs:*
+            Resource:
+              - !Sub arn:aws:lambda:*:${AWS::AccountId}:function:graphrt-*
+              - !Sub arn:aws:ecr:*:${AWS::AccountId}:repository/graphrt-*
+              - arn:aws:s3:::graphrt-*
+              - !Sub arn:aws:logs:*:${AWS::AccountId}:log-group:*
+          - Sid: Unscoped
+            Effect: Allow
+            Action:
+              - ecr:GetAuthorizationToken
+              - sts:GetCallerIdentity
+              - ec2:DescribeNetworkInterfaces
+              - logs:CreateLogGroup
+            Resource: "*"
+          - Sid: OwnService
+            Effect: Allow
+            Action:
+              - ecs:DescribeServices
+              - ecs:UpdateService
+            Resource: !Sub arn:aws:ecs:*:${AWS::AccountId}:service/graphrt-studio/*
+          - Sid: PassLambdaRoles
+            Effect: Allow
+            Action: iam:PassRole
+            Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/graphrt-*-lambda
+            Condition:
+              StringEquals:
+                iam:PassedToService: lambda.amazonaws.com
+          - Sid: ReadOwnRoles
+            Effect: Allow
+            Action: [iam:GetRole, iam:ListRoleTags]
+            Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/graphrt-*
+          - Sid: Secrets
+            Effect: Allow
+            Action: secretsmanager:GetSecretValue
+            Resource: !Sub arn:aws:secretsmanager:*:${AWS::AccountId}:secret:graphrt-studio/*
+          - Sid: Efs
+            Effect: Allow
+            Action:
+              - elasticfilesystem:ClientMount
+              - elasticfilesystem:ClientWrite
+              - elasticfilesystem:ClientRootAccess
+            Resource: "*"
+
+  Repository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: graphrt-studio
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules":[{"rulePriority":1,"description":"keep the 30 newest images",
+            "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":30},
+            "action":{"type":"expire"}}]}
+      Tags:
+        - { Key: graphrt:studio, Value: "true" }
+
+  # Role CloudFormation assumes to create the shared, hub and team stacks. The deploy
+  # role cannot do any of this itself; it can only hand a template to CloudFormation.
+  CfnRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: graphrt-studio-cfn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudformation.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: studio-stacks
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Network
+                Effect: Allow
+                Action:
+                  - ec2:*Vpc*
+                  - ec2:*Subnet*
+                  - ec2:*InternetGateway*
+                  - ec2:*RouteTable*
+                  - ec2:*Route
+                  - ec2:*SecurityGroup*
+                  - ec2:*Tags
+                  - ec2:Describe*
+                  - ec2:ModifyVpcAttribute
+                  - ec2:ModifySubnetAttribute
+                  - ec2:*ManagedPrefixList*
+                Resource: "*"
+              - Sid: Services
+                Effect: Allow
+                Action:
+                  - ecs:*
+                  - elasticfilesystem:*
+                  - backup:*
+                  - backup-storage:*
+                  - scheduler:*
+                  - logs:*
+                  - sns:*
+                  - budgets:*
+                  - kms:DescribeKey
+                  - kms:ListAliases
+                  - kms:CreateGrant
+                  - kms:GenerateDataKey
+                  - kms:Decrypt
+                  - cloudwatch:*Alarm*
+                Resource: "*"
+              - Sid: StudioLambdas
+                Effect: Allow
+                Action: lambda:*
+                Resource: !Sub arn:aws:lambda:*:${AWS::AccountId}:function:graphrt-studio-*
+              - Sid: StudioSecrets
+                Effect: Allow
+                Action: secretsmanager:*
+                Resource: !Sub arn:aws:secretsmanager:*:${AWS::AccountId}:secret:graphrt-studio/*
+              - Sid: RandomSecrets
+                Effect: Allow
+                Action: secretsmanager:GetRandomPassword
+                Resource: "*"
+              - Sid: RolesWithBoundary
+                Effect: Allow
+                Action:
+                  - iam:CreateRole
+                  - iam:PutRolePolicy
+                  - iam:AttachRolePolicy
+                  - iam:PutRolePermissionsBoundary
+                Resource:
+                  - !Sub arn:aws:iam::${AWS::AccountId}:role/graphrt-studio-*
+                  - !Sub arn:aws:iam::${AWS::AccountId}:role/graphrt-*-lambda
+                Condition:
+                  StringEquals:
+                    iam:PermissionsBoundary: !Ref Boundary
+              - Sid: ManageStudioRoles
+                Effect: Allow
+                Action:
+                  - iam:GetRole
+                  - iam:GetRolePolicy
+                  - iam:ListRolePolicies
+                  - iam:ListAttachedRolePolicies
+                  - iam:DeleteRole
+                  - iam:DeleteRolePolicy
+                  - iam:DetachRolePolicy
+                  - iam:TagRole
+                  - iam:UntagRole
+                  - iam:UpdateRole
+                  - iam:UpdateAssumeRolePolicy
+                  - iam:PassRole
+                Resource:
+                  - !Sub arn:aws:iam::${AWS::AccountId}:role/graphrt-studio-*
+                  - !Sub arn:aws:iam::${AWS::AccountId}:role/graphrt-*-lambda
+              - Sid: ServiceLinkedRoles
+                Effect: Allow
+                Action: iam:CreateServiceLinkedRole
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    iam:AWSServiceName:
+                      - ecs.amazonaws.com
+                      - elasticfilesystem.amazonaws.com
+                      - backup.amazonaws.com
+      Tags:
+        - { Key: graphrt:studio, Value: "true" }
+
+  # AWS Backup's role for the team file systems (no boundary: it needs Backup's own
+  # managed policies, which the boundary does not cover).
+  BackupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: graphrt-studio-backup
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: backup.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup
+        - arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForRestores
+      Tags:
+        - { Key: graphrt:studio, Value: "true" }
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: gha-studio-deploy
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Federated: !Ref GitHubOidcProviderArn }
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Ref GitHubSubject
+      Policies:
+        - PolicyName: studio-deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Stacks
+                Effect: Allow
+                Action:
+                  - cloudformation:CreateChangeSet
+                  - cloudformation:DescribeChangeSet
+                  - cloudformation:ExecuteChangeSet
+                  - cloudformation:DeleteChangeSet
+                  - cloudformation:DescribeStacks
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:DescribeStackResources
+                  - cloudformation:ListStackResources
+                  - cloudformation:GetTemplate
+                Resource: !Sub arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/graphrt-studio-*/*
+              - Sid: TemplateSummary
+                Effect: Allow
+                Action: [cloudformation:GetTemplateSummary, cloudformation:ValidateTemplate]
+                Resource: "*"
+              - Sid: HandStacksToCloudFormation
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt CfnRole.Arn
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: cloudformation.amazonaws.com
+              - Sid: PushImage
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:InitiateLayerUpload
+                  - ecr:UploadLayerPart
+                  - ecr:CompleteLayerUpload
+                  - ecr:PutImage
+                  - ecr:BatchGetImage
+                  - ecr:DescribeImages
+                  - ecr:GetDownloadUrlForLayer
+                Resource: !GetAtt Repository.Arn
+              - Sid: RegistryLogin
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Sid: WatchServices
+                Effect: Allow
+                Action:
+                  - ecs:DescribeServices
+                  - ecs:DescribeTasks
+                  - ecs:ListTasks
+                  - ecs:DescribeTaskDefinition
+                  - ecs:UpdateService
+                Resource: "*"
+              - Sid: BackupBeforeDeploy
+                Effect: Allow
+                Action:
+                  - backup:StartBackupJob
+                  - backup:DescribeBackupJob
+                  - elasticfilesystem:DescribeFileSystems
+                Resource: "*"
+              - Sid: WorkerSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:graphrt-studio/hub/waker-hmac-*
+              - Sid: PassBackupRole
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/graphrt-studio-backup
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: backup.amazonaws.com
+      Tags:
+        - { Key: graphrt:studio, Value: "true" }
+
+Outputs:
+  DeployRoleArn:
+    Value: !GetAtt DeployRole.Arn
+  CfnRoleArn:
+    Value: !GetAtt CfnRole.Arn
+    Export: { Name: graphrt-studio-cfn-role }
+  BoundaryArn:
+    Value: !Ref Boundary
+    Export: { Name: graphrt-studio-boundary }
+  BackupRoleArn:
+    Value: !GetAtt BackupRole.Arn
+    Export: { Name: graphrt-studio-backup-role }
+  RepositoryUri:
+    Value: !GetAtt Repository.RepositoryUri
+    Export: { Name: graphrt-studio-repository-uri }
