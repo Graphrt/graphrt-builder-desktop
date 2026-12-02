@@ -327,6 +327,8 @@ pub(super) struct SavedCatalogFiles {
     pub v2: std::path::PathBuf,
     /// Exists once a v2 index was fetched: from then on v1 is never used (no downgrade).
     pub v2_marker: std::path::PathBuf,
+    /// The newest `generated_at` accepted per index (see [`SavedCatalogFiles::check_not_rolled_back`]).
+    pub newest_seen: std::path::PathBuf,
     /// See [`release_asset_prefix`]; `None` drops every entry (the catalog URL is not a URL).
     pub asset_prefix: Option<String>,
     /// Keys the saved copies are verified with again when read (see `catalog_signature`).
@@ -391,6 +393,50 @@ impl SavedCatalogFiles {
             (Some((index, _)), None) | (None, Some((index, _))) => Some(index),
             (None, None) => None,
         }
+    }
+
+    /// Refuses a fetched index of `schema` that is older than the newest one this computer
+    /// accepted (its `generated_at`), else remembers it. A signature proves who published an
+    /// index, not that it is the latest: whoever can replace the file could serve an older one
+    /// with its old, valid signature to bring back a withdrawn plugin version. The first index
+    /// is accepted as is; an index without `generated_at` is refused once one with it was seen.
+    /// A state file that cannot be read counts as empty (logged): who can write it can also
+    /// install plugins directly.
+    ///
+    /// # Errors
+    /// `InvalidInput` naming both times when the index is older.
+    pub fn check_not_rolled_back(&self, schema: u32, generated_at: Option<&str>) -> AppResult<()> {
+        let key = if schema == CATALOG_SCHEMA_V2 { "v2" } else { "v1" };
+        let mut seen: std::collections::BTreeMap<String, String> = match std::fs::read(&self.newest_seen) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+                log::warn!("ignoring the unreadable {}: {error}", self.newest_seen.display());
+                std::collections::BTreeMap::new()
+            }),
+            Err(_) => std::collections::BTreeMap::new(),
+        };
+        let parse = |text: &str| chrono::DateTime::parse_from_rfc3339(text).ok();
+        let current = generated_at.and_then(parse);
+        if let Some(previous_text) = seen.get(key) {
+            if let Some(previous) = parse(previous_text) {
+                let older = current.is_none_or(|current| current < previous);
+                if older {
+                    return Err(AppError::InvalidInput(format!(
+                        "the plugin catalog was generated at {}, before the one this computer already used ({previous_text}): refusing a possible rollback to withdrawn plugin versions",
+                        generated_at.unwrap_or("an unknown time")
+                    )));
+                }
+            }
+        }
+        if let (Some(_), Some(text)) = (current, generated_at) {
+            if seen.get(key).map(String::as_str) != Some(text) {
+                seen.insert(key.to_owned(), text.to_owned());
+                match serde_json::to_vec_pretty(&seen) {
+                    Ok(bytes) => write_cache(&self.newest_seen, &bytes),
+                    Err(error) => log::warn!("could not remember the plugin catalog time: {error}"),
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Saves a fetched index and its signature (each written then renamed; the signature

@@ -310,6 +310,9 @@ impl PluginService {
         let bytes = self.downloader.fetch(url, max_bytes, timeout, None).await.map_err(IndexError::Unusable)?;
         let signature = self.download_signature(url, &bytes, timeout).await.map_err(IndexError::Signature)?;
         let mut index = parse(&bytes).map_err(IndexError::Unusable)?;
+        self.catalog_files
+            .check_not_rolled_back(index.schema, index.generated_at.as_deref())
+            .map_err(IndexError::Signature)?;
         self.catalog_files.save(index.schema, &bytes, signature.as_deref());
         catalog::restrict_asset_urls(&mut index, self.catalog_files.asset_prefix.as_deref());
         Ok(index)
