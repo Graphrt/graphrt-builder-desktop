@@ -552,6 +552,36 @@ pub(super) fn facts_without_pii_check(flow_yaml: &str) -> Option<String> {
     (!problems.is_empty()).then(|| problems.join("; "))
 }
 
+/// The problem to send back when another step reads `<sql step>.data.value` of a `duckdb.query`
+/// that has no closing `sql`: `data.value` is the first cell of that closing statement, so it
+/// is empty (a draft put the facts in a query named `facts` and read `numbers.data.value`; the
+/// model was told "no facts were provided" and a rule said no storefront was found, and the
+/// run still succeeded with a deck of last month's numbers). `None` otherwise.
+pub(super) fn value_read_without_closing_sql(flow_yaml: &str) -> Option<String> {
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let nodes = document.pointer("/graph/nodes")?.as_array()?;
+    let mut problems = Vec::new();
+    for sql in duckdb_steps(nodes) {
+        let Some(id) = sql.get("id").and_then(Json::as_str) else { continue };
+        if sql.get("sql").and_then(Json::as_str).is_some_and(|text| !text.trim().is_empty()) {
+            continue;
+        }
+        let reader = nodes.iter().filter(|node| node.get("id").and_then(Json::as_str) != Some(id)).find(|node| {
+            read_paths(node, id).iter().any(|path| {
+                path.get(1).map(String::as_str) == Some("data") && path.get(2).map(String::as_str) == Some("value")
+            })
+        });
+        let Some(reader) = reader else { continue };
+        let reader_id = reader.get("id").and_then(Json::as_str).unwrap_or("?");
+        problems.push(format!(
+            "step `{reader_id}` reads `{id}.data.value`, but `{id}` has no closing `sql`, so that value is empty: put the \
+             facts object in the closing `sql` of `{id}` (`SELECT {{...}} AS facts FROM ...`, read as `{{{{#{id}.data.value#}}}}`), \
+             or read a named query's first cell as `{id}.data.results.<query name>.value`"
+        ));
+    }
+    (!problems.is_empty()).then(|| problems.join("; "))
+}
+
 /// The problem to send back when a report draft (SQL numbers read by a model) has no
 /// `rule-check` rule of severity `error`: facts that come out empty (a filter that matched
 /// nothing, a join on the wrong column) then fill the deck with nothing and the run still
@@ -591,6 +621,22 @@ pub(super) fn facts_without_error_rule(flow_yaml: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_value_of_a_sql_step_without_a_closing_sql_is_a_problem() {
+        let flow = |closing: &str| {
+            format!(
+                "graph:\n  nodes:\n    - id: numbers\n      type: duckdb.query\n      queries:\n        - {{ name: facts, sql: SELECT 1 }}\n{closing}    - id: write\n      type: llm\n      prompt_template:\n        - {{ role: user, text: \"{{{{#numbers.data.value#}}}}\" }}\n"
+            )
+        };
+        let problem = value_read_without_closing_sql(&flow("")).unwrap();
+        assert!(
+            problem.contains("reads `numbers.data.value`")
+                && problem.contains("numbers.data.results.<query name>.value"),
+            "{problem}"
+        );
+        assert_eq!(value_read_without_closing_sql(&flow("      sql: SELECT 2\n")), None);
+    }
 
     fn file(name: &str, columns: &[&str], personal: &[&str]) -> ExampleFileInfo {
         ExampleFileInfo {
