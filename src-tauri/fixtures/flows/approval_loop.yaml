@@ -66,9 +66,10 @@ graph:
     - id: approve_message
       type: human-input
       parent: each_cafe
-      prompt: "Send this message to {{#each_cafe.item.name#}}?\n\n{{#draft_message.text#}}"
+      prompt: "Send this message to {{#each_cafe.item.name#}}? You can change the message before it goes."
       form:
         fields:
+          - { name: draft_message, label: Message, type: paragraph, required: false, default: "{{#draft_message.text#}}" }
           - { name: note, label: Note, type: text, required: false }
       actions:
         - { id: send, title: Send }
@@ -85,7 +86,7 @@ graph:
         config: { type: bearer, api_key: "{{#env.WHATSAPP_TOKEN#}}" }
       body:
         type: json
-        data: '{"to": "{{#each_cafe.item.phone#}}", "type": "text", "text": {"body": "{{#draft_message.text#}}"}}'
+        data: '{"to": "{{#each_cafe.item.phone#}}", "type": "text", "text": {"body": "{{#approve_message.draft_message#}}"}}'
       timeout: { connect: 5, read: 30 }
 
     - id: write_report

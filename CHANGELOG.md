@@ -11,6 +11,7 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ### Fixed
 
+- **Drafts in an approval step can be edited, and the edit is what goes on**: when the builder made an agent that shows drafts and asks you to edit or approve, the drafts were only text in the question, the form held a note field, and the steps after it (and the run's results) still used the model's original text, so nothing you wrote reached the result. A draft shown in a question is now an editable box filled with the model's text, and everything after the question reads what you left in the box. The example agents the builder learns from use the same shape, so a message you changed is the message that is sent.
 - **Report jobs: one input per attached file, block-shaped summary tabs, no lost repair rounds**: a draft built from example files must declare one file input per file and read each Excel sheet through the input of the workbook that has it (before, models forgot a workbook and read its sheet from another file, and the run stopped with "No sheet"). A summary tab made of blocks (the header comes back for every brand or store) is described as such in the file structure, with the SQL pattern to split the blocks. A reply that holds no workflow document (usually a question) is asked for again with the last document and no longer uses up a repair round.
 
 ## [0.3.2] - 2026-12-03
