@@ -1,0 +1,55 @@
+# A summary tab of blocks (one per market) read with no SQL and no model, then worded by one
+# grounded model step. Used by the builder's tests; not shown to the builder.
+version: "1"
+name: market-summary-report
+description: Writes the insight of the market summary tab.
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: summary, type: file, required: true, label: Summary workbook (Excel) }
+
+    - id: blocks
+      type: excel-csv.extract_blocks
+      title: Read the market blocks of the summary tab
+      input: "uploads/{{#start.summary#}}"
+      sheet: Summary
+      name_from: first_value
+      digest: true
+
+    - id: no_personal_data
+      type: text-check
+      title: Make sure no email or phone number is left
+      text: [blocks, data]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: write
+      type: llm
+      title: Write the insight
+      model: { provider: openai, name: gpt-4o-mini, completion_params: { temperature: 0.2 } }
+      prompt_template:
+        - role: system
+          text: >-
+            Write one sentence per market about its results. Use only numbers that are in the facts. Percentages
+            are stored as fractions: 0.375 is 37.5%.
+        - role: user
+          text: "Markets: {{#blocks.data.names#}}\nFirst total: {{#blocks.data.facts.0.rows.0#}}\nFACTS:\n{{#blocks.data.digest#}}"
+      grounding:
+        facts: [[blocks, data, facts]]
+        check: numbers
+        on_fail: output
+
+    - id: end
+      type: end
+      outputs:
+        - { variable: insight, value_selector: [write, text] }
+        - { variable: unsupported, value_selector: [write, unsupported] }
+  edges:
+    - { source: start, target: blocks }
+    - { source: blocks, target: no_personal_data }
+    - { source: no_personal_data, target: write }
+    - { source: write, target: end }

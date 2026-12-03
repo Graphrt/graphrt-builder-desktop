@@ -71,6 +71,20 @@ pub(super) fn report_pattern_available() -> bool {
     duckdb_loads && crate::flow::has_rule_check_node()
 }
 
+/// Whether the catalog's `excel-csv` has the `extract_blocks` step (plugin 0.3.0, which needs
+/// graphrt 0.8.0) and this app's graphrt loads it. Until then the sheet-of-blocks guide stays out
+/// of the prompt and the structure note of a block sheet points at SQL, so a draft never gets a
+/// step the app cannot run.
+pub(super) fn block_extract_available() -> bool {
+    crate::plugins::active::current_catalog().is_some_and(|catalog| {
+        catalog.plugins.iter().any(|entry| {
+            entry.name == "excel-csv"
+                && crate::plugins::runs_on_this_graphrt(entry)
+                && entry.nodes.iter().any(|node| node.kind == "excel-csv.extract_blocks")
+        })
+    })
+}
+
 /// The report example of the prompt as this app's graphrt can run it: without its
 /// `rule-check` steps (their neighbours joined) when graphrt has no such node. For tests of
 /// the build and revision paths, which run on whichever graphrt is pinned.

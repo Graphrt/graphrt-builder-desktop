@@ -194,7 +194,7 @@ pub(super) fn file_inputs_unread_with(flow_yaml: &str, with_examples: bool) -> O
         return Some(format!(
             "{}. Every attached file needs a step that reads it: a workbook is read with `excel-csv.read` \
              (`input: \"uploads/{{{{#start.<input>#}}}}\"`, a `sheet` of its structure, one step per sheet the \
-             report needs; read at least one sheet), a CSV, TSV or Parquet file is a table of `duckdb.query` \
+             report needs; read at least one sheet; a summary tab of blocks with `excel-csv.extract_blocks`), a CSV, TSV or Parquet file is a table of `duckdb.query` \
              (`path: \"uploads/{{{{#start.<input>#}}}}\"`), and last month's deck is the `template` of \
              `pptx-template.fill`. Do not give a file to an `agent` or `llm` step",
             problems.join("; ")

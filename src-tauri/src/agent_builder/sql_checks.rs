@@ -20,6 +20,13 @@ fn duckdb_steps(nodes: &[Json]) -> impl Iterator<Item = &Json> {
     nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("duckdb.query"))
 }
 
+/// The step that reads the blocks of a summary sheet as named facts, with no SQL.
+const BLOCKS_STEP: &str = "excel-csv.extract_blocks";
+
+fn block_steps(nodes: &[Json]) -> impl Iterator<Item = &Json> {
+    nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP))
+}
+
 /// The SQL texts of a `duckdb.query` step: its closing `sql` and each query's.
 fn sql_texts(node: &Json) -> Vec<&str> {
     let mut texts: Vec<&str> = node.get("sql").and_then(Json::as_str).into_iter().collect();
@@ -516,7 +523,8 @@ fn pii_checked(nodes: &[Json], path: &[String]) -> bool {
     })
 }
 
-/// The problem to send back when something a `duckdb.query` step outputs reaches a model step
+/// The problem to send back when something a `duckdb.query` step (or an `excel-csv.extract_blocks`
+/// step, whose rows come straight from the sheet) outputs reaches a model step
 /// without a `text-check` forbidding emails and phone numbers in exactly that output; `None`
 /// otherwise. Nothing else stops personal data that reached the numbers (a free-text column
 /// holding an address, in a file whose columns the builder cannot sample) from being sent to
@@ -532,19 +540,26 @@ pub(super) fn facts_without_pii_check(flow_yaml: &str) -> Option<String> {
         )
     };
     let mut problems = Vec::new();
-    for sql in duckdb_steps(nodes) {
-        let Some(id) = sql.get("id").and_then(Json::as_str) else { continue };
+    for source in duckdb_steps(nodes).chain(block_steps(nodes)) {
+        let Some(id) = source.get("id").and_then(Json::as_str) else { continue };
+        let reads_blocks = source.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP);
         for reader in nodes.iter().filter(|node| is_model(node)) {
             let Some(path) = read_paths(reader, id).into_iter().find(|path| !pii_checked(nodes, path)) else {
                 continue;
             };
             let reader_id = reader.get("id").and_then(Json::as_str).unwrap_or("?");
             let read = path.join(".");
+            let advice = if reads_blocks {
+                "it covers the `facts`, the `digest` and the `notes` of the sheet, one check for each \
+                 `excel-csv.extract_blocks` step a model reads"
+            } else {
+                "it covers `value` and every query's rows, one check for each SQL step a model reads, and give the \
+                 model only the small facts object of the last `sql`, never rows"
+            };
             problems.push(format!(
                 "the model step `{reader_id}` reads `{read}` with no personal-data check of it: add a `text-check` \
-                 with `text: [{id}, data]` (it covers `value` and every query's rows), `forbid: [{{ detect: email }}, \
-                 {{ detect: phone }}]` and `on_fail: error` before that model step, one check for each SQL step a \
-                 model reads, and give the model only the small facts object of the last `sql`, never rows"
+                 with `text: [{id}, data]` ({advice}), `forbid: [{{ detect: email }}, {{ detect: phone }}]` and \
+                 `on_fail: error` before that model step"
             ));
         }
     }
@@ -751,6 +766,26 @@ mod tests {
         assert!(problem.contains("`numbers.data.results.q.rows`"), "{problem}");
         let whole = reads_rows("    - id: g\n      type: text-check\n      text: [numbers, data]\n      forbid: [{ detect: email }, { detect: phone }]\n");
         assert_eq!(facts_without_pii_check(&whole), None);
+    }
+
+    #[test]
+    fn what_a_model_reads_of_a_sheet_of_blocks_needs_a_text_check_but_no_sql_is_needed() {
+        let draft = |check: &str, prompt: &str| {
+            format!(
+                "graph:\n  nodes:\n    - {{ id: blocks, type: excel-csv.extract_blocks, input: \"uploads/x.xlsx\", sheet: Summary, digest: true }}\n{check}    - id: write\n      type: llm\n      prompt_template:\n        - {{ role: user, text: \"{prompt}\" }}\n      grounding: {{ facts: [[blocks, data, facts]], check: numbers, on_fail: output }}\n"
+            )
+        };
+        let digest = "{{#blocks.data.digest#}}";
+        let guarded = "    - id: guard\n      type: text-check\n      text: [blocks, data]\n      forbid: [{ detect: email }, { detect: phone }]\n      on_fail: error\n";
+        let narrow = "    - id: guard\n      type: text-check\n      text: [blocks, data, digest]\n      forbid: [{ detect: email }, { detect: phone }]\n";
+        assert!(facts_without_pii_check(&draft(guarded, digest)).is_none());
+        let open = facts_without_pii_check(&draft("", digest)).unwrap();
+        assert!(open.contains("`blocks.data.digest`") && open.contains("text: [blocks, data]"), "{open}");
+        // The grounding selector reads the facts too, so a check of the digest alone leaves them open.
+        let facts_open = facts_without_pii_check(&draft(narrow, digest)).unwrap();
+        assert!(facts_open.contains("`blocks.data.facts`"), "{facts_open}");
+        // A draft with no SQL step at all is no problem for the other checks.
+        assert!(facts_without_error_rule(&draft(guarded, digest)).is_none());
     }
 
     #[test]

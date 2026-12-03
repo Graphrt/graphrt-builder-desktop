@@ -153,9 +153,16 @@ fn block_layout_note(rows: &[&[Data]], header_index: usize, columns: &[Column]) 
         "; BLOCK LAYOUT: the header row repeats on rows {starts} of the used area, so this is a stack of {count} blocks of \
          {size} rows, not one table. Below each header, the first row names the block (a brand or store) in \
          \"{name}\" and the rows after it are labels that repeat in every block, so no row is found by its label alone. \
-         The app adds a query named `<table>_blocks` for the rows of this sheet in a `duckdb.query` (`<table>` is the \
-         name you give them), with the columns block, storefront (the name the block's first row holds), channel \
-         (`Total` for that first row, else the row's label), pos and the sheet's columns: read it, not the raw table",
+         {how_to_read}",
+        how_to_read = if crate::agent_builder::report_job::block_extract_available() {
+            "Read this sheet with one `excel-csv.extract_blocks` step (`name_from: first_value`, `digest: true`), \
+             not with SQL"
+        } else {
+            "The app adds a query named `<table>_blocks` for the rows of this sheet in a `duckdb.query` (`<table>` \
+             is the name you give them), with the columns block, storefront (the name the block's first row \
+             holds), channel (`Total` for that first row, else the row's label), pos and the sheet's columns: read \
+             it, not the raw table"
+        },
         starts = starts.join(", "),
         count = repeats.len() + 1,
         size = second - header_index,
