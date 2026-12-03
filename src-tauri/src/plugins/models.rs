@@ -402,6 +402,12 @@ pub struct PluginCatalogEntry {
     /// This app is too old for the catalog's version of the plugin: it cannot be installed
     /// (or updated to that version) until the app is updated. `None` when the app is new enough.
     pub needs_newer_app: Option<NewerAppNeeded>,
+    /// Why the marketplace deprecated the plugin, when it did.
+    pub deprecated: Option<String>,
+    /// Why the marketplace withdrew (yanked) the installed version, when it did.
+    pub installed_version_yanked: Option<String>,
+    /// The marketplace has more versions than this one (earlier or beta): the plugin page lists them.
+    pub other_versions: bool,
 }
 
 /// The server of an MCP preset plugin, as the Plugins screen shows it.
