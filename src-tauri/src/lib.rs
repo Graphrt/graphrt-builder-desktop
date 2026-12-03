@@ -79,6 +79,7 @@ pub mod run_prefill;
 pub mod run_review;
 pub mod run_summary;
 pub mod scheduler;
+pub mod scratch;
 pub mod skills;
 pub mod state;
 pub mod storage;

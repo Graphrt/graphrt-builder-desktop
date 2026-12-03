@@ -381,8 +381,7 @@ impl DeployService {
             &self.provider_environment(record.provider).await?,
         );
         let place = self.cloud_place(&record);
-        let work_dir =
-            tempfile::tempdir().map_err(|error| AppError::Internal(format!("no temporary folder: {error}")))?;
+        let work_dir = crate::scratch::work_folder("graphrt-deploy-")?;
         let OnlineFile { agent, path: agent_file, remembers, rebuilt_note } =
             self.online_file(&record, &label, work_dir.path())?;
         if let Some(note) = &rebuilt_note {

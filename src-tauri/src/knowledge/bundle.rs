@@ -174,8 +174,7 @@ pub fn knowledge_for_bundle(db: &Database, agent: &Agent, host_openai: bool) -> 
     if used.is_empty() {
         return Ok(None);
     }
-    let directory = tempfile::tempdir()
-        .map_err(|error| AppError::Internal(format!("could not create a temporary folder: {error}")))?;
+    let directory = crate::scratch::work_folder("graphrt-knowledge-")?;
     let azure = crate::azure_openai::load(db);
     let azure_embedding_deployment = azure.as_ref().and_then(|settings| settings.embedding_deployment.as_deref());
     let config = build_config(&used, directory.path(), host_openai, azure_embedding_deployment)?;

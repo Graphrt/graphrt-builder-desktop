@@ -57,9 +57,7 @@ impl LocalCliModel {
             LlmError::Config(format!("{name} is not installed on this computer (see {})", self.cli.install_url()))
         })?;
         let prompt = prepare_prompt(self.cli, &request)?;
-        let workdir = tempfile::Builder::new()
-            .prefix("graphrt-cli-")
-            .tempdir()
+        let workdir = crate::scratch::work_folder("graphrt-cli-")
             .map_err(|error| LlmError::Config(format!("could not make a working folder for {name}: {error}")))?;
         let instructions_path = self.write_instructions(&prompt, workdir.path())?;
         let plan = plan_call(self.cli, &self.detection, &request.model, workdir.path(), instructions_path.as_deref());

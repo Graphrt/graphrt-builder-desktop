@@ -517,10 +517,7 @@ struct StagedSkill {
 }
 
 fn staging_folder() -> AppResult<tempfile::TempDir> {
-    tempfile::Builder::new()
-        .prefix("graphrt-skill-")
-        .tempdir()
-        .map_err(|error| AppError::Internal(format!("could not create a temporary folder for the skill: {error}")))
+    Ok(crate::scratch::work_folder("graphrt-skill-")?)
 }
 
 /// Unpacks a checksum-verified skill archive (its single top-level folder is `name`) with

@@ -744,6 +744,7 @@ pub fn checked_image_reference(image: Option<&str>) -> AppResult<Option<String>>
 
 impl DeployService {
     pub fn new(config: DeployServiceConfig) -> Self {
+        crate::scratch::set_app_data_dir(&config.app_data_dir);
         let cli_override = cfg!(debug_assertions)
             .then(|| std::env::var_os(DEV_CLI_PATH_ENV).map(PathBuf::from))
             .flatten()
@@ -1994,8 +1995,7 @@ impl DeployService {
         }
         // The agent file is made before anything is recorded: when it cannot be made, nothing
         // online changed and no deployment waits in "Deploying".
-        let work_dir =
-            tempfile::tempdir().map_err(|error| AppError::Internal(format!("no temporary folder: {error}")))?;
+        let work_dir = crate::scratch::work_folder("graphrt-deploy-")?;
         let agent_file = self.write_deploy_file(agent, work_dir.path())?;
         let agent_file_path = agent_file.clone();
         // Known before the deploy: nothing after a deploy that worked may fail.
@@ -2132,8 +2132,7 @@ impl DeployService {
             &self.provider_environment(record.provider).await?,
         );
         let place = self.cloud_place(&record);
-        let work_dir =
-            tempfile::tempdir().map_err(|error| AppError::Internal(format!("no temporary folder: {error}")))?;
+        let work_dir = crate::scratch::work_folder("graphrt-deploy-")?;
         let OnlineFile { agent, path: agent_file, remembers, rebuilt_note } =
             self.online_file(&record, &version_label, work_dir.path())?;
         // Lambda never takes a label twice: the same agent version goes out under the next one.
