@@ -680,7 +680,7 @@ pub(super) fn read_paths(node: &Json, id: &str) -> Vec<Vec<String>> {
 /// at: its `text` is that value or a value above it (`[numbers, data]` covers
 /// `numbers.data.results.q.rows` and `numbers.data.value`; `[numbers, data, value]` does not
 /// cover the first).
-fn pii_checked(nodes: &[Json], path: &[String]) -> bool {
+pub(super) fn pii_checked(nodes: &[Json], path: &[String]) -> bool {
     nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("text-check")).any(|node| {
         let detects: Vec<&str> = node
             .get("forbid")

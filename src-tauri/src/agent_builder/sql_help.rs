@@ -41,6 +41,10 @@ fn hint_for(error: &str) -> Option<&'static str> {
         Some("An aggregate (`sum`, `list`, `count`) cannot sit inside another: compute the inner one in an earlier entry of `queries` and aggregate its result.")
     } else if lower.contains("syntax error") {
         Some("A struct is `{'key': value, ...}` with a colon after each key, a list is `[a, b]`, and `json_object('key', value)` takes pairs; check commas, parentheses and that no query ends with a comma.")
+    } else if lower.contains("unnamed struct") {
+        Some("Select the facts as one named column holding a struct with keys: `SELECT {'a': x, 'b': y} AS facts FROM ...`; a struct without keys (`row(...)`, `(a, b)`) cannot become a table.")
+    } else if lower.contains("subquery returns") {
+        Some("A subquery used as a value must return one column: put its columns in one struct `{'a': x, 'b': y}` or return `list(...)`.")
     } else if lower.contains("cannot be referenced before it is defined") {
         Some("An alias made in a SELECT cannot be used in the same SELECT: repeat the expression, or select it in an earlier query and read that.")
     } else if lower.contains("does not exist") && lower.contains("table") {
@@ -203,6 +207,7 @@ mod tests {
         assert_eq!(repair_note("failed with: structured_output: model output is empty", FLOW, &files()), None);
         for (error, expected) in [
             ("Ambiguous reference to column name \"storefront\"", "alias in every query"),
+            ("Invalid Input Error: A table cannot be created from an unnamed struct", "struct with keys"),
             ("aggregate function calls cannot be nested", "earlier entry of `queries`"),
             ("Parser Error: syntax error at or near \",\"", "colon after each key"),
             ("Binder Error: Column \"x\" referenced that exists in the SELECT clause - but this column cannot be referenced before it is defined", "same SELECT"),

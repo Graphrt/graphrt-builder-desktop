@@ -77,7 +77,7 @@ pub use live::DraftPreview;
 pub const MAX_REPAIR_ATTEMPTS: usize = 2;
 /// Repair attempts of a build from example files: its drafts are checked against the files'
 /// sheets and columns, so more things can need a fix.
-const MAX_REPAIR_ATTEMPTS_WITH_FILES: usize = 4;
+const MAX_REPAIR_ATTEMPTS_WITH_FILES: usize = 7;
 /// Times a reply without a workflow document is asked for again (these do not count as repairs).
 const MAX_DOCUMENT_RETRIES: usize = 2;
 /// The problem shown when the model never sends the document.
@@ -562,6 +562,8 @@ async fn draft_until_valid(
         // The query that splits a sheet of blocks is the same for every such sheet: the app writes it.
         let flow_yaml = block_queries::set_header_rows(flow_yaml, files);
         let flow_yaml = block_queries::add_block_queries(flow_yaml, files);
+        // The check for emails and phone numbers before a model reads the person's cells is always the same.
+        let flow_yaml = block_checks::add_personal_data_checks(flow_yaml);
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
         let flow_yaml = shape::tidy(flow_yaml);
         // Steps the model left untitled get a title in the job's language, not the app's English one.

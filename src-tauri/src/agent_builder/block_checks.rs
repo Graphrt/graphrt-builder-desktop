@@ -8,10 +8,10 @@
 //! structure of the attached workbooks says which sheets are blocks, so a draft that reads one
 //! the old way is sent back with the step to write instead.
 
-use serde_json::Value as Json;
+use serde_json::{json, Value as Json};
 
 use super::file_structure::ExampleFileInfo;
-use super::sql_checks::read_paths;
+use super::sql_checks::{pii_checked, read_paths};
 
 const READ_STEP: &str = "excel-csv.read";
 const BLOCKS_STEP: &str = "excel-csv.extract_blocks";
@@ -110,6 +110,87 @@ fn selector_reads(selector: &Json, id: &str) -> bool {
     selector.as_array().and_then(|path| path.first()).and_then(Json::as_str) == Some(id)
 }
 
+/// `flow_yaml` with a `text-check` for emails and phone numbers between each step that outputs
+/// cells of the person's data (`duckdb.query`, `excel-csv.read`, `excel-csv.extract_blocks`) and
+/// each model step that reads it without one: the check is always the same, models forgot it after
+/// every other fix, and each missing one cost a repair round. Only a direct edge from the source to
+/// the model step is rewired (source, check, model); anything else is left for the draft check.
+pub(super) fn add_personal_data_checks(flow_yaml: String) -> String {
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let Some(graph) = document.get_mut("graph").and_then(Json::as_object_mut) else { return flow_yaml };
+    let mut nodes: Vec<Json> = graph.get("nodes").and_then(Json::as_array).cloned().unwrap_or_default();
+    let mut edges: Vec<Json> = graph.get("edges").and_then(Json::as_array).cloned().unwrap_or_default();
+    let reads_cells =
+        |node: &Json| matches!(node.get("type").and_then(Json::as_str), Some("duckdb.query" | READ_STEP | BLOCKS_STEP));
+    let is_model = |node: &Json| {
+        matches!(
+            node.get("type").and_then(Json::as_str),
+            Some("llm" | "agent" | "question-classifier" | "parameter-extractor")
+        )
+    };
+    let edge_end = |edge: &Json, end: &str| edge.get(end).and_then(Json::as_str).map(str::to_owned);
+    let mut added = 0;
+    let sources: Vec<String> = nodes
+        .iter()
+        .filter(|node| reads_cells(node))
+        .filter_map(|node| node.get("id").and_then(Json::as_str).map(str::to_owned))
+        .collect();
+    for source in sources {
+        let models: Vec<String> = nodes
+            .iter()
+            .filter(|node| is_model(node))
+            .filter(|model| read_paths(model, &source).iter().any(|path| !pii_checked(&nodes, path)))
+            .filter_map(|model| model.get("id").and_then(Json::as_str).map(str::to_owned))
+            .collect();
+        for model in models {
+            let direct: Vec<usize> = edges
+                .iter()
+                .enumerate()
+                .filter(|(_, edge)| {
+                    edge_end(edge, "source").as_deref() == Some(source.as_str())
+                        && edge_end(edge, "target").as_deref() == Some(model.as_str())
+                        && edge.get("handle").is_none()
+                })
+                .map(|(index, _)| index)
+                .collect();
+            if direct.is_empty() {
+                continue;
+            }
+            let check_id = format!("{source}_personal_data_check");
+            if !nodes.iter().any(|node| node.get("id").and_then(Json::as_str) == Some(check_id.as_str())) {
+                nodes.push(json!({
+                    "id": check_id,
+                    "type": "text-check",
+                    "title": "Make sure no email or phone number is left",
+                    "text": [source, "data"],
+                    "forbid": [{ "detect": "email" }, { "detect": "phone" }],
+                    "on_fail": "error",
+                }));
+                edges.push(json!({ "source": source, "target": check_id }));
+            }
+            for index in direct {
+                edges[index] = json!({ "source": check_id, "target": model });
+            }
+            added += 1;
+        }
+    }
+    if added == 0 {
+        return flow_yaml;
+    }
+    graph.insert("nodes".into(), Json::Array(nodes));
+    graph.insert("edges".into(), Json::Array(edges));
+    match serde_saphyr::to_string(&Json::Object(document)) {
+        Ok(yaml) => {
+            log::info!("{added} personal-data check(s) added before model steps that read the person's data");
+            yaml
+        }
+        Err(error) => {
+            log::warn!("could not write the document back after adding personal-data checks: {error}");
+            flow_yaml
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,6 +242,31 @@ mod tests {
         assert_eq!(super::super::sql_checks::facts_without_pii_check(&flow), None);
         let document: Json = serde_saphyr::from_str(&flow).unwrap();
         assert_eq!(document.pointer("/graph/nodes").and_then(Json::as_array).map(Vec::len), Some(6));
+    }
+
+    #[test]
+    fn a_missing_personal_data_check_is_added_between_the_step_and_the_model() {
+        let flow = format!(
+            "{}  edges:\n    - {{ source: start, target: sum }}\n    - {{ source: sum, target: write }}\n",
+            draft(NEW_READ, READING_MODEL)
+        );
+        assert!(super::super::sql_checks::facts_without_pii_check(&flow).is_some());
+        let mended = add_personal_data_checks(flow.clone());
+        assert_eq!(super::super::sql_checks::facts_without_pii_check(&mended), None, "{mended}");
+        let document: Json = serde_saphyr::from_str(&mended).unwrap();
+        let edges: Vec<(String, String)> = document["graph"]["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|edge| (edge["source"].as_str().unwrap().to_owned(), edge["target"].as_str().unwrap().to_owned()))
+            .collect();
+        assert!(edges.contains(&("sum".into(), "sum_personal_data_check".into())), "{edges:?}");
+        assert!(edges.contains(&("sum_personal_data_check".into(), "write".into())), "{edges:?}");
+        assert!(!edges.contains(&("sum".into(), "write".into())), "{edges:?}");
+        // Nothing to add twice, and a step with no direct edge is left to the draft check.
+        assert_eq!(add_personal_data_checks(mended.clone()), mended);
+        let unwired = draft(NEW_READ, READING_MODEL);
+        assert_eq!(add_personal_data_checks(unwired.clone()), unwired);
     }
 
     #[test]
