@@ -23,8 +23,9 @@ fn duckdb_steps(nodes: &[Json]) -> impl Iterator<Item = &Json> {
 /// The step that reads the blocks of a summary sheet as named facts, with no SQL.
 const BLOCKS_STEP: &str = "excel-csv.extract_blocks";
 
+/// Steps whose output is cells of the person's sheets: the blocks of a tab, or the rows of a read.
 fn block_steps(nodes: &[Json]) -> impl Iterator<Item = &Json> {
-    nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP))
+    nodes.iter().filter(|node| matches!(node.get("type").and_then(Json::as_str), Some(BLOCKS_STEP | "excel-csv.read")))
 }
 
 /// The SQL texts of a `duckdb.query` step: its closing `sql` and each query's.
@@ -258,6 +259,21 @@ fn rows_table_columns(spec: &Json, nodes: &[Json], files: &[ExampleFileInfo]) ->
     (!columns.is_empty()).then(|| (sheet.to_owned(), columns))
 }
 
+/// The columns a `duckdb.query` file table has: those of the attached CSV, TSV or Parquet file its
+/// `path` input stands for, less the `drop_columns`; `None` when the input matches no file or one
+/// of several (see [`super::input_files`]).
+fn file_table_columns(spec: &Json, nodes: &[Json], files: &[ExampleFileInfo]) -> Option<(String, Vec<String>)> {
+    let input = super::example_inputs::start_input_of(spec.get("path")?.as_str()?)?;
+    let file = super::input_files::file_of_input(nodes, input, files)?;
+    if !is_table_file(&file.name) || file.columns.is_empty() {
+        return None;
+    }
+    let dropped = listed(spec, "drop_columns");
+    let columns: Vec<String> =
+        file.columns.iter().filter(|column| !dropped.contains(&column.trim().to_lowercase())).cloned().collect();
+    Some((file.name.clone(), columns))
+}
+
 /// Columns a SQL text reads from a table of a sheet's rows that the sheet does not have:
 /// `alias.column` of such a table, and (when every table the text reads is such a table) any
 /// double-quoted column. DuckDB reports these only when the query runs
@@ -267,8 +283,11 @@ fn columns_missing_from_sheets(node: &Json, nodes: &[Json], files: &[ExampleFile
     let known: Vec<(String, String, Vec<String>)> = tables
         .iter()
         .filter_map(|(name, spec)| {
-            let (sheet, columns) = rows_table_columns(spec, nodes, files)?;
-            Some((name.to_lowercase(), sheet, columns))
+            if let Some((sheet, columns)) = rows_table_columns(spec, nodes, files) {
+                return Some((name.to_lowercase(), format!("the rows of sheet \"{sheet}\""), columns));
+            }
+            let (file, columns) = file_table_columns(spec, nodes, files)?;
+            Some((name.to_lowercase(), format!("the file `{file}`"), columns))
         })
         .collect();
     if known.is_empty() {
@@ -309,7 +328,7 @@ fn columns_missing_from_sheets(node: &Json, nodes: &[Json], files: &[ExampleFile
             let Some((_, sheet, columns)) = columns_of(table) else { continue };
             if !columns.iter().any(|name| name.trim().eq_ignore_ascii_case(column.trim())) {
                 problems.push(format!(
-                    "step `{id}` reads `{alias}.{column}`, but table `{table}` (the rows of sheet \"{sheet}\") has no such \
+                    "step `{id}` reads `{alias}.{column}`, but table `{table}` ({sheet}) has no such \
                      column: its columns are {}",
                     quoted_list(columns)
                 ));
@@ -331,16 +350,213 @@ fn columns_missing_from_sheets(node: &Json, nodes: &[Json], files: &[ExampleFile
                 let tables: Vec<String> = read.iter().map(|table| format!("`{table}`")).collect();
                 let columns: Vec<&String> = allowed.to_vec();
                 problems.push(format!(
-                    "step `{id}` reads the column \"{name}\", but {} (rows of a sheet) has only these columns: {}",
+                    "step `{id}` reads the column \"{name}\", but {} has only these columns: {}",
                     tables.join(" and "),
                     quoted_list(columns)
                 ));
+            }
+            // Unquoted names: DuckDB matches them without case, so only the spelling can differ.
+            let plain = without_params(sql);
+            let lowered = plain.to_lowercase();
+            let plain_tokens = self::tokens(&plain);
+            let made: HashSet<String> = plain_tokens
+                .windows(2)
+                .filter_map(|pair| match pair {
+                    [Token::Word(keyword), Token::Word(alias)] if keyword == "as" => Some(alias.clone()),
+                    _ => None,
+                })
+                .chain(aliases.iter().flat_map(|(alias, table)| [alias.clone(), table.clone()]))
+                .chain(aliases_after_a_call(&lowered))
+                .collect();
+            let columns: Vec<&String> = allowed.to_vec();
+            let mut reported: Vec<String> = Vec::new();
+            for (index, token) in plain_tokens.iter().enumerate() {
+                let Token::Word(word) = token else { continue };
+                let called = plain_tokens.get(index + 1).is_some_and(|next| matches!(next, Token::Other))
+                    && is_called(&lowered, word);
+                let qualifier = plain_tokens.get(index + 1) == Some(&Token::Dot);
+                let after_dot = index > 0 && plain_tokens[index - 1] == Token::Dot;
+                let numeric = word.chars().next().is_some_and(|first| first.is_ascii_digit());
+                if called
+                    || qualifier
+                    || after_dot
+                    || numeric
+                    || SQL_WORDS.contains(&word.as_str())
+                    || made.contains(word)
+                    || columns.iter().any(|column| column.trim().to_lowercase() == *word)
+                    || reported.contains(&word.to_owned())
+                {
+                    continue;
+                }
+                problems.push(format!(
+                    "step `{id}` reads the column {word}, but the tables it reads have only these \
+                     columns (write a name with spaces or capitals in double quotes): {}",
+                    quoted_list(columns.iter().map(|column| column.as_str()))
+                ));
+                reported.push(word.clone());
             }
         }
     }
     problems.dedup();
     problems
 }
+
+/// `sql` with each `$name` parameter replaced by a string, so its name is not read as a column.
+fn without_params(sql: &str) -> String {
+    let mut plain = String::with_capacity(sql.len());
+    let mut chars = sql.chars().peekable();
+    while let Some(character) = chars.next() {
+        if character == '$' {
+            while chars.next_if(|next| next.is_alphanumeric() || *next == '_').is_some() {}
+            plain.push_str("''");
+        } else {
+            plain.push(character);
+        }
+    }
+    plain
+}
+
+/// Names given without `AS` right after a closing parenthesis: `sum(x) total`.
+fn aliases_after_a_call(sql: &str) -> Vec<String> {
+    sql.match_indices(')')
+        .filter_map(|(at, _)| {
+            let rest = sql[at + 1..].trim_start();
+            let word: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            (!word.is_empty()).then_some(word)
+        })
+        .collect()
+}
+
+/// Whether `word` is written as a function call (`count(*)`, `round (x)`) in the lowercase `sql`.
+fn is_called(sql: &str, word: &str) -> bool {
+    sql.match_indices(word).any(|(at, _)| {
+        let before = sql[..at].chars().next_back();
+        let after = sql[at + word.len()..].trim_start();
+        !before.is_some_and(|character| character.is_alphanumeric() || character == '_') && after.starts_with('(')
+    })
+}
+
+/// Words of SQL that are not column names: keywords, types and the functions written without
+/// parentheses.
+const SQL_WORDS: &[&str] = &[
+    "select",
+    "from",
+    "where",
+    "group",
+    "by",
+    "order",
+    "having",
+    "limit",
+    "offset",
+    "distinct",
+    "all",
+    "as",
+    "on",
+    "join",
+    "left",
+    "right",
+    "inner",
+    "outer",
+    "full",
+    "cross",
+    "natural",
+    "using",
+    "union",
+    "intersect",
+    "except",
+    "with",
+    "recursive",
+    "case",
+    "when",
+    "then",
+    "else",
+    "end",
+    "and",
+    "or",
+    "not",
+    "in",
+    "is",
+    "null",
+    "like",
+    "ilike",
+    "between",
+    "exists",
+    "true",
+    "false",
+    "asc",
+    "desc",
+    "nulls",
+    "first",
+    "last",
+    "over",
+    "partition",
+    "rows",
+    "range",
+    "unbounded",
+    "preceding",
+    "following",
+    "current",
+    "row",
+    "filter",
+    "within",
+    "qualify",
+    "window",
+    "lateral",
+    "cast",
+    "try_cast",
+    "interval",
+    "date",
+    "timestamp",
+    "time",
+    "varchar",
+    "integer",
+    "int",
+    "bigint",
+    "double",
+    "float",
+    "decimal",
+    "boolean",
+    "text",
+    "numeric",
+    "real",
+    "smallint",
+    "tinyint",
+    "hugeint",
+    "any",
+    "some",
+    "array",
+    "struct",
+    "map",
+    "list",
+    "json",
+    "year",
+    "month",
+    "day",
+    "hour",
+    "minute",
+    "second",
+    "epoch",
+    "similar",
+    "to",
+    "escape",
+    "collate",
+    "values",
+    "default",
+    "exclude",
+    "replace",
+    "rename",
+    "only",
+    "current_date",
+    "current_timestamp",
+    "unnest",
+    "pivot",
+    "unpivot",
+    "tablesample",
+    "using",
+    "sample",
+    "at",
+    "zone",
+];
 
 fn quoted_list<S: AsRef<str>>(columns: impl IntoIterator<Item = S>) -> String {
     columns.into_iter().take(40).map(|column| format!("\"{}\"", column.as_ref())).collect::<Vec<_>>().join(", ")
@@ -478,7 +694,7 @@ pub(super) fn personal_columns_left_open(flow_yaml: &str, files: &[ExampleFileIn
 
 /// Every path of step `id`'s output that `node` reads: `{{#id.data.results.q.rows#}}` gives
 /// `[id, data, results, q, rows]`, and so does the selector `[id, data, results, q, rows]`.
-fn read_paths(node: &Json, id: &str) -> Vec<Vec<String>> {
+pub(super) fn read_paths(node: &Json, id: &str) -> Vec<Vec<String>> {
     let text = node.to_string();
     let mut paths = Vec::new();
     let template = format!("{{{{#{id}.");
@@ -504,7 +720,7 @@ fn read_paths(node: &Json, id: &str) -> Vec<Vec<String>> {
 /// at: its `text` is that value or a value above it (`[numbers, data]` covers
 /// `numbers.data.results.q.rows` and `numbers.data.value`; `[numbers, data, value]` does not
 /// cover the first).
-fn pii_checked(nodes: &[Json], path: &[String]) -> bool {
+pub(super) fn pii_checked(nodes: &[Json], path: &[String]) -> bool {
     nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("text-check")).any(|node| {
         let detects: Vec<&str> = node
             .get("forbid")
@@ -542,7 +758,7 @@ pub(super) fn facts_without_pii_check(flow_yaml: &str) -> Option<String> {
     let mut problems = Vec::new();
     for source in duckdb_steps(nodes).chain(block_steps(nodes)) {
         let Some(id) = source.get("id").and_then(Json::as_str) else { continue };
-        let reads_blocks = source.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP);
+        let reads_blocks = matches!(source.get("type").and_then(Json::as_str), Some(BLOCKS_STEP | "excel-csv.read"));
         for reader in nodes.iter().filter(|node| is_model(node)) {
             let Some(path) = read_paths(reader, id).into_iter().find(|path| !pii_checked(nodes, path)) else {
                 continue;
@@ -550,8 +766,8 @@ pub(super) fn facts_without_pii_check(flow_yaml: &str) -> Option<String> {
             let reader_id = reader.get("id").and_then(Json::as_str).unwrap_or("?");
             let read = path.join(".");
             let advice = if reads_blocks {
-                "it covers the `facts`, the `digest` and the `notes` of the sheet, one check for each \
-                 `excel-csv.extract_blocks` step a model reads"
+                "it covers the `facts`, the `digest` and the `notes` of a sheet or its `rows`, one check for \
+                 each `excel-csv.extract_blocks` or `excel-csv.read` step a model reads"
             } else {
                 "it covers `value` and every query's rows, one check for each SQL step a model reads, and give the \
                  model only the small facts object of the last `sql`, never rows"
@@ -695,6 +911,56 @@ mod tests {
         ] {
             assert_eq!(sql_columns_problem(&sheet_flow(good), &files), None, "{good}");
         }
+    }
+
+    #[test]
+    fn a_plain_column_the_sheet_does_not_have_is_a_problem_and_ordinary_sql_is_not() {
+        let files = [workbook()];
+        let wrong = sheet_flow("SELECT campaign, gmv FROM uplift");
+        let problem = sql_columns_problem(&wrong, &files).unwrap();
+        assert!(
+            problem.contains("reads the column gmv") && !problem.contains("reads the column campaign"),
+            "{problem}"
+        );
+        for good in [
+            "SELECT campaign, sum(\"Uplift %\") total, ROUND (SUM(CAST(\"Uplift %\" AS DOUBLE)), 2) AS total, COUNT(*) AS n FROM uplift WHERE campaign <> $month AND campaign IS NOT NULL GROUP BY campaign ORDER BY total DESC LIMIT 5",
+            "SELECT u.campaign, CASE WHEN u.campaign LIKE 'a%' THEN 1 ELSE 0 END AS flag FROM uplift u LEFT JOIN uplift v ON u.campaign = v.campaign",
+            "SELECT {'campaign': campaign, 'rows': list(campaign ORDER BY campaign)} AS value FROM uplift",
+        ] {
+            assert_eq!(sql_columns_problem(&sheet_flow(good), &files), None, "{good}");
+        }
+    }
+
+    #[test]
+    fn a_column_the_csv_of_a_table_does_not_have_is_a_problem_but_not_when_it_is_in_another_file() {
+        let csv = ExampleFileInfo {
+            name: "raw-transactions.csv".into(),
+            columns: vec!["storefront".into(), "gmv".into(), "customer_email".into()],
+            ..ExampleFileInfo::default()
+        };
+        let parquet = ExampleFileInfo {
+            name: "sku-2026-10.parquet".into(),
+            columns: vec!["sku_code".into(), "storefront".into()],
+            ..ExampleFileInfo::default()
+        };
+        let files = [csv, parquet];
+        let flow = |sql: &str| {
+            format!(
+                "graph:\n  nodes:\n    - id: start\n      type: start\n      variables:\n        - {{ variable: raw_transactions, type: file }}\n        - {{ variable: sku, type: file, label: sku-2026-10.parquet }}\n    - id: numbers\n      type: duckdb.query\n      tables:\n        tx: {{ path: \"uploads/{{{{#start.raw_transactions#}}}}\", drop_columns: [customer_email] }}\n      sql: \"{sql}\"\n"
+            )
+        };
+        let problem = sql_columns_problem(&flow("SELECT storefront, sku_code FROM tx"), &files).unwrap();
+        assert!(
+            problem.contains("reads the column sku_code") && problem.contains("\"storefront\", \"gmv\""),
+            "{problem}"
+        );
+        // A dropped column is not in the table either.
+        let dropped = sql_columns_problem(&flow("SELECT customer_email FROM tx"), &files).unwrap();
+        assert!(dropped.contains("customer_email") && !dropped.contains("\"customer_email\""), "{dropped}");
+        assert_eq!(
+            sql_columns_problem(&flow("SELECT storefront, sum(gmv) AS total FROM tx GROUP BY storefront"), &files),
+            None
+        );
     }
 
     #[test]

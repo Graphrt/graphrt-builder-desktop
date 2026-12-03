@@ -159,6 +159,13 @@ pub(crate) struct BlockSheet {
     pub first_column: String,
 }
 
+/// A sheet made of blocks and the `name_from` that names them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ExtractSheet {
+    pub sheet: String,
+    pub name_from: String,
+}
+
 /// The columns of one sheet of an example workbook.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SheetColumns {
@@ -184,6 +191,10 @@ pub(crate) struct ExampleFileInfo {
     /// Sheets of block layout: the app adds a `<table>_blocks` query for their rows.
     #[serde(default)]
     pub block_sheets: Vec<BlockSheet>,
+    /// Sheets made of blocks (stacked, or side by side) that `excel-csv.extract_blocks` reads, with
+    /// the `name_from` that names their blocks (`title` or `first_value`).
+    #[serde(default)]
+    pub extract_sheets: Vec<ExtractSheet>,
     /// Column names of the file's tables (all sheets).
     #[serde(default)]
     pub columns: Vec<String>,
@@ -232,8 +243,12 @@ fn file_section(number: usize, file: &ExampleFile, info: &mut ExampleFileInfo) -
         FileFormat::Excel => {
             let mut sheets = Vec::new();
             let mut blocks = Vec::new();
+            let mut extract = Vec::new();
             let mut header_rows = Vec::new();
-            let body = excel::structure(&file.path, &mut found, &mut sheets, &mut blocks, &mut header_rows);
+            let body =
+                excel::structure(&file.path, &mut found, &mut sheets, &mut blocks, &mut extract, &mut header_rows);
+            info.extract_sheets =
+                extract.into_iter().map(|(sheet, name_from)| ExtractSheet { sheet, name_from }).collect();
             info.header_rows = header_rows.into_iter().map(|(sheet, row)| HeaderRow { sheet, row }).collect();
             info.block_sheets =
                 blocks.into_iter().map(|(sheet, first_column)| BlockSheet { sheet, first_column }).collect();

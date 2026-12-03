@@ -63,7 +63,7 @@ fn missing_inputs(nodes: &[Json], files: &[ExampleFileInfo]) -> Option<String> {
 }
 
 /// The start input a step's `input` reads: `uploads/{{#start.detail#}}` gives `detail`.
-fn start_input_of(text: &str) -> Option<&str> {
+pub(super) fn start_input_of(text: &str) -> Option<&str> {
     let rest = text.split_once("{{#start.")?.1;
     let name = rest.split_once("#}}")?.0;
     (!name.is_empty() && !name.contains('.')).then_some(name)

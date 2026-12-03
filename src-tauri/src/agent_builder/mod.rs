@@ -28,6 +28,7 @@
 //! drive them with `graphrt_llm::mock::MockModel`.
 
 mod app_texts;
+mod block_checks;
 mod block_queries;
 mod channels;
 mod data_source;
@@ -39,6 +40,7 @@ mod file_inputs;
 mod file_structure;
 mod guided;
 pub mod history;
+mod input_files;
 mod kind;
 mod language;
 mod live;
@@ -52,6 +54,7 @@ mod report_job;
 mod saved_files;
 mod shape;
 mod sql_checks;
+mod sql_help;
 pub mod stop;
 #[cfg(test)]
 mod tests;
@@ -75,7 +78,7 @@ pub use live::DraftPreview;
 pub const MAX_REPAIR_ATTEMPTS: usize = 2;
 /// Repair attempts of a build from example files: its drafts are checked against the files'
 /// sheets and columns, so more things can need a fix.
-const MAX_REPAIR_ATTEMPTS_WITH_FILES: usize = 4;
+const MAX_REPAIR_ATTEMPTS_WITH_FILES: usize = 7;
 /// Times a reply without a workflow document is asked for again (these do not count as repairs).
 const MAX_DOCUMENT_RETRIES: usize = 2;
 /// The problem shown when the model never sends the document.
@@ -426,7 +429,14 @@ pub(crate) async fn revise_agent_with_model(
                         files.as_ref().map(|files| files.note.as_str()),
                         change_language,
                     ),
-                    [data_source::answer_note(answered_source)],
+                    [
+                        data_source::answer_note(answered_source),
+                        sql_help::repair_note(
+                            instruction,
+                            &agent.flow_yaml,
+                            files.as_ref().map(|files| files.files.as_slice()).unwrap_or_default(),
+                        ),
+                    ],
                 )),
             ];
             report(on_progress, BuildStage::Drafting, "Updating the steps");
@@ -551,8 +561,11 @@ async fn draft_until_valid(
         // `row_format: object` and a column both hashed and dropped are mended without a repair round.
         let flow_yaml = plugin_steps::tidy(flow_yaml);
         // The query that splits a sheet of blocks is the same for every such sheet: the app writes it.
+        let flow_yaml = input_files::mend_sheet_inputs(flow_yaml, files);
         let flow_yaml = block_queries::set_header_rows(flow_yaml, files);
         let flow_yaml = block_queries::add_block_queries(flow_yaml, files);
+        // The check for emails and phone numbers before a model reads the person's cells is always the same.
+        let flow_yaml = block_checks::add_personal_data_checks(flow_yaml);
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
         let flow_yaml = shape::tidy(flow_yaml);
         // Steps the model left untitled get a title in the job's language, not the app's English one.
@@ -828,6 +841,8 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         example_inputs::example_inputs_problem(flow_yaml, trust.files),
         sql_checks::sql_columns_problem(flow_yaml, trust.files),
         sql_checks::personal_columns_left_open(flow_yaml, trust.files),
+        block_checks::block_sheet_read_as_a_table(flow_yaml, trust.files),
+        block_checks::block_facts_not_in_the_narrative(flow_yaml),
         sql_checks::facts_without_pii_check(flow_yaml),
         sql_checks::facts_without_error_rule(flow_yaml),
     ]

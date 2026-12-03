@@ -50,6 +50,11 @@
     `values` read by the deck's marks (`{{month}}`, `{{list:highlights}}` for a list, `{{table:rows}}` for
     table rows given as lists of cells), `map` only for a deck without marks, and an `output_name` with the
     month. The deck is saved in `reports/` and offered as a download.
+  - A report has no separate "Write the run report" step (the run outputs rule above does not apply): that step
+    wrote "prepared for 7 brands" and the report's own numbers never reached the run's result. The grounded
+    narrative step returns `summary` (the overview of the report, with its key numbers) and `items` (one object per
+    brand, store or storefront: `title` its name, `status` its sentence with its numbers), and the `end` outputs
+    point straight at those fields, so the person reads the report itself after the run.
   - The `end` outputs the deck (`[<fill step>, data, deck]`), its `flags`, the `rule-check` `flags` and the
     narrative's `unsupported` numbers, so the person sees what to look at before sending it on.
   - When the request lists "Files the person attached (structure only)", those are the files of this job:
