@@ -110,7 +110,7 @@ async fn live_eval_language() {
     }
 }
 
-fn print_agent(db: &Database, agent: &Agent) {
+pub(super) fn print_agent(db: &Database, agent: &Agent) {
     let reply = db
         .list_builder_messages(&agent.id)
         .unwrap()
@@ -129,7 +129,7 @@ fn print_agent(db: &Database, agent: &Agent) {
 }
 
 /// Steps, approval texts, model prompts, inputs and needs, as the Steps tab and Needs box show them.
-fn print_steps(flow_yaml: &str) {
+pub(super) fn print_steps(flow_yaml: &str) {
     let Ok(summary) = flow::summarize_flow(flow_yaml) else {
         println!("(the document does not compile)");
         return;
