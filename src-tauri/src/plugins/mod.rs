@@ -214,6 +214,8 @@ pub struct PluginService {
     marketplace: Option<marketplace::MarketplaceSource>,
     /// The last verified marketplace head (fetched or saved): yanks, deprecations, versions.
     marketplace_head: Mutex<Option<graphrt_plugin::marketplace::Head>>,
+    /// Download counts per plugin from the marketplace (`/v1/stats`, unsigned display data).
+    marketplace_downloads: Mutex<std::collections::HashMap<String, marketplace::DownloadCounts>>,
 }
 
 impl std::fmt::Debug for PluginService {
@@ -292,6 +294,7 @@ impl PluginService {
             app_version: app_requirement::APP_VERSION.to_owned(),
             marketplace: None,
             marketplace_head: Mutex::new(None),
+            marketplace_downloads: Mutex::new(std::collections::HashMap::new()),
         };
         service.catalog_files.remove_obsolete_v1();
         service.reload();

@@ -1,5 +1,5 @@
 import type { BadgeTone } from '@/components/ui'
-import type { InstalledPlugin, McpServerSummary, NewerAppNeeded, PluginCatalog, PluginMaturity, PluginNodeInfo, PluginPermissions, PluginSource, PluginTosRisk } from '@/api/pluginTypes'
+import type { InstalledPlugin, McpServerSummary, NewerAppNeeded, PluginCatalog, PluginMaturity, PluginNodeInfo, PluginPermissions, PluginSource, PluginTosRisk, PluginDownloads } from '@/api/pluginTypes'
 import type { PluginInstallProgress } from '@/hooks/usePlugins'
 import { pluginDisplayName } from '@/lib/pluginDisplayName'
 import { categorizePlugin, type PluginCategory } from './pluginCategories'
@@ -47,6 +47,21 @@ export interface PluginListItem {
   installedVersionYanked?: string | null
   /** The marketplace has earlier or beta versions to pick from. */
   otherVersions?: boolean
+  /** Download counts from the marketplace, when it has statistics. */
+  downloads?: PluginDownloads | null
+}
+
+/** "1.2k downloads" style count for a card, or null without statistics. */
+export function describeDownloads(downloads: PluginDownloads | null | undefined): string | null {
+  if (!downloads) return null
+  return messages().plugins.downloadsShort(formatCount(downloads.total))
+}
+
+/** 999, 1.2k, 12k, 1.2M. */
+export function formatCount(count: number): string {
+  if (count < 1000) return String(count)
+  if (count < 1_000_000) return `${(count / 1000).toFixed(count < 10_000 ? 1 : 0).replace(/\.0$/, '')}k`
+  return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
 }
 
 function fromInstalledPlugin(installedPlugin: InstalledPlugin): PluginListItem {
@@ -116,6 +131,7 @@ export function buildPluginListItems(catalog: PluginCatalog | null, installedPlu
     deprecated: entry.deprecated ?? null,
     installedVersionYanked: entry.installedVersionYanked ?? null,
     otherVersions: entry.otherVersions ?? false,
+    downloads: entry.downloads ?? null,
   }))
   const catalogNames = new Set(catalogItems.map((item) => item.name))
   const installedOnlyItems = installedPlugins.filter((installedPlugin) => !catalogNames.has(installedPlugin.name)).map(fromInstalledPlugin)

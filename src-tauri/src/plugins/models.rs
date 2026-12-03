@@ -408,6 +408,8 @@ pub struct PluginCatalogEntry {
     pub installed_version_yanked: Option<String>,
     /// The marketplace has more versions than this one (earlier or beta): the plugin page lists them.
     pub other_versions: bool,
+    /// How often the plugin was downloaded, from the marketplace's statistics (display only).
+    pub downloads: Option<super::marketplace::DownloadCounts>,
 }
 
 /// The server of an MCP preset plugin, as the Plugins screen shows it.

@@ -630,6 +630,7 @@ pub(super) fn catalog_view(
                 deprecated: None,
                 installed_version_yanked: None,
                 other_versions: false,
+                downloads: None,
             }
         })
         .collect();

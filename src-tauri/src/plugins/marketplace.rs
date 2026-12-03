@@ -19,7 +19,7 @@
 //! | cannot be reached, answers an error or something that is not JSON, or its head expired | the static `index-v2.json` is used, as before |
 //! | answers with a document that does not verify, or an older `seq` | an error, the saved copy is used (no fallback) |
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -43,6 +43,7 @@ const MAX_PAGES: usize = 100;
 /// One page of up to 200 statements.
 const MAX_PAGE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_SAVED_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_STATS_BYTES: u64 = 4 * 1024 * 1024;
 const STATEMENT_TIMEOUT: Duration = Duration::from_secs(30);
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -225,6 +226,7 @@ impl PluginService {
             Err(error) => log::warn!("could not save the marketplace catalog: {error}"),
         }
         self.remember_head(head.head);
+        self.refresh_downloads(base, timeout).await;
         Ok(index)
     }
 
@@ -284,6 +286,23 @@ pub struct PluginVersionInfo {
     pub installed: bool,
 }
 
+/// How often a plugin was downloaded (GitHub's release asset counts, read daily by the
+/// marketplace; nothing about who downloaded). Unsigned: shown, never used to decide anything.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadCounts {
+    #[serde(default, alias = "total")]
+    pub total: u64,
+    #[serde(default, alias = "last_30_days")]
+    pub last30_days: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct StatsOverview {
+    #[serde(default)]
+    plugins: HashMap<String, Option<DownloadCounts>>,
+}
+
 /// `deprecated` is a reason string (or an object with one).
 fn deprecation_text(deprecated: Option<&serde_json::Value>) -> Option<String> {
     match deprecated? {
@@ -294,6 +313,24 @@ fn deprecation_text(deprecated: Option<&serde_json::Value>) -> Option<String> {
 }
 
 impl PluginService {
+    /// Reads `/v1/stats` (best effort: without it the catalog shows no counts).
+    async fn refresh_downloads(&self, base: &str, timeout: Duration) {
+        let url = format!("{base}/v1/stats");
+        let overview = match self.downloader.fetch(&url, MAX_STATS_BYTES, timeout, None).await {
+            Ok(bytes) => serde_json::from_slice::<StatsOverview>(&bytes).ok(),
+            Err(error) => {
+                log::info!("no plugin download counts ({error})");
+                None
+            }
+        };
+        let Some(overview) = overview else { return };
+        let counts =
+            overview.plugins.into_iter().filter_map(|(name, counts)| counts.map(|counts| (name, counts))).collect();
+        if let Ok(mut slot) = self.marketplace_downloads.lock() {
+            *slot = counts;
+        }
+    }
+
     fn remember_head(&self, head: Head) {
         if let Ok(mut slot) = self.marketplace_head.lock() {
             *slot = Some(head);
@@ -315,6 +352,11 @@ impl PluginService {
 
     /// Fills `deprecated` and `installed_version_yanked` of the catalog view from the head.
     pub(super) fn annotate_catalog(&self, catalog: &mut super::models::PluginCatalog) {
+        if let Ok(downloads) = self.marketplace_downloads.lock() {
+            for entry in &mut catalog.plugins {
+                entry.downloads = downloads.get(&entry.name).cloned();
+            }
+        }
         let Some(head) = self.known_head() else { return };
         for entry in &mut catalog.plugins {
             let Some(head_entry) = head.entry(ReleaseKind::Plugin, &entry.name) else { continue };
