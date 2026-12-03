@@ -611,6 +611,7 @@ impl Planning<'_> {
             proposed_hosts: &proposed_hosts,
             agents: &[],
             columns: &[],
+            files: &[],
         };
         let summary = validate_draft(&flow_yaml, self.builder, &trust)?;
         let mut explanation = plan.summary.clone();

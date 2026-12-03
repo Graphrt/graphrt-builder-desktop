@@ -13,6 +13,19 @@
     results as tables), and a last `sql` builds one facts object (`SELECT {...} AS facts FROM ...`), read as
     `{{#<step>.data.value#}}`. Each query result is `data.results.<name>.rows`. Hash the columns with personal
     data that are only counted or joined (order ids) and drop the others (emails, phone numbers, names).
+  - A sheet whose structure line says BLOCK LAYOUT (a header that comes back every few rows, one block per
+    brand or store) is not one table: the first row of a block names the block in the first column and the
+    rows after it (`Email`, `WA`, ...) carry only labels that repeat in every block, so never filter on a label
+    alone. Read it with the `header_row` the line gives, pass its rows as a `rows` table and number the blocks
+    in SQL by counting the repeated header (its own cell text in the first column), with these columns of the
+    sheet (`summary` is the table's name here):
+    `WITH numbered AS (SELECT *, row_number() OVER () AS rn FROM summary), blocks AS (SELECT *, count(*) FILTER
+    (WHERE "<first column>" = '<first column>') OVER (ORDER BY rn) AS block FROM numbered), labelled AS (SELECT *,
+    first_value("<first column>") OVER (PARTITION BY block ORDER BY rn) AS storefront, row_number() OVER
+    (PARTITION BY block ORDER BY rn) AS pos FROM blocks WHERE "<first column>" <> '<first column>') SELECT
+    storefront, CASE WHEN pos = 1 THEN 'Total' ELSE "<first column>" END AS channel, TRY_CAST("<number column>" AS
+    DOUBLE) AS value FROM labelled`. Put that in an earlier named query (`queries`) and let the others read it.
+    Take every column name from the structure line, as it is written.
   - Never pass raw rows to a model. Put a `text-check` with `forbid: [{ detect: email }, { detect: phone }]`
     and `on_fail: error` on the facts before the first model step.
   - One `llm` step writes the narrative from the facts, with structured output (a field per text of the
@@ -33,8 +46,10 @@
   - The `end` outputs the deck (`[<fill step>, data, deck]`), its `flags`, the `rule-check` `flags` and the
     narrative's `unsupported` numbers, so the person sees what to look at before sending it on.
   - When the request lists "Files the person attached (structure only)", those are the files of this job:
-    declare one `file` start input per attached file, labelled after it (`Transactions (CSV)`, `Last month's
-    deck (PowerPoint)`), and write their names exactly as listed: `sheet` names, `header_row` when the
+    declare one `file` start input per attached file (every workbook, CSV, Parquet file and the deck: the app
+    sends a draft with fewer inputs than files back), labelled after it (`Transactions (CSV)`, `Last month's
+    deck (PowerPoint)`), read each sheet through the input of the workbook whose structure lists that sheet
+    (never through another file's input), and write their names exactly as listed: `sheet` names, `header_row` when the
     header is not on row 1, column names in SQL (double-quoted when they hold spaces or capitals, e.g.
     `"Net Sales"`; a `*` only alone in `SELECT *` or `count(*)`), the deck's marks in `values`. Set `max_rows` of
     `excel-csv.read` above the sheet's row count. Put every column marked personal data in `hash_columns`

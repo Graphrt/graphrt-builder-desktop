@@ -513,6 +513,7 @@ async fn full_document_build(db: &Database, builder: &BuilderModel, request: Bui
         trusted_hosts: &trusted_hosts,
         agents: &agents,
         columns: &[],
+        files: &[],
         job: &request.description,
         kept_approvals: &[],
         language: crate::agent_builder::language::detect(&request.description),

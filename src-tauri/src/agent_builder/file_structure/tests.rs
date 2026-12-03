@@ -178,6 +178,42 @@ fn note_of(paths: &[&Path]) -> String {
 }
 
 #[test]
+fn a_sheet_of_blocks_says_so_without_quoting_a_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("blocks.xlsx");
+    let header = || vec![Some("DF / Type"), Some("Total Converted")];
+    let sheet = sheet_xml(&[
+        header(),
+        vec![Some("Kopi Senja"), Some("=461")],
+        vec![Some("Email"), Some("=314")],
+        vec![Some("WA"), Some("=147")],
+        vec![],
+        header(),
+        vec![Some("Teh Pagi"), Some("=178")],
+        vec![Some("Email"), Some("=126")],
+        vec![Some("WA"), Some("=52")],
+    ]);
+    write_xlsx(&path, &[("Summary", sheet)]);
+
+    let note = note_of(&[&path]);
+
+    assert!(note.contains("BLOCK LAYOUT: the header row repeats on rows 1, 6 of the used area"), "{note}");
+    assert!(note.contains("a stack of 2 blocks of 5 rows"), "{note}");
+    assert!(note.contains("in \"DF / Type\""), "{note}");
+    assert!(!note.contains("Kopi Senja") && !note.contains("Teh Pagi") && !note.contains("Email\""), "{note}");
+}
+
+#[test]
+fn a_sheet_with_one_header_has_no_block_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("plain.xlsx");
+    let sheet =
+        sheet_xml(&[vec![Some("Brand"), Some("Sales")], vec![Some("A"), Some("=1")], vec![Some("B"), Some("=2")]]);
+    write_xlsx(&path, &[("Summary", sheet)]);
+    assert!(!note_of(&[&path]).contains("BLOCK LAYOUT"));
+}
+
+#[test]
 fn an_excel_summary_gives_sheets_header_rows_and_typed_columns() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("summary.xlsx");
@@ -284,7 +320,7 @@ fn a_parquet_file_gives_its_row_count_and_typed_columns_from_the_footer() {
     let path = parquet_fixture("orders.parquet");
     let files = check_example_files(&[path.to_string_lossy().into_owned()]).unwrap();
 
-    let (note, columns) = structure_note_and_columns(&files);
+    let (note, columns, _) = structure_note_and_columns(&files);
 
     assert_eq!(
         note,
@@ -465,7 +501,18 @@ async fn a_build_with_example_files_sends_their_structure_and_the_report_guide()
     let dir = tempfile::tempdir().unwrap();
     let csv = dir.path().join("transactions.csv");
     std::fs::write(&csv, sales_csv(3)).unwrap();
-    let flow = include_str!("../../../fixtures/flows/simple_answer.yaml");
+    // One `file` input for the one attached file: a draft with fewer is sent back.
+    let flow = include_str!("../../../fixtures/flows/simple_answer.yaml")
+        .replace(
+            "        - { variable: question, type: paragraph, required: true, label: Your question }",
+            "        - { variable: question, type: paragraph, required: true, label: Your question }\n        \
+             - { variable: transactions, type: file, required: true, label: Transactions (CSV) }",
+        )
+        .replace(
+            "        - { variable: result, value_selector: [answer_question, text], value_type: string }",
+            "        - { variable: result, value_selector: [answer_question, text], value_type: string }\n        \
+             - { variable: source, value_selector: [start, transactions] }",
+        );
     let mock = Arc::new(MockModel::new(vec![MockModel::text(&format!("Agent name: Sales\n```yaml\n{flow}```\n"))]));
     // OpenAI task agents take the guided path unless the build has example files.
     let builder = BuilderModel {
