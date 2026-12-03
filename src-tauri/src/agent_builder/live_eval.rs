@@ -249,6 +249,8 @@ struct EvalSetup {
     ollama_base_url: String,
     /// With `GRAPHRT_EVAL_PROVIDER=azure`: the connection to save in the database of each run.
     azure: Option<crate::azure_openai::AzureOpenAiSettings>,
+    /// With `GRAPHRT_EVAL_PROVIDER=bedrock`: the connection to save in the database of each run.
+    bedrock: Option<crate::bedrock::BedrockSettings>,
 }
 
 fn eval_setup(model_name: &str) -> EvalSetup {
@@ -270,7 +272,13 @@ fn eval_setup(model_name: &str) -> EvalSetup {
             choice: ModelChoice { provider: ModelProvider::AzureOpenai, name: model_name.to_owned() },
             available_providers: vec!["azure-openai".into()],
         };
-        return EvalSetup { builder, credentials, ollama_base_url: NO_OLLAMA.to_owned(), azure: Some(settings) };
+        return EvalSetup {
+            builder,
+            credentials,
+            ollama_base_url: NO_OLLAMA.to_owned(),
+            azure: Some(settings),
+            bedrock: None,
+        };
     }
     if env_or("GRAPHRT_EVAL_PROVIDER", "ollama") == "openai" {
         let api_key = std::env::var("OPENAI_API_KEY").expect("set OPENAI_API_KEY for GRAPHRT_EVAL_PROVIDER=openai");
@@ -282,7 +290,7 @@ fn eval_setup(model_name: &str) -> EvalSetup {
             choice: ModelChoice { provider: ModelProvider::Openai, name: model_name.to_owned() },
             available_providers: vec!["openai".into()],
         };
-        return EvalSetup { builder, credentials, ollama_base_url: NO_OLLAMA.to_owned(), azure: None };
+        return EvalSetup { builder, credentials, ollama_base_url: NO_OLLAMA.to_owned(), azure: None, bedrock: None };
     }
     if env_or("GRAPHRT_EVAL_PROVIDER", "ollama") == "bedrock" {
         // Amazon Bedrock: AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_REGION from the environment
@@ -294,12 +302,20 @@ fn eval_setup(model_name: &str) -> EvalSetup {
         )
         .unwrap();
         let secret = std::env::var("AWS_SECRET_ACCESS_KEY").expect("set AWS_SECRET_ACCESS_KEY");
+        // The runs of an eval (their model steps) read the key from this store, like the app.
+        credentials.set_api_key(ModelProvider::Bedrock, secret.trim()).unwrap();
         let builder = BuilderModel {
             model: settings.chat_model(secret).unwrap(),
             choice: ModelChoice { provider: ModelProvider::Bedrock, name: model_name.to_owned() },
             available_providers: vec!["bedrock".into()],
         };
-        return EvalSetup { builder, credentials, ollama_base_url: NO_OLLAMA.to_owned(), azure: None };
+        return EvalSetup {
+            builder,
+            credentials,
+            ollama_base_url: NO_OLLAMA.to_owned(),
+            azure: None,
+            bedrock: Some(settings),
+        };
     }
     let base_url = ollama_base_url();
     let model = OpenAiModel::new(OpenAiConfig::new(format!("{base_url}/v1"), None)).unwrap();
@@ -308,7 +324,7 @@ fn eval_setup(model_name: &str) -> EvalSetup {
         choice: ModelChoice { provider: ModelProvider::Ollama, name: model_name.to_owned() },
         available_providers: vec!["ollama".into()],
     };
-    EvalSetup { builder, credentials, ollama_base_url: base_url, azure: None }
+    EvalSetup { builder, credentials, ollama_base_url: base_url, azure: None, bedrock: None }
 }
 
 /// Installs the plugins the scenarios use and publishes them, as the app does at start.
