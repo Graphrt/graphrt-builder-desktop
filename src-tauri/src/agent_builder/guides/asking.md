@@ -20,3 +20,10 @@
   before the lookup.
 - Approval texts and messages show real values through `{{#node.output#}}` references. Never write placeholders
   such as `<area>`, `[name]` or `{business}` for a value the app should fill in.
+- When the job names input data (a list to check, orders to collect, invoices to review) without saying where it
+  comes from, do not pick a source: the first step is a start input the person pastes, and the app asks where the
+  data really comes from (paste, a file, email, an API, a spreadsheet, WhatsApp). When the job or the person names
+  the source, make the first step read from it with the plugin that fits (installed or in the catalog): the
+  plugin then shows in the agent's Needs until it is connected. Never ask about the source twice.
+- Sending is a separate question: offer or ask about a sending channel only when the job says to send something.
+  When it says not to send ("jangan kirim", "do not send"), offer no channel and add no step that sends.

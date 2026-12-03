@@ -29,6 +29,7 @@
 
 mod app_texts;
 mod channels;
+mod data_source;
 pub(crate) mod diff;
 pub mod edit_lock;
 mod example_inputs;
@@ -230,7 +231,15 @@ pub(crate) async fn build_agent_with_model(
     // The builder answers, and the agent speaks, in the language the job is written in.
     let language = language::detect(description);
     // Which app sends is the person's choice: the options when the job leaves it open.
-    let channel_choices = channels::channels_to_choose(description, &channels::available_channels());
+    // A job that says "do not send" gets no sending options at all.
+    let no_sending = data_source::forbids_sending(description);
+    let channel_choices = if no_sending {
+        Vec::new()
+    } else {
+        channels::channels_to_choose(description, &channels::available_channels())
+    };
+    // Where the input data comes from: asked, confirmed or named in the chat's first line.
+    let source = data_source::detect(description, !request.example_files.is_empty());
     log::info!("building a {kind:?} agent with {}/{}", provider_name(builder.choice.provider), builder.choice.name);
     // A local model fills in a small plan and the app writes the document; anything
     // that path does not cover, or does not get a usable plan for, is drafted in full.
@@ -252,14 +261,18 @@ pub(crate) async fn build_agent_with_model(
                 .join(" ");
             let messages = vec![
                 Message::system(prompt::build_system_prompt(&builder.choice, &saved_secret_names(db), &job)),
-                Message::user(with_note(
+                Message::user(with_notes(
                     prompt::build_request(
                         description,
                         kind,
                         attached.as_ref().map(|files| files.note.as_str()),
                         language,
                     ),
-                    channels::request_note(&channel_choices),
+                    [
+                        channels::request_note(&channel_choices),
+                        no_sending.then(data_source::no_sending_note),
+                        data_source::request_note(source),
+                    ],
                 )),
             ];
             report(on_progress, BuildStage::Drafting, "Drafting the steps");
@@ -318,6 +331,7 @@ pub(crate) async fn build_agent_with_model(
     questions.extend(app_questions);
     questions.truncate(MAX_CHAT_QUESTIONS);
     let explanation = extract::with_questions(&explanation, &questions);
+    let explanation = data_source::with_opening_line(&explanation, data_source::opening_line(source, language));
     history::record_build(db, &agent, &explanation);
     report(on_progress, BuildStage::Done, &done_message);
     Ok(agent)
@@ -326,12 +340,9 @@ pub(crate) async fn build_agent_with_model(
 /// Most questions the builder's first reply asks: its own, then the app's.
 const MAX_CHAT_QUESTIONS: usize = 4;
 
-/// `request` followed by `note`, when there is one.
-fn with_note(request: String, note: Option<String>) -> String {
-    match note {
-        Some(note) => format!("{request}\n\n{note}"),
-        None => request,
-    }
+/// `request` followed by each of the `notes` that there is.
+fn with_notes(request: String, notes: impl IntoIterator<Item = Option<String>>) -> String {
+    notes.into_iter().flatten().fold(request, |request, note| format!("{request}\n\n{note}"))
 }
 
 /// `text` ending in a full stop, so another sentence can follow it ("Daily note on Jakarta").
@@ -361,6 +372,26 @@ pub(crate) async fn revise_agent_with_model(
     report(on_progress, BuildStage::Understanding, "Understanding the change");
     let agent = db.get_agent(agent_id)?;
     let before = current_summary(&agent);
+    // A change that names input data without a source asks for it first (once) and changes nothing.
+    let change_language = language::of_change(instruction, &agent.description);
+    let earlier_replies: Vec<String> =
+        db.list_builder_messages(agent_id)?.into_iter().filter_map(|message| message.explanation).collect();
+    if let Some(question) =
+        data_source::revision_question(instruction, &agent.description, &earlier_replies, change_language)
+    {
+        return Ok(RevisionResult {
+            agent,
+            summary: data_source::waiting_summary(change_language).to_owned(),
+            changed_step_ids: Vec::new(),
+            explanation: question,
+        });
+    }
+    // The answer to that question decides the first step.
+    let answered_source = if data_source::was_asked(&earlier_replies) {
+        data_source::answer(instruction)
+    } else {
+        data_source::detect(instruction, false)
+    };
     // Read from the database, never from the draft: the model cannot trust a host.
     let trusted_hosts = db.trusted_lookup_hosts(agent_id)?;
     // The structure of the example files the agent was built from, if any.
@@ -387,11 +418,14 @@ pub(crate) async fn revise_agent_with_model(
                     job.trim_end(),
                     &agent.flow_yaml,
                 )),
-                Message::user(prompt::revision_request(
-                    &agent.flow_yaml,
-                    instruction,
-                    files.as_ref().map(|files| files.note.as_str()),
-                    language::of_change(instruction, &agent.description),
+                Message::user(with_notes(
+                    prompt::revision_request(
+                        &agent.flow_yaml,
+                        instruction,
+                        files.as_ref().map(|files| files.note.as_str()),
+                        change_language,
+                    ),
+                    [data_source::answer_note(answered_source)],
                 )),
             ];
             report(on_progress, BuildStage::Drafting, "Updating the steps");
