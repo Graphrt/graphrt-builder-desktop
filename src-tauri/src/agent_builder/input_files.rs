@@ -70,7 +70,7 @@ fn input_of_file(nodes: &[Json], file: &ExampleFileInfo) -> Option<String> {
 }
 
 /// `flow_yaml` with the `input` of each `excel-csv.read`, `excel-csv.extract_blocks` and
-/// `excel-csv.list_sheets`-free step that names a sheet only one attached workbook has set to the
+/// step that names a sheet only one attached workbook has set to the
 /// input of that workbook, when the step reads it through the input of another attached file.
 /// Returned as it is when nothing is certain: a sheet two workbooks have, an input no file matches.
 pub(super) fn mend_sheet_inputs(flow_yaml: String, files: &[ExampleFileInfo]) -> String {
@@ -97,7 +97,7 @@ pub(super) fn mend_sheet_inputs(flow_yaml: String, files: &[ExampleFileInfo]) ->
         let Some(input) = node.get("input").and_then(Json::as_str).and_then(start_input_of).map(str::to_owned) else {
             continue;
         };
-        let mut owners = files.iter().filter(|file| file.sheets.iter().any(|name| *name == sheet));
+        let mut owners = files.iter().filter(|file| file.sheets.contains(&sheet));
         let (Some(owner), None) = (owners.next(), owners.next()) else { continue };
         // Only when the input is known to stand for another file, so an input no file matches is left alone.
         let Some(current) = file_of_input(&nodes, &input, files) else { continue };
