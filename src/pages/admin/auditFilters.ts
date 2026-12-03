@@ -14,7 +14,7 @@ export interface AuditFilterForm {
 export const emptyAuditFilterForm: AuditFilterForm = { since: '', until: '', actor: '', action: '', outcome: '' }
 
 /** The groups the action filter offers: the prefixes of the events the team server writes. */
-export const auditActionGroups = ['member.', 'invite.', 'secret.', 'project.', 'version.', 'registry.', 'service.', 'auth.'] as const
+export const auditActionGroups = ['workspace.', 'member.', 'invite.', 'secret.', 'project.', 'version.', 'registry.', 'service.', 'auth.'] as const
 
 /** Reads an `AuditOutcome` out of a select's value. */
 export function toAuditOutcome(value: string): '' | AuditOutcome {

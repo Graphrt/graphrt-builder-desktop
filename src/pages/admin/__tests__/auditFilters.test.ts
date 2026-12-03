@@ -1,4 +1,4 @@
-import { emptyAuditFilterForm, isDateRangeBackwards, toAuditOutcome, toAuditQuery } from '../auditFilters'
+import { auditActionGroups, emptyAuditFilterForm, isDateRangeBackwards, toAuditOutcome, toAuditQuery } from '../auditFilters'
 
 describe('toAuditQuery', () => {
   it('leaves empty filters out', () => {
@@ -32,5 +32,11 @@ describe('toAuditOutcome', () => {
   it('knows the three outcomes and nothing else', () => {
     expect(toAuditOutcome('failed')).toBe('failed')
     expect(toAuditOutcome('whatever')).toBe('')
+  })
+})
+
+describe('auditActionGroups', () => {
+  it('offers every group the team server writes, the team itself first', () => {
+    expect(auditActionGroups).toEqual(['workspace.', 'member.', 'invite.', 'secret.', 'project.', 'version.', 'registry.', 'service.', 'auth.'])
   })
 })
