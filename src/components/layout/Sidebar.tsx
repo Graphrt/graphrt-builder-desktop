@@ -8,10 +8,11 @@ import { useConversationCounts } from '@/hooks/useConversations'
 import { usePluginUpdateData } from '@/hooks/usePluginUpdates'
 import { useRunnerStatus, type RunnerStatusFacts } from '@/hooks/useRunnerStatus'
 import { getKindLabel, getProviderName, getStatusDotTone } from '@/lib/agentDisplay'
-import { agentOpenPath, agentPath, connectionsTabPath, routePaths } from '@/routes'
+import { adminTabPath, agentOpenPath, agentPath, connectionsTabPath, routePaths } from '@/routes'
+import { useAdminAccess } from '@/hooks/useAdminAccess'
 import { messages, useT } from '@/i18n'
 
-export type MainNavKey = 'home' | 'inbox' | 'runs' | 'schedule' | 'knowledge' | 'skills' | 'plugins' | 'connections' | 'settings'
+export type MainNavKey = 'home' | 'inbox' | 'runs' | 'schedule' | 'knowledge' | 'skills' | 'plugins' | 'connections' | 'settings' | 'admin'
 
 /**
  * What the "Agents" section of the sidebar shows:
@@ -181,6 +182,18 @@ function PluginUpdateBadge() {
   )
 }
 
+/** Admin, for owners of the team in Graphrt Studio; nobody else (and not the desktop app) gets the link. */
+function AdminNavLink({ isActive }: { isActive: boolean }) {
+  const t = useT().shell.nav
+  const access = useAdminAccess()
+  if (access.status !== 'owner') return null
+  return (
+    <Link to={adminTabPath('overview')} aria-current={isActive ? 'page' : undefined} className={navLinkClassNames(isActive)}>
+      <NavLabel icon="user" label={t.admin} isActive={isActive} />
+    </Link>
+  )
+}
+
 /** Left navigation shared by every in-app screen. The Inbox badge is the live number of chats waiting for you. */
 export function Sidebar({ activeNav, agents = { kind: 'list' }, runnerStatus, inboxCount = 0 }: SidebarProps) {
   const t = useT().shell.nav
@@ -223,6 +236,7 @@ export function Sidebar({ activeNav, agents = { kind: 'list' }, runnerStatus, in
         <Link to={connectionsTabPath('models')} aria-current={activeNav === 'connections' ? 'page' : undefined} className={navLinkClassNames(activeNav === 'connections')}>
           <NavLabel icon="plug" label={t.connections} isActive={activeNav === 'connections'} />
         </Link>
+        <AdminNavLink isActive={activeNav === 'admin'} />
         <Link to={routePaths.settings} aria-current={activeNav === 'settings' ? 'page' : undefined} className={navLinkClassNames(activeNav === 'settings')}>
           <NavLabel icon="settings" label={t.settings} isActive={activeNav === 'settings'} />
         </Link>

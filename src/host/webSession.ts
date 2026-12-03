@@ -16,6 +16,10 @@ export interface StudioSession {
   /** Sent back in `X-CSRF-Token` on every RPC and upload; present when signed in. */
   csrfToken?: string
   user?: StudioUser
+  /** The person's role in the team (`viewer`, `operator`, `owner`), when the server says. */
+  role?: 'viewer' | 'operator' | 'owner'
+  /** The team of this Studio. */
+  team?: string
   /** Where "Sign in with Google" goes: the team server's sign-in, which comes back to the page. */
   loginUrl: string
 }
@@ -44,7 +48,9 @@ export function parseStudioSession(body: unknown): StudioSession {
   const csrfToken = typeof body.csrfToken === 'string' ? body.csrfToken : undefined
   const rawUser = body.user
   const user = isRecord(rawUser) && typeof rawUser.email === 'string' ? { email: rawUser.email, name: typeof rawUser.name === 'string' ? rawUser.name : rawUser.email } : undefined
-  return { signedIn: body.signedIn, csrfToken, user, loginUrl }
+  const role = body.role === 'viewer' || body.role === 'operator' || body.role === 'owner' ? body.role : undefined
+  const team = typeof body.team === 'string' && body.team.length > 0 ? body.team : undefined
+  return { signedIn: body.signedIn, csrfToken, user, role, team, loginUrl }
 }
 
 /**

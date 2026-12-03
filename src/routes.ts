@@ -77,6 +77,33 @@ export function connectionsTabPath(tab: ConnectionsTab, { opensAddForm = false }
   return opensAddForm ? `${path}?${connectionsAddFormParam}=1` : path
 }
 
+/** The Admin page of Graphrt Studio (owners only); it opens the overview. */
+export const adminPath = '/admin'
+
+/** Tabs of the Admin page of Graphrt Studio (owners only), each at its own address. */
+export type AdminTab = 'overview' | 'members' | 'audit'
+
+export const adminTabs: readonly AdminTab[] = ['overview', 'members', 'audit']
+
+/** Route pattern of one Admin tab; `/admin` alone redirects to the overview. */
+export const adminTabPattern = '/admin/:adminTab'
+
+/** Search param of Runs that opens with a status filter (`failed`), e.g. from Admin. */
+export const runsStatusParam = 'status'
+
+/**
+ * Builds the URL of an Admin tab.
+ *
+ * @example
+ * adminTabPath('members') // "/admin/members"
+ */
+export function adminTabPath(tab: AdminTab): string {
+  return adminTabPattern.replace(':adminTab', tab)
+}
+
+/** Runs with only the failed ones (the filter chip "Failed"). */
+export const failedRunsPath = `${routePaths.runs}?${runsStatusParam}=failed`
+
 /** Plugin detail for any plugin of the catalog or installed. */
 export const pluginDetailPattern = '/plugins/:pluginName'
 
