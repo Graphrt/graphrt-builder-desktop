@@ -22,12 +22,21 @@ pub fn install_panic_hook(store: Arc<CrashReportStore>) {
         if !IS_WRITING_REPORT.replace(true) {
             if let Err(error) = store.record_panic(capture_panic_details(panic_info)) {
                 // The logger may be what panicked, so write straight to stderr.
-                eprintln!("graphrt: could not save a crash report: {error}");
+                write_line_ignoring_errors(
+                    &mut std::io::stderr(),
+                    format_args!("graphrt: could not save a crash report: {error}"),
+                );
             }
             IS_WRITING_REPORT.set(false);
         }
         previous_hook(panic_info);
     }));
+}
+
+/// Writes one line and drops any error. `eprintln!` panics when stderr is a closed pipe
+/// (`EPIPE`), and a panic inside a panic hook aborts the process.
+pub(crate) fn write_line_ignoring_errors(sink: &mut impl std::io::Write, message: std::fmt::Arguments<'_>) {
+    let _ = writeln!(sink, "{message}");
 }
 
 fn capture_panic_details(panic_info: &PanicHookInfo<'_>) -> PanicDetails {
@@ -53,6 +62,13 @@ pub fn panic_message(payload: &(dyn Any + Send)) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writing_to_a_closed_pipe_does_not_panic() {
+        let (reader, mut writer) = std::io::pipe().expect("a pipe can be created");
+        drop(reader);
+        write_line_ignoring_errors(&mut writer, format_args!("nobody is listening"));
+    }
 
     #[test]
     fn reads_text_payloads() {
