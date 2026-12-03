@@ -6,7 +6,7 @@ import { noOnlineFeatures, type CompatibilityReport, type DeployOutcome, type De
 import type { FlowInput } from '@/api/types'
 import { getStudioPublishInfo, type StudioPublishInfo } from '@/api/studioPublish'
 import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
-import { Badge, Button, Icon, LinkButton, StatusDot } from '@/components/ui'
+import { Button, Icon, LinkButton } from '@/components/ui'
 import { useAgent } from '@/hooks/useAgent'
 import { useFlowSummary } from '@/hooks/useFlowSummary'
 import { useT } from '@/i18n'
@@ -14,6 +14,7 @@ import { agentPath, routePaths, sampleAgentId } from '@/routes'
 import { awsRegionLabel } from '@/pages/deploy/aws'
 import { CompatibilityChecklist } from '@/pages/deploy/CompatibilityChecklist'
 import { DevelopersDetails } from '@/pages/deploy/DeployDialog'
+import { CopyButton } from '@/pages/deploy/CopyButton'
 import { plainErrorMessage } from '@/pages/deploy/deployDisplay'
 import { DeployProgressView } from '@/pages/deploy/DeployProgress'
 import { memoryRefused } from '@/pages/deploy/ReviewStep'
@@ -96,33 +97,25 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-function CopyButton({ text }: { text: string }) {
+/** A value in a box that scrolls sideways instead of wrapping, with Copy on its right (below it when `block`). */
+function CopyableValue({ label, value, note, block = false }: { label?: string; value: string; note?: string; block?: boolean }) {
   const t = useT().studio.publish
-  const [isCopied, setIsCopied] = useState(false)
-  return (
-    <Button
-      size="sm"
-      variant="secondary"
-      className="w-fit"
-      onClick={() => {
-        void navigator.clipboard?.writeText(text)
-        setIsCopied(true)
-      }}
-    >
-      {isCopied ? t.copied : t.copy}
-    </Button>
-  )
-}
-
-function CopyableValue({ label, value, note }: { label?: string; value: string; note?: string }) {
+  const copy = <CopyButton text={value} label={t.copy} copiedLabel={t.copied} />
   return (
     <div className="flex flex-col gap-1.5">
-      {label && <span className="font-medium text-ink-2">{label}</span>}
-      <code className="rounded-lg bg-subtle px-3 py-2 font-mono text-[12px] break-all whitespace-pre-wrap">{value}</code>
-      <span className="flex flex-wrap items-center gap-2">
-        <CopyButton text={value} />
-        {note && <span className="text-[12px] leading-normal text-muted">{note}</span>}
-      </span>
+      {label && <span className="text-[12px] font-medium text-muted">{label}</span>}
+      {block ? (
+        <>
+          <pre className="m-0 overflow-x-auto rounded-lg bg-subtle px-3 py-2 font-mono text-[12px] leading-[1.6] whitespace-pre">{value}</pre>
+          {copy}
+        </>
+      ) : (
+        <div className="flex items-center gap-2">
+          <code className="min-w-0 flex-1 overflow-x-auto rounded-lg bg-subtle px-3 py-2 font-mono text-[13px] whitespace-nowrap">{value}</code>
+          {copy}
+        </div>
+      )}
+      {note && <span className="text-[12px] leading-normal text-muted">{note}</span>}
     </div>
   )
 }
@@ -208,24 +201,24 @@ function DoneStep({ agentId, agentName, outcome }: { agentId: string; agentName:
   const runsEndpoint = runsEndpointOf(outcome)
   const { data: flow } = useFlowSummary(agentId)
   return (
-    <section aria-label={t.steps.done} className="flex flex-col gap-5">
-      <div className="flex flex-col gap-2">
-        <h2 className="m-0 text-[22px] font-semibold tracking-[-0.3px]">{t.doneTitle(agentName)}</h2>
-        <Badge tone="ok" className="w-fit">
-          <StatusDot tone="ok" /> API
-        </Badge>
-        <span className="leading-normal text-body">{t.doneBody}</span>
+    <section aria-label={t.steps.done} className="flex max-w-[880px] flex-col gap-5">
+      <div className="flex items-start gap-3 rounded-[14px] border border-ok-soft bg-ok-tint p-5">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-ok text-inverse">
+          <Icon name="check" size={18} />
+        </span>
+        <div className="flex flex-col gap-1.5">
+          <h2 className="m-0 text-[20px] font-semibold tracking-[-0.3px] text-ink">{t.doneTitle(agentName)}</h2>
+          <span className="leading-normal text-body">{t.doneBody}</span>
+        </div>
       </div>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,360px),1fr))] gap-3">
-        <Card title={t.address}>
-          <CopyableValue label="POST" value={runsEndpoint} />
-        </Card>
-        <Card title={t.apiKey}>
-          {outcome.apiKey ? <CopyableValue value={outcome.apiKey} note={t.apiKeyOnce} /> : <span className="text-[13px] text-body">{t.apiKeySame}</span>}
-        </Card>
-      </div>
+      <Card title={t.address}>
+        <CopyableValue label="POST" value={runsEndpoint} />
+      </Card>
+      <Card title={t.apiKey}>
+        {outcome.apiKey ? <CopyableValue value={outcome.apiKey} note={t.apiKeyOnce} /> : <span className="text-[13px] text-body">{t.apiKeySame}</span>}
+      </Card>
       <Card title={t.example}>
-        <CopyableValue label="curl" value={curlExampleOf(runsEndpoint, outcome.apiKey, exampleInputsOf(flow?.inputs ?? []))} />
+        <CopyableValue label="curl" block value={curlExampleOf(runsEndpoint, outcome.apiKey, exampleInputsOf(flow?.inputs ?? []))} />
       </Card>
       <div className="flex flex-wrap gap-2">
         <LinkButton to={`${routePaths.runs}?where=online`}>{t.openRuns}</LinkButton>
@@ -301,7 +294,7 @@ export function StudioPublishPage() {
     <AppShell agents={{ kind: 'list', activeAgentId: agentId }}>
       <PageFrame ariaLabel={title} className="gap-5">
         <PageTitleBlock title={title} subtitle={agentName} />
-        <WizardStepper labels={[t.steps.check, t.steps.access, t.steps.done]} activeIndex={stepIndex[screen]} />
+        <WizardStepper labels={[t.steps.check, t.steps.access, t.steps.done]} activeIndex={stepIndex[screen]} isFailed={screen === 'publishing' && deployRun.errorMessage !== null} />
         {screen !== 'publishing' && screen !== 'done' && <DeployReleaseNotice agentId={agentId} needsRelease={needsRelease} />}
         {loadError && (
           <p role="alert" className="m-0 rounded-[12px] border border-danger-line bg-danger-tint px-4 py-3 text-danger-deep">

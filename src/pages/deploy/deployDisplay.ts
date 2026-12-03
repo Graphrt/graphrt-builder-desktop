@@ -65,6 +65,44 @@ export function currentDeployStep(states: StepStates): DeployStep {
   return deployStepOrder.find((step) => states[step] === 'running' || states[step] === 'failed') ?? [...deployStepOrder].reverse().find((step) => states[step] === 'done') ?? 'preparing'
 }
 
+/** What the timeline shows for one step. */
+export type StepView = 'pending' | 'running' | 'done' | 'failed'
+
+/**
+ * Every step's state for the timeline. While it runs the events say it all. After a failure
+ * the step that was running (or, when no event came yet because it failed before the first
+ * one, the first step not done) is the one that failed; later steps stay waiting.
+ *
+ * @example
+ * deployStepViews({ preparing: 'done', secrets: 'running' }, true) // secrets: 'failed'
+ */
+export function deployStepViews(states: StepStates, hasFailed: boolean): Record<DeployStep, StepView> {
+  const views = Object.fromEntries(deployStepOrder.map((step) => [step, states[step] ?? 'pending'])) as Record<DeployStep, StepView>
+  if (!hasFailed) return views
+  const stopped = deployStepOrder.find((step) => views[step] === 'failed') ?? deployStepOrder.find((step) => views[step] !== 'done')
+  if (stopped) views[stopped] = 'failed'
+  return views
+}
+
+/** The step the deploy stopped at, for the failure card; null when every step shows done. */
+export function failedDeployStep(states: StepStates): DeployStep | null {
+  return deployStepOrder.find((step) => deployStepViews(states, true)[step] === 'failed') ?? null
+}
+
+/** The server has no folder it can write the working files to (our own wording, or the OS error). */
+const serverFolderProblem = /(temporary|working) folder/i
+
+/**
+ * A deploy error in plain business words when it is a known server setup problem, else null
+ * (the message is then shown as it is).
+ *
+ * @example
+ * describeDeployFailure('No temporary folder: Permission denied (os error 13)') // 'The server could not set aside a place…'
+ */
+export function describeDeployFailure(rawMessage: string): string | null {
+  return serverFolderProblem.test(rawMessage) ? messages().deploy.deployFailure.serverFolder : null
+}
+
 /** "9 MB" from bytes; null when unknown. */
 export function formatDownloadSize(bytes: number | null): string | null {
   if (bytes === null || bytes <= 0) return null

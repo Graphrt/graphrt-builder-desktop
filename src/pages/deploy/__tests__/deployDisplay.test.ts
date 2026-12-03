@@ -1,4 +1,4 @@
-import { applyDeployEvent, currentDeployStep, deployProgressPercent, describeCliNeed, describeDeploymentStatus, describeTimeAgo, plainErrorMessage } from '../deployDisplay'
+import { applyDeployEvent, currentDeployStep, deployProgressPercent, deployStepViews, describeCliNeed, describeDeployFailure, describeDeploymentStatus, describeTimeAgo, failedDeployStep, plainErrorMessage } from '../deployDisplay'
 import { describeOnlineError, mergeRunsByPlace, toOnlineRunRecord, toPlaceFilter } from '@/pages/runs/onlineRuns'
 
 describe('deploy progress', () => {
@@ -56,5 +56,41 @@ describe('online runs', () => {
     expect(mergeRunsByPlace([local], [online], 'online')).toEqual([online])
     expect(toPlaceFilter('online')).toBe('online')
     expect(toPlaceFilter('elsewhere')).toBe('all')
+  })
+})
+
+describe('deployStepViews', () => {
+  it('shows every step waiting before anything happened and while it runs', () => {
+    expect(deployStepViews({}, false)).toEqual({ preparing: 'pending', secrets: 'pending', starting: 'pending', checking: 'pending' })
+    expect(deployStepViews({ preparing: 'done', secrets: 'running' }, false).secrets).toBe('running')
+  })
+
+  it('marks the running step as the one that failed', () => {
+    const views = deployStepViews({ preparing: 'done', secrets: 'running' }, true)
+    expect(views).toEqual({ preparing: 'done', secrets: 'failed', starting: 'pending', checking: 'pending' })
+  })
+
+  it('marks the first step when it failed before any event came', () => {
+    expect(deployStepViews({}, true).preparing).toBe('failed')
+    expect(failedDeployStep({})).toBe('preparing')
+  })
+
+  it('keeps a step the backend already reported as failed', () => {
+    const views = deployStepViews({ preparing: 'done', secrets: 'done', starting: 'failed' }, true)
+    expect(views.starting).toBe('failed')
+    expect(views.checking).toBe('pending')
+  })
+})
+
+describe('describeDeployFailure', () => {
+  it('explains a server without a writable folder in plain words', () => {
+    const plain = describeDeployFailure('No temporary folder: Permission denied (os error 13) at path "/tmp/.tmptpNJqQ"')
+    expect(plain).not.toBeNull()
+    expect(plain).not.toMatch(/os error|\/tmp/)
+    expect(describeDeployFailure('The app could not make a working folder. /tmp: denied')).toBe(plain)
+  })
+
+  it('leaves other messages alone', () => {
+    expect(describeDeployFailure('The key was refused')).toBeNull()
   })
 })
