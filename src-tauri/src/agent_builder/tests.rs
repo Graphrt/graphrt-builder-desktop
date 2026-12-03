@@ -9,7 +9,7 @@ static NO_TRUSTED_HOSTS: TrustedHosts = TrustedHosts::none();
 
 /// A draft of an agent that trusts no hosts and whose reply proposes none.
 fn no_trust() -> DraftTrust<'static> {
-    DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &[], agents: &[], columns: &[] }
+    DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &[], agents: &[], columns: &[], files: &[] }
 }
 
 const SIMPLE_ANSWER: &str = include_str!("../../fixtures/flows/simple_answer.yaml");
@@ -346,6 +346,35 @@ async fn reply_without_document_is_repaired() {
         mock_builder(&["Sorry, I cannot help.".to_owned(), fenced_reply("Quick answers", SIMPLE_ANSWER)]);
     let agent = build_agent_with_model(&db, &builder, request("Answer a question", None), &|_| {}).await.unwrap();
     assert_eq!(agent.name, "Quick Answers");
+}
+
+#[tokio::test]
+async fn a_reply_without_document_does_not_use_up_a_repair_and_gets_the_last_document_back() {
+    let db = test_database();
+    let (mock, builder) = mock_builder(&[
+        fenced_reply("Broken", INVALID_REFERENCE),
+        "Which sheet should I read?".to_owned(),
+        fenced_reply("Broken again", INVALID_REFERENCE),
+        fenced_reply("Quick answers", SIMPLE_ANSWER),
+    ]);
+    let agent = build_agent_with_model(&db, &builder, request("Answer a question", None), &|_| {}).await.unwrap();
+    assert_eq!(agent.name, "Quick Answers");
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 4);
+    let ask_again = requests[2].messages.last().unwrap().text();
+    assert!(ask_again.contains("no workflow document") && ask_again.contains("invalid-reference"), "{ask_again}");
+    assert!(ask_again.contains("Questions:"), "{ask_again}");
+}
+
+#[tokio::test]
+async fn replies_that_never_hold_a_document_end_the_build_with_that_problem() {
+    let db = test_database();
+    let (_mock, builder) = mock_builder(&["No.".to_owned(), "Still no.".to_owned(), "Nope.".to_owned()]);
+    let result = build_agent_with_model(&db, &builder, request("Answer a question", None), &|_| {}).await;
+    assert!(
+        matches!(&result, Err(AppError::DraftNotValid { problem, .. }) if problem.contains("no workflow document")),
+        "{result:?}"
+    );
 }
 
 #[tokio::test]
@@ -1095,12 +1124,17 @@ fn validate_draft_asks_to_trust_the_host_of_an_untrusted_lookup() {
     assert!(problem.contains(&format!("Trust {WEATHER_HOST} for lookups")), "{problem}");
 
     let proposed = [WEATHER_HOST.to_owned()];
-    let proposing =
-        DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &proposed, agents: &[], columns: &[] };
+    let proposing = DraftTrust {
+        trusted_hosts: &NO_TRUSTED_HOSTS,
+        proposed_hosts: &proposed,
+        agents: &[],
+        columns: &[],
+        files: &[],
+    };
     assert!(validate_draft(&lookup, &builder, &proposing).is_ok(), "a proposed host is the user's decision");
 
     let trusted = weather_trusted();
-    let trusting = DraftTrust { trusted_hosts: &trusted, proposed_hosts: &[], agents: &[], columns: &[] };
+    let trusting = DraftTrust { trusted_hosts: &trusted, proposed_hosts: &[], agents: &[], columns: &[], files: &[] };
     assert!(validate_draft(&lookup, &builder, &trusting).is_ok());
 }
 
@@ -1110,8 +1144,13 @@ fn proposing_a_host_never_excuses_a_write_to_it() {
     let url = format!("https://{WEATHER_HOST}/v1/forecast?q={{{{#start.note#}}}}");
     let write = flow::test_fixtures::weather_lookup("post", &url);
     let proposed = [WEATHER_HOST.to_owned()];
-    let proposing =
-        DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &proposed, agents: &[], columns: &[] };
+    let proposing = DraftTrust {
+        trusted_hosts: &NO_TRUSTED_HOSTS,
+        proposed_hosts: &proposed,
+        agents: &[],
+        columns: &[],
+        files: &[],
+    };
     let problem = validate_draft(&write, &builder, &proposing).unwrap_err();
     assert!(problem.contains("without asking"), "{problem}");
     assert!(!problem.contains("Trust "), "{problem}");

@@ -126,10 +126,10 @@ pub(super) async fn attached_files_note(paths: &[String]) -> AppResult<Option<At
         return Ok(None);
     }
     let files = check_example_files(paths)?;
-    let (note, columns) = tokio::task::spawn_blocking(move || structure_note_and_columns(&files))
+    let (note, columns, files) = tokio::task::spawn_blocking(move || structure_note_and_columns(&files))
         .await
         .map_err(|error| AppError::Internal(format!("could not read the example files: {error}")))?;
-    Ok(Some(AttachedFiles { note, columns }))
+    Ok(Some(AttachedFiles { note, columns, files }))
 }
 
 /// What the builder learns from the example files.
@@ -139,6 +139,19 @@ pub(super) struct AttachedFiles {
     pub note: String,
     /// The column names of the files' tables, for checking the columns a draft names.
     pub columns: Vec<String>,
+    /// Each file's name and, for a workbook, its sheet names, for checking that a draft has one
+    /// input per file and reads each sheet from the file that has it.
+    pub files: Vec<ExampleFileInfo>,
+}
+
+/// An example file as a draft is checked against it: its name and the sheets it has.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ExampleFileInfo {
+    /// The file's own name (no folder).
+    pub name: String,
+    /// Sheet names of a workbook (empty for any other file).
+    #[serde(default)]
+    pub sheets: Vec<String>,
 }
 
 /// File names of the example files at `paths`, for the job words that pick the guides
@@ -155,22 +168,28 @@ fn structure_note(files: &[ExampleFile]) -> String {
 
 /// [`structure_note`] and the column names of the files' tables (sheets, CSV headers,
 /// Parquet schemas).
-fn structure_note_and_columns(files: &[ExampleFile]) -> (String, Vec<String>) {
+fn structure_note_and_columns(files: &[ExampleFile]) -> (String, Vec<String>, Vec<ExampleFileInfo>) {
     let share = MAX_NOTE_BYTES / files.len().max(1);
     let mut columns = Vec::new();
+    let mut infos = Vec::new();
     let note = files
         .iter()
         .enumerate()
-        .map(|(index, file)| cut_to_bytes(&file_section(index + 1, file, &mut columns), share))
+        .map(|(index, file)| {
+            let mut sheets = Vec::new();
+            let section = file_section(index + 1, file, &mut columns, &mut sheets);
+            infos.push(ExampleFileInfo { name: file.name.clone(), sheets });
+            cut_to_bytes(&section, share)
+        })
         .collect::<Vec<_>>()
         .join("\n");
-    (note, columns)
+    (note, columns, infos)
 }
 
-fn file_section(number: usize, file: &ExampleFile, columns: &mut Vec<String>) -> String {
+fn file_section(number: usize, file: &ExampleFile, columns: &mut Vec<String>, sheets: &mut Vec<String>) -> String {
     let name = clean_name(&file.name);
     let body = match file.format {
-        FileFormat::Excel => excel::structure(&file.path, columns),
+        FileFormat::Excel => excel::structure(&file.path, columns, sheets),
         FileFormat::Csv => tabular::structure(&file.path, None, columns),
         FileFormat::Tsv => tabular::structure(&file.path, Some(b'\t'), columns),
         FileFormat::Parquet => parquet::structure(&file.path, columns),
