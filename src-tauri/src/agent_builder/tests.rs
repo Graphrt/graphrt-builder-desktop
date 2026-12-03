@@ -9,7 +9,7 @@ static NO_TRUSTED_HOSTS: TrustedHosts = TrustedHosts::none();
 
 /// A draft of an agent that trusts no hosts and whose reply proposes none.
 fn no_trust() -> DraftTrust<'static> {
-    DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &[], agents: &[], columns: &[] }
+    DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &[], agents: &[], columns: &[], files: &[] }
 }
 
 const SIMPLE_ANSWER: &str = include_str!("../../fixtures/flows/simple_answer.yaml");
@@ -346,6 +346,35 @@ async fn reply_without_document_is_repaired() {
         mock_builder(&["Sorry, I cannot help.".to_owned(), fenced_reply("Quick answers", SIMPLE_ANSWER)]);
     let agent = build_agent_with_model(&db, &builder, request("Answer a question", None), &|_| {}).await.unwrap();
     assert_eq!(agent.name, "Quick Answers");
+}
+
+#[tokio::test]
+async fn a_reply_without_document_does_not_use_up_a_repair_and_gets_the_last_document_back() {
+    let db = test_database();
+    let (mock, builder) = mock_builder(&[
+        fenced_reply("Broken", INVALID_REFERENCE),
+        "Which sheet should I read?".to_owned(),
+        fenced_reply("Broken again", INVALID_REFERENCE),
+        fenced_reply("Quick answers", SIMPLE_ANSWER),
+    ]);
+    let agent = build_agent_with_model(&db, &builder, request("Answer a question", None), &|_| {}).await.unwrap();
+    assert_eq!(agent.name, "Quick Answers");
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 4);
+    let ask_again = requests[2].messages.last().unwrap().text();
+    assert!(ask_again.contains("no workflow document") && ask_again.contains("invalid-reference"), "{ask_again}");
+    assert!(ask_again.contains("Questions:"), "{ask_again}");
+}
+
+#[tokio::test]
+async fn replies_that_never_hold_a_document_end_the_build_with_that_problem() {
+    let db = test_database();
+    let (_mock, builder) = mock_builder(&["No.".to_owned(), "Still no.".to_owned(), "Nope.".to_owned()]);
+    let result = build_agent_with_model(&db, &builder, request("Answer a question", None), &|_| {}).await;
+    assert!(
+        matches!(&result, Err(AppError::DraftNotValid { problem, .. }) if problem.contains("no workflow document")),
+        "{result:?}"
+    );
 }
 
 #[tokio::test]
@@ -916,6 +945,8 @@ async fn a_report_job_is_drafted_in_full_with_the_report_guide_and_its_questions
     .await;
     let checked = validate_draft(&REPORT_FROM_DATA, &builder, &no_trust());
     let unapproved = flow::find_unapproved_sending_steps(&REPORT_FROM_DATA, &TrustedHosts::none());
+    // Read while the catalog the build saw is still published.
+    let pattern = report_job::report_pattern_available();
     crate::plugins::active::publish_catalog(None);
 
     let agent = built.unwrap();
@@ -925,7 +956,6 @@ async fn a_report_job_is_drafted_in_full_with_the_report_guide_and_its_questions
     assert!(requests[0].response_format.is_none());
     let system_prompt = message_text(&requests[0], 0);
     // The report guide and its example come only where this app's graphrt runs the pattern.
-    let pattern = report_job::report_pattern_available();
     assert_eq!(system_prompt.contains("# Example: a monthly report from data files"), pattern);
     assert_eq!(system_prompt.contains("Compute every number with `duckdb.query`"), pattern);
     for needle in [
@@ -1094,12 +1124,17 @@ fn validate_draft_asks_to_trust_the_host_of_an_untrusted_lookup() {
     assert!(problem.contains(&format!("Trust {WEATHER_HOST} for lookups")), "{problem}");
 
     let proposed = [WEATHER_HOST.to_owned()];
-    let proposing =
-        DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &proposed, agents: &[], columns: &[] };
+    let proposing = DraftTrust {
+        trusted_hosts: &NO_TRUSTED_HOSTS,
+        proposed_hosts: &proposed,
+        agents: &[],
+        columns: &[],
+        files: &[],
+    };
     assert!(validate_draft(&lookup, &builder, &proposing).is_ok(), "a proposed host is the user's decision");
 
     let trusted = weather_trusted();
-    let trusting = DraftTrust { trusted_hosts: &trusted, proposed_hosts: &[], agents: &[], columns: &[] };
+    let trusting = DraftTrust { trusted_hosts: &trusted, proposed_hosts: &[], agents: &[], columns: &[], files: &[] };
     assert!(validate_draft(&lookup, &builder, &trusting).is_ok());
 }
 
@@ -1109,8 +1144,13 @@ fn proposing_a_host_never_excuses_a_write_to_it() {
     let url = format!("https://{WEATHER_HOST}/v1/forecast?q={{{{#start.note#}}}}");
     let write = flow::test_fixtures::weather_lookup("post", &url);
     let proposed = [WEATHER_HOST.to_owned()];
-    let proposing =
-        DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &proposed, agents: &[], columns: &[] };
+    let proposing = DraftTrust {
+        trusted_hosts: &NO_TRUSTED_HOSTS,
+        proposed_hosts: &proposed,
+        agents: &[],
+        columns: &[],
+        files: &[],
+    };
     let problem = validate_draft(&write, &builder, &proposing).unwrap_err();
     assert!(problem.contains("without asking"), "{problem}");
     assert!(!problem.contains("Trust "), "{problem}");
@@ -1360,4 +1400,48 @@ fn validate_draft_refuses_invented_file_tools_and_keeps_real_ones() {
     ] {
         assert!(validate_draft(&draft, &builder, &no_trust()).is_ok(), "{draft}");
     }
+}
+
+#[tokio::test]
+async fn a_change_that_adds_a_question_before_a_lookup_gets_a_trust_proposal_and_keeps_the_agents_own_approvals() {
+    let db = test_database();
+    // The agent as built: no question before the search, one before every message.
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Cafe offers".into(),
+            kind: AgentKind::Task,
+            description: CAFE_REQUEST.into(),
+            flow_yaml: cafe_flow_as_built(),
+        })
+        .unwrap();
+    // The change brings the question before the search back, its "cancel" leading to the report.
+    let changed = APPROVAL_LOOP
+        .replace(
+            "    - { source: confirm_search, target: find_cafes, handle: search }",
+            "    - { source: confirm_search, target: find_cafes, handle: search }\n    - { source: confirm_search, target: write_report, handle: cancel }",
+        )
+        .replace("in the same order: {{#each_cafe.output#}}", "in the same order, with each phone: {{#each_cafe.output#}}");
+    let (_mock, builder) =
+        mock_builder(&[format!("I added the phone numbers to the report.\n```yaml\n{changed}```\n")]);
+
+    let result = revise_agent_with_model(&db, &builder, &agent.id, "Also add the phone numbers to the report", &|_| {})
+        .await
+        .unwrap();
+
+    let approvals = needs::approval_ids(&result.agent.flow_yaml);
+    assert_eq!(approvals, ["approve_message"], "{}", result.agent.flow_yaml);
+    assert!(result.explanation.contains("Trust maps.googleapis.com for lookups"), "{}", result.explanation);
+}
+
+#[tokio::test]
+async fn a_change_keeps_a_question_before_a_lookup_the_agent_already_had() {
+    let db = test_database();
+    let agent = create_cafe_agent(&db);
+    let changed = APPROVAL_LOOP.replace("No more than 60 words.", "No more than 40 words.");
+    let (_mock, builder) = mock_builder(&[format!("I shortened the messages.\n```yaml\n{changed}```\n")]);
+
+    let result = revise_agent_with_model(&db, &builder, &agent.id, "Make the messages shorter", &|_| {}).await.unwrap();
+
+    assert_eq!(needs::approval_ids(&result.agent.flow_yaml), ["confirm_search", "approve_message"]);
+    assert!(!result.explanation.contains("Trust "), "{}", result.explanation);
 }

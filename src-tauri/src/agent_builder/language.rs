@@ -207,6 +207,24 @@ pub(crate) fn of_change(instruction: &str, agent_description: &str) -> Language 
 }
 
 impl Language {
+    /// The short code a saved plan keeps: "id", "en", or "" when unknown.
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Language::Indonesian => "id",
+            Language::English => "en",
+            Language::Unknown => "",
+        }
+    }
+
+    /// The language of a [`Self::code`]; anything else is unknown.
+    pub(crate) fn from_code(code: &str) -> Self {
+        match code {
+            "id" => Language::Indonesian,
+            "en" => Language::English,
+            _ => Language::Unknown,
+        }
+    }
+
     /// The language's English name, as the prompts name it.
     pub(crate) fn name(self) -> Option<&'static str> {
         match self {

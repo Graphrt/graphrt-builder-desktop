@@ -2,6 +2,9 @@
 
 use std::path::Path;
 
+#[cfg(feature = "desktop")]
+use tauri::{AppHandle, Manager};
+
 use crate::host::State;
 
 use crate::error::{AppError, AppResult};
@@ -26,6 +29,53 @@ pub async fn inspect_project_folder(
 ) -> AppResult<ProjectSummary> {
     let (plugins, credentials, db) = (state.plugins.clone(), state.credentials.clone(), state.db.clone());
     run_blocking(move || crate::projects::inspect(&folder, main.as_deref(), &plugins, &credentials, &db)).await
+}
+
+/// "From GitHub": a shallow copy of the repository in the app's data folder, giving the
+/// project folder for [`inspect_project_folder`] (see `crate::projects::github`). A wrong
+/// address, a missing sign-in or a repository without a project comes back as
+/// `CloneOutcome::Failed` with a reason the page words; nothing from the repository runs.
+#[crate::host::command]
+pub async fn clone_github_project(
+    app: AppHandle,
+    repository: String,
+    branch: Option<String>,
+    subfolder: Option<String>,
+) -> AppResult<crate::projects::github::CloneOutcome> {
+    use crate::projects::github::{self, CloneOutcome};
+    let source = match github::read_source(&repository, branch.as_deref(), subfolder.as_deref()) {
+        Ok(source) => source,
+        Err(reason) => return Ok(CloneOutcome::Failed { reason, detail: None }),
+    };
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| AppError::Internal(format!("the app's data folder is unknown: {error}")))?;
+    let tools = run_blocking(|| Ok(github::GitTools::find())).await?;
+    Ok(github::clone_project(&source, &data_dir.join(github::GITHUB_PROJECTS_DIR), tools).await)
+}
+
+/// The page no longer needs a GitHub copy it made (the wizard was left, Check could not read
+/// it, or another repository is copied): removes the whole copy holding `folder`, unless an
+/// agent or an installed plugin reads from it. Folders outside the copies folder are never
+/// touched. See `crate::projects::github_cleanup`.
+#[crate::host::command]
+pub async fn discard_github_project(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    folder: String,
+) -> AppResult<crate::projects::github_cleanup::DiscardOutcome> {
+    use crate::projects::{github, github_cleanup};
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| AppError::Internal(format!("the app's data folder is unknown: {error}")))?;
+    let (plugins, db) = (state.plugins.clone(), state.db.clone());
+    run_blocking(move || {
+        let in_use = github_cleanup::folders_in_use(&db, &plugins)?;
+        Ok(github_cleanup::discard_copy(&data_dir.join(github::GITHUB_PROJECTS_DIR), Path::new(&folder), &in_use))
+    })
+    .await
 }
 
 /// Installs one plugin of the project (its folder relative to the project, as the summary

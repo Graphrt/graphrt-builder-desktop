@@ -63,6 +63,8 @@ export interface PluginCatalogEntry {
   source: PluginSource
   /** Who maintains it, e.g. "graphrt" or "Acme Inc.", when the catalog says. */
   publisher: string | null
+  /** Its publisher page's slug (`acme`; `graphrt` for official plugins), or null when it has none. */
+  publisherSlug?: string | null
   /** HTTPS link to its source repository; open it with {@link openPluginRepository}. */
   repositoryUrl: string | null
   /** Installed version, or null when not installed (or installed from this computer). */
@@ -81,6 +83,35 @@ export interface PluginCatalogEntry {
    * updated to that version) until the app is updated. Null or missing when the app is new enough.
    */
   needsNewerApp?: NewerAppNeeded | null
+  /** Why the marketplace deprecated the plugin, when it did. */
+  deprecated?: string | null
+  /** Why the marketplace withdrew (yanked) the installed version, when it did. */
+  installedVersionYanked?: string | null
+  /** The marketplace has more versions (earlier or beta): the plugin page lists them. */
+  otherVersions?: boolean
+  /** How often it was downloaded (marketplace statistics, display only); null without statistics. */
+  downloads?: PluginDownloads | null
+}
+
+/** Download counts of a plugin. Nothing about who downloaded is kept. */
+export interface PluginDownloads {
+  total: number
+  last30Days: number
+}
+
+/** One version the marketplace has of a plugin (the plugin page's Versions list). */
+export interface PluginVersionInfo {
+  version: string
+  /** `beta` for a pre-release. */
+  channel: 'stable' | 'beta'
+  /** Why the version was withdrawn; it cannot be installed. */
+  yanked: string | null
+  /** The version the catalog offers. */
+  latest: boolean
+  /** The newest beta, when newer than the stable version. */
+  latestBeta: boolean
+  /** Installed on this computer. */
+  installed: boolean
 }
 
 /** A plugin needs a newer version of the app than this one. */

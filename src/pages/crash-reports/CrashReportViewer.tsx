@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { getCrashReport } from '@/api/crashReports'
-import { StrokeIcon } from '@/components/ui'
+import { StrokeIcon, joinClassNames, popupBorderClassNames } from '@/components/ui'
 import { useAsyncData } from '@/hooks/useAsyncData'
 import { keepTabFocusInside, useFocusOnOpenAndRestore } from '@/pages/onboarding/useDialogFocusTrap'
 import { messages } from '@/i18n'
@@ -47,7 +47,7 @@ export function CrashReportViewer({ reportId, onClose }: CrashReportViewerProps)
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex max-h-[calc(100vh-48px)] w-full max-w-[720px] flex-col gap-3 rounded-[16px] bg-surface p-5 shadow-[0_24px_64px_rgba(0,0,0,0.3)]"
+        className={joinClassNames('flex max-h-[calc(100vh-48px)] w-full max-w-[720px] flex-col gap-3 rounded-[16px] bg-surface p-5 shadow-[0_24px_64px_rgba(0,0,0,0.3)]', popupBorderClassNames)}
       >
         <div className="flex items-start justify-between gap-3">
           <span className="flex flex-col gap-1">

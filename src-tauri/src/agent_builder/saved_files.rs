@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::file_structure::AttachedFiles;
+use super::file_structure::{AttachedFiles, ExampleFileInfo};
 use crate::error::AppResult;
 use crate::storage::Database;
 
@@ -26,6 +26,10 @@ pub(super) struct SavedFiles {
     /// The files' own names (no folder): job words that pick the report guide.
     #[serde(default)]
     pub file_names: Vec<String>,
+    /// The files' names with their sheets, for the draft checks of a revision. Records saved
+    /// before this existed have none and are read as their file names without sheets.
+    #[serde(default)]
+    pub files: Vec<ExampleFileInfo>,
 }
 
 /// Saves the structure of the example files `agent_id` was built from.
@@ -33,7 +37,12 @@ pub(super) struct SavedFiles {
 /// # Errors
 /// Storage errors.
 pub(super) fn save(db: &Database, agent_id: &str, attached: &AttachedFiles, file_names: Vec<String>) -> AppResult<()> {
-    let saved = SavedFiles { note: attached.note.clone(), columns: attached.columns.clone(), file_names };
+    let saved = SavedFiles {
+        note: attached.note.clone(),
+        columns: attached.columns.clone(),
+        file_names,
+        files: attached.files.clone(),
+    };
     db.set_agent_setting(agent_id, SETTING_KEY, &serde_json::to_value(&saved)?)
 }
 
@@ -46,7 +55,16 @@ pub(super) fn load(db: &Database, agent_id: &str) -> AppResult<Option<SavedFiles
     let Some(value) = db.get_agent_setting(agent_id, SETTING_KEY)? else { return Ok(None) };
     match serde_json::from_value::<SavedFiles>(value) {
         Ok(saved) if saved.note.trim().is_empty() => Ok(None),
-        Ok(saved) => Ok(Some(saved)),
+        Ok(mut saved) => {
+            if saved.files.is_empty() {
+                saved.files = saved
+                    .file_names
+                    .iter()
+                    .map(|name| ExampleFileInfo { name: name.clone(), sheets: Vec::new() })
+                    .collect();
+            }
+            Ok(Some(saved))
+        }
         Err(error) => {
             log::warn!("the saved example file structure of agent {agent_id} is damaged: {error}");
             Ok(None)
@@ -180,10 +198,11 @@ mod tests {
         );
         assert!(user_prompt.contains(&format!("```text\n{note}\n```")), "{user_prompt}");
         let system_prompt = requests[1].messages[0].text();
-        // The report guide applies where this app's graphrt runs the report pattern.
+        // The report guide applies where this app's graphrt runs the report pattern. The
+        // revision saw the report catalog, whose duckdb loads anywhere: `rule-check` decides.
         assert_eq!(
             system_prompt.contains("# Example: a monthly report from data files"),
-            crate::agent_builder::report_job::report_pattern_available(),
+            crate::flow::has_rule_check_node(),
             "the report guide follows the runtime"
         );
     }
@@ -232,8 +251,11 @@ mod tests {
     fn saves_and_loads_the_note_columns_and_file_names() {
         let db = test_database();
         let agent = create_test_agent(&db, "Sales report");
-        let attached =
-            AttachedFiles { note: "File 1: sales.csv\n- columns: Brand (text)".into(), columns: vec!["Brand".into()] };
+        let attached = AttachedFiles {
+            note: "File 1: sales.csv\n- columns: Brand (text)".into(),
+            columns: vec!["Brand".into()],
+            files: Vec::new(),
+        };
 
         save(&db, &agent.id, &attached, vec!["sales.csv".into()]).unwrap();
 

@@ -357,6 +357,25 @@ pub(super) fn repair_request(problem: &str, format_help: &[String]) -> String {
     )
 }
 
+/// The message after a reply that held no workflow document (a question, or only a sentence
+/// about what was fixed). A question to the person goes after the document, under Questions:
+/// the person answers it in the chat, and the build does not wait for it. `previous` is the
+/// last document the model wrote, when there is one.
+pub(super) fn missing_document_request(previous: Option<&str>) -> String {
+    let current = match previous {
+        Some(document) => {
+            format!("\n\nThe last document, to fix and send back whole:\n```yaml\n{}\n```", document.trim_end())
+        }
+        None => String::new(),
+    };
+    format!(
+        "That reply had no workflow document, and the app cannot use a reply without one. Do not ask anything \
+         instead of answering and do not only describe the fix: reply with one short plain sentence, then the \
+         complete workflow document inside one ```yaml fence. If something is unclear, make the best guess in the \
+         document and put the question under `Questions:` after the fence, where the person answers it later.{current}"
+    )
+}
+
 /// First user message for a revision. `files_note` is the structure of the example files
 /// the agent was built from (`saved_files`), fenced after the change as in the build.
 pub(super) fn revision_request(

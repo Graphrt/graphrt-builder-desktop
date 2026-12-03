@@ -276,6 +276,9 @@ macro_rules! for_each_command {
             commands::knowledge::list_knowledge_chunks,
             commands::knowledge::preview_knowledge_retrieval,
             commands::app_settings::get_app_settings,
+            commands::app_update::notify_app_update,
+            commands::app_update::get_update_install_blocker,
+            commands::app_update::open_release_notes_link,
             commands::app_settings::update_app_settings,
             commands::app_settings::export_agents,
             commands::app_settings::delete_all_data,
@@ -381,12 +384,17 @@ macro_rules! for_each_command {
             commands::skills::set_agent_step_skills,
             commands::plugins::list_plugin_catalog,
             commands::plugins::list_plugin_catalog_steps,
+            commands::plugins::list_plugin_versions,
+            commands::plugins::install_plugin_version,
+            commands::plugins::search_plugin_catalog,
             commands::plugins::list_installed_plugins,
             commands::plugins::list_plugin_templates,
             commands::plugins::create_agent_from_plugin_template,
             commands::plugins::install_plugin,
             commands::plugins::install_local_plugin,
             commands::projects::inspect_project_folder,
+            commands::projects::clone_github_project,
+            commands::projects::discard_github_project,
             commands::projects::prepare_project_plugin_environment,
             commands::projects::link_project_plugin,
             commands::projects::import_project,
@@ -573,15 +581,18 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
     // accept the addresses VPN / proxy apps answer with (see `for_official_catalog`).
     let catalog_downloader: Arc<dyn plugins::download::Downloader> =
         Arc::new(plugins::download::HttpsDownloader::for_official_catalog()?);
-    let plugins = Arc::new(plugins::PluginService::new(plugins::PluginServiceConfig {
-        app_data_dir: data_dir.clone(),
-        catalog_url: plugins::DEFAULT_CATALOG_URL.to_owned(),
-        db: db.clone(),
-        credentials: credentials.clone(),
-        node_runtime: node_runtime.clone(),
-        downloader: catalog_downloader,
-        events: Arc::new(plugins::events::TauriPluginEventSink::new(events.clone())),
-    }));
+    let plugins = Arc::new(
+        plugins::PluginService::new(plugins::PluginServiceConfig {
+            app_data_dir: data_dir.clone(),
+            catalog_url: plugins::DEFAULT_CATALOG_URL.to_owned(),
+            db: db.clone(),
+            credentials: credentials.clone(),
+            node_runtime: node_runtime.clone(),
+            downloader: catalog_downloader,
+            events: Arc::new(plugins::events::TauriPluginEventSink::new(events.clone())),
+        })
+        .with_marketplace(plugins::DEFAULT_MARKETPLACE_URL),
+    );
     plugins.activate_installed();
     let whatsapp_web =
         Arc::new(conversations::channels::whatsapp_web::WhatsAppWebService::new(db.clone(), plugins.clone()));
@@ -739,7 +750,7 @@ fn initialize_app_state(app: &tauri::App) -> Result<AppState, Box<dyn std::error
 /// Start-up work nothing on the first screen waits for, run on a blocking thread once
 /// the window is up: pruning old run events (a large delete) and publishing the saved
 /// plugin catalog (signature check and parse of a multi-megabyte file) for the builder.
-pub fn spawn_deferred_startup(state: &AppState) {
+pub fn spawn_deferred_startup(state: &AppState, app_data_dir: std::path::PathBuf) {
     let db = state.db.clone();
     let plugins = state.plugins.clone();
     crate::host::spawn_blocking(move || {
@@ -752,6 +763,8 @@ pub fn spawn_deferred_startup(state: &AppState) {
             Err(error) => log::warn!("could not prune old run events: {error}"),
         }
         plugins.publish_known_catalog();
+        // GitHub copies that never became an agent (a day old, nothing reads them).
+        projects::github_cleanup::sweep_at_startup(&app_data_dir, &db, &plugins);
         log::info!("deferred start-up work took {} ms", started.elapsed().as_millis());
     });
 }
@@ -783,10 +796,11 @@ pub fn run() {
                 app.handle().plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())?;
             }
             let app_state = initialize_app_state(app)?;
-            spawn_deferred_startup(&app_state);
+            spawn_deferred_startup(&app_state, app.path().app_data_dir()?);
             app.manage(app_state);
             commands::agent_graph::emit_edit_state_changes(EventHandle::tauri(app.handle().clone()));
             desktop::setup(app)?;
+            desktop::updater::spawn_check_ticks(app.handle().clone());
             Ok(())
         })
         .on_window_event(desktop::window::handle_window_event)

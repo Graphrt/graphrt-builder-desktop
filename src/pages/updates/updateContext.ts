@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { AvailableUpdate } from '@/api/updates'
+import type { AvailableUpdate, UpdateInstallBlocker } from '@/api/updates'
 import { messages } from '@/i18n'
 
 /** Where the app is with finding and downloading a new version. */
@@ -32,6 +32,8 @@ export type RestartState =
 export interface AppUpdateControls {
   status: UpdateStatus
   restartState: RestartState
+  /** Why this copy cannot install updates (macOS: started from the disk image); null when it can. */
+  installBlocker: UpdateInstallBlocker | null
   /** The version running now; null until read. */
   currentVersion: string | null
   /** Checks now (Settings button). Downloads when automatic download is on. */

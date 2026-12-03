@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { addConnectorSource } from '@/api/knowledgeConnectors'
 import type { ConnectorKind, KnowledgeSource } from '@/api/knowledgeTypes'
-import { Icon, joinClassNames } from '@/components/ui'
+import { Icon, joinClassNames, popupBorderClassNames } from '@/components/ui'
 import { keepTabFocusInside, useFocusOnOpenAndRestore } from '@/pages/onboarding/useDialogFocusTrap'
 import { toError } from '@/lib/errors'
 import { useT } from '@/i18n'
@@ -118,7 +118,7 @@ export function ConnectorWizard({ knowledgeBaseId, initialKind, onClose, onAdded
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="box-border flex max-h-full w-full max-w-[760px] flex-col gap-5 overflow-y-auto rounded-[20px] bg-surface p-6 text-[14px] text-ink shadow-[0_24px_64px_rgba(0,0,0,0.18)]"
+        className={joinClassNames('box-border flex max-h-full w-full max-w-[760px] flex-col gap-5 overflow-y-auto rounded-[20px] bg-surface p-6 text-[14px] text-ink shadow-[0_24px_64px_rgba(0,0,0,0.18)]', popupBorderClassNames)}
       >
         <div className="flex items-center gap-3">
           {step !== 'choose' && <SourceTypeTile type={connectorTileType(draft.kind)} />}

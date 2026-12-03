@@ -27,7 +27,8 @@ function getModelsSection() {
 
 async function openAzureForm() {
   fireEvent.click(await screen.findByRole('button', { name: 'Connect Azure OpenAI' }))
-  return screen.getByRole('form', { name: 'Azure OpenAI key' })
+  // The form opens in a popup, not inside the card: its buttons sit in the popup's footer.
+  return screen.getByRole('dialog', { name: 'Connect Azure OpenAI' })
 }
 
 function fillAzureForm(form: HTMLElement, values: { endpoint?: string; apiKey?: string; deployments?: string }) {
@@ -85,6 +86,10 @@ describe('Azure OpenAI card', () => {
     const setDefaultModelSpy = vi.spyOn(sampleCredentialsBackend, 'setDefaultModel')
     renderModelsTab()
     const form = await openAzureForm()
+    expect(form).toHaveAttribute('aria-modal', 'true')
+    expect(within(form).getByLabelText('Endpoint')).toHaveFocus()
+    // API version stays under a closed "Advanced" until opened.
+    expect(within(form).getByText('Advanced').closest('details')).not.toHaveAttribute('open')
     const connectButton = within(form).getByRole('button', { name: 'Check and connect' })
     expect(connectButton).toBeDisabled()
     fillAzureForm(form, { endpoint: 'https://Acme.openai.azure.com/', apiKey: ' azure-key ', deployments: 'gpt-4o-prod\no4-mini' })
@@ -99,6 +104,7 @@ describe('Azure OpenAI card', () => {
       embeddingDeployment: null,
     })
     expect(screen.queryByRole('form', { name: 'Azure OpenAI key' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     // The key is never shown again, anywhere.
     expect(document.body.textContent).not.toContain('azure-key')
 
@@ -118,6 +124,7 @@ describe('Azure OpenAI card', () => {
     await waitFor(() => expect(within(form).getByRole('alert')).toHaveTextContent('There is no deployment called "missing-one" in this resource.'))
     expect(within(form).getByRole('alert')).not.toHaveTextContent('Azure did not accept this key.')
     expect(screen.getByRole('form', { name: 'Azure OpenAI key' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Connect Azure OpenAI' })).toBeInTheDocument()
   })
 
   it('connects an embedding deployment for knowledge search', async () => {
@@ -137,7 +144,7 @@ describe('Azure OpenAI card', () => {
     const connectSpy = vi.spyOn(sampleCredentialsBackend, 'connectAzureOpenAi')
     renderModelsTab()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Azure OpenAI' }))
-    const form = screen.getByRole('form', { name: 'Azure OpenAI key' })
+    const form = screen.getByRole('dialog', { name: 'Edit Azure OpenAI' })
     expect(within(form).getByLabelText('Endpoint')).toHaveValue('https://acme.openai.azure.com')
     expect(within(form).getByLabelText(/^API key/)).toHaveValue('')
     expect(within(form).getByLabelText(/^API key/)).toHaveAttribute('placeholder', 'Leave empty to keep the saved key')

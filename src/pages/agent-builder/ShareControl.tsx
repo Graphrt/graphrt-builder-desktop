@@ -18,7 +18,7 @@ import {
 import type { AgentCollab, CollabRole, CollabStatus, CollabWorkspace, CollabWorkspaceDetail, InvitePreview } from '@/api/collabTypes'
 import { hasRealBackend } from '@/api/client'
 import type { Agent } from '@/api/types'
-import { Badge, Button, Icon } from '@/components/ui'
+import { Badge, Button, Icon, joinClassNames, popupBorderClassNames } from '@/components/ui'
 import { notifyAgentsChanged } from '@/hooks/useAgents'
 import { messages, useT } from '@/i18n'
 import { describeError } from '@/lib/agentDisplay'
@@ -171,7 +171,7 @@ function ShareDialog({ agent, state, onClose, onChanged }: ShareDialogProps) {
 
   return (
     <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="fixed inset-0 z-50 box-border flex items-start justify-center overflow-y-auto bg-[rgba(24,24,27,0.45)] p-6" onClick={onClose}>
-      <div className="flex w-full max-w-[520px] flex-col gap-4 rounded-2xl bg-surface p-5 shadow-xl" onClick={(event) => event.stopPropagation()}>
+      <div className={joinClassNames('flex w-full max-w-[520px] flex-col gap-4 rounded-2xl bg-surface p-5 shadow-xl', popupBorderClassNames)} onClick={(event) => event.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div className="flex flex-col gap-1">
             <h2 id={titleId} className="m-0 text-[18px] font-semibold">

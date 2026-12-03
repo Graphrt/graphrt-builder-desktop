@@ -172,6 +172,36 @@ impl UiStrings {
         }
     }
 
+    // App updates
+
+    pub fn update_available_title(self, version: &str) -> String {
+        match self.language {
+            UiLanguage::En => format!("graphrt {version} is available"),
+            UiLanguage::Id => format!("Graphrt {version} sudah tersedia"),
+        }
+    }
+
+    pub fn update_available_body(self) -> &'static str {
+        self.pick(
+            "Open graphrt to see what's new and download it.",
+            "Buka Graphrt untuk melihat yang baru dan mengunduhnya.",
+        )
+    }
+
+    pub fn update_ready_title(self, version: &str) -> String {
+        match self.language {
+            UiLanguage::En => format!("graphrt {version} is ready"),
+            UiLanguage::Id => format!("Graphrt {version} siap dipasang"),
+        }
+    }
+
+    pub fn update_ready_body(self) -> &'static str {
+        self.pick(
+            "Restart graphrt to update. Your agents keep their settings.",
+            "Buka ulang Graphrt untuk memperbarui. Pengaturan agent kamu tetap tersimpan.",
+        )
+    }
+
     fn daily_status_label(self, status: DailyStatus) -> &'static str {
         match status {
             DailyStatus::Succeeded => self.pick("succeeded", "berhasil"),

@@ -37,8 +37,9 @@ export function ConnectionCardFooter({ children }: { children: ReactNode }) {
 
 /**
  * One app or AI model on the Connections screen, shaped like the Plugins grid cards: name
- * and a status badge on top, one line of detail, then actions pinned to the bottom. Ones
- * not set up yet offer Connect / Add key there; set-up ones show their `footer`.
+ * and a status badge on top, one line of detail (cut with "…", the full text on hover), then
+ * actions pinned to the bottom. Ones not set up yet offer Connect / Add key there; set-up
+ * ones show their `footer`. Setting up happens in a popup, so a card never changes height.
  */
 export function ConnectionCard({ connection, onSetUp, footer }: ConnectionCardProps) {
   const isAvailable = connection.state === 'available'
@@ -51,7 +52,9 @@ export function ConnectionCard({ connection, onSetUp, footer }: ConnectionCardPr
           {describeStatusLabel(connection)}
         </Badge>
       </div>
-      <p className="m-0 text-[13px] leading-normal text-body">{description}</p>
+      <p title={description} className="m-0 truncate text-[13px] leading-normal text-body">
+        {description}
+      </p>
       {isAvailable ? (
         <ConnectionCardFooter>
           <Button variant="secondary" size="sm" aria-label={`${connection.setupActionLabel} ${connection.name}`} onClick={() => onSetUp(connection.id)}>

@@ -1,8 +1,10 @@
-import { useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui'
 import { getCredentialStoreName } from '@/lib/platform'
 import { describeError } from '@/lib/agentDisplay'
+import { DeployDialog } from '@/pages/deploy/DeployDialog'
 import { messages } from '@/i18n'
+import { DialogError, DialogField, dialogInputClassNames } from './providerDialogParts'
 
 interface ProviderKeyFormProps {
   providerName: string
@@ -13,8 +15,14 @@ interface ProviderKeyFormProps {
   onCancel: () => void
 }
 
-/** Inline card for pasting a model provider key on the Connections screen (21). */
+/**
+ * Popup for pasting a model provider key on the Connections screen (21): "Add OpenAI key" or
+ * "Replace OpenAI key". Saving stores the key in the OS credential store; the caller closes
+ * the popup once it is saved, an error stays inside it.
+ */
 export function ProviderKeyForm({ providerName, isReplacing, onSave, onCancel }: ProviderKeyFormProps) {
+  const t = messages().connections
+  const formId = useId()
   const [apiKey, setApiKey] = useState('')
   const [isSaving, setIsSaving] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -28,43 +36,45 @@ export function ProviderKeyForm({ providerName, isReplacing, onSave, onCancel }:
     try {
       await onSave(apiKey.trim())
     } catch (saveError) {
-      setErrorMessage(messages().connections.couldNotSaveTheKeyReason(describeError(saveError)))
+      setErrorMessage(t.couldNotSaveTheKeyReason(describeError(saveError)))
       setIsSaving(false)
     }
   }
 
+  const footer = (
+    <>
+      <Button variant="ghost" onClick={onCancel}>
+        {t.cancel}
+      </Button>
+      <Button type="submit" form={formId} disabled={!canSave}>
+        {isSaving ? t.saving : t.saveKey}
+      </Button>
+    </>
+  )
+
   return (
-    <form
-      onSubmit={handleSubmit}
-      aria-label={messages().connections.providernameKey(providerName)}
-      className="flex h-full min-w-0 flex-col gap-2.5 rounded-[14px] border border-line-heavy bg-surface p-4 shadow-[0_2px_8px_rgba(0,0,0,0.06)]"
+    <DeployDialog
+      title={isReplacing ? t.replaceProviderKeyTitle(providerName) : t.addProviderKeyTitle(providerName)}
+      onClose={onCancel}
+      footer={footer}
+      initialFocus="firstField"
+      closeOnOverlayClick
     >
-      <div className="flex flex-col gap-0.5">
-        <b className="text-[14px] font-semibold">{providerName}</b>
-        <span className="text-[12px] text-muted">{messages().connections.savedIn}{' '}{getCredentialStoreName()}{messages().connections.neverShownAgain}</span>
-      </div>
-      <input
-        type="password"
-        aria-label={messages().connections.providernameApiKey(providerName)}
-        placeholder={isReplacing ? messages().connections.pasteTheNewKey : messages().connections.pasteYourApiKey}
-        value={apiKey}
-        autoFocus
-        onChange={(event) => setApiKey(event.target.value)}
-        className="box-border h-9 rounded-[9px] border border-line-strong bg-surface px-3 text-[14px] text-ink outline-none focus:border-ink"
-      />
-      {errorMessage && (
-        <span aria-live="polite" className="text-[13px] text-danger">
-          {errorMessage}
-        </span>
-      )}
-      <div className="mt-auto flex justify-end gap-2 border-t border-chip pt-3">
-        <Button variant="ghost" size="sm" onClick={onCancel}>
-          {messages().connections.cancel}
-        </Button>
-        <Button type="submit" size="sm" disabled={!canSave}>
-          {isSaving ? messages().connections.saving : messages().connections.saveKey}
-        </Button>
-      </div>
-    </form>
+      <form id={formId} onSubmit={(event) => void handleSubmit(event)} aria-label={t.providernameKey(providerName)} className="flex flex-col gap-4">
+        <p className="m-0 text-[13px] leading-normal text-muted">{t.providerKeyHint(providerName)}</p>
+        <DialogField label={t.apiKey} hint={`${t.savedIn} ${getCredentialStoreName()}${t.neverShownAgain}`}>
+          <input
+            type="password"
+            aria-label={t.providernameApiKey(providerName)}
+            placeholder={isReplacing ? t.pasteTheNewKey : t.pasteYourApiKey}
+            value={apiKey}
+            autoComplete="off"
+            onChange={(event) => setApiKey(event.target.value)}
+            className={dialogInputClassNames}
+          />
+        </DialogField>
+        {errorMessage && <DialogError problems={[errorMessage]} />}
+      </form>
+    </DeployDialog>
   )
 }

@@ -1,10 +1,12 @@
-import { useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { connectBedrock } from '@/api/credentials'
 import type { BedrockProblem, BedrockSettings } from '@/api/types'
 import { Button } from '@/components/ui'
 import { describeError } from '@/lib/agentDisplay'
 import { getCredentialStoreName } from '@/lib/platform'
+import { DeployDialog } from '@/pages/deploy/DeployDialog'
 import { messages } from '@/i18n'
+import { DialogError, DialogField, dialogInputClassNames, dialogTextAreaClassNames } from './providerDialogParts'
 import { parseDeploymentNames } from './AzureOpenAiForm'
 
 /** Claude Haiku 4.5 and Sonnet 4.6 through their `us.` inference profiles (the backend's defaults). */
@@ -44,16 +46,15 @@ interface BedrockFormProps {
   onCancel: () => void
 }
 
-const inputClassNames = 'box-border h-9 rounded-[9px] border border-line-strong bg-surface px-3 text-[14px] text-ink outline-none focus:border-ink'
-
 /**
- * Inline card for connecting Amazon Bedrock on the AI models tab: AWS region, access key ID,
- * secret access key (kept in the OS credential store, never shown again) and the model IDs.
- * "Check and connect" asks every model one tiny question before anything is saved and words
- * each problem it finds.
+ * Popup for connecting (or editing) Amazon Bedrock on the AI models tab: AWS region, access
+ * key ID, secret access key (kept in the OS credential store, never shown again) and the model
+ * IDs. "Check and connect" asks every model one tiny question before anything is saved and
+ * words each problem it finds inside the popup; the caller closes it once connected.
  */
 export function BedrockForm({ saved, onConnected, onCancel }: BedrockFormProps) {
   const t = messages().connections
+  const formId = useId()
   const [region, setRegion] = useState(saved?.region ?? 'us-east-1')
   const [accessKeyId, setAccessKeyId] = useState(saved?.accessKeyId ?? '')
   const [secret, setSecret] = useState('')
@@ -87,72 +88,48 @@ export function BedrockForm({ saved, onConnected, onCancel }: BedrockFormProps) 
     setIsChecking(false)
   }
 
+  const footer = (
+    <>
+      <Button variant="ghost" onClick={onCancel}>
+        {t.cancel}
+      </Button>
+      <Button type="submit" form={formId} disabled={!canConnect}>
+        {isChecking ? t.bedrockChecking : t.azureConnect}
+      </Button>
+    </>
+  )
+
   return (
-    <form
-      onSubmit={handleSubmit}
-      aria-label={t.providernameKey('Amazon Bedrock')}
-      className="flex h-full min-w-0 flex-col gap-2.5 rounded-[14px] border border-line-heavy bg-surface p-4 shadow-[0_2px_8px_rgba(0,0,0,0.06)]"
+    <DeployDialog
+      title={saved ? t.editProviderTitle('Amazon Bedrock') : t.connectProviderTitle('Amazon Bedrock')}
+      onClose={onCancel}
+      footer={footer}
+      initialFocus="firstField"
+      closeOnOverlayClick
     >
-      <div className="flex flex-col gap-0.5">
-        <b className="text-[14px] font-semibold">Amazon Bedrock</b>
-        <span className="text-[12px] text-muted">{t.bedrockFormHint}</span>
-      </div>
-      <label className="flex flex-col gap-1 text-[12px] font-medium text-body">
-        {t.bedrockRegion}
-        <input type="text" value={region} placeholder="us-east-1" onChange={(event) => setRegion(event.target.value)} className={inputClassNames} />
-      </label>
-      <label className="flex flex-col gap-1 text-[12px] font-medium text-body">
-        {t.bedrockAccessKeyId}
-        <input
-          type="text"
-          value={accessKeyId}
-          placeholder="AKIA…"
-          autoFocus
-          autoComplete="off"
-          onChange={(event) => setAccessKeyId(event.target.value)}
-          className={inputClassNames}
-        />
-      </label>
-      <label className="flex flex-col gap-1 text-[12px] font-medium text-body">
-        {t.bedrockSecretAccessKey}
-        <input
-          type="password"
-          value={secret}
-          placeholder={saved ? t.azureKeepSavedKey : t.pasteYourApiKey}
-          autoComplete="off"
-          onChange={(event) => setSecret(event.target.value)}
-          className={inputClassNames}
-        />
-        <span className="font-normal text-muted">
-          {t.savedIn} {getCredentialStoreName()}
-          {t.neverShownAgain}
-        </span>
-      </label>
-      <label className="flex flex-col gap-1 text-[12px] font-medium text-body">
-        {t.bedrockModels}
-        <textarea
-          value={modelText}
-          rows={3}
-          onChange={(event) => setModelText(event.target.value)}
-          className="box-border rounded-[9px] border border-line-strong bg-surface px-3 py-2 font-mono text-[13px] text-ink outline-none focus:border-ink"
-        />
-        <span className="font-normal text-muted">{t.bedrockModelsHint}</span>
-      </label>
-      {problems.length > 0 && (
-        <ul role="alert" className="m-0 flex list-none flex-col gap-1 p-0 text-[13px] leading-normal text-danger">
-          {problems.map((problem) => (
-            <li key={problem}>{problem}</li>
-          ))}
-        </ul>
-      )}
-      <div className="mt-auto flex justify-end gap-2 border-t border-chip pt-3">
-        <Button variant="ghost" size="sm" onClick={onCancel}>
-          {t.cancel}
-        </Button>
-        <Button type="submit" size="sm" disabled={!canConnect}>
-          {isChecking ? t.bedrockChecking : t.azureConnect}
-        </Button>
-      </div>
-    </form>
+      <form id={formId} onSubmit={(event) => void handleSubmit(event)} aria-label={t.providernameKey('Amazon Bedrock')} className="flex flex-col gap-4">
+        <p className="m-0 text-[13px] leading-normal text-muted">{t.bedrockFormHint}</p>
+        <DialogField label={t.bedrockAccessKeyId}>
+          <input type="text" value={accessKeyId} placeholder="AKIA…" autoComplete="off" spellCheck={false} onChange={(event) => setAccessKeyId(event.target.value)} className={dialogInputClassNames} />
+        </DialogField>
+        <DialogField label={t.bedrockSecretAccessKey} hint={`${t.savedIn} ${getCredentialStoreName()}${t.neverShownAgain}`}>
+          <input
+            type="password"
+            value={secret}
+            placeholder={saved ? t.azureKeepSavedKey : t.pasteYourApiKey}
+            autoComplete="off"
+            onChange={(event) => setSecret(event.target.value)}
+            className={dialogInputClassNames}
+          />
+        </DialogField>
+        <DialogField label={t.bedrockRegion}>
+          <input type="text" value={region} placeholder="us-east-1" spellCheck={false} onChange={(event) => setRegion(event.target.value)} className={dialogInputClassNames} />
+        </DialogField>
+        <DialogField label={t.bedrockModels} hint={t.bedrockModelsHint}>
+          <textarea value={modelText} rows={3} spellCheck={false} onChange={(event) => setModelText(event.target.value)} className={dialogTextAreaClassNames} />
+        </DialogField>
+        {problems.length > 0 && <DialogError problems={problems} />}
+      </form>
+    </DeployDialog>
   )
 }

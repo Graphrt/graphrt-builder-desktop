@@ -89,7 +89,7 @@ enum Addresses {
 /// Hosts of the official plugin catalog: the `catalog` release and plugin releases on
 /// github.com, and the hosts GitHub redirects release downloads to.
 pub const OFFICIAL_CATALOG_HOSTS: &[&str] =
-    &["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"];
+    &["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "plugins.graphrt.com"];
 
 impl Addresses {
     /// The rule for one host name.

@@ -25,7 +25,7 @@ function renderModelsTab() {
 
 async function openBedrockForm() {
   fireEvent.click(await screen.findByRole('button', { name: 'Connect Amazon Bedrock' }))
-  return screen.getByRole('form', { name: 'Amazon Bedrock key' })
+  return screen.getByRole('dialog', { name: 'Connect Amazon Bedrock' })
 }
 
 function fill(form: HTMLElement, values: { accessKeyId?: string; secret?: string; models?: string }) {
@@ -84,6 +84,7 @@ describe('Amazon Bedrock card', () => {
       secretAccessKey: 'aws-secret',
       models: defaultBedrockModels,
     })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(document.body.textContent).not.toContain('aws-secret')
     fireEvent.click(screen.getByRole('button', { name: 'Use Amazon Bedrock by default' }))
     await waitFor(() => expect(setDefaultModelSpy).toHaveBeenCalledWith({ provider: 'bedrock', name: haiku }))

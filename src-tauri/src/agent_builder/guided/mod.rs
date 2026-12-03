@@ -448,6 +448,20 @@ impl Planning<'_> {
             (None, Some(previous)) => previous.job.clone(),
             (None, None) => String::new(),
         };
+        // The titles and buttons the app writes follow the job's language, as the model's do.
+        let language = match (self.description, self.previous) {
+            (Some(description), _) => super::language::detect(description),
+            (None, Some(previous)) => super::language::of_change(self.request, &previous.job),
+            (None, None) => super::language::detect(self.request),
+        };
+        plan.language = language.code().to_owned();
+        for step in &mut plan.steps {
+            if let PlanStep::Write { title, .. } = step {
+                if title == super::app_texts::AppText::WriteTheResult.in_language(Language::English) {
+                    *title = super::app_texts::AppText::WriteTheResult.in_language(language).to_owned();
+                }
+            }
+        }
         if self.description.is_some() {
             let sends = |kind: &str| self.operations.iter().any(|operation| operation.kind == kind && operation.sends);
             // An input for the address to send to is evidence too: llama3.2 planned an
@@ -597,6 +611,7 @@ impl Planning<'_> {
             proposed_hosts: &proposed_hosts,
             agents: &[],
             columns: &[],
+            files: &[],
         };
         let summary = validate_draft(&flow_yaml, self.builder, &trust)?;
         let mut explanation = plan.summary.clone();

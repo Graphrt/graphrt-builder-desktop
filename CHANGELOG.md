@@ -9,20 +9,57 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Schedule dialog: the agent's own name, inputs and saved schedule**: the dialog used to show the Maps demo for every agent (title "Maps leads to WhatsApp", Search for / City / Approval fields) and saved those values into the schedule of whatever agent was being scheduled, so the scheduled runs of any other agent failed with a missing input. It now shows the agent's name and one field per input that agent has (none when it has none), saves only those, opens with the schedule the agent already has (time, days, zone) instead of Weekdays 09:00, updates that schedule instead of adding a second one, and pauses it when you pick By hand.
+- **Report jobs: one input per attached file, block-shaped summary tabs, no lost repair rounds**: a draft built from example files must declare one file input per file and read each Excel sheet through the input of the workbook that has it (before, models forgot a workbook and read its sheet from another file, and the run stopped with "No sheet"). A summary tab made of blocks (the header comes back for every brand or store) is described as such in the file structure, with the SQL pattern to split the blocks. A reply that holds no workflow document (usually a question) is asked for again with the last document and no longer uses up a repair round.
+
+## [0.3.2] - 2026-12-03
+
+The app and Put it online run graphrt 0.12.1.
+
+### Added
+
+- **Told about a new version right away**: the app checks for updates every few hours by the clock, also while its window is closed and the computer slept in between, and again soon after the window comes back. When a version is found (with automatic download off) or is ready to install, a small card says so with **Restart to update** and **Later**, and a system notification says the same; it can be turned off in Settings › Notifications › *A new graphrt version*. Before, the only check after start-up waited six hours of awake time with the window open, and nothing told you outside the window, so a new version showed up only in Settings.
+
+### Fixed
+
+- **Importing a project with rule checks**: a project whose workflows use `rule-check` steps (declarative checks of values, as in report jobs) now imports and runs; before, the app did not know that step and the import stopped at Check. (#250, #261)
+- **GitHub copies that never became an agent no longer pile up**: Import › From GitHub removes its copy when Check cannot read it, when you go back to choose another project or copy another repository, and when you leave the wizard; copies left behind (the app closed mid-import) are removed at start-up once a day old. A copy an agent or an installed plugin reads from is never removed.
+- **"What's new" reads like a page**: the release notes in Settings › Updates show headings, lists, bold text, code and links instead of raw Markdown (`###`, `**`), in a box that scrolls. Links open in the browser, only web addresses become links, and pull request numbers like (#248) link to the change. Nothing in the notes is ever treated as HTML.
+- **macOS: updating graphrt opened from the disk image**: instead of failing with "Read-only file system (os error 30)", the app says to move graphrt to the Applications folder first, open it from there, then update, and does not download an update it cannot install.
+- **AI model setup opens in a popup**: Add key, Replace key, Connect and Edit on Connections › AI models (OpenAI, Anthropic, Google Gemini, DeepSeek, Azure OpenAI, Amazon Bedrock) open one popup with the provider's name, a short hint, labelled fields and Cancel / Save key or Check and connect at the bottom, instead of a form growing inside the card. The cards keep one height, one line of description and their buttons in one row; a tall popup (Azure OpenAI) scrolls inside, and what Azure or AWS refused is shown in the popup, which closes once connected. Escape, the close button or a click beside the popup cancel it. (#260)
+- **Popups have a teal edge**: every popup (Connect, AI model keys, Schedule, Share, the welcome tour, knowledge connectors, WhatsApp pairing, crash reports, the live browser view) gets a thin border in the brand teal, in the light and the dark theme. (#260)
+- **The rest of an Indonesian agent is Indonesian too**: the steps and buttons the app itself adds (the question before sending and its Approve / Skip buttons, "Keep the first part of what was found", a chatbot's reply and hand-over steps, a step the model left untitled such as "Ask me before continuing") follow the language of the job; English jobs are unchanged. (#252)
+- **Changes typed in the chat no longer add a question before a read-only lookup**: like a new agent, the builder proposes trusting the host once instead; questions the agent already had stay. A lookup on a well-known public API (Google, Wikipedia, Open-Meteo) gets the Trust proposal instead of a repair round. (#252)
+- **Fewer "could not write a working agent" with small models**: shapes gpt-4o-mini kept repeating after every repair request are now mended by the app (graph references inside a text template, an iteration body wired from its container or leading out of it, dotted or numbered selectors, a question edge without its action, a text with a colon breaking the document), invented `example-…` addresses are sent back like `api.example.com`, and a selector that names no step is explained in plain words. Measured on the owner's Indonesian job and its follow-up change: builds 6/6 and follow-up changes 6/6, Indonesian 3/3 each (#252)
+
+### Changed
+
+- **Plugins come from the plugin marketplace**: the plugin catalog is read from plugins.graphrt.com and checked with the same code as the graphrt CLI (a signed head that has not expired and never goes back in time, and files that match it); a plugin version that was withdrawn is never listed, so updates skip it. When the marketplace cannot be reached, the app uses the static catalog as before. (#264)
+- **An older plugin catalog is refused**: a signed catalog that is older than the newest one the app has seen is not accepted (it could bring back a withdrawn plugin version); the saved copy is used and the error shown. (#257)
+- **Graphrt runtime**: the app and Put it online run graphrt 0.12.1.
+
+## [0.3.1] - 2026-12-02
+
+The app and Put it online run graphrt 0.11.0.
+
 ### Added
 
 - **The builder speaks your language and asks instead of guessing**: a job written in Indonesian gets the builder's reply, the agent's name, step titles, approval texts and the prompts of its model steps in Indonesian, so what the agent writes is Indonesian too; changes typed in the chat keep that language (technical names such as `WEBSITE_URL` stay as they are). When a job reaches out to people without saying through which app, or names one that several plugins cover (WhatsApp Web and WhatsApp Cloud API), the builder asks which, with how they differ, instead of picking one; it also asks about each key a step needs. A draft that still does not work after the fixes ends with the builder's own explanation and a question in your language instead of a dead end. (#248)
+- **Import a project from GitHub**: Home › Agents › Import has *From GitHub* next to *From this computer*. Paste `https://github.com/owner/repo`, `owner/repo` or a link to a branch or folder (`…/tree/main/projects/sales`), optionally pick a branch and a folder inside the repository; the app makes a shallow copy in its data folder and goes on to the same Check and Import steps. Private repositories use the GitHub sign-in already on the computer (Git's credential helpers or the GitHub CLI); the app never asks for a token and stores none. Nothing from the repository runs while it is copied (no hooks, submodules, LFS filters; symbolic links stay plain files). A wrong address, a missing sign-in, a missing branch or folder, a repository without graphrt.yaml or workflow files, a missing Git or no network each get a plain message, with Git's own words underneath.
+- **A clearer Import page**: one wizard card with the same "Step 1 of 3" progress bar as the welcome wizard, a clear loading line while the project is copied or read, errors inside the step they belong to, and Back / Import at the bottom of the Check step.
 - **Plain settings in Needs**: a value an agent needs that is not a secret (a website address, a city) is typed in a visible field and saved with the agent as a new version, not in the keychain. A website the job already names is filled in by the builder. (#248)
+- **Plugins built for each computer**: a catalog plugin with native parts (such as DuckDB) can publish one build per platform, and the app installs the one made for this computer (Windows, macOS on Apple silicon or Intel, Linux on x64 or Arm), checked like every plugin download. When there is no build for this computer the install stops and says which platform is missing and which builds exist (#242).
+
+### Changed
+
+- **The app and Put it online use graphrt 0.11.0**: AI steps with backup models now switch even when the main model has settings only its own service knows (graphrt#265), and Claude Haiku 4.5, Sonnet 4.5 and 4.6 no longer refuse a step that sets both temperature and top_p (graphrt#266). The graphrt crates are pinned to the `v0.11.0` tag.
 
 ### Fixed
 
 - "Setiap jam 10 pagi" / "every day at 10 am" schedules the agent daily at 10:00 instead of every hour, and the schedule sentence follows the job's language. (#248)
 - New agents no longer get a question nobody asked for before a read-only lookup ("Confirm business scraping"): the builder proposes trusting the host once instead. Finding businesses uses Google Places with its key, which shows in Needs, instead of an invented scraping address. (#248)
-
-- **Plugins built for each computer**: a catalog plugin with native parts (such as DuckDB) can publish one build per platform, and the app installs the one made for this computer (Windows, macOS on Apple silicon or Intel, Linux on x64 or Arm), checked like every plugin download. When there is no build for this computer the install stops and says which platform is missing and which builds exist (#242).
-
-### Fixed
-
 - **Plugin runtime download behind a VPN or DNS filter**: the one-time Node.js download failed with "error sending request" on computers whose VPN, proxy app ("fake IP" mode) or DNS filter answers with private addresses, while the AI models still worked. That download comes only from the pinned nodejs.org address and is checked against its pinned checksum, so it now connects wherever the computer's DNS points. Failed downloads now say the full reason (for example a DNS, connection or certificate error) instead of only "error sending request" (#246).
 - **Plugin installs and updates behind a VPN or DNS filter**: the official plugin catalog (its GitHub release hosts) now downloads on computers whose VPN, proxy app or DNS filter answers with private addresses, like the plugin runtime. The catalog index is signed with a built-in key and every plugin, skill and detail file is checked against the sha256 in it; other hosts still need public addresses, and a refused one says why (#247).
 
@@ -317,7 +354,9 @@ The first release of Graphrt Desktop, for Apple silicon Macs, signed with Develo
 - **Local crash reports, no telemetry**: scrubbed reports stay on this computer until you choose to share one. (#35)
 - **Windows and Linux support in the app** (wording, keychain, tray, keeping the computer awake). This release ships for Apple silicon Macs only; Linux builds start with 0.1.5. (#32)
 
-[Unreleased]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.1...v0.3.2
+[0.3.1]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.1.8...v0.2.0

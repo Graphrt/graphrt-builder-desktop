@@ -36,6 +36,7 @@ pub mod events;
 pub(crate) mod host;
 mod icons;
 mod install;
+pub(crate) mod marketplace;
 pub mod models;
 pub(crate) mod operations;
 mod optional_settings;
@@ -61,7 +62,7 @@ pub mod tool_approvals;
 pub(crate) mod tests;
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
@@ -73,6 +74,7 @@ use display_name::resolve_display_name;
 use download::{require_https, Downloader, ProgressCallback};
 use events::PluginEventSink;
 use host::{build_snapshot, HostInputs, PluginSnapshot, PluginState, SharedSnapshot};
+pub use marketplace::DEFAULT_MARKETPLACE_URL;
 use models::{
     InstallRecord, InstalledPlugin, McpServerSummary, PluginActionResult, PluginEvent, PluginInstallStage,
     PluginPermissions, PluginTemplateInfo, SettingDeclaration,
@@ -97,6 +99,8 @@ const CATALOG_CACHE_FILE_NAME: &str = "plugin-catalog.json";
 const CATALOG_V2_CACHE_FILE_NAME: &str = "plugin-catalog-v2.json";
 /// Written once a v2 index was fetched: v1 is never used again (see `catalog_fetch.rs`).
 const CATALOG_V2_MARKER_FILE_NAME: &str = "plugin-catalog-v2.seen";
+/// The newest `generated_at` accepted per catalog index (rollback protection).
+const CATALOG_NEWEST_SEEN_FILE_NAME: &str = "plugin-catalog-newest.json";
 /// Largest plugin tarball accepted.
 const MAX_TARBALL_BYTES: u64 = 256 * 1024 * 1024;
 const CATALOG_TIMEOUT: Duration = Duration::from_secs(20);
@@ -114,25 +118,40 @@ struct InstallMode {
     permission_limit: Option<install::PermissionLimit>,
     /// Sends `install_progress` events (off for background updates).
     reports_progress: bool,
+    /// A version the marketplace pins (an earlier or a beta one) instead of the catalog's current.
+    version: Option<String>,
 }
 
 impl InstallMode {
     /// The user started an update on screen (Update on the plugin card).
     fn user_update() -> Self {
-        Self { permission_limit: None, reports_progress: true }
+        Self { permission_limit: None, reports_progress: true, version: None }
     }
 
     /// The user approved `permissions` on screen (install card, builder requirement card):
     /// a manifest asking for more is refused.
     fn approved(permissions: PluginPermissions) -> Self {
         let origin = install::PermissionLimitOrigin::UserApproval;
-        Self { permission_limit: Some(install::PermissionLimit { permissions, origin }), reports_progress: true }
+        Self {
+            permission_limit: Some(install::PermissionLimit { permissions, origin }),
+            reports_progress: true,
+            version: None,
+        }
     }
 
     /// An update the user did not approve one by one: no new permissions, no progress.
     fn within(permissions: PluginPermissions) -> Self {
         let origin = install::PermissionLimitOrigin::InstalledVersion;
-        Self { permission_limit: Some(install::PermissionLimit { permissions, origin }), reports_progress: false }
+        Self {
+            permission_limit: Some(install::PermissionLimit { permissions, origin }),
+            reports_progress: false,
+            version: None,
+        }
+    }
+
+    /// [`InstallMode::approved`] for one marketplace version.
+    fn approved_version(permissions: PluginPermissions, version: &str) -> Self {
+        Self { version: Some(version.to_owned()), ..Self::approved(permissions) }
     }
 }
 
@@ -190,6 +209,13 @@ pub struct PluginService {
     /// This app's version, compared with a catalog entry's `min_app_version`
     /// (see [`app_requirement`]); tests set another one.
     app_version: String,
+    /// The plugin marketplace read before the static index (see [`marketplace`]); `None`
+    /// reads only the static index.
+    marketplace: Option<marketplace::MarketplaceSource>,
+    /// The last verified marketplace head (fetched or saved): yanks, deprecations, versions.
+    marketplace_head: Mutex<Option<graphrt_plugin::marketplace::Head>>,
+    /// Download counts per plugin from the marketplace (`/v1/stats`, unsigned display data).
+    marketplace_downloads: Mutex<std::collections::HashMap<String, marketplace::DownloadCounts>>,
 }
 
 impl std::fmt::Debug for PluginService {
@@ -210,6 +236,16 @@ impl PluginService {
         Self::with_catalog_keys(config, catalog_signature::CatalogKeys::built_in())
     }
 
+    /// Reads the catalog from the plugin marketplace at `base_url` first (the static index
+    /// stays the fallback), and allows its `/blobs/` for icons and detail files.
+    pub(crate) fn with_marketplace(mut self, base_url: &str) -> Self {
+        let app_data_dir = self.catalog_files.v2.parent().map(Path::to_path_buf).unwrap_or_default();
+        let source = marketplace::MarketplaceSource::new(base_url, &app_data_dir);
+        self.catalog_files.asset_prefixes.push(source.blob_prefix());
+        self.marketplace = Some(source);
+        self
+    }
+
     /// The same service as an app of `app_version` would run it.
     #[cfg(test)]
     pub(crate) fn with_app_version(mut self, app_version: &str) -> Self {
@@ -227,7 +263,8 @@ impl PluginService {
                 v1: config.app_data_dir.join(CATALOG_CACHE_FILE_NAME),
                 v2: config.app_data_dir.join(CATALOG_V2_CACHE_FILE_NAME),
                 v2_marker: config.app_data_dir.join(CATALOG_V2_MARKER_FILE_NAME),
-                asset_prefix: catalog::release_asset_prefix(&config.catalog_url),
+                newest_seen: config.app_data_dir.join(CATALOG_NEWEST_SEEN_FILE_NAME),
+                asset_prefixes: catalog::release_asset_prefix(&config.catalog_url).into_iter().collect(),
                 keys: catalog_keys,
             },
             details: Arc::new(details::DetailStore::new(
@@ -255,6 +292,9 @@ impl PluginService {
             changes: tokio::sync::Mutex::new(()),
             publishes_globally: Arc::new(AtomicBool::new(false)),
             app_version: app_requirement::APP_VERSION.to_owned(),
+            marketplace: None,
+            marketplace_head: Mutex::new(None),
+            marketplace_downloads: Mutex::new(std::collections::HashMap::new()),
         };
         service.catalog_files.remove_obsolete_v1();
         service.reload();
@@ -821,8 +861,7 @@ impl PluginService {
         }?;
         require_https(&icon_url).ok()?;
         // Install records written before the host check may hold any https link.
-        let prefix = self.catalog_files.asset_prefix.as_deref()?;
-        catalog::is_under_prefix(&icon_url, prefix).then_some(icon_url)
+        catalog::AssetPrefixes(&self.catalog_files.asset_prefixes).allows(&icon_url).then_some(icon_url)
     }
 
     async fn download_icon(&self, icon_url: &str) -> AppResult<Vec<u8>> {
@@ -865,6 +904,22 @@ impl PluginService {
         result
     }
 
+    /// Installs (or switches an installed plugin to) one version the marketplace pins: an
+    /// earlier one or a beta. A yanked version is refused. Auto-update later only moves it to a
+    /// newer stable version.
+    ///
+    /// # Errors
+    /// `NotFound` when the marketplace is not in use or does not pin it, `InvalidInput` when it
+    /// was yanked; otherwise as [`PluginService::install`].
+    pub async fn install_version(
+        &self,
+        name: &str,
+        version: &str,
+        approved: &PluginPermissions,
+    ) -> AppResult<InstalledPlugin> {
+        self.install_with(name, &InstallMode::approved_version(approved.clone(), version)).await
+    }
+
     /// Reinstalls an installed plugin from the catalog's current version.
     ///
     /// # Errors
@@ -882,7 +937,10 @@ impl PluginService {
                 "plugin {name} was installed from a folder or archive on this computer; remove it before installing the catalog version"
             )));
         }
-        let entry = self.catalog_entry(name).await?;
+        let entry = match &mode.version {
+            Some(version) => self.marketplace_entry(name, version).await?,
+            None => self.catalog_entry(name).await?,
+        };
         if let Some(needed) = app_requirement::newer_app_needed(entry.min_app_version.as_deref(), &self.app_version) {
             log::info!(
                 "plugin {name} {} needs a newer app ({:?}); nothing was downloaded",

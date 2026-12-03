@@ -25,6 +25,7 @@ const KEY_KEEP_AWAKE_ONLY_ON_POWER: &str = "app.keep_awake_only_on_power";
 const KEY_MISSED_RUN_POLICY: &str = "app.missed_run_default_policy";
 const KEY_NOTIFY_ON_CHAT_HANDOFF: &str = "app.notify_on_chat_handoff";
 const KEY_NOTIFY_DAILY_SUMMARY: &str = "app.notify_daily_summary";
+const KEY_NOTIFY_ON_UPDATE: &str = "app.notify_on_update";
 const KEY_RUN_HISTORY_RETENTION_DAYS: &str = "app.run_history_retention_days";
 const KEY_AUTO_DOWNLOAD_UPDATES: &str = "app.auto_download_updates";
 const KEY_AUTO_UPDATE_PLUGINS: &str = "app.auto_update_plugins";
@@ -63,6 +64,8 @@ pub struct AppSettings {
     pub notify_on_chat_handoff: bool,
     /// One notification at 18:00 summarizing the runs of the last 24 hours.
     pub notify_daily_summary: bool,
+    /// Notify when a new graphrt version is found (automatic download off) or is ready to install.
+    pub notify_on_update: bool,
     /// Days the event logs (step-by-step history) of finished runs are kept;
     /// `None` keeps them forever. Applied at start-up and when changed.
     pub run_history_retention_days: Option<u32>,
@@ -95,6 +98,7 @@ impl Default for AppSettings {
             missed_run_default_policy: MissedRunPolicy::RunOnce,
             notify_on_chat_handoff: false,
             notify_daily_summary: false,
+            notify_on_update: true,
             run_history_retention_days: Some(DEFAULT_RUN_HISTORY_RETENTION_DAYS),
             auto_download_updates: true,
             auto_update_plugins: true,
@@ -121,6 +125,7 @@ impl AppSettings {
             missed_run_default_policy: read_policy(db, defaults.missed_run_default_policy)?,
             notify_on_chat_handoff: read_flag(db, KEY_NOTIFY_ON_CHAT_HANDOFF, defaults.notify_on_chat_handoff)?,
             notify_daily_summary: read_flag(db, KEY_NOTIFY_DAILY_SUMMARY, defaults.notify_daily_summary)?,
+            notify_on_update: read_flag(db, KEY_NOTIFY_ON_UPDATE, defaults.notify_on_update)?,
             run_history_retention_days: read_retention(db, defaults.run_history_retention_days)?,
             auto_download_updates: read_flag(db, KEY_AUTO_DOWNLOAD_UPDATES, defaults.auto_download_updates)?,
             auto_update_plugins: read_flag(db, KEY_AUTO_UPDATE_PLUGINS, defaults.auto_update_plugins)?,
@@ -158,6 +163,7 @@ impl AppSettings {
             (KEY_KEEP_AWAKE_ONLY_ON_POWER, self.keep_awake_only_on_power),
             (KEY_NOTIFY_ON_CHAT_HANDOFF, self.notify_on_chat_handoff),
             (KEY_NOTIFY_DAILY_SUMMARY, self.notify_daily_summary),
+            (KEY_NOTIFY_ON_UPDATE, self.notify_on_update),
             (KEY_AUTO_DOWNLOAD_UPDATES, self.auto_download_updates),
             (KEY_AUTO_UPDATE_PLUGINS, self.auto_update_plugins),
             (KEY_DEVELOPER_MODE, self.developer_mode),
@@ -268,6 +274,7 @@ mod tests {
             missed_run_default_policy: MissedRunPolicy::Skip,
             notify_on_chat_handoff: true,
             notify_daily_summary: true,
+            notify_on_update: false,
             run_history_retention_days: None,
             auto_download_updates: false,
             auto_update_plugins: false,
@@ -329,6 +336,15 @@ mod tests {
         let manual = AppSettings { auto_download_updates: false, ..AppSettings::default() };
         manual.save(&database).unwrap();
         assert!(!AppSettings::load(&database).unwrap().auto_download_updates);
+    }
+
+    #[test]
+    fn new_versions_are_notified_until_switched_off() {
+        let database = test_database();
+        assert!(AppSettings::load(&database).unwrap().notify_on_update);
+        let quiet = AppSettings { notify_on_update: false, ..AppSettings::default() };
+        quiet.save(&database).unwrap();
+        assert!(!AppSettings::load(&database).unwrap().notify_on_update);
     }
 
     #[test]

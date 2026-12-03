@@ -296,6 +296,21 @@ pub(crate) fn check_before_run(flow_yaml: &str) -> AppResult<()> {
 }
 
 impl PluginService {
+    /// The project folders the installed linked plugins load from (GitHub copies holding one
+    /// are never removed, see `projects::github_cleanup`).
+    ///
+    /// # Errors
+    /// A link file that cannot be read: its folder is unknown, so the caller removes nothing.
+    pub fn linked_project_folders(&self) -> AppResult<Vec<PathBuf>> {
+        let mut folders = Vec::new();
+        for dir in super::host::plugin_dirs(&self.plugins_dir) {
+            if let Some(link) = read_link(&dir).map_err(AppError::Internal)? {
+                folders.push(link.folder);
+            }
+        }
+        Ok(folders)
+    }
+
     /// Installs the plugin in `folder` (a project's plugin folder) as a link to that folder,
     /// approving its files as they are now (see the module docs). Linking it again approves the
     /// current files. Refused while a plugin of the same name is installed from the catalog.

@@ -70,7 +70,12 @@ pub fn json_text(value: &Json) -> Option<String> {
 }
 
 pub fn usage_delta(prompt_tokens: u64, completion_tokens: u64) -> ChatDelta {
-    ChatDelta::Usage(Usage { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens })
+    ChatDelta::Usage(Usage {
+        prompt_tokens,
+        completion_tokens,
+        total_tokens: prompt_tokens + completion_tokens,
+        ..Default::default()
+    })
 }
 
 /// The first of `fields` holding a number (CLIs spell token counts differently).

@@ -91,7 +91,12 @@ mod tests {
         }
         let price = registry.price("openai", "gpt-4o-mini").expect("listed");
         // 1 000 input and 1 000 output tokens: 0.00015 + 0.0006 dollars = 750 micro-dollars.
-        let usage = graphrt_core::Usage { prompt_tokens: 1_000, completion_tokens: 1_000, total_tokens: 2_000 };
+        let usage = graphrt_core::Usage {
+            prompt_tokens: 1_000,
+            completion_tokens: 1_000,
+            total_tokens: 2_000,
+            ..Default::default()
+        };
         assert_eq!(price.cost_micros(&usage), 750);
         assert!(has_list_price("anthropic", "claude-haiku-5-5"));
         assert!(has_list_price("bedrock", crate::bedrock::DEFAULT_MODELS[0]));
