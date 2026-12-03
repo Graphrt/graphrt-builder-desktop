@@ -828,6 +828,7 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         example_inputs::example_inputs_problem(flow_yaml, trust.files),
         sql_checks::sql_columns_problem(flow_yaml, trust.files),
         sql_checks::personal_columns_left_open(flow_yaml, trust.files),
+        sql_checks::value_read_without_closing_sql(flow_yaml),
         sql_checks::facts_without_pii_check(flow_yaml),
         sql_checks::facts_without_error_rule(flow_yaml),
     ]
