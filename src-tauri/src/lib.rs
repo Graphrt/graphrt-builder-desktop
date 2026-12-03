@@ -57,6 +57,8 @@ pub mod linux_display;
 pub mod live_view;
 pub mod local_cli;
 mod local_model;
+#[cfg(feature = "desktop")]
+mod logging;
 pub mod mcp;
 pub mod memory;
 pub mod model_catalog;
@@ -794,7 +796,7 @@ pub fn run() {
             // First, so a panic while the rest starts up is reported too.
             crash_reports::install(app)?;
             if cfg!(debug_assertions) {
-                app.handle().plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())?;
+                app.handle().plugin(crate::logging::plugin())?;
             }
             let app_state = initialize_app_state(app)?;
             spawn_deferred_startup(&app_state, app.path().app_data_dir()?);
