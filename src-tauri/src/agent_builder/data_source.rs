@@ -297,23 +297,15 @@ pub(super) fn with_opening_line(explanation: &str, line: Option<String>) -> Stri
 pub(super) fn request_note(source: Source) -> Option<String> {
     match source {
         Source::None => None,
-        Source::Open => Some(
-            "Data source: the job names input data but not where it comes from, and the app asks the person. Do not \
-             ask about it yourself and do not pick a service: draft the first step as a start input the person \
-             pastes each run, and do not offer or suggest any other source in your reply."
+        // Short on purpose: a longer note made the model give up on the document now and then.
+        Source::Open | Source::Paste => Some(
+            "Data source: the person pastes the data each run (a start input with a clear label, used by the steps). \
+             The app asks about the source itself: leave it out of your reply."
                 .to_owned(),
         ),
-        Source::Paste => Some(
-            "Data source: the person pastes the data each run, so the first step is a start input for it. The app \
-             confirms the source in the chat: do not ask about it or suggest other sources in your reply."
-                .to_owned(),
+        Source::Named(_) => Some(
+            "Data source: the job names it. The app confirms it in the chat: leave it out of your reply.".to_owned(),
         ),
-        Source::Named(kind) => Some(format!(
-            "Data source: the job names it ({}). Make the first step read from it: {}. Do not ask where the data \
-             comes from.",
-            kind.label(Language::English),
-            kind.step_hint()
-        )),
     }
 }
 
@@ -473,8 +465,8 @@ mod tests {
 
     #[test]
     fn the_notes_follow_the_source() {
-        assert!(request_note(Source::Open).unwrap().contains("pastes each run"));
-        assert!(request_note(Source::Named(Kind::Email)).unwrap().contains("email plugin"));
+        assert!(request_note(Source::Open).unwrap().contains("pastes the data each run"));
+        assert!(request_note(Source::Named(Kind::Email)).unwrap().contains("names it"));
         assert_eq!(request_note(Source::None), None);
         assert!(answer_note(Source::Named(Kind::Spreadsheet)).unwrap().contains("Needs"));
         assert!(answer_note(Source::Paste).unwrap().contains("start input"));

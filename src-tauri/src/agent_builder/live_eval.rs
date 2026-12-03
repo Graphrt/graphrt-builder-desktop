@@ -25,6 +25,7 @@ use serde_json::json;
 
 use super::*;
 
+mod data_source;
 mod language;
 mod report;
 use crate::engine::{RunEventPayload, RunEventSink, RunManager};
@@ -280,6 +281,23 @@ fn eval_setup(model_name: &str) -> EvalSetup {
             model: registry.get("openai").unwrap(),
             choice: ModelChoice { provider: ModelProvider::Openai, name: model_name.to_owned() },
             available_providers: vec!["openai".into()],
+        };
+        return EvalSetup { builder, credentials, ollama_base_url: NO_OLLAMA.to_owned(), azure: None };
+    }
+    if env_or("GRAPHRT_EVAL_PROVIDER", "ollama") == "bedrock" {
+        // Amazon Bedrock: AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_REGION from the environment
+        // (kept in memory only); the model is a Bedrock model id.
+        let settings = crate::bedrock::BedrockSettings::from_input(
+            &env_or("AWS_REGION", crate::bedrock::DEFAULT_REGION),
+            &std::env::var("AWS_ACCESS_KEY_ID").expect("set AWS_ACCESS_KEY_ID for GRAPHRT_EVAL_PROVIDER=bedrock"),
+            &[model_name.to_owned()],
+        )
+        .unwrap();
+        let secret = std::env::var("AWS_SECRET_ACCESS_KEY").expect("set AWS_SECRET_ACCESS_KEY");
+        let builder = BuilderModel {
+            model: settings.chat_model(secret).unwrap(),
+            choice: ModelChoice { provider: ModelProvider::Bedrock, name: model_name.to_owned() },
+            available_providers: vec!["bedrock".into()],
         };
         return EvalSetup { builder, credentials, ollama_base_url: NO_OLLAMA.to_owned(), azure: None };
     }

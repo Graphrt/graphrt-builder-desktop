@@ -1489,7 +1489,7 @@ async fn a_job_with_data_and_no_source_opens_the_chat_with_the_question_and_draf
     );
     assert!(reply.contains("Agen ini menulis draf pengingat."), "{reply}");
     assert!(!reply.contains("dikirim lewat mana"), "{reply}");
-    assert!(model_request.contains("pastes each run"), "{model_request}");
+    assert!(model_request.contains("pastes the data each run"), "{model_request}");
 }
 
 #[tokio::test]
@@ -1499,7 +1499,7 @@ async fn a_job_that_names_its_source_is_not_asked_and_gets_no_alternatives() {
 
     assert!(reply.starts_with("Sumber data: file."), "{reply}");
     assert!(!reply.contains("Mau ambil dari") && !reply.contains("dari mana?"), "{reply}");
-    assert!(model_request.contains("Make the first step read from it"), "{model_request}");
+    assert!(model_request.contains("the job names it"), "{model_request}");
 }
 
 #[tokio::test]
