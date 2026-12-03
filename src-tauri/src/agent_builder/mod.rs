@@ -28,6 +28,7 @@
 //! drive them with `graphrt_llm::mock::MockModel`.
 
 mod app_texts;
+mod block_queries;
 mod channels;
 pub(crate) mod diff;
 pub mod edit_lock;
@@ -515,6 +516,9 @@ async fn draft_until_valid(
         let flow_yaml = file_inputs::name_file_input_types(flow_yaml);
         // `row_format: object` and a column both hashed and dropped are mended without a repair round.
         let flow_yaml = plugin_steps::tidy(flow_yaml);
+        // The query that splits a sheet of blocks is the same for every such sheet: the app writes it.
+        let flow_yaml = block_queries::set_header_rows(flow_yaml, files);
+        let flow_yaml = block_queries::add_block_queries(flow_yaml, files);
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
         let flow_yaml = shape::tidy(flow_yaml);
         // Steps the model left untitled get a title in the job's language, not the app's English one.
@@ -791,6 +795,7 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         sql_checks::sql_columns_problem(flow_yaml, trust.files),
         sql_checks::personal_columns_left_open(flow_yaml, trust.files),
         sql_checks::facts_without_pii_check(flow_yaml),
+        sql_checks::facts_without_error_rule(flow_yaml),
     ]
     .into_iter()
     .flatten()

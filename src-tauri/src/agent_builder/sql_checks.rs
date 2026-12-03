@@ -374,7 +374,8 @@ pub(super) fn sql_columns_problem(flow_yaml: &str, files: &[ExampleFileInfo]) ->
     let mut problems = Vec::new();
     for node in duckdb_steps(nodes) {
         let id = node.get("id").and_then(Json::as_str).unwrap_or("?");
-        let mut own: HashSet<String> = HashSet::new();
+        let mut own: HashSet<String> =
+            ["block", "storefront", "channel", "pos"].iter().map(|name| (*name).to_owned()).collect();
         if let Some(tables) = node.get("tables").and_then(Json::as_object) {
             own.extend(tables.keys().map(|name| name.to_lowercase()));
         }
@@ -468,34 +469,59 @@ pub(super) fn personal_columns_left_open(flow_yaml: &str, files: &[ExampleFileIn
     })
 }
 
-/// Whether `node` reads the output of step `id` (`{{#id.…#}}` in a text or an `[id, …]` selector).
-fn reads_step(node: &Json, id: &str) -> bool {
+/// Every path of step `id`'s output that `node` reads: `{{#id.data.results.q.rows#}}` gives
+/// `[id, data, results, q, rows]`, and so does the selector `[id, data, results, q, rows]`.
+fn read_paths(node: &Json, id: &str) -> Vec<Vec<String>> {
     let text = node.to_string();
-    text.contains(&format!("{{{{#{id}.")) || text.contains(&format!("[\"{id}\","))
+    let mut paths = Vec::new();
+    let template = format!("{{{{#{id}.");
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find(&template) {
+        let after = &rest[at + 3..];
+        let inside = after.split("#}}").next().unwrap_or(after);
+        paths.push(inside.split('.').map(|part| part.trim().to_owned()).collect());
+        rest = &rest[at + template.len()..];
+    }
+    let selector = format!("[\"{id}\"");
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find(&selector) {
+        let after = &rest[at + 1..];
+        let inside = after.split(']').next().unwrap_or(after);
+        paths.push(inside.split(',').map(|part| part.trim().trim_matches('"').to_owned()).collect());
+        rest = &rest[at + selector.len()..];
+    }
+    paths
 }
 
-/// Whether a `text-check` of the draft forbids emails and phone numbers in the output of step `id`.
-fn pii_checked(nodes: &[Json], id: &str) -> bool {
+/// Whether a `text-check` of the draft forbids emails and phone numbers in what `path` points
+/// at: its `text` is that value or a value above it (`[numbers, data]` covers
+/// `numbers.data.results.q.rows` and `numbers.data.value`; `[numbers, data, value]` does not
+/// cover the first).
+fn pii_checked(nodes: &[Json], path: &[String]) -> bool {
     nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("text-check")).any(|node| {
         let detects: Vec<&str> = node
             .get("forbid")
             .and_then(Json::as_array)
             .map(|rules| rules.iter().filter_map(|rule| rule.get("detect")?.as_str()).collect())
             .unwrap_or_default();
-        let checks_step = match node.get("text") {
-            Some(Json::Array(selector)) => selector.first().and_then(Json::as_str) == Some(id),
-            Some(Json::String(text)) => text.contains(&format!("{{{{#{id}.")),
-            _ => false,
+        let checked: Vec<String> = match node.get("text") {
+            Some(Json::Array(selector)) => selector.iter().filter_map(Json::as_str).map(str::to_owned).collect(),
+            Some(Json::String(text)) => {
+                read_paths(&Json::String(text.clone()), &path[0]).into_iter().next().unwrap_or_default()
+            }
+            _ => Vec::new(),
         };
-        checks_step && detects.contains(&"email") && detects.contains(&"phone")
+        let covers = !checked.is_empty() && path.len() >= checked.len() && path[..checked.len()] == checked[..];
+        covers && detects.contains(&"email") && detects.contains(&"phone")
     })
 }
 
-/// The problem to send back when the output of a `duckdb.query` step reaches a model step
-/// without a `text-check` of that very step forbidding emails and phone numbers; `None`
+/// The problem to send back when something a `duckdb.query` step outputs reaches a model step
+/// without a `text-check` forbidding emails and phone numbers in exactly that output; `None`
 /// otherwise. Nothing else stops personal data that reached the numbers (a free-text column
 /// holding an address, in a file whose columns the builder cannot sample) from being sent to
-/// the model: a check on one SQL step left another step's rows, 5 MB of them, going out.
+/// the model: a check on one SQL step left another step's rows, 5 MB of them, going out, and a
+/// check on `data.value` leaves `data.results.<query>.rows` (every row) open.
 pub(super) fn facts_without_pii_check(flow_yaml: &str) -> Option<String> {
     let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
     let nodes = document.pointer("/graph/nodes")?.as_array()?;
@@ -508,21 +534,58 @@ pub(super) fn facts_without_pii_check(flow_yaml: &str) -> Option<String> {
     let mut problems = Vec::new();
     for sql in duckdb_steps(nodes) {
         let Some(id) = sql.get("id").and_then(Json::as_str) else { continue };
-        let Some(reader) = nodes.iter().filter(|node| is_model(node)).find(|node| reads_step(node, id)) else {
-            continue;
-        };
-        if pii_checked(nodes, id) {
-            continue;
+        for reader in nodes.iter().filter(|node| is_model(node)) {
+            let Some(path) = read_paths(reader, id).into_iter().find(|path| !pii_checked(nodes, path)) else {
+                continue;
+            };
+            let reader_id = reader.get("id").and_then(Json::as_str).unwrap_or("?");
+            let read = path.join(".");
+            problems.push(format!(
+                "the model step `{reader_id}` reads `{read}` with no personal-data check of it: add a `text-check` \
+                 with `text: [{id}, data]` (it covers `value` and every query's rows), `forbid: [{{ detect: email }}, \
+                 {{ detect: phone }}]` and `on_fail: error` before that model step, one check for each SQL step a \
+                 model reads, and give the model only the small facts object of the last `sql`, never rows"
+            ));
         }
-        let reader_id = reader.get("id").and_then(Json::as_str).unwrap_or("?");
-        problems.push(format!(
-            "the output of `{id}` reaches the model step `{reader_id}` with no personal-data check of it: add a \
-             `text-check` with `text: [{id}, data, value]`, `forbid: [{{ detect: email }}, {{ detect: phone }}]` and \
-             `on_fail: error` before that model step (one check for each SQL step a model reads), and give the \
-             model only the small facts object of the last `sql`, never rows"
-        ));
     }
+    problems.dedup();
     (!problems.is_empty()).then(|| problems.join("; "))
+}
+
+/// The problem to send back when a report draft (SQL numbers read by a model) has no
+/// `rule-check` rule of severity `error`: facts that come out empty (a filter that matched
+/// nothing, a join on the wrong column) then fill the deck with nothing and the run still
+/// succeeds. `None` when this app's graphrt has no `rule-check` node.
+pub(super) fn facts_without_error_rule(flow_yaml: &str) -> Option<String> {
+    if !crate::flow::has_rule_check_node() {
+        return None;
+    }
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let nodes = document.pointer("/graph/nodes")?.as_array()?;
+    let model_reads_sql = duckdb_steps(nodes).filter_map(|sql| sql.get("id")?.as_str()).any(|id| {
+        nodes
+            .iter()
+            .filter(|node| matches!(node.get("type").and_then(Json::as_str), Some("llm" | "agent")))
+            .any(|node| !read_paths(node, id).is_empty())
+    });
+    if !model_reads_sql {
+        return None;
+    }
+    let has_error_rule = nodes
+        .iter()
+        .filter(|node| node.get("type").and_then(Json::as_str) == Some("rule-check"))
+        .filter_map(|node| node.get("rules").and_then(Json::as_array))
+        .flatten()
+        .any(|rule| rule.get("severity").and_then(Json::as_str) == Some("error"));
+    if has_error_rule {
+        return None;
+    }
+    Some(
+        "no `rule-check` rule has `severity: error`: facts that come out empty would fill the deck with nothing and \
+         the run would still succeed. Add a `rule-check` over the facts with an error rule for each list the report \
+         is made of, such as `when: facts.storefronts | length == 0`"
+            .to_owned(),
+    )
 }
 
 #[cfg(test)]
@@ -662,15 +725,52 @@ mod tests {
     fn each_sql_step_a_model_reads_needs_its_own_text_check_for_emails_and_phones() {
         let both = "{ detect: email }, { detect: phone }";
         let problem = facts_without_pii_check(&with_model(&["numbers"], "")).unwrap();
-        assert!(problem.contains("`numbers` reaches the model step `write`"), "{problem}");
+        assert!(problem.contains("the model step `write` reads `numbers.data.value`"), "{problem}");
         let only_email = with_model(&["numbers"], &guard("numbers", "{ detect: email }"));
         assert!(facts_without_pii_check(&only_email).is_some());
         // The check of one SQL step does not cover the rows of another (5 MB of them went out).
         let other_step = with_model(&["numbers", "sku"], &guard("numbers", both));
         let problem = facts_without_pii_check(&other_step).unwrap();
-        assert!(problem.contains("`sku`") && !problem.contains("`numbers`"), "{problem}");
+        assert!(problem.contains("reads `sku.data.value`") && !problem.contains("`numbers.data.value`"), "{problem}");
         let covered = with_model(&["numbers", "sku"], &format!("{}{}", guard("numbers", both), guard("sku", both)));
         assert_eq!(facts_without_pii_check(&covered), None);
         assert_eq!(facts_without_pii_check(&with_model(&[], "")), None);
+    }
+
+    #[test]
+    fn rows_of_the_results_need_a_check_that_covers_the_whole_output() {
+        let both = "{ detect: email }, { detect: phone }";
+        let reads_rows = |rest: &str| {
+            format!(
+                "{}{rest}    - id: write\n      type: llm\n      prompt_template:\n        - {{ role: user, text: \"{{{{#numbers.data.results.q.rows#}}}}\" }}\n",
+                step(TABLE, "SELECT 1")
+            )
+        };
+        let value_only = reads_rows(&guard("numbers", both));
+        let problem = facts_without_pii_check(&value_only).unwrap();
+        assert!(problem.contains("`numbers.data.results.q.rows`"), "{problem}");
+        let whole = reads_rows("    - id: g\n      type: text-check\n      text: [numbers, data]\n      forbid: [{ detect: email }, { detect: phone }]\n");
+        assert_eq!(facts_without_pii_check(&whole), None);
+    }
+
+    #[test]
+    fn a_report_draft_needs_an_error_rule_when_this_graphrt_has_rule_check() {
+        let draft = with_model(&["numbers"], "");
+        let with_rule = with_model(
+            &["numbers"],
+            "    - id: qc\n      type: rule-check\n      rules:\n        - { id: empty, when: \"facts.x | length == 0\", severity: error, message: m }\n",
+        );
+        let only_warning = with_model(
+            &["numbers"],
+            "    - id: qc\n      type: rule-check\n      rules:\n        - { id: w, when: \"true\", severity: warning, message: m }\n",
+        );
+        if crate::flow::has_rule_check_node() {
+            assert!(facts_without_error_rule(&draft).is_some());
+            assert!(facts_without_error_rule(&only_warning).is_some());
+            assert_eq!(facts_without_error_rule(&with_rule), None);
+        } else {
+            assert_eq!(facts_without_error_rule(&draft), None);
+        }
+        assert_eq!(facts_without_error_rule(&with_model(&[], "")), None);
     }
 }

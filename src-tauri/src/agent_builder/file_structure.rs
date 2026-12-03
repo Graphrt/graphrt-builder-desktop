@@ -144,6 +144,21 @@ pub(super) struct AttachedFiles {
     pub files: Vec<ExampleFileInfo>,
 }
 
+/// The row (1-based, in the sheet's used area) that holds the column names of a sheet.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct HeaderRow {
+    pub sheet: String,
+    pub row: usize,
+}
+
+/// A sheet that is a stack of blocks (its header comes back for each brand or store) and the
+/// column whose first row of each block names the block.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct BlockSheet {
+    pub sheet: String,
+    pub first_column: String,
+}
+
 /// The columns of one sheet of an example workbook.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SheetColumns {
@@ -163,6 +178,12 @@ pub(crate) struct ExampleFileInfo {
     /// from the rows of one sheet.
     #[serde(default)]
     pub sheet_columns: Vec<SheetColumns>,
+    /// The header row of each sheet that has one (`excel-csv.read` takes it as `header_row`).
+    #[serde(default)]
+    pub header_rows: Vec<HeaderRow>,
+    /// Sheets of block layout: the app adds a `<table>_blocks` query for their rows.
+    #[serde(default)]
+    pub block_sheets: Vec<BlockSheet>,
     /// Column names of the file's tables (all sheets).
     #[serde(default)]
     pub columns: Vec<String>,
@@ -210,7 +231,12 @@ fn file_section(number: usize, file: &ExampleFile, info: &mut ExampleFileInfo) -
     let body = match file.format {
         FileFormat::Excel => {
             let mut sheets = Vec::new();
-            let body = excel::structure(&file.path, &mut found, &mut sheets);
+            let mut blocks = Vec::new();
+            let mut header_rows = Vec::new();
+            let body = excel::structure(&file.path, &mut found, &mut sheets, &mut blocks, &mut header_rows);
+            info.header_rows = header_rows.into_iter().map(|(sheet, row)| HeaderRow { sheet, row }).collect();
+            info.block_sheets =
+                blocks.into_iter().map(|(sheet, first_column)| BlockSheet { sheet, first_column }).collect();
             info.sheets = sheets.iter().map(|(name, _)| name.clone()).collect();
             info.sheet_columns = sheets.into_iter().map(|(sheet, columns)| SheetColumns { sheet, columns }).collect();
             body

@@ -51,7 +51,7 @@ async fn live_eval_language() {
     force_path_from_env();
     let model_name = env_or("GRAPHRT_EVAL_MODEL", "gpt-4o-mini");
     let attempts: usize = env_or("GRAPHRT_EVAL_ATTEMPTS", "1").parse().unwrap();
-    let EvalSetup { builder, ollama_base_url, credentials } = eval_setup(&model_name);
+    let EvalSetup { builder, ollama_base_url, credentials, .. } = eval_setup(&model_name);
     // The live plugin catalog, nothing installed: the builder offers its plugins as the app does.
     let app_data_dir = tempfile::tempdir().unwrap();
     let plugins = PluginService::new(PluginServiceConfig {

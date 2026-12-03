@@ -246,10 +246,31 @@ struct EvalSetup {
     builder: BuilderModel,
     credentials: Arc<CredentialStore>,
     ollama_base_url: String,
+    /// With `GRAPHRT_EVAL_PROVIDER=azure`: the connection to save in the database of each run.
+    azure: Option<crate::azure_openai::AzureOpenAiSettings>,
 }
 
 fn eval_setup(model_name: &str) -> EvalSetup {
     let credentials = Arc::new(CredentialStore::in_memory());
+    // `GRAPHRT_EVAL_PROVIDER=azure`: an Azure OpenAI resource (`AZURE_OPENAI_ENDPOINT`,
+    // `AZURE_OPENAI_API_KEY`, the model name is the deployment); kept in memory only.
+    if env_or("GRAPHRT_EVAL_PROVIDER", "ollama") == "azure" {
+        let endpoint = std::env::var("AZURE_OPENAI_ENDPOINT").expect("set AZURE_OPENAI_ENDPOINT");
+        let api_key = std::env::var("AZURE_OPENAI_API_KEY").expect("set AZURE_OPENAI_API_KEY");
+        let settings =
+            crate::azure_openai::AzureOpenAiSettings::from_input(&endpoint, &[model_name.to_owned()], None, None)
+                .unwrap();
+        credentials.set_api_key(ModelProvider::AzureOpenai, api_key.trim()).unwrap();
+        let db = Database::open_in_memory().unwrap();
+        crate::azure_openai::save(&db, &settings).unwrap();
+        let registry = crate::credentials::build_model_registry(&credentials, &db).unwrap();
+        let builder = BuilderModel {
+            model: registry.get("azure-openai").unwrap(),
+            choice: ModelChoice { provider: ModelProvider::AzureOpenai, name: model_name.to_owned() },
+            available_providers: vec!["azure-openai".into()],
+        };
+        return EvalSetup { builder, credentials, ollama_base_url: NO_OLLAMA.to_owned(), azure: Some(settings) };
+    }
     if env_or("GRAPHRT_EVAL_PROVIDER", "ollama") == "openai" {
         let api_key = std::env::var("OPENAI_API_KEY").expect("set OPENAI_API_KEY for GRAPHRT_EVAL_PROVIDER=openai");
         credentials.set_api_key(ModelProvider::Openai, api_key.trim()).unwrap();
@@ -260,7 +281,7 @@ fn eval_setup(model_name: &str) -> EvalSetup {
             choice: ModelChoice { provider: ModelProvider::Openai, name: model_name.to_owned() },
             available_providers: vec!["openai".into()],
         };
-        return EvalSetup { builder, credentials, ollama_base_url: NO_OLLAMA.to_owned() };
+        return EvalSetup { builder, credentials, ollama_base_url: NO_OLLAMA.to_owned(), azure: None };
     }
     let base_url = ollama_base_url();
     let model = OpenAiModel::new(OpenAiConfig::new(format!("{base_url}/v1"), None)).unwrap();
@@ -269,7 +290,7 @@ fn eval_setup(model_name: &str) -> EvalSetup {
         choice: ModelChoice { provider: ModelProvider::Ollama, name: model_name.to_owned() },
         available_providers: vec!["ollama".into()],
     };
-    EvalSetup { builder, credentials, ollama_base_url: base_url }
+    EvalSetup { builder, credentials, ollama_base_url: base_url, azure: None }
 }
 
 /// Installs the plugins the scenarios use and publishes them, as the app does at start.
@@ -542,7 +563,7 @@ async fn live_eval() {
         Ok(list) => list.split(',').map(|index| index.trim().parse().unwrap()).collect(),
         Err(_) => (0..SCENARIOS.len()).collect(),
     };
-    let EvalSetup { builder, credentials, ollama_base_url } = eval_setup(&model_name);
+    let EvalSetup { builder, credentials, ollama_base_url, .. } = eval_setup(&model_name);
     let full_document_only = env_or("GRAPHRT_EVAL_FULL_DOCUMENT", "0") == "1";
     // `GRAPHRT_EVAL_PATH=guided|full` forces the path the app would choose (both fall back
     // to the full path when no plan is usable, as the app does).
@@ -695,7 +716,7 @@ async fn live_eval_chatbots() {
     force_path_from_env();
     let model_name = env_or("GRAPHRT_EVAL_MODEL", "llama3.2");
     let attempts: usize = env_or("GRAPHRT_EVAL_ATTEMPTS", "2").parse().unwrap();
-    let EvalSetup { builder, credentials, ollama_base_url } = eval_setup(&model_name);
+    let EvalSetup { builder, credentials, ollama_base_url, .. } = eval_setup(&model_name);
     let (mut total, mut built, mut first_try, mut answered) = (0, 0, 0, 0);
     let chosen: Vec<usize> = match std::env::var("GRAPHRT_EVAL_REQUESTS") {
         Ok(list) => list.split(',').map(|index| index.trim().parse().unwrap()).collect(),
@@ -787,7 +808,7 @@ async fn live_eval_agent_plugin_tool() {
     let _ = log::set_logger(&PrintLogger).map(|()| log::set_max_level(log::LevelFilter::Info));
     let model_name = env_or("GRAPHRT_EVAL_MODEL", "llama3.2");
     let attempts: usize = env_or("GRAPHRT_EVAL_ATTEMPTS", "2").parse().unwrap();
-    let EvalSetup { builder, credentials, ollama_base_url } = eval_setup(&model_name);
+    let EvalSetup { builder, credentials, ollama_base_url, .. } = eval_setup(&model_name);
     let (_plugins, _plugin_dir) = install_plugins(credentials.clone()).await;
     let provider = provider_name(builder.choice.provider);
     let flow_yaml = format!(
@@ -1016,7 +1037,7 @@ async fn live_eval_grounding() {
     let path = env_or("GRAPHRT_EVAL_PATH", "auto");
     let out_path = std::env::var("GRAPHRT_EVAL_OUT").expect("set GRAPHRT_EVAL_OUT to a .jsonl file");
     let mut out = std::fs::OpenOptions::new().create(true).append(true).open(&out_path).unwrap();
-    let EvalSetup { builder, credentials, ollama_base_url } = eval_setup(&model_name);
+    let EvalSetup { builder, credentials, ollama_base_url, .. } = eval_setup(&model_name);
     if let Ok(key) = std::env::var("OPENAI_API_KEY") {
         credentials.set_api_key(ModelProvider::Openai, key.trim()).unwrap();
     }
