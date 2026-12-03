@@ -40,6 +40,7 @@ mod file_inputs;
 mod file_structure;
 mod guided;
 pub mod history;
+mod input_files;
 mod kind;
 mod language;
 mod live;
@@ -560,6 +561,7 @@ async fn draft_until_valid(
         // `row_format: object` and a column both hashed and dropped are mended without a repair round.
         let flow_yaml = plugin_steps::tidy(flow_yaml);
         // The query that splits a sheet of blocks is the same for every such sheet: the app writes it.
+        let flow_yaml = input_files::mend_sheet_inputs(flow_yaml, files);
         let flow_yaml = block_queries::set_header_rows(flow_yaml, files);
         let flow_yaml = block_queries::add_block_queries(flow_yaml, files);
         // The check for emails and phone numbers before a model reads the person's cells is always the same.

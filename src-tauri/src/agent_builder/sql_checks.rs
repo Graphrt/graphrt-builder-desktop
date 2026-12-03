@@ -259,6 +259,21 @@ fn rows_table_columns(spec: &Json, nodes: &[Json], files: &[ExampleFileInfo]) ->
     (!columns.is_empty()).then(|| (sheet.to_owned(), columns))
 }
 
+/// The columns a `duckdb.query` file table has: those of the attached CSV, TSV or Parquet file its
+/// `path` input stands for, less the `drop_columns`; `None` when the input matches no file or one
+/// of several (see [`super::input_files`]).
+fn file_table_columns(spec: &Json, nodes: &[Json], files: &[ExampleFileInfo]) -> Option<(String, Vec<String>)> {
+    let input = super::example_inputs::start_input_of(spec.get("path")?.as_str()?)?;
+    let file = super::input_files::file_of_input(nodes, input, files)?;
+    if !is_table_file(&file.name) || file.columns.is_empty() {
+        return None;
+    }
+    let dropped = listed(spec, "drop_columns");
+    let columns: Vec<String> =
+        file.columns.iter().filter(|column| !dropped.contains(&column.trim().to_lowercase())).cloned().collect();
+    Some((file.name.clone(), columns))
+}
+
 /// Columns a SQL text reads from a table of a sheet's rows that the sheet does not have:
 /// `alias.column` of such a table, and (when every table the text reads is such a table) any
 /// double-quoted column. DuckDB reports these only when the query runs
@@ -268,8 +283,11 @@ fn columns_missing_from_sheets(node: &Json, nodes: &[Json], files: &[ExampleFile
     let known: Vec<(String, String, Vec<String>)> = tables
         .iter()
         .filter_map(|(name, spec)| {
-            let (sheet, columns) = rows_table_columns(spec, nodes, files)?;
-            Some((name.to_lowercase(), sheet, columns))
+            if let Some((sheet, columns)) = rows_table_columns(spec, nodes, files) {
+                return Some((name.to_lowercase(), format!("the rows of sheet \"{sheet}\""), columns));
+            }
+            let (file, columns) = file_table_columns(spec, nodes, files)?;
+            Some((name.to_lowercase(), format!("the file `{file}`"), columns))
         })
         .collect();
     if known.is_empty() {
@@ -310,7 +328,7 @@ fn columns_missing_from_sheets(node: &Json, nodes: &[Json], files: &[ExampleFile
             let Some((_, sheet, columns)) = columns_of(table) else { continue };
             if !columns.iter().any(|name| name.trim().eq_ignore_ascii_case(column.trim())) {
                 problems.push(format!(
-                    "step `{id}` reads `{alias}.{column}`, but table `{table}` (the rows of sheet \"{sheet}\") has no such \
+                    "step `{id}` reads `{alias}.{column}`, but table `{table}` ({sheet}) has no such \
                      column: its columns are {}",
                     quoted_list(columns)
                 ));
@@ -332,7 +350,7 @@ fn columns_missing_from_sheets(node: &Json, nodes: &[Json], files: &[ExampleFile
                 let tables: Vec<String> = read.iter().map(|table| format!("`{table}`")).collect();
                 let columns: Vec<&String> = allowed.to_vec();
                 problems.push(format!(
-                    "step `{id}` reads the column \"{name}\", but {} (rows of a sheet) has only these columns: {}",
+                    "step `{id}` reads the column \"{name}\", but {} has only these columns: {}",
                     tables.join(" and "),
                     quoted_list(columns)
                 ));
@@ -369,7 +387,7 @@ fn columns_missing_from_sheets(node: &Json, nodes: &[Json], files: &[ExampleFile
                     continue;
                 }
                 problems.push(format!(
-                    "step `{id}` reads the column {word}, but the rows of the sheet it reads have only these \
+                    "step `{id}` reads the column {word}, but the tables it reads have only these \
                      columns (write a name with spaces or capitals in double quotes): {}",
                     quoted_list(columns.iter().map(|column| column.as_str()))
                 ));
@@ -889,6 +907,38 @@ mod tests {
         ] {
             assert_eq!(sql_columns_problem(&sheet_flow(good), &files), None, "{good}");
         }
+    }
+
+    #[test]
+    fn a_column_the_csv_of_a_table_does_not_have_is_a_problem_but_not_when_it_is_in_another_file() {
+        let csv = ExampleFileInfo {
+            name: "raw-transactions.csv".into(),
+            columns: vec!["storefront".into(), "gmv".into(), "customer_email".into()],
+            ..ExampleFileInfo::default()
+        };
+        let parquet = ExampleFileInfo {
+            name: "sku-2026-10.parquet".into(),
+            columns: vec!["sku_code".into(), "storefront".into()],
+            ..ExampleFileInfo::default()
+        };
+        let files = [csv, parquet];
+        let flow = |sql: &str| {
+            format!(
+                "graph:\n  nodes:\n    - id: start\n      type: start\n      variables:\n        - {{ variable: raw_transactions, type: file }}\n        - {{ variable: sku, type: file, label: sku-2026-10.parquet }}\n    - id: numbers\n      type: duckdb.query\n      tables:\n        tx: {{ path: \"uploads/{{{{#start.raw_transactions#}}}}\", drop_columns: [customer_email] }}\n      sql: \"{sql}\"\n"
+            )
+        };
+        let problem = sql_columns_problem(&flow("SELECT storefront, sku_code FROM tx"), &files).unwrap();
+        assert!(
+            problem.contains("reads the column sku_code") && problem.contains("\"storefront\", \"gmv\""),
+            "{problem}"
+        );
+        // A dropped column is not in the table either.
+        let dropped = sql_columns_problem(&flow("SELECT customer_email FROM tx"), &files).unwrap();
+        assert!(dropped.contains("customer_email") && !dropped.contains("\"customer_email\""), "{dropped}");
+        assert_eq!(
+            sql_columns_problem(&flow("SELECT storefront, sum(gmv) AS total FROM tx GROUP BY storefront"), &files),
+            None
+        );
     }
 
     #[test]

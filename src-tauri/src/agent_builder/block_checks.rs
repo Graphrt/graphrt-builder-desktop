@@ -241,7 +241,7 @@ mod tests {
         assert_eq!(block_facts_not_in_the_narrative(&flow), None);
         assert_eq!(super::super::sql_checks::facts_without_pii_check(&flow), None);
         let document: Json = serde_saphyr::from_str(&flow).unwrap();
-        assert_eq!(document.pointer("/graph/nodes").and_then(Json::as_array).map(Vec::len), Some(6));
+        assert_eq!(document.pointer("/graph/nodes").and_then(Json::as_array).map(Vec::len), Some(7));
     }
 
     #[test]

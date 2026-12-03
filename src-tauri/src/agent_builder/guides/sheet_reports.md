@@ -43,5 +43,20 @@
   prompt_template:
     - { role: system, text: "One sentence per storefront with its recipients, conversions and sales. Quote only numbers from the facts." }
     - { role: user, text: "CRM:\n{{#crm.data.digest#}}\nUplift:\n{{#uplift.data.digest#}}\nStorefronts: {{#crm.data.names#}}" }
+  structured_output_enabled: true
+  structured_output:
+    schema:
+      type: object
+      properties:
+        summary: { type: string }
+        items: { type: array, items: { type: object, properties: { title: { type: string }, status: { type: string } }, required: [title, status] } }
+      required: [summary, items]
   grounding: { facts: [[crm, data, facts], [uplift, data, facts]], check: numbers, on_fail: output }
+- id: end
+  type: end
+  outputs:
+    - { variable: summary, value_selector: [write, structured_output, summary] }
+    - { variable: items, value_selector: [write, structured_output, items] }
 ```
+  - In that example `summary` holds the overview with its numbers and each `title` is a storefront with its
+    sentence (numbers included) in `status`: the narrative is the run's result, not a sentence about the run.
