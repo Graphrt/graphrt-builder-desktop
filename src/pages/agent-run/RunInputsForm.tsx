@@ -19,7 +19,7 @@ const switchViewClassNames = 'cursor-pointer border-0 bg-transparent p-0 text-[1
 const fieldClassNames =
   'box-border w-full rounded-[10px] border border-line-strong bg-surface px-3 text-[14px] text-ink outline-none focus:border-ink'
 
-function InputControl({ input, value, onChange }: { input: FlowInput; value: RunInputValue; onChange: (value: RunInputValue) => void }) {
+export function InputControl({ input, value, onChange }: { input: FlowInput; value: RunInputValue; onChange: (value: RunInputValue) => void }) {
   const inputId = useId()
   const control = controlForInput(input)
   const labelText = runInputLabel(input)
