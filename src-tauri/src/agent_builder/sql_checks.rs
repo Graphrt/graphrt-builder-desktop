@@ -468,35 +468,61 @@ pub(super) fn personal_columns_left_open(flow_yaml: &str, files: &[ExampleFileIn
     })
 }
 
-/// The problem to send back when a draft computes numbers with `duckdb.query`, has a model
-/// step, and no `text-check` forbidding emails and phone numbers: nothing then stops personal
-/// data that reached the numbers (a column of free text holding an address) from going to the
-/// model. `None` otherwise.
+/// Whether `node` reads the output of step `id` (`{{#id.…#}}` in a text or an `[id, …]` selector).
+fn reads_step(node: &Json, id: &str) -> bool {
+    let text = node.to_string();
+    text.contains(&format!("{{{{#{id}.")) || text.contains(&format!("[\"{id}\","))
+}
+
+/// Whether a `text-check` of the draft forbids emails and phone numbers in the output of step `id`.
+fn pii_checked(nodes: &[Json], id: &str) -> bool {
+    nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("text-check")).any(|node| {
+        let detects: Vec<&str> = node
+            .get("forbid")
+            .and_then(Json::as_array)
+            .map(|rules| rules.iter().filter_map(|rule| rule.get("detect")?.as_str()).collect())
+            .unwrap_or_default();
+        let checks_step = match node.get("text") {
+            Some(Json::Array(selector)) => selector.first().and_then(Json::as_str) == Some(id),
+            Some(Json::String(text)) => text.contains(&format!("{{{{#{id}.")),
+            _ => false,
+        };
+        checks_step && detects.contains(&"email") && detects.contains(&"phone")
+    })
+}
+
+/// The problem to send back when the output of a `duckdb.query` step reaches a model step
+/// without a `text-check` of that very step forbidding emails and phone numbers; `None`
+/// otherwise. Nothing else stops personal data that reached the numbers (a free-text column
+/// holding an address, in a file whose columns the builder cannot sample) from being sent to
+/// the model: a check on one SQL step left another step's rows, 5 MB of them, going out.
 pub(super) fn facts_without_pii_check(flow_yaml: &str) -> Option<String> {
     let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
     let nodes = document.pointer("/graph/nodes")?.as_array()?;
-    let kind = |node: &Json| node.get("type").and_then(Json::as_str).unwrap_or_default().to_owned();
-    let has_sql = nodes.iter().any(|node| kind(node) == "duckdb.query");
-    let has_model = nodes.iter().any(|node| matches!(kind(node).as_str(), "llm" | "agent"));
-    if !has_sql || !has_model {
-        return None;
-    }
-    let guards = |detect: &str| {
-        nodes.iter().filter(|node| kind(node) == "text-check").any(|node| {
-            node.get("forbid")
-                .and_then(Json::as_array)
-                .is_some_and(|rules| rules.iter().any(|rule| rule.get("detect").and_then(Json::as_str) == Some(detect)))
-        })
+    let is_model = |node: &Json| {
+        matches!(
+            node.get("type").and_then(Json::as_str),
+            Some("llm" | "agent" | "question-classifier" | "parameter-extractor")
+        )
     };
-    if guards("email") && guards("phone") {
-        return None;
+    let mut problems = Vec::new();
+    for sql in duckdb_steps(nodes) {
+        let Some(id) = sql.get("id").and_then(Json::as_str) else { continue };
+        let Some(reader) = nodes.iter().filter(|node| is_model(node)).find(|node| reads_step(node, id)) else {
+            continue;
+        };
+        if pii_checked(nodes, id) {
+            continue;
+        }
+        let reader_id = reader.get("id").and_then(Json::as_str).unwrap_or("?");
+        problems.push(format!(
+            "the output of `{id}` reaches the model step `{reader_id}` with no personal-data check of it: add a \
+             `text-check` with `text: [{id}, data, value]`, `forbid: [{{ detect: email }}, {{ detect: phone }}]` and \
+             `on_fail: error` before that model step (one check for each SQL step a model reads), and give the \
+             model only the small facts object of the last `sql`, never rows"
+        ));
     }
-    Some(
-        "the numbers of `duckdb.query` reach a model step with no personal-data check: add a `text-check` step \
-         on the facts (`text: [<sql step>, data, value]`) with `forbid: [{ detect: email }, { detect: phone }]` \
-         and `on_fail: error`, between the SQL step and the first model step"
-            .to_owned(),
-    )
+    (!problems.is_empty()).then(|| problems.join("; "))
 }
 
 #[cfg(test)]
@@ -618,20 +644,33 @@ mod tests {
         assert_eq!(personal_columns_left_open(&handled, &files), None);
     }
 
-    fn with_model(check: &str) -> String {
-        format!("{}    - id: write\n      type: llm\n{check}", step(TABLE, "SELECT 1"))
+    const SECOND_STEP: &str = "    - id: sku\n      type: duckdb.query\n      sql: SELECT 1\n";
+
+    fn guard(text: &str, detects: &str) -> String {
+        format!("    - id: guard_{text}\n      type: text-check\n      text: [{text}, data, value]\n      forbid: [{detects}]\n")
+    }
+
+    fn with_model(reads: &[&str], rest: &str) -> String {
+        let prompt: String = reads.iter().map(|id| format!("{{{{#{id}.data.value#}}}} ")).collect();
+        format!(
+            "{}{SECOND_STEP}{rest}    - id: write\n      type: llm\n      prompt_template:\n        - {{ role: user, text: \"{prompt}\" }}\n",
+            step(TABLE, "SELECT 1")
+        )
     }
 
     #[test]
-    fn facts_reaching_a_model_need_a_text_check_for_emails_and_phones() {
-        let problem = facts_without_pii_check(&with_model("")).unwrap();
-        assert!(problem.contains("text-check"), "{problem}");
-        let only_email = with_model("    - id: guard\n      type: text-check\n      forbid: [{ detect: email }]\n");
+    fn each_sql_step_a_model_reads_needs_its_own_text_check_for_emails_and_phones() {
+        let both = "{ detect: email }, { detect: phone }";
+        let problem = facts_without_pii_check(&with_model(&["numbers"], "")).unwrap();
+        assert!(problem.contains("`numbers` reaches the model step `write`"), "{problem}");
+        let only_email = with_model(&["numbers"], &guard("numbers", "{ detect: email }"));
         assert!(facts_without_pii_check(&only_email).is_some());
-        let both = with_model(
-            "    - id: guard\n      type: text-check\n      forbid: [{ detect: email }, { detect: phone }]\n",
-        );
-        assert_eq!(facts_without_pii_check(&both), None);
-        assert_eq!(facts_without_pii_check(&step(TABLE, "SELECT 1")), None);
+        // The check of one SQL step does not cover the rows of another (5 MB of them went out).
+        let other_step = with_model(&["numbers", "sku"], &guard("numbers", both));
+        let problem = facts_without_pii_check(&other_step).unwrap();
+        assert!(problem.contains("`sku`") && !problem.contains("`numbers`"), "{problem}");
+        let covered = with_model(&["numbers", "sku"], &format!("{}{}", guard("numbers", both), guard("sku", both)));
+        assert_eq!(facts_without_pii_check(&covered), None);
+        assert_eq!(facts_without_pii_check(&with_model(&[], "")), None);
     }
 }

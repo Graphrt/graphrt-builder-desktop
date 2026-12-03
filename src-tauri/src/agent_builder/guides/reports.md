@@ -26,7 +26,9 @@
     storefront, CASE WHEN pos = 1 THEN 'Total' ELSE "<first column>" END AS channel, TRY_CAST("<number column>" AS
     DOUBLE) AS value FROM labelled`. Put that in an earlier named query (`queries`) and let the others read it.
     Take every column name from the structure line, as it is written.
-  - Never pass raw rows to a model. Put a `text-check` with `forbid: [{ detect: email }, { detect: phone }]`
+  - Never pass raw rows to a model. Every `duckdb.query` step a model step reads gets its own `text-check` (its
+    `text: [<that step>, data, value]`): one check on one SQL step does not cover another's output, and a free-text
+    column (a coupon name) can hold an email even when no column is named like one. Put a `text-check` with `forbid: [{ detect: email }, { detect: phone }]`
     and `on_fail: error` on the facts before the first model step.
   - One `llm` step writes the narrative from the facts, with structured output (a field per text of the
     report), `grounding: { facts: [<facts selector>], check: numbers, on_fail: output }` (add `attribution`
