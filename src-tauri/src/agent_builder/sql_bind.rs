@@ -305,7 +305,8 @@ impl Binder<'_> {
                 self.problems.push(format!(
                     "{}: the column `{name}` is not in the tables this query reads. They have: {}. Use one of \
                      these, select the column in the earlier query that reads the table that has it, or read that \
-                     table here",
+                     table here. A column listed in a table's `drop_columns` is removed from it: drop only \
+                     personal data that the SQL never reads",
                     self.place,
                     overview()
                 ));

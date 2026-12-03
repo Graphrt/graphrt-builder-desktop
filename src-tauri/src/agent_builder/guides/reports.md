@@ -21,6 +21,12 @@
     of the sheet). Read `<table>_blocks` in your SQL, for example `SELECT storefront, channel, "Total Converted"
     FROM summary_blocks WHERE channel = 'Total'`, and never filter the raw table by a label; do not write that
     query yourself.
+  - Keep the SQL flat: one query per metric that reads its table directly (`FROM <table>`) and selects every column
+    a later query needs under that name (an earlier query has only the columns it SELECTs), and a closing `sql`
+    that only builds the facts struct from those results, one subquery each:
+    `SELECT {'brands': (SELECT list({'brand': brand, 'gmv': gmv} ORDER BY gmv DESC) FROM per_brand)} AS facts`.
+    Name a column as it is written in the attached file's structure; a column in `drop_columns` is gone, so
+    drop only personal data the SQL never reads; write `t.column` when two tables share the name.
   - Never pass raw rows to a model. Every `duckdb.query` step a model step reads gets its own `text-check` (its
     `text: [<that step>, data, value]`): one check on one SQL step does not cover another's output, and a free-text
     column (a coupon name) can hold an email even when no column is named like one. Put a `text-check` with `forbid: [{ detect: email }, { detect: phone }]`

@@ -62,9 +62,16 @@ pub(super) fn tidy(flow_yaml: String) -> String {
     }
 }
 
-/// Replaces values that match one of a field's `enum` choices but for case or a plural `s`.
+/// Replaces values that match one of a field's `enum` choices but for case or a plural `s`, and
+/// removes an optional field whose value is none of its choices.
 fn mend_choices(schema: &serde_json::Value, fields: &mut serde_json::Map<String, serde_json::Value>) -> usize {
     let Some(properties) = schema.get("properties").and_then(serde_json::Value::as_object) else { return 0 };
+    let required: Vec<&str> = schema
+        .get("required")
+        .and_then(serde_json::Value::as_array)
+        .map(|names| names.iter().filter_map(serde_json::Value::as_str).collect())
+        .unwrap_or_default();
+    let mut unknown: Vec<String> = Vec::new();
     let mut mended = 0;
     for (field, value) in fields.iter_mut() {
         let Some(written) = value.as_str() else { continue };
@@ -89,7 +96,15 @@ fn mend_choices(schema: &serde_json::Value, fields: &mut serde_json::Map<String,
         if let [choice] = near.as_slice() {
             *value = serde_json::Value::String((*choice).to_owned());
             mended += 1;
+        } else if !required.contains(&field.as_str()) {
+            // A choice the plugin does not have (`if_exists: rename`) on an optional field: the
+            // plugin's own default is what a step that asked for something else gets.
+            unknown.push(field.clone());
         }
+    }
+    for field in unknown {
+        fields.remove(&field);
+        mended += 1;
     }
     mended
 }
@@ -447,7 +462,12 @@ graph:
 
         assert!(mended.contains("row_format: objects"), "{mended}");
         assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(left, unknown, "a value that is not a near miss is left for the model");
+        assert!(
+            !left.contains("row_format"),
+            "an optional choice that does not exist gives way to the default: {left}"
+        );
+        let required = draft("    - id: numbers\n      type: excel-csv.read\n      input: \"uploads/{{#start.sales#}}\"\n      sheet: Segments");
+        assert_eq!(tidy(required.clone()), required);
     }
 
     #[test]
