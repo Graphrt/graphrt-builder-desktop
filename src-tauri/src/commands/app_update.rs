@@ -1,12 +1,17 @@
 //! App updates (Settings > Updates and the update toast): what the webview's updater
 //! plugin cannot do by itself. See [`crate::desktop::updater`].
 
+// Only the desktop app updates itself; Graphrt Studio answers these commands `desktop_only`.
+#![cfg_attr(not(feature = "desktop"), allow(unused_imports, dead_code))]
+
 #[cfg(feature = "desktop")]
 use tauri::AppHandle;
 #[cfg(feature = "desktop")]
 use tauri_plugin_notification::NotificationExt;
 
+#[cfg(feature = "desktop")]
 use crate::desktop::app_settings::AppSettings;
+#[cfg(feature = "desktop")]
 use crate::desktop::updater::{self, UpdateInstallBlocker, UpdateNoticeStage};
 use crate::error::{AppError, AppResult};
 use crate::host::State;
