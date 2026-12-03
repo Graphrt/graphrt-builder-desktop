@@ -23,7 +23,8 @@ import { RunsEmptyStateView, RunsSummary } from './runs/RunsOverviewParts'
 import { mergeRunsByPlace, toOnlineRunRecord, toPlaceFilter, type RunsPlaceFilter } from './runs/onlineRuns'
 import type { RunRecord } from './runs/runRecordTypes'
 import { chooseRunsEmptyState, summarizeRunsToday } from './runs/runsOverview'
-import { allAgentsFilterValue, toRunFilter, toRunRecord, toScreenStatus, withRunEvents, type RunsStatusFilter } from './runs/runViewModel'
+import { allAgentsFilterValue, toRunFilter, toRunRecord, toScreenStatus, toStatusFilter, withRunEvents, type RunsStatusFilter } from './runs/runViewModel'
+import { runsStatusParam } from '@/routes'
 import { useT } from '@/i18n'
 
 /** A run of an online agent: what the server told us (no local events). */
@@ -52,9 +53,10 @@ function SelectedRunPanel({ run, getAgentName, onClose }: { run: Run; getAgentNa
 export function RunsPage() {
   const t = useT().runs
   const [agentFilter, setAgentFilter] = useState(allAgentsFilterValue)
-  const [statusFilter, setStatusFilter] = useState<RunsStatusFilter>('all')
   // `?runId=` (from Home's recent runs and other links) selects that run; otherwise the default.
   const [searchParams] = useSearchParams()
+  // `?status=failed` (from Admin) opens with the Failed chip on.
+  const [statusFilter, setStatusFilter] = useState<RunsStatusFilter>(toStatusFilter(searchParams.get(runsStatusParam)))
   const [placeFilter, setPlaceFilter] = useState<RunsPlaceFilter>(toPlaceFilter(searchParams.get('where')))
   // Online runs are read from each online agent / server while Runs is open.
   const onlineRunsState = useAsyncData(() => listOnlineRuns(), [])

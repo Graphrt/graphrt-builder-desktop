@@ -14,7 +14,7 @@ function isSampleBackendModule(moduleId: string): boolean {
 
 /** The paths the Studio page asks its server for (src/host/web.ts, src/host/webSession.ts). */
 function studioDevProxy(target: string) {
-  return Object.fromEntries(['/rpc', '/events', '/channels', '/files', '/session', '/auth'].map((path) => [path, { target, changeOrigin: false }]))
+  return Object.fromEntries(['/rpc', '/events', '/channels', '/files', '/session', '/auth', '/api'].map((path) => [path, { target, changeOrigin: false }]))
 }
 
 export default defineConfig(({ mode }) => ({

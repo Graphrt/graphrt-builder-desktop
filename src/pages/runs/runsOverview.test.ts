@@ -1,4 +1,5 @@
 import type { RunRecord } from './runRecordTypes'
+import { toStatusFilter } from './runViewModel'
 import { chooseRunsEmptyState, summarizeRunsToday, type RunsEmptyStateInput } from './runsOverview'
 
 const noRows: RunsEmptyStateInput = {
@@ -76,5 +77,17 @@ describe('summarizeRunsToday', () => {
 
   it('skips runs without a readable start time', () => {
     expect(summarizeRunsToday([record('a', 'done'), record('b', 'done', 'not a date')], now)).toEqual({ started: 0, done: 0, failed: 0, needsYou: 0 })
+  })
+})
+
+describe('toStatusFilter', () => {
+  it('opens Runs on the chip named in the address', () => {
+    expect(toStatusFilter('failed')).toBe('failed')
+    expect(toStatusFilter('needsYou')).toBe('needsYou')
+  })
+
+  it('falls back to All for anything else', () => {
+    expect(toStatusFilter(null)).toBe('all')
+    expect(toStatusFilter('done')).toBe('all')
   })
 })
