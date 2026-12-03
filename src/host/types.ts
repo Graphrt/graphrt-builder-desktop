@@ -1,20 +1,59 @@
 import type { WindowDragDropEvent } from '@/lib/fileDropRouter'
 
 /**
- * What the app runs inside. `tauri` is the desktop window with the Rust backend; `sample` is
- * the browser preview (`pnpm dev`) and tests, where `src/api/*` answers from the sample backend.
+ * What the app runs inside:
+ * - `tauri`: the desktop window with the Rust backend on the same computer.
+ * - `web`: Graphrt Studio in a browser; the builder server of the team answers over HTTP
+ *   (`src/host/web.ts`).
+ * - `sample`: the browser preview (`pnpm dev`) and tests, where `src/api/*` answers from the
+ *   sample backend.
  */
-export type HostKind = 'tauri' | 'sample'
+export type HostKind = 'tauri' | 'web' | 'sample'
 
-/** What the host can do besides calling the backend. */
+/**
+ * What the host can do besides calling the backend. Screens check these (through
+ * `hostCan` in `src/host/index.ts`) instead of asking which host it is, so a feature that
+ * needs the person's own computer hides in Studio without hiding in the desktop app.
+ */
 export interface HostCapabilities {
   /** System open and save dialogs that answer with absolute paths. */
   nativeFileDialogs: boolean
   /** Files dragged onto the window arrive with their real paths. */
   windowFileDrop: boolean
+  /** Files picked or dropped in the page are uploaded to the server, which answers with paths it can read. */
+  fileUploads: boolean
   /** The app can check for, download and install a newer version of itself. */
   updater: boolean
+  /** Models that run on this computer (Ollama on localhost, local model downloads). */
+  localModels: boolean
+  /** The graphrt command line tool installed on this computer. */
+  localCli: boolean
+  /** Plugins installed from a folder or archive on this computer, and their runtime installed by the person. */
+  localPlugins: boolean
+  /** Opening this computer's builder from a phone (Settings > Phone access). */
+  phoneAccess: boolean
+  /** Keys and secrets are saved in the operating system keyring of this computer. */
+  osKeyring: boolean
+  /** Put it online to Fly, Cloud Run, Azure, Kubernetes or an own server from this computer. */
+  cloudDeploy: boolean
+  /**
+   * The app keeps running on this computer: schedules, chat channels from the laptop, the menu
+   * bar or tray, launch at login, keep awake and system notifications.
+   */
+  backgroundRunner: boolean
+  /** Joining a team server by hand (Settings > Team server); in Studio the sign-in is the team. */
+  teamServerSettings: boolean
+  /**
+   * The app's data folder is on this computer: local crash reports, "Delete all data", showing the
+   * data folder or a run's files in the file manager.
+   */
+  localDataFolder: boolean
+  /** Knowledge bases (files, folders and websites agents look things up in). Studio adds them in phase 2. */
+  knowledgeBases: boolean
 }
+
+/** The name of one capability. */
+export type HostCapability = keyof HostCapabilities
 
 /** A file type filter of an open or save dialog. */
 export interface DialogFilter {
@@ -97,8 +136,25 @@ export interface Host {
     save(options: SaveDialogOptions): Promise<string | null>
   }
   paths: {
-    /** The absolute path of `fileName` in the user's Downloads folder. */
+    /**
+     * Where a command saves `fileName` for the person: the absolute path in the Downloads folder
+     * on the desktop, a path in the server's download folder of the session in Studio (handed to
+     * the browser with {@link Host.files}.`download`).
+     */
     inDownloads(fileName: string): Promise<string>
+  }
+  files: {
+    /**
+     * Sends files picked or dropped in the page to the backend and resolves to paths it can
+     * read, in the same order. Only hosts with the `fileUploads` capability do.
+     */
+    upload(files: readonly File[]): Promise<string[]>
+    /**
+     * Hands a file the backend wrote (e.g. to {@link Host.paths}.`inDownloads`) to the person:
+     * a browser download in Studio. Hosts without `fileUploads` have nothing to do (the file is
+     * already on the person's computer).
+     */
+    download(path: string): Promise<void>
   }
   /** Subscribes to files dragged over and dropped on the window (positions in CSS pixels). */
   onWindowDragDrop(onEvent: (event: WindowDragDropEvent) => void): Promise<() => void>

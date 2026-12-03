@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { cancelDeploy, checkDeployCompatibility, deployAgent, getAgentDeployment, getDeployReview, listDeployAccounts, listOwnServers, subscribeToDeployEvents } from '@/api/deploy'
-import type { CompatibilityReport, DeployAccount, DeployOutcome, DeployProblem, DeployProvider, DeployReview } from '@/api/deployTypes'
+import { checkDeployCompatibility, getAgentDeployment, getDeployReview, listDeployAccounts, listOwnServers } from '@/api/deploy'
+import type { CompatibilityReport, DeployAccount, DeployProvider, DeployReview } from '@/api/deployTypes'
 import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
-import { Button, Icon, joinClassNames } from '@/components/ui'
+import { Button } from '@/components/ui'
+import { getHost } from '@/host'
 import { isBackendErrorWithCode } from '@/api/client'
 import { useAgent } from '@/hooks/useAgent'
 import { agentPath, sampleAgentId } from '@/routes'
 import { CompatibilityChecklist } from './deploy/CompatibilityChecklist'
-import { applyDeployEvent, plainErrorMessage, type StepStates } from './deploy/deployDisplay'
+import { plainErrorMessage } from './deploy/deployDisplay'
 import { DeployDoneView, DeployProgressView } from './deploy/DeployProgress'
-import { deployProblemOf } from './deploy/googleCloud'
 import { ProviderList } from './deploy/ProviderList'
 import { ReviewStep, type DeployChoice } from './deploy/ReviewStep'
+import { useDeployRun } from './deploy/useDeployRun'
 import { WhereStep, type RunPlace } from './deploy/WhereStep'
+import { WizardStepper } from './deploy/WizardStepper'
+import { StudioPublishPage } from './studio/StudioPublishPage'
 import { DeployReleaseNotice } from './quality/DeployReleaseNotice'
 import { messages } from '@/i18n'
 import { withLocalizedLabels } from '@/i18n/localized'
@@ -30,86 +33,9 @@ const stepperSteps = withLocalizedLabels(
   (step) => messages().deploy.stepper[step.key],
 )
 
-/** "1 Where · 2 Provider · 3 Review" in one row. */
-function WizardStepper({ screen }: { screen: PutOnlineScreen }) {
-  const activeIndex = stepperSteps.findIndex((step) => (step.screens as readonly string[]).includes(screen))
-  return (
-    <ol aria-label={messages().deploy.steps} className="m-0 flex list-none flex-nowrap items-center gap-2 overflow-x-auto p-0">
-      {stepperSteps.map((step, index) => {
-        const isDone = index < activeIndex
-        const isActive = index === activeIndex
-        return (
-          <li key={step.label} aria-current={isActive ? 'step' : undefined} className="flex shrink-0 items-center gap-2">
-            {index > 0 && <span aria-hidden="true" className="h-px w-8 bg-line-strong" />}
-            <span
-              className={joinClassNames(
-                'flex size-6 items-center justify-center rounded-full text-[12px] font-semibold',
-                isActive ? 'bg-ink text-inverse' : isDone ? 'bg-ok text-inverse' : 'bg-chip text-muted',
-              )}
-            >
-              {isDone ? <Icon name="check" size={12} /> : index + 1}
-            </span>
-            <span className={joinClassNames('text-[13px]', isActive ? 'font-semibold text-ink' : 'text-body')}>{step.label}</span>
-          </li>
-        )
-      })}
-    </ol>
-  )
-}
-
-/** Deploy progress, cancel and the outcome for one agent. */
-function useDeployRun(agentId: string) {
-  const [stepStates, setStepStates] = useState<StepStates>({})
-  const [logLines, setLogLines] = useState<string[]>([])
-  const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [problem, setProblem] = useState<DeployProblem | null>(null)
-  const [outcome, setOutcome] = useState<DeployOutcome | null>(null)
-  const [isCancelling, setIsCancelling] = useState(false)
-
-  useEffect(() => {
-    let unsubscribe: (() => void) | null = null
-    let isActive = true
-    void subscribeToDeployEvents((event) => {
-      if (event.agentId !== agentId) return
-      if (event.kind === 'log') setLogLines((lines) => [...lines.slice(-400), event.line])
-      else setStepStates((states) => applyDeployEvent(states, event))
-    }).then((stop) => {
-      if (isActive) unsubscribe = stop
-      else stop()
-    })
-    return () => {
-      isActive = false
-      unsubscribe?.()
-    }
-  }, [agentId])
-
-  const start = useCallback(
-    async (provider: DeployProvider, { mode, area, image, features, cloudPlace, region }: DeployChoice) => {
-      setStepStates({})
-      setLogLines([])
-      setErrorMessage(null)
-      setProblem(null)
-      setOutcome(null)
-      setIsCancelling(false)
-      try {
-        const result = await deployAgent(agentId, { provider, mode, area, image, features, cloudPlace, region })
-        setOutcome(result)
-        return true
-      } catch (error) {
-        setErrorMessage(plainErrorMessage(error))
-        setProblem(deployProblemOf(error))
-        return false
-      }
-    },
-    [agentId],
-  )
-
-  const cancel = useCallback(async () => {
-    setIsCancelling(true)
-    await cancelDeploy(agentId)
-  }, [agentId])
-
-  return { stepStates, logLines, errorMessage, problem, outcome, isCancelling, start, cancel }
+/** Which step of the stepper `screen` belongs to. */
+function stepIndexOf(screen: PutOnlineScreen): number {
+  return stepperSteps.findIndex((step) => (step.screens as readonly string[]).includes(screen))
 }
 
 /**
@@ -119,6 +45,12 @@ function useDeployRun(agentId: string) {
  * changes"), with the online copy's provider and settings.
  */
 export function PutOnlinePage() {
+  // Graphrt Studio publishes to the team's AWS Lambda only: its own three-card wizard.
+  if (getHost().kind === 'web') return <StudioPublishPage />
+  return <DesktopPutOnlinePage />
+}
+
+function DesktopPutOnlinePage() {
   const agentId = useParams().agentId ?? sampleAgentId
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
@@ -189,7 +121,7 @@ export function PutOnlinePage() {
     <AppShell agents={{ kind: 'list', activeAgentId: agentId }}>
       <PageFrame ariaLabel={messages().deploy.putItOnline} className="gap-5">
         <PageTitleBlock title={messages().deploy.putItOnline} subtitle={agentName} />
-        {screen !== 'deploying' && screen !== 'done' && <WizardStepper screen={screen} />}
+        {screen !== 'deploying' && screen !== 'done' && <WizardStepper labels={stepperSteps.map((step) => step.label)} activeIndex={stepIndexOf(screen)} />}
         {screen !== 'deploying' && screen !== 'done' && <DeployReleaseNotice agentId={agentId} needsRelease={needsRelease} />}
         {loadError && (
           <p role="alert" className="m-0 rounded-[12px] border border-danger-line bg-danger-tint px-4 py-3 text-danger-deep">

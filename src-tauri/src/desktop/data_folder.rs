@@ -1,12 +1,16 @@
 //! The app data folder (Settings > Privacy and data): its path and "Show in Finder" (File Explorer on Windows, the default file manager on Linux).
+// Parts of this file only exist in the desktop app; Graphrt Studio builds the rest.
+#![cfg_attr(not(feature = "desktop"), allow(unused_imports))]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(feature = "desktop")]
 use tauri::{AppHandle, Manager};
 
 use crate::error::{AppError, AppResult};
 
+#[cfg(feature = "desktop")]
 /// The folder holding `graphrt.db`, knowledge bases and installed plugins.
 ///
 /// @throws AppError::Internal - when the OS gives no app data folder

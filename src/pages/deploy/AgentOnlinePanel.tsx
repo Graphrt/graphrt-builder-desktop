@@ -2,6 +2,8 @@ import { useEffect, useId, useState } from 'react'
 import { listDeployedVersions, manageAgentDeployment } from '@/api/deploy'
 import type { DeployedVersion, DeploymentView, DeployProblem, ManageAction } from '@/api/deployTypes'
 import { Badge, Button, LinkButton, StatusDot } from '@/components/ui'
+import { getStudioPublishInfo } from '@/api/studioPublish'
+import { getHost } from '@/host'
 import { agentPath } from '@/routes'
 import { DevelopersDetails } from './DeployDialog'
 import { DeployProblemNotice } from './DeployProblemNotice'
@@ -16,7 +18,7 @@ import { messages } from '@/i18n'
 /** "On this computer" or "Online · working / paused / needs attention" under the agent's name. */
 export function RunPlaceBadge({ view }: { view: DeploymentView | null }) {
   if (!view || view.deployment.status === 'failed') {
-    return <Badge>{messages().deploy.onThisComputer}</Badge>
+    return <Badge>{getHost().kind === 'web' ? messages().studio.publish.notPublished : messages().deploy.onThisComputer}</Badge>
   }
   const display = describeDeploymentStatus(view.deployment.status)
   return (
@@ -52,11 +54,26 @@ function TakeOfflineConfirmation({ agentName, providerName, onConfirm, onCancel,
   )
 }
 
-function DeployHistory({ versions, onRollback, isBusy }: { versions: DeployedVersion[]; onRollback: (label: string) => void; isBusy: boolean }) {
+/** How many versions Studio's Versions card lists (graphrt keeps the 5 latest labels on Lambda). */
+const studioVersionCount = 5
+
+interface DeployHistoryProps {
+  versions: DeployedVersion[]
+  onRollback: (label: string) => void
+  isBusy: boolean
+  /** The signed-in person may go back to a version (always on the desktop). */
+  canRollback: boolean
+}
+
+function DeployHistory({ versions: allVersions, onRollback, isBusy, canRollback }: DeployHistoryProps) {
+  const isStudio = getHost().kind === 'web'
+  const studioWords = messages().studio.publish
+  const versions = isStudio ? allVersions.slice(0, studioVersionCount) : allVersions
   if (versions.length === 0) return null
   return (
     <div className="flex flex-col gap-2">
-      <h3 className="m-0 text-[14px] font-semibold">{messages().deploy.history}</h3>
+      <h3 className="m-0 text-[14px] font-semibold">{isStudio ? studioWords.versions : messages().deploy.history}</h3>
+      {!canRollback && <span className="text-[12px] text-muted">{studioWords.viewerVersions}</span>}
       <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
         {versions.map((version, index) => (
           <li key={version.label} className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-line bg-surface px-3 py-2.5">
@@ -70,15 +87,42 @@ function DeployHistory({ versions, onRollback, isBusy }: { versions: DeployedVer
             {version.isCurrent ? (
               <Badge tone="ok">{messages().deploy.current}</Badge>
             ) : (
-              <Button size="sm" variant="secondary" onClick={() => onRollback(version.label)} disabled={isBusy}>
-                {messages().deploy.goBackToThis}
-              </Button>
+              canRollback && (
+                <Button size="sm" variant="secondary" onClick={() => onRollback(version.label)} disabled={isBusy}>
+                  {isStudio ? studioWords.restore : messages().deploy.goBackToThis}
+                </Button>
+              )
             )}
           </li>
         ))}
       </ol>
     </div>
   )
+}
+
+/**
+ * Whether the signed-in person may change the online copy: always on the desktop; in Studio
+ * only an operator or owner of the team (`canPublish` of `studio_publish_info`).
+ */
+function useCanManageDeployment(): boolean {
+  const isStudio = getHost().kind === 'web'
+  const [canPublish, setCanPublish] = useState(false)
+  useEffect(() => {
+    if (!isStudio) return
+    let isActive = true
+    getStudioPublishInfo()
+      .then((info) => {
+        if (isActive) setCanPublish(info.canPublish)
+      })
+      .catch(() => {
+        // The server says who may change it again on every call: without the answer, the buttons stay hidden.
+        if (isActive) setCanPublish(false)
+      })
+    return () => {
+      isActive = false
+    }
+  }, [isStudio])
+  return !isStudio || canPublish
 }
 
 interface AgentOnlinePanelProps {
@@ -101,6 +145,7 @@ export function AgentOnlinePanel({ agentId, agentName, view, onViewChange }: Age
   const [isConfirmingOffline, setIsConfirmingOffline] = useState(false)
   const { deployment } = view
   const label = deployment.deployedVersionLabel
+  const canManage = useCanManageDeployment()
 
   useEffect(() => {
     void listDeployedVersions(agentId).then(setVersions).catch(() => setVersions([]))
@@ -178,25 +223,29 @@ export function AgentOnlinePanel({ agentId, agentName, view, onViewChange }: Age
           </Badge>
         </div>
         {deployment.status === 'needs_attention' && deployment.statusMessage && <span className="text-[13px] text-amber-strong">{deployment.statusMessage}</span>}
-        {!isPaused && <RuntimeUpdate agentId={agentId} view={view} onViewChange={onViewChange} disabled={busyAction !== null} />}
-        <div className="flex flex-wrap gap-2">
-          {/* Updating is offered only when the release in use is not the one online (the notice above). */}
-          {isPaused ? (
-            <Button size="sm" variant="secondary" onClick={() => void run({ action: 'resume' }, 'resume')} disabled={busyAction !== null}>
-              {busyAction === 'resume' ? messages().deploy.resuming : messages().deploy.resume}
-            </Button>
-          ) : (
-            <Button size="sm" variant="secondary" onClick={() => void run({ action: 'pause' }, 'pause')} disabled={busyAction !== null}>
-              {busyAction === 'pause' ? messages().deploy.pausing : messages().deploy.pause}
-            </Button>
-          )}
-          <Button size="sm" variant="danger" onClick={() => setIsConfirmingOffline(true)} disabled={busyAction !== null}>
-            {messages().deploy.takeOffline2}
-          </Button>
-        </div>
-        <span className="text-[12px] leading-normal text-muted">
-          {messages().deploy.pauseStopsAnsweringUntilYouResume}{' '}{view.providerName} {messages().deploy.accountYouConfirmFirst}
-        </span>
+        {!isPaused && canManage && <RuntimeUpdate agentId={agentId} view={view} onViewChange={onViewChange} disabled={busyAction !== null} />}
+        {canManage && (
+          <>
+            <div className="flex flex-wrap gap-2">
+              {/* Updating is offered only when the release in use is not the one online (the notice above). */}
+              {isPaused ? (
+                <Button size="sm" variant="secondary" onClick={() => void run({ action: 'resume' }, 'resume')} disabled={busyAction !== null}>
+                  {busyAction === 'resume' ? messages().deploy.resuming : messages().deploy.resume}
+                </Button>
+              ) : (
+                <Button size="sm" variant="secondary" onClick={() => void run({ action: 'pause' }, 'pause')} disabled={busyAction !== null}>
+                  {busyAction === 'pause' ? messages().deploy.pausing : messages().deploy.pause}
+                </Button>
+              )}
+              <Button size="sm" variant="danger" onClick={() => setIsConfirmingOffline(true)} disabled={busyAction !== null}>
+                {messages().deploy.takeOffline2}
+              </Button>
+            </div>
+            <span className="text-[12px] leading-normal text-muted">
+              {messages().deploy.pauseStopsAnsweringUntilYouResume}{' '}{view.providerName} {messages().deploy.accountYouConfirmFirst}
+            </span>
+          </>
+        )}
         {isConfirmingOffline && (
           <TakeOfflineConfirmation
             agentName={agentName}
@@ -216,8 +265,9 @@ export function AgentOnlinePanel({ agentId, agentName, view, onViewChange }: Age
           )
         )}
       </div>
-      {deployment.url && !isPaused && <OnlineFeaturesPanel target={{ kind: 'agent', agentId }} chosen={view.features} changeTo={agentPath('putOnline', agentId, { screen: 'review' })} />}
-      <DeployHistory versions={versions} isBusy={busyAction !== null} onRollback={(version) => void run({ action: 'rollback', version }, 'rollback')} />
+      {/* Studio publishes APIs: the chat page and phone pairing of the desktop's Put it online come later. */}
+      {deployment.url && !isPaused && getHost().kind !== 'web' && <OnlineFeaturesPanel target={{ kind: 'agent', agentId }} chosen={view.features} changeTo={agentPath('putOnline', agentId, { screen: 'review' })} />}
+      <DeployHistory versions={versions} isBusy={busyAction !== null} canRollback={canManage} onRollback={(version) => void run({ action: 'rollback', version }, 'rollback')} />
       <DevelopersDetails>
         <span>
           {deployment.provider === 'fly' ? messages().deploy.flyApp : messages().deploy.deployment} <code>{deployment.app ?? deployment.deploymentName}</code> {messages().deploy.deployed}{' '}{label ?? '–'} {messages().deploy.desktopVersion}{' '}
@@ -230,7 +280,7 @@ export function AgentOnlinePanel({ agentId, agentName, view, onViewChange }: Age
         )}
         <span>{describeRuntime(view.runtime, deployment.runtimeVersion)}</span>
         <span>{view.hasApiKey ? messages().deploy.accessKeyKeptOnThisComputer : messages().deploy.accessKeyNoneSavedOnThis}</span>
-        <NewAccessKey agentId={agentId} onViewChange={onViewChange} />
+        {canManage && <NewAccessKey agentId={agentId} onViewChange={onViewChange} />}
       </DevelopersDetails>
     </section>
   )

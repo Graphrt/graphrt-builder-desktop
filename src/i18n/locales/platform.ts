@@ -22,6 +22,9 @@ export const platform = defineMessages(
     keyringLocked: 'Your password keyring is locked. Unlock it with your computer password when asked, then try again.',
     runtimeDownloadSize: 'about 30 MB download',
     couldNotOpenPage: (reason: string) => `Could not open the page: ${reason}`,
+    couldNotUploadFiles: (reason: string) => `Could not upload the files: ${reason}`,
+    serverStore: 'the team server, encrypted',
+    serverStoreShort: 'team server',
     // en:end
   },
   {
@@ -44,6 +47,9 @@ export const platform = defineMessages(
     keyringLocked: 'Keyring kata sandi kamu terkunci. Buka kuncinya dengan kata sandi komputer saat diminta, lalu coba lagi.',
     runtimeDownloadSize: 'unduhan sekitar 30 MB',
     couldNotOpenPage: (reason) => `Halaman gagal dibuka. ${reason}`,
+    couldNotUploadFiles: (reason) => `File gagal diunggah. ${reason}`,
+    serverStore: 'server tim, terenkripsi',
+    serverStoreShort: 'server tim',
     // id:end
   },
 )

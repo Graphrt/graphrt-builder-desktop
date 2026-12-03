@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { isDesktopApp } from '@/api/client'
+import { hasRealBackend } from '@/api/client'
 import { getPreviewContent } from '@/api/previewContent'
 import { listScheduledRuns } from '@/api/scheduleRules'
 import type { Trigger } from '@/api/types'
@@ -128,7 +128,7 @@ export function SchedulerPage() {
           <TriggersPanel triggers={scheduleTriggers} onToggleTrigger={toggleTrigger} />
           <ScheduleRulesPanel />
           {/* Running schedules on a server does not exist yet, so the desktop app does not advertise it. */}
-          {!isDesktopApp() && <RemoteRunnerPromo />}
+          {!hasRealBackend() && <RemoteRunnerPromo />}
         </aside>
       </PageFrame>
     </AppShell>

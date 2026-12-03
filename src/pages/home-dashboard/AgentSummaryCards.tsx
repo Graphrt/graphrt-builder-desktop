@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { offersProjectImport } from '@/api/projects'
 import { useOnlineStatus } from '@/hooks/useOnlineStatus'
 import { Link } from 'react-router-dom'
 import type { PluginRequirement } from '@/api/pluginRequirementTypes'
@@ -164,11 +165,11 @@ export function AgentSummaryCards(props: AgentSummaryCardsProps) {
   const translations = useT()
   const t = translations.home
   // The one way in to importing a Graphrt project folder (src/pages/ImportProjectPage.tsx).
-  const importLink = (
+  const importLink = offersProjectImport() ? (
     <LinkButton to={importProjectPath} variant="secondary" size="sm">
       {translations.projects.importButton}
     </LinkButton>
-  )
+  ) : null
   return (
     <section aria-labelledby="home-agents" className="flex flex-col gap-3">
       <HomeSectionHeader headingId="home-agents" heading={t.agents} trailing={importLink} />

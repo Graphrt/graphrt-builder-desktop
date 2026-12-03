@@ -563,7 +563,7 @@ impl RunManager {
             }
         };
         let run_id = run.id.clone();
-        tauri::async_runtime::spawn(async move { driver.drive(run_id, drive_id, stream).await });
+        crate::host::spawn(async move { driver.drive(run_id, drive_id, stream).await });
         Ok(())
     }
 }

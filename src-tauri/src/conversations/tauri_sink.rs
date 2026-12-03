@@ -1,16 +1,16 @@
 //! Emits conversation events to every window as the Tauri event [`super::CONVERSATION_EVENT`].
 
-use tauri::{AppHandle, Emitter};
+use crate::host::EventHandle;
 
 use super::{ConversationEventPayload, ConversationEventSink, CONVERSATION_EVENT};
 
 #[derive(Debug)]
 pub struct TauriConversationEventSink {
-    app_handle: AppHandle,
+    app_handle: EventHandle,
 }
 
 impl TauriConversationEventSink {
-    pub fn new(app_handle: AppHandle) -> Self {
+    pub fn new(app_handle: EventHandle) -> Self {
         Self { app_handle }
     }
 }

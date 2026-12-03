@@ -7,8 +7,11 @@
 
 use std::path::PathBuf;
 
+use crate::host::State;
 use serde::Serialize;
-use tauri::{State, Window};
+#[cfg(feature = "desktop")]
+use tauri::Window;
+#[cfg(feature = "desktop")]
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 use crate::agent_files::abilities::FlowFileUse;
@@ -16,15 +19,17 @@ use crate::agent_files::{AttachOutcome, FileAbilities, FileCard, FilePreview, Fi
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
+#[cfg(feature = "desktop")]
 /// Longest dialog title taken from the webview (it is only shown, never used as a path).
 const MAX_DIALOG_TITLE_CHARS: usize = 80;
 
+#[cfg(feature = "desktop")]
 fn dialog_title(title: &str) -> String {
     title.chars().filter(|character| !character.is_control()).take(MAX_DIALOG_TITLE_CHARS).collect()
 }
 
 /// Whether an agent reads files, looks at pictures and hands files back.
-#[tauri::command]
+#[crate::host::command]
 pub fn get_agent_file_abilities(state: State<'_, AppState>, agent_id: String) -> AppResult<FileAbilities> {
     Ok(FlowFileUse::of(&state.db.get_agent(&agent_id)?.flow_yaml).abilities())
 }
@@ -52,7 +57,7 @@ fn chat_scope(state: &AppState, conversation_id: &str, as_owner: bool) -> AppRes
 /// Opens the system file dialog and attaches what the person chose to the conversation.
 /// Returns one outcome per chosen file; an empty list when the dialog was closed.
 /// `as_owner` is true for the owner's own reply in the Inbox.
-#[tauri::command]
+#[crate::host::command]
 pub async fn pick_chat_attachments(
     window: Window,
     state: State<'_, AppState>,
@@ -78,7 +83,7 @@ pub async fn pick_chat_attachments(
 
 /// Attaches files dropped onto the window. A path the window did not report as dropped
 /// is refused.
-#[tauri::command]
+#[crate::host::command]
 pub async fn attach_dropped_chat_files(
     state: State<'_, AppState>,
     conversation_id: String,
@@ -93,7 +98,7 @@ pub async fn attach_dropped_chat_files(
 
 /// Removes an attached file the person took off the message before sending it. A file a
 /// message already shows is never removed this way.
-#[tauri::command]
+#[crate::host::command]
 pub async fn discard_chat_attachment(
     state: State<'_, AppState>,
     conversation_id: String,
@@ -103,7 +108,7 @@ pub async fn discard_chat_attachment(
 }
 
 /// The files a run made, for the Run result screen.
-#[tauri::command]
+#[crate::host::command]
 pub async fn list_run_files(state: State<'_, AppState>, run_id: String) -> AppResult<Vec<FileCard>> {
     let run = state.db.get_run(&run_id)?;
     let events = state.db.list_run_events(&run_id)?;
@@ -111,7 +116,7 @@ pub async fn list_run_files(state: State<'_, AppState>, run_id: String) -> AppRe
 }
 
 /// What a card may show of a file: a small copy of a picture, or nothing.
-#[tauri::command]
+#[crate::host::command]
 pub async fn preview_agent_file(
     state: State<'_, AppState>,
     agent_id: String,
@@ -133,7 +138,7 @@ pub struct SaveOutcome {
 /// Opens the system save dialog and writes a copy of the file where the person chose.
 /// The one way a file of an agent leaves the app: chat replies, run results and UI blocks
 /// all name the file by its `reference`.
-#[tauri::command]
+#[crate::host::command]
 pub async fn save_agent_file(
     window: Window,
     state: State<'_, AppState>,
@@ -162,7 +167,7 @@ pub async fn save_agent_file(
     Ok(SaveOutcome { saved: true, file_name })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop"))]
 mod tests {
     use super::*;
 

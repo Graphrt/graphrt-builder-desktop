@@ -2,7 +2,10 @@
 
 use std::path::Path;
 
-use tauri::{AppHandle, Manager, State};
+#[cfg(feature = "desktop")]
+use tauri::{AppHandle, Manager};
+
+use crate::host::State;
 
 use crate::error::{AppError, AppResult};
 use crate::plugins::models::InstalledPlugin;
@@ -18,7 +21,7 @@ async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> AppResult<T> + S
 
 /// What importing `folder` would make; `main` picks the main workflow when there are several.
 /// Reads the folder only (never the env file); changes nothing.
-#[tauri::command]
+#[crate::host::command]
 pub async fn inspect_project_folder(
     state: State<'_, AppState>,
     folder: String,
@@ -32,7 +35,7 @@ pub async fn inspect_project_folder(
 /// project folder for [`inspect_project_folder`] (see `crate::projects::github`). A wrong
 /// address, a missing sign-in or a repository without a project comes back as
 /// `CloneOutcome::Failed` with a reason the page words; nothing from the repository runs.
-#[tauri::command]
+#[crate::host::command]
 pub async fn clone_github_project(
     app: AppHandle,
     repository: String,
@@ -56,7 +59,7 @@ pub async fn clone_github_project(
 /// it, or another repository is copied): removes the whole copy holding `folder`, unless an
 /// agent or an installed plugin reads from it. Folders outside the copies folder are never
 /// touched. See `crate::projects::github_cleanup`.
-#[tauri::command]
+#[crate::host::command]
 pub async fn discard_github_project(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -78,7 +81,7 @@ pub async fn discard_github_project(
 /// Installs one plugin of the project (its folder relative to the project, as the summary
 /// lists it), approving its files as they are now. The page calls it for each plugin in turn
 /// after the person approved them, and shows each one's progress.
-#[tauri::command]
+#[crate::host::command]
 pub async fn link_project_plugin(
     state: State<'_, AppState>,
     folder: String,
@@ -92,7 +95,7 @@ pub async fn link_project_plugin(
 /// Prepares the Python environment of one plugin of the project (graphrt#233/#239: Python and
 /// its locked packages, downloaded the first time), before it is installed. The page shows it as
 /// its own progress line. `None` for a plugin that declares no environment.
-#[tauri::command]
+#[crate::host::command]
 pub async fn prepare_project_plugin_environment(
     state: State<'_, AppState>,
     folder: String,
@@ -125,7 +128,7 @@ async fn listed_plugin_folder(
 }
 
 /// Makes the agent (the plugins the workflows use must be installed first).
-#[tauri::command]
+#[crate::host::command]
 pub async fn import_project(state: State<'_, AppState>, folder: String, main: String) -> AppResult<Agent> {
     let (plugins, credentials, db) = (state.plugins.clone(), state.credentials.clone(), state.db.clone());
     run_blocking(move || crate::projects::import(&folder, &main, &plugins, &credentials, &db)).await
@@ -134,7 +137,7 @@ pub async fn import_project(state: State<'_, AppState>, folder: String, main: St
 /// "Use this file": the person agreed that the app reads the project's env file once and
 /// keeps the values its workflows need (credentials not set up yet only). Returns variable
 /// names, never values.
-#[tauri::command]
+#[crate::host::command]
 pub async fn use_project_env_file(
     state: State<'_, AppState>,
     folder: String,
@@ -163,7 +166,7 @@ pub async fn use_project_env_file(
 }
 
 /// The project folder of an imported agent (`None` for other agents).
-#[tauri::command]
+#[crate::host::command]
 pub async fn get_agent_project(state: State<'_, AppState>, agent_id: String) -> AppResult<Option<AgentProject>> {
     let db = state.db.clone();
     run_blocking(move || crate::projects::agent_project(&db, &agent_id)).await
@@ -172,7 +175,7 @@ pub async fn get_agent_project(state: State<'_, AppState>, agent_id: String) -> 
 /// "Reload from folder": reads the folder now (a changed file becomes a new version) and,
 /// when the person approved it, installs the plugins whose files changed again. Returns the
 /// project as it is now.
-#[tauri::command]
+#[crate::host::command]
 pub async fn reload_agent_project(
     state: State<'_, AppState>,
     agent_id: String,

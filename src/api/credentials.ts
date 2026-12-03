@@ -1,4 +1,4 @@
-import { callBackend, isDesktopApp } from './client'
+import { callBackend, hasRealBackend } from './client'
 import type { NewWorkflowSecret, WorkflowSecretOverview } from './connectionTypes'
 import type { ProviderModels } from './modelCatalogTypes'
 import { sampleCredentialsBackend } from './sampleBackend/credentials'
@@ -22,12 +22,12 @@ import type {
 /** Model provider keys (kept in the OS keychain; never readable from here) and the default model. */
 
 export function setApiKey(provider: ModelProvider, apiKey: string): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.setApiKey(provider, apiKey)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.setApiKey(provider, apiKey)
   return callBackend('set_api_key', { provider, apiKey })
 }
 
 export function deleteApiKey(provider: ModelProvider): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.deleteApiKey(provider)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.deleteApiKey(provider)
   return callBackend('delete_api_key', { provider })
 }
 
@@ -40,7 +40,7 @@ export function deleteApiKey(provider: ModelProvider): Promise<void> {
  * @throws BackendError - `invalid_input` for an endpoint, deployment name or API version that cannot be used, or no key
  */
 export function connectAzureOpenAi(input: AzureOpenAiInput): Promise<AzureCheck> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.connectAzureOpenAi(input)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.connectAzureOpenAi(input)
   return callBackend('connect_azure_openai', { input })
 }
 
@@ -53,7 +53,7 @@ export function connectAzureOpenAi(input: AzureOpenAiInput): Promise<AzureCheck>
  * @throws BackendError - `invalid_input` for a region, access key ID or model ID that cannot be used, or no secret
  */
 export function connectBedrock(input: BedrockInput): Promise<BedrockCheck> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.connectBedrock(input)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.connectBedrock(input)
   return callBackend('connect_bedrock', { input })
 }
 
@@ -64,7 +64,7 @@ export function connectBedrock(input: BedrockInput): Promise<BedrockCheck> {
  * @returns One status per provider (Promise<ProviderStatus[]>)
  */
 export function listProviderStatuses(refresh = false): Promise<ProviderStatus[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.listProviderStatuses(refresh)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.listProviderStatuses(refresh)
   return callBackend('list_provider_statuses', { refresh })
 }
 
@@ -78,7 +78,7 @@ export function listProviderStatuses(refresh = false): Promise<ProviderStatus[]>
  * @throws BackendError - `invalid_input` for a provider that is not a CLI, or turning on one that is not installed
  */
 export function setLocalCliEnabled(provider: LocalCliProvider, enabled: boolean): Promise<ProviderStatus> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.setLocalCliEnabled(provider, enabled)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.setLocalCliEnabled(provider, enabled)
   return callBackend('set_local_cli_enabled', { provider, enabled })
 }
 
@@ -90,7 +90,7 @@ export function setLocalCliEnabled(provider: LocalCliProvider, enabled: boolean)
  * @returns Whether it answered and a plain-language message (Promise<LocalCliCheckResult>)
  */
 export function checkLocalCli(provider: LocalCliProvider): Promise<LocalCliCheckResult> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.checkLocalCli(provider)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.checkLocalCli(provider)
   return callBackend('check_local_cli', { provider })
 }
 
@@ -102,19 +102,19 @@ export function checkLocalCli(provider: LocalCliProvider): Promise<LocalCliCheck
  * @returns Whether it runs, is only installed, or was not found, with its models (Promise<OllamaCheck>)
  */
 export function checkOllama(): Promise<OllamaCheck> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.checkOllama()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.checkOllama()
   return callBackend('check_ollama')
 }
 
 /** What the user picked on the Welcome screen, or null before they picked anything. */
 export function getWelcomeChoice(): Promise<WelcomeChoice | null> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.getWelcomeChoice()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.getWelcomeChoice()
   return callBackend('get_welcome_choice')
 }
 
 /** Remembers the Welcome choice, so `/` stops showing Welcome (Skip included). */
 export function setWelcomeChoice(choice: WelcomeChoice): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.setWelcomeChoice(choice)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.setWelcomeChoice(choice)
   return callBackend('set_welcome_choice', { choice })
 }
 
@@ -125,22 +125,22 @@ export function setWelcomeChoice(choice: WelcomeChoice): Promise<void> {
  * @param provider - claude-code-cli, codex-cli or ollama (InstallableModelProvider)
  */
 export function openModelInstallPage(provider: InstallableModelProvider): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.openModelInstallPage(provider)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.openModelInstallPage(provider)
   return callBackend('open_model_install_page', { provider })
 }
 
 export function getDefaultModel(): Promise<ModelChoice> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.getDefaultModel()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.getDefaultModel()
   return callBackend('get_default_model')
 }
 
 export function setDefaultModel(choice: ModelChoice): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.setDefaultModel(choice)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.setDefaultModel(choice)
   return callBackend('set_default_model', { choice })
 }
 
 export function setOllamaBaseUrl(baseUrl: string): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.setOllamaBaseUrl(baseUrl)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.setOllamaBaseUrl(baseUrl)
   return callBackend('set_ollama_base_url', { baseUrl })
 }
 
@@ -149,7 +149,7 @@ export function setOllamaBaseUrl(baseUrl: string): Promise<void> {
  * stored. Values live in the OS keychain and are shared by every agent using the same name.
  */
 export function listWorkflowSecrets(agentId: string): Promise<WorkflowSecretStatus[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.listWorkflowSecrets(agentId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.listWorkflowSecrets(agentId)
   return callBackend('list_workflow_secrets', { agentId })
 }
 
@@ -158,7 +158,7 @@ export function listWorkflowSecrets(agentId: string): Promise<WorkflowSecretStat
  * and who uses it (Connections, Secrets tab). Values are never returned.
  */
 export function listAllWorkflowSecrets(): Promise<WorkflowSecretOverview[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.listAllWorkflowSecrets()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.listAllWorkflowSecrets()
   return callBackend('list_all_workflow_secrets')
 }
 
@@ -170,13 +170,13 @@ export function listAllWorkflowSecrets(): Promise<WorkflowSecretOverview[]> {
  * @throws BackendError - `invalid_input` for an empty value or a name that is not a plain setting of the agent
  */
 export function setAgentSetting(agentId: string, name: string, value: string): Promise<Agent> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.setAgentSetting(agentId, name, value)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.setAgentSetting(agentId, name, value)
   return callBackend('set_agent_setting', { agentId, name, value })
 }
 
 /** Saves or replaces a workflow secret, e.g. `setWorkflowSecret('MAPS_API_KEY', value)`. */
 export function setWorkflowSecret(name: string, value: string): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.setWorkflowSecret(name, value)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.setWorkflowSecret(name, value)
   return callBackend('set_workflow_secret', { name, value })
 }
 
@@ -188,12 +188,12 @@ export function setWorkflowSecret(name: string, value: string): Promise<void> {
  *   or a name that already has a value
  */
 export function addWorkflowSecret(secret: NewWorkflowSecret): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.addWorkflowSecret(secret)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.addWorkflowSecret(secret)
   return callBackend('add_workflow_secret', { secret })
 }
 
 export function deleteWorkflowSecret(name: string): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.deleteWorkflowSecret(name)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.deleteWorkflowSecret(name)
   return callBackend('delete_workflow_secret', { name })
 }
 
@@ -203,6 +203,6 @@ export function deleteWorkflowSecret(name: string): Promise<void> {
  * not be reached comes back with `error` and no models.
  */
 export function listAvailableModels(refresh = false): Promise<ProviderModels[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleCredentialsBackend.listAvailableModels(refresh)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.listAvailableModels(refresh)
   return callBackend('list_available_models', { refresh })
 }

@@ -30,7 +30,7 @@ pub fn due_sources(service: &KnowledgeService, now: i64) -> AppResult<BTreeMap<S
 
 /// Starts the auto sync task.
 pub fn spawn(service: Arc<KnowledgeService>) {
-    tauri::async_runtime::spawn(async move {
+    crate::host::spawn(async move {
         // Give the app a moment to start before the first sync.
         tokio::time::sleep(Duration::from_secs(10)).await;
         let mut ticks = tokio::time::interval(Duration::from_secs(TICK_SECONDS));
@@ -46,7 +46,7 @@ pub fn spawn(service: Arc<KnowledgeService>) {
             };
             for (knowledge_base_id, source_ids) in due {
                 let service = Arc::clone(&service);
-                tauri::async_runtime::spawn(async move {
+                crate::host::spawn(async move {
                     if let Err(error) = service.sync_sources(&knowledge_base_id, &source_ids).await {
                         log::warn!("scheduled sync of knowledge base {knowledge_base_id} failed: {error}");
                     }

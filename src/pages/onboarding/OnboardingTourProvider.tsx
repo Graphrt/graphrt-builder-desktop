@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLocation } from 'react-router-dom'
 import { getOnboardingTourStatus, saveOnboardingTourStatus } from '@/api/onboardingTour'
+import { getHost } from '@/host'
 import { routePaths } from '@/routes'
 import { OnboardingTourDialog, type TourOutcome } from './OnboardingTourDialog'
 import { OnboardingTourContext, type OnboardingTourControls } from './onboardingTourContext'
@@ -22,6 +23,9 @@ function useAutoShowTour(openTour: () => void): void {
   const hasCheckedStatusRef = useRef(false)
 
   useEffect(() => {
+    // Studio: the tour tells the desktop story (runs on this computer, schedules) and its status
+    // is shared by the whole team, so it does not open by itself there.
+    if (getHost().kind === 'web') return
     if (hasCheckedStatusRef.current || !autoShowPaths.includes(pathname)) return
     hasCheckedStatusRef.current = true
     getOnboardingTourStatus()

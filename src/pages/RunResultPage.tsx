@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { hostCan } from '@/host'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getRunInputs } from '@/api/runReview'
 import type { RunInputs } from '@/api/runReviewTypes'
@@ -67,13 +68,15 @@ function WhatNextCard({ agentId, runInputs }: { agentId: string; runInputs: RunI
             {isStarting ? messages().agentRun.starting : messages().agentRun.runItNowWithTheSame}
           </button>
         )}
-        <button
-          type="button"
-          onClick={() => navigate(agentPath('scheduleAgent', agentId))}
-          className="h-11 cursor-pointer rounded-[9px] border-0 bg-ink px-3.5 text-left text-[14px] font-semibold text-inverse hover:bg-ink-2"
-        >
-          {messages().agentRun.putItOnASchedule}
-        </button>
+        {hostCan('backgroundRunner') && (
+          <button
+            type="button"
+            onClick={() => navigate(agentPath('scheduleAgent', agentId))}
+            className="h-11 cursor-pointer rounded-[9px] border-0 bg-ink px-3.5 text-left text-[14px] font-semibold text-inverse hover:bg-ink-2"
+          >
+            {messages().agentRun.putItOnASchedule}
+          </button>
+        )}
       </div>
     </div>
   )

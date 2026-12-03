@@ -1,4 +1,4 @@
-import { isDesktopApp } from './client'
+import { hasRealBackend } from './client'
 import type { PreviewContent } from './previewContentTypes'
 import { samplePreviewContent } from './sampleBackend/samplePreviewContent'
 
@@ -16,6 +16,6 @@ import { samplePreviewContent } from './sampleBackend/samplePreviewContent'
  * const pinnedToday = getPreviewContent()?.scheduler.todayIsoDate ?? formatZonedIsoDate(new Date(), timezone)
  */
 export function getPreviewContent(): PreviewContent | null {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePreviewContent
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePreviewContent
   return null
 }

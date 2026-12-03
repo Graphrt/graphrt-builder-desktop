@@ -1,16 +1,18 @@
 import { Link, useLocation } from 'react-router-dom'
 import { Icon, LogoLockup, StatusDot, joinClassNames, type IconName } from '@/components/ui'
-import { isDesktopApp } from '@/api/client'
+import { hasRealBackend } from '@/api/client'
+import { hostCan } from '@/host'
 import type { Agent } from '@/api/types'
 import { useAgents } from '@/hooks/useAgents'
 import { useConversationCounts } from '@/hooks/useConversations'
 import { usePluginUpdateData } from '@/hooks/usePluginUpdates'
 import { useRunnerStatus, type RunnerStatusFacts } from '@/hooks/useRunnerStatus'
 import { getKindLabel, getProviderName, getStatusDotTone } from '@/lib/agentDisplay'
-import { agentOpenPath, agentPath, connectionsTabPath, routePaths } from '@/routes'
+import { adminTabPath, agentOpenPath, agentPath, connectionsTabPath, routePaths } from '@/routes'
+import { useAdminAccess } from '@/hooks/useAdminAccess'
 import { messages, useT } from '@/i18n'
 
-export type MainNavKey = 'home' | 'inbox' | 'runs' | 'schedule' | 'knowledge' | 'skills' | 'plugins' | 'connections' | 'settings'
+export type MainNavKey = 'home' | 'inbox' | 'runs' | 'schedule' | 'knowledge' | 'skills' | 'plugins' | 'connections' | 'settings' | 'admin'
 
 /**
  * What the "Agents" section of the sidebar shows:
@@ -35,7 +37,9 @@ export interface SidebarProps {
   inboxCount?: number
 }
 
-const primaryNavItems: Array<{ key: 'home' | 'inbox' | 'runs' | 'schedule' | 'knowledge' | 'skills' | 'plugins'; path: string; icon: IconName }> = [
+type PrimaryNavKey = 'home' | 'inbox' | 'runs' | 'schedule' | 'knowledge' | 'skills' | 'plugins'
+
+const primaryNavItems: Array<{ key: PrimaryNavKey; path: string; icon: IconName }> = [
   { key: 'home', path: routePaths.home, icon: 'home' },
   { key: 'inbox', path: routePaths.inbox, icon: 'inbox' },
   { key: 'runs', path: routePaths.runs, icon: 'activity' },
@@ -44,6 +48,13 @@ const primaryNavItems: Array<{ key: 'home' | 'inbox' | 'runs' | 'schedule' | 'kn
   { key: 'plugins', path: routePaths.plugins, icon: 'puzzle' },
   { key: 'skills', path: routePaths.skills, icon: 'lightbulb' },
 ]
+
+/** Schedules run on the person's computer and Studio's editor sleeps when idle; knowledge comes to Studio later. */
+function isPrimaryNavItemShown(key: PrimaryNavKey): boolean {
+  if (key === 'schedule') return hostCan('backgroundRunner')
+  if (key === 'knowledge') return hostCan('knowledgeBases')
+  return true
+}
 
 const navLinkBase = 'group flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 no-underline'
 
@@ -171,6 +182,18 @@ function PluginUpdateBadge() {
   )
 }
 
+/** Admin, for owners of the team in Graphrt Studio; nobody else (and not the desktop app) gets the link. */
+function AdminNavLink({ isActive }: { isActive: boolean }) {
+  const t = useT().shell.nav
+  const access = useAdminAccess()
+  if (access.status !== 'owner') return null
+  return (
+    <Link to={adminTabPath('overview')} aria-current={isActive ? 'page' : undefined} className={navLinkClassNames(isActive)}>
+      <NavLabel icon="user" label={t.admin} isActive={isActive} />
+    </Link>
+  )
+}
+
 /** Left navigation shared by every in-app screen. The Inbox badge is the live number of chats waiting for you. */
 export function Sidebar({ activeNav, agents = { kind: 'list' }, runnerStatus, inboxCount = 0 }: SidebarProps) {
   const t = useT().shell.nav
@@ -186,7 +209,7 @@ export function Sidebar({ activeNav, agents = { kind: 'list' }, runnerStatus, in
         {t.newAgent}
       </Link>
       <div className="flex flex-col gap-0.5">
-        {primaryNavItems.map((item) => (
+        {primaryNavItems.filter((item) => isPrimaryNavItemShown(item.key)).map((item) => (
           <Link key={item.key} to={item.path} aria-current={activeNav === item.key ? 'page' : undefined} className={navLinkClassNames(activeNav === item.key)}>
             <NavLabel icon={item.icon} label={t[item.key]} isActive={activeNav === item.key} />
             {item.key === 'plugins' && <PluginUpdateBadge />}
@@ -206,13 +229,14 @@ export function Sidebar({ activeNav, agents = { kind: 'list' }, runnerStatus, in
         <div className="flex flex-col gap-1 rounded-[10px] border border-line bg-surface p-3">
           <span className="flex items-center gap-2 font-medium">
             <StatusDot tone="ok" />
-            {t.runnerOnThisComputer}
+            {hostCan('backgroundRunner') ? t.runnerOnThisComputer : t.runnerOnTeamServer}
           </span>
-          {isDesktopApp() ? <DesktopRunnerStatusLine /> : <span className="text-[12px] text-muted">{runnerStatus ?? t.previewRunnerStatus}</span>}
+          {hasRealBackend() ? <DesktopRunnerStatusLine /> : <span className="text-[12px] text-muted">{runnerStatus ?? t.previewRunnerStatus}</span>}
         </div>
         <Link to={connectionsTabPath('models')} aria-current={activeNav === 'connections' ? 'page' : undefined} className={navLinkClassNames(activeNav === 'connections')}>
           <NavLabel icon="plug" label={t.connections} isActive={activeNav === 'connections'} />
         </Link>
+        <AdminNavLink isActive={activeNav === 'admin'} />
         <Link to={routePaths.settings} aria-current={activeNav === 'settings' ? 'page' : undefined} className={navLinkClassNames(activeNav === 'settings')}>
           <NavLabel icon="settings" label={t.settings} isActive={activeNav === 'settings'} />
         </Link>

@@ -36,6 +36,7 @@ pub mod phone;
 pub mod plan;
 pub mod providers;
 pub mod runtime_update;
+pub mod server;
 #[cfg(test)]
 mod tests;
 
@@ -44,8 +45,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::host::EventHandle;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
 
 use self::cli::{CliEvent, CliLine, DeployRequest, DeployStep, ManageAction, ManagePlace, StepStatus};
 use self::compatibility::{
@@ -322,11 +323,11 @@ pub trait DeployEventSink: Send + Sync + std::fmt::Debug {
 
 #[derive(Debug)]
 pub struct TauriDeployEventSink {
-    app_handle: AppHandle,
+    app_handle: EventHandle,
 }
 
 impl TauriDeployEventSink {
-    pub fn new(app_handle: AppHandle) -> Self {
+    pub fn new(app_handle: EventHandle) -> Self {
         Self { app_handle }
     }
 }
@@ -641,6 +642,8 @@ pub struct DeployServiceConfig {
     pub downloader: Option<Arc<dyn Downloader>>,
     pub http: Arc<dyn DeployHttp>,
     pub events: Arc<dyn DeployEventSink>,
+    /// Graphrt Studio: publish to Lambda with the server's role ([`server::ServerDeploy`]).
+    pub server: Option<server::ServerDeploy>,
 }
 
 /// See the module docs. Cheap to share (`Arc<DeployService>`).
@@ -669,6 +672,8 @@ pub struct DeployService {
     /// The agents whose unknown graphrt was asked about while the app runs
     /// ([`DeployService::learn_runtime`]).
     runtime_asked: Mutex<HashSet<String>>,
+    /// Graphrt Studio: how the server publishes (`None` in the desktop app).
+    server: Option<server::ServerDeploy>,
 }
 
 impl std::fmt::Debug for DeployService {
@@ -742,7 +747,8 @@ impl DeployService {
         let cli_override = cfg!(debug_assertions)
             .then(|| std::env::var_os(DEV_CLI_PATH_ENV).map(PathBuf::from))
             .flatten()
-            .filter(|path| path.is_file());
+            .filter(|path| path.is_file())
+            .or_else(|| config.server.as_ref().map(|server| server.cli.clone()));
         Self {
             runtime_dir: config.app_data_dir.join(crate::node_runtime::release::RUNTIME_DIR_NAME),
             shipped_dir: config.app_data_dir.join(SHIPPED_FILES_DIR),
@@ -759,6 +765,21 @@ impl DeployService {
             google_token: google_cloud::TokenCache::default(),
             google_sign_in_cancel: google_cloud::SignInCancel::default(),
             runtime_asked: Mutex::new(HashSet::new()),
+            server: config.server,
+        }
+    }
+
+    /// How this server publishes (Graphrt Studio), `None` in the desktop app.
+    pub fn server(&self) -> Option<&server::ServerDeploy> {
+        self.server.as_ref()
+    }
+
+    /// The deployment name of a new deployment of `agent` (with the team prefix in Studio).
+    fn new_deployment_name(&self, agent: &Agent) -> String {
+        let base = deployment_name_for(agent);
+        match &self.server {
+            Some(server) => server.deployment_name(&base),
+            None => base,
         }
     }
 
@@ -769,6 +790,13 @@ impl DeployService {
         let sign_in = GoogleSignIn::new("1//test-refresh".into(), Some(email.into()));
         self.save_google_sign_in(&sign_in).unwrap();
         self.google_token.set(Some(google_cloud::CachedToken::for_test(access_token, Duration::from_secs(3000)))).await;
+    }
+
+    /// Tests: publish as a Graphrt Studio server does.
+    #[cfg(all(test, unix))]
+    pub(crate) fn with_server_deploy(mut self, server: server::ServerDeploy) -> Self {
+        self.server = Some(server);
+        self
     }
 
     /// Tests: run this executable as `graphrt` (the fake CLIs are shell scripts, so Unix only).
@@ -1128,6 +1156,10 @@ impl DeployService {
             let token = self.google_access_token().await?;
             return Ok(vec![(google_cloud::ACCESS_TOKEN_ENV.to_owned(), token)]);
         }
+        if let (DeployProvider::Aws, Some(server)) = (provider, &self.server) {
+            // The server's own role (ECS task role), found by the CLI; no key is stored.
+            return Ok(server.environment(|name| std::env::var(name).ok()));
+        }
         if provider == DeployProvider::Aws {
             let stored = self.credentials.read_deploy_secret(&Self::account_secret_name(provider))?;
             let keys = stored.as_deref().and_then(|stored| serde_json::from_str::<aws::AwsKeys>(stored).ok());
@@ -1420,7 +1452,7 @@ impl DeployService {
     ) -> AppResult<DeployReview> {
         let existing = self.db.get_deployment(&agent.id)?;
         let deployment_name =
-            existing.as_ref().map_or_else(|| deployment_name_for(agent), |record| record.deployment_name.clone());
+            existing.as_ref().map_or_else(|| self.new_deployment_name(agent), |record| record.deployment_name.clone());
         let expected_address = existing
             .as_ref()
             .filter(|record| record.provider == provider)
@@ -1593,6 +1625,24 @@ impl DeployService {
     /// # Errors
     /// `InvalidInput` when something is turned on and the installed tools are too old for it.
     fn feature_arguments(
+        &self,
+        agent: &Agent,
+        provider: DeployProvider,
+        features: &OnlineFeatures,
+        remembers: bool,
+    ) -> AppResult<Vec<String>> {
+        let Some(server) = self.server.as_ref().filter(|_| provider == DeployProvider::Aws) else {
+            return self.chosen_feature_arguments(agent, provider, features, remembers);
+        };
+        // Studio: runs made through the API are always kept, so Runs lists them.
+        let features = OnlineFeatures { phone: true, ..features.clone() };
+        let mut arguments = self.chosen_feature_arguments(agent, provider, &features, remembers)?;
+        arguments.extend(server.extra_arguments());
+        Ok(arguments)
+    }
+
+    /// The flags of the chosen online features.
+    fn chosen_feature_arguments(
         &self,
         agent: &Agent,
         provider: DeployProvider,
@@ -1809,7 +1859,10 @@ impl DeployService {
             _ => None,
         };
         let region = match options.provider {
-            DeployProvider::Aws => Some(aws::checked_region(options.region.as_deref())?),
+            DeployProvider::Aws => Some(match &self.server {
+                Some(server) => server.region.clone(),
+                None => aws::checked_region(options.region.as_deref())?,
+            }),
             _ => None,
         };
         // Lambda only scales to zero: nothing runs (or is billed) while idle.
@@ -1914,7 +1967,7 @@ impl DeployService {
         let mut record = previous.clone().unwrap_or_else(|| DeploymentRecord {
             agent_id: agent.id.clone(),
             provider: options.provider,
-            deployment_name: deployment_name_for(agent),
+            deployment_name: self.new_deployment_name(agent),
             app: None,
             url: None,
             region: None,
@@ -2083,10 +2136,17 @@ impl DeployService {
             tempfile::tempdir().map_err(|error| AppError::Internal(format!("no temporary folder: {error}")))?;
         let OnlineFile { agent, path: agent_file, remembers, rebuilt_note } =
             self.online_file(&record, &version_label, work_dir.path())?;
+        // Lambda never takes a label twice: the same agent version goes out under the next one.
+        let new_label = (record.provider == DeployProvider::Aws).then(|| {
+            let history = self.history(agent_id).unwrap_or_default();
+            next_version_label(highest_version_label(
+                history.iter().map(|entry| entry.label.as_str()).chain(std::iter::once(version_label.as_str())),
+            ))
+        });
         let request = DeployRequest {
             target: record.provider,
             deployment: record.deployment_name.clone(),
-            version_label,
+            version_label: new_label.clone().unwrap_or(version_label),
             region: record.region.clone(),
             project: place.as_ref().map(|place| place.project.clone()),
             mode: record.mode,
@@ -2145,6 +2205,13 @@ impl DeployService {
                 self.deploying_cli_version().as_deref(),
             );
             self.db.set_deployment_runtime(agent_id, runtime.image.as_deref(), runtime.version.as_deref())?;
+            if let (Some(label), Some(CliEvent::Result { version, .. })) = (&new_label, output.result()) {
+                let mut moved = self.require_deployment(agent_id)?;
+                moved.deployed_version_label = Some(version.clone());
+                self.db.save_deployment(&moved)?;
+                self.append_history(&agent, label, &runtime)?;
+                self.keep_shipped_file(agent_id, label, &request.agent_file);
+            }
         }
         let view = self.view(agent_id)?.ok_or_else(|| AppError::Internal("deployment lost".into()))?;
         // A file made again goes as a deploy would today: say what of the limit stays here.

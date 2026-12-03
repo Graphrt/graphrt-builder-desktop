@@ -1,4 +1,4 @@
-import { callBackend, isDesktopApp } from './client'
+import { callBackend, hasRealBackend } from './client'
 import { sampleRunReviewBackend } from './sampleBackend/runReview'
 import type { ApprovalAnswer, RunInputs, RunReview } from './runReviewTypes'
 import type { Run } from './types'
@@ -13,7 +13,7 @@ import type { Run } from './types'
  * @throws BackendError - `not_found` when the run does not exist
  */
 export function getRunReview(runId: string | null): Promise<RunReview | null> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleRunReviewBackend.getRunReview(runId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleRunReviewBackend.getRunReview(runId)
   return callBackend('get_run_review', { runId })
 }
 
@@ -29,18 +29,18 @@ export function getRunReview(runId: string | null): Promise<RunReview | null> {
  * await answerApprovals(runId, { 'each_place[0]/approve': { action: 'send', values: { message } } })
  */
 export function answerApprovals(runId: string, answersByResumeKey: Record<string, ApprovalAnswer>): Promise<Run> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleRunReviewBackend.answerApprovals(runId, answersByResumeKey)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleRunReviewBackend.answerApprovals(runId, answersByResumeKey)
   return callBackend('resume_run', { runId, nodeInputs: answersByResumeKey })
 }
 
 /** Inputs the run started with; null for runs recorded before inputs were kept. */
 export function getRunInputs(runId: string): Promise<RunInputs | null> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleRunReviewBackend.getRunInputs(runId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleRunReviewBackend.getRunInputs(runId)
   return callBackend('get_run_inputs', { runId })
 }
 
 /** Inputs of the agent's latest run, to prefill the next one; null when it never ran. */
 export function getLastRunInputs(agentId: string): Promise<RunInputs | null> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleRunReviewBackend.getLastRunInputs(agentId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleRunReviewBackend.getLastRunInputs(agentId)
   return callBackend('get_last_run_inputs', { agentId })
 }

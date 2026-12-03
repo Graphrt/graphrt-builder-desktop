@@ -1,7 +1,7 @@
 //! Scheduler screen (10): rules for every schedule and the runs schedules started.
 
+use crate::host::State;
 use chrono::{DateTime, Utc};
-use tauri::State;
 
 use crate::error::{AppError, AppResult};
 use crate::scheduler::rules::ScheduleRules;
@@ -11,13 +11,13 @@ use crate::storage::models::{Run, RunTrigger};
 /// Longest window `list_scheduled_runs` accepts (a calendar week plus margin).
 const MAX_WINDOW_DAYS: i64 = 42;
 
-#[tauri::command]
+#[crate::host::command]
 pub fn get_schedule_rules(state: State<'_, AppState>) -> AppResult<ScheduleRules> {
     ScheduleRules::load(&state.db)
 }
 
 /// Stores the rules; the scheduler reads them on its next tick.
-#[tauri::command]
+#[crate::host::command]
 pub fn update_schedule_rules(state: State<'_, AppState>, rules: ScheduleRules) -> AppResult<ScheduleRules> {
     rules.save(&state.db)?;
     Ok(rules)
@@ -32,7 +32,7 @@ fn parse_bound(text: &str, name: &str) -> AppResult<DateTime<Utc>> {
 /// Runs started by a schedule in `[since, until)` (RFC 3339), oldest first.
 ///
 /// @throws AppError::InvalidInput - when a bound does not parse, or the window is reversed or longer than 6 weeks
-#[tauri::command]
+#[crate::host::command]
 pub fn list_scheduled_runs(state: State<'_, AppState>, since: String, until: String) -> AppResult<Vec<Run>> {
     let since_time = parse_bound(&since, "since")?;
     let until_time = parse_bound(&until, "until")?;

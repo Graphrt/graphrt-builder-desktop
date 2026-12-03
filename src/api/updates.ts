@@ -1,7 +1,7 @@
-import { callBackend, isDesktopApp, listenToBackend } from './client'
+import { callBackend, hasRealBackend, listenToBackend } from './client'
 import { listRuns } from './runs'
 import { sampleAppInfoBackend } from './sampleBackend/appInfo'
-import { getHost, type HostUpdate } from '@/host'
+import { getHost, hostCan, type HostUpdate } from '@/host'
 import { messages } from '@/i18n'
 
 /**
@@ -48,14 +48,14 @@ export type UpdateInstallBlocker = 'runningFromDiskImage' | 'folderNotWritable'
 /** The plugin's handle of the last update found; download and install act on it. */
 let foundUpdate: HostUpdate | null = null
 
-/** True in the desktop app; false in the browser preview, where nothing can be installed. */
+/** True in the desktop app; false in the browser preview and Studio, where nothing can be installed. */
 export function isUpdaterAvailable(): boolean {
-  return isDesktopApp()
+  return hostCan('updater')
 }
 
 /** The version running now (the sample version in the browser preview). */
 export async function getCurrentVersion(): Promise<string> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return (await sampleAppInfoBackend.getAppInfo()).version
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return (await sampleAppInfoBackend.getAppInfo()).version
   return getHost().app.version()
 }
 
@@ -116,7 +116,7 @@ export async function installUpdateAndRelaunch(): Promise<void> {
  * @throws BackendError - when the backend cannot be reached
  */
 export async function getUpdateInstallBlocker(): Promise<UpdateInstallBlocker | null> {
-  if (!isDesktopApp()) return null
+  if (!hostCan('updater')) return null
   return (await callBackend<UpdateInstallBlocker | null>('get_update_install_blocker')) ?? null
 }
 
@@ -128,7 +128,7 @@ export async function getUpdateInstallBlocker(): Promise<UpdateInstallBlocker | 
  * @throws BackendError - when the notification cannot be shown
  */
 export async function notifyAppUpdate(version: string, stage: UpdateNoticeStage): Promise<boolean> {
-  if (!isDesktopApp()) return false
+  if (!hostCan('updater')) return false
   return callBackend<boolean>('notify_app_update', { version, stage })
 }
 
@@ -138,7 +138,7 @@ export async function notifyAppUpdate(version: string, stage: UpdateNoticeStage)
  * @throws BackendError - `invalid_input` for any other link
  */
 export async function openReleaseNotesLink(url: string): Promise<void> {
-  if (!isDesktopApp()) {
+  if (!hostCan('updater')) {
     console.info(`Browser preview: would open ${url}`)
     return
   }

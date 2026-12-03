@@ -112,6 +112,8 @@ export const builder = defineMessages(
     couldNotRestoreVRestoredversionReason: (restoredVersion: string | number, reason: string | number) => `Could not restore v${restoredVersion}: ${reason}`,
     couldNotSetUpDisplaynameReason: (displayName: string | number, reason: string | number) => `Could not set up ${displayName}: ${reason}`,
     draftStatus: { draft: 'Draft · not tested yet', tested: 'Tested · not scheduled yet' },
+    /** Graphrt Studio has no schedules: a tested agent is next published. */
+    studioDraftStatus: { draft: 'Draft · not tested yet', tested: 'Tested · not published yet' },
     buildItemStates: { done: 'Done', running: 'In progress', pending: 'Not started' },
     tabs: { steps: 'Steps', nodes: 'Nodes', runs: 'Runs', source: 'Source' },
     browserDownloadSize: 'about 150 MB download, once for all browser plugins',
@@ -229,6 +231,7 @@ export const builder = defineMessages(
     couldNotRestoreVRestoredversionReason: (restoredVersion, reason) => `Gagal memulihkan v${restoredVersion}. ${reason}`,
     couldNotSetUpDisplaynameReason: (displayName, reason) => `${displayName} gagal disiapkan. ${reason}`,
     draftStatus: { draft: 'Draf · belum diuji', tested: 'Sudah diuji · belum dijadwalkan' },
+    studioDraftStatus: { draft: 'Draf · belum diuji', tested: 'Sudah diuji · belum dipublish' },
     buildItemStates: { done: 'Selesai', running: 'Sedang dikerjakan', pending: 'Belum dimulai' },
     tabs: { steps: 'Langkah', nodes: 'Node', runs: 'Riwayat run', source: 'Sumber' },
     browserDownloadSize: 'unduhan sekitar 150 MB, cukup sekali untuk semua plugin browser',

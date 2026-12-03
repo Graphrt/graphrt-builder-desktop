@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { getAppInfo } from '@/api/appInfo'
-import { isDesktopApp } from '@/api/client'
+import { hasRealBackend } from '@/api/client'
 import type { AppInfo } from '@/api/connectionTypes'
 import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
 import { joinClassNames } from '@/components/ui'
-import { listSettingsSections, previewOnlySettingsSections, type SettingsSectionKey } from '@/lib/settings'
+import { canHostShowSettingsSection, listSettingsSections, previewOnlySettingsSections, type SettingsSectionKey } from '@/lib/settings'
 import { useT } from '@/i18n'
 import { useAsyncData } from '@/hooks/useAsyncData'
 import {
@@ -147,14 +147,18 @@ function SettingsSectionContent({ activeSection, onSelectSection, appSettingsSta
  */
 export function SettingsPage() {
   const t = useT().settings
-  const [activeSection, setActiveSection] = useState<SettingsSectionKey>(sectionToOpen)
+  const showsPreviewOnlySettings = !hasRealBackend()
+  const settingsSections = listSettingsSections()
+  const visibleSections = settingsSections.filter(
+    (section) => canHostShowSettingsSection(section.key) && (showsPreviewOnlySettings || !previewOnlySettingsSections.includes(section.key)),
+  )
+  // Studio has no Runner section: open on the first one it has instead.
+  const [chosenSection, setActiveSection] = useState<SettingsSectionKey>(sectionToOpen)
+  const activeSection = visibleSections.some((section) => section.key === chosenSection) ? chosenSection : (visibleSections[0]?.key ?? chosenSection)
   useEffect(forgetSectionAfterLanguageSwitch, [])
   const { settingsValues, updateSetting } = useSettingsState()
   const appSettingsState = useAppSettings()
   const { data: appInfo } = useAsyncData(getAppInfo, [])
-  const showsPreviewOnlySettings = !isDesktopApp()
-  const settingsSections = listSettingsSections()
-  const visibleSections = showsPreviewOnlySettings ? settingsSections : settingsSections.filter((section) => !previewOnlySettingsSections.includes(section.key))
 
   return (
     <AppShell activeNav="settings" agents={{ kind: 'list' }}>

@@ -1,4 +1,4 @@
-use tauri::State;
+use crate::host::State;
 
 use crate::credentials::{
     self, ModelChoice, ModelProvider, ProviderStatus, SETTING_DEFAULT_MODEL, SETTING_DEFAULT_PROVIDER,
@@ -24,14 +24,14 @@ fn serde_name(provider: ModelProvider) -> String {
     serde_json::to_value(provider).ok().and_then(|name| name.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn set_api_key(state: State<'_, AppState>, provider: ModelProvider, api_key: String) -> AppResult<()> {
     state.credentials.set_api_key(provider, api_key.trim())?;
     state.model_catalog.forget(provider);
     Ok(())
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn delete_api_key(state: State<'_, AppState>, provider: ModelProvider) -> AppResult<()> {
     state.credentials.delete_api_key(provider)?;
     // Azure OpenAI's endpoint and deployments go with its key: "Remove" disconnects it.
@@ -70,7 +70,7 @@ pub struct AzureOpenAiInput {
 /// # Errors
 /// `InvalidInput` for an endpoint, deployment name or API version that cannot be used, or no
 /// key (none pasted, none saved); keychain and settings failures.
-#[tauri::command]
+#[crate::host::command]
 pub async fn connect_azure_openai(
     state: State<'_, AppState>,
     input: AzureOpenAiInput,
@@ -127,7 +127,7 @@ pub struct BedrockInput {
 /// # Errors
 /// `InvalidInput` for a region, access key id or model id that cannot be used, or no secret
 /// (none pasted, none saved); keychain and settings failures.
-#[tauri::command]
+#[crate::host::command]
 pub async fn connect_bedrock(
     state: State<'_, AppState>,
     input: BedrockInput,
@@ -161,7 +161,7 @@ pub async fn connect_bedrock(
 
 /// The chat models every connected provider offers, asked from the providers with the
 /// stored keys (cached for ten minutes; `refresh` asks again). Keys are never returned.
-#[tauri::command]
+#[crate::host::command]
 pub async fn list_available_models(
     state: State<'_, AppState>,
     refresh: Option<bool>,
@@ -172,10 +172,15 @@ pub async fn list_available_models(
 /// Whether Ollama can be used right now: asks its local server (a two second wait at
 /// most) and, when it does not answer, looks for the installed app. Never fails for a
 /// missing Ollama; that is one of the answers.
-#[tauri::command]
+#[crate::host::command]
 pub async fn check_ollama(state: State<'_, AppState>) -> AppResult<crate::ollama_check::OllamaCheck> {
     let db = state.db.clone();
-    let base_url = run_blocking(move || Ok(credentials::ollama_base_url(&db))).await?;
+    let (base_url, configured) =
+        run_blocking(move || Ok((credentials::ollama_base_url(&db), credentials::ollama_configured(&db)))).await?;
+    if !configured {
+        // A server (Graphrt Studio) only asks an Ollama whose address was set on purpose.
+        return Ok(crate::ollama_check::summarize(&base_url, None, false));
+    }
     let server_models = state.model_catalog.ask_ollama(&base_url).await;
     // The app is only looked for when the server is silent: a running server settles it.
     let is_installed = match server_models {
@@ -190,7 +195,7 @@ pub async fn check_ollama(state: State<'_, AppState>) -> AppResult<crate::ollama
 
 /// Every provider's status. The local CLIs' detection is cached for a few minutes;
 /// `refresh` looks for them again ("Detect again").
-#[tauri::command]
+#[crate::host::command]
 pub async fn list_provider_statuses(
     state: State<'_, AppState>,
     refresh: Option<bool>,
@@ -209,7 +214,7 @@ pub async fn list_provider_statuses(
 
 /// Turns a local CLI provider (Claude Code, Codex, Gemini CLI, …) on or off (Experimental, opt-in) and
 /// returns its new status.
-#[tauri::command]
+#[crate::host::command]
 pub async fn set_local_cli_enabled(
     state: State<'_, AppState>,
     provider: ModelProvider,
@@ -224,7 +229,7 @@ pub async fn set_local_cli_enabled(
 
 /// "Check connection": one tiny prompt through the CLI (spends a little of the user's
 /// plan), so only when the user asks.
-#[tauri::command]
+#[crate::host::command]
 pub async fn check_local_cli(provider: ModelProvider) -> AppResult<LocalCliCheck> {
     let cli = local_cli_of(provider)?;
     let detection = run_blocking(move || Ok(local_cli::detect::cached(cli, false))).await?;
@@ -236,7 +241,7 @@ const OLLAMA_DOWNLOAD_URL: &str = "https://ollama.com/download";
 
 /// Opens the official install page of a local CLI or Ollama in the default browser (fixed
 /// addresses only; the frontend names the provider, never a URL).
-#[tauri::command]
+#[crate::host::command]
 pub fn open_model_install_page(provider: ModelProvider) -> AppResult<()> {
     let url = match provider {
         ModelProvider::Ollama => OLLAMA_DOWNLOAD_URL,
@@ -272,24 +277,24 @@ pub enum WelcomeChoice {
 }
 
 /// The Welcome choice, or `None` before the first launch was finished.
-#[tauri::command]
+#[crate::host::command]
 pub fn get_welcome_choice(state: State<'_, AppState>) -> AppResult<Option<WelcomeChoice>> {
     let stored = state.db.get_setting(SETTING_WELCOME_CHOICE)?;
     Ok(stored.and_then(|choice| serde_json::from_value(serde_json::Value::String(choice)).ok()))
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn set_welcome_choice(state: State<'_, AppState>, choice: WelcomeChoice) -> AppResult<()> {
     let name = serde_json::to_value(choice)?;
     state.db.set_setting(SETTING_WELCOME_CHOICE, name.as_str().unwrap_or_default())
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn get_default_model(state: State<'_, AppState>) -> AppResult<ModelChoice> {
     credentials::default_model(&state.credentials, &state.db)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn set_default_model(state: State<'_, AppState>, choice: ModelChoice) -> AppResult<()> {
     if choice.name.trim().is_empty() {
         return Err(AppError::InvalidInput("model name is empty".into()));
@@ -308,7 +313,7 @@ pub fn set_default_model(state: State<'_, AppState>, choice: ModelChoice) -> App
     state.db.set_setting(SETTING_DEFAULT_MODEL, choice.name.trim())
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn set_ollama_base_url(state: State<'_, AppState>, base_url: String) -> AppResult<()> {
     let trimmed = base_url.trim();
     if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
@@ -331,7 +336,7 @@ pub struct WorkflowSecretStatus {
 
 /// The `env.*` values the agent's current version declares, with their status.
 /// Values themselves are never returned.
-#[tauri::command]
+#[crate::host::command]
 pub fn list_workflow_secrets(state: State<'_, AppState>, agent_id: String) -> AppResult<Vec<WorkflowSecretStatus>> {
     let agent = state.db.get_agent(&agent_id)?;
     let summary = flow::summarize_flow(&agent.flow_yaml)?;
@@ -352,14 +357,14 @@ pub fn list_workflow_secrets(state: State<'_, AppState>, agent_id: String) -> Ap
 
 /// Saves or replaces one secret's value (Replace, or a value the builder asks for)
 /// and remembers its name so the builder can offer it to other agents.
-#[tauri::command]
+#[crate::host::command]
 pub fn set_workflow_secret(state: State<'_, AppState>, name: String, value: String) -> AppResult<()> {
     crate::workflow_secrets::saved::replace_workflow_secret(&state.db, &state.credentials, &name, &value)
 }
 
 /// Saves the value of a plain setting the agent needs (a website address, a city): it is
 /// part of the agent's workflow, as a new version, never the keychain. Returns the agent.
-#[tauri::command]
+#[crate::host::command]
 pub fn set_agent_setting(
     state: State<'_, AppState>,
     agent_id: String,
@@ -370,7 +375,7 @@ pub fn set_agent_setting(
 }
 
 /// Adds a secret the user names themselves (Connections > Advanced > Secrets > Add secret).
-#[tauri::command]
+#[crate::host::command]
 pub fn add_workflow_secret(
     state: State<'_, AppState>,
     secret: crate::workflow_secrets::saved::NewWorkflowSecret,
@@ -380,7 +385,7 @@ pub fn add_workflow_secret(
 
 /// Every secret name any agent declares or an MCP server needs, with its
 /// status and users (Connections > Advanced > Secrets). Never values.
-#[tauri::command]
+#[crate::host::command]
 pub fn list_all_workflow_secrets(
     state: State<'_, AppState>,
 ) -> AppResult<Vec<crate::workflow_secrets::WorkflowSecretOverview>> {
@@ -388,7 +393,7 @@ pub fn list_all_workflow_secrets(
     crate::workflow_secrets::list_all_workflow_secrets(&state.db, &state.credentials, &mcp_servers)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub fn delete_workflow_secret(state: State<'_, AppState>, name: String) -> AppResult<()> {
     crate::workflow_secrets::saved::remove_workflow_secret(&state.db, &state.credentials, &name)
 }

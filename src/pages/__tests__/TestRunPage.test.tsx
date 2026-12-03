@@ -184,6 +184,7 @@ describe('TestRunPage', () => {
     dropBrowserFiles(screen.getByRole('group', { name: 'Drop a file for Invoice' }), [new File(['%PDF'], 'New.pdf')])
     expect(screen.queryByText('Old.pdf')).not.toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Choose a file for Invoice'), { target: { files: [new File(['%PDF'], 'Picked.pdf')] } })
+    await flushBackendCalls()
     fireEvent.click(screen.getByRole('button', { name: 'Start the test' }))
     await flushBackendCalls()
     expect(startRunSpy).toHaveBeenCalledWith('maps-leads', 'test', { invoice: 'Picked.pdf' })

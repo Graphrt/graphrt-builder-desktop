@@ -32,8 +32,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::host::EventHandle;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
 
 /// Environment variable naming the frame folder for plugin processes.
 pub const LIVE_VIEW_DIR_ENV: &str = "GRAPHRT_LIVE_VIEW_DIR";
@@ -85,11 +85,11 @@ pub trait LiveViewSink: Send + Sync + std::fmt::Debug {
 /// Emits [`LIVE_VIEW_EVENT`] to every window.
 #[derive(Debug)]
 pub struct TauriLiveViewSink {
-    app_handle: AppHandle,
+    app_handle: EventHandle,
 }
 
 impl TauriLiveViewSink {
-    pub fn new(app_handle: AppHandle) -> Self {
+    pub fn new(app_handle: EventHandle) -> Self {
         Self { app_handle }
     }
 }

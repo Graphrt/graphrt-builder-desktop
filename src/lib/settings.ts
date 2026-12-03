@@ -1,6 +1,7 @@
 /** Static option lists and labels for screen 22 · Settings. */
 
 import type { LocalCliProvider, ModelChoice, ModelProvider } from '@/api/types'
+import { getHost, hostCan, type HostCapability } from '@/host'
 import { messages } from '@/i18n'
 
 export type SettingsSectionKey = 'general' | 'runner' | 'notifications' | 'phone' | 'team' | 'privacy' | 'remote' | 'updates' | 'about'
@@ -19,6 +20,32 @@ export function listSettingsSections(): Array<{ key: SettingsSectionKey; label: 
  * language and the appearance, both real everywhere (see `./appearance`).
  */
 export const previewOnlySettingsSections: readonly SettingsSectionKey[] = ['remote']
+
+/**
+ * What a section needs from the host. Graphrt Studio runs on the team server, so the sections
+ * about this computer (the runner kept awake, system notifications, phone access, joining a
+ * team server, the local data folder, updates of the app) are not there.
+ */
+const settingsSectionNeeds: Partial<Record<SettingsSectionKey, HostCapability>> = {
+  runner: 'backgroundRunner',
+  notifications: 'backgroundRunner',
+  phone: 'phoneAccess',
+  team: 'teamServerSettings',
+  privacy: 'localDataFolder',
+  updates: 'updater',
+}
+
+/**
+ * Whether the host can do what a Settings section is about. The browser preview shows the
+ * whole design; Studio hides the sections about this computer.
+ *
+ * @example
+ * canHostShowSettingsSection('phone') // false in Graphrt Studio
+ */
+export function canHostShowSettingsSection(key: SettingsSectionKey): boolean {
+  const need = settingsSectionNeeds[key]
+  return need === undefined || getHost().kind === 'sample' || hostCan(need)
+}
 
 export const modelFallbackKeys = ['ollama', 'pause'] as const
 export type ModelFallbackKey = (typeof modelFallbackKeys)[number]

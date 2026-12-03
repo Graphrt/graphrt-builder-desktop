@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type RefObject } from 'react'
-import { isDesktopApp } from '@/api/client'
+import { pathsOfPageFiles } from '@/api/fileDrop'
+import { hostCan } from '@/host'
+import { messages } from '@/i18n'
+import { toError } from '@/lib/errors'
 import { checkDroppedItems, type DroppedItem, type FileDropAccept, type RawDroppedItem } from '@/lib/fileDrop'
 import { useFileDropRouter } from './FileDropRouterContext'
 
@@ -16,7 +19,7 @@ export interface UseFileDropZoneOptions {
   disabled?: boolean
 }
 
-/** HTML drag and drop handlers for the browser preview (desktop drops come through the router). */
+/** HTML drag and drop handlers for the browser preview and Studio (desktop drops come through the router). */
 export interface BrowserDropHandlers {
   onDragEnter: (event: DragEvent<HTMLElement>) => void
   onDragOver: (event: DragEvent<HTMLElement>) => void
@@ -37,7 +40,7 @@ function hasDraggedFiles(event: DragEvent<HTMLElement>): boolean {
   return Array.from(event.dataTransfer?.types ?? []).includes('Files')
 }
 
-/** Names (and folder flags, when the browser knows) of what was dropped in the browser preview. */
+/** Names (and folder flags, when the browser knows) of what was dropped in the page. */
 function browserDroppedItems(dataTransfer: DataTransfer): RawDroppedItem[] {
   const items = Array.from(dataTransfer.items ?? []).filter((item) => item.kind === 'file')
   if (items.length > 0 && typeof items[0].webkitGetAsEntry === 'function') {
@@ -102,9 +105,37 @@ export function useFileDropZone({ accept, multiple = false, onDrop, disabled = f
     })
   }, [router, disabled, handleDroppedItems])
 
+  /**
+   * A drop in the page. Studio uploads the accepted files and hands their server paths on;
+   * the browser preview hands the names on.
+   */
+  const handleBrowserDrop = (dataTransfer: DataTransfer) => {
+    const rawItems = browserDroppedItems(dataTransfer)
+    if (!hostCan('fileUploads')) {
+      handleDroppedItems(rawItems)
+      return
+    }
+    setDragState('idle')
+    const { accept: currentAccept, multiple: currentMultiple, onDrop: currentOnDrop } = latest.current
+    const { accepted, rejection: dropRejection } = checkDroppedItems(rawItems, currentAccept, currentMultiple)
+    setRejection(dropRejection)
+    const filesByName = new Map(Array.from(dataTransfer.files ?? []).map((file) => [file.name, file]))
+    const acceptedFiles = accepted.flatMap((item) => {
+      const file = item.kind === 'file' ? filesByName.get(item.path) : undefined
+      return file ? [file] : []
+    })
+    if (acceptedFiles.length === 0) return
+    pathsOfPageFiles(acceptedFiles)
+      .then((paths) => currentOnDrop(paths.map((path) => ({ path, kind: 'file' as const }))))
+      .catch((error: unknown) => setRejection(messages().platform.couldNotUploadFiles(toError(error).message)))
+  }
+
+  // Window drops (desktop) come through the router with real paths; the page handles its own.
+  const dropsComeFromWindow = hostCan('windowFileDrop')
+
   const browserDropHandlers: BrowserDropHandlers = {
     onDragEnter: (event) => {
-      if (disabled || isDesktopApp() || !hasDraggedFiles(event)) return
+      if (disabled || dropsComeFromWindow || !hasDraggedFiles(event)) return
       event.preventDefault()
       // The browser hides names until the drop, but the count is known: say why now.
       const draggedCount = event.dataTransfer.items?.length ?? 0
@@ -114,22 +145,22 @@ export function useFileDropZone({ accept, multiple = false, onDrop, disabled = f
       setDragState(tooMany ? 'refusing' : 'accepting')
     },
     onDragOver: (event) => {
-      if (disabled || isDesktopApp() || !hasDraggedFiles(event)) return
+      if (disabled || dropsComeFromWindow || !hasDraggedFiles(event)) return
       event.preventDefault()
       event.dataTransfer.dropEffect = 'copy'
       setDragState((current) => (current === 'idle' ? 'accepting' : current))
     },
     onDragLeave: (event) => {
-      if (isDesktopApp()) return
+      if (dropsComeFromWindow) return
       const nextTarget = event.relatedTarget as Node | null
       if (nextTarget && event.currentTarget.contains(nextTarget)) return
       if (dragState === 'refusing') setRejection(null)
       setDragState('idle')
     },
     onDrop: (event) => {
-      if (disabled || isDesktopApp()) return
+      if (disabled || dropsComeFromWindow) return
       event.preventDefault()
-      handleDroppedItems(browserDroppedItems(event.dataTransfer))
+      handleBrowserDrop(event.dataTransfer)
     },
   }
 

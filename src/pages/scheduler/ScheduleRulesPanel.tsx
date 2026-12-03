@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { isDesktopApp } from '@/api/client'
+import { hasRealBackend } from '@/api/client'
 import { concurrencyOptions, ifMacAsleepOptions } from '@/lib/scheduleCalendar'
 import { missedRunPolicyByOption, toMissedRunPolicy } from '@/lib/schedule'
 import { useScheduleRules } from './useScheduleRules'
@@ -62,7 +62,7 @@ export function ScheduleRulesPanel() {
       <span id="missed-run-rule-hint" className="-mt-2 text-[12px] text-muted">
         {messages().schedule.newSchedulesStartWithThisEach}
       </span>
-      {!isDesktopApp() && <QuietHoursPreviewField />}
+      {!hasRealBackend() && <QuietHoursPreviewField />}
       <label className="flex flex-col gap-1.5">
         <span className={fieldLabelClassNames}>{messages().schedule.agentsRunningAtTheSameTime}</span>
         <select

@@ -1,4 +1,4 @@
-import { callBackend, isDesktopApp, listenToBackend } from './client'
+import { callBackend, hasRealBackend, listenToBackend } from './client'
 import {
   BROWSER_RUNTIME_EVENT_NAME,
   PLUGIN_EVENT_NAME,
@@ -32,7 +32,7 @@ import type { Agent } from './types'
  * @throws BackendError - `not_found` when the plugin no longer ships it, `invalid_input` when its workflow is refused
  */
 export function createAgentFromPluginTemplate(plugin: string, templateId: string): Promise<Agent> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.createAgentFromPluginTemplate(plugin, templateId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.createAgentFromPluginTemplate(plugin, templateId)
   return callBackend('create_agent_from_plugin_template', { plugin, templateId })
 }
 
@@ -49,7 +49,7 @@ export function createAgentFromPluginTemplate(plugin: string, templateId: string
  * @param refresh - Fetch the catalog again instead of using the saved copy (boolean)
  */
 export function listPluginCatalog(refresh = false): Promise<PluginCatalog> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.listPluginCatalog(refresh)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.listPluginCatalog(refresh)
   return callBackend('list_plugin_catalog', { refresh })
 }
 
@@ -63,7 +63,7 @@ export function listPluginCatalog(refresh = false): Promise<PluginCatalog> {
  * @throws BackendError - `not_found` when the catalog does not list the plugin
  */
 export function listPluginCatalogSteps(name: string): Promise<PluginNodeInfo[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.listPluginCatalogSteps(name)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.listPluginCatalogSteps(name)
   return callBackend('list_plugin_catalog_steps', { name })
 }
 
@@ -75,7 +75,7 @@ export function listPluginCatalogSteps(name: string): Promise<PluginNodeInfo[]> 
  * @returns The versions (PluginVersionInfo[])
  */
 export function listPluginVersions(name: string): Promise<PluginVersionInfo[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return Promise.resolve([])
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return Promise.resolve([])
   return callBackend('list_plugin_versions', { name })
 }
 
@@ -89,7 +89,7 @@ export function listPluginVersions(name: string): Promise<PluginVersionInfo[]> {
  * @throws BackendError - `not_found` for a version the marketplace does not have, `invalid_input` for a withdrawn one
  */
 export function installPluginVersion(name: string, version: string, approvedPermissions: PluginPermissions): Promise<InstalledPlugin> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return Promise.reject(new Error(messages().plugins.versionsNeedDesktop))
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return Promise.reject(new Error(messages().plugins.versionsNeedDesktop))
   return callBackend('install_plugin_version', { name, version, permissions: approvedPermissions })
 }
 
@@ -101,18 +101,18 @@ export function installPluginVersion(name: string, version: string, approvedPerm
  * @returns Plugin names, best match first (string[])
  */
 export function searchPluginCatalog(query: string): Promise<string[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return Promise.resolve([])
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return Promise.resolve([])
   return callBackend('search_plugin_catalog', { query })
 }
 
 export function listInstalledPlugins(): Promise<InstalledPlugin[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.listInstalledPlugins()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.listInstalledPlugins()
   return callBackend('list_installed_plugins')
 }
 
 /** Starter prompts of the installed plugins (New agent screen). */
 export function listPluginTemplates(): Promise<PluginTemplateInfo[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.listPluginTemplates()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.listPluginTemplates()
   return callBackend('list_plugin_templates')
 }
 
@@ -127,7 +127,7 @@ export function listPluginTemplates(): Promise<PluginTemplateInfo[]> {
  *   already or when the plugin asks for more than `approvedPermissions`
  */
 export function installPlugin(name: string, approvedPermissions: PluginPermissions): Promise<InstalledPlugin> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.installPlugin(name, approvedPermissions)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.installPlugin(name, approvedPermissions)
   return callBackend('install_plugin', { name, permissions: approvedPermissions })
 }
 
@@ -142,7 +142,7 @@ export type LocalPluginPickKind = 'folder' | 'archive'
  * @returns The absolute path, or null when the picker was closed (string | null)
  */
 export async function pickLocalPluginPath(kind: LocalPluginPickKind): Promise<string | null> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.pickLocalPluginPath(kind)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.pickLocalPluginPath(kind)
   const { dialogs } = getHost()
   const [picked = null] =
     kind === 'folder'
@@ -160,7 +160,7 @@ export async function pickLocalPluginPath(kind: LocalPluginPickKind): Promise<st
  * @returns The absolute path, or null when the picker was closed (string | null)
  */
 export async function pickPluginSettingPath(kind: 'folder' | 'file', title: string): Promise<string | null> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return kind === 'folder' ? '/home/sample/Documents/Invoices' : '/home/sample/Documents/letterhead.pdf'
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return kind === 'folder' ? '/home/sample/Documents/Invoices' : '/home/sample/Documents/letterhead.pdf'
   const [picked = null] = await getHost().dialogs.open({ title, directory: kind === 'folder', multiple: false, canCreateDirectories: true })
   return picked
 }
@@ -180,13 +180,13 @@ export async function pickPluginSettingPath(kind: 'folder' | 'file', title: stri
  * const installedPlugin = await installLocalPlugin('/Users/me/code/my-plugin')
  */
 export function installLocalPlugin(path: string, replace = false): Promise<InstalledPlugin> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.installLocalPlugin(path, replace)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.installLocalPlugin(path, replace)
   return callBackend('install_local_plugin', { path, replace })
 }
 
 /** Installs the catalog version over the installed one (when `updateAvailable`). */
 export function updatePlugin(name: string): Promise<InstalledPlugin> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.updatePlugin(name)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.updatePlugin(name)
   return callBackend('update_plugin', { name })
 }
 
@@ -198,18 +198,18 @@ export function updatePlugin(name: string): Promise<InstalledPlugin> {
  * @throws BackendError - when there is no catalog (offline and never fetched)
  */
 export function updateAllPlugins(): Promise<PluginBulkUpdateSummary> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.updateAllPlugins()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.updateAllPlugins()
   return callBackend('update_all_plugins')
 }
 
 /** Plugins graphrt updated by itself, newest first (at most 20). */
 export function listPluginAutoUpdates(): Promise<PluginAutoUpdate[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.listPluginAutoUpdates()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.listPluginAutoUpdates()
   return callBackend('list_plugin_auto_updates')
 }
 
 export function removePlugin(name: string): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.removePlugin(name)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.removePlugin(name)
   return callBackend('remove_plugin', { name })
 }
 
@@ -224,7 +224,7 @@ export function removePlugin(name: string): Promise<void> {
  *   installed plugin asks for more than them (it stays untrusted)
  */
 export function setPluginTrusted(name: string, trusted: boolean, approvedPermissions: PluginPermissions | null): Promise<InstalledPlugin> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.setPluginTrusted(name, trusted, approvedPermissions ?? undefined)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.setPluginTrusted(name, trusted, approvedPermissions ?? undefined)
   return callBackend('set_plugin_trusted', { name, trusted, permissions: approvedPermissions })
 }
 
@@ -233,7 +233,7 @@ export function setPluginTrusted(name: string, trusted: boolean, approvedPermiss
  * every agent (`runsWithoutAsking: true`), or makes it ask again.
  */
 export function setPluginToolRunsWithoutAsking(name: string, tool: string, runsWithoutAsking: boolean): Promise<InstalledPlugin> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.setPluginToolRunsWithoutAsking(name, tool, runsWithoutAsking)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.setPluginToolRunsWithoutAsking(name, tool, runsWithoutAsking)
   return callBackend('set_plugin_tool_runs_without_asking', { name, tool, runsWithoutAsking })
 }
 
@@ -242,29 +242,29 @@ export function setPluginToolRunsWithoutAsking(name: string, tool: string, runsW
  * The value is never read back; the returned plugin only says it is `configured`.
  */
 export function setPluginConfig(name: string, variable: string, value: string): Promise<InstalledPlugin> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.setPluginConfig(name, variable, value)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.setPluginConfig(name, variable, value)
   return callBackend('set_plugin_config', { name, variable, value })
 }
 
 export function deletePluginConfig(name: string, variable: string): Promise<InstalledPlugin> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.deletePluginConfig(name, variable)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.deletePluginConfig(name, variable)
   return callBackend('delete_plugin_config', { name, variable })
 }
 
 export function getBrowserRuntimeStatus(): Promise<BrowserRuntimeStatus> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.getBrowserRuntimeStatus()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.getBrowserRuntimeStatus()
   return callBackend('browser_runtime_status')
 }
 
 /** Installs Chromium for browser plugins. Progress arrives through {@link listenToBrowserRuntimeEvents}. */
 export function installBrowserRuntime(): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.installBrowserRuntime()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.installBrowserRuntime()
   return callBackend('install_browser_runtime')
 }
 
 /** The plugin runtime (Node.js) and browser runtime status, version and location. */
 export function getPluginRuntimeInfo(): Promise<PluginRuntimeInfo> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.getPluginRuntimeInfo()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.getPluginRuntimeInfo()
   return callBackend('node_runtime_info')
 }
 
@@ -277,7 +277,7 @@ export function getPluginRuntimeInfo(): Promise<PluginRuntimeInfo> {
  * @throws BackendError - `internal` when offline or the download fails; `invalid_input` for a checksum mismatch
  */
 export function installPluginRuntime(): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.installPluginRuntime()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.installPluginRuntime()
   return callBackend('install_node_runtime')
 }
 
@@ -287,7 +287,7 @@ export function installPluginRuntime(): Promise<void> {
  * @returns Whether anything was removed (boolean)
  */
 export function removePluginRuntime(): Promise<boolean> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.removePluginRuntime()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.removePluginRuntime()
   return callBackend('remove_node_runtime')
 }
 
@@ -304,7 +304,7 @@ export function removePluginRuntime(): Promise<boolean> {
  * const result = await runPluginAction('whatsapp-web', 'whatsapp-web.get_status', {})
  */
 export function runPluginAction(name: string, kind: string, config: Record<string, unknown> = {}): Promise<PluginActionResult> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.runPluginAction(name, kind, config)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.runPluginAction(name, kind, config)
   return callBackend('run_plugin_action', { name, kind, config })
 }
 
@@ -320,7 +320,7 @@ export function runPluginAction(name: string, kind: string, config: Record<strin
  * const sessionState = await checkPluginSession('whatsapp-web') // "linked"
  */
 export function checkPluginSession(name: string): Promise<PluginSessionState> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.checkPluginSession(name)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.checkPluginSession(name)
   return callBackend('check_plugin_session', { name })
 }
 
@@ -331,7 +331,7 @@ export function checkPluginSession(name: string): Promise<PluginSessionState> {
  * @throws BackendError - `not_found` when the plugin has no README link
  */
 export function openPluginReadme(name: string): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.openPluginReadme(name)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.openPluginReadme(name)
   return callBackend('open_plugin_readme', { name })
 }
 
@@ -342,7 +342,7 @@ export function openPluginReadme(name: string): Promise<void> {
  * @throws BackendError - `not_found` when the plugin has no repository link
  */
 export function openPluginRepository(name: string): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.openPluginRepository(name)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.openPluginRepository(name)
   return callBackend('open_plugin_repository', { name })
 }
 
@@ -359,19 +359,19 @@ export function openPluginRepository(name: string): Promise<void> {
  * const iconDataUrl = await getPluginIcon('whatsapp-web')
  */
 export function getPluginIcon(name: string): Promise<string | null> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.getPluginIcon(name)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.getPluginIcon(name)
   return callBackend('get_plugin_icon', { name })
 }
 
 /** Subscribes to `plugin-event` (install progress, load errors, list changes). Resolves to the unsubscribe function. */
 export function listenToPluginEvents(onEvent: (pluginEvent: PluginEvent) => void): Promise<() => void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return Promise.resolve(subscribeToSamplePluginEvents(onEvent))
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return Promise.resolve(subscribeToSamplePluginEvents(onEvent))
   return listenToBackend<PluginEvent>(PLUGIN_EVENT_NAME, onEvent)
 }
 
 /** Subscribes to plugin and browser runtime install progress (`node-runtime-event`). Resolves to the unsubscribe function. */
 export function listenToBrowserRuntimeEvents(onEvent: (runtimeEvent: BrowserRuntimeEvent) => void): Promise<() => void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return Promise.resolve(subscribeToSampleBrowserRuntimeEvents(onEvent))
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return Promise.resolve(subscribeToSampleBrowserRuntimeEvents(onEvent))
   return listenToBackend<BrowserRuntimeEvent>(BROWSER_RUNTIME_EVENT_NAME, onEvent)
 }
 
@@ -386,6 +386,6 @@ export function readPluginActionData(result: PluginActionResult): Record<string,
  * settings, browser). Empty when the workflow uses no plugin steps.
  */
 export function listAgentPluginRequirements(agentId: string): Promise<PluginRequirement[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return samplePluginsBackend.listAgentPluginRequirements(agentId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.listAgentPluginRequirements(agentId)
   return callBackend('list_agent_plugin_requirements', { agentId })
 }

@@ -41,6 +41,11 @@ export function toScreenStatus(status: BackendRunStatus): RunsScreenStatus {
   return screenStatusByBackendStatus[status]
 }
 
+/** Reads `?status=` of the Runs address; anything but a known chip is "All". */
+export function toStatusFilter(value: string | null): RunsStatusFilter {
+  return value === 'failed' || value === 'running' || value === 'needsYou' ? value : 'all'
+}
+
 /** Value of the agent select meaning "every agent". */
 export const allAgentsFilterValue = 'all'
 

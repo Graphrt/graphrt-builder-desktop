@@ -70,7 +70,7 @@ vi.mock('@/api/client', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/api/client')>()
   return {
     ...original,
-    isDesktopApp: () => true,
+    hasRealBackend: () => true,
     callBackend: async (command: string, commandArguments?: Record<string, unknown>) => answerBackend(command, commandArguments),
   }
 })

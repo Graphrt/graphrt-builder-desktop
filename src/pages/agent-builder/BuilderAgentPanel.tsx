@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useState } from 'react'
+import { getHost, hostCan } from '@/host'
 import { ScreenLoading, splitPaneColumnClassName, splitPaneScrollClassName } from '@/components/layout'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { SaveGraphResult } from '@/api/agentGraphTypes'
@@ -81,11 +82,13 @@ function BuilderHeaderActions({ agentId, onTestBlocked, showTest, isOnline, test
       <Link to={agentPath('learned', agentId)} className={outlineHeaderLinkClassNames}>
         {messages().learning.headerLink}
       </Link>
-      <Link to={agentPath('scheduleAgent', agentId)} className={outlineHeaderLinkClassNames}>
-        {messages().builder.schedule}
-      </Link>
+      {hostCan('backgroundRunner') && (
+        <Link to={agentPath('scheduleAgent', agentId)} className={outlineHeaderLinkClassNames}>
+          {messages().builder.schedule}
+        </Link>
+      )}
       <Link to={agentPath('putOnline', agentId)} className={outlineHeaderLinkClassNames}>
-        {isOnline ? messages().builder.whereItRuns : messages().builder.putItOnline}
+        {getHost().kind === 'web' ? (isOnline ? messages().studio.publish.update : messages().studio.publish.menuLink) : isOnline ? messages().builder.whereItRuns : messages().builder.putItOnline}
       </Link>
       {!showTest ? null : onTestBlocked ? (
         <>

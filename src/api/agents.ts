@@ -1,40 +1,40 @@
-import { callBackend, isDesktopApp } from './client'
+import { callBackend, hasRealBackend } from './client'
 import { sampleAgentsBackend } from './sampleBackend/agents'
 import type { Agent, AgentStatus, AgentVersion } from './types'
 
 /** Agents and their version history. Sample data outside the desktop app. */
 
 export function listAgents(): Promise<Agent[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleAgentsBackend.listAgents()
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleAgentsBackend.listAgents()
   return callBackend('list_agents')
 }
 
 export function getAgent(agentId: string): Promise<Agent> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleAgentsBackend.getAgent(agentId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleAgentsBackend.getAgent(agentId)
   return callBackend('get_agent', { agentId })
 }
 
 export function renameAgent(agentId: string, name: string): Promise<Agent> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleAgentsBackend.renameAgent(agentId, name)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleAgentsBackend.renameAgent(agentId, name)
   return callBackend('rename_agent', { agentId, name })
 }
 
 export function setAgentStatus(agentId: string, status: AgentStatus): Promise<Agent> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleAgentsBackend.setAgentStatus(agentId, status)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleAgentsBackend.setAgentStatus(agentId, status)
   return callBackend('set_agent_status', { agentId, status })
 }
 
 export function deleteAgent(agentId: string): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleAgentsBackend.deleteAgent(agentId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleAgentsBackend.deleteAgent(agentId)
   return callBackend('delete_agent', { agentId })
 }
 
 export function listAgentVersions(agentId: string): Promise<AgentVersion[]> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleAgentsBackend.listAgentVersions(agentId)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleAgentsBackend.listAgentVersions(agentId)
   return callBackend('list_agent_versions', { agentId })
 }
 
 export function restoreAgentVersion(agentId: string, version: number): Promise<Agent> {
-  if (__SAMPLE_BACKEND__ && !isDesktopApp()) return sampleAgentsBackend.restoreAgentVersion(agentId, version)
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleAgentsBackend.restoreAgentVersion(agentId, version)
   return callBackend('restore_agent_version', { agentId, version })
 }

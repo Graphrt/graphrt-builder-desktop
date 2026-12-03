@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useState, type ComponentType, type LazyExoti
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { hasFinishedWelcome } from './lib/firstLaunch'
 import { prefetchWhenIdle, type ChunkLoader } from './lib/prefetchWhenIdle'
-import { agentRoutePatterns, connectionsTabPattern, importProjectPath, knowledgeDetailPattern, pluginDetailPattern,
+import { adminPath, adminTabPattern, agentRoutePatterns, connectionsTabPattern, importProjectPath, knowledgeDetailPattern, pluginDetailPattern,
   publisherPattern, routePaths, skillAddPattern, skillDetailPattern, skillEditPattern } from './routes'
 import { ScreenLoading } from './components/layout/ScreenLoading'
 
@@ -46,6 +46,8 @@ const BatchApprovalPage = lazyScreen(() => import('./pages/BatchApprovalPage'), 
 const RunsPage = lazyScreen(() => import('./pages/RunsPage'), 'RunsPage')
 const ConnectionsPage = lazyScreen(() => import('./pages/ConnectionsPage'), 'ConnectionsPage')
 const ConnectionsTabPage = lazyScreen(() => import('./pages/ConnectionsPage'), 'ConnectionsTabPage')
+const AdminPage = lazyScreen(() => import('./pages/AdminPage'), 'AdminPage')
+const AdminTabPage = lazyScreen(() => import('./pages/AdminPage'), 'AdminTabPage')
 const SettingsPage = lazyScreen(() => import('./pages/SettingsPage'), 'SettingsPage')
 const ErrorStatesPage = lazyScreen(() => import('./pages/ErrorStatesPage'), 'ErrorStatesPage')
 const VersionHistoryPage = lazyScreen(() => import('./pages/VersionHistoryPage'), 'VersionHistoryPage')
@@ -104,6 +106,8 @@ const screenRoutes = [
   { path: routePaths.runs, element: <RunsPage /> },
   { path: routePaths.connections, element: <ConnectionsPage /> },
   { path: connectionsTabPattern, element: <ConnectionsTabPage /> },
+  { path: adminPath, element: <AdminPage /> },
+  { path: adminTabPattern, element: <AdminTabPage /> },
   { path: routePaths.settings, element: <SettingsPage /> },
   { path: routePaths.errorStates, element: <ErrorStatesPage /> },
   { path: agentRoutePatterns.versionHistory, element: <VersionHistoryPage /> },

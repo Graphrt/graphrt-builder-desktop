@@ -2036,6 +2036,7 @@ dependencies = [
  "graphrt-cli",
  "graphrt-code",
  "graphrt-collab",
+ "graphrt-command-macro",
  "graphrt-connect",
  "graphrt-console",
  "graphrt-core",
@@ -2066,6 +2067,7 @@ dependencies = [
  "quick-xml",
  "regex",
  "reqwest",
+ "ring",
  "rusqlite",
  "rustls",
  "serde",
@@ -2186,6 +2188,15 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "yrs",
+]
+
+[[package]]
+name = "graphrt-command-macro"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

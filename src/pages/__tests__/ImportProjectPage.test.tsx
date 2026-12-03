@@ -54,14 +54,13 @@ vi.mock('@/api/client', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/api/client')>()
   return {
     ...original,
-    isDesktopApp: () => true,
     callBackend: async (command: string, args: Record<string, unknown> = {}) => answerBackend(command, args),
   }
 })
 
 vi.mock('@/api/projects', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/api/projects')>()
-  return { ...original, pickProjectFolder: async () => pickedFolder }
+  return { ...original, canImportProjects: () => true, pickProjectFolder: async () => pickedFolder }
 })
 
 function renderPage() {

@@ -130,6 +130,10 @@ type DetectionCache = HashMap<LocalCli, (Instant, Arc<Detection>)>;
 
 /// The cached detection of `cli`; `refresh` (or an expired entry) detects again.
 pub fn cached(cli: LocalCli, refresh: bool) -> Arc<Detection> {
+    // A server (Graphrt Studio) never runs the AI tools of the computer it runs on.
+    if !cfg!(feature = "desktop") && !cfg!(test) {
+        return Arc::new(Detection::default());
+    }
     static CACHE: Mutex<Option<DetectionCache>> = Mutex::new(None);
     if !refresh {
         if let Ok(cache) = CACHE.lock() {

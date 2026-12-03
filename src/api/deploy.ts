@@ -1,4 +1,4 @@
-import { callBackend, isDesktopApp, listenToBackend } from './client'
+import { callBackend, hasRealBackend, listenToBackend } from './client'
 import type {
   CliInfo,
   CompatibilityFix,
@@ -41,7 +41,7 @@ import { messages } from '@/i18n'
  * Sample data outside the desktop app.
  */
 
-const useSample = () => __SAMPLE_BACKEND__ && !isDesktopApp()
+const useSample = () => __SAMPLE_BACKEND__ && !hasRealBackend()
 
 export function getGraphrtCliInfo(): Promise<CliInfo> {
   return useSample() ? sampleDeployBackend.graphrtCliInfo() : callBackend('graphrt_cli_info')

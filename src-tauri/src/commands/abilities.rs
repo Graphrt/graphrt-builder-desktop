@@ -2,7 +2,7 @@
 //! owner's view of what it remembers. Logic lives in `crate::agent_graph::abilities`,
 //! `crate::engine::spending` and `crate::memory`.
 
-use tauri::State;
+use crate::host::State;
 
 use crate::agent_graph::abilities::{self, AbilityChange, AgentAbilities};
 use crate::agent_graph::{self, GraphContext};
@@ -12,13 +12,13 @@ use crate::flow;
 use crate::memory::models::{AgentMemory, ForgottenPerson, MemoryGraphView, MemoryNoteView};
 use crate::state::AppState;
 
-#[tauri::command]
+#[crate::host::command]
 pub fn get_agent_abilities(state: State<'_, AppState>, agent_id: String) -> AppResult<AgentAbilities> {
     abilities::agent_abilities(&state.db, &agent_id)
 }
 
 /// Changes one ability on every step that can use it (a new version of the agent).
-#[tauri::command]
+#[crate::host::command]
 pub fn set_agent_ability(
     state: State<'_, AppState>,
     agent_id: String,
@@ -32,7 +32,7 @@ pub fn set_agent_ability(
 }
 
 /// Sets (or clears) the most tokens and money one run of the agent may use.
-#[tauri::command]
+#[crate::host::command]
 pub fn set_agent_spending_limit(
     state: State<'_, AppState>,
     agent_id: String,
@@ -42,13 +42,13 @@ pub fn set_agent_spending_limit(
     abilities::agent_abilities(&state.db, &agent_id)
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub async fn get_agent_memory(state: State<'_, AppState>, agent_id: String) -> AppResult<AgentMemory> {
     state.memory.overview(&agent_id).await
 }
 
 /// The notes about `user` (`None`: the agent's own notes).
-#[tauri::command]
+#[crate::host::command]
 pub async fn list_memory_notes(
     state: State<'_, AppState>,
     agent_id: String,
@@ -57,7 +57,7 @@ pub async fn list_memory_notes(
     state.memory.notes(&agent_id, user.as_deref()).await
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub async fn get_memory_graph(
     state: State<'_, AppState>,
     agent_id: String,
@@ -66,7 +66,7 @@ pub async fn get_memory_graph(
     state.memory.graph(&agent_id, user.as_deref()).await
 }
 
-#[tauri::command]
+#[crate::host::command]
 pub async fn delete_memory_note(
     state: State<'_, AppState>,
     agent_id: String,
@@ -77,7 +77,7 @@ pub async fn delete_memory_note(
 }
 
 /// Uses (`approve`) or removes a note that waits. Only this (the owner's click) approves one.
-#[tauri::command]
+#[crate::host::command]
 pub async fn decide_memory_note(
     state: State<'_, AppState>,
     agent_id: String,
@@ -90,7 +90,7 @@ pub async fn decide_memory_note(
 
 /// Erases everything kept about one person: their notes, their memory graph and the lessons
 /// about them or from them.
-#[tauri::command]
+#[crate::host::command]
 pub async fn forget_memory_person(
     state: State<'_, AppState>,
     agent_id: String,

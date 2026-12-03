@@ -1,4 +1,5 @@
 import { getDefaultModel, getWelcomeChoice, listProviderStatuses } from '@/api/credentials'
+import { getHost } from '@/host'
 import type { ModelChoice, ProviderStatus } from '@/api/types'
 
 /**
@@ -23,6 +24,9 @@ export function isModelConnected(providerStatuses: ProviderStatus[], defaultMode
  * @returns true when Welcome is done (Promise<boolean>)
  */
 export async function hasFinishedWelcome(): Promise<boolean> {
+  // Welcome sets up this computer (an AI account on it, Ollama, running in the background).
+  // In Graphrt Studio the team server is already set up: open on Home.
+  if (getHost().kind === 'web') return true
   try {
     const welcomeChoice = await getWelcomeChoice()
     if (welcomeChoice) return true

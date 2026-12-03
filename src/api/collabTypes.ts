@@ -96,3 +96,25 @@ export interface InvitePreview {
   invited_by: string | null
   needs_sign_in: boolean
 }
+
+/** An open invite of a team, as owners see it (`collab_invites`). */
+export interface TeamInvite {
+  id: string
+  role: CollabRole
+  email: string | null
+  maxUses: number
+  uses: number
+  /** Expiry, milliseconds since 1970. */
+  expiresMs: number
+  createdMs: number
+  createdBy: string
+}
+
+/** A secret of a team as owners see it (`collab_secrets`): never its value. */
+export interface TeamSecret {
+  name: string
+  /** Milliseconds since 1970. */
+  updatedMs: number
+  /** Name of the person who set it. */
+  updatedBy: string
+}

@@ -133,6 +133,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
+      # Graphrt Studio (the browser build): checked here, kept out of dist/ that Tauri embeds.
+      - run: pnpm exec vite build --mode web --outDir dist-web
       - run: pnpm build
       # Reused by the clippy job: tauri::generate_context! embeds dist/ at compile time.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -187,6 +189,13 @@ jobs:
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       # Tests that touch the real OS credential store are #[ignore]d.
       - run: cargo test --manifest-path src-tauri/Cargo.toml
+      # Graphrt Studio: the same backend without Tauri (feature `studio`, docs/studio.md).
+      - name: cargo clippy (Graphrt Studio)
+        if: runner.os == 'Linux'
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --no-default-features --features studio --all-targets -- -D warnings
+      - name: cargo test (Graphrt Studio)
+        if: runner.os == 'Linux'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features studio
 
   bundle:
     name: desktop bundle (${{ matrix.platform }})

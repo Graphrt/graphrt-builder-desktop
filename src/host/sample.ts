@@ -3,7 +3,7 @@ import type { Host } from './types'
 /**
  * The browser preview (`pnpm dev`) and tests: there is no backend and no operating system to
  * reach. `src/api/*` answers from the sample backend before it gets here (the
- * `__SAMPLE_BACKEND__ && !isDesktopApp()` checks), so these are the fallbacks for calls that
+ * `__SAMPLE_BACKEND__ && !hasRealBackend()` checks), so these are the fallbacks for calls that
  * have no sample answer: backend calls and system dialogs fail, events and window drops never
  * fire, and Downloads is a display path.
  */
@@ -14,7 +14,24 @@ function unavailable(what: string): Error {
 
 export const sampleHost: Host = {
   kind: 'sample',
-  capabilities: { nativeFileDialogs: false, windowFileDrop: false, updater: false },
+  // The preview shows every screen of the design, desktop features included; only what
+  // needs a real system (dialogs, window drops, uploads, the updater) is off.
+  capabilities: {
+    nativeFileDialogs: false,
+    windowFileDrop: false,
+    fileUploads: false,
+    updater: false,
+    localModels: true,
+    localCli: true,
+    localPlugins: true,
+    phoneAccess: true,
+    osKeyring: true,
+    cloudDeploy: true,
+    backgroundRunner: true,
+    teamServerSettings: true,
+    localDataFolder: true,
+    knowledgeBases: true,
+  },
 
   invoke: async (command) => {
     throw unavailable(`The backend command ${command}`)
@@ -33,6 +50,11 @@ export const sampleHost: Host = {
   },
   paths: {
     inDownloads: async (fileName) => `~/Downloads/${fileName}`,
+  },
+  // The preview keeps picked and dropped files by name; nothing is uploaded or downloaded.
+  files: {
+    upload: async (files) => files.map((file) => file.name),
+    download: async () => {},
   },
   onWindowDragDrop: async () => () => {},
   app: {

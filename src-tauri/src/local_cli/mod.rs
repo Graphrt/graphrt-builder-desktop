@@ -164,6 +164,10 @@ pub struct LocalCliStatus {
 
 /// Reads whether the user turned `cli` on; read failures count as off (logged).
 pub fn is_enabled(cli: LocalCli, db: &crate::storage::Database) -> bool {
+    // A server (Graphrt Studio) never uses the AI tools of the computer it runs on.
+    if !cfg!(feature = "desktop") && !cfg!(test) {
+        return false;
+    }
     match db.get_setting(cli.enabled_setting_key()) {
         Ok(value) => value.as_deref().map(str::trim) == Some("true"),
         Err(error) => {

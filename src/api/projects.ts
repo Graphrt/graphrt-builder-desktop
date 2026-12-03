@@ -1,17 +1,26 @@
-import { callBackend, isDesktopApp } from './client'
+import { callBackend, hasRealBackend } from './client'
 import type { InstalledPlugin } from './pluginTypes'
 import type { AgentProject, EnvFileResult, GithubCloneOutcome, GithubDiscardOutcome, PreparedEnvironment, ProjectSummary } from './projectTypes'
 import type { Agent } from './types'
-import { getHost } from '@/host'
+import { getHost, hostCan } from '@/host'
 
 /**
  * Import a Graphrt project from a folder (Home › Agents › Import). Desktop app only: the
  * browser preview has no folders to read.
  */
 
-/** Whether importing a project is possible here (the desktop app). */
+/** Whether importing a project is possible here (the desktop app: Studio has no folders of the person to read). */
 export function canImportProjects(): boolean {
-  return isDesktopApp()
+  return hasRealBackend() && hostCan('nativeFileDialogs')
+}
+
+/**
+ * Whether screens offer "Import" at all: not in Studio, where the person's files arrive as
+ * uploads and there is no project folder to read. The browser preview offers it (it explains
+ * that importing works in the desktop app).
+ */
+export function offersProjectImport(): boolean {
+  return !hostCan('fileUploads')
 }
 
 /**
@@ -81,7 +90,8 @@ export function useProjectEnvFile(folder: string, main: string): Promise<EnvFile
 
 /** The project of an imported agent; null for other agents (and in the browser preview). */
 export async function getAgentProject(agentId: string): Promise<AgentProject | null> {
-  if (!isDesktopApp()) return null
+  // Studio imports no folders, so no agent has a project there.
+  if (!canImportProjects()) return null
   return callBackend('get_agent_project', { agentId })
 }
 

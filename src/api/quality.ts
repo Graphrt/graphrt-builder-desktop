@@ -1,4 +1,4 @@
-import { callBackend, isDesktopApp, listenToBackend } from './client'
+import { callBackend, hasRealBackend, listenToBackend } from './client'
 import type { AgentTest, CheckProgress, CheckView, QualityOverview, QualitySettings, Release, ReleaseSwitchOutcome, SuggestedTest, TestInput } from './qualityTypes'
 import { sampleQualityBackend, subscribeToSampleCheckProgress } from './sampleBackend/quality'
 
@@ -9,7 +9,7 @@ import { sampleQualityBackend, subscribeToSampleCheckProgress } from './sampleBa
  */
 
 function useSample(): boolean {
-  return __SAMPLE_BACKEND__ && !isDesktopApp()
+  return __SAMPLE_BACKEND__ && !hasRealBackend()
 }
 
 /** Tests, the latest check, whether the latest version may be released, and the releases. */

@@ -1,4 +1,4 @@
-import { callBackend, isDesktopApp, listenToBackend } from './client'
+import { callBackend, hasRealBackend, listenToBackend } from './client'
 import type {
   AgentCollab,
   CollabStatus,
@@ -20,7 +20,7 @@ const previewStatus: CollabStatus = { server: 'https://collab.graphrt.com', defa
 const localOnly: AgentCollab = { shared: false, link: null, connection: 'local', role: null, readOnly: false, people: [], message: null }
 
 export function getCollabStatus(): Promise<CollabStatus> {
-  return isDesktopApp() ? callBackend('collab_status') : Promise.resolve(previewStatus)
+  return hasRealBackend() ? callBackend('collab_status') : Promise.resolve(previewStatus)
 }
 
 export function checkCollabServer(address: string): Promise<ServerCheck> {
@@ -82,11 +82,11 @@ export function stopSharingAgent(agentId: string): Promise<AgentCollab> {
 }
 
 export function getAgentCollab(agentId: string): Promise<AgentCollab> {
-  return isDesktopApp() ? callBackend('collab_agent', { agentId }) : Promise.resolve(localOnly)
+  return hasRealBackend() ? callBackend('collab_agent', { agentId }) : Promise.resolve(localOnly)
 }
 
 export function setAgentFocus(agentId: string, nodeId: string | null): Promise<void> {
-  return isDesktopApp() ? callBackend('collab_set_focus', { agentId, nodeId }) : Promise.resolve()
+  return hasRealBackend() ? callBackend('collab_set_focus', { agentId, nodeId }) : Promise.resolve()
 }
 
 /**
@@ -95,7 +95,7 @@ export function setAgentFocus(agentId: string, nodeId: string | null): Promise<v
  * @returns A function that stops listening
  */
 export async function onSharedAgentChanged(onChange: (agentId: string) => void): Promise<() => void> {
-  if (!isDesktopApp()) return () => undefined
+  if (!hasRealBackend()) return () => undefined
   return listenToBackend<{ agentId: string }>(COLLAB_CHANGED_EVENT, (payload) => onChange(payload.agentId))
 }
 
@@ -105,6 +105,6 @@ export async function onSharedAgentChanged(onChange: (agentId: string) => void):
  * @returns A function that stops listening
  */
 export async function onAgentCollabChanged(onChange: (agentId: string) => void): Promise<() => void> {
-  if (!isDesktopApp()) return () => undefined
+  if (!hasRealBackend()) return () => undefined
   return listenToBackend<{ agentId: string }>(COLLAB_AGENT_EVENT, (payload) => onChange(payload.agentId))
 }

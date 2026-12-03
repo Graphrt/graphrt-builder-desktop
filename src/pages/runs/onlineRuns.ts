@@ -1,6 +1,7 @@
 import type { OnlineRun } from '@/api/deployTypes'
 import type { RunRecord, RunStatus } from './runRecordTypes'
 import { formatDurationMs } from '@/pages/agent-run/runResultSummary'
+import { getHost } from '@/host'
 import { intlTag, messages } from '@/i18n'
 import { formatTokens, formatUsd } from '@/pages/agent-builder/abilities/abilitiesDisplay'
 
@@ -12,7 +13,8 @@ const placeFilterKeys: readonly RunsPlaceFilter[] = ['all', 'local', 'online']
 export const placeFilterOptions: ReadonlyArray<{ key: RunsPlaceFilter; readonly label: string }> = placeFilterKeys.map((key) => ({
   key,
   get label() {
-    return messages().runs.places[key]
+    // Studio has no "this computer": its runs are editor tests and calls of published APIs.
+    return getHost().kind === 'web' ? messages().runs.studioPlaces[key] : messages().runs.places[key]
   },
 }))
 
@@ -106,7 +108,8 @@ export function toOnlineRunRecord(onlineRun: OnlineRun, now: Date = new Date()):
     id: `online:${onlineRun.place}:${run.id}`,
     agentId: onlineRun.agentId ?? undefined,
     agentName: onlineRun.sourceName,
-    startedBy: onlineRun.place,
+    // Studio publishes every API to the same place: what matters there is that the API was called.
+    startedBy: getHost().kind === 'web' ? messages().runs.studioRow.startedByApi : onlineRun.place,
     when: formatWhen(run.startedAt, now),
     startedAt: run.startedAt ?? undefined,
     duration: durationSeconds === null ? undefined : formatDurationMs(durationSeconds * 1000),

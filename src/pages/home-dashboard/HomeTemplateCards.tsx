@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import { offersProjectImport } from '@/api/projects'
 import { Icon, LinkButton } from '@/components/ui'
 import { newAgentTemplatePath, type AgentTemplate } from '@/pages/new-agent/agentTemplates'
 import { importProjectPath, routePaths } from '@/routes'
@@ -52,9 +53,11 @@ export function HomeTemplateCards() {
       <Link to={routePaths.newAgent} className="text-[13px] font-medium !text-body no-underline hover:underline">
         {t.allTemplates}
       </Link>
-      <LinkButton to={importProjectPath} variant="secondary" size="sm">
-        {translations.projects.importButton}
-      </LinkButton>
+      {offersProjectImport() && (
+        <LinkButton to={importProjectPath} variant="secondary" size="sm">
+          {translations.projects.importButton}
+        </LinkButton>
+      )}
     </span>
   )
   return (

@@ -94,7 +94,7 @@ impl SchedulerHandle {
 /// Spawns the scheduler loop on the Tauri async runtime.
 pub fn spawn(db: Arc<Database>, runs: Arc<RunManager>) -> SchedulerHandle {
     let tick_requests = Arc::new(Notify::new());
-    tauri::async_runtime::spawn(run_scheduler_loop(db, runs, tick_requests.clone()));
+    crate::host::spawn(run_scheduler_loop(db, runs, tick_requests.clone()));
     SchedulerHandle { tick_requests }
 }
 

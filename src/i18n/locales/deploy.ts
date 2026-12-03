@@ -512,6 +512,8 @@ export const deploy = defineMessages(
         region_unavailable: (region: string) => `${region} is not an AWS region. Pick another one.`,
         rate_limited: 'AWS is busy right now. Try again in a minute.',
         aws_unavailable: 'AWS could not be reached. Check the internet connection and try again in a minute.',
+        health_check_failed: 'The new version did not start, so the earlier one keeps answering. See what AWS said below.',
+        image_not_found: 'The server image was not found, so the earlier version keeps answering. Leave Server image (Advanced) empty to use Graphrt’s own image, or name one that exists.',
       },
       fixes: {
         connectAgain: 'Connect AWS again',
@@ -1034,6 +1036,8 @@ export const deploy = defineMessages(
         region_unavailable: (region: string) => `${region} bukan region AWS. Pilih yang lain.`,
         rate_limited: 'AWS sedang sibuk. Coba lagi sebentar lagi.',
         aws_unavailable: 'AWS tidak bisa dihubungi. Cek koneksi internet lalu coba lagi sebentar lagi.',
+        health_check_failed: 'Versi baru tidak menyala, jadi versi sebelumnya tetap menjawab. Lihat kata AWS di bawah.',
+        image_not_found: 'Image server tidak ditemukan, jadi versi sebelumnya tetap menjawab. Kosongkan Image server (Lanjutan) untuk memakai image Graphrt, atau isi nama image yang ada.',
       },
       fixes: {
         connectAgain: 'Hubungkan AWS lagi',

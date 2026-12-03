@@ -88,6 +88,7 @@ fn harness(flow_yaml: &str) -> Harness {
         downloader: None,
         http: http.clone(),
         events: events.clone(),
+        server: None,
     });
     Harness {
         service,
@@ -2640,4 +2641,62 @@ graph:
         ],
         "not known which graphrt it runs, so maybe one before 0.7"
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_studio_server_publishes_with_its_role_and_rotates_under_a_new_label() {
+    let mut harness = harness(FLOW);
+    let folder = tempfile::tempdir().unwrap();
+    let record = folder.path().join("calls.txt");
+    let script = format!(
+        r#"echo "ARGS $*" >> "{record}"
+echo "ENV ID=$AWS_ACCESS_KEY_ID REGION=$AWS_REGION" >> "{record}"
+case "$2" in
+  --help) echo "  --profile <PROFILE>  Direct, Lambda: AWS profile --chat-access --monitor --push --expire-approvals --drop-store (the store on Lambda is an S3 bucket)" ;;
+  capabilities) exit 2 ;;
+  *)
+    case "$*" in
+      *--rotate-api-key*) echo '{{"type":"result","action":"deploy","url":"https://abc.lambda-url.ap-southeast-1.on.aws/","version":"v2","app":"graphrt-team-menu","workflow":"agent","api_key":"grk_rotated","region":"ap-southeast-1"}}' ;;
+      *) echo '{{"type":"result","action":"deploy","url":"https://abc.lambda-url.ap-southeast-1.on.aws/","version":"v1","app":"graphrt-team-menu","workflow":"agent","api_key":"grk_first","region":"ap-southeast-1"}}' ;;
+    esac ;;
+esac"#,
+        record = record.display()
+    );
+    let server = super::server::ServerDeploy::new(
+        "team",
+        None,
+        Some("arn:aws:iam::1:role/graphrt-team-lambda".into()),
+        fake_cli(folder.path(), &script),
+    )
+    .unwrap();
+    harness.service = harness.service.with_server_deploy(server.clone()).with_cli_executable(server.cli.clone());
+    harness.credentials.set_api_key(ModelProvider::Openai, "sk-openai-secret").unwrap();
+    let options = DeployOptions { provider: DeployProvider::Aws, region: Some("us-east-1".into()), ..fly_options() };
+
+    let outcome = harness.service.deploy(&harness.agent.id, options, &[], &ready_report()).await.unwrap();
+    assert_eq!(outcome.api_key.as_deref(), Some("grk_first"));
+    assert!(outcome.view.deployment.deployment_name.starts_with("team-"), "{:?}", outcome.view.deployment);
+    assert_eq!(outcome.view.deployment.region.as_deref(), Some("ap-southeast-1"), "the server's region only");
+    let calls = std::fs::read_to_string(&record).unwrap();
+    let deploy = calls.lines().find(|line| line.starts_with("ARGS deploy --target lambda")).unwrap();
+    assert!(deploy.contains("--set role_arn=arn:aws:iam::1:role/graphrt-team-lambda"), "{deploy}");
+    assert!(deploy.contains("--monitor"), "runs through the API are kept: {deploy}");
+    assert!(calls.contains("ENV ID= REGION=ap-southeast-1"), "no stored key, the server's region: {calls}");
+
+    let rotated = harness.service.rotate_api_key(&harness.agent.id).await.unwrap();
+    assert_eq!(rotated.api_key, "grk_rotated");
+    assert_eq!(rotated.view.deployment.deployed_version_label.as_deref(), Some("v2"));
+    let calls = std::fs::read_to_string(&record).unwrap();
+    let rotation = calls.lines().find(|line| line.contains("--rotate-api-key")).unwrap();
+    assert!(rotation.contains("--version v2"), "Lambda never takes a label twice: {rotation}");
+    let labels: Vec<String> = harness
+        .service
+        .list_versions(&harness.agent.id)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|v| v.label)
+        .collect();
+    assert!(labels.is_empty() || labels.contains(&"v2".to_owned()), "{labels:?}");
 }
