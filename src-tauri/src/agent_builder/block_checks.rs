@@ -92,14 +92,18 @@ pub(super) fn block_facts_not_in_the_narrative(flow_yaml: &str) -> Option<String
             if let Some(object) = told.as_object_mut() {
                 object.remove("grounding");
             }
-            let names_read = read_paths(&told, id).iter().any(|path| path.get(2).map(String::as_str) == Some("names"));
+            // The whole `data` of the step holds the names too.
+            let lists_names = |other: &str| {
+                read_paths(&told, other)
+                    .iter()
+                    .any(|path| path.len() <= 2 || path.get(2).map(String::as_str) == Some("names"))
+            };
+            let names_read = lists_names(id);
             let any_names = nodes
                 .iter()
                 .filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP))
                 .filter_map(|node| node.get("id")?.as_str())
-                .any(|other| {
-                    read_paths(&told, other).iter().any(|path| path.get(2).map(String::as_str) == Some("names"))
-                });
+                .any(lists_names);
             if !names_read && !any_names {
                 let model_id = model.get("id").and_then(Json::as_str).unwrap_or("?");
                 problems.push(format!(
@@ -175,6 +179,66 @@ fn outputs_from_other_numbers(nodes: &[Json]) -> Vec<String> {
 /// Whether a grounding selector (`[step, data, facts]`) points into step `id`'s output.
 fn selector_reads(selector: &Json, id: &str) -> bool {
     selector.as_array().and_then(|path| path.first()).and_then(Json::as_str) == Some(id)
+}
+
+/// `flow_yaml` with a line added to the last user message of each `llm` step that reads an
+/// `excel-csv.extract_blocks` step without listing its names: "write one entry for each of
+/// <names>, in order, none left out, with its key numbers". A model told to write a report "per
+/// brand" took the brands of a transactions file and left the blocks of the summary tab out of its
+/// text; the line is the same for every such step, so the app writes it.
+pub(super) fn add_block_coverage(flow_yaml: String) -> String {
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let Some(nodes) = document.get_mut("graph").and_then(|graph| graph.get_mut("nodes")).and_then(Json::as_array_mut)
+    else {
+        return flow_yaml;
+    };
+    let blocks: Vec<String> = nodes
+        .iter()
+        .filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP))
+        .filter_map(|node| node.get("id").and_then(Json::as_str).map(str::to_owned))
+        .collect();
+    let mut added = 0;
+    for model in nodes.iter_mut().filter(|node| node.get("type").and_then(Json::as_str) == Some("llm")) {
+        let Some(messages) = model.get_mut("prompt_template").and_then(Json::as_array_mut) else { continue };
+        let told = Json::Array(messages.clone());
+        let reads: Vec<&String> = blocks.iter().filter(|id| !read_paths(&told, id).is_empty()).collect();
+        // Only the first block step: its tab is the one the report is about, and one line is enough.
+        let Some(first) = reads.first() else { continue };
+        let names = format!("{{{{#{first}.data.names#}}}}");
+        if reads
+            .iter()
+            .any(|id| read_paths(&told, id).iter().any(|path| path.get(2).map(String::as_str) == Some("names")))
+        {
+            continue;
+        }
+        let line = format!(
+            "Write one entry for each of these names, in this order, none left out, with the key numbers of its \
+             block (recipients, conversions, sales and so on, as written in the facts): {names}"
+        );
+        let last_user =
+            messages.iter_mut().rev().find(|message| message.get("role").and_then(Json::as_str) == Some("user"));
+        match last_user {
+            Some(message) => {
+                let text = message.get("text").and_then(Json::as_str).unwrap_or_default().trim_end().to_owned();
+                message["text"] = json!(format!("{text}\n\n{line}"));
+            }
+            None => messages.push(json!({ "role": "user", "text": line })),
+        }
+        added += 1;
+    }
+    if added == 0 {
+        return flow_yaml;
+    }
+    match serde_saphyr::to_string(&Json::Object(document)) {
+        Ok(yaml) => {
+            log::info!("{added} model step(s) now list the names of the blocks they read");
+            yaml
+        }
+        Err(error) => {
+            log::warn!("could not write the document back after adding block coverage: {error}");
+            flow_yaml
+        }
+    }
 }
 
 /// `flow_yaml` with a `text-check` for emails and phone numbers between each step that outputs
@@ -337,6 +401,25 @@ mod tests {
     }
 
     #[test]
+    fn a_model_step_reading_blocks_is_told_to_cover_every_name() {
+        let whole = READING_MODEL.replace("{{#sum.data.names#}} {{#sum.data.digest#}}", "{{#sum.data#}}");
+        let flow = draft(NEW_READ, &whole);
+        let mended = add_block_coverage(flow.clone());
+        assert!(
+            mended.contains("Write one entry for each of these names") && mended.contains("{{#sum.data.names#}}"),
+            "{mended}"
+        );
+        // Already listing the names, or not reading blocks: untouched; and it stays untouched once mended.
+        assert_eq!(add_block_coverage(draft(NEW_READ, READING_MODEL)), draft(NEW_READ, READING_MODEL));
+        assert_eq!(add_block_coverage(mended.clone()), mended);
+        let unrelated = draft(
+            NEW_READ,
+            "    - id: w\n      type: llm\n      prompt_template:\n        - { role: user, text: hi }\n",
+        );
+        assert_eq!(add_block_coverage(unrelated.clone()), unrelated);
+    }
+
+    #[test]
     fn the_end_outputs_must_come_from_a_step_that_reads_the_blocks() {
         let report = "    - id: report\n      type: llm\n      prompt_template:\n        - { role: user, text: \"{{#start.month#}}\" }\n";
         let end = |from: &str| {
@@ -364,6 +447,8 @@ mod tests {
         let no_names = READING_MODEL.replace("{{#sum.data.names#}} ", "");
         let problem = block_facts_not_in_the_narrative(&draft(NEW_READ, &no_names)).unwrap();
         assert!(problem.contains("never lists their names") && problem.contains("{{#sum.data.names#}}"), "{problem}");
+        let whole = READING_MODEL.replace("{{#sum.data.names#}} {{#sum.data.digest#}}", "{{#sum.data#}}");
+        assert_eq!(block_facts_not_in_the_narrative(&draft(NEW_READ, &whole)), None, "the whole data holds the names");
         let ungrounded = READING_MODEL.replace("[[sum, data, facts]]", "[[other, data, value]]");
         let problem = block_facts_not_in_the_narrative(&draft(NEW_READ, &ungrounded)).unwrap();
         assert!(problem.contains("`write` reads `sum` but its `grounding.facts` does not list"), "{problem}");

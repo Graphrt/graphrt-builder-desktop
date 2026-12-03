@@ -567,6 +567,8 @@ async fn draft_until_valid(
         let flow_yaml = block_queries::add_block_queries(flow_yaml, files);
         // The check for emails and phone numbers before a model reads the person's cells is always the same.
         let flow_yaml = block_checks::add_personal_data_checks(flow_yaml);
+        // A narrative step that reads the blocks of a tab is told to write an entry for each block.
+        let flow_yaml = block_checks::add_block_coverage(flow_yaml);
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
         let flow_yaml = shape::tidy(flow_yaml);
         // Steps the model left untitled get a title in the job's language, not the app's English one.
