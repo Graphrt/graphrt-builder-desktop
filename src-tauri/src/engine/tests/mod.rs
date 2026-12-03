@@ -1,6 +1,7 @@
 mod abilities;
 mod approvals;
 mod chosen_file_inputs;
+mod editable_drafts;
 mod event_storage;
 mod heal;
 mod live_azure_openai;

@@ -522,8 +522,9 @@ fn approval_loop_without_approval() -> String {
     flow::test_fixtures::without_search_confirmation(APPROVAL_LOOP)
         .replace("    - { source: draft_message, target: approve_message }\n", "    - { source: draft_message, target: send_message }\n")
         .replace("    - { source: approve_message, target: send_message, handle: send }\n", "")
+        .replace("{{#approve_message.draft_message#}}", "{{#draft_message.text#}}")
         .replace(
-            "    - id: approve_message\n      type: human-input\n      parent: each_cafe\n      prompt: \"Send this message to {{#each_cafe.item.name#}}?\\n\\n{{#draft_message.text#}}\"\n      form:\n        fields:\n          - { name: note, label: Note, type: text, required: false }\n      actions:\n        - { id: send, title: Send, outcome: approve }\n        - { id: skip, title: Skip, outcome: reject }\n\n",
+            "    - id: approve_message\n      type: human-input\n      parent: each_cafe\n      prompt: \"Send this message to {{#each_cafe.item.name#}}? You can change the message before it goes.\"\n      form:\n        fields:\n          - { name: draft_message, label: Message, type: paragraph, required: false, default: \"{{#draft_message.text#}}\" }\n          - { name: note, label: Note, type: text, required: false }\n      actions:\n        - { id: send, title: Send, outcome: approve }\n        - { id: skip, title: Skip, outcome: reject }\n\n",
             "",
         )
 }

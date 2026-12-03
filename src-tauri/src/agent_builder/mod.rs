@@ -62,6 +62,7 @@ mod derivable_questions;
 pub(crate) mod diff;
 mod draft_audit;
 mod draft_history;
+mod drafts;
 mod dry_run;
 pub mod edit_lock;
 mod end_outputs;
@@ -198,6 +199,8 @@ use crate::flow::{self, FlowSummary, KnownAgent, TrustedHosts};
 use crate::storage::models::{Agent, AgentKind, NewAgent};
 use crate::storage::Database;
 
+#[cfg(test)]
+pub(crate) use drafts::make_drafts_editable;
 pub use live::DraftPreview;
 
 pub const MAX_REPAIR_ATTEMPTS: usize = 2;
@@ -1442,6 +1445,8 @@ async fn draft_keeping_last(
         let flow_yaml = eval_steps::drop_model_copy_of_qc_report(flow_yaml);
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
         let flow_yaml = shape::tidy(flow_yaml);
+        // Drafts shown in an approval become editable fields, and what follows reads the edit.
+        let flow_yaml = drafts::make_drafts_editable(flow_yaml);
         // Steps the model left untitled get a title in the job's language, not the app's English one.
         let flow_yaml = app_texts::title_untitled_steps(flow_yaml, language);
         // A question before a lookup the job never asked for becomes a proposal to trust its host.

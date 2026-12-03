@@ -52,7 +52,10 @@ graph:
       type: human-input
       title: Ask me before sending
       parent: each_place
-      prompt: "Send this message to {{#each_place.item.name#}} ({{#each_place.item.phone#}})?\n\n{{#draft_message.text#}}"
+      prompt: "Send this message to {{#each_place.item.name#}} ({{#each_place.item.phone#}})? You can change the message before it goes."
+      form:
+        fields:
+          - { name: draft_message, label: Message, type: paragraph, required: false, default: "{{#draft_message.text#}}" }
       actions:
         - { id: send, title: Send, outcome: approve }
         - { id: skip, title: Skip, outcome: reject }
@@ -62,7 +65,7 @@ graph:
       title: Send it on WhatsApp
       parent: each_place
       phone: "{{#each_place.item.phone#}}"
-      text: "{{#draft_message.text#}}"
+      text: "{{#approve_message.draft_message#}}"
 
     - id: write_report
       type: llm
