@@ -10,7 +10,7 @@ import { usePlugins, type PluginsState } from '@/hooks/usePlugins'
 import { isPluginRuntimeMissing, usePluginRuntime, type PluginRuntimeState } from '@/hooks/usePluginRuntime'
 import { describeError } from '@/lib/agentDisplay'
 import { humanizePluginName } from '@/lib/pluginDisplayName'
-import { pluginSectionParam, routePaths } from '@/routes'
+import { pluginSectionParam, publisherPath, routePaths } from '@/routes'
 import { PluginInstallButton, PluginOperationFeedback, PluginRemoveButton, PluginUpdateButton } from './plugins/PluginActions'
 import { pluginCategoryLabels } from './plugins/pluginCategories'
 import {
@@ -110,7 +110,14 @@ function PluginHeader({ item, plugins, pluginRuntime }: { item: PluginListItem; 
             {' · '}
             {pluginCategoryLabels[item.category]} · v{item.version}
           </span>
-          {item.publisher && <span className="text-[13px] text-muted">{messages().plugins.byPublisher(item.publisher)}</span>}
+          {item.publisher &&
+            (item.publisherSlug ? (
+              <Link to={publisherPath(item.publisherSlug)} className="text-[13px] !text-muted underline-offset-2 hover:underline">
+                {messages().plugins.byPublisher(item.publisher)}
+              </Link>
+            ) : (
+              <span className="text-[13px] text-muted">{messages().plugins.byPublisher(item.publisher)}</span>
+            ))}
         </div>
         <p className="m-0 max-w-[640px] leading-normal text-body">{item.description}</p>
       </div>

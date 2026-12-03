@@ -133,6 +133,10 @@ pub struct CatalogPlugin {
     /// Who maintains the plugin, e.g. "graphrt" or "Acme Inc." (at most 60 characters).
     #[serde(default, deserialize_with = "string_or_none")]
     pub publisher: Option<String>,
+    /// The publisher's slug in the marketplace (`acme`), for its publisher page; only on
+    /// plugins a publisher submitted through the marketplace (official ones are `graphrt`).
+    #[serde(default, deserialize_with = "string_or_none")]
+    pub publisher_slug: Option<String>,
     /// HTTPS link to the plugin's source repository (dropped when not https).
     #[serde(default, deserialize_with = "string_or_none")]
     pub repository_url: Option<String>,
@@ -390,6 +394,9 @@ pub struct PluginCatalogEntry {
     pub source: PluginSource,
     /// Who maintains it, when the catalog says.
     pub publisher: Option<String>,
+    /// The publisher's page (`/plugins/publisher/<slug>`): the marketplace slug, `graphrt` for
+    /// official plugins, `None` for a community plugin listed from a GitHub release.
+    pub publisher_slug: Option<String>,
     /// HTTPS link to its source repository, when the catalog has one.
     pub repository_url: Option<String>,
     pub installed_version: Option<String>,

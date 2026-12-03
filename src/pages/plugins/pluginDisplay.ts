@@ -34,6 +34,8 @@ export interface PluginListItem {
   source: PluginSource
   /** Who maintains it, when known. */
   publisher: string | null
+  /** Its publisher page's slug, or null. */
+  publisherSlug?: string | null
   repositoryUrl: string | null
   /** For a `local` plugin: the folder or archive it was installed from. */
   localPath: string | null
@@ -132,6 +134,7 @@ export function buildPluginListItems(catalog: PluginCatalog | null, installedPlu
     installedVersionYanked: entry.installedVersionYanked ?? null,
     otherVersions: entry.otherVersions ?? false,
     downloads: entry.downloads ?? null,
+    publisherSlug: entry.publisherSlug ?? null,
   }))
   const catalogNames = new Set(catalogItems.map((item) => item.name))
   const installedOnlyItems = installedPlugins.filter((installedPlugin) => !catalogNames.has(installedPlugin.name)).map(fromInstalledPlugin)

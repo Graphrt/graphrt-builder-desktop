@@ -7,6 +7,7 @@ import { buildPluginListItems, countPluginsByTab, describeDownloads, describeMat
 import { applyTabAndSearch, countPluginCategories, readPluginListFilters, writePluginListFilters } from './pluginListFilters'
 import { findPluginUsers } from './usePluginUsers'
 import { pluginMarketplaceBadge } from './PluginMarketplaceSections'
+import { publisherPath } from '@/routes'
 
 const noPermissions = { network: false, secrets: false, env: [] }
 
@@ -197,5 +198,16 @@ describe('download counts', () => {
     expect([0, 999, 1000, 1234, 12_345, 1_250_000].map(formatCount)).toEqual(['0', '999', '1k', '1.2k', '12k', '1.3M'])
     expect(describeDownloads(null)).toBeNull()
     expect(describeDownloads({ total: 1234, last30Days: 40 })).toBe('1.2k downloads')
+  })
+})
+
+describe('publisher pages', () => {
+  it('carries the publisher slug and builds its page path', () => {
+    const items = buildPluginListItems(
+      { plugins: [catalogEntry('acme-crm', { publisher: 'Acme Inc.', publisherSlug: 'acme', source: 'community' }), catalogEntry('slack', { publisherSlug: 'graphrt' })], generatedAt: null, fromCache: false, fetchedAt: null, fetchError: null },
+      [],
+    )
+    expect(items.map((item) => item.publisherSlug)).toEqual(['acme', 'graphrt'])
+    expect(publisherPath('acme')).toBe('/plugins/publisher/acme')
   })
 })

@@ -175,7 +175,7 @@ interface PluginCardGridProps {
  * window, so a large catalog does not render every card (and load every icon) at once. Tabs,
  * search and chips still filter the whole catalog: only rendering is paged.
  */
-function PluginCardGrid({ items, plugins, listSearch, resetKey }: PluginCardGridProps) {
+export function PluginCardGrid({ items, plugins, listSearch, resetKey }: PluginCardGridProps) {
   const { visibleCount, hasMore, revealMore, sentinelRef } = useIncrementalReveal(items.length, resetKey)
   const t = useT().plugins
   const revealsOnScroll = typeof IntersectionObserver !== 'undefined'

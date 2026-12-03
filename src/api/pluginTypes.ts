@@ -63,6 +63,8 @@ export interface PluginCatalogEntry {
   source: PluginSource
   /** Who maintains it, e.g. "graphrt" or "Acme Inc.", when the catalog says. */
   publisher: string | null
+  /** Its publisher page's slug (`acme`; `graphrt` for official plugins), or null when it has none. */
+  publisherSlug?: string | null
   /** HTTPS link to its source repository; open it with {@link openPluginRepository}. */
   repositoryUrl: string | null
   /** Installed version, or null when not installed (or installed from this computer). */

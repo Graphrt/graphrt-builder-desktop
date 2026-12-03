@@ -492,6 +492,24 @@ impl SavedCatalogFiles {
     }
 }
 
+/// The slug of a plugin's publisher page: its marketplace `publisher_slug` when it is one
+/// (2 to 39 of a-z, 0-9 and -), `graphrt` for official plugins, else `None`.
+pub(super) fn publisher_slug_of(plugin: &CatalogPlugin) -> Option<String> {
+    let valid = |slug: &str| {
+        (2..=39).contains(&slug.len())
+            && slug.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+            && !slug.starts_with('-')
+            && !slug.ends_with('-')
+    };
+    match plugin.publisher_slug.as_deref() {
+        Some(slug) if valid(slug) && slug != "graphrt" => Some(slug.to_owned()),
+        _ if super::source::catalog_entry_source(plugin) == super::source::PluginSource::Official => {
+            Some("graphrt".to_owned())
+        }
+        _ => None,
+    }
+}
+
 /// Whether `candidate` is a newer version than `installed` (`1.10.0` > `1.9.2`).
 /// Numeric dot parts are compared in order; a pre-release (`1.2.0-beta`) counts as
 /// older than its release. Versions that don't parse are never "newer", so an odd
@@ -621,6 +639,7 @@ pub(super) fn catalog_view(
                     .map_or(plugin.size_bytes, |artifact| artifact.size_bytes),
                 source: super::source::catalog_entry_source(plugin),
                 publisher: plugin.publisher.clone(),
+                publisher_slug: publisher_slug_of(plugin),
                 repository_url: plugin.repository_url.clone(),
                 mcp_server: plugin.mcp_server.clone(),
                 needs_newer_app: super::app_requirement::newer_app_needed(

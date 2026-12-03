@@ -427,3 +427,24 @@ async fn download_counts_come_from_the_marketplace_statistics_when_there_are_som
     let downloads = catalog.plugins[0].downloads.clone().unwrap();
     assert_eq!((downloads.total, downloads.last30_days), (1234, 40));
 }
+
+#[test]
+fn publisher_slugs_come_from_the_marketplace_and_official_plugins_are_graphrt() {
+    let plugin = |fields: serde_json::Value| -> super::super::models::CatalogPlugin {
+        let mut value = entry("1.0.0");
+        for (key, field) in fields.as_object().unwrap() {
+            value[key] = field.clone();
+        }
+        serde_json::from_value(value).unwrap()
+    };
+    let slug = |fields| super::super::catalog::publisher_slug_of(&plugin(fields));
+    assert_eq!(slug(serde_json::json!({})).as_deref(), Some("graphrt"));
+    assert_eq!(slug(serde_json::json!({"source": "community", "publisher_slug": "acme"})).as_deref(), Some("acme"));
+    assert_eq!(slug(serde_json::json!({"source": "community"})), None, "a GitHub community plugin has no page");
+    assert_eq!(
+        slug(serde_json::json!({"source": "community", "publisher_slug": "graphrt"})),
+        None,
+        "nobody else is graphrt"
+    );
+    assert_eq!(slug(serde_json::json!({"source": "community", "publisher_slug": "Bad Slug"})), None);
+}
