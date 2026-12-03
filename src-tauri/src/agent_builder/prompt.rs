@@ -53,6 +53,9 @@ pub(super) const EXAMPLE_REPORT: &str = include_str!("../../fixtures/flows/repor
 /// The report rules, added after the domain guides for report jobs only (like
 /// [`EXAMPLE_REPORT`]), so other jobs keep a small prompt.
 const REPORT_GUIDE: &str = include_str!("guides/reports.md");
+/// Summary tabs made of blocks: one `excel-csv.extract_blocks` step instead of SQL. Added after
+/// [`REPORT_GUIDE`] when the catalog's excel-csv has that step ([`super::report_job::block_extract_available`]).
+const SHEET_REPORT_GUIDE: &str = include_str!("guides/sheet_reports.md");
 
 /// Extra guidance per feature area (run outputs, knowledge, chatbots, agents as
 /// tools...), each in its own Markdown file under `guides/` so features can be
@@ -180,6 +183,11 @@ fn system_prompt(
     let rules = append_domain_guides(rules);
     let is_report = super::report_job::is_report_job(job) && super::report_job::report_pattern_available();
     let rules = if is_report { format!("{rules}\n{}", REPORT_GUIDE.trim()) } else { rules };
+    let rules = if is_report && super::report_job::block_extract_available() {
+        format!("{rules}\n{}", SHEET_REPORT_GUIDE.trim())
+    } else {
+        rules
+    };
     let rules = append_plugin_guide(rules, job);
     let rules = append_mcp_guide(rules);
     let rules = append_saved_secrets_guide(rules, saved_secret_names);

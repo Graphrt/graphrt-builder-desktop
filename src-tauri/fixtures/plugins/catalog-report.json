@@ -192,11 +192,12 @@
   },
   {
     "name": "excel-csv",
-    "version": "0.2.0",
-    "description": "Local CSV/TSV and XLSX files: list sheets, read rows (sheet, A1 range, header row, row cap; formulas as values), write and convert, with CSV-injection protection",
-    "tarball_url": "https://plugins.example.test/excel-csv-0.2.0.tar.gz",
+    "version": "0.3.0",
+    "description": "Local CSV/TSV and XLSX files: list sheets, read rows (sheet, A1 range, header row, row cap; formulas as values), write and convert, and extract_blocks: the titled tables of a summary sheet as named facts, with CSV-injection protection",
+    "tarball_url": "https://plugins.example.test/excel-csv-0.3.0.tar.gz",
     "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
     "size_bytes": 4096,
+    "min_graphrt_version": "0.8.0",
     "permissions": {
       "network": false,
       "secrets": false,
@@ -450,6 +451,82 @@
           "required": [
             "input",
             "to"
+          ]
+        },
+        "outputs": [
+          {
+            "name": "data",
+            "type": "any",
+            "description": "API result"
+          },
+          {
+            "name": "next_cursor",
+            "type": "string",
+            "description": "Cursor for the next page, empty when there is none"
+          }
+        ]
+      },
+      {
+        "kind": "excel-csv.extract_blocks",
+        "title": "Extract blocks from a sheet",
+        "description": "Finds the blocks of a summary sheet (several small tables on one tab, each with an optional title above its header row, stacked or side by side), splits them and returns named facts: for each block its name, title, A1 range, columns and rows as objects. Deterministic: no SQL and no model. Feed `facts` to a narrative step and its grounding check",
+        "config_schema": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string",
+              "description": ".csv, .tsv, .txt or .xlsx file inside EXCEL_CSV_INPUT_DIRS (or EXCEL_CSV_OUTPUT_DIR); absolute, ~/..., or relative to the first input directory. Without EXCEL_CSV_INPUT_DIRS a workflow node reads from its project folder (the graphrt.yaml folder) and relative paths start there"
+            },
+            "sheet": {
+              "type": "string",
+              "description": "XLSX sheet name or 1-based index (default: the first sheet)"
+            },
+            "range": {
+              "type": "string",
+              "description": "XLSX A1 range to look in, such as A1:AC40 (default: the used area). Block ranges stay in sheet coordinates"
+            },
+            "delimiter": {
+              "type": "string",
+              "enum": [
+                "auto",
+                ",",
+                ";",
+                "\t",
+                "|"
+              ],
+              "description": "CSV delimiter (default: auto-detect, tab for .tsv)"
+            },
+            "name_from": {
+              "type": "string",
+              "enum": [
+                "title",
+                "first_value"
+              ],
+              "default": "title",
+              "description": "What names a block: its title row (default; a block without one is block_1, block_2, ...), or `first_value`, the first cell of its first data row, for blocks that open with their subject in the first column (a store, a country). Names repeated on the sheet get _2, _3, ..."
+            },
+            "split_repeated_header": {
+              "type": "boolean",
+              "default": true,
+              "description": "Cut blocks that sit side by side (a header that repeats its first label to the right) or stacked without a blank row (a row equal to the header). Turn off when one table legitimately repeats its first column name"
+            },
+            "row_format": {
+              "type": "string",
+              "enum": [
+                "objects",
+                "arrays"
+              ],
+              "default": "objects",
+              "description": "Rows as objects keyed by column name, or as arrays in column order"
+            },
+            "digest": {
+              "type": "boolean",
+              "default": false,
+              "description": "Also return `digest`: one line per value, `block | row label | column: value`, for a prompt that quotes the numbers (needs row_format objects)"
+            }
+          },
+          "required": [
+            "input"
           ]
         },
         "outputs": [

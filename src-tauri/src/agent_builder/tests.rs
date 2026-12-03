@@ -999,6 +999,65 @@ fn other_jobs_get_neither_the_report_guide_nor_its_example() {
 }
 
 #[tokio::test]
+async fn a_summary_tab_of_blocks_is_read_by_one_step_when_the_catalog_has_it() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let choice = ModelChoice { provider: ModelProvider::Openai, name: "gpt-4o-mini".into() };
+    let with_step = crate::plugins::tests::report_catalog();
+    let mut without_step = with_step.clone();
+    for entry in &mut without_step.plugins {
+        entry.nodes.retain(|node| node.kind != "excel-csv.extract_blocks");
+    }
+    let mut too_old = with_step.clone();
+    for entry in &mut too_old.plugins {
+        entry.min_graphrt_version = Some("99.0.0".into());
+    }
+    // The guide rides with the report pattern, so read both flags while each catalog is published.
+    let prompt_with = |catalog: crate::plugins::models::CatalogIndex| {
+        crate::plugins::active::publish_catalog(Some(Arc::new(catalog)));
+        (
+            prompt::build_system_prompt(&choice, &[], REPORT_REQUEST),
+            report_job::block_extract_available(),
+            report_job::report_pattern_available(),
+        )
+    };
+    let (offered, offered_flag, pattern) = prompt_with(with_step);
+    let (no_step, no_step_flag, _) = prompt_with(without_step);
+    let (old_runtime, old_flag, _) = prompt_with(too_old);
+    crate::plugins::active::publish_catalog(None);
+
+    assert!(offered_flag && !no_step_flag && !old_flag);
+    assert_eq!(offered.contains("one `excel-csv.extract_blocks` step"), pattern);
+    for prompt in [&no_step, &old_runtime] {
+        assert!(!prompt.contains("one `excel-csv.extract_blocks` step"), "the guide needs the step");
+    }
+}
+
+const REPORT_FROM_BLOCKS: &str = include_str!("../../fixtures/flows/report_from_blocks.yaml");
+
+#[tokio::test]
+async fn a_blocks_draft_with_no_sql_passes_and_loses_nothing_without_its_personal_data_check() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::report_catalog())));
+    let (_, builder) = mock_builder(&[]);
+    let unchecked = REPORT_FROM_BLOCKS
+        .replace(
+            "    - { source: blocks, target: no_personal_data }\n    - { source: no_personal_data, target: write }\n",
+            "    - { source: blocks, target: write }\n",
+        )
+        .replace("text: [blocks, data]", "text: [blocks, data, digest]");
+    let no_sql = validate_draft(REPORT_FROM_BLOCKS, &builder, &no_trust());
+    let narrow = validate_draft(&unchecked, &builder, &no_trust());
+    let wrong_option = REPORT_FROM_BLOCKS.replace("name_from: first_value", "name_from: nearest");
+    let invalid = validate_draft(&wrong_option, &builder, &no_trust());
+    crate::plugins::active::publish_catalog(None);
+
+    assert!(no_sql.is_ok(), "{no_sql:?}");
+    let narrow = narrow.unwrap_err();
+    assert!(narrow.contains("`blocks.data.names`") && narrow.contains("personal-data check"), "{narrow}");
+    assert!(invalid.is_err(), "an unknown `name_from` is refused by the catalog's schema");
+}
+
+#[tokio::test]
 async fn a_maps_whatsapp_draft_that_sends_without_asking_is_rejected() {
     let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
     crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::maps_whatsapp_catalog())));

@@ -69,7 +69,7 @@ fn start_input_of(text: &str) -> Option<&str> {
     (!name.is_empty() && !name.contains('.')).then_some(name)
 }
 
-/// `excel-csv.read` steps whose sheet is no sheet of any attached workbook, or whose input
+/// `excel-csv.read` and `excel-csv.extract_blocks` steps whose sheet is no sheet of any attached workbook, or whose input
 /// is read for sheets that no single attached workbook has together.
 fn sheet_problems(nodes: &[Json], files: &[ExampleFileInfo]) -> Vec<String> {
     let workbooks: Vec<&ExampleFileInfo> = files.iter().filter(|file| !file.sheets.is_empty()).collect();
@@ -78,7 +78,10 @@ fn sheet_problems(nodes: &[Json], files: &[ExampleFileInfo]) -> Vec<String> {
     }
     let mut problems = Vec::new();
     let mut read_sheets: Vec<(&str, Vec<&str>)> = Vec::new();
-    for node in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("excel-csv.read")) {
+    let reads_sheet = |node: &&Json| {
+        matches!(node.get("type").and_then(Json::as_str), Some("excel-csv.read" | "excel-csv.extract_blocks"))
+    };
+    for node in nodes.iter().filter(reads_sheet) {
         let id = node.get("id").and_then(Json::as_str).unwrap_or("?");
         let Some(sheet) = node.get("sheet").and_then(Json::as_str).map(str::trim) else { continue };
         // A template or a 1-based sheet number cannot be matched by name.
@@ -258,6 +261,16 @@ mod tests {
         let problem = example_inputs_problem(&flow, &examples()).unwrap();
         assert!(problem.contains("\"Totals\", which no attached workbook has"), "{problem}");
         assert!(problem.contains("`segments.xlsx`: \"Segments\", \"Uplift Summary\""), "{problem}");
+    }
+
+    #[test]
+    fn a_block_sheet_step_is_checked_like_a_read_of_that_sheet() {
+        let blocks = |input: &str, sheet: &str| {
+            draft(&["detail", "segments", "sales"], &[]) + &format!("    - {{ id: blocks, type: excel-csv.extract_blocks, input: \"uploads/{{{{#start.{input}#}}}}\", sheet: \"{sheet}\" }}\n")
+        };
+        assert_eq!(example_inputs_problem(&blocks("segments", "Uplift Summary"), &examples()), None);
+        let wrong_sheet = example_inputs_problem(&blocks("segments", "Totals"), &examples()).unwrap();
+        assert!(wrong_sheet.contains("step `blocks` reads the sheet \"Totals\""), "{wrong_sheet}");
     }
 
     #[test]
