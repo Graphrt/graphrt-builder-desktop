@@ -299,7 +299,7 @@ fn eval_setup(model_name: &str) -> EvalSetup {
             choice: ModelChoice { provider: ModelProvider::Bedrock, name: model_name.to_owned() },
             available_providers: vec!["bedrock".into()],
         };
-        return EvalSetup { builder, credentials, ollama_base_url: NO_OLLAMA.to_owned() };
+        return EvalSetup { builder, credentials, ollama_base_url: NO_OLLAMA.to_owned(), azure: None };
     }
     let base_url = ollama_base_url();
     let model = OpenAiModel::new(OpenAiConfig::new(format!("{base_url}/v1"), None)).unwrap();
