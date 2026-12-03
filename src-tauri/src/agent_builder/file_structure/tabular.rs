@@ -19,7 +19,7 @@ const MAX_RECORD_BYTES: usize = 1024 * 1024;
 ///
 /// # Errors
 /// A short reason when the file cannot be opened or read.
-pub(super) fn structure(path: &Path, delimiter: Option<u8>, column_names: &mut Vec<String>) -> Result<String, String> {
+pub(super) fn structure(path: &Path, delimiter: Option<u8>, column_names: &mut Vec<Column>) -> Result<String, String> {
     let file = File::open(path).map_err(|error| error.to_string())?;
     let mut reader = BufReader::with_capacity(256 * 1024, file);
     let Some(first_record) = next_record(&mut reader).map_err(|error| error.to_string())? else {
@@ -35,6 +35,7 @@ pub(super) fn structure(path: &Path, delimiter: Option<u8>, column_names: &mut V
     let mut add_to_tallies = |fields: &[String]| {
         for (tally, field) in tallies.iter_mut().zip(fields) {
             tally.add(kind_of_text(field));
+            tally.note_contact(field);
         }
     };
     let mut data_rows: u64 = 0;
@@ -61,9 +62,10 @@ pub(super) fn structure(path: &Path, delimiter: Option<u8>, column_names: &mut V
         .map(|((index, field), tally)| Column {
             name: if has_header { field.trim().to_owned() } else { format!("column_{}", index + 1) },
             kind: tally.guess(),
+            holds_contact: tally.holds_contact(),
         })
         .collect();
-    column_names.extend(columns.iter().map(|column| column.name.clone()));
+    column_names.extend(columns.iter().cloned());
     let header_line = if has_header {
         format!("- header row with {} columns: {}", columns.len(), render_columns(&columns))
     } else {

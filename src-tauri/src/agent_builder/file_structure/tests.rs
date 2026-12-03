@@ -409,8 +409,9 @@ fn the_whole_note_stays_under_its_cap() {
 
 #[test]
 fn many_columns_are_listed_up_to_the_limit() {
-    let columns: Vec<Column> =
-        (0..MAX_COLUMNS + 5).map(|index| Column { name: format!("c{index}"), kind: None }).collect();
+    let columns: Vec<Column> = (0..MAX_COLUMNS + 5)
+        .map(|index| Column { name: format!("c{index}"), kind: None, holds_contact: false })
+        .collect();
     let rendered = render_columns(&columns);
     assert!(rendered.ends_with("c39 (empty), and 5 more columns"), "{rendered}");
 }
@@ -566,4 +567,36 @@ async fn a_build_refuses_an_example_file_that_fails_the_checks() {
     };
     let error = build_agent_with_model(&db, &builder, request, &|_| {}).await.unwrap_err();
     assert!(matches!(error, AppError::InvalidInput(message) if message.starts_with("transactions.csv: ")));
+}
+
+#[test]
+fn a_column_whose_cells_hold_an_email_is_personal_data_whatever_it_is_called() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("orders.csv");
+    std::fs::write(
+        &path,
+        "order_date,coupon_rule_name,note\n2026-10-01,Birthday 15% for ana@example.test,ok\n\
+         2026-10-02,Welcome,call +1-555-0100-0199\n2026-10-03,Welcome,fine\n",
+    )
+    .unwrap();
+
+    let note = note_of(&[&path]);
+
+    assert!(note.contains("coupon_rule_name (text, personal data: hash or drop in SQL)"), "{note}");
+    assert!(note.contains("note (text, personal data: hash or drop in SQL)"), "{note}");
+    assert!(note.contains("order_date (date)"), "{note}");
+    assert!(!note.contains("ana@example.test") && !note.contains("555"), "no value is written: {note}");
+    let files = check_example_files(&[path.to_string_lossy().into_owned()]).unwrap();
+    let (_, columns, infos) = structure_note_and_columns(&files);
+    assert_eq!(columns, ["order_date", "coupon_rule_name", "note"]);
+    assert_eq!(infos[0].personal_columns, ["coupon_rule_name", "note"]);
+}
+
+#[test]
+fn contact_details_are_found_in_text_but_plain_numbers_and_names_are_not() {
+    assert!(holds_contact("Birthday 15% for ana@example.test"));
+    assert!(holds_contact("+62 812-3456-7890"));
+    assert!(!holds_contact("Birthday 15% off"));
+    assert!(!holds_contact("2026-10-01 12:00 +07:00"));
+    assert!(!holds_contact("a @ b"));
 }

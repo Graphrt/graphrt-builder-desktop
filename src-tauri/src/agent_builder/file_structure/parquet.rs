@@ -30,10 +30,10 @@ const MAX_DEPTH: usize = 32;
 ///
 /// # Errors
 /// A short reason when the file cannot be read or is not a plain Parquet file.
-pub(super) fn structure(path: &Path, column_names: &mut Vec<String>) -> Result<String, String> {
+pub(super) fn structure(path: &Path, column_names: &mut Vec<Column>) -> Result<String, String> {
     let footer = read_footer(path)?;
     let schema = decode_schema(&footer)?;
-    column_names.extend(schema.columns.iter().map(|column| column.name.clone()));
+    column_names.extend(schema.columns.iter().cloned());
     Ok(schema.note_line())
 }
 
@@ -415,7 +415,7 @@ fn top_level_columns(elements: &[SchemaElement]) -> Result<Vec<Column>, String> 
     let mut index = 0;
     for _ in 0..count {
         let element = rest.get(index).ok_or_else(|| "Parquet schema has fewer columns than it says".to_owned())?;
-        columns.push(Column { name: element.name.clone(), kind: element.kind() });
+        columns.push(Column { name: element.name.clone(), kind: element.kind(), holds_contact: false });
         // Step over the element and all its descendants.
         let mut pending: usize = 1;
         while pending > 0 {
@@ -528,8 +528,8 @@ mod tests {
         assert_eq!(
             schema.columns,
             [
-                Column { name: "id".to_owned(), kind: Some(ValueKind::Number) },
-                Column { name: "paid".to_owned(), kind: Some(ValueKind::Boolean) },
+                Column { name: "id".to_owned(), kind: Some(ValueKind::Number), holds_contact: false },
+                Column { name: "paid".to_owned(), kind: Some(ValueKind::Boolean), holds_contact: false },
             ]
         );
         assert_eq!(schema.note_line(), "- Parquet, 5 rows, 2 columns: id (number), paid (boolean)");
