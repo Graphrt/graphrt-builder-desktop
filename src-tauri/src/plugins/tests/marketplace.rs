@@ -409,3 +409,21 @@ async fn live_beta_and_yank() {
         other => panic!("unknown step {other}"),
     }
 }
+
+#[tokio::test]
+async fn download_counts_come_from_the_marketplace_statistics_when_there_are_some() {
+    let fixture = Fixture::new();
+    publish_marketplace(&fixture, &["1.0.0"], 3, &[]);
+    let service = marketplace_service(&fixture);
+    let catalog = service.catalog(true).await.unwrap();
+    assert_eq!(catalog.plugins[0].downloads, None, "no statistics yet");
+
+    fixture.downloader.serve_raw(
+        &format!("{MARKET}/v1/stats"),
+        br#"{"plugins": {"fixture-echo": {"total": 1234, "last_7_days": 5, "last_30_days": 40}, "other": null}}"#
+            .to_vec(),
+    );
+    let catalog = service.catalog(true).await.unwrap();
+    let downloads = catalog.plugins[0].downloads.clone().unwrap();
+    assert_eq!((downloads.total, downloads.last30_days), (1234, 40));
+}

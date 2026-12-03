@@ -3,7 +3,7 @@ import type { InstalledPlugin, PluginCatalog } from '@/api/pluginTypes'
 import type { Agent } from '@/api/types'
 import { humanizePluginName } from '@/lib/pluginDisplayName'
 import { categorizePlugin } from './pluginCategories'
-import { buildPluginListItems, countPluginsByTab, describeMaturity, describePluginStatus, pluginMonogram } from './pluginDisplay'
+import { buildPluginListItems, countPluginsByTab, describeDownloads, describeMaturity, describePluginStatus, formatCount, pluginMonogram } from './pluginDisplay'
 import { applyTabAndSearch, countPluginCategories, readPluginListFilters, writePluginListFilters } from './pluginListFilters'
 import { findPluginUsers } from './usePluginUsers'
 import { pluginMarketplaceBadge } from './PluginMarketplaceSections'
@@ -189,5 +189,13 @@ describe('marketplace search ranking and notices', () => {
     expect(pluginMarketplaceBadge(byName.get('echo')!)).toBe('Version withdrawn')
     expect(pluginMarketplaceBadge(byName.get('old')!)).toBe('Deprecated')
     expect(pluginMarketplaceBadge(byName.get('fine')!)).toBeNull()
+  })
+})
+
+describe('download counts', () => {
+  it('formats counts short for cards', () => {
+    expect([0, 999, 1000, 1234, 12_345, 1_250_000].map(formatCount)).toEqual(['0', '999', '1k', '1.2k', '12k', '1.3M'])
+    expect(describeDownloads(null)).toBeNull()
+    expect(describeDownloads({ total: 1234, last30Days: 40 })).toBe('1.2k downloads')
   })
 })

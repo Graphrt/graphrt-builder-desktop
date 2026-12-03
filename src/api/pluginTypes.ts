@@ -87,6 +87,14 @@ export interface PluginCatalogEntry {
   installedVersionYanked?: string | null
   /** The marketplace has more versions (earlier or beta): the plugin page lists them. */
   otherVersions?: boolean
+  /** How often it was downloaded (marketplace statistics, display only); null without statistics. */
+  downloads?: PluginDownloads | null
+}
+
+/** Download counts of a plugin. Nothing about who downloaded is kept. */
+export interface PluginDownloads {
+  total: number
+  last30Days: number
 }
 
 /** One version the marketplace has of a plugin (the plugin page's Versions list). */

@@ -6,7 +6,7 @@ import { isPluginRuntimeMissing, usePluginRuntime } from '@/hooks/usePluginRunti
 import { pluginDetailPath } from '@/routes'
 import { PluginInstallButton, PluginOperationFeedback, PluginUpdateButton } from './PluginActions'
 import { pluginCategoryLabels } from './pluginCategories'
-import { describeCommunityInstallNote, describeMaturity, pluginInstallTrustNote, describePermissionChips, describePluginSource, describePluginStatus, describeStepCount, itemNeedsAttention, type PluginListItem } from './pluginDisplay'
+import { describeCommunityInstallNote, describeDownloads, describeMaturity, pluginInstallTrustNote, describePermissionChips, describePluginSource, describePluginStatus, describeStepCount, itemNeedsAttention, type PluginListItem } from './pluginDisplay'
 import { PluginIcon } from './PluginIcon'
 import { PluginNewerAppNotice } from './PluginNewerAppNotice'
 import { PluginPermissionChips } from './PluginPermissionList'
@@ -23,7 +23,7 @@ interface PluginCatalogCardProps {
 
 function describeCardMeta(item: PluginListItem): string {
   const versionText = item.installed && item.updateAvailable ? messages().plugins.versionInstalled(item.installed.version) : `v${item.version}`
-  return [pluginCategoryLabels[item.category], versionText, describeMaturity(item.maturity)].filter(Boolean).join(' · ')
+  return [pluginCategoryLabels[item.category], versionText, describeMaturity(item.maturity), describeDownloads(item.downloads)].filter(Boolean).join(' · ')
 }
 
 /**
