@@ -206,10 +206,10 @@ export function ScheduleDialogForm({ agentId, agentName, inputs, triggers, plugi
           </StackedField>
         </div>
         <NextRunsPreview settings={scheduleSettings} />
-        <PluginTriggerField choice={pluginTrigger} />
+        <PluginTriggerField choice={pluginTrigger} inputs={inputs} />
       </ScheduleFieldset>
 
-      {inputs.length > 0 && (
+      {inputs.length > 0 && !isManualOnly && (
         <ScheduleFieldset legend={messages().schedule.eachRun}>
           {inputs.map((input) => (
             <InputControl
