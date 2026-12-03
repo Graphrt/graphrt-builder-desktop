@@ -359,7 +359,7 @@ async fn live_eval_report() {
     let out_root =
         PathBuf::from(shellexpand_home(&std::env::var("GRAPHRT_REPORT_OUT").expect("set GRAPHRT_REPORT_OUT")))
             .join(&model_name);
-    let EvalSetup { builder, credentials, .. } = eval_setup(&model_name);
+    let EvalSetup { builder, credentials, azure, .. } = eval_setup(&model_name);
     force_path_from_env();
     let app_data = tempfile::tempdir().unwrap();
     let _ = APP_DATA.set(app_data.path().to_path_buf());
@@ -373,6 +373,9 @@ async fn live_eval_report() {
             std::fs::write(dir.join("brief.txt"), BRIEFS[index]).unwrap();
             let db = Arc::new(Database::open_in_memory().unwrap());
             db.set_setting(crate::credentials::SETTING_OLLAMA_BASE_URL, NO_OLLAMA).unwrap();
+            if let Some(settings) = &azure {
+                crate::azure_openai::save(&db, settings).unwrap();
+            }
             let started = Instant::now();
             // `GRAPHRT_REPORT_EXAMPLES=1`: the person also attaches the dataset files as examples.
             let example_files = if std::env::var("GRAPHRT_REPORT_EXAMPLES").as_deref() == Ok("1") {

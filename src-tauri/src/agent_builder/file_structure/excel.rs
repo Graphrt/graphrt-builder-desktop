@@ -20,6 +20,8 @@ pub(super) fn structure(
     path: &Path,
     columns: &mut Vec<Column>,
     sheets: &mut Vec<(String, Vec<String>)>,
+    block_sheets: &mut Vec<(String, String)>,
+    header_rows: &mut Vec<(String, usize)>,
 ) -> Result<String, String> {
     let mut workbook = open_workbook_auto(path).map_err(|error| error.to_string())?;
     let sheet_names = workbook.sheet_names();
@@ -37,10 +39,18 @@ pub(super) fn structure(
     for (position, name) in sheet_names.iter().enumerate().take(MAX_SHEETS) {
         let sheet = clean_name(name);
         let before = columns.len();
+        let mut block_column = None;
+        let mut header_row = None;
         let line = match workbook.worksheet_range(name) {
-            Ok(range) => sheet_line(&sheet, &range, columns),
+            Ok(range) => sheet_line(&sheet, &range, columns, &mut block_column, &mut header_row),
             Err(_) => format!("- Sheet \"{sheet}\": could not be read"),
         };
+        if let Some(row) = header_row {
+            header_rows.push((name.clone(), row));
+        }
+        if let Some(first_column) = block_column {
+            block_sheets.push((name.clone(), first_column));
+        }
         sheets[position].1 = columns[before..].iter().map(|column| column.name.clone()).collect();
         lines.push(line);
     }
@@ -50,7 +60,13 @@ pub(super) fn structure(
     Ok(lines.join("\n"))
 }
 
-fn sheet_line(sheet: &str, range: &Range<Data>, column_names: &mut Vec<Column>) -> String {
+fn sheet_line(
+    sheet: &str,
+    range: &Range<Data>,
+    column_names: &mut Vec<Column>,
+    first_block_column: &mut Option<String>,
+    header_row: &mut Option<usize>,
+) -> String {
     let (height, width) = range.get_size();
     if height == 0 || width == 0 {
         return format!("- Sheet \"{sheet}\": empty");
@@ -82,7 +98,9 @@ fn sheet_line(sheet: &str, range: &Range<Data>, column_names: &mut Vec<Column>) 
                 })
                 .collect();
             column_names.extend(columns.iter().cloned());
-            let blocks = block_layout_note(&rows, index, &columns);
+            let (blocks, block_column) = block_layout_note(&rows, index, &columns);
+            *first_block_column = block_column;
+            *header_row = Some(index + 1);
             format!(
                 "- Sheet \"{sheet}\": {data_rows} data rows x {width} columns{area}; header on row {row} of the used \
                  area (`header_row: {row}`); columns: {columns}{blocks}",
@@ -115,7 +133,7 @@ fn sheet_line(sheet: &str, range: &Range<Data>, column_names: &mut Vec<Column>) 
 /// labels that repeat in every block. Models filtered such a sheet on a label that is in every
 /// block and picked the wrong columns. No cell value is written: only row numbers and the
 /// header's own column names.
-fn block_layout_note(rows: &[&[Data]], header_index: usize, columns: &[Column]) -> String {
+fn block_layout_note(rows: &[&[Data]], header_index: usize, columns: &[Column]) -> (String, Option<String>) {
     let header: Vec<String> = rows[header_index].iter().map(header_text).collect();
     let repeats: Vec<usize> = rows
         .iter()
@@ -126,20 +144,24 @@ fn block_layout_note(rows: &[&[Data]], header_index: usize, columns: &[Column]) 
         })
         .map(|(index, _)| index)
         .collect();
-    let Some(&second) = repeats.first() else { return String::new() };
+    let Some(&second) = repeats.first() else { return (String::new(), None) };
     let first_column =
         columns.iter().find(|column| !column.name.is_empty()).map_or("the first column", |column| &column.name);
     let starts: Vec<String> =
         std::iter::once(header_index).chain(repeats.iter().copied()).map(|index| (index + 1).to_string()).collect();
-    format!(
+    let note = format!(
         "; BLOCK LAYOUT: the header row repeats on rows {starts} of the used area, so this is a stack of {count} blocks of \
          {size} rows, not one table. Below each header, the first row names the block (a brand or store) in \
-         \"{name}\" and the rows after it are labels that repeat in every block, so no row is found by its label alone",
+         \"{name}\" and the rows after it are labels that repeat in every block, so no row is found by its label alone. \
+         The app adds a query named `<table>_blocks` for the rows of this sheet in a `duckdb.query` (`<table>` is the \
+         name you give them), with the columns block, storefront (the name the block's first row holds), channel \
+         (`Total` for that first row, else the row's label), pos and the sheet's columns: read it, not the raw table",
         starts = starts.join(", "),
         count = repeats.len() + 1,
         size = second - header_index,
         name = clean_name(first_column),
-    )
+    );
+    (note, Some(first_column.to_owned()))
 }
 
 /// A header row has text in at least half of the used columns (two or more when the sheet

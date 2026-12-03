@@ -14,18 +14,13 @@
     `{{#<step>.data.value#}}`. Each query result is `data.results.<name>.rows`. Hash the columns with personal
     data that are only counted or joined (order ids) and drop the others (emails, phone numbers, names).
   - A sheet whose structure line says BLOCK LAYOUT (a header that comes back every few rows, one block per
-    brand or store) is not one table: the first row of a block names the block in the first column and the
-    rows after it (`Email`, `WA`, ...) carry only labels that repeat in every block, so never filter on a label
-    alone. Read it with the `header_row` the line gives, pass its rows as a `rows` table and number the blocks
-    in SQL by counting the repeated header (its own cell text in the first column), with these columns of the
-    sheet (`summary` is the table's name here):
-    `WITH numbered AS (SELECT *, row_number() OVER () AS rn FROM summary), blocks AS (SELECT *, count(*) FILTER
-    (WHERE "<first column>" = '<first column>') OVER (ORDER BY rn) AS block FROM numbered), labelled AS (SELECT *,
-    first_value("<first column>") OVER (PARTITION BY block ORDER BY rn) AS storefront, row_number() OVER
-    (PARTITION BY block ORDER BY rn) AS pos FROM blocks WHERE "<first column>" <> '<first column>') SELECT
-    storefront, CASE WHEN pos = 1 THEN 'Total' ELSE "<first column>" END AS channel, TRY_CAST("<number column>" AS
-    DOUBLE) AS value FROM labelled`. Put that in an earlier named query (`queries`) and let the others read it.
-    Take every column name from the structure line, as it is written.
+    brand or store) is not one table: the first row of a block names the block in the first column and the rows
+    after it (`Email`, `WA`, ...) carry only labels that repeat in every block. Read it with the `header_row`
+    the line gives and pass its rows as a `rows` table named `<table>`: the app adds a query `<table>_blocks`
+    first in `queries` (columns `block`, `storefront`, `channel`, `pos` and the sheet's columns, in the order
+    of the sheet). Read `<table>_blocks` in your SQL, for example `SELECT storefront, channel, "Total Converted"
+    FROM summary_blocks WHERE channel = 'Total'`, and never filter the raw table by a label; do not write that
+    query yourself.
   - Never pass raw rows to a model. Every `duckdb.query` step a model step reads gets its own `text-check` (its
     `text: [<that step>, data, value]`): one check on one SQL step does not cover another's output, and a free-text
     column (a coupon name) can hold an email even when no column is named like one. Put a `text-check` with `forbid: [{ detect: email }, { detect: phone }]`
@@ -41,6 +36,9 @@
     and its text), not one text for the whole. A model that is told "highlights" or "top" picks two or three
     and the rest of the report has no numbers. With more than about five items, use an `iteration` over the
     list with one model step per item.
+  - Facts that come out empty must stop the run, not fill a deck with nothing: the `rule-check` has a rule with
+    `severity: error` for each list the report is made of (`when: facts.storefronts | length == 0`, and one that
+    compares the length with the number of storefronts or segments the person named).
   - The person's quality rules (a target missed, a number that must not be negative, too few orders) go in
     one `rule-check` over the facts.
   - A report "per brand" or "per store" groups every number by that column (`GROUP BY` the brand or store
