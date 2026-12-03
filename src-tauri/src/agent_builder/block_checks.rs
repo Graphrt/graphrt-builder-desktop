@@ -88,6 +88,27 @@ pub(super) fn block_facts_not_in_the_narrative(flow_yaml: &str) -> Option<String
             continue;
         }
         for model in readers {
+            let mut told = model.clone();
+            if let Some(object) = told.as_object_mut() {
+                object.remove("grounding");
+            }
+            let names_read = read_paths(&told, id).iter().any(|path| path.get(2).map(String::as_str) == Some("names"));
+            let any_names = nodes
+                .iter()
+                .filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP))
+                .filter_map(|node| node.get("id")?.as_str())
+                .any(|other| {
+                    read_paths(&told, other).iter().any(|path| path.get(2).map(String::as_str) == Some("names"))
+                });
+            if !names_read && !any_names {
+                let model_id = model.get("id").and_then(Json::as_str).unwrap_or("?");
+                problems.push(format!(
+                    "the model step `{model_id}` reads the blocks of `{id}` but never lists their names: add \
+                     `{{{{#{id}.data.names#}}}}` to its message and tell it to write one entry for each name (every \
+                     store, market or brand of the tab, none left out), quoting that block's key numbers, so the \
+                     report covers the whole tab and not a sample"
+                ));
+            }
             let listed = model
                 .pointer("/grounding/facts")
                 .and_then(Json::as_array)
@@ -258,7 +279,7 @@ mod tests {
     const OLD_READ: &str =
         "    - { id: sum, type: excel-csv.read, input: \"uploads/{{#start.book#}}\", sheet: Summary }\n";
     const NEW_READ: &str = "    - { id: sum, type: excel-csv.extract_blocks, input: \"uploads/{{#start.book#}}\", sheet: Summary, digest: true }\n";
-    const READING_MODEL: &str = "    - id: write\n      type: llm\n      prompt_template:\n        - { role: user, text: \"{{#sum.data.digest#}}\" }\n      grounding: { facts: [[sum, data, facts]], check: numbers }\n";
+    const READING_MODEL: &str = "    - id: write\n      type: llm\n      prompt_template:\n        - { role: user, text: \"{{#sum.data.names#}} {{#sum.data.digest#}}\" }\n      grounding: { facts: [[sum, data, facts]], check: numbers }\n";
 
     #[tokio::test]
     async fn a_block_sheet_read_with_excel_csv_read_is_sent_back_with_the_step_to_write() {
@@ -340,6 +361,9 @@ mod tests {
         // Grounding alone is not reading it.
         let only_grounding = format!("{elsewhere}      grounding: {{ facts: [[sum, data, facts]], check: numbers }}\n");
         assert!(block_facts_not_in_the_narrative(&draft(NEW_READ, &only_grounding)).is_some());
+        let no_names = READING_MODEL.replace("{{#sum.data.names#}} ", "");
+        let problem = block_facts_not_in_the_narrative(&draft(NEW_READ, &no_names)).unwrap();
+        assert!(problem.contains("never lists their names") && problem.contains("{{#sum.data.names#}}"), "{problem}");
         let ungrounded = READING_MODEL.replace("[[sum, data, facts]]", "[[other, data, value]]");
         let problem = block_facts_not_in_the_narrative(&draft(NEW_READ, &ungrounded)).unwrap();
         assert!(problem.contains("`write` reads `sum` but its `grounding.facts` does not list"), "{problem}");
