@@ -93,9 +93,13 @@ export async function listTeamInvites(): Promise<TeamInvite[]> {
   return parseTeamInvites(await adminRequest('GET', '/api/admin/invites'))
 }
 
-/** Makes an invite link for a role. */
+/** How many people one invite link takes and for how long it works: what the Members tab tells the owner. */
+export const inviteMaxUses = 20
+export const inviteValidHours = 7 * 24
+
+/** Makes an invite link for a role. Without these limits the team server makes a link for one person. */
 export async function createTeamInvite(role: 'viewer' | 'operator'): Promise<{ link: string }> {
-  const answer = await adminRequest('POST', '/api/admin/invites', { role })
+  const answer = await adminRequest('POST', '/api/admin/invites', { role, max_uses: inviteMaxUses, expires_hours: inviteValidHours })
   const link = isRecord(answer) ? readText(answer.link) : ''
   if (link.length === 0) throw new Error('The Studio server made the invite without a link')
   return { link }

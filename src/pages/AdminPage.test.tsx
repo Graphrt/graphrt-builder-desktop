@@ -241,7 +241,7 @@ describe('Admin members', () => {
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Role' }), 'viewer')
     await userEvent.click(screen.getByRole('button', { name: 'Make invite link' }))
     expect(await screen.findByDisplayValue('https://insignia.studio.graphrt.com/join#abc')).toBeInTheDocument()
-    expect(studio.admin).toContainEqual({ request: 'POST /api/admin/invites', body: { role: 'viewer' } })
+    expect(studio.admin).toContainEqual({ request: 'POST /api/admin/invites', body: { role: 'viewer', max_uses: 20, expires_hours: 168 } })
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel invite' }))
     await waitFor(() => expect(studio.admin).toContainEqual({ request: 'DELETE /api/admin/invites/inv_1', body: undefined }))
   })

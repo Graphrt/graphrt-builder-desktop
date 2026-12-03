@@ -12,7 +12,7 @@ export function AdminCard({ title, intro, actions, children, className }: { titl
   return (
     <section aria-label={title} className={joinClassNames('flex min-w-0 flex-col gap-3.5 rounded-[14px] border border-line bg-surface p-[18px]', className)}>
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-1">
           <h2 className="m-0 text-[16px] font-semibold">{title}</h2>
           {intro && <p className="m-0 max-w-[70ch] leading-normal text-body">{intro}</p>}
         </div>

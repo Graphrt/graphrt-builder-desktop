@@ -91,6 +91,7 @@ export const admin = defineMessages(
       exportHint: 'Downloads the entries that match the filters',
       columns: { when: 'When', who: 'Who', what: 'What', target: 'On', result: 'Result' },
       actionGroups: {
+        'workspace.': 'Team',
         'member.': 'Members',
         'invite.': 'Invites',
         'secret.': 'Secrets',
@@ -200,6 +201,7 @@ export const admin = defineMessages(
       exportHint: 'Mengunduh entri yang cocok dengan filter',
       columns: { when: 'Kapan', who: 'Siapa', what: 'Apa', target: 'Pada', result: 'Hasil' },
       actionGroups: {
+        'workspace.': 'Tim',
         'member.': 'Anggota',
         'invite.': 'Undangan',
         'secret.': 'Secret',
