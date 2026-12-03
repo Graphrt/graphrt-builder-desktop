@@ -364,3 +364,48 @@ async fn search_uses_the_marketplace_ranking_and_is_empty_offline() {
     assert!(service.search_catalog_names("nothing served").await.is_empty());
     assert!(service.search_catalog_names("  ").await.is_empty());
 }
+
+/// The live service in two steps over one app data folder (`GRAPHRT_LIVE_APP_DATA`): `install`
+/// installs todoist's beta from the Versions list; `yanked`, run after that beta was yanked in
+/// marketplace-state.json, checks the withdrawn notice and that it cannot be installed again.
+#[tokio::test]
+#[ignore = "live: plugins.graphrt.com, GRAPHRT_LIVE_APP_DATA and GRAPHRT_LIVE_STEP=install|yanked"]
+async fn live_beta_and_yank() {
+    let app_data = std::path::PathBuf::from(std::env::var("GRAPHRT_LIVE_APP_DATA").unwrap());
+    std::fs::create_dir_all(&app_data).unwrap();
+    let step = std::env::var("GRAPHRT_LIVE_STEP").unwrap();
+    let config = PluginServiceConfig {
+        app_data_dir: app_data.clone(),
+        catalog_url: super::super::DEFAULT_CATALOG_URL.to_owned(),
+        db: Arc::new(Database::open(&app_data.join("live.db")).unwrap()),
+        credentials: Arc::new(CredentialStore::in_memory()),
+        node_runtime: Arc::new(NodeRuntime::new(app_data.clone())),
+        downloader: Arc::new(super::super::download::HttpsDownloader::for_official_catalog().unwrap()),
+        events: Arc::new(RecordedEvents::default()),
+    };
+    let service = PluginService::with_catalog_keys(config, super::super::catalog_signature::CatalogKeys::built_in())
+        .with_marketplace(super::super::DEFAULT_MARKETPLACE_URL);
+    let catalog = service.catalog(true).await.unwrap();
+    let entry = catalog.plugins.iter().find(|plugin| plugin.name == "todoist").unwrap().clone();
+    let versions = service.plugin_versions("todoist").await.unwrap();
+    println!("catalog todoist {} installed {:?}; versions {versions:?}", entry.version, entry.installed_version);
+    let beta = versions.iter().find(|info| info.channel == "beta").unwrap().version.clone();
+    match step.as_str() {
+        "install" => {
+            assert_eq!(entry.version, "0.2.0", "the catalog offers the stable version");
+            let installed = service.install_version("todoist", &beta, &entry.permissions).await.unwrap();
+            println!("installed {} {}", installed.name, installed.version);
+        }
+        "yanked" => {
+            assert_eq!(entry.installed_version.as_deref(), Some(beta.as_str()));
+            println!("withdrawn notice: {:?}", entry.installed_version_yanked);
+            assert!(entry.installed_version_yanked.is_some());
+            let error = service.install_version("todoist", &beta, &entry.permissions).await.unwrap_err();
+            println!("install of the withdrawn beta refused: {error}");
+            let updated = service.update("todoist").await.unwrap();
+            println!("updated to {}", updated.version);
+            assert_eq!(updated.version, "0.2.0");
+        }
+        other => panic!("unknown step {other}"),
+    }
+}
