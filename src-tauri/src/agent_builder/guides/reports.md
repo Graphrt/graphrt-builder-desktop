@@ -26,12 +26,21 @@
     storefront, CASE WHEN pos = 1 THEN 'Total' ELSE "<first column>" END AS channel, TRY_CAST("<number column>" AS
     DOUBLE) AS value FROM labelled`. Put that in an earlier named query (`queries`) and let the others read it.
     Take every column name from the structure line, as it is written.
-  - Never pass raw rows to a model. Put a `text-check` with `forbid: [{ detect: email }, { detect: phone }]`
+  - Never pass raw rows to a model. Every `duckdb.query` step a model step reads gets its own `text-check` (its
+    `text: [<that step>, data, value]`): one check on one SQL step does not cover another's output, and a free-text
+    column (a coupon name) can hold an email even when no column is named like one. Put a `text-check` with `forbid: [{ detect: email }, { detect: phone }]`
     and `on_fail: error` on the facts before the first model step.
   - One `llm` step writes the narrative from the facts, with structured output (a field per text of the
     report), `grounding: { facts: [<facts selector>], check: numbers, on_fail: output }` (add `attribution`
     with the brands or stores as entities when it names several) and `revise` whose `checks` hold the
     person's writing rules (no semicolons, phrases to avoid, how many sentences).
+  - The narrative covers every storefront, store, brand and segment in the facts, never a sample: the model
+    step's instruction names the list of the facts (`stores`, `storefronts`, `segments`) and says "write one
+    entry for each item, in the order of the list, none left out, and quote its key numbers (recipients,
+    converted, sales, ROAS)"; the structured output has an array with one object per item (the entity name
+    and its text), not one text for the whole. A model that is told "highlights" or "top" picks two or three
+    and the rest of the report has no numbers. With more than about five items, use an `iteration` over the
+    list with one model step per item.
   - The person's quality rules (a target missed, a number that must not be negative, too few orders) go in
     one `rule-check` over the facts.
   - A report "per brand" or "per store" groups every number by that column (`GROUP BY` the brand or store

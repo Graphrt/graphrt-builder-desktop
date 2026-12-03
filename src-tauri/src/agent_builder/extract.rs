@@ -46,20 +46,40 @@ pub(super) fn workflow_yaml(reply: &str) -> String {
     }
 }
 
-/// Whether a reply holds a workflow document at all: a fenced block or a `graph:` line.
+/// Whether a reply holds a workflow document at all: a `graph:` line, in a fenced block or not. A
+/// fence of something else (a SQL snippet, only the steps that changed) is not one.
 pub(super) fn has_workflow_document(reply: &str) -> bool {
-    !fenced_blocks(reply).is_empty() || looks_like_workflow(reply)
+    fenced_blocks(reply).iter().any(|block| looks_like_workflow(&block.body)) || looks_like_workflow(reply)
 }
 
 fn looks_like_workflow(text: &str) -> bool {
     text.lines().any(|line| line.trim_end() == "graph:" || line.starts_with("graph:"))
 }
 
+/// `text` with a fence that follows prose on the same line moved to its own line: gpt-5.4-mini
+/// wrote "Here is the whole workflow.```yaml" and the document was taken for no document at all.
+fn fences_on_their_own_lines(text: &str) -> String {
+    let mut fixed = String::with_capacity(text.len() + 16);
+    for line in text.lines() {
+        match line.find("```") {
+            Some(at) if at > 0 && !line[..at].trim().is_empty() => {
+                fixed.push_str(line[..at].trim_end());
+                fixed.push('\n');
+                fixed.push_str(&line[at..]);
+            }
+            _ => fixed.push_str(line),
+        }
+        fixed.push('\n');
+    }
+    fixed
+}
+
 /// Every fenced block; an unterminated last fence runs to the end of the text.
 fn fenced_blocks(text: &str) -> Vec<FencedBlock> {
     let mut blocks = Vec::new();
     let mut current: Option<FencedBlock> = None;
-    for line in text.lines() {
+    let on_own_lines = fences_on_their_own_lines(text);
+    for line in on_own_lines.lines() {
         if let Some(info) = line.trim().strip_prefix("```") {
             match current.take() {
                 None => {
@@ -291,6 +311,14 @@ pub(crate) fn proposed_trusted_hosts(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fence_right_after_a_sentence_still_opens_the_document() {
+        let reply = "Here is the whole workflow.```yaml\nversion: \"1\"\ngraph:\n  nodes: []\n```";
+        assert!(has_workflow_document(reply));
+        assert!(workflow_yaml(reply).starts_with("version: \"1\"\ngraph:"), "{}", workflow_yaml(reply));
+        assert!(!has_workflow_document("Use `a` and ```b``` here."));
+    }
 
     #[test]
     fn a_reply_that_only_says_what_it_fixed_has_no_workflow_document() {

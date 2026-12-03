@@ -16,10 +16,14 @@ const MAX_SHEETS: usize = 12;
 ///
 /// # Errors
 /// A short reason when the workbook cannot be opened.
-pub(super) fn structure(path: &Path, columns: &mut Vec<String>, sheets: &mut Vec<String>) -> Result<String, String> {
+pub(super) fn structure(
+    path: &Path,
+    columns: &mut Vec<Column>,
+    sheets: &mut Vec<(String, Vec<String>)>,
+) -> Result<String, String> {
     let mut workbook = open_workbook_auto(path).map_err(|error| error.to_string())?;
     let sheet_names = workbook.sheet_names();
-    sheets.extend(sheet_names.iter().cloned());
+    sheets.extend(sheet_names.iter().map(|name| (name.clone(), Vec::new())));
     let mut lines = vec![format!(
         "- Excel workbook, {} sheet{}: {}",
         sheet_names.len(),
@@ -30,12 +34,14 @@ pub(super) fn structure(path: &Path, columns: &mut Vec<String>, sheets: &mut Vec
     if is_old_format {
         lines.push("- old .xls format: `excel-csv.read` reads .xlsx only, ask the person to save it as .xlsx".into());
     }
-    for name in sheet_names.iter().take(MAX_SHEETS) {
+    for (position, name) in sheet_names.iter().enumerate().take(MAX_SHEETS) {
         let sheet = clean_name(name);
+        let before = columns.len();
         let line = match workbook.worksheet_range(name) {
             Ok(range) => sheet_line(&sheet, &range, columns),
             Err(_) => format!("- Sheet \"{sheet}\": could not be read"),
         };
+        sheets[position].1 = columns[before..].iter().map(|column| column.name.clone()).collect();
         lines.push(line);
     }
     if sheet_names.len() > MAX_SHEETS {
@@ -44,7 +50,7 @@ pub(super) fn structure(path: &Path, columns: &mut Vec<String>, sheets: &mut Vec
     Ok(lines.join("\n"))
 }
 
-fn sheet_line(sheet: &str, range: &Range<Data>, column_names: &mut Vec<String>) -> String {
+fn sheet_line(sheet: &str, range: &Range<Data>, column_names: &mut Vec<Column>) -> String {
     let (height, width) = range.get_size();
     if height == 0 || width == 0 {
         return format!("- Sheet \"{sheet}\": empty");
@@ -58,6 +64,9 @@ fn sheet_line(sheet: &str, range: &Range<Data>, column_names: &mut Vec<String>) 
     for row in rows.iter().skip(first_data_row).take(SAMPLE_ROWS) {
         for (tally, cell) in tallies.iter_mut().zip(row.iter()) {
             tally.add(kind_of_cell(cell));
+            if let Data::String(text) = cell {
+                tally.note_contact(text);
+            }
         }
     }
     let data_rows = height - first_data_row;
@@ -66,9 +75,13 @@ fn sheet_line(sheet: &str, range: &Range<Data>, column_names: &mut Vec<String>) 
             let columns: Vec<Column> = rows[index]
                 .iter()
                 .zip(&tallies)
-                .map(|(cell, tally)| Column { name: header_text(cell), kind: tally.guess() })
+                .map(|(cell, tally)| Column {
+                    name: header_text(cell),
+                    kind: tally.guess(),
+                    holds_contact: tally.holds_contact(),
+                })
                 .collect();
-            column_names.extend(columns.iter().map(|column| column.name.clone()));
+            column_names.extend(columns.iter().cloned());
             let blocks = block_layout_note(&rows, index, &columns);
             format!(
                 "- Sheet \"{sheet}\": {data_rows} data rows x {width} columns{area}; header on row {row} of the used \
@@ -81,9 +94,13 @@ fn sheet_line(sheet: &str, range: &Range<Data>, column_names: &mut Vec<String>) 
             let columns: Vec<Column> = tallies
                 .iter()
                 .enumerate()
-                .map(|(index, tally)| Column { name: format!("column_{}", index + 1), kind: tally.guess() })
+                .map(|(index, tally)| Column {
+                    name: format!("column_{}", index + 1),
+                    kind: tally.guess(),
+                    holds_contact: tally.holds_contact(),
+                })
                 .collect();
-            column_names.extend(columns.iter().map(|column| column.name.clone()));
+            column_names.extend(columns.iter().cloned());
             format!(
                 "- Sheet \"{sheet}\": {data_rows} rows x {width} columns{area}; no header row found \
                  (`header_row: 0`); columns: {columns}",

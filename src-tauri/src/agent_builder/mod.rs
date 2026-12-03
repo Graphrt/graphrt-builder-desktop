@@ -49,6 +49,7 @@ mod repair;
 mod report_job;
 mod saved_files;
 mod shape;
+mod sql_checks;
 pub mod stop;
 #[cfg(test)]
 mod tests;
@@ -70,6 +71,9 @@ use crate::storage::Database;
 pub use live::DraftPreview;
 
 pub const MAX_REPAIR_ATTEMPTS: usize = 2;
+/// Repair attempts of a build from example files: its drafts are checked against the files'
+/// sheets and columns, so more things can need a fix.
+const MAX_REPAIR_ATTEMPTS_WITH_FILES: usize = 4;
 /// Times a reply without a workflow document is asked for again (these do not count as repairs).
 const MAX_DOCUMENT_RETRIES: usize = 2;
 /// The problem shown when the model never sends the document.
@@ -532,6 +536,7 @@ async fn draft_until_valid(
             }
             document_retries += 1;
             log::info!("the reply has no workflow document (ask {document_retries})");
+            log::debug!(target: "graphrt_lib::agent_builder::invalid_drafts", "the reply without a document:\n{reply}");
             report(on_progress, BuildStage::Repairing, "Asking for the workflow document again");
             messages.push(Message::assistant(reply));
             messages.push(Message::user(prompt::missing_document_request(last_document.as_deref())));
@@ -559,7 +564,8 @@ async fn draft_until_valid(
         };
         log::info!("drafted workflow is invalid (attempt {}): {problem}", repair_attempts + 1);
         log::debug!(target: "graphrt_lib::agent_builder::invalid_drafts", "the invalid draft:\n{flow_yaml}");
-        if repair_attempts >= MAX_REPAIR_ATTEMPTS {
+        let max_repairs = if files.is_empty() { MAX_REPAIR_ATTEMPTS } else { MAX_REPAIR_ATTEMPTS_WITH_FILES };
+        if repair_attempts >= max_repairs {
             return Err(AppError::DraftNotValid { problem, explanation: None });
         }
         repair_attempts += 1;
@@ -760,10 +766,6 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
     if let Some(problem) = file_inputs::file_paths_as_text(flow_yaml) {
         return Err(problem);
     }
-    // A file in a template is only its name: a model step without file tools invents the content.
-    if let Some(problem) = file_inputs::file_inputs_unread(flow_yaml) {
-        return Err(problem);
-    }
     // An installed plugin checks its fields only when it runs; the catalog knows them now.
     let config_problems = plugin_steps::config_problems(flow_yaml);
     if !config_problems.is_empty() {
@@ -778,9 +780,23 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
     if let Some(problem) = plugin_steps::personal_columns_problem(flow_yaml, trust.columns) {
         return Err(problem);
     }
-    // One `file` input per attached example file, each sheet read through its own workbook's input.
-    if let Some(problem) = example_inputs::example_inputs_problem(flow_yaml, trust.files) {
-        return Err(problem);
+    // What the draft does with the person's files, in one message so a repair round fixes all of it:
+    // a file in a template is only its name (a model step without file tools invents the content),
+    // one `file` input per attached example file and each sheet read through its own workbook's
+    // input, a column the SQL names must exist in an attached file, personal columns are hashed or
+    // dropped, and the numbers reach a model only after a check for emails and phone numbers.
+    let file_problems: Vec<String> = [
+        file_inputs::file_inputs_unread_with(flow_yaml, !trust.files.is_empty()),
+        example_inputs::example_inputs_problem(flow_yaml, trust.files),
+        sql_checks::sql_columns_problem(flow_yaml, trust.files),
+        sql_checks::personal_columns_left_open(flow_yaml, trust.files),
+        sql_checks::facts_without_pii_check(flow_yaml),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !file_problems.is_empty() {
+        return Err(file_problems.join(". Also: "));
     }
     let template_problems = flow::find_template_problems(flow_yaml).map_err(|error| error.to_string())?;
     if !template_problems.is_empty() {

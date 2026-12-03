@@ -45,6 +45,10 @@ pub(super) fn name_file_input_types(flow_yaml: String) -> String {
     };
     let mut renamed = 0;
     for node in nodes.iter_mut().filter(|node| node.get("type").and_then(Json::as_str) == Some("start")) {
+        if let Some(list) = node.get("variables").and_then(variables_written_as_map) {
+            node["variables"] = Json::Array(list);
+            renamed += 1;
+        }
         let Some(variables) = node.get_mut("variables").and_then(Json::as_array_mut) else { continue };
         for variable in variables.iter_mut().filter_map(Json::as_object_mut) {
             let Some(written) = variable.get("type").and_then(Json::as_str) else { continue };
@@ -67,6 +71,33 @@ pub(super) fn name_file_input_types(flow_yaml: String) -> String {
             flow_yaml
         }
     }
+}
+
+/// The start inputs written as a map (`month: text-input`, `sales: { type: file }`, or that map
+/// as a JSON string) as the list graphrt reads; `None` for anything else. gpt-5.4-mini wrote
+/// the map again after every repair request that said "invalid type: map".
+fn variables_written_as_map(variables: &Json) -> Option<Vec<Json>> {
+    let map: serde_json::Map<String, Json> = match variables {
+        Json::Object(map) => map.clone(),
+        Json::String(text) => serde_json::from_str(text).ok()?,
+        _ => return None,
+    };
+    let list: Vec<Json> = map
+        .into_iter()
+        .map(|(name, spec)| {
+            let mut variable = match spec {
+                Json::Object(fields) => fields,
+                Json::String(kind) => serde_json::Map::from_iter([("type".to_owned(), Json::String(kind))]),
+                _ => serde_json::Map::new(),
+            };
+            variable.insert("variable".to_owned(), Json::String(name.clone()));
+            variable.entry("type").or_insert_with(|| Json::String("text-input".to_owned()));
+            variable.entry("required").or_insert(Json::Bool(true));
+            variable.entry("label").or_insert_with(|| Json::String(name.replace('_', " ")));
+            Json::Object(variable)
+        })
+        .collect();
+    (!list.is_empty()).then_some(list)
 }
 
 /// graphrt's type for an invented file input type; `None` for any other type.
@@ -126,7 +157,14 @@ pub(super) fn file_paths_as_text(flow_yaml: &str) -> Option<String> {
 /// `llm` step) given `{{#start.sales#}}` sees "sales.csv" and writes numbers of its own.
 /// Plugin and other steps take a file value as it is and are left alone, as is a model step
 /// that looks at pictures (`vision`).
+#[cfg(test)]
 pub(super) fn file_inputs_unread(flow_yaml: &str) -> Option<String> {
+    file_inputs_unread_with(flow_yaml, false)
+}
+
+/// [`file_inputs_unread`]; `with_examples` says the person attached example files, so a report
+/// draft is told how to read each kind of file instead of being sent to an `agent` step.
+pub(super) fn file_inputs_unread_with(flow_yaml: &str, with_examples: bool) -> Option<String> {
     let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
     let nodes = document.pointer("/graph/nodes")?.as_array()?;
     let file_inputs: Vec<&str> = nodes
@@ -151,6 +189,16 @@ pub(super) fn file_inputs_unread(flow_yaml: &str) -> Option<String> {
     }
     if problems.is_empty() {
         return None;
+    }
+    if with_examples && super::report_job::report_pattern_available() {
+        return Some(format!(
+            "{}. Every attached file needs a step that reads it: a workbook is read with `excel-csv.read` \
+             (`input: \"uploads/{{{{#start.<input>#}}}}\"`, a `sheet` of its structure, one step per sheet the \
+             report needs; read at least one sheet), a CSV, TSV or Parquet file is a table of `duckdb.query` \
+             (`path: \"uploads/{{{{#start.<input>#}}}}\"`), and last month's deck is the `template` of \
+             `pptx-template.fill`. Do not give a file to an `agent` or `llm` step",
+            problems.join("; ")
+        ));
     }
     // The data plugins are named only where this app's graphrt can run them.
     let data_steps = if super::report_job::report_pattern_available() {
@@ -265,6 +313,16 @@ name: monthly-report
         let renamed = name_file_input_types(draft);
 
         assert_eq!(start_types(&renamed), ["file", "file", "file-list", "text-input"]);
+    }
+
+    #[test]
+    fn start_inputs_written_as_a_map_become_the_list_graphrt_reads() {
+        let draft = "graph:\n  nodes:\n    - id: start\n      type: start\n      variables:\n        month: text-input\n        sales: { type: file-input, label: Sales }\n";
+        let mended = name_file_input_types(draft.to_owned());
+        assert_eq!(start_types(&mended), ["text-input", "file"]);
+        assert!(mended.contains("variable: sales") && mended.contains("label: Sales"), "{mended}");
+        let as_text = "graph:\n  nodes:\n    - id: start\n      type: start\n      variables: '{\"month\":\"text-input\",\"deck\":\"file\"}'\n";
+        assert_eq!(start_types(&name_file_input_types(as_text.to_owned())), ["text-input", "file"]);
     }
 
     #[test]
