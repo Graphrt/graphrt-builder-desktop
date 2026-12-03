@@ -1,6 +1,6 @@
 import { callBackend, hasRealBackend } from './client'
 import type { InstalledPlugin } from './pluginTypes'
-import type { AgentProject, EnvFileResult, PreparedEnvironment, ProjectSummary } from './projectTypes'
+import type { AgentProject, EnvFileResult, GithubCloneOutcome, GithubDiscardOutcome, PreparedEnvironment, ProjectSummary } from './projectTypes'
 import type { Agent } from './types'
 import { getHost, hostCan } from '@/host'
 
@@ -31,6 +31,28 @@ export function offersProjectImport(): boolean {
 export async function pickProjectFolder(title: string): Promise<string | null> {
   const [picked = null] = await getHost().dialogs.open({ title, directory: true, multiple: false })
   return picked
+}
+
+/**
+ * "From GitHub": a shallow copy of the repository in the app's data folder (git's own sign-in
+ * or the GitHub CLI's for a private one; no token goes through the app). Nothing from the
+ * repository runs. The folder it gives goes to {@link inspectProjectFolder} like a chosen one.
+ *
+ * @param repository - `https://github.com/owner/repo`, `owner/repo`, or a `/tree/<branch>/<folder>` link
+ * @param branch - A branch other than the default one (empty: the default)
+ * @param subfolder - The project's folder inside the repository (empty: the top)
+ */
+export function cloneGithubProject(repository: string, branch: string, subfolder: string): Promise<GithubCloneOutcome> {
+  return callBackend('clone_github_project', { repository, branch: branch.trim() || null, subfolder: subfolder.trim() || null })
+}
+
+/**
+ * Gives back a GitHub copy the wizard no longer needs (left, Check failed, another repository
+ * copied): the app removes the whole copy holding `folder`, unless an agent or an installed
+ * plugin reads from it. Folders outside the app's copies folder are never touched.
+ */
+export function discardGithubProject(folder: string): Promise<GithubDiscardOutcome> {
+  return callBackend('discard_github_project', { folder })
 }
 
 /**

@@ -16,23 +16,12 @@ export const scheduleTimeZoneOptions = [
   { value: 'Asia/Singapore', label: 'Asia/Singapore (SGT)' },
 ]
 
-export type ApprovalMode = 'once-per-run' | 'every-message' | 'never'
-
-export const approvalModeOptions: ReadonlyArray<{ value: ApprovalMode; readonly label: string }> = withLocalizedLabels(
-  [{ value: 'once-per-run' as const }, { value: 'every-message' as const }, { value: 'never' as const }],
-  (option) => messages().schedule.approvalModes[option.value],
-)
-
 export interface AgentScheduleSettings {
   frequency: ScheduleFrequency
   time: string
   /** Weekdays for "Custom" (0 = Sunday … 6 = Saturday). */
   customWeekdays: number[]
   timeZone: string
-  searchKeyword: string
-  city: string
-  skipAlreadyMessaged: boolean
-  approvalMode: ApprovalMode
 }
 
 export const defaultScheduleSettings: AgentScheduleSettings = {
@@ -40,8 +29,4 @@ export const defaultScheduleSettings: AgentScheduleSettings = {
   time: '09:00',
   customWeekdays: [1, 3, 5],
   timeZone: 'Asia/Jakarta',
-  searchKeyword: 'cafe',
-  city: 'Bandar Lampung',
-  skipAlreadyMessaged: true,
-  approvalMode: 'once-per-run',
 }

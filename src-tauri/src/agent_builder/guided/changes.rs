@@ -114,6 +114,7 @@ mod tests {
             schedule: None,
             job_words: Default::default(),
             job: String::new(),
+            language: String::new(),
         }
     }
 

@@ -513,8 +513,10 @@ async fn full_document_build(db: &Database, builder: &BuilderModel, request: Bui
         trusted_hosts: &trusted_hosts,
         agents: &agents,
         columns: &[],
+        files: &[],
         job: &request.description,
         kept_approvals: &[],
+        language: crate::agent_builder::language::detect(&request.description),
     };
     let draft = draft_until_valid(builder, messages, &|_| {}, "Drafting the steps", context).await?;
     db.create_agent(NewAgent {
@@ -656,11 +658,16 @@ struct PrintLogger;
 
 impl log::Log for PrintLogger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.level() <= log::Level::Info && metadata.target().starts_with("graphrt_lib::")
+        // `GRAPHRT_EVAL_DRAFTS=1` also prints each invalid draft, to study what a model gets wrong.
+        let is_invalid_draft = metadata.target() == "graphrt_lib::agent_builder::invalid_drafts"
+            && std::env::var("GRAPHRT_EVAL_DRAFTS").is_ok();
+        (metadata.level() <= log::Level::Info || is_invalid_draft) && metadata.target().starts_with("graphrt_lib::")
     }
     fn log(&self, record: &log::Record<'_>) {
         if self.enabled(record.metadata()) {
-            println!("    log {}: {}", record.target(), first_line(&record.args().to_string()));
+            let text = record.args().to_string();
+            let shown = if record.target().ends_with("invalid_drafts") { text } else { first_line(&text) };
+            println!("    log {}: {shown}", record.target());
         }
     }
     fn flush(&self) {}

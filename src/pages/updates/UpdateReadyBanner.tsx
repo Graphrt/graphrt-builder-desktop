@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { routePaths } from '@/routes'
+import { InstallBlockedNote } from './InstallBlockedNote'
 import { RestartControls } from './RestartControls'
 import type { AppUpdateControls, UpdateStatus } from './updateContext'
 import { messages } from '@/i18n'
@@ -70,10 +71,13 @@ function UpdateAvailableToast({ updateControls, onLater }: { updateControls: App
           {messages().misc.couldNotDownloadIt}{' '}{status.downloadError}
         </p>
       )}
+      {updateControls.installBlocker && <InstallBlockedNote />}
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={primaryButtonClassNames} onClick={() => void updateControls.downloadNow()}>
-          {status.downloadError ? messages().misc.tryAgain : messages().misc.update}
-        </button>
+        {!updateControls.installBlocker && (
+          <button type="button" className={primaryButtonClassNames} onClick={() => void updateControls.downloadNow()}>
+            {status.downloadError ? messages().misc.tryAgain : messages().misc.update}
+          </button>
+        )}
         <button type="button" className={secondaryButtonClassNames} onClick={onLater}>
           {messages().misc.later}
         </button>

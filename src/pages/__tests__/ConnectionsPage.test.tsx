@@ -143,19 +143,67 @@ describe('ConnectionsPage AI models and apps', () => {
     expect(getTab(/^Apps/)).toHaveAccessibleName('Apps 3 connected')
   })
 
-  it('adds a provider key with the inline form and updates the tab count', async () => {
+  it('adds a provider key in a popup and updates the tab count', async () => {
     const setApiKeySpy = vi.spyOn(sampleCredentialsBackend, 'setApiKey')
     renderConnectionsPage()
     fireEvent.click(await screen.findByRole('button', { name: 'Add key Anthropic' }))
-    const keyInput = screen.getByLabelText('Anthropic API key')
-    expect(screen.getByRole('button', { name: 'Save key' })).toBeDisabled()
+    const dialog = screen.getByRole('dialog', { name: 'Add Anthropic key' })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    const keyInput = within(dialog).getByLabelText('Anthropic API key')
+    expect(keyInput).toHaveFocus()
+    // The card itself keeps its shape: no form grows inside the grid.
+    expect(within(getModelsSection()).getByRole('button', { name: 'Add key Anthropic' })).toBeInTheDocument()
+    expect(within(document.getElementById('connections-model-cards') as HTMLElement).queryByRole('form')).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Save key' })).toBeDisabled()
     fireEvent.change(keyInput, { target: { value: ' sk-ant-123 ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save key' }))
     expect(await screen.findByText('Key in Keychain · not used yet')).toBeInTheDocument()
     expect(setApiKeySpy).toHaveBeenCalledWith('anthropic', 'sk-ant-123')
     expect(screen.queryByRole('button', { name: 'Add key Anthropic' })).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Anthropic API key')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(getTab(/^AI models/)).toHaveAccessibleName('AI models 2 connected')
+  })
+
+  it('closes the key popup with Escape, the close button or a click on the backdrop, without saving', async () => {
+    const setApiKeySpy = vi.spyOn(sampleCredentialsBackend, 'setApiKey')
+    renderConnectionsPage()
+    const addButton = await screen.findByRole('button', { name: 'Add key DeepSeek' })
+
+    addButton.focus()
+    fireEvent.click(addButton)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(addButton).toHaveFocus()
+
+    fireEvent.click(addButton)
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add DeepSeek key' })).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    fireEvent.click(addButton)
+    // A click inside the popup keeps it open; one on the dimmed backdrop closes it.
+    const dialog = screen.getByRole('dialog', { name: 'Add DeepSeek key' })
+    fireEvent.mouseDown(dialog)
+    fireEvent.click(dialog)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    const overlay = screen.getByTestId('dialog-overlay')
+    fireEvent.mouseDown(overlay)
+    fireEvent.click(overlay)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(setApiKeySpy).not.toHaveBeenCalled()
+  })
+
+  it('keeps Tab inside the key popup', async () => {
+    renderConnectionsPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace key OpenAI' }))
+    const dialog = screen.getByRole('dialog', { name: 'Replace OpenAI key' })
+    fireEvent.change(within(dialog).getByLabelText('OpenAI API key'), { target: { value: 'sk-new' } })
+    const saveButton = within(dialog).getByRole('button', { name: 'Save key' })
+    saveButton.focus()
+    fireEvent.keyDown(document, { key: 'Tab' })
+    expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus()
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+    expect(saveButton).toHaveFocus()
   })
 
   it('makes a connected provider the default model', async () => {
@@ -190,8 +238,9 @@ describe('ConnectionsPage AI models and apps', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add key Google Gemini' }))
     fireEvent.change(screen.getByLabelText('Google Gemini API key'), { target: { value: 'g-key' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save key' }))
-    expect(await screen.findByText('Could not save the key: Keychain access was denied')).toBeInTheDocument()
-    expect(screen.getByLabelText('Google Gemini API key')).toBeInTheDocument()
+    const dialog = screen.getByRole('dialog', { name: 'Add Google Gemini key' })
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Could not save the key: Keychain access was denied')
+    expect(within(dialog).getByLabelText('Google Gemini API key')).toBeInTheDocument()
   })
 
   it('shows a quiet message when provider statuses cannot be loaded', async () => {

@@ -35,9 +35,20 @@ export function writePluginListFilters(filters: PluginListFilters): URLSearchPar
   return searchParams
 }
 
-/** Applies tab and search (not the category): what the category chips count. */
-export function applyTabAndSearch(items: PluginListItem[], filters: PluginListFilters): PluginListItem[] {
-  return filterPluginListItems(filterPluginsByTab(items, filters.tab), filters.searchText)
+/**
+ * Applies tab and search (not the category): what the category chips count. `serverRanking`
+ * is the marketplace's answer for the search text (names, best first): it adds plugins the
+ * app's own text match misses and orders the results; without it (offline, or not answered
+ * yet) the app's own match is used as is.
+ */
+export function applyTabAndSearch(items: PluginListItem[], filters: PluginListFilters, serverRanking: string[] = []): PluginListItem[] {
+  const tabItems = filterPluginsByTab(items, filters.tab)
+  const localMatches = filterPluginListItems(tabItems, filters.searchText)
+  if (filters.searchText.trim() === '' || serverRanking.length === 0) return localMatches
+  const rank = new Map(serverRanking.map((name, index) => [name, index]))
+  const localNames = new Set(localMatches.map((item) => item.name))
+  const matches = tabItems.filter((item) => localNames.has(item.name) || rank.has(item.name))
+  return [...matches].sort((left, right) => (rank.get(left.name) ?? Number.MAX_SAFE_INTEGER) - (rank.get(right.name) ?? Number.MAX_SAFE_INTEGER))
 }
 
 /** Categories present in `items`, with counts, in chip order. */

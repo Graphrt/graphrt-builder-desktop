@@ -133,6 +133,10 @@ pub struct CatalogPlugin {
     /// Who maintains the plugin, e.g. "graphrt" or "Acme Inc." (at most 60 characters).
     #[serde(default, deserialize_with = "string_or_none")]
     pub publisher: Option<String>,
+    /// The publisher's slug in the marketplace (`acme`), for its publisher page; only on
+    /// plugins a publisher submitted through the marketplace (official ones are `graphrt`).
+    #[serde(default, deserialize_with = "string_or_none")]
+    pub publisher_slug: Option<String>,
     /// HTTPS link to the plugin's source repository (dropped when not https).
     #[serde(default, deserialize_with = "string_or_none")]
     pub repository_url: Option<String>,
@@ -390,6 +394,9 @@ pub struct PluginCatalogEntry {
     pub source: PluginSource,
     /// Who maintains it, when the catalog says.
     pub publisher: Option<String>,
+    /// The publisher's page (`/plugins/publisher/<slug>`): the marketplace slug, `graphrt` for
+    /// official plugins, `None` for a community plugin listed from a GitHub release.
+    pub publisher_slug: Option<String>,
     /// HTTPS link to its source repository, when the catalog has one.
     pub repository_url: Option<String>,
     pub installed_version: Option<String>,
@@ -402,6 +409,14 @@ pub struct PluginCatalogEntry {
     /// This app is too old for the catalog's version of the plugin: it cannot be installed
     /// (or updated to that version) until the app is updated. `None` when the app is new enough.
     pub needs_newer_app: Option<NewerAppNeeded>,
+    /// Why the marketplace deprecated the plugin, when it did.
+    pub deprecated: Option<String>,
+    /// Why the marketplace withdrew (yanked) the installed version, when it did.
+    pub installed_version_yanked: Option<String>,
+    /// The marketplace has more versions than this one (earlier or beta): the plugin page lists them.
+    pub other_versions: bool,
+    /// How often the plugin was downloaded, from the marketplace's statistics (display only).
+    pub downloads: Option<super::marketplace::DownloadCounts>,
 }
 
 /// The server of an MCP preset plugin, as the Plugins screen shows it.

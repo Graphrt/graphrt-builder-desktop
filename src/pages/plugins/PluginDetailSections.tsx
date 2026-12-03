@@ -314,6 +314,7 @@ export function PluginAboutSection({ item }: { item: PluginListItem }) {
         {item.installed && <AboutRow label={t.installedVersion}>v{item.installed.version}</AboutRow>}
         {!isLocal && <AboutRow label={t.maturity}>{describeMaturity(item.maturity) ?? (item.maturity === 'stable' ? t.stable : t.notLabelled)}</AboutRow>}
         {item.tosRisk && <AboutRow label={t.tosRiskLabel}>{tosRiskLabels[item.tosRisk]}</AboutRow>}
+        {item.downloads && <AboutRow label={t.downloadsLabel}>{t.downloadsDetail(item.downloads.total.toLocaleString(), item.downloads.last30Days.toLocaleString())}</AboutRow>}
       </dl>
       {isLocal && <p className="m-0 text-[12px] leading-normal text-muted">{t.localNotReviewedNote}</p>}
       {item.readmeUrl && <ExternalLinkButton label={t.readReadme} target={t.theReadme} openLink={() => openPluginReadme(item.name)} />}

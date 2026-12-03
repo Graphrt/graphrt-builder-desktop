@@ -1,10 +1,11 @@
-# Import a Graphrt project from a folder
+# Import a Graphrt project from a folder or GitHub
 
 A project made with the `graphrt` CLI (a `graphrt.yaml`, workflow files, prompt files and its own
 plugins) can become an agent: **Home › Agents › Import**.
 
-1. **Folder**: choose the folder that holds `graphrt.yaml`, or a folder with workflow files
-   (`.yaml` with a `graph`, in the folder or its `workflows/` folder).
+1. **Project**: *From this computer* chooses the folder that holds `graphrt.yaml`, or a folder with
+   workflow files (`.yaml` with a `graph`, in the folder or its `workflows/` folder). *From GitHub*
+   copies a repository instead (below); its folder then goes through the same steps.
 2. **Check**: the app reads the workflow files and shows
    - the **main workflow** (the one no other workflow runs; with several, you pick),
    - the **workflows it runs** (`workflow` nodes, subagents) and the **prompt files** its messages
@@ -23,6 +24,43 @@ plugins) can become an agent: **Home › Agents › Import**.
    Nothing is changed and the credential file is not read in this step.
 3. **Import**: after you approve the plugins, each one is installed (with its own progress line),
    then the agent is made. Open **Test** to run it.
+
+## From GitHub
+
+*From GitHub* takes `https://github.com/owner/repo` (with or without `.git`, `www.` or the scheme),
+`owner/repo`, `git@github.com:owner/repo.git`, or a browser link to a branch or folder
+(`https://github.com/owner/repo/tree/<branch>/<folder>`, which fills in the options). Optionally a
+**branch** (default: the repository's default branch) and a **folder in the repository** where the
+project is (default: the top). The fields are checked as you type and again by the app
+(`src-tauri/src/projects/github.rs`).
+
+The app runs `git clone --depth 1 --single-branch --no-tags` of `https://github.com/<owner>/<repo>.git`
+(always built from the owner and name, never the typed text) into
+`<app data>/projects/github/<owner>-<repo>-<time>-<random>`, a new folder each time, so importing a
+repository again never changes the copy an earlier agent reads. A failed or refused copy is removed.
+A copy that does not become an agent is removed too: when Check cannot read it, when you go back
+to choose another project or copy another repository, and when you leave the wizard. Copies left
+behind anyway (the app closed in the middle) are removed at a later start once they are a day old.
+A copy an agent or an installed plugin reads from is never removed.
+
+- **Private repositories** use what the computer already has: Git's credential helpers (macOS
+  Keychain, Git Credential Manager, `gh auth setup-git`) and, when the GitHub CLI is installed,
+  `gh auth git-credential`. Prompts are off (`GIT_TERMINAL_PROMPT=0`, `credential.interactive=never`,
+  `GCM_INTERACTIVE=never`), so a missing sign-in fails at once with "This repository needs a GitHub
+  sign-in" instead of waiting. The app never asks for or stores a token.
+- **Nothing from the repository runs** while it is copied: `core.hooksPath` points at a folder that
+  does not exist, no submodules, Git LFS filters are skipped, only `https` is allowed and
+  `core.symlinks=false` writes symbolic links as plain files (so a link cannot make the app read a
+  file outside the copy). As with a folder, the project's plugins run only after you approve them in
+  the Check step.
+- **Errors in plain words**: not a GitHub address, not a branch name, a folder outside the
+  repository, Git not installed, repository not found, sign-in needed (GitHub answers the same for a
+  private repository and one that does not exist), branch or folder not found, no `graphrt.yaml` or
+  workflow file, GitHub not reachable, or a copy that takes over five minutes. Git's last line is
+  shown small under the message.
+
+The agent reads its copy like any project folder. To use newer changes from GitHub, import the
+project again.
 
 ## The folder stays the source
 

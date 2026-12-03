@@ -48,6 +48,8 @@ fn is_placeholder_host(host: &str) -> bool {
     PLACEHOLDER_DOMAINS.iter().any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
         || PLACEHOLDER_TOP_LEVEL.iter().any(|suffix| host.ends_with(suffix))
         || PLACEHOLDER_WORDS.iter().any(|word| host.contains(word))
+        // `example-business-directory.com`, `api.example-shop.com`: invented from the examples.
+        || host.split('.').any(|label| label.starts_with("example-"))
 }
 
 fn step_label(node: &GraphNode) -> String {
@@ -65,9 +67,16 @@ mod tests {
 
     #[test]
     fn placeholder_hosts_are_recognised() {
-        for host in
-            ["example.com", "api.example.com", "hooks.example.org", "shop.invalid", "api.test", "my.your-domain.com"]
-        {
+        for host in [
+            "example.com",
+            "api.example.com",
+            "hooks.example.org",
+            "shop.invalid",
+            "api.test",
+            "my.your-domain.com",
+            "example-business-directory.com",
+            "api.example-shop.io",
+        ] {
             assert!(is_placeholder_host(host), "{host}");
         }
         for host in ["maps.googleapis.com", "graph.facebook.com", "api.deepseek.com", "examples.dev", "notexample.com"]

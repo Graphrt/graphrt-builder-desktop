@@ -68,37 +68,56 @@ pub(super) fn is_under_prefix(url: &str, prefix: &str) -> bool {
         && parsed.as_str().starts_with(prefix)
 }
 
-/// Drops entries whose `tarball_url` is not under `prefix` (see [`release_asset_prefix`])
+/// The prefixes catalog assets may live under, shown as one list in logs.
+pub(super) struct AssetPrefixes<'a>(pub &'a [String]);
+
+impl AssetPrefixes<'_> {
+    /// Whether `url` is under one of the prefixes (see [`is_under_prefix`]).
+    pub fn allows(&self, url: &str) -> bool {
+        self.0.iter().any(|prefix| is_under_prefix(url, prefix))
+    }
+}
+
+impl std::fmt::Display for AssetPrefixes<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.0.is_empty() {
+            return formatter.write_str("no allowed location");
+        }
+        formatter.write_str(&self.0.join(" or "))
+    }
+}
+
+/// Drops entries whose `tarball_url` is not under one of `prefixes` (see [`release_asset_prefix`])
 /// and clears an `icon_url`, detail link or per-platform build that is not (logged);
 /// applied to fetched and saved catalogs alike. Without a prefix (the catalog URL is not a URL) nothing is allowed.
-pub(super) fn restrict_asset_urls(index: &mut CatalogIndex, prefix: Option<&str>) {
-    let prefix = prefix.unwrap_or_default();
+pub(super) fn restrict_asset_urls(index: &mut CatalogIndex, prefixes: &[String]) {
+    let prefix = AssetPrefixes(prefixes);
     index.plugins.retain(|plugin| {
-        let allowed = is_under_prefix(&plugin.tarball_url, prefix);
+        let allowed = prefix.allows(&plugin.tarball_url);
         if !allowed {
             log::warn!("skipping catalog entry `{}`: its tarball is not under {prefix}", plugin.name);
         }
         allowed
     });
     index.skills.retain(|skill| {
-        let allowed = is_under_prefix(&skill.tarball_url, prefix);
+        let allowed = prefix.allows(&skill.tarball_url);
         if !allowed {
             log::warn!("skipping catalog skill `{}`: its archive is not under {prefix}", skill.name);
         }
         allowed
     });
     for plugin in &mut index.plugins {
-        if plugin.icon_url.as_deref().is_some_and(|url| !is_under_prefix(url, prefix)) {
+        if plugin.icon_url.as_deref().is_some_and(|url| !prefix.allows(url)) {
             log::warn!("ignoring the icon of catalog entry `{}`: it is not under {prefix}", plugin.name);
             plugin.icon_url = None;
         }
-        if plugin.detail_url.as_deref().is_some_and(|url| !is_under_prefix(url, prefix)) {
+        if plugin.detail_url.as_deref().is_some_and(|url| !prefix.allows(url)) {
             log::warn!("ignoring the detail file of catalog entry `{}`: it is not under {prefix}", plugin.name);
             plugin.detail_url = None;
             plugin.detail_sha256 = None;
             plugin.detail_size_bytes = None;
         }
-        super::platforms::restrict_platform_builds(plugin, prefix);
+        super::platforms::restrict_platform_builds(plugin, prefixes);
     }
 }
 
@@ -327,8 +346,11 @@ pub(super) struct SavedCatalogFiles {
     pub v2: std::path::PathBuf,
     /// Exists once a v2 index was fetched: from then on v1 is never used (no downgrade).
     pub v2_marker: std::path::PathBuf,
-    /// See [`release_asset_prefix`]; `None` drops every entry (the catalog URL is not a URL).
-    pub asset_prefix: Option<String>,
+    /// The newest `generated_at` accepted per index (see [`SavedCatalogFiles::check_not_rolled_back`]).
+    pub newest_seen: std::path::PathBuf,
+    /// Where assets may live: [`release_asset_prefix`] of the catalog, plus the marketplace's
+    /// `/blobs/` when it is used. Empty drops every entry (the catalog URL is not a URL).
+    pub asset_prefixes: Vec<String>,
     /// Keys the saved copies are verified with again when read (see `catalog_signature`).
     pub keys: CatalogKeys,
 }
@@ -377,20 +399,63 @@ impl SavedCatalogFiles {
         }
     }
 
-    /// The most recently saved valid copy (v2 or v1), if any; only v2 once v2 was fetched.
-    pub fn read_newest(&self) -> Option<CatalogIndex> {
+    /// The most recently saved valid copy (v2 or v1) and when it was saved, if any; only v2
+    /// once v2 was fetched.
+    pub fn read_newest_with_time(&self) -> Option<(CatalogIndex, SystemTime)> {
         let v2 = self.read_saved_as(&self.v2, CATALOG_SCHEMA_V2);
         if self.has_seen_v2() {
-            return v2.map(|(index, _)| index);
+            return v2;
         }
         let v1 = self.read_saved_as(&self.v1, CATALOG_SCHEMA_V1);
         match (v2, v1) {
-            (Some((v2_index, v2_saved_at)), Some((v1_index, v1_saved_at))) => {
-                Some(if v1_saved_at > v2_saved_at { v1_index } else { v2_index })
-            }
-            (Some((index, _)), None) | (None, Some((index, _))) => Some(index),
+            (Some(v2), Some(v1)) => Some(if v1.1 > v2.1 { v1 } else { v2 }),
+            (Some(saved), None) | (None, Some(saved)) => Some(saved),
             (None, None) => None,
         }
+    }
+
+    /// Refuses a fetched index of `schema` that is older than the newest one this computer
+    /// accepted (its `generated_at`), else remembers it. A signature proves who published an
+    /// index, not that it is the latest: whoever can replace the file could serve an older one
+    /// with its old, valid signature to bring back a withdrawn plugin version. The first index
+    /// is accepted as is; an index without `generated_at` is refused once one with it was seen.
+    /// A state file that cannot be read counts as empty (logged): who can write it can also
+    /// install plugins directly.
+    ///
+    /// # Errors
+    /// `InvalidInput` naming both times when the index is older.
+    pub fn check_not_rolled_back(&self, schema: u32, generated_at: Option<&str>) -> AppResult<()> {
+        let key = if schema == CATALOG_SCHEMA_V2 { "v2" } else { "v1" };
+        let mut seen: std::collections::BTreeMap<String, String> = match std::fs::read(&self.newest_seen) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+                log::warn!("ignoring the unreadable {}: {error}", self.newest_seen.display());
+                std::collections::BTreeMap::new()
+            }),
+            Err(_) => std::collections::BTreeMap::new(),
+        };
+        let parse = |text: &str| chrono::DateTime::parse_from_rfc3339(text).ok();
+        let current = generated_at.and_then(parse);
+        if let Some(previous_text) = seen.get(key) {
+            if let Some(previous) = parse(previous_text) {
+                let older = current.is_none_or(|current| current < previous);
+                if older {
+                    return Err(AppError::InvalidInput(format!(
+                        "the plugin catalog was generated at {}, before the one this computer already used ({previous_text}): refusing a possible rollback to withdrawn plugin versions",
+                        generated_at.unwrap_or("an unknown time")
+                    )));
+                }
+            }
+        }
+        if let (Some(_), Some(text)) = (current, generated_at) {
+            if seen.get(key).map(String::as_str) != Some(text) {
+                seen.insert(key.to_owned(), text.to_owned());
+                match serde_json::to_vec_pretty(&seen) {
+                    Ok(bytes) => write_cache(&self.newest_seen, &bytes),
+                    Err(error) => log::warn!("could not remember the plugin catalog time: {error}"),
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Saves a fetched index and its signature (each written then renamed; the signature
@@ -416,7 +481,7 @@ impl SavedCatalogFiles {
             std::fs::metadata(cache_file).and_then(|metadata| metadata.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
         match parse_catalog_as(&bytes, schema) {
             Ok(mut index) => {
-                restrict_asset_urls(&mut index, self.asset_prefix.as_deref());
+                restrict_asset_urls(&mut index, &self.asset_prefixes);
                 Some((index, saved_at))
             }
             Err(error) => {
@@ -424,6 +489,24 @@ impl SavedCatalogFiles {
                 None
             }
         }
+    }
+}
+
+/// The slug of a plugin's publisher page: its marketplace `publisher_slug` when it is one
+/// (2 to 39 of a-z, 0-9 and -), `graphrt` for official plugins, else `None`.
+pub(super) fn publisher_slug_of(plugin: &CatalogPlugin) -> Option<String> {
+    let valid = |slug: &str| {
+        (2..=39).contains(&slug.len())
+            && slug.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+            && !slug.starts_with('-')
+            && !slug.ends_with('-')
+    };
+    match plugin.publisher_slug.as_deref() {
+        Some(slug) if valid(slug) && slug != "graphrt" => Some(slug.to_owned()),
+        _ if super::source::catalog_entry_source(plugin) == super::source::PluginSource::Official => {
+            Some("graphrt".to_owned())
+        }
+        _ => None,
     }
 }
 
@@ -489,7 +572,7 @@ fn signature_path(cache_file: &Path) -> std::path::PathBuf {
 }
 
 /// Saves a file next to the plugins (written then renamed).
-fn write_cache(cache_file: &Path, bytes: &[u8]) {
+pub(super) fn write_cache(cache_file: &Path, bytes: &[u8]) {
     let temporary = std::path::PathBuf::from(format!("{}.tmp", cache_file.display()));
     let result = std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, cache_file));
     if let Err(error) = result {
@@ -556,12 +639,17 @@ pub(super) fn catalog_view(
                     .map_or(plugin.size_bytes, |artifact| artifact.size_bytes),
                 source: super::source::catalog_entry_source(plugin),
                 publisher: plugin.publisher.clone(),
+                publisher_slug: publisher_slug_of(plugin),
                 repository_url: plugin.repository_url.clone(),
                 mcp_server: plugin.mcp_server.clone(),
                 needs_newer_app: super::app_requirement::newer_app_needed(
                     plugin.min_app_version.as_deref(),
                     app_version,
                 ),
+                deprecated: None,
+                installed_version_yanked: None,
+                other_versions: false,
+                downloads: None,
             }
         })
         .collect();
@@ -706,9 +794,9 @@ mod asset_host_tests {
         let bytes = serde_json::to_vec(&serde_json::json!({ "schema": 2, "plugins": entries })).unwrap();
         let mut index = parse_catalog_v2(&bytes).unwrap();
 
-        restrict_asset_urls(&mut index, Some(RELEASES));
+        restrict_asset_urls(&mut index, &[RELEASES.to_owned()]);
         let mut nothing_allowed = index.clone();
-        restrict_asset_urls(&mut nothing_allowed, None);
+        restrict_asset_urls(&mut nothing_allowed, &[]);
         assert!(nothing_allowed.plugins.is_empty());
 
         let names: Vec<&str> = index.plugins.iter().map(|plugin| plugin.name.as_str()).collect();

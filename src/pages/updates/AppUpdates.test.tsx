@@ -16,6 +16,10 @@ vi.mock('@/api/updates', () => ({
   downloadUpdate: vi.fn(),
   installUpdateAndRelaunch: vi.fn(),
   countRunningRuns: vi.fn(),
+  getUpdateInstallBlocker: vi.fn(),
+  notifyAppUpdate: vi.fn(),
+  openReleaseNotesLink: vi.fn(),
+  subscribeToUpdateCheckTicks: vi.fn(),
 }))
 
 const mockedUpdates = vi.mocked(updatesApi)
@@ -27,10 +31,16 @@ const newerVersion: AvailableUpdate = {
   publishedAt: '2026-11-19T00:00:00Z',
 }
 
+/** Wall clock the provider reads; tests move it forward. */
+let fakeNow = Date.UTC(2026, 11, 2, 9, 0, 0)
+const readFakeNow = () => fakeNow
+/** The backend's tick listener of the last render. */
+let sendUpdateTick: () => void = () => {}
+
 function renderApp(initialPath: string) {
   return render(
     <MemoryRouter initialEntries={[initialPath]}>
-      <AppUpdateProvider idlePollIntervalMs={20}>
+      <AppUpdateProvider idlePollIntervalMs={20} now={readFakeNow}>
         <Routes>
           <Route path={routePaths.home} element={<p>Home screen</p>} />
           <Route path={routePaths.settings} element={<SettingsPage />} />
@@ -62,6 +72,16 @@ beforeEach(() => {
   resetSampleAppSettings()
   vi.clearAllMocks()
   window.localStorage.removeItem('graphrt.updateToast.dismissedVersion')
+  window.localStorage.removeItem('graphrt.updateNotice.notified')
+  fakeNow = Date.UTC(2026, 11, 2, 9, 0, 0)
+  sendUpdateTick = () => {}
+  mockedUpdates.getUpdateInstallBlocker.mockResolvedValue(null)
+  mockedUpdates.notifyAppUpdate.mockResolvedValue(true)
+  mockedUpdates.openReleaseNotesLink.mockResolvedValue(undefined)
+  mockedUpdates.subscribeToUpdateCheckTicks.mockImplementation((onTick: () => void) => {
+    sendUpdateTick = onTick
+    return Promise.resolve(() => {})
+  })
   mockedUpdates.isUpdaterAvailable.mockReturnValue(true)
   mockedUpdates.getCurrentVersion.mockResolvedValue('0.1.0')
   mockedUpdates.checkForUpdate.mockResolvedValue(null)
@@ -85,7 +105,8 @@ describe('Settings > Updates', () => {
     const updatesRegion = await openUpdatesSettings()
     expect(await within(updatesRegion).findByText('Version 0.2.0 is available')).toBeInTheDocument()
     expect(within(updatesRegion).getByText("What's new in 0.2.0")).toBeInTheDocument()
-    expect(within(updatesRegion).getByText(/Auto-update/)).toBeInTheDocument()
+    expect(within(updatesRegion).getByText('Auto-update')).toBeInTheDocument()
+    expect(within(updatesRegion).getByRole('heading', { name: 'Added' })).toBeInTheDocument()
     expect(mockedUpdates.downloadUpdate).not.toHaveBeenCalled()
     fireEvent.click(within(updatesRegion).getByRole('button', { name: 'Download version 0.2.0' }))
     expect(await within(updatesRegion).findByRole('button', { name: 'Restart to update' })).toBeInTheDocument()
@@ -218,6 +239,112 @@ describe('Update ready banner', () => {
     renderApp(routePaths.settings)
     await waitFor(() => expect(mockedUpdates.downloadUpdate).toHaveBeenCalled())
     expect(screen.queryByRole('region', { name: 'Update ready' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Release notes in Settings > Updates', () => {
+  const markdownNotes = [
+    '### Added',
+    '',
+    '- **Import from GitHub**: paste `owner/repo` (#251)',
+    '- See [the docs](https://github.com/Graphrt/graphrt-builder-desktop#readme) or [this](javascript:alert)',
+    '',
+    '<img src=x onerror="window.notesHacked = true"><script>window.notesHacked = true</script>',
+  ].join('\n')
+
+  beforeEach(async () => {
+    await updateAppSettings({ ...(await getAppSettings()), autoDownloadUpdates: false })
+    mockedUpdates.checkForUpdate.mockResolvedValue({ ...newerVersion, releaseNotes: markdownNotes })
+  })
+
+  it('renders headings, bold, code and links instead of raw Markdown', async () => {
+    const updatesRegion = await openUpdatesSettings()
+    await within(updatesRegion).findByText('Version 0.2.0 is available')
+    const notes = within(updatesRegion).getByRole('region', { name: "What's new in 0.2.0" })
+    expect(within(notes).getByRole('heading', { name: 'Added' })).toBeInTheDocument()
+    expect(within(notes).getByText('Import from GitHub').tagName).toBe('STRONG')
+    expect(within(notes).getByText('owner/repo').tagName).toBe('CODE')
+    expect(within(notes).getAllByRole('listitem')).toHaveLength(2)
+    expect(notes.textContent).not.toMatch(/###|\*\*|`/)
+    expect(within(notes).getByRole('link', { name: '#251' })).toHaveAttribute('href', 'https://github.com/Graphrt/graphrt-builder-desktop/pull/251')
+  })
+
+  it('keeps HTML as text and links only web addresses, opened in the browser', async () => {
+    const updatesRegion = await openUpdatesSettings()
+    await within(updatesRegion).findByText('Version 0.2.0 is available')
+    const notes = within(updatesRegion).getByRole('region', { name: "What's new in 0.2.0" })
+    expect(notes.querySelector('img, script')).toBeNull()
+    expect(notes).toHaveTextContent('<script>window.notesHacked = true</script>')
+    expect((window as unknown as { notesHacked?: boolean }).notesHacked).toBeUndefined()
+    expect(within(notes).queryByRole('link', { name: 'this' })).not.toBeInTheDocument()
+    expect(notes).toHaveTextContent('See the docs or this')
+    fireEvent.click(within(notes).getByRole('link', { name: 'the docs' }))
+    expect(mockedUpdates.openReleaseNotesLink).toHaveBeenCalledWith('https://github.com/Graphrt/graphrt-builder-desktop#readme')
+  })
+})
+
+describe('Background checks and notifications', () => {
+  it('checks again when the backend ticks once the interval passed on the wall clock', async () => {
+    renderApp(routePaths.home)
+    await waitFor(() => expect(mockedUpdates.checkForUpdate).toHaveBeenCalledTimes(1))
+    fakeNow += 60 * 60 * 1000
+    sendUpdateTick()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(mockedUpdates.checkForUpdate).toHaveBeenCalledTimes(1)
+    // A night asleep: the first tick after it checks.
+    fakeNow += 12 * 60 * 60 * 1000
+    sendUpdateTick()
+    await waitFor(() => expect(mockedUpdates.checkForUpdate).toHaveBeenCalledTimes(2))
+  })
+
+  it('checks when the window comes back after a while, then shows the toast and notifies', async () => {
+    renderApp(routePaths.home)
+    await waitFor(() => expect(mockedUpdates.checkForUpdate).toHaveBeenCalledTimes(1))
+    mockedUpdates.checkForUpdate.mockResolvedValue(newerVersion)
+    fireEvent.focus(window)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(mockedUpdates.checkForUpdate).toHaveBeenCalledTimes(1)
+    fakeNow += 45 * 60 * 1000
+    fireEvent.focus(window)
+    expect(await screen.findByRole('region', { name: 'Update ready' })).toHaveTextContent('graphrt 0.2.0 is ready')
+    expect(mockedUpdates.notifyAppUpdate).toHaveBeenCalledWith('0.2.0', 'ready')
+    expect(mockedUpdates.notifyAppUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('notifies "available" once when automatic download is off, also across restarts', async () => {
+    await updateAppSettings({ ...(await getAppSettings()), autoDownloadUpdates: false })
+    mockedUpdates.checkForUpdate.mockResolvedValue(newerVersion)
+    const firstApp = renderApp(routePaths.home)
+    await screen.findByRole('region', { name: 'Update available' })
+    expect(mockedUpdates.notifyAppUpdate).toHaveBeenCalledWith('0.2.0', 'available')
+    expect(mockedUpdates.downloadUpdate).not.toHaveBeenCalled()
+    firstApp.unmount()
+    renderApp(routePaths.home)
+    await screen.findByRole('region', { name: 'Update available' })
+    expect(mockedUpdates.notifyAppUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a found update on screen when a later background check fails', async () => {
+    await updateAppSettings({ ...(await getAppSettings()), autoDownloadUpdates: false })
+    mockedUpdates.checkForUpdate.mockResolvedValue(newerVersion)
+    renderApp(routePaths.home)
+    await screen.findByRole('region', { name: 'Update available' })
+    mockedUpdates.checkForUpdate.mockRejectedValue(new Error('offline'))
+    fakeNow += 5 * 60 * 60 * 1000
+    sendUpdateTick()
+    await waitFor(() => expect(mockedUpdates.checkForUpdate).toHaveBeenCalledTimes(2))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.getByRole('region', { name: 'Update available' })).toBeInTheDocument()
+  })
+
+  it('says to move graphrt to Applications instead of downloading when it runs from the disk image', async () => {
+    mockedUpdates.getUpdateInstallBlocker.mockResolvedValue('runningFromDiskImage')
+    mockedUpdates.checkForUpdate.mockResolvedValue(newerVersion)
+    renderApp(routePaths.home)
+    const toast = await screen.findByRole('region', { name: 'Update available' })
+    expect(within(toast).getByRole('alert')).toHaveTextContent('Move graphrt to the Applications folder first, open it from there, then update.')
+    expect(within(toast).queryByRole('button', { name: 'Update' })).not.toBeInTheDocument()
+    expect(mockedUpdates.downloadUpdate).not.toHaveBeenCalled()
   })
 })
 

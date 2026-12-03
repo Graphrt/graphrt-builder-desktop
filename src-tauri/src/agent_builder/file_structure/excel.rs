@@ -16,9 +16,10 @@ const MAX_SHEETS: usize = 12;
 ///
 /// # Errors
 /// A short reason when the workbook cannot be opened.
-pub(super) fn structure(path: &Path, columns: &mut Vec<String>) -> Result<String, String> {
+pub(super) fn structure(path: &Path, columns: &mut Vec<String>, sheets: &mut Vec<String>) -> Result<String, String> {
     let mut workbook = open_workbook_auto(path).map_err(|error| error.to_string())?;
     let sheet_names = workbook.sheet_names();
+    sheets.extend(sheet_names.iter().cloned());
     let mut lines = vec![format!(
         "- Excel workbook, {} sheet{}: {}",
         sheet_names.len(),
@@ -68,9 +69,10 @@ fn sheet_line(sheet: &str, range: &Range<Data>, column_names: &mut Vec<String>) 
                 .map(|(cell, tally)| Column { name: header_text(cell), kind: tally.guess() })
                 .collect();
             column_names.extend(columns.iter().map(|column| column.name.clone()));
+            let blocks = block_layout_note(&rows, index, &columns);
             format!(
                 "- Sheet \"{sheet}\": {data_rows} data rows x {width} columns{area}; header on row {row} of the used \
-                 area (`header_row: {row}`); columns: {columns}",
+                 area (`header_row: {row}`); columns: {columns}{blocks}",
                 row = index + 1,
                 columns = render_columns(&columns),
             )
@@ -89,6 +91,38 @@ fn sheet_line(sheet: &str, range: &Range<Data>, column_names: &mut Vec<String>) 
             )
         }
     }
+}
+
+/// What to say about a sheet whose header row comes back further down: the sheet is a stack of
+/// blocks (one per brand or store), each with the header, a row naming the block and rows of
+/// labels that repeat in every block. Models filtered such a sheet on a label that is in every
+/// block and picked the wrong columns. No cell value is written: only row numbers and the
+/// header's own column names.
+fn block_layout_note(rows: &[&[Data]], header_index: usize, columns: &[Column]) -> String {
+    let header: Vec<String> = rows[header_index].iter().map(header_text).collect();
+    let repeats: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .skip(header_index + 1)
+        .filter(|(_, row)| {
+            row.len() == header.len() && row.iter().map(header_text).zip(&header).all(|(cell, head)| cell == *head)
+        })
+        .map(|(index, _)| index)
+        .collect();
+    let Some(&second) = repeats.first() else { return String::new() };
+    let first_column =
+        columns.iter().find(|column| !column.name.is_empty()).map_or("the first column", |column| &column.name);
+    let starts: Vec<String> =
+        std::iter::once(header_index).chain(repeats.iter().copied()).map(|index| (index + 1).to_string()).collect();
+    format!(
+        "; BLOCK LAYOUT: the header row repeats on rows {starts} of the used area, so this is a stack of {count} blocks of \
+         {size} rows, not one table. Below each header, the first row names the block (a brand or store) in \
+         \"{name}\" and the rows after it are labels that repeat in every block, so no row is found by its label alone",
+        starts = starts.join(", "),
+        count = repeats.len() + 1,
+        size = second - header_index,
+        name = clean_name(first_column),
+    )
 }
 
 /// A header row has text in at least half of the used columns (two or more when the sheet

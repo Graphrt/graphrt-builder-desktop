@@ -117,6 +117,19 @@ export function pluginDetailPath(pluginName: string): string {
   return pluginDetailPattern.replace(':pluginName', encodeURIComponent(pluginName))
 }
 
+/** A publisher's page: who publishes plugins in the marketplace and which ones (linked from a plugin page). */
+export const publisherPattern = '/plugins/publisher/:publisherSlug'
+
+/**
+ * Builds the URL of a publisher's page.
+ *
+ * @example
+ * publisherPath('acme') // "/plugins/publisher/acme"
+ */
+export function publisherPath(publisherSlug: string): string {
+  return publisherPattern.replace(':publisherSlug', encodeURIComponent(publisherSlug))
+}
+
 /** Search param of a plugin's page that scrolls to a section on arrival (`settings`). */
 export const pluginSectionParam = 'section'
 

@@ -40,7 +40,46 @@ pub(super) fn format_help(problem: &str, flow_yaml: &str) -> Vec<String> {
     if lowered.contains("on_error") || lowered.contains("strategy") || lowered.contains("retry") {
         push(guide_sections::options_section());
     }
+    // "untagged enum Repr" says nothing a model can act on; name the selectors that cause it.
+    if lowered.contains("untagged enum") || lowered.contains("invalid selector") {
+        for (step, selector) in short_selectors(flow_yaml) {
+            push(Some(format!(
+                "Step `{step}` has the selector `{selector}`, which names no step: a selector is the step id, \
+                 then its output, then keys below it, such as `[find, json, results]` or `[write, text]`. \
+                 Use a step that exists, or leave the value out."
+            )));
+        }
+    }
     sections
+}
+
+/// `(step id, selector)` for each selector of `flow_yaml` with fewer than two names.
+fn short_selectors(flow_yaml: &str) -> Vec<(String, String)> {
+    let Ok(document) = serde_saphyr::from_str::<Json>(flow_yaml) else { return Vec::new() };
+    let Some(nodes) = document.pointer("/graph/nodes").and_then(Json::as_array) else { return Vec::new() };
+    let mut found = Vec::new();
+    for node in nodes {
+        let Some(id) = node.get("id").and_then(Json::as_str) else { continue };
+        collect_short_selectors(node, id, &mut found);
+    }
+    found
+}
+
+fn collect_short_selectors(value: &Json, step: &str, found: &mut Vec<(String, String)>) {
+    match value {
+        Json::Object(fields) => {
+            for (key, field) in fields {
+                let short = key.ends_with("selector") && field.as_array().is_some_and(|parts| parts.len() < 2);
+                if short {
+                    found.push((step.to_owned(), field.to_string()));
+                } else {
+                    collect_short_selectors(field, step, found);
+                }
+            }
+        }
+        Json::Array(items) => items.iter().for_each(|item| collect_short_selectors(item, step, found)),
+        _ => {}
+    }
 }
 
 /// Every `` `name` `` in `text`, with the word in parentheses right after it when there
@@ -100,6 +139,19 @@ mod tests {
         let help = format_help("edge `a-b`: node `a` (llm) has no handle `yes`", DRAFT);
         assert!(help[0].starts_with("`llm`"), "{help:?}");
         assert!(help.iter().any(|section| section.starts_with("## Edges")), "{help:?}");
+    }
+
+    #[test]
+    fn names_the_selector_behind_an_untagged_enum_complaint() {
+        let draft = "graph:\n  nodes:\n    - id: end\n      type: end\n      outputs:\n        - { variable: phone, value_selector: [phone_number] }\n";
+        let help = format_help(
+            "workflow error: node `end` (end): data did not match any variant of untagged enum Repr",
+            draft,
+        );
+        assert!(
+            help.iter().any(|section| section.contains("Step `end` has the selector `[\"phone_number\"]`")),
+            "{help:?}"
+        );
     }
 
     #[test]

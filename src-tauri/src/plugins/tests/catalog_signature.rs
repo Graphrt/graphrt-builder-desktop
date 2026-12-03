@@ -185,3 +185,40 @@ async fn a_signed_v2_is_saved_and_verified_again_offline() {
     assert_eq!(offline.plugins[0].description, "from v2");
     assert_eq!(fixture.downloader.request_count(CATALOG_URL), 0, "v1 is never used after v2");
 }
+
+/// A validly signed, older index (a replayed copy) would bring back withdrawn versions.
+fn catalog_generated_at(generated_at: &str) -> Vec<u8> {
+    let tarball = good_tarball();
+    let sha = super::super::archive::sha256_hex(&tarball);
+    let mut index: serde_json::Value =
+        serde_json::from_slice(&catalog_json("1.0.0", TARBALL_URL, &sha, tarball.len())).unwrap();
+    index["generated_at"] = generated_at.into();
+    serde_json::to_vec(&index).unwrap()
+}
+
+#[tokio::test]
+async fn an_older_signed_catalog_is_refused_as_a_rollback() {
+    let fixture = Fixture::new();
+    fixture.publish("1.0.0", good_tarball());
+    fixture.downloader.serve(CATALOG_URL, catalog_generated_at("2026-11-02T00:00:00Z"));
+    assert!(fixture.service.catalog(true).await.is_ok());
+
+    fixture.downloader.serve(CATALOG_URL, catalog_generated_at("2026-11-01T00:00:00Z"));
+    let catalog = fixture.service.catalog(true).await.unwrap();
+    assert!(catalog.from_cache, "the saved copy is used");
+    assert!(
+        catalog.fetch_error.as_deref().is_some_and(|error| error.contains("rollback")),
+        "{:?}",
+        catalog.fetch_error
+    );
+
+    // The same or a newer index is fine, and an index without a time is refused once one had it.
+    fixture.downloader.serve(CATALOG_URL, catalog_generated_at("2026-11-02T00:00:00Z"));
+    assert!(!fixture.service.catalog(true).await.unwrap().from_cache);
+    fixture.downloader.serve(CATALOG_URL, catalog_generated_at("2026-11-03T00:00:00Z"));
+    assert!(!fixture.service.catalog(true).await.unwrap().from_cache);
+    let mut untimed: serde_json::Value = serde_json::from_slice(&catalog_generated_at("x")).unwrap();
+    untimed.as_object_mut().unwrap().remove("generated_at");
+    fixture.downloader.serve(CATALOG_URL, serde_json::to_vec(&untimed).unwrap());
+    assert!(fixture.service.catalog(true).await.unwrap().from_cache);
+}

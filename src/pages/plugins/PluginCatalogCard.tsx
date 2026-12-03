@@ -6,12 +6,13 @@ import { isPluginRuntimeMissing, usePluginRuntime } from '@/hooks/usePluginRunti
 import { pluginDetailPath } from '@/routes'
 import { PluginInstallButton, PluginOperationFeedback, PluginUpdateButton } from './PluginActions'
 import { pluginCategoryLabels } from './pluginCategories'
-import { describeCommunityInstallNote, describeMaturity, pluginInstallTrustNote, describePermissionChips, describePluginSource, describePluginStatus, describeStepCount, itemNeedsAttention, type PluginListItem } from './pluginDisplay'
+import { describeCommunityInstallNote, describeDownloads, describeMaturity, pluginInstallTrustNote, describePermissionChips, describePluginSource, describePluginStatus, describeStepCount, itemNeedsAttention, type PluginListItem } from './pluginDisplay'
 import { PluginIcon } from './PluginIcon'
 import { PluginNewerAppNotice } from './PluginNewerAppNotice'
 import { PluginPermissionChips } from './PluginPermissionList'
 import { pluginRuntimeInstallNote } from './PluginRuntimeCard'
 import { messages, useT } from '@/i18n'
+import { pluginMarketplaceBadge } from './PluginMarketplaceSections'
 
 interface PluginCatalogCardProps {
   item: PluginListItem
@@ -22,7 +23,7 @@ interface PluginCatalogCardProps {
 
 function describeCardMeta(item: PluginListItem): string {
   const versionText = item.installed && item.updateAvailable ? messages().plugins.versionInstalled(item.installed.version) : `v${item.version}`
-  return [pluginCategoryLabels[item.category], versionText, describeMaturity(item.maturity)].filter(Boolean).join(' · ')
+  return [pluginCategoryLabels[item.category], versionText, describeMaturity(item.maturity), describeDownloads(item.downloads)].filter(Boolean).join(' · ')
 }
 
 /**
@@ -112,6 +113,7 @@ export function PluginCatalogCard({ item, plugins, listSearch }: PluginCatalogCa
   const [isApproving, setIsApproving] = useState(false)
   const status = describePluginStatus(item)
   const sourceBadge = describePluginSource(item.source)
+  const marketplaceBadge = pluginMarketplaceBadge(item)
   const noticeId = useId()
   // Too old an app only matters for what the catalog offers: an install, or an update of an installed plugin.
   const newerAppNeeded = (!item.installed || item.updateAvailable) && item.needsNewerApp ? item.needsNewerApp : null
@@ -130,6 +132,11 @@ export function PluginCatalogCard({ item, plugins, listSearch }: PluginCatalogCa
             {sourceBadge && (
               <Badge tone={sourceBadge.tone} className="shrink-0 !px-2 !text-[11px]">
                 {sourceBadge.label}
+              </Badge>
+            )}
+            {marketplaceBadge && (
+              <Badge tone="amber" className="shrink-0 !px-2 !text-[11px]">
+                {marketplaceBadge}
               </Badge>
             )}
             <span className="truncate text-[12px] text-muted">{describeCardMeta(item)}</span>

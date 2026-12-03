@@ -1,4 +1,5 @@
 import { Button } from '@/components/ui'
+import { InstallBlockedNote } from './InstallBlockedNote'
 import { describeRunningRuns, type AppUpdateControls } from './updateContext'
 import { messages } from '@/i18n'
 
@@ -13,7 +14,21 @@ interface RestartControlsProps {
  * runs stop) or restart by itself once they finish. Shared by the banner and Settings.
  */
 export function RestartControls({ updateControls, onLater }: RestartControlsProps) {
-  const { restartState, requestRestart, restartNow, restartWhenIdle, cancelRestart } = updateControls
+  const { restartState, requestRestart, restartNow, restartWhenIdle, cancelRestart, installBlocker } = updateControls
+  if (installBlocker) {
+    return (
+      <div className="flex flex-col gap-2">
+        <InstallBlockedNote />
+        {onLater && (
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="ghost" onClick={onLater}>
+              {messages().misc.later}
+            </Button>
+          </div>
+        )}
+      </div>
+    )
+  }
   switch (restartState.kind) {
     case 'installing':
       return (

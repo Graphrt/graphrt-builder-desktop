@@ -195,7 +195,7 @@ Agent name: Bandar Lampung promotions\n```yaml\nversion: \"1\"\ngraph:\n  nodes:
         let start = Instant::now();
         feed(&mut watcher, "12345678", start);
         assert_eq!(watcher.preview().output_tokens, 2);
-        let usage = Usage { prompt_tokens: 100, completion_tokens: 7, total_tokens: 107 };
+        let usage = Usage { prompt_tokens: 100, completion_tokens: 7, total_tokens: 107, ..Default::default() };
         watcher.push(&ChatDelta::Usage(usage), start + MIN_PREVIEW_INTERVAL);
         assert_eq!(watcher.preview().output_tokens, 7);
     }

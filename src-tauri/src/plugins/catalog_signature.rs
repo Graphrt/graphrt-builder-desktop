@@ -21,6 +21,9 @@ use crate::error::{AppError, AppResult};
 pub(super) const TRUSTED_CATALOG_PUBLIC_KEYS: &[&str] = &[
     // CB1AEE339F05C2BD: graphrt-plugins catalog key (2026).
     "RWS9wgWfM+4ayykVUw9LH3DOjwa+g/JFaREz3FWd/U8GJaa6q4WrNd9c",
+    // 2379D7AFFD403D09: offline backup key, used only to rotate after a compromise of the
+    // catalog key (marketplace plan, D5).
+    "RWQJPUD9r9d5I0fJ4OPxXeRysuSDTA6M8oyTrWyRBTIUdRBLZ5a3tkVN",
 ];
 
 /// Whether an index without a valid signature is refused. `true`: there is no grace mode.
@@ -36,6 +39,8 @@ pub(super) const SIGNATURE_SUFFIX: &str = ".minisig";
 #[derive(Clone)]
 pub(super) struct CatalogKeys {
     keys: Vec<minisign_verify::PublicKey>,
+    /// The same keys as base64, for the marketplace checks shared with the CLI (`graphrt-plugin`).
+    encoded: Vec<String>,
 }
 
 impl std::fmt::Debug for CatalogKeys {
@@ -52,17 +57,30 @@ impl CatalogKeys {
 
     /// Keys from base64 minisign public keys; one that does not decode is logged and left out.
     pub fn from_base64(encoded_keys: &[&str]) -> Self {
+        let mut encoded_valid = Vec::new();
         let keys = encoded_keys
             .iter()
             .filter_map(|encoded| match minisign_verify::PublicKey::from_base64(encoded) {
-                Ok(key) => Some(key),
+                Ok(key) => {
+                    encoded_valid.push((*encoded).to_owned());
+                    Some(key)
+                }
                 Err(error) => {
                     log::error!("ignoring an invalid catalog public key: {error}");
                     None
                 }
             })
             .collect();
-        Self { keys }
+        Self { keys, encoded: encoded_valid }
+    }
+
+    /// The keys for `graphrt_plugin::marketplace` (the checks the CLI uses too).
+    ///
+    /// # Errors
+    /// `Internal` when there is no usable key.
+    pub fn shared(&self) -> AppResult<graphrt_plugin::catalog_signature::CatalogKeys> {
+        graphrt_plugin::catalog_signature::CatalogKeys::from_public_keys(&self.encoded)
+            .map_err(|error| AppError::Internal(format!("the catalog keys are unusable: {error}")))
     }
 
     /// Checks `signature_text` (a `.minisig` file) signs `index_bytes` with one of the keys.

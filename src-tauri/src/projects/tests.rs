@@ -398,3 +398,109 @@ async fn the_check_lists_every_plugin_the_workflows_need_and_where_it_comes_from
         summary.problems
     );
 }
+
+/// A report's quality checks as `rule-check` steps, like the monthly business review projects
+/// written for the graphrt CLI (graphrt 0.10+): the main workflow and the sub workflow it runs.
+const REPORT_QC: &str = r#"version: "1"
+name: report-qc
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: facts, type: json }
+    - id: qc
+      type: rule-check
+      values: { facts: [start, facts] }
+      rules:
+        - id: unknown_market
+          for_each: facts.markets
+          when: item.revenue is number and item.revenue < 0
+          severity: error
+          section: "{{ item.name }}"
+          message: "{{ item.name }} has negative revenue ({{ item.revenue | number(0) }})."
+    - id: summary
+      type: workflow
+      workflow: qc-summary
+      inputs: { facts: "{{#start.facts#}}" }
+    - id: end
+      type: end
+      outputs:
+        - { variable: passed, value_selector: [qc, passed] }
+        - { variable: summary, value_selector: [summary, passed] }
+  edges:
+    - { source: start, target: qc }
+    - { source: qc, target: summary }
+    - { source: summary, target: end }
+"#;
+
+const SUMMARY_QC: &str = r#"version: "1"
+name: qc-summary
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: facts, type: json }
+    - id: checks
+      type: rule-check
+      values: { facts: [start, facts] }
+      rules:
+        - id: few_orders
+          when: facts.orders is number and facts.orders < 30
+          message: "Only {{ facts.orders }} orders this month."
+    - id: end
+      type: end
+      outputs:
+        - { variable: passed, value_selector: [checks, passed] }
+  edges:
+    - { source: start, target: checks }
+    - { source: checks, target: end }
+"#;
+
+/// graphrt Desktop 0.3.1 refused these projects ("unknown node type `rule-check`"): its
+/// graphrt was built without the `rule-check` feature. The import check compiles with the
+/// registry runs use, so it must know every node kind of the graphrt CLI's workflows.
+#[test]
+fn a_project_with_rule_check_steps_can_be_imported() {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("report");
+    std::fs::create_dir_all(root.join("workflows")).unwrap();
+    std::fs::write(root.join("workflows/mbr.yaml"), REPORT_QC).unwrap();
+    std::fs::write(root.join("workflows/qc-summary.yaml"), SUMMARY_QC).unwrap();
+    let plugins = Fixture::new();
+    let (db, credentials) = (Database::open_in_memory().unwrap(), CredentialStore::in_memory());
+
+    let summary = inspect(&text(&root), None, &plugins.service, &credentials, &db).unwrap();
+
+    assert_eq!(summary.main.map(|main| main.file), Some("workflows/mbr.yaml".to_owned()));
+    assert_eq!(summary.sub_workflows, ["qc-summary"]);
+    assert_eq!(summary.problems, Vec::<String>::new());
+    assert!(crate::flow::has_rule_check_node(), "the app's graphrt runs `rule-check` steps");
+}
+
+// Installing the plugin finds `python3`, which Windows runners do not have under that name.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_github_copy_with_an_installed_plugin_or_an_agent_is_kept() {
+    use super::github_cleanup::{discard_copy, folders_in_use, DiscardOutcome};
+    // The corner shop as a GitHub copy: `<projects>/<copy>/corner-shop`.
+    let (parent, root) = corner_shop();
+    let projects = parent.path().to_path_buf();
+    let plugins = Fixture::new();
+    let (db, credentials) = (Database::open_in_memory().unwrap(), CredentialStore::in_memory());
+    assert_eq!(folders_in_use(&db, &plugins.service).unwrap(), Vec::<PathBuf>::new());
+
+    // Plugins installed, the import itself not done yet: the plugin reads from the copy.
+    plugins.service.link_project_plugin(&root.join("plugins/shop_sales")).await.unwrap();
+    let in_use = folders_in_use(&db, &plugins.service).unwrap();
+    assert_eq!(in_use, [root.join("plugins/shop_sales")]);
+    assert_eq!(discard_copy(&projects, &root, &in_use), DiscardOutcome::InUse);
+
+    let agent = import(&text(&root), MAIN, &plugins.service, &credentials, &db).unwrap();
+    let in_use = folders_in_use(&db, &plugins.service).unwrap();
+    assert!(in_use.contains(&root), "{in_use:?}");
+    assert_eq!(discard_copy(&projects, &root, &in_use), DiscardOutcome::InUse);
+    assert!(root.join("graphrt.yaml").is_file());
+    assert!(agent_project(&db, &agent.id).unwrap().unwrap().folder_exists);
+}

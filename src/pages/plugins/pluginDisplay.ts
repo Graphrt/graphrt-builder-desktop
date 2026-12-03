@@ -1,5 +1,5 @@
 import type { BadgeTone } from '@/components/ui'
-import type { InstalledPlugin, McpServerSummary, NewerAppNeeded, PluginCatalog, PluginMaturity, PluginNodeInfo, PluginPermissions, PluginSource, PluginTosRisk } from '@/api/pluginTypes'
+import type { InstalledPlugin, McpServerSummary, NewerAppNeeded, PluginCatalog, PluginMaturity, PluginNodeInfo, PluginPermissions, PluginSource, PluginTosRisk, PluginDownloads } from '@/api/pluginTypes'
 import type { PluginInstallProgress } from '@/hooks/usePlugins'
 import { pluginDisplayName } from '@/lib/pluginDisplayName'
 import { categorizePlugin, type PluginCategory } from './pluginCategories'
@@ -34,6 +34,8 @@ export interface PluginListItem {
   source: PluginSource
   /** Who maintains it, when known. */
   publisher: string | null
+  /** Its publisher page's slug, or null. */
+  publisherSlug?: string | null
   repositoryUrl: string | null
   /** For a `local` plugin: the folder or archive it was installed from. */
   localPath: string | null
@@ -41,6 +43,27 @@ export interface PluginListItem {
   mcpServer?: McpServerSummary | null
   /** The catalog's version needs a newer app: no install, and no update to that version, until the app is updated. */
   needsNewerApp?: NewerAppNeeded | null
+  /** Why the marketplace deprecated the plugin. */
+  deprecated?: string | null
+  /** Why the marketplace withdrew the installed version. */
+  installedVersionYanked?: string | null
+  /** The marketplace has earlier or beta versions to pick from. */
+  otherVersions?: boolean
+  /** Download counts from the marketplace, when it has statistics. */
+  downloads?: PluginDownloads | null
+}
+
+/** "1.2k downloads" style count for a card, or null without statistics. */
+export function describeDownloads(downloads: PluginDownloads | null | undefined): string | null {
+  if (!downloads) return null
+  return messages().plugins.downloadsShort(formatCount(downloads.total))
+}
+
+/** 999, 1.2k, 12k, 1.2M. */
+export function formatCount(count: number): string {
+  if (count < 1000) return String(count)
+  if (count < 1_000_000) return `${(count / 1000).toFixed(count < 10_000 ? 1 : 0).replace(/\.0$/, '')}k`
+  return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
 }
 
 function fromInstalledPlugin(installedPlugin: InstalledPlugin): PluginListItem {
@@ -107,6 +130,11 @@ export function buildPluginListItems(catalog: PluginCatalog | null, installedPlu
     localPath: null,
     mcpServer: entry.mcpServer ?? installedByName.get(entry.name)?.mcpServer ?? null,
     needsNewerApp: entry.needsNewerApp ?? null,
+    deprecated: entry.deprecated ?? null,
+    installedVersionYanked: entry.installedVersionYanked ?? null,
+    otherVersions: entry.otherVersions ?? false,
+    downloads: entry.downloads ?? null,
+    publisherSlug: entry.publisherSlug ?? null,
   }))
   const catalogNames = new Set(catalogItems.map((item) => item.name))
   const installedOnlyItems = installedPlugins.filter((installedPlugin) => !catalogNames.has(installedPlugin.name)).map(fromInstalledPlugin)

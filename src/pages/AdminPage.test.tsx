@@ -84,7 +84,7 @@ function useStudio({ role = 'owner' as CollabRole, members }: { role?: CollabRol
         state.members = next === null ? state.members.filter((candidate) => candidate.id !== accountId) : state.members.map((candidate) => (candidate.id === accountId ? { ...candidate, role: next } : candidate))
         return json({})
       }
-      if (path === '/api/admin/invites' && method === 'POST') return json({ link: 'https://insignia.studio.graphrt.com/join#abc', expires_ms: 1 }, 201)
+      if (path === '/api/admin/invites' && method === 'POST') return json({ link: 'https://studio.test/join#abc', expires_ms: 1 }, 201)
       if (path === '/api/admin/invites') return json({ invites: [{ id: 'inv_1', role: 'operator', email: null, max_uses: 20, uses: 2, expires_ms: Date.now() + 86_400_000, created_ms: 1, created_by: 'acct_ana' }] })
       if (path.startsWith('/api/admin/invites/')) return json({ revoked: true })
       if (path === '/api/admin/secrets') return json({ secrets: [{ name: 'OPENAI_API_KEY', updated_ms: Date.now() - 3_600_000, updated_by: 'Ana' }] })
@@ -240,7 +240,7 @@ describe('Admin members', () => {
     renderAdmin(adminTabPath('members'))
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Role' }), 'viewer')
     await userEvent.click(screen.getByRole('button', { name: 'Make invite link' }))
-    expect(await screen.findByDisplayValue('https://insignia.studio.graphrt.com/join#abc')).toBeInTheDocument()
+    expect(await screen.findByDisplayValue('https://studio.test/join#abc')).toBeInTheDocument()
     expect(studio.admin).toContainEqual({ request: 'POST /api/admin/invites', body: { role: 'viewer', max_uses: 20, expires_hours: 168 } })
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel invite' }))
     await waitFor(() => expect(studio.admin).toContainEqual({ request: 'DELETE /api/admin/invites/inv_1', body: undefined }))

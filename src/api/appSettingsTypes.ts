@@ -25,6 +25,8 @@ export interface AppSettings {
   notifyOnChatHandoff: boolean
   /** One notification at 18:00 counting the runs of the last 24 hours. */
   notifyDailySummary: boolean
+  /** Notify when a new graphrt version is found (automatic download off) or is ready to install. */
+  notifyOnUpdate: boolean
   /** Days the step-by-step logs of finished runs are kept; null keeps them forever. */
   runHistoryRetentionDays: number | null
   /** Download a new version in the background as soon as it is found (installed on restart). */
