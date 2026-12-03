@@ -30,6 +30,7 @@
 mod app_texts;
 mod channels;
 pub(crate) mod diff;
+mod drafts;
 pub mod edit_lock;
 mod example_inputs;
 mod extract;
@@ -44,6 +45,7 @@ mod live;
 mod live_eval;
 mod needs;
 mod plugin_steps;
+
 mod prompt;
 mod repair;
 mod report_job;
@@ -67,6 +69,8 @@ use crate::flow::{self, FlowSummary, KnownAgent, TrustedHosts};
 use crate::storage::models::{Agent, AgentKind, NewAgent};
 use crate::storage::Database;
 
+#[cfg(test)]
+pub(crate) use drafts::make_drafts_editable;
 pub use live::DraftPreview;
 
 pub const MAX_REPAIR_ATTEMPTS: usize = 2;
@@ -513,6 +517,8 @@ async fn draft_until_valid(
         let flow_yaml = plugin_steps::tidy(flow_yaml);
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
         let flow_yaml = shape::tidy(flow_yaml);
+        // Drafts shown in an approval become editable fields, and what follows reads the edit.
+        let flow_yaml = drafts::make_drafts_editable(flow_yaml);
         // Steps the model left untitled get a title in the job's language, not the app's English one.
         let flow_yaml = app_texts::title_untitled_steps(flow_yaml, language);
         // A question before a lookup the job never asked for becomes a proposal to trust its host.
