@@ -69,7 +69,7 @@ fn input_of_file(nodes: &[Json], file: &ExampleFileInfo) -> Option<String> {
     matching.next().is_none().then_some(first.0)
 }
 
-/// `flow_yaml` with the `input` of each `excel-csv.read`, `excel-csv.extract_blocks` and
+/// `flow_yaml` with the `input` of each `excel-csv.read` and `excel-csv.extract_blocks`
 /// step that names a sheet only one attached workbook has set to the
 /// input of that workbook, when the step reads it through the input of another attached file.
 /// Returned as it is when nothing is certain: a sheet two workbooks have, an input no file matches.
