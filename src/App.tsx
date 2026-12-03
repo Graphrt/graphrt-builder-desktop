@@ -2,7 +2,8 @@ import { Suspense, lazy, useEffect, useState, type ComponentType, type LazyExoti
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { hasFinishedWelcome } from './lib/firstLaunch'
 import { prefetchWhenIdle, type ChunkLoader } from './lib/prefetchWhenIdle'
-import { agentRoutePatterns, connectionsTabPattern, importProjectPath, knowledgeDetailPattern, pluginDetailPattern, routePaths, skillAddPattern, skillDetailPattern, skillEditPattern } from './routes'
+import { agentRoutePatterns, connectionsTabPattern, importProjectPath, knowledgeDetailPattern, pluginDetailPattern,
+  publisherPattern, routePaths, skillAddPattern, skillDetailPattern, skillEditPattern } from './routes'
 import { ScreenLoading } from './components/layout/ScreenLoading'
 
 /**
@@ -53,6 +54,7 @@ const AgentReleasesPage = lazyScreen(() => import('./pages/AgentReleasesPage'), 
 const MenuBarPage = lazyScreen(() => import('./pages/MenuBarPage'), 'MenuBarPage')
 const PluginsPage = lazyScreen(() => import('./pages/PluginsPage'), 'PluginsPage')
 const PluginDetailPage = lazyScreen(() => import('./pages/PluginDetailPage'), 'PluginDetailPage')
+const PublisherPage = lazyScreen(() => import('./pages/PublisherPage'), 'PublisherPage')
 const SkillsPage = lazyScreen(() => import('./pages/SkillsPage'), 'SkillsPage')
 const SkillAddPage = lazyScreen(() => import('./pages/SkillAddPage'), 'SkillAddPage')
 const SkillCreatePage = lazyScreen(() => import('./pages/SkillCreatePage'), 'SkillCreatePage')
@@ -110,6 +112,7 @@ const screenRoutes = [
   { path: routePaths.menuBar, element: <MenuBarPage /> },
   { path: routePaths.plugins, element: <PluginsPage /> },
   { path: pluginDetailPattern, element: <PluginDetailPage /> },
+  { path: publisherPattern, element: <PublisherPage /> },
   { path: routePaths.skills, element: <SkillsPage /> },
   { path: routePaths.skillCreate, element: <SkillCreatePage /> },
   { path: skillAddPattern, element: <SkillAddPage /> },
