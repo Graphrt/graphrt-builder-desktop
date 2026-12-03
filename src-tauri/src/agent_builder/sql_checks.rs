@@ -238,7 +238,11 @@ const NOT_AN_ALIAS: &[&str] = &[
 /// The columns of the rows a `duckdb.query` table reads from an `excel-csv.read` step of the
 /// draft, when that step reads a named sheet of an attached workbook (`None` otherwise: a file
 /// table, a query result, a templated sheet, a range, no header row).
-fn rows_table_columns(spec: &Json, nodes: &[Json], files: &[ExampleFileInfo]) -> Option<(String, Vec<String>)> {
+pub(super) fn rows_table_columns(
+    spec: &Json,
+    nodes: &[Json],
+    files: &[ExampleFileInfo],
+) -> Option<(String, Vec<String>)> {
     let rows = spec.get("rows")?.as_str()?;
     let step = rows.trim().strip_prefix("{{#")?.split('.').next()?;
     let read = nodes.iter().find(|node| node.get("id").and_then(Json::as_str) == Some(step))?;
@@ -259,10 +263,33 @@ fn rows_table_columns(spec: &Json, nodes: &[Json], files: &[ExampleFileInfo]) ->
     (!columns.is_empty()).then(|| (sheet.to_owned(), columns))
 }
 
+/// The problem to send back when a query of a `duckdb.query` step reads a column or table its
+/// tables do not have ([`super::sql_bind`]); `None` otherwise.
+pub(super) fn sql_bind_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Option<String> {
+    if files.is_empty() {
+        return None;
+    }
+    super::sql_bind::sql_bind_problem(
+        flow_yaml,
+        files,
+        |spec, nodes, files| {
+            let (_, mut columns) = rows_table_columns(spec, nodes, files)?;
+            // The rows of a sheet get a 1-based `row_number` column.
+            columns.push("row_number".to_owned());
+            Some(columns)
+        },
+        |spec, nodes, files| Some(file_table_columns(spec, nodes, files)?.1),
+    )
+}
+
 /// The columns a `duckdb.query` file table has: those of the attached CSV, TSV or Parquet file its
 /// `path` input stands for, less the `drop_columns`; `None` when the input matches no file or one
 /// of several (see [`super::input_files`]).
-fn file_table_columns(spec: &Json, nodes: &[Json], files: &[ExampleFileInfo]) -> Option<(String, Vec<String>)> {
+pub(super) fn file_table_columns(
+    spec: &Json,
+    nodes: &[Json],
+    files: &[ExampleFileInfo],
+) -> Option<(String, Vec<String>)> {
     let input = super::example_inputs::start_input_of(spec.get("path")?.as_str()?)?;
     let file = super::input_files::file_of_input(nodes, input, files)?;
     if !is_table_file(&file.name) || file.columns.is_empty() {

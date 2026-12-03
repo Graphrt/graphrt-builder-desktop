@@ -88,6 +88,31 @@ pub(super) fn block_facts_not_in_the_narrative(flow_yaml: &str) -> Option<String
             continue;
         }
         for model in readers {
+            let mut told = model.clone();
+            if let Some(object) = told.as_object_mut() {
+                object.remove("grounding");
+            }
+            // The whole `data` of the step holds the names too.
+            let lists_names = |other: &str| {
+                read_paths(&told, other)
+                    .iter()
+                    .any(|path| path.len() <= 2 || path.get(2).map(String::as_str) == Some("names"))
+            };
+            let names_read = lists_names(id);
+            let any_names = nodes
+                .iter()
+                .filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP))
+                .filter_map(|node| node.get("id")?.as_str())
+                .any(lists_names);
+            if !names_read && !any_names {
+                let model_id = model.get("id").and_then(Json::as_str).unwrap_or("?");
+                problems.push(format!(
+                    "the model step `{model_id}` reads the blocks of `{id}` but never lists their names: add \
+                     `{{{{#{id}.data.names#}}}}` to its message and tell it to write one entry for each name (every \
+                     store, market or brand of the tab, none left out), quoting that block's key numbers, so the \
+                     report covers the whole tab and not a sample"
+                ));
+            }
             let listed = model
                 .pointer("/grounding/facts")
                 .and_then(Json::as_array)
@@ -102,12 +127,118 @@ pub(super) fn block_facts_not_in_the_narrative(flow_yaml: &str) -> Option<String
             }
         }
     }
+    problems.extend(outputs_from_other_numbers(nodes));
     (!problems.is_empty()).then(|| problems.join("; "))
+}
+
+/// A model step the `end` outputs point at that reads none of the block steps while the draft has
+/// some: the run's result (what the person reads, and the report's `summary` and `items`) then
+/// holds numbers from elsewhere, or a sentence about the run, and the narrative of the tabs only
+/// reaches the deck.
+fn outputs_from_other_numbers(nodes: &[Json]) -> Vec<String> {
+    let blocks: Vec<&str> = nodes
+        .iter()
+        .filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP))
+        .filter_map(|node| node.get("id")?.as_str())
+        .collect();
+    if blocks.is_empty() {
+        return Vec::new();
+    }
+    let mut problems = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    for end in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("end")) {
+        let Some(outputs) = end.get("outputs").and_then(Json::as_array) else { continue };
+        for output in outputs {
+            let Some(id) = output.pointer("/value_selector/0").and_then(Json::as_str) else { continue };
+            let Some(model) = nodes.iter().find(|node| node.get("id").and_then(Json::as_str) == Some(id)) else {
+                continue;
+            };
+            if model.get("type").and_then(Json::as_str) != Some("llm") || seen.contains(&id) {
+                continue;
+            }
+            seen.push(id);
+            let mut told = model.clone();
+            if let Some(object) = told.as_object_mut() {
+                object.remove("grounding");
+            }
+            if blocks.iter().all(|block| read_paths(&told, block).is_empty()) {
+                problems.push(format!(
+                    "the `end` outputs come from the model step `{id}`, which reads none of the block steps ({}): \
+                     the run's result must be the report itself. Make the narrative step that reads \
+                     `{{{{#{}.data.digest#}}}}` the one the `end` outputs point at (`summary` and `items` with the \
+                     numbers), with `grounding.facts` listing its facts, and drop any separate \"run report\" step",
+                    blocks.iter().map(|block| format!("`{block}`")).collect::<Vec<_>>().join(", "),
+                    blocks[0]
+                ));
+            }
+        }
+    }
+    problems
 }
 
 /// Whether a grounding selector (`[step, data, facts]`) points into step `id`'s output.
 fn selector_reads(selector: &Json, id: &str) -> bool {
     selector.as_array().and_then(|path| path.first()).and_then(Json::as_str) == Some(id)
+}
+
+/// `flow_yaml` with a line added to the last user message of each `llm` step that reads an
+/// `excel-csv.extract_blocks` step without listing its names: "write one entry for each of
+/// <names>, in order, none left out, with its key numbers". A model told to write a report "per
+/// brand" took the brands of a transactions file and left the blocks of the summary tab out of its
+/// text; the line is the same for every such step, so the app writes it.
+pub(super) fn add_block_coverage(flow_yaml: String) -> String {
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let Some(nodes) = document.get_mut("graph").and_then(|graph| graph.get_mut("nodes")).and_then(Json::as_array_mut)
+    else {
+        return flow_yaml;
+    };
+    let blocks: Vec<String> = nodes
+        .iter()
+        .filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP))
+        .filter_map(|node| node.get("id").and_then(Json::as_str).map(str::to_owned))
+        .collect();
+    let mut added = 0;
+    for model in nodes.iter_mut().filter(|node| node.get("type").and_then(Json::as_str) == Some("llm")) {
+        let Some(messages) = model.get_mut("prompt_template").and_then(Json::as_array_mut) else { continue };
+        let told = Json::Array(messages.clone());
+        let reads: Vec<&String> = blocks.iter().filter(|id| !read_paths(&told, id).is_empty()).collect();
+        // Only the first block step: its tab is the one the report is about, and one line is enough.
+        let Some(first) = reads.first() else { continue };
+        let names = format!("{{{{#{first}.data.names#}}}}");
+        if reads
+            .iter()
+            .any(|id| read_paths(&told, id).iter().any(|path| path.get(2).map(String::as_str) == Some("names")))
+        {
+            continue;
+        }
+        let line = format!(
+            "Write one entry for each of these names, in this order, none left out, with the key numbers of its \
+             block (recipients, conversions, sales and so on, as written in the facts): {names}"
+        );
+        let last_user =
+            messages.iter_mut().rev().find(|message| message.get("role").and_then(Json::as_str) == Some("user"));
+        match last_user {
+            Some(message) => {
+                let text = message.get("text").and_then(Json::as_str).unwrap_or_default().trim_end().to_owned();
+                message["text"] = json!(format!("{text}\n\n{line}"));
+            }
+            None => messages.push(json!({ "role": "user", "text": line })),
+        }
+        added += 1;
+    }
+    if added == 0 {
+        return flow_yaml;
+    }
+    match serde_saphyr::to_string(&Json::Object(document)) {
+        Ok(yaml) => {
+            log::info!("{added} model step(s) now list the names of the blocks they read");
+            yaml
+        }
+        Err(error) => {
+            log::warn!("could not write the document back after adding block coverage: {error}");
+            flow_yaml
+        }
+    }
 }
 
 /// `flow_yaml` with a `text-check` for emails and phone numbers between each step that outputs
@@ -212,7 +343,7 @@ mod tests {
     const OLD_READ: &str =
         "    - { id: sum, type: excel-csv.read, input: \"uploads/{{#start.book#}}\", sheet: Summary }\n";
     const NEW_READ: &str = "    - { id: sum, type: excel-csv.extract_blocks, input: \"uploads/{{#start.book#}}\", sheet: Summary, digest: true }\n";
-    const READING_MODEL: &str = "    - id: write\n      type: llm\n      prompt_template:\n        - { role: user, text: \"{{#sum.data.digest#}}\" }\n      grounding: { facts: [[sum, data, facts]], check: numbers }\n";
+    const READING_MODEL: &str = "    - id: write\n      type: llm\n      prompt_template:\n        - { role: user, text: \"{{#sum.data.names#}} {{#sum.data.digest#}}\" }\n      grounding: { facts: [[sum, data, facts]], check: numbers }\n";
 
     #[tokio::test]
     async fn a_block_sheet_read_with_excel_csv_read_is_sent_back_with_the_step_to_write() {
@@ -270,6 +401,40 @@ mod tests {
     }
 
     #[test]
+    fn a_model_step_reading_blocks_is_told_to_cover_every_name() {
+        let whole = READING_MODEL.replace("{{#sum.data.names#}} {{#sum.data.digest#}}", "{{#sum.data#}}");
+        let flow = draft(NEW_READ, &whole);
+        let mended = add_block_coverage(flow.clone());
+        assert!(
+            mended.contains("Write one entry for each of these names") && mended.contains("{{#sum.data.names#}}"),
+            "{mended}"
+        );
+        // Already listing the names, or not reading blocks: untouched; and it stays untouched once mended.
+        assert_eq!(add_block_coverage(draft(NEW_READ, READING_MODEL)), draft(NEW_READ, READING_MODEL));
+        assert_eq!(add_block_coverage(mended.clone()), mended);
+        let unrelated = draft(
+            NEW_READ,
+            "    - id: w\n      type: llm\n      prompt_template:\n        - { role: user, text: hi }\n",
+        );
+        assert_eq!(add_block_coverage(unrelated.clone()), unrelated);
+    }
+
+    #[test]
+    fn the_end_outputs_must_come_from_a_step_that_reads_the_blocks() {
+        let report = "    - id: report\n      type: llm\n      prompt_template:\n        - { role: user, text: \"{{#start.month#}}\" }\n";
+        let end = |from: &str| {
+            format!("    - id: end\n      type: end\n      outputs:\n        - {{ variable: summary, value_selector: [{from}, text] }}\n")
+        };
+        let both = format!("{NEW_READ}{READING_MODEL}{report}{}", end("report"));
+        let problem = block_facts_not_in_the_narrative(&draft("", &both)).unwrap();
+        assert!(problem.contains("the `end` outputs come from the model step `report`"), "{problem}");
+        let right = format!("{NEW_READ}{READING_MODEL}{report}{}", end("write"));
+        assert_eq!(block_facts_not_in_the_narrative(&draft("", &right)), None);
+        let no_blocks = format!("{report}{}", end("report"));
+        assert_eq!(block_facts_not_in_the_narrative(&draft("", &no_blocks)), None);
+    }
+
+    #[test]
     fn extract_blocks_facts_must_reach_a_grounded_model_step() {
         assert_eq!(block_facts_not_in_the_narrative(&draft(NEW_READ, READING_MODEL)), None);
         assert_eq!(block_facts_not_in_the_narrative(&draft(NEW_READ, "")), None, "no model step, nothing to ground");
@@ -279,6 +444,11 @@ mod tests {
         // Grounding alone is not reading it.
         let only_grounding = format!("{elsewhere}      grounding: {{ facts: [[sum, data, facts]], check: numbers }}\n");
         assert!(block_facts_not_in_the_narrative(&draft(NEW_READ, &only_grounding)).is_some());
+        let no_names = READING_MODEL.replace("{{#sum.data.names#}} ", "");
+        let problem = block_facts_not_in_the_narrative(&draft(NEW_READ, &no_names)).unwrap();
+        assert!(problem.contains("never lists their names") && problem.contains("{{#sum.data.names#}}"), "{problem}");
+        let whole = READING_MODEL.replace("{{#sum.data.names#}} {{#sum.data.digest#}}", "{{#sum.data#}}");
+        assert_eq!(block_facts_not_in_the_narrative(&draft(NEW_READ, &whole)), None, "the whole data holds the names");
         let ungrounded = READING_MODEL.replace("[[sum, data, facts]]", "[[other, data, value]]");
         let problem = block_facts_not_in_the_narrative(&draft(NEW_READ, &ungrounded)).unwrap();
         assert!(problem.contains("`write` reads `sum` but its `grounding.facts` does not list"), "{problem}");

@@ -165,6 +165,7 @@ regex = "1"
 # Local CLI providers (Claude Code, Codex) run in a throwaway working directory.
 tempfile = "3"
 minisign-verify = "0.3"
+sqlparser = { version = "0.64.0", features = ["visitor"] }
 
 # Launch at login and one running instance are desktop-only
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

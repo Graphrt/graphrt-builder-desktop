@@ -12,18 +12,33 @@ use serde_json::{json, Value as Json};
 use super::example_inputs::start_input_of;
 use super::file_structure::ExampleFileInfo;
 
-/// Letters and digits of `text`, lowercase: `template-detail-report.xlsx` and `template_detail_report`
-/// both give `templatedetailreport`.
-fn squash(text: &str) -> String {
-    text.chars().filter(|character| character.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+/// Words of `text` in lowercase, split at anything that is not a letter or digit and at a capital
+/// that follows a lowercase letter (`SKUData` stays one word, `skuData` is two).
+fn words(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut current = String::new();
+    let mut previous_lower = false;
+    for character in text.chars() {
+        if !character.is_alphanumeric() {
+            if !current.is_empty() {
+                found.push(std::mem::take(&mut current));
+            }
+            previous_lower = false;
+            continue;
+        }
+        if character.is_uppercase() && previous_lower && !current.is_empty() {
+            found.push(std::mem::take(&mut current));
+        }
+        previous_lower = character.is_lowercase();
+        current.extend(character.to_lowercase());
+    }
+    if !current.is_empty() {
+        found.push(current);
+    }
+    found
 }
 
-/// The file name without its extension.
-fn stem(name: &str) -> &str {
-    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
-}
-
-/// The `file` start inputs of the draft with their names and labels (squashed).
+/// The `file` start inputs of the draft with the words of their names and labels.
 fn file_inputs(nodes: &[Json]) -> Vec<(String, Vec<String>)> {
     nodes
         .iter()
@@ -33,38 +48,64 @@ fn file_inputs(nodes: &[Json]) -> Vec<(String, Vec<String>)> {
         .filter(|variable| variable.get("type").and_then(Json::as_str) == Some("file"))
         .filter_map(|variable| {
             let name = variable.get("variable")?.as_str()?.to_owned();
-            let mut names = vec![squash(&name)];
+            let mut found = words(&name);
             if let Some(label) = variable.get("label").and_then(Json::as_str) {
-                names.push(squash(label));
+                found.extend(words(label));
             }
-            Some((name, names))
+            Some((name, found))
         })
         .collect()
 }
 
-/// Whether an input called `names` stands for `file`: one of its names is the file's name (without
-/// extension) or holds it.
-fn stands_for(names: &[String], file: &ExampleFileInfo) -> bool {
-    let wanted = squash(stem(&file.name));
-    wanted.len() >= 3 && names.iter().any(|name| name == &wanted || name.contains(&wanted))
+/// Words that say what kind a file is, by its extension.
+fn kind_words(file: &ExampleFileInfo) -> &'static [&'static str] {
+    match file.name.rsplit_once('.').map(|(_, extension)| extension.to_lowercase()).as_deref() {
+        Some("csv" | "tsv") => &["csv", "tsv"],
+        Some("parquet") => &["parquet"],
+        Some("xlsx" | "xlsm" | "xls") => &["xlsx", "excel", "workbook", "spreadsheet"],
+        Some("pptx") => &["pptx", "powerpoint", "deck", "slides"],
+        _ => &[],
+    }
 }
 
-/// The attached file the start input `input` stands for; `None` when none or several match.
+/// How well an input called `input_words` fits `file`: two for each word of the file's name, one
+/// for a word that names its kind.
+fn score(input_words: &[String], file: &ExampleFileInfo) -> usize {
+    let stem_words: Vec<String> = words(file.name.rsplit_once('.').map_or(file.name.as_str(), |(stem, _)| stem))
+        .into_iter()
+        .filter(|word| word.len() > 2 && !word.chars().all(|character| character.is_ascii_digit()))
+        .collect();
+    let named = stem_words.iter().filter(|word| input_words.contains(word)).count() * 2;
+    let kind = usize::from(kind_words(file).iter().any(|word| input_words.iter().any(|candidate| candidate == word)));
+    named + kind
+}
+
+/// The attached file that fits `input_words` best, when one does and no other fits as well.
+fn best_file<'a>(input_words: &[String], files: &'a [ExampleFileInfo]) -> Option<&'a ExampleFileInfo> {
+    let scores: Vec<usize> = files.iter().map(|file| score(input_words, file)).collect();
+    let best = *scores.iter().max()?;
+    if best == 0 || scores.iter().filter(|score| **score == best).count() > 1 {
+        return None;
+    }
+    files.get(scores.iter().position(|score| *score == best)?)
+}
+
+/// The attached file the start input `input` stands for; `None` when none or several fit.
 pub(super) fn file_of_input<'a>(
     nodes: &[Json],
     input: &str,
     files: &'a [ExampleFileInfo],
 ) -> Option<&'a ExampleFileInfo> {
     let inputs = file_inputs(nodes);
-    let (_, names) = inputs.iter().find(|(name, _)| name == input)?;
-    let mut matching = files.iter().filter(|file| stands_for(names, file));
-    let first = matching.next()?;
-    matching.next().is_none().then_some(first)
+    let (_, input_words) = inputs.iter().find(|(name, _)| name == input)?;
+    best_file(input_words, files)
 }
 
-/// The start input that stands for `file`; `None` when none or several match.
-fn input_of_file(nodes: &[Json], file: &ExampleFileInfo) -> Option<String> {
-    let mut matching = file_inputs(nodes).into_iter().filter(|(_, names)| stands_for(names, file));
+/// The start input that stands for `file`; `None` when none or several do.
+fn input_of_file(nodes: &[Json], files: &[ExampleFileInfo], file: &ExampleFileInfo) -> Option<String> {
+    let mut matching = file_inputs(nodes)
+        .into_iter()
+        .filter(|(_, input_words)| best_file(input_words, files).is_some_and(|best| best.name == file.name));
     let first = matching.next()?;
     matching.next().is_none().then_some(first.0)
 }
@@ -104,7 +145,7 @@ pub(super) fn mend_sheet_inputs(flow_yaml: String, files: &[ExampleFileInfo]) ->
         if current.name == owner.name {
             continue;
         }
-        let Some(right) = input_of_file(&nodes, owner) else { continue };
+        let Some(right) = input_of_file(&nodes, files, owner) else { continue };
         node["input"] = json!(format!("uploads/{{{{#start.{right}#}}}}"));
         mended += 1;
     }

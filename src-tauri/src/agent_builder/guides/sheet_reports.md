@@ -32,6 +32,11 @@
     every facts source in `grounding.facts`, e.g. `[[blocks, data, facts], [numbers, data, value]]`. A block step
     that no model step reads is sent back too: the deck's numbers come from the blocks. A table of a deck that must
     hold a block's cells comes from a second step with `row_format: arrays`, whose `data.facts.0.rows` are lists of cells.
+  - The narrative covers the whole tab: its message holds `{{#blocks.data.names#}}` and its instruction says "write one
+    entry for each name, in order, none left out, with its key numbers"; a draft whose model step reads the blocks
+    without listing their names is sent back. When the person asks for a report "per brand" and the tab has one block
+    per store or market, the blocks are what the report is about: the SQL facts (a transactions CSV) add to them, they
+    do not replace them.
   - Example (a summary tab of stores, a CSV for the rest):
 ```yaml
 - { id: crm, type: excel-csv.extract_blocks, title: "Read the CRM summary tab", input: "uploads/{{#start.detail#}}", sheet: "summary", name_from: first_value, digest: true }
@@ -41,7 +46,7 @@
 - id: write
   type: llm
   prompt_template:
-    - { role: system, text: "One sentence per storefront with its recipients, conversions and sales. Quote only numbers from the facts." }
+    - { role: system, text: "Write one entry for each storefront of the list, in its order, none left out, with its recipients, conversions, sales and ROAS. Quote only numbers from the facts." }
     - { role: user, text: "CRM:\n{{#crm.data.digest#}}\nUplift:\n{{#uplift.data.digest#}}\nStorefronts: {{#crm.data.names#}}" }
   structured_output_enabled: true
   structured_output:

@@ -41,6 +41,8 @@ fn hint_for(error: &str) -> Option<&'static str> {
         Some("An aggregate (`sum`, `list`, `count`) cannot sit inside another: compute the inner one in an earlier entry of `queries` and aggregate its result.")
     } else if lower.contains("syntax error") {
         Some("A struct is `{'key': value, ...}` with a colon after each key, a list is `[a, b]`, and `json_object('key', value)` takes pairs; check commas, parentheses and that no query ends with a comma.")
+    } else if lower.contains("aliases cannot be used") {
+        Some("A column alias made in a SELECT cannot be used inside an aggregate of the same SELECT: aggregate the original column, or select the alias in an earlier query and aggregate that.")
     } else if lower.contains("unnamed struct") {
         Some("Select the facts as one named column holding a struct with keys: `SELECT {'a': x, 'b': y} AS facts FROM ...`; a struct without keys (`row(...)`, `(a, b)`) cannot become a table.")
     } else if lower.contains("subquery returns") {
