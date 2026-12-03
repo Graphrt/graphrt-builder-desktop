@@ -190,8 +190,8 @@ export const schedule = defineMessages(
     alsoRunOnAnEvent: 'Jalankan juga saat ada kejadian',
     noEvent: 'Tidak ada',
     eachEventStartsARun: 'Setiap kejadian memulai satu run, dengan kejadian itu sebagai input',
-    eventFillsIn: (fields: string) => `Kejadian ini mengisi: ${fields}`,
-    eventLeavesInputsEmpty: (names: string) => `Tidak diisi oleh kejadian ini, jadi run yang dimulainya berhenti karena input kosong: ${names}. Minta builder menamai input ini seperti kolom kejadian di atas.`,
+    eventFillsIn: (fields: string) => `Kejadian ini mengisi ${fields}`,
+    eventLeavesInputsEmpty: (names: string) => `Input ${names} tidak diisi oleh kejadian ini, jadi run yang dimulainya berhenti karena input kosong. Minta builder menamai input ini seperti kolom kejadian di atas.`,
     // id:end
   },
 )
