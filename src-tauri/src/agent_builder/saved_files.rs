@@ -60,7 +60,7 @@ pub(super) fn load(db: &Database, agent_id: &str) -> AppResult<Option<SavedFiles
                 saved.files = saved
                     .file_names
                     .iter()
-                    .map(|name| ExampleFileInfo { name: name.clone(), sheets: Vec::new() })
+                    .map(|name| ExampleFileInfo { name: name.clone(), ..ExampleFileInfo::default() })
                     .collect();
             }
             Ok(Some(saved))

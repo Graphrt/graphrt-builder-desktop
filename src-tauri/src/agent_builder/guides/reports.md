@@ -32,6 +32,13 @@
     report), `grounding: { facts: [<facts selector>], check: numbers, on_fail: output }` (add `attribution`
     with the brands or stores as entities when it names several) and `revise` whose `checks` hold the
     person's writing rules (no semicolons, phrases to avoid, how many sentences).
+  - The narrative covers every storefront, store, brand and segment in the facts, never a sample: the model
+    step's instruction names the list of the facts (`stores`, `storefronts`, `segments`) and says "write one
+    entry for each item, in the order of the list, none left out, and quote its key numbers (recipients,
+    converted, sales, ROAS)"; the structured output has an array with one object per item (the entity name
+    and its text), not one text for the whole. A model that is told "highlights" or "top" picks two or three
+    and the rest of the report has no numbers. With more than about five items, use an `iteration` over the
+    list with one model step per item.
   - The person's quality rules (a target missed, a number that must not be negative, too few orders) go in
     one `rule-check` over the facts.
   - A report "per brand" or "per store" groups every number by that column (`GROUP BY` the brand or store

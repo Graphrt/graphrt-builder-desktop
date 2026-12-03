@@ -1,0 +1,637 @@
+//! Draft checks on the SQL of `duckdb.query` steps, against the columns of the example files.
+//!
+//! A column the SQL names that no attached file has stops the run at the first query
+//! (`Referenced column "DF Segment" not found`), and the model repeated it after a generic
+//! repair. The attached files' columns are known when the draft is made, so the draft is sent
+//! back then with the columns that exist. The same module holds the personal-data guards of a
+//! report draft: every personal column is hashed or dropped, and the facts are checked for
+//! email addresses and phone numbers before a model reads them.
+
+use std::collections::HashSet;
+
+use serde_json::Value as Json;
+
+use super::file_structure::ExampleFileInfo;
+
+/// Most similar columns named in a repair message.
+const MAX_SUGGESTIONS: usize = 5;
+
+fn duckdb_steps(nodes: &[Json]) -> impl Iterator<Item = &Json> {
+    nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("duckdb.query"))
+}
+
+/// The SQL texts of a `duckdb.query` step: its closing `sql` and each query's.
+fn sql_texts(node: &Json) -> Vec<&str> {
+    let mut texts: Vec<&str> = node.get("sql").and_then(Json::as_str).into_iter().collect();
+    if let Some(queries) = node.get("queries").and_then(Json::as_array) {
+        texts.extend(queries.iter().filter_map(|query| query.get("sql").and_then(Json::as_str)));
+    }
+    texts
+}
+
+/// Double-quoted identifiers of `sql` (outside single-quoted strings) and the names it gives
+/// itself: `AS name`, `AS "name"`, and `name AS (` of a `WITH`.
+fn identifiers(sql: &str) -> (Vec<String>, Vec<String>) {
+    let chars: Vec<char> = sql.chars().collect();
+    let (mut quoted, mut defined) = (Vec::new(), Vec::new());
+    let mut previous_word = String::new();
+    let mut index = 0;
+    while index < chars.len() {
+        match chars[index] {
+            '\'' => {
+                index += 1;
+                while index < chars.len() {
+                    if chars[index] == '\'' {
+                        if chars.get(index + 1) == Some(&'\'') {
+                            index += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    index += 1;
+                }
+                index += 1;
+                previous_word.clear();
+            }
+            '"' => {
+                let mut name = String::new();
+                index += 1;
+                while index < chars.len() && chars[index] != '"' {
+                    name.push(chars[index]);
+                    index += 1;
+                }
+                index += 1;
+                if previous_word == "as" {
+                    defined.push(name);
+                } else {
+                    quoted.push(name);
+                }
+                previous_word.clear();
+            }
+            character if character.is_alphanumeric() || character == '_' => {
+                let mut word = String::new();
+                while index < chars.len() && (chars[index].is_alphanumeric() || chars[index] == '_') {
+                    word.push(chars[index]);
+                    index += 1;
+                }
+                let word = word.to_lowercase();
+                if previous_word == "as" {
+                    defined.push(word.clone());
+                }
+                previous_word = word;
+            }
+            character => {
+                if !character.is_whitespace() {
+                    previous_word.clear();
+                }
+                index += 1;
+            }
+        }
+    }
+    (quoted, defined)
+}
+
+#[derive(Debug, PartialEq)]
+enum Token {
+    Word(String),
+    Quoted(String),
+    Dot,
+    Comma,
+    Other,
+}
+
+/// Words, dots and commas of `sql`; strings and quoted identifiers are one `Other` each.
+fn tokens(sql: &str) -> Vec<Token> {
+    let chars: Vec<char> = sql.chars().collect();
+    let mut found = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let character = chars[index];
+        if character == '\'' || character == '"' {
+            index += 1;
+            let mut inside = String::new();
+            while index < chars.len() {
+                if chars[index] == character {
+                    if chars.get(index + 1) == Some(&character) {
+                        index += 1;
+                    } else {
+                        break;
+                    }
+                }
+                inside.push(chars[index]);
+                index += 1;
+            }
+            index += 1;
+            found.push(if character == '"' { Token::Quoted(inside) } else { Token::Other });
+        } else if character.is_alphanumeric() || character == '_' {
+            let mut word = String::new();
+            while index < chars.len() && (chars[index].is_alphanumeric() || chars[index] == '_') {
+                word.push(chars[index]);
+                index += 1;
+            }
+            found.push(Token::Word(word.to_lowercase()));
+        } else {
+            match character {
+                '.' => found.push(Token::Dot),
+                ',' => found.push(Token::Comma),
+                other if other.is_whitespace() => {}
+                _ => found.push(Token::Other),
+            }
+            index += 1;
+        }
+    }
+    found
+}
+
+/// Tables and queries of a `duckdb.query` step that its SQL uses as a value (`list(detail)`,
+/// `'rows': detail`) without reading them in a `FROM` or `JOIN`: DuckDB then reports
+/// `Referenced column "detail" not found`. Each is `(step, name)`.
+fn tables_used_without_from(node: &Json, columns: &HashSet<String>) -> Vec<String> {
+    let mut names: HashSet<String> = HashSet::new();
+    if let Some(tables) = node.get("tables").and_then(Json::as_object) {
+        names.extend(tables.keys().map(|name| name.to_lowercase()));
+    }
+    if let Some(queries) = node.get("queries").and_then(Json::as_array) {
+        names.extend(queries.iter().filter_map(|query| query.get("name")?.as_str()).map(str::to_lowercase));
+    }
+    names.retain(|name| !columns.contains(name));
+    let mut found = Vec::new();
+    for sql in sql_texts(node) {
+        let tokens = tokens(sql);
+        let mut read: HashSet<&str> = HashSet::new();
+        let mut used: Vec<&str> = Vec::new();
+        let mut expecting_name = false;
+        for (index, token) in tokens.iter().enumerate() {
+            match token {
+                Token::Word(word) if expecting_name => {
+                    read.insert(word);
+                    expecting_name = false;
+                }
+                Token::Word(word) if word == "from" || word == "join" => expecting_name = true,
+                Token::Word(word) if names.contains(word.as_str()) => {
+                    let qualifier = tokens.get(index + 1) == Some(&Token::Dot);
+                    let after_dot = index > 0 && tokens[index - 1] == Token::Dot;
+                    let defined = matches!(index.checked_sub(1).map(|before| &tokens[before]), Some(Token::Word(before)) if before == "as");
+                    if !qualifier && !after_dot && !defined {
+                        used.push(word);
+                    }
+                }
+                Token::Comma if index > 0 && matches!(tokens.get(index + 1), Some(Token::Word(_))) => {
+                    // `FROM a, b`: the word after a comma right after a table (or its alias) is a table.
+                    let before_is_table = match index.checked_sub(1).map(|before| &tokens[before]) {
+                        Some(Token::Word(word)) => {
+                            read.contains(word.as_str())
+                                || index >= 2
+                                    && matches!(&tokens[index - 2], Token::Word(table) if read.contains(table.as_str()))
+                        }
+                        _ => false,
+                    };
+                    expecting_name = before_is_table;
+                }
+                _ => {}
+            }
+        }
+        for name in used {
+            if !read.contains(name) && !found.iter().any(|known: &String| known == name) {
+                found.push(name.to_owned());
+            }
+        }
+    }
+    found
+}
+
+/// Words that cannot be a table's alias.
+const NOT_AN_ALIAS: &[&str] = &[
+    "on",
+    "where",
+    "join",
+    "left",
+    "right",
+    "inner",
+    "cross",
+    "full",
+    "outer",
+    "natural",
+    "group",
+    "order",
+    "limit",
+    "using",
+    "union",
+    "having",
+    "window",
+    "qualify",
+    "select",
+    "from",
+    "except",
+    "intersect",
+    "lateral",
+];
+
+/// The columns of the rows a `duckdb.query` table reads from an `excel-csv.read` step of the
+/// draft, when that step reads a named sheet of an attached workbook (`None` otherwise: a file
+/// table, a query result, a templated sheet, a range, no header row).
+fn rows_table_columns(spec: &Json, nodes: &[Json], files: &[ExampleFileInfo]) -> Option<(String, Vec<String>)> {
+    let rows = spec.get("rows")?.as_str()?;
+    let step = rows.trim().strip_prefix("{{#")?.split('.').next()?;
+    let read = nodes.iter().find(|node| node.get("id").and_then(Json::as_str) == Some(step))?;
+    if read.get("type").and_then(Json::as_str) != Some("excel-csv.read")
+        || read.get("range").is_some()
+        || read.get("header_row").and_then(Json::as_u64) == Some(0)
+    {
+        return None;
+    }
+    let sheet = read.get("sheet")?.as_str()?.trim();
+    let mut columns: Vec<String> = files
+        .iter()
+        .flat_map(|file| &file.sheet_columns)
+        .filter(|candidate| candidate.sheet == sheet)
+        .flat_map(|candidate| candidate.columns.iter().cloned())
+        .collect();
+    columns.dedup();
+    (!columns.is_empty()).then(|| (sheet.to_owned(), columns))
+}
+
+/// Columns a SQL text reads from a table of a sheet's rows that the sheet does not have:
+/// `alias.column` of such a table, and (when every table the text reads is such a table) any
+/// double-quoted column. DuckDB reports these only when the query runs
+/// (`Values list "u" does not have a column named "campaign"`).
+fn columns_missing_from_sheets(node: &Json, nodes: &[Json], files: &[ExampleFileInfo]) -> Vec<String> {
+    let Some(tables) = node.get("tables").and_then(Json::as_object) else { return Vec::new() };
+    let known: Vec<(String, String, Vec<String>)> = tables
+        .iter()
+        .filter_map(|(name, spec)| {
+            let (sheet, columns) = rows_table_columns(spec, nodes, files)?;
+            Some((name.to_lowercase(), sheet, columns))
+        })
+        .collect();
+    if known.is_empty() {
+        return Vec::new();
+    }
+    let id = node.get("id").and_then(Json::as_str).unwrap_or("?");
+    let mut problems: Vec<String> = Vec::new();
+    for sql in sql_texts(node) {
+        let tokens = tokens(sql);
+        // Aliases of the tables read in FROM / JOIN, and every table the text reads.
+        let mut aliases: Vec<(String, String)> = Vec::new();
+        let mut read: Vec<String> = Vec::new();
+        for (index, token) in tokens.iter().enumerate() {
+            let Token::Word(keyword) = token else { continue };
+            if keyword != "from" && keyword != "join" {
+                continue;
+            }
+            let Some(Token::Word(table)) = tokens.get(index + 1) else { continue };
+            read.push(table.clone());
+            let alias_at = if matches!(tokens.get(index + 2), Some(Token::Word(word)) if word == "as") {
+                index + 3
+            } else {
+                index + 2
+            };
+            if let Some(Token::Word(alias)) = tokens.get(alias_at) {
+                if !NOT_AN_ALIAS.contains(&alias.as_str()) {
+                    aliases.push((alias.clone(), table.clone()));
+                }
+            }
+            aliases.push((table.clone(), table.clone()));
+        }
+        let columns_of = |table: &str| known.iter().find(|(name, _, _)| name == table);
+        for window in tokens.windows(3) {
+            let [Token::Word(alias), Token::Dot, Token::Word(column) | Token::Quoted(column)] = window else {
+                continue;
+            };
+            let Some((_, table)) = aliases.iter().find(|(name, _)| name == alias) else { continue };
+            let Some((_, sheet, columns)) = columns_of(table) else { continue };
+            if !columns.iter().any(|name| name.trim().eq_ignore_ascii_case(column.trim())) {
+                problems.push(format!(
+                    "step `{id}` reads `{alias}.{column}`, but table `{table}` (the rows of sheet \"{sheet}\") has no such \
+                     column: its columns are {}",
+                    quoted_list(columns)
+                ));
+            }
+        }
+        let only_sheets = !read.is_empty() && read.iter().all(|table| columns_of(table).is_some());
+        if only_sheets {
+            let allowed: Vec<&String> =
+                read.iter().filter_map(|table| columns_of(table)).flat_map(|(_, _, columns)| columns).collect();
+            let (_, defined) = identifiers(sql);
+            for (index, token) in tokens.iter().enumerate() {
+                let Token::Quoted(name) = token else { continue };
+                let after_dot = index > 0 && tokens[index - 1] == Token::Dot;
+                let lower = name.trim().to_lowercase();
+                let is_own = defined.iter().any(|own| own.to_lowercase() == lower);
+                if after_dot || is_own || allowed.iter().any(|column| column.trim().to_lowercase() == lower) {
+                    continue;
+                }
+                let tables: Vec<String> = read.iter().map(|table| format!("`{table}`")).collect();
+                let columns: Vec<&String> = allowed.to_vec();
+                problems.push(format!(
+                    "step `{id}` reads the column \"{name}\", but {} (rows of a sheet) has only these columns: {}",
+                    tables.join(" and "),
+                    quoted_list(columns)
+                ));
+            }
+        }
+    }
+    problems.dedup();
+    problems
+}
+
+fn quoted_list<S: AsRef<str>>(columns: impl IntoIterator<Item = S>) -> String {
+    columns.into_iter().take(40).map(|column| format!("\"{}\"", column.as_ref())).collect::<Vec<_>>().join(", ")
+}
+
+fn words(name: &str) -> Vec<String> {
+    name.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Known columns that share a word with `name`, else the first few columns.
+fn similar_columns<'a>(name: &str, known: &'a [String]) -> Vec<&'a String> {
+    let wanted = words(name);
+    let mut similar: Vec<&String> =
+        known.iter().filter(|column| words(column).iter().any(|word| wanted.contains(word))).collect();
+    if similar.is_empty() {
+        similar = known.iter().collect();
+    }
+    similar.dedup();
+    similar.truncate(MAX_SUGGESTIONS);
+    similar
+}
+
+/// The problem to send back when a SQL step names a double-quoted column that none of the
+/// attached files has and the SQL does not make itself; `None` otherwise (also without
+/// example files or columns).
+pub(super) fn sql_columns_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Option<String> {
+    let known: Vec<String> = files.iter().flat_map(|file| file.columns.iter().cloned()).collect();
+    if known.is_empty() {
+        return None;
+    }
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let nodes = document.pointer("/graph/nodes")?.as_array()?;
+    let known_lower: HashSet<String> = known.iter().map(|column| column.trim().to_lowercase()).collect();
+    let mut problems = Vec::new();
+    for node in duckdb_steps(nodes) {
+        let id = node.get("id").and_then(Json::as_str).unwrap_or("?");
+        let mut own: HashSet<String> = HashSet::new();
+        if let Some(tables) = node.get("tables").and_then(Json::as_object) {
+            own.extend(tables.keys().map(|name| name.to_lowercase()));
+        }
+        if let Some(queries) = node.get("queries").and_then(Json::as_array) {
+            own.extend(queries.iter().filter_map(|query| query.get("name")?.as_str()).map(str::to_lowercase));
+        }
+        let mut quoted = Vec::new();
+        for sql in sql_texts(node) {
+            let (names, defined) = identifiers(sql);
+            own.extend(defined.iter().map(|name| name.to_lowercase()));
+            quoted.extend(names);
+        }
+        for name in tables_used_without_from(node, &known_lower) {
+            problems.push(format!(
+                "step `{id}` uses `{name}` like a column, but `{name}` is a table or an earlier query and its SQL \
+                 does not read it with FROM or JOIN: read it in a FROM (`FROM {name}`), or put the list in a \
+                 subquery such as `(SELECT list(...) FROM {name})`"
+            ));
+        }
+        let sheet_problems = columns_missing_from_sheets(node, nodes, files);
+        let on_sheets = !sheet_problems.is_empty();
+        problems.extend(sheet_problems);
+        let mut reported: Vec<String> = Vec::new();
+        for name in quoted.into_iter().filter(|_| !on_sheets) {
+            let lower = name.trim().to_lowercase();
+            if known_lower.contains(&lower) || own.contains(&lower) || reported.contains(&lower) {
+                continue;
+            }
+            let similar: Vec<String> =
+                similar_columns(&name, &known).iter().map(|column| format!("\"{column}\"")).collect();
+            problems.push(format!(
+                "step `{id}` reads the column \"{name}\", which no attached file has: use a column written as in \
+                 the attached files' structure (similar: {})",
+                similar.join(", ")
+            ));
+            reported.push(lower);
+        }
+    }
+    (!problems.is_empty()).then(|| problems.join("; "))
+}
+
+fn listed(spec: &Json, field: &str) -> Vec<String> {
+    spec.get(field)
+        .and_then(Json::as_array)
+        .map(|names| names.iter().filter_map(Json::as_str).map(str::to_lowercase).collect())
+        .unwrap_or_default()
+}
+
+fn is_table_file(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    [".csv", ".tsv", ".parquet"].iter().any(|extension| lower.ends_with(extension))
+}
+
+/// The problem to send back when a CSV, TSV or Parquet example file has a personal-data
+/// column (by its name, or because a sampled cell held an email address or a phone number)
+/// that no `duckdb.query` table hashes or drops; `None` otherwise (also for a draft with no
+/// such table).
+pub(super) fn personal_columns_left_open(flow_yaml: &str, files: &[ExampleFileInfo]) -> Option<String> {
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let nodes = document.pointer("/graph/nodes")?.as_array()?;
+    let mut handled: HashSet<String> = HashSet::new();
+    let mut file_tables = false;
+    for node in duckdb_steps(nodes) {
+        let Some(tables) = node.get("tables").and_then(Json::as_object) else { continue };
+        for spec in tables.values().filter(|spec| spec.get("path").is_some()) {
+            file_tables = true;
+            handled.extend(listed(spec, "hash_columns"));
+            handled.extend(listed(spec, "drop_columns"));
+        }
+    }
+    if !file_tables {
+        return None;
+    }
+    let open: Vec<String> = files
+        .iter()
+        .filter(|file| is_table_file(&file.name))
+        .flat_map(|file| {
+            let name = file.name.clone();
+            file.personal_columns.iter().map(move |column| (name.clone(), column))
+        })
+        .filter(|(_, column)| !handled.contains(&column.trim().to_lowercase()))
+        .map(|(file, column)| format!("\"{column}\" of `{file}`"))
+        .collect();
+    (!open.is_empty()).then(|| {
+        format!(
+            "personal-data columns that no `duckdb.query` table hashes or drops: {}. Put each in `hash_columns` \
+             of the table that reads its file when it is only counted or joined, otherwise in `drop_columns`; a \
+             column named after something else can still hold emails or phone numbers",
+            open.join(", ")
+        )
+    })
+}
+
+/// The problem to send back when a draft computes numbers with `duckdb.query`, has a model
+/// step, and no `text-check` forbidding emails and phone numbers: nothing then stops personal
+/// data that reached the numbers (a column of free text holding an address) from going to the
+/// model. `None` otherwise.
+pub(super) fn facts_without_pii_check(flow_yaml: &str) -> Option<String> {
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let nodes = document.pointer("/graph/nodes")?.as_array()?;
+    let kind = |node: &Json| node.get("type").and_then(Json::as_str).unwrap_or_default().to_owned();
+    let has_sql = nodes.iter().any(|node| kind(node) == "duckdb.query");
+    let has_model = nodes.iter().any(|node| matches!(kind(node).as_str(), "llm" | "agent"));
+    if !has_sql || !has_model {
+        return None;
+    }
+    let guards = |detect: &str| {
+        nodes.iter().filter(|node| kind(node) == "text-check").any(|node| {
+            node.get("forbid")
+                .and_then(Json::as_array)
+                .is_some_and(|rules| rules.iter().any(|rule| rule.get("detect").and_then(Json::as_str) == Some(detect)))
+        })
+    };
+    if guards("email") && guards("phone") {
+        return None;
+    }
+    Some(
+        "the numbers of `duckdb.query` reach a model step with no personal-data check: add a `text-check` step \
+         on the facts (`text: [<sql step>, data, value]`) with `forbid: [{ detect: email }, { detect: phone }]` \
+         and `on_fail: error`, between the SQL step and the first model step"
+            .to_owned(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(name: &str, columns: &[&str], personal: &[&str]) -> ExampleFileInfo {
+        ExampleFileInfo {
+            name: name.into(),
+            columns: columns.iter().map(|c| (*c).to_owned()).collect(),
+            personal_columns: personal.iter().map(|c| (*c).to_owned()).collect(),
+            ..ExampleFileInfo::default()
+        }
+    }
+
+    fn step(tables: &str, sql: &str) -> String {
+        format!(
+            "graph:\n  nodes:\n    - id: numbers\n      type: duckdb.query\n      tables:\n{tables}\n      sql: >-\n        {sql}\n"
+        )
+    }
+
+    const TABLE: &str = "        sales: { path: \"uploads/x\", hash_columns: [email], drop_columns: [] }";
+
+    #[test]
+    fn a_column_no_file_has_is_a_problem_naming_similar_ones() {
+        let files = [file("segments.xlsx", &["Segment", "Unique Recipient"], &[])];
+        let flow = step(TABLE, "SELECT \"DF Segment\", \"Unique Recipient\" AS \"recipients\" FROM sales");
+        let problem = sql_columns_problem(&flow, &files).unwrap();
+        assert!(problem.contains("\"DF Segment\", which no attached file has"), "{problem}");
+        assert!(problem.contains("\"Segment\""), "{problem}");
+        assert!(!problem.contains("recipients"), "{problem}");
+    }
+
+    #[test]
+    fn a_table_used_like_a_column_without_a_from_is_a_problem() {
+        let files = [file("segments.xlsx", &["Segment"], &[])];
+        let tables = "        sales: { path: \"uploads/x\" }\n        detail: { rows: \"{{#r.data.rows#}}\" }";
+        let bad = step(tables, "SELECT {'rows': list(detail), 'n': count(*)} AS facts FROM sales");
+        let problem = sql_columns_problem(&bad, &files).unwrap();
+        assert!(problem.contains("uses `detail` like a column"), "{problem}");
+        for good in [
+            "SELECT {'rows': (SELECT list(d) FROM detail d)} AS facts FROM sales",
+            "SELECT s.segment, d.x FROM sales s JOIN detail d ON d.k = s.k",
+            "SELECT detail.x FROM sales, detail",
+            "SELECT count(*) FROM sales a, detail b",
+        ] {
+            assert_eq!(sql_columns_problem(&step(tables, good), &files), None, "{good}");
+        }
+    }
+
+    fn sheet_flow(sql: &str) -> String {
+        format!(
+            "graph:\n  nodes:\n    - id: read_uplift\n      type: excel-csv.read\n      sheet: Uplift\n      header_row: 1\n    \
+             - id: numbers\n      type: duckdb.query\n      tables:\n        uplift: {{ rows: \"{{{{#read_uplift.data.rows#}}}}\" }}\n        \
+             sales: {{ path: \"uploads/x\" }}\n      sql: >-\n        {sql}\n"
+        )
+    }
+
+    fn workbook() -> ExampleFileInfo {
+        ExampleFileInfo {
+            name: "detail.xlsx".into(),
+            sheets: vec!["Uplift".into(), "Summary".into()],
+            sheet_columns: vec![
+                crate::agent_builder::file_structure::SheetColumns {
+                    sheet: "Uplift".into(),
+                    columns: vec!["Campaign".into(), "Uplift %".into()],
+                },
+                crate::agent_builder::file_structure::SheetColumns {
+                    sheet: "Summary".into(),
+                    columns: vec!["DF / Type".into(), "Unique Recipient".into()],
+                },
+            ],
+            columns: vec!["Campaign".into(), "Uplift %".into(), "DF / Type".into(), "Unique Recipient".into()],
+            ..ExampleFileInfo::default()
+        }
+    }
+
+    #[test]
+    fn a_column_of_another_sheet_is_a_problem_for_the_rows_of_this_sheet() {
+        let files = [workbook()];
+        let qualified = sheet_flow("SELECT u.storefront FROM uplift u");
+        let problem = sql_columns_problem(&qualified, &files).unwrap();
+        assert!(problem.contains("`u.storefront`") && problem.contains("sheet \"Uplift\""), "{problem}");
+        assert!(problem.contains("\"Campaign\", \"Uplift %\""), "{problem}");
+        let bare = sheet_flow("SELECT \"Unique Recipient\" FROM uplift");
+        let problem = sql_columns_problem(&bare, &files).unwrap();
+        assert!(problem.contains("\"Unique Recipient\", but `uplift`"), "{problem}");
+        for good in [
+            "SELECT u.campaign, u.\"Uplift %\" FROM uplift AS u",
+            "SELECT \"Campaign\" FROM uplift",
+            "SELECT \"Unique Recipient\" FROM sales JOIN uplift ON true",
+        ] {
+            assert_eq!(sql_columns_problem(&sheet_flow(good), &files), None, "{good}");
+        }
+    }
+
+    #[test]
+    fn known_columns_own_aliases_and_strings_pass() {
+        let files = [file("segments.xlsx", &["Segment", "Net Sales"], &[])];
+        let flow = step(
+            TABLE,
+            "WITH t AS (SELECT \"Net Sales\" AS \"Total Net\", 'a \"quoted\" word' AS note FROM sales) SELECT \"Total Net\", \"segment\" FROM t",
+        );
+        assert_eq!(sql_columns_problem(&flow, &files), None);
+        assert_eq!(sql_columns_problem(&flow, &[]), None);
+    }
+
+    #[test]
+    fn a_personal_column_nobody_hashes_or_drops_is_a_problem_even_with_an_innocent_name() {
+        let files = [file("raw.csv", &["email", "coupon_rule_name"], &["email", "coupon_rule_name"])];
+        let flow = step(TABLE, "SELECT 1");
+        let problem = personal_columns_left_open(&flow, &files).unwrap();
+        assert!(problem.contains("\"coupon_rule_name\" of `raw.csv`"), "{problem}");
+        assert!(!problem.contains("\"email\""), "{problem}");
+        let handled = step(
+            "        sales: { path: \"uploads/x\", hash_columns: [email], drop_columns: [Coupon_Rule_Name] }",
+            "SELECT 1",
+        );
+        assert_eq!(personal_columns_left_open(&handled, &files), None);
+    }
+
+    fn with_model(check: &str) -> String {
+        format!("{}    - id: write\n      type: llm\n{check}", step(TABLE, "SELECT 1"))
+    }
+
+    #[test]
+    fn facts_reaching_a_model_need_a_text_check_for_emails_and_phones() {
+        let problem = facts_without_pii_check(&with_model("")).unwrap();
+        assert!(problem.contains("text-check"), "{problem}");
+        let only_email = with_model("    - id: guard\n      type: text-check\n      forbid: [{ detect: email }]\n");
+        assert!(facts_without_pii_check(&only_email).is_some());
+        let both = with_model(
+            "    - id: guard\n      type: text-check\n      forbid: [{ detect: email }, { detect: phone }]\n",
+        );
+        assert_eq!(facts_without_pii_check(&both), None);
+        assert_eq!(facts_without_pii_check(&step(TABLE, "SELECT 1")), None);
+    }
+}

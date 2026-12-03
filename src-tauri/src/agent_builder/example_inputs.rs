@@ -108,6 +108,7 @@ fn sheet_problems(nodes: &[Json], files: &[ExampleFileInfo]) -> Vec<String> {
             None => read_sheets.push((input, vec![sheet])),
         }
     }
+    problems.extend(inputs_of_one_workbook(&read_sheets, &workbooks));
     for (input, sheets) in read_sheets {
         let one_book_has_all =
             workbooks.iter().any(|book| sheets.iter().all(|sheet| book.sheets.iter().any(|name| name == sheet)));
@@ -134,12 +135,58 @@ fn sheet_problems(nodes: &[Json], files: &[ExampleFileInfo]) -> Vec<String> {
     problems
 }
 
+/// Two inputs whose sheets are all in the same one workbook: a file input is one file, so
+/// another attached workbook has no input of its own (the model declared two inputs for two
+/// sheets of one workbook and read nothing of the other, and the run stopped at its first
+/// missing sheet).
+fn inputs_of_one_workbook(read_sheets: &[(&str, Vec<&str>)], workbooks: &[&ExampleFileInfo]) -> Vec<String> {
+    let mut owners: Vec<(&ExampleFileInfo, Vec<&str>)> = Vec::new();
+    for (input, sheets) in read_sheets {
+        let candidates: Vec<&&ExampleFileInfo> = workbooks
+            .iter()
+            .filter(|book| sheets.iter().all(|sheet| book.sheets.iter().any(|name| name == sheet)))
+            .collect();
+        let [book] = candidates.as_slice() else { continue };
+        match owners.iter_mut().find(|(owner, _)| owner.name == book.name) {
+            Some((_, inputs)) => inputs.push(input),
+            None => owners.push((book, vec![input])),
+        }
+    }
+    let unclaimed: Vec<String> = workbooks
+        .iter()
+        .filter(|book| !owners.iter().any(|(owner, _)| owner.name == book.name))
+        .map(|book| format!("`{}`", book.name))
+        .collect();
+    owners
+        .into_iter()
+        .filter(|(_, inputs)| inputs.len() > 1)
+        .map(|(book, inputs)| {
+            let inputs: Vec<String> = inputs.iter().map(|input| format!("`{input}`")).collect();
+            let missing = if unclaimed.is_empty() {
+                String::new()
+            } else {
+                format!(" (no input reads {} yet)", unclaimed.join(" or "))
+            };
+            format!(
+                "the inputs {} read sheets of the same workbook `{}`, but a `type: file` input is one file: read \
+                 all of its sheets through one input and give each other attached workbook its own input{missing}",
+                inputs.join(" and "),
+                book.name
+            )
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn file(name: &str, sheets: &[&str]) -> ExampleFileInfo {
-        ExampleFileInfo { name: name.into(), sheets: sheets.iter().map(|sheet| (*sheet).to_owned()).collect() }
+        ExampleFileInfo {
+            name: name.into(),
+            sheets: sheets.iter().map(|sheet| (*sheet).to_owned()).collect(),
+            ..ExampleFileInfo::default()
+        }
     }
 
     fn examples() -> Vec<ExampleFileInfo> {
@@ -187,6 +234,22 @@ mod tests {
         let problem = example_inputs_problem(&flow, &examples()).unwrap();
         assert!(problem.contains("input `detail` is read for sheets of different files"), "{problem}");
         assert!(problem.contains("\"Uplift Summary\" is in `segments.xlsx`"), "{problem}");
+    }
+
+    #[test]
+    fn two_inputs_for_sheets_of_one_workbook_leave_the_other_workbook_without_an_input() {
+        let files = vec![
+            file("detail.xlsx", &["summary"]),
+            file("segments.xlsx", &["Segments", "Uplift Summary"]),
+            file("sales.csv", &[]),
+        ];
+        let flow = draft(&["a", "b", "sales"], &[("a", "Segments"), ("b", "Uplift Summary")]);
+        let problem = example_inputs_problem(&flow, &files).unwrap();
+        assert!(problem.contains("inputs `a` and `b` read sheets of the same workbook `segments.xlsx`"), "{problem}");
+        assert!(problem.contains("no input reads `detail.xlsx` yet"), "{problem}");
+        let fixed =
+            draft(&["a", "detail", "sales"], &[("a", "Segments"), ("a", "Uplift Summary"), ("detail", "summary")]);
+        assert_eq!(example_inputs_problem(&fixed, &files), None);
     }
 
     #[test]

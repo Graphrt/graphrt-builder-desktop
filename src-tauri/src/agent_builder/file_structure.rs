@@ -144,6 +144,13 @@ pub(super) struct AttachedFiles {
     pub files: Vec<ExampleFileInfo>,
 }
 
+/// The columns of one sheet of an example workbook.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SheetColumns {
+    pub sheet: String,
+    pub columns: Vec<String>,
+}
+
 /// An example file as a draft is checked against it: its name and the sheets it has.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ExampleFileInfo {
@@ -152,6 +159,17 @@ pub(crate) struct ExampleFileInfo {
     /// Sheet names of a workbook (empty for any other file).
     #[serde(default)]
     pub sheets: Vec<String>,
+    /// The column names of each sheet of a workbook, for checking the columns a SQL step reads
+    /// from the rows of one sheet.
+    #[serde(default)]
+    pub sheet_columns: Vec<SheetColumns>,
+    /// Column names of the file's tables (all sheets).
+    #[serde(default)]
+    pub columns: Vec<String>,
+    /// Columns that are personal data by their name or by what a sampled cell held: the SQL
+    /// must hash or drop each of them.
+    #[serde(default)]
+    pub personal_columns: Vec<String>,
 }
 
 /// File names of the example files at `paths`, for the job words that pick the guides
@@ -170,31 +188,46 @@ fn structure_note(files: &[ExampleFile]) -> String {
 /// Parquet schemas).
 fn structure_note_and_columns(files: &[ExampleFile]) -> (String, Vec<String>, Vec<ExampleFileInfo>) {
     let share = MAX_NOTE_BYTES / files.len().max(1);
-    let mut columns = Vec::new();
     let mut infos = Vec::new();
     let note = files
         .iter()
         .enumerate()
         .map(|(index, file)| {
-            let mut sheets = Vec::new();
-            let section = file_section(index + 1, file, &mut columns, &mut sheets);
-            infos.push(ExampleFileInfo { name: file.name.clone(), sheets });
+            let mut info = ExampleFileInfo { name: file.name.clone(), ..ExampleFileInfo::default() };
+            let section = file_section(index + 1, file, &mut info);
+            infos.push(info);
             cut_to_bytes(&section, share)
         })
         .collect::<Vec<_>>()
         .join("\n");
+    let columns = infos.iter().flat_map(|info| info.columns.iter().cloned()).collect();
     (note, columns, infos)
 }
 
-fn file_section(number: usize, file: &ExampleFile, columns: &mut Vec<String>, sheets: &mut Vec<String>) -> String {
+fn file_section(number: usize, file: &ExampleFile, info: &mut ExampleFileInfo) -> String {
     let name = clean_name(&file.name);
+    let mut found: Vec<Column> = Vec::new();
     let body = match file.format {
-        FileFormat::Excel => excel::structure(&file.path, columns, sheets),
-        FileFormat::Csv => tabular::structure(&file.path, None, columns),
-        FileFormat::Tsv => tabular::structure(&file.path, Some(b'\t'), columns),
-        FileFormat::Parquet => parquet::structure(&file.path, columns),
+        FileFormat::Excel => {
+            let mut sheets = Vec::new();
+            let body = excel::structure(&file.path, &mut found, &mut sheets);
+            info.sheets = sheets.iter().map(|(name, _)| name.clone()).collect();
+            info.sheet_columns = sheets.into_iter().map(|(sheet, columns)| SheetColumns { sheet, columns }).collect();
+            body
+        }
+        FileFormat::Csv => tabular::structure(&file.path, None, &mut found),
+        FileFormat::Tsv => tabular::structure(&file.path, Some(b'\t'), &mut found),
+        FileFormat::Parquet => parquet::structure(&file.path, &mut found),
         FileFormat::PowerPoint => slides::structure(&file.path),
     };
+    info.columns = found.iter().map(|column| column.name.clone()).collect();
+    info.personal_columns = found
+        .iter()
+        .filter(|column| {
+            column.kind != Some(ValueKind::Boolean) && (column.holds_contact || is_personal_column(&column.name))
+        })
+        .map(|column| column.name.clone())
+        .collect();
     match body {
         Ok(body) => format!("File {number}: {name}\n{body}"),
         Err(reason) => format!("File {number}: {name}\n- could not be read ({})", cut_chars(&reason, 120)),
@@ -262,6 +295,8 @@ impl ValueKind {
 /// Counts of the kinds seen in one column's sample.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct KindTally {
+    /// Cells holding an email address or an international phone number somewhere in their text.
+    contact: usize,
     number: usize,
     date: usize,
     boolean: usize,
@@ -269,6 +304,20 @@ pub(super) struct KindTally {
 }
 
 impl KindTally {
+    /// Counts a text cell that holds an email address or a phone number, whatever its column
+    /// is called ("Birthday 15% for ana@example.test" in a `coupon_rule_name`). The cell itself
+    /// is never kept.
+    pub(super) fn note_contact(&mut self, raw: &str) {
+        if holds_contact(raw) {
+            self.contact += 1;
+        }
+    }
+
+    /// Whether a sampled cell of the column held a contact detail.
+    pub(super) fn holds_contact(&self) -> bool {
+        self.contact > 0
+    }
+
     pub(super) fn add(&mut self, kind: Option<ValueKind>) {
         match kind {
             Some(ValueKind::Number) => self.number += 1,
@@ -316,6 +365,33 @@ pub(super) fn kind_of_text(raw: &str) -> Option<ValueKind> {
     Some(ValueKind::Text)
 }
 
+/// Whether `text` has an email address (`a@b.c`) or an international phone number (`+` and at
+/// least eight digits, spaces and dashes allowed) anywhere in it.
+pub(super) fn holds_contact(text: &str) -> bool {
+    has_email(text) || has_phone(text)
+}
+
+fn has_email(text: &str) -> bool {
+    text.match_indices('@').any(|(at, _)| {
+        let before =
+            text[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        let domain: String =
+            text[at + 1..].chars().take_while(|c| c.is_alphanumeric() || matches!(c, '.' | '-')).collect();
+        before && domain.trim_end_matches('.').contains('.') && !domain.starts_with('.')
+    })
+}
+
+fn has_phone(text: &str) -> bool {
+    text.match_indices('+').any(|(plus, _)| {
+        let digits = text[plus + 1..]
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || matches!(c, ' ' | '-'))
+            .filter(char::is_ascii_digit)
+            .count();
+        digits >= 8
+    })
+}
+
 fn looks_like_number(text: &str) -> bool {
     let digits = text.strip_suffix('%').unwrap_or(text).trim();
     // `f64` also parses "inf" and "NaN": a number here has digits only.
@@ -337,6 +413,9 @@ fn looks_like_date(text: &str) -> bool {
 pub(super) struct Column {
     pub name: String,
     pub kind: Option<ValueKind>,
+    /// A sampled cell held an email address or a phone number (the column is personal data
+    /// whatever its name says).
+    pub holds_contact: bool,
 }
 
 /// "order_id (text, personal data: hash or drop in SQL), amount (number), …" for the first
@@ -349,7 +428,7 @@ pub(super) fn render_columns(columns: &[Column]) -> String {
             let name = if column.name.is_empty() { "(no name)".to_owned() } else { clean_name(&column.name) };
             let kind = column.kind.map(ValueKind::word).unwrap_or("empty");
             // A yes/no flag ("Email_delivered") says nothing about a person.
-            if column.kind != Some(ValueKind::Boolean) && is_personal_column(&column.name) {
+            if column.kind != Some(ValueKind::Boolean) && (column.holds_contact || is_personal_column(&column.name)) {
                 format!("{name} ({kind}, {PERSONAL_DATA_MARK})")
             } else {
                 format!("{name} ({kind})")
