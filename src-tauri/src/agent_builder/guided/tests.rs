@@ -117,7 +117,11 @@ async fn a_local_model_fills_in_a_plan_and_the_app_writes_the_document() {
     );
     let system_prompt = requests[0].messages[0].text();
     assert!(system_prompt.len() < 3800, "the prompt fits a local model: {} bytes", system_prompt.len());
-    assert_eq!(explanation_of(&db, &agent), "Writes a polite reply to a complaint.");
+    assert_eq!(
+        explanation_of(&db, &agent),
+        "Data source: pasted by hand each run. Want it from email, a file, an API or WhatsApp instead?\n\n\
+         Writes a polite reply to a complaint."
+    );
     assert!(db.list_triggers(Some(&agent.id)).unwrap().is_empty());
 }
 

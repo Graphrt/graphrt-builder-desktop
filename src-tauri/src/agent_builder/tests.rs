@@ -970,7 +970,7 @@ async fn a_report_job_is_drafted_in_full_with_the_report_guide_and_its_questions
     let done = progress.0.lock().unwrap().last().cloned().unwrap();
     assert_eq!(done.message, "Your agent is ready · needs 3 plugins");
     let explanation = db.list_builder_messages(&agent.id).unwrap()[0].explanation.clone().unwrap();
-    assert!(explanation.starts_with("I compute each store's numbers"), "{explanation}");
+    assert!(explanation.starts_with("Data source: a file.\n\nI compute each store's numbers"), "{explanation}");
     assert!(
         explanation.ends_with(
             "\n\n- Which sheet of the Excel file holds the targets?\n- Should the narrative be in English or Indonesian?"
@@ -1444,4 +1444,143 @@ async fn a_change_keeps_a_question_before_a_lookup_the_agent_already_had() {
 
     assert_eq!(needs::approval_ids(&result.agent.flow_yaml), ["confirm_search", "approve_message"]);
     assert!(!result.explanation.contains("Trust "), "{}", result.explanation);
+}
+
+// --- Where the input data comes from, and whether anything is sent ---
+
+const BILLING_REMINDERS: &str = "Pengingat tagihan. Di awal setiap run, minta saya menempelkan daftar tagihan \
+dengan kolom nama pelanggan, nomor tagihan, jumlah, tanggal jatuh tempo. Cari yang lewat jatuh tempo, tulis draf \
+pesan pengingat sopan Bahasa Indonesia. Jangan kirim ke mana pun, cukup tampilkan drafnya.";
+const BILLING_REMINDERS_NO_SOURCE: &str = "Pengingat tagihan. Cek daftar tagihan pelanggan, cari yang lewat jatuh \
+tempo, tulis draf pesan pengingat sopan Bahasa Indonesia. Jangan kirim ke mana pun, cukup tampilkan drafnya.";
+
+/// What a build of `job` shows in the chat, and the request the model got.
+async fn built_reply(job: &str) -> (String, String) {
+    let db = test_database();
+    let (mock, builder) =
+        mock_builder(&[format!("Agen ini menulis draf pengingat.\n{}", fenced_reply("Pengingat", SIMPLE_ANSWER))]);
+    let agent = build_agent_with_model(&db, &builder, request(job, Some(AgentKind::Task)), &|_| {}).await.unwrap();
+    let messages = db.list_builder_messages(&agent.id).unwrap();
+    let explanation = messages.last().and_then(|message| message.explanation.clone()).unwrap_or_default();
+    (explanation, message_text(&mock.requests()[0], 1))
+}
+
+#[tokio::test]
+async fn a_job_that_pastes_its_data_and_says_not_to_send_confirms_the_source_and_offers_no_channel() {
+    let (reply, model_request) = built_reply(BILLING_REMINDERS).await;
+
+    assert!(
+        reply.starts_with("Sumber data: tempel manual tiap run. Mau ambil dari email, file, API, atau WhatsApp saja?"),
+        "{reply}"
+    );
+    assert!(!reply.contains("dikirim lewat mana"), "{reply}");
+    assert!(!reply.contains("WhatsApp Web") && !reply.contains("SMTP"), "{reply}");
+    assert!(model_request.contains("not to send anything"), "{model_request}");
+    assert!(!model_request.contains("Sending channel:"), "{model_request}");
+}
+
+#[tokio::test]
+async fn a_job_with_data_and_no_source_opens_the_chat_with_the_question_and_drafts_the_paste_default() {
+    let (reply, model_request) = built_reply(BILLING_REMINDERS_NO_SOURCE).await;
+
+    assert!(
+        reply.starts_with("Data masukannya dari mana? Pilihan: tempel manual, file (CSV/Excel), email, API"),
+        "{reply}"
+    );
+    assert!(reply.contains("Agen ini menulis draf pengingat."), "{reply}");
+    assert!(!reply.contains("dikirim lewat mana"), "{reply}");
+    assert!(model_request.contains("pastes each run"), "{model_request}");
+}
+
+#[tokio::test]
+async fn a_job_that_names_its_source_is_not_asked_and_gets_no_alternatives() {
+    let (reply, model_request) =
+        built_reply("Cek daftar tagihan dari file ini, tulis draf pengingat. Jangan kirim.").await;
+
+    assert!(reply.starts_with("Sumber data: file."), "{reply}");
+    assert!(!reply.contains("Mau ambil dari") && !reply.contains("dari mana?"), "{reply}");
+    assert!(model_request.contains("Make the first step read from it"), "{model_request}");
+}
+
+#[tokio::test]
+async fn a_job_that_sends_still_asks_which_channel() {
+    let (reply, model_request) = built_reply("Kirim pengingat ke pelanggan yang tagihannya lewat jatuh tempo").await;
+
+    assert!(!reply.contains("Sumber data"), "{reply}");
+    assert!(!model_request.contains("not to send anything"), "{model_request}");
+}
+
+#[tokio::test]
+async fn a_job_without_input_data_has_no_source_line() {
+    let (reply, _) = built_reply("Setiap pagi jawab pertanyaan saya dengan singkat").await;
+
+    assert!(!reply.contains("Sumber data") && !reply.contains("dari mana?"), "{reply}");
+}
+
+#[tokio::test]
+async fn a_change_with_data_and_no_source_asks_first_changes_nothing_and_asks_only_once() {
+    let db = test_database();
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Pengingat".into(),
+            kind: AgentKind::Task,
+            description: "Pengingat tagihan".into(),
+            flow_yaml: SIMPLE_ANSWER.into(),
+        })
+        .unwrap();
+    // No model reply is queued: asking first must not call the model.
+    let (mock, builder) = mock_builder(&[]);
+
+    let asked = stoppable_revision_with_history(
+        &db,
+        &agent.id,
+        "Cek daftar tagihan lebih dari 30 hari",
+        revise_agent_with_model(&db, &builder, &agent.id, "Cek daftar tagihan lebih dari 30 hari", &|_| {}),
+    )
+    .await
+    .unwrap();
+
+    assert!(asked.explanation.starts_with("Data masukannya dari mana?"), "{}", asked.explanation);
+    assert!(asked.changed_step_ids.is_empty());
+    assert_eq!(asked.agent.current_version, agent.current_version);
+    assert!(mock.requests().is_empty());
+
+    // The same kind of change again is a change: the chat already asked.
+    let changed = SIMPLE_ANSWER.replace("Answer", "Reply to");
+    let (mock, builder) = mock_builder(&[format!("Done.\n```yaml\n{changed}```\n")]);
+    let again =
+        revise_agent_with_model(&db, &builder, &agent.id, "Cek daftar tagihan lebih dari 60 hari", &|_| {}).await;
+    assert!(!matches!(&again, Ok(result) if result.explanation.starts_with("Data masukannya")), "{again:?}");
+    assert_eq!(mock.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn the_answer_to_the_source_question_tells_the_builder_to_read_from_it() {
+    let db = test_database();
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Pengingat".into(),
+            kind: AgentKind::Task,
+            description: "Pengingat tagihan".into(),
+            flow_yaml: SIMPLE_ANSWER.into(),
+        })
+        .unwrap();
+    let (_mock, builder) = mock_builder(&[]);
+    stoppable_revision_with_history(
+        &db,
+        &agent.id,
+        "Cek daftar tagihan",
+        revise_agent_with_model(&db, &builder, &agent.id, "Cek daftar tagihan", &|_| {}),
+    )
+    .await
+    .unwrap();
+
+    let changed = SIMPLE_ANSWER.replace("Answer", "Reply to");
+    let (mock, builder) = mock_builder(&[format!("Done.\n```yaml\n{changed}```\n")]);
+    // A bare answer, with no "from": the chat asked, so it is read as the source.
+    let _ = revise_agent_with_model(&db, &builder, &agent.id, "email", &|_| {}).await;
+
+    let model_request = message_text(&mock.requests()[0], 1);
+    assert!(model_request.contains("the person chose email"), "{model_request}");
+    assert!(model_request.contains("Needs"), "{model_request}");
 }
