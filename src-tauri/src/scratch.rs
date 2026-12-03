@@ -124,8 +124,12 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let blocked = base.path().join("file");
         std::fs::write(&blocked, b"x").unwrap();
-        let error = work_folder_with("t-", &blocked.join("a"), Some(&blocked.join("b"))).unwrap_err().to_string();
-        assert!(error.contains("file/a") && error.contains("file/b"), "{error}");
+        let (first, second) = (blocked.join("a"), blocked.join("b"));
+        let error = work_folder_with("t-", &first, Some(&second)).unwrap_err().to_string();
+        assert!(
+            error.contains(&first.display().to_string()) && error.contains(&second.display().to_string()),
+            "{error}"
+        );
         assert!(error.contains("TMPDIR"), "{error}");
     }
 }
