@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { getAgentPluginTrigger, listPluginTriggers, setAgentPluginTrigger, triggerKey } from '@/api/pluginTriggers'
 import type { AvailablePluginTrigger, TriggerRef } from '@/api/pluginTriggerTypes'
+import type { FlowInput } from '@/api/types'
 import { messages } from '@/i18n'
 import { scheduleControlClassNames } from './ScheduleFormFields'
 
@@ -51,12 +52,28 @@ export function usePluginTriggerChoice(agentId: string): PluginTriggerChoice {
   return { available, selectedKey, setSelectedKey, save }
 }
 
-/** A select under "When": none, or one trigger per installed plugin trigger. Hidden when there are none. */
-export function PluginTriggerField({ choice }: { choice: PluginTriggerChoice }) {
+/**
+ * The agent's required inputs an event does not fill: a run started by that event stops at once
+ * for each of them. Inputs are matched to event fields by name.
+ *
+ * @param eventFields - Field names of the trigger's events (string[])
+ * @param inputs - The agent's start inputs (FlowInput[])
+ * @returns Names of required inputs with no event field of that name (string[])
+ */
+export function inputsTheEventLeavesEmpty(eventFields: string[], inputs: FlowInput[]): string[] {
+  return inputs.filter((input) => input.required && input.defaultValue === undefined && !eventFields.includes(input.name)).map((input) => input.name)
+}
+
+/**
+ * A select under "When": none, or one trigger per installed plugin trigger. Hidden when there are none.
+ * A chosen trigger lists the event's fields, and warns about required inputs of the agent they do not fill.
+ */
+export function PluginTriggerField({ choice, inputs = [] }: { choice: PluginTriggerChoice; inputs?: FlowInput[] }) {
   const selectId = useId()
   if (choice.available.length === 0) return null
   const t = messages().schedule
   const selected = choice.available.find((trigger) => triggerKey(trigger) === choice.selectedKey)
+  const unfilled = selected ? inputsTheEventLeavesEmpty(selected.eventFields, inputs) : []
   return (
     <div className="flex flex-col gap-1.5">
       <label htmlFor={selectId} className="text-[13px] font-medium">
@@ -80,6 +97,8 @@ export function PluginTriggerField({ choice }: { choice: PluginTriggerChoice }) 
           {selected.problem ? <span className="text-danger">{selected.problem}</span> : t.eachEventStartsARun}
         </span>
       )}
+      {selected && selected.eventFields.length > 0 && <span className="text-[13px] text-muted">{t.eventFillsIn(selected.eventFields.join(', '))}</span>}
+      {unfilled.length > 0 && <span className="text-[13px] text-danger">{t.eventLeavesInputsEmpty(unfilled.join(', '))}</span>}
     </div>
   )
 }

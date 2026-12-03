@@ -56,6 +56,13 @@ describe('ScheduleAgentPage', () => {
     expect(screen.queryByText('Maps leads to WhatsApp')).not.toBeInTheDocument()
   })
 
+  it('hides the inputs while running by hand', async () => {
+    renderScheduleAgentPage('catering-assistant')
+    await screen.findByLabelText('Customer message')
+    fireEvent.click(screen.getByRole('radio', { name: 'By hand' }))
+    expect(screen.queryByLabelText('Customer message')).not.toBeInTheDocument()
+  })
+
   it('asks for nothing each run when the agent has no inputs', async () => {
     renderScheduleAgentPage('leads-recap')
     await screen.findByText('Leads to sales recap')
