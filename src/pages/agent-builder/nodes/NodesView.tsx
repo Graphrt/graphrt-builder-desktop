@@ -1,3 +1,4 @@
+import { useCanChange } from '@/hooks/useCanChange'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SaveGraphResult } from '@/api/agentGraphTypes'
 import { stopAgentRevision } from '@/api/builder'
@@ -165,7 +166,8 @@ export function NodesView({
   const canvasNotes = useCanvasNotes(agent.id, controller.savedGraph?.version ?? null)
   const isSaving = controller.status === 'saving'
   // The canvas is read-only while the builder works; the inspector's edits wait in the queue.
-  const readOnly = controller.builderBusy || isSaving
+  const { canChange } = useCanChange(agent.id)
+  const readOnly = controller.builderBusy || isSaving || !canChange
   const palette = useAddNodePalette({
     graph,
     nodeKinds,

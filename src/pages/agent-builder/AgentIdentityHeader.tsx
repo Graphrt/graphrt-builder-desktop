@@ -1,3 +1,4 @@
+import { useCanChange } from '@/hooks/useCanChange'
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { getCredentialStoreName } from '@/lib/platform'
 import { useNavigate } from 'react-router-dom'
@@ -23,11 +24,14 @@ interface AgentIdentityHeaderProps {
 export function AgentIdentityHeader({ agent, onRenamed }: AgentIdentityHeaderProps) {
   const [isEditing, setIsEditing] = useState(false)
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false)
+  const { canChange, reason: cannotChangeReason } = useCanChange(agent.id)
 
   return (
     <div className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {isEditing ? (
+        {!canChange ? (
+          <h1 className="m-0 min-w-0 truncate text-[22px] font-semibold text-ink">{agent.name}</h1>
+        ) : isEditing ? (
           <RenameForm agent={agent} onDone={() => setIsEditing(false)} onRenamed={onRenamed} />
         ) : (
           <button
@@ -43,15 +47,20 @@ export function AgentIdentityHeader({ agent, onRenamed }: AgentIdentityHeaderPro
         )}
         {!isEditing && !isConfirmingDelete && (
           <span className="flex flex-wrap items-center gap-2">
-            <ShareControl agent={agent} onRemoteChange={onRenamed} />
-            <Button variant="ghost" size="sm" onClick={() => setIsConfirmingDelete(true)} className="text-danger hover:bg-danger-tint">
+            <ShareControl agent={agent} />
+            <Button variant="ghost" size="sm" onClick={() => setIsConfirmingDelete(true)} disabled={!canChange} title={cannotChangeReason ?? undefined} className="text-danger hover:bg-danger-tint">
               <Icon name="trash" size={14} />
               {messages().builder.deleteAgent}
             </Button>
           </span>
         )}
       </div>
-      {isConfirmingDelete && <DeleteConfirmation agent={agent} onCancel={() => setIsConfirmingDelete(false)} />}
+      {!canChange && cannotChangeReason && (
+        <p role="note" className="m-0 text-[13px] text-muted">
+          {cannotChangeReason}
+        </p>
+      )}
+      {isConfirmingDelete && canChange && <DeleteConfirmation agent={agent} onCancel={() => setIsConfirmingDelete(false)} />}
     </div>
   )
 }

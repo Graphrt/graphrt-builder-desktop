@@ -31,6 +31,18 @@ let currentSession: StudioSession | null = null
 /** The session check in flight, so requests made before the first answer share it. */
 let pendingSessionCheck: Promise<StudioSession> | null = null
 const signedOutListeners = new Set<() => void>()
+const sessionChangedListeners = new Set<() => void>()
+
+/** What a screen can show about the session: who, which role, signed in or not. */
+function sessionIdentity(session: StudioSession | null): string {
+  return session ? `${session.signedIn}|${session.user?.email ?? ''}|${session.role ?? ''}|${session.team ?? ''}` : ''
+}
+
+function rememberSession(session: StudioSession): void {
+  const changed = sessionIdentity(currentSession) !== sessionIdentity(session)
+  currentSession = session
+  if (changed) for (const listener of sessionChangedListeners) listener()
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -64,13 +76,39 @@ export function fetchStudioSession(): Promise<StudioSession> {
     try {
       const response = await fetch('/session', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
       if (!response.ok) throw new Error(`The server could not check the sign-in (HTTP ${response.status})`)
-      currentSession = parseStudioSession(await response.json())
-      return currentSession
+      const session = parseStudioSession(await response.json())
+      rememberSession(session)
+      return session
     } finally {
       pendingSessionCheck = null
     }
   })()
   return pendingSessionCheck
+}
+
+/**
+ * Asks the server again who is signed in, even when the page already knows: after the sign-in
+ * changed in another tab (the CSRF token of this page no longer fits) or when the server says
+ * the person's role may have changed. Tells {@link onStudioSessionChanged} listeners when the
+ * person, the role or the sign-in state is different now.
+ *
+ * @throws Error - when the server cannot be reached or answers with an error
+ */
+export async function refreshStudioSession(): Promise<StudioSession> {
+  // A check already in flight started before this call; wait for it, then ask once more.
+  if (pendingSessionCheck) await pendingSessionCheck.catch(() => undefined)
+  return fetchStudioSession()
+}
+
+/**
+ * Subscribes to the session changing (another person, another role, signed out). Screens that
+ * show or hide things by role read {@link lastStudioSession} again when it fires.
+ *
+ * @returns An unsubscribe function
+ */
+export function onStudioSessionChanged(listener: () => void): () => void {
+  sessionChangedListeners.add(listener)
+  return () => sessionChangedListeners.delete(listener)
 }
 
 /**
@@ -103,7 +141,7 @@ export function onStudioSignedOut(listener: () => void): () => void {
  */
 export function reportStudioSignedOut(): void {
   if (!currentSession?.signedIn) return
-  currentSession = { ...currentSession, signedIn: false, csrfToken: undefined, user: undefined }
+  rememberSession({ ...currentSession, signedIn: false, csrfToken: undefined, user: undefined })
   for (const listener of signedOutListeners) listener()
 }
 
@@ -112,4 +150,5 @@ export function resetStudioSessionForTests(): void {
   currentSession = null
   pendingSessionCheck = null
   signedOutListeners.clear()
+  sessionChangedListeners.clear()
 }

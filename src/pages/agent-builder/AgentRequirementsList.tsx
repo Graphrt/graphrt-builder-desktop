@@ -4,6 +4,7 @@ import { joinClassNames } from '@/components/ui'
 import { whatsAppWebPluginName } from '../connect-whatsapp/useWhatsAppActions'
 import { PluginSessionLinkAction } from './PluginSessionLinkAction'
 import { SecretRequirementForm } from './SecretRequirementForm'
+import { useCanChange } from '@/hooks/useCanChange'
 import { messages } from '@/i18n'
 
 /** One thing the agent needs before it can run, with where to go to connect it. */
@@ -28,6 +29,8 @@ export interface BuilderRequirement {
 }
 
 interface AgentRequirementsListProps {
+  /** The agent these needs belong to, so its sharing role counts for Add. */
+  agentId?: string
   requirements: BuilderRequirement[]
   /** Saves a workflow secret's value; required when any requirement has a `secretName`. */
   onSaveSecret?: (secretName: string, value: string) => Promise<void>
@@ -44,13 +47,15 @@ const actionClassNames = 'flex h-8 items-center rounded-lg bg-ink px-3 text-[13p
 interface RequirementActionProps {
   requirement: BuilderRequirement
   isSecretFormOpen: boolean
+  /** Set for someone who may only look: Add stays visible but off, with this reason. */
+  cannotChangeReason: string | null
   onOpenSecretForm: () => void
   onShowPluginSetup?: () => void
   onPluginSessionChange?: () => unknown
 }
 
 /** Right side of a "Needs" row: status, or the action that fixes it. */
-function RequirementAction({ requirement, isSecretFormOpen, onOpenSecretForm, onShowPluginSetup, onPluginSessionChange }: RequirementActionProps) {
+function RequirementAction({ requirement, isSecretFormOpen, cannotChangeReason, onOpenSecretForm, onShowPluginSetup, onPluginSessionChange }: RequirementActionProps) {
   if (requirement.isConnected) {
     return <span className="text-[13px] text-ok-strong">{requirement.pluginState === 'ready' ? messages().builder.ready : messages().builder.connected}</span>
   }
@@ -60,7 +65,14 @@ function RequirementAction({ requirement, isSecretFormOpen, onOpenSecretForm, on
   if (requirement.secretName !== undefined) {
     if (isSecretFormOpen) return null
     return (
-      <button type="button" aria-label={messages().builder.addLabel(requirement.label)} className={joinClassNames(actionClassNames, 'cursor-pointer border-0')} onClick={onOpenSecretForm}>
+      <button
+        type="button"
+        aria-label={messages().builder.addLabel(requirement.label)}
+        disabled={cannotChangeReason !== null}
+        title={cannotChangeReason ?? undefined}
+        className={joinClassNames(actionClassNames, 'cursor-pointer border-0 disabled:cursor-not-allowed disabled:opacity-50')}
+        onClick={onOpenSecretForm}
+      >
         {messages().builder.add}
       </button>
     )
@@ -81,8 +93,9 @@ function RequirementAction({ requirement, isSecretFormOpen, onOpenSecretForm, on
 }
 
 /** The "Needs" box under the steps on screen 04: each connection with its status or a Connect action. */
-export function AgentRequirementsList({ requirements, onSaveSecret, onSaveSetting, onShowPluginSetup, onPluginSessionChange }: AgentRequirementsListProps) {
+export function AgentRequirementsList({ agentId, requirements, onSaveSecret, onSaveSetting, onShowPluginSetup, onPluginSessionChange }: AgentRequirementsListProps) {
   const [openSecretName, setOpenSecretName] = useState<string | null>(null)
+  const { canChange, reason: cannotChangeReason } = useCanChange(agentId)
   if (requirements.length === 0) return null
 
   async function saveValue(requirement: BuilderRequirement, secretName: string, value: string) {
@@ -107,6 +120,7 @@ export function AgentRequirementsList({ requirements, onSaveSecret, onSaveSettin
                 <RequirementAction
                   requirement={requirement}
                   isSecretFormOpen={isFormOpen}
+                  cannotChangeReason={canChange ? null : cannotChangeReason}
                   onOpenSecretForm={() => secretName !== undefined && setOpenSecretName(secretName)}
                   onShowPluginSetup={onShowPluginSetup}
                   onPluginSessionChange={onPluginSessionChange}

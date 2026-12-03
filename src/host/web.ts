@@ -1,5 +1,5 @@
 import type { Host, ProgressChannel } from './types'
-import { csrfToken, reportStudioSignedOut } from './webSession'
+import { csrfToken, lastStudioSession, refreshStudioSession, reportStudioSignedOut } from './webSession'
 
 /**
  * Graphrt Studio in a browser: the team's builder server answers over HTTP on the same origin.
@@ -48,7 +48,12 @@ function errorFromResponse(status: number, body: unknown): unknown {
   return { code: status === 401 ? 'unauthenticated' : 'internal', message: `The Studio server answered HTTP ${status}${text}` }
 }
 
-async function send(url: string, init: RequestInit): Promise<unknown> {
+/** The server's answer when this page's CSRF token no longer fits its session cookie (sign-in changed in another tab). */
+function isStaleCsrfAnswer(status: number, body: unknown): boolean {
+  return status === 403 && isRecord(body) && body.code === 'forbidden' && typeof body.message === 'string' && body.message.includes('did not come from this Studio page')
+}
+
+async function sendOnce(url: string, init: RequestInit): Promise<{ response: Response; body: unknown }> {
   let response: Response
   try {
     response = await fetch(url, { ...init, credentials: sameOrigin, headers: { ...init.headers, 'X-CSRF-Token': await csrfToken() } })
@@ -56,7 +61,21 @@ async function send(url: string, init: RequestInit): Promise<unknown> {
     const reason = networkError instanceof Error ? networkError.message : String(networkError)
     throw { code: 'internal', message: `Could not reach the Studio server: ${reason}` }
   }
-  const body = await readJson(response)
+  return { response, body: await readJson(response) }
+}
+
+/**
+ * One request. When the server says the token of this page is stale (the person signed in
+ * again in another tab of this browser), the page asks `/session` for the current one and
+ * repeats the request once, so the screen keeps working instead of asking for a reload.
+ */
+async function send(url: string, init: RequestInit): Promise<unknown> {
+  let { response, body } = await sendOnce(url, init)
+  if (isStaleCsrfAnswer(response.status, body)) {
+    const staleToken = lastStudioSession()?.csrfToken
+    const session = await refreshStudioSession().catch(() => null)
+    if (session?.signedIn && session.csrfToken && session.csrfToken !== staleToken) ({ response, body } = await sendOnce(url, init))
+  }
   if (response.status === 401) reportStudioSignedOut()
   if (!response.ok) throw errorFromResponse(response.status, body)
   return body

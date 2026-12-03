@@ -1,3 +1,4 @@
+import { useCanChange } from '@/hooks/useCanChange'
 import { useId, useState, type FormEvent } from 'react'
 import { useTrustedLookupHosts } from '@/hooks/useTrustedLookupHosts'
 import { Button, joinClassNames } from '@/components/ui'
@@ -23,7 +24,9 @@ interface TrustedHostsSectionProps {
  * adds one typed by the user; the backend checks the host and says what is wrong with it.
  */
 export function TrustedHostsSection({ agentId, isCompact = false, note, className }: TrustedHostsSectionProps) {
-  const { hosts, loadError, changeError, isChanging, addHost, removeHost } = useTrustedLookupHosts(agentId)
+  const { hosts, loadError, changeError, isChanging: isChangingHosts, addHost, removeHost } = useTrustedLookupHosts(agentId)
+  const { canChange, reason: cannotChangeReason } = useCanChange(agentId)
+  const isChanging = isChangingHosts || !canChange
   const [draftHost, setDraftHost] = useState('')
   const inputId = useId()
   const headingId = useId()
@@ -52,6 +55,7 @@ export function TrustedHostsSection({ agentId, isCompact = false, note, classNam
                 type="button"
                 aria-label={messages().lib.stopTrustingHost(host)}
                 disabled={isChanging}
+                title={cannotChangeReason ?? undefined}
                 onClick={() => void removeHost(host)}
                 className="h-7 cursor-pointer rounded-md border border-line-strong bg-surface px-2.5 text-[12px] font-medium text-ink hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -70,11 +74,12 @@ export function TrustedHostsSection({ agentId, isCompact = false, note, classNam
           value={draftHost}
           onChange={(event) => setDraftHost(event.target.value)}
           placeholder={messages().lib.apiExampleCom}
+          disabled={!canChange}
           autoComplete="off"
           spellCheck={false}
           className="box-border h-8 min-w-0 flex-1 rounded-lg border border-line-strong bg-surface px-2.5 font-mono text-[12px] text-ink"
         />
-        <Button type="submit" variant="secondary" size="sm" disabled={isChanging || !draftHost.trim()}>
+        <Button type="submit" variant="secondary" size="sm" disabled={isChanging || !draftHost.trim()} title={cannotChangeReason ?? undefined}>
           {messages().lib.trust}
         </Button>
       </form>

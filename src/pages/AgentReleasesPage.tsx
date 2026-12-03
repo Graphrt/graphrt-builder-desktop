@@ -1,3 +1,4 @@
+import { ChangeGuard } from '@/components/ChangeGuard'
 import { Link, useParams } from 'react-router-dom'
 import { getAgentDeployment } from '@/api/deploy'
 import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
@@ -48,11 +49,15 @@ export function AgentReleasesPage() {
         {!quality.error && !overview && <p className="m-0 text-muted">{t.loading}</p>}
         {overview && (
           <>
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-              <InUseCard inUse={overview.inUse} />
-              <NewReleaseCard agentId={agentId} overview={overview} isOnline={Boolean(deployment.data)} onReleased={reload} />
-            </div>
-            <ReleaseList agentId={agentId} releases={overview.releases} inUse={overview.inUse} onSwitched={reload} />
+            <ChangeGuard agentId={agentId}>
+              <div className="flex flex-col gap-3">
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                  <InUseCard inUse={overview.inUse} />
+                  <NewReleaseCard agentId={agentId} overview={overview} isOnline={Boolean(deployment.data)} onReleased={reload} />
+                </div>
+                <ReleaseList agentId={agentId} releases={overview.releases} inUse={overview.inUse} onSwitched={reload} />
+              </div>
+            </ChangeGuard>
           </>
         )}
       </PageFrame>

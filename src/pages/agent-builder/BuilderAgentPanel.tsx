@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useState } from 'react'
+import { Suspense, lazy, useCallback, useState, type ReactNode } from 'react'
 import { getHost, hostCan } from '@/host'
 import { ScreenLoading, splitPaneColumnClassName, splitPaneScrollClassName } from '@/components/layout'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -15,6 +15,7 @@ import { AgentRequirementsList, type BuilderRequirement } from './AgentRequireme
 import { BuilderStepCard } from './BuilderStepCard'
 import { testButtonLabel } from './testButtonLabel'
 import { AgentProjectCard } from '../import-project/AgentProjectCard'
+import { useCanChange } from '@/hooks/useCanChange'
 import { messages } from '@/i18n'
 import { withLocalizedLabels } from '@/i18n/localized'
 
@@ -30,6 +31,22 @@ export type BuilderTabKey = (typeof builderTabs)[number]['key']
 
 const headerLinkBaseClassNames = 'flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 text-[13px] font-medium no-underline'
 const outlineHeaderLinkClassNames = `${headerLinkBaseClassNames} border border-line-strong bg-surface !text-ink hover:bg-subtle`
+
+/** A header link that changes things: off, with the reason, for someone who may only look. */
+function ChangeLink({ to, canChange, reason, children }: { to: string; canChange: boolean; reason: string | null; children: ReactNode }) {
+  if (canChange) {
+    return (
+      <Link to={to} className={outlineHeaderLinkClassNames}>
+        {children}
+      </Link>
+    )
+  }
+  return (
+    <span role="link" aria-disabled="true" title={reason ?? undefined} className={joinClassNames(outlineHeaderLinkClassNames, 'cursor-not-allowed opacity-50')}>
+      {children}
+    </span>
+  )
+}
 
 /** Segmented Steps / Nodes / Runs / Source switcher. */
 function BuilderTabList({ activeTab, onSelect }: { activeTab: BuilderTabKey; onSelect: (tab: BuilderTabKey) => void }) {
@@ -74,6 +91,7 @@ const testPlayIcon = (
  */
 function BuilderHeaderActions({ agentId, onTestBlocked, showTest, isOnline, testLabel }: { agentId: string; onTestBlocked?: () => void; showTest: boolean; isOnline: boolean; testLabel: string }) {
   const testClassNames = `${headerLinkBaseClassNames} bg-ink !text-inverse hover:bg-ink-2`
+  const { canChange, reason } = useCanChange(agentId)
   return (
     <div className="flex flex-wrap justify-end gap-2">
       <Link to={agentPath('agentTests', agentId)} className={outlineHeaderLinkClassNames}>
@@ -83,13 +101,13 @@ function BuilderHeaderActions({ agentId, onTestBlocked, showTest, isOnline, test
         {messages().learning.headerLink}
       </Link>
       {hostCan('backgroundRunner') && (
-        <Link to={agentPath('scheduleAgent', agentId)} className={outlineHeaderLinkClassNames}>
+        <ChangeLink to={agentPath('scheduleAgent', agentId)} canChange={canChange} reason={reason}>
           {messages().builder.schedule}
-        </Link>
+        </ChangeLink>
       )}
-      <Link to={agentPath('putOnline', agentId)} className={outlineHeaderLinkClassNames}>
+      <ChangeLink to={agentPath('putOnline', agentId)} canChange={canChange} reason={reason}>
         {getHost().kind === 'web' ? (isOnline ? messages().studio.publish.update : messages().studio.publish.menuLink) : isOnline ? messages().builder.whereItRuns : messages().builder.putItOnline}
-      </Link>
+      </ChangeLink>
       {!showTest ? null : onTestBlocked ? (
         <>
           <button type="button" aria-describedby="test-needs-plugins" onClick={onTestBlocked} className={joinClassNames(testClassNames, 'cursor-pointer border-0')}>
@@ -111,6 +129,7 @@ function BuilderHeaderActions({ agentId, onTestBlocked, showTest, isOnline, test
 }
 
 interface StepsTabContentProps {
+  agentId: string
   flowSummary: FlowSummary | null
   flowSummaryError: Error | null
   highlightedStepIds: Set<string>
@@ -121,7 +140,7 @@ interface StepsTabContentProps {
   onPluginSessionChange?: () => unknown
 }
 
-function StepsTabContent({ flowSummary, flowSummaryError, highlightedStepIds, requirements, onSaveSecret, onSaveSetting, onShowPluginSetup, onPluginSessionChange }: StepsTabContentProps) {
+function StepsTabContent({ agentId, flowSummary, flowSummaryError, highlightedStepIds, requirements, onSaveSecret, onSaveSetting, onShowPluginSetup, onPluginSessionChange }: StepsTabContentProps) {
   if (flowSummaryError) return <p className="m-0 text-muted">{messages().builder.couldNotReadTheSteps}{' '}{flowSummaryError.message}</p>
   if (!flowSummary) return <p className="m-0 text-muted">{messages().builder.loadingSteps}</p>
   return (
@@ -131,7 +150,7 @@ function StepsTabContent({ flowSummary, flowSummaryError, highlightedStepIds, re
           <BuilderStepCard key={flowStep.id} flowStep={flowStep} number={stepIndex + 1} isChanged={highlightedStepIds.has(flowStep.id)} />
         ))}
       </ol>
-      <AgentRequirementsList requirements={requirements} onSaveSecret={onSaveSecret} onSaveSetting={onSaveSetting} onShowPluginSetup={onShowPluginSetup} onPluginSessionChange={onPluginSessionChange} />
+      <AgentRequirementsList agentId={agentId} requirements={requirements} onSaveSecret={onSaveSecret} onSaveSetting={onSaveSetting} onShowPluginSetup={onShowPluginSetup} onPluginSessionChange={onPluginSessionChange} />
     </>
   )
 }
@@ -274,6 +293,7 @@ export function BuilderAgentPanel({
           {activeTab === 'steps' && onlineView && <AgentOnlinePanel agentId={agent.id} agentName={agent.name} view={onlineView} onViewChange={deployment.setView} />}
           {activeTab === 'steps' && (
             <StepsTabContent
+              agentId={agent.id}
               flowSummary={flowSummary}
               flowSummaryError={flowSummaryError}
               highlightedStepIds={highlightedStepIds}

@@ -5,6 +5,7 @@ import type { Agent } from '@/api/types'
 import { AppShell, splitPaneMainClassName, type SidebarProps } from '@/components/layout'
 import { useAgent } from '@/hooks/useAgent'
 import { useFlowSummary } from '@/hooks/useFlowSummary'
+import { useRemoteAgentChanges } from '@/hooks/useRemoteAgentChanges'
 import { setAgentSetting, setWorkflowSecret } from '@/api/credentials'
 import { useProviderStatuses } from '@/hooks/useProviderStatuses'
 import { useWorkflowSecrets } from '@/hooks/useWorkflowSecrets'
@@ -109,6 +110,8 @@ export function BuilderPage() {
     },
     [reloadAgent, reloadFlowSummary, reloadWorkflowSecrets, reloadPluginRequirements, placeAfterRevision],
   )
+  // Someone else changed this agent (team or Studio): name, steps, needs and the graph show the new version.
+  useRemoteAgentChanges(agentId, () => reloadAgentAndSteps(null))
   // A plain setting (a website address) is saved in the agent as a new version: steps and Needs reload.
   const saveAgentSetting = useCallback(
     async (settingName: string, value: string) => {

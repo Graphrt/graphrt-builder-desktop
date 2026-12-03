@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { downloadUrl, uploadedPaths, webHost } from '../web'
-import { fetchStudioSession, onStudioSignedOut, parseStudioSession, resetStudioSessionForTests } from '../webSession'
+import { fetchStudioSession, onStudioSessionChanged, onStudioSignedOut, parseStudioSession, resetStudioSessionForTests } from '../webSession'
 
 type Listener = (event: MessageEvent) => void
 
@@ -125,6 +125,33 @@ describe('webHost.invoke', () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(401, { code: 'unauthenticated', message: 'Sign in again' }))
     await expect(webHost.invoke('list_agents')).rejects.toMatchObject({ code: 'unauthenticated' })
     expect(signedOut).toHaveBeenCalledOnce()
+  })
+
+  it('takes the new CSRF token and repeats the request once when the sign-in changed in another tab', async () => {
+    const changed = vi.fn()
+    onStudioSessionChanged(changed)
+    fetchMock.mockResolvedValueOnce(jsonResponse(403, { code: 'forbidden', message: 'the request did not come from this Studio page (reload it)', details: null }))
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { signedIn: true, csrfToken: 'csrf-2', user: { name: 'Budi', email: 'budi@example.com' }, role: 'viewer', loginUrl: '/auth/login' }))
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: 'a1', name: 'New name' }))
+    await expect(webHost.invoke('get_agent', { agentId: 'a1' })).resolves.toEqual({ id: 'a1', name: 'New name' })
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/rpc/get_agent', '/session', '/rpc/get_agent'])
+    expect((fetchMock.mock.calls[0][1]?.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-1')
+    expect((fetchMock.mock.calls[2][1]?.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-2')
+    expect(changed).toHaveBeenCalledOnce()
+  })
+
+  it('does not loop when the 403 stays after the session was asked again', async () => {
+    const forbidden = { code: 'forbidden', message: 'the request did not come from this Studio page (reload it)', details: null }
+    fetchMock.mockResolvedValueOnce(jsonResponse(403, forbidden))
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { signedIn: true, csrfToken: 'csrf-1', user: { name: 'Ayu', email: 'ayu@example.com' }, loginUrl: '/auth/login' }))
+    await expect(webHost.invoke('get_agent', { agentId: 'a1' })).rejects.toEqual(forbidden)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not ask for the session on other 403 answers', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(403, { code: 'forbidden', message: 'you may only look at this agent', details: null }))
+    await expect(webHost.invoke('delete_agent', { agentId: 'a1' })).rejects.toMatchObject({ code: 'forbidden' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('waits for the session check before the first request, to send its CSRF token', async () => {

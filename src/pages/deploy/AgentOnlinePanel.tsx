@@ -1,3 +1,4 @@
+import { useCanChange } from '@/hooks/useCanChange'
 import { useEffect, useId, useState } from 'react'
 import { listDeployedVersions, manageAgentDeployment } from '@/api/deploy'
 import type { DeployedVersion, DeploymentView, DeployProblem, ManageAction } from '@/api/deployTypes'
@@ -145,7 +146,8 @@ export function AgentOnlinePanel({ agentId, agentName, view, onViewChange }: Age
   const [isConfirmingOffline, setIsConfirmingOffline] = useState(false)
   const { deployment } = view
   const label = deployment.deployedVersionLabel
-  const canManage = useCanManageDeployment()
+  const { canChange } = useCanChange(agentId)
+  const canManage = useCanManageDeployment() && canChange
 
   useEffect(() => {
     void listDeployedVersions(agentId).then(setVersions).catch(() => setVersions([]))
