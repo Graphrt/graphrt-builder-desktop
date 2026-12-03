@@ -1,3 +1,4 @@
+import { useCanChange } from '@/hooks/useCanChange'
 import { ModelPickerChip } from '@/pages/new-agent/ModelPickerChip'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { splitPaneColumnClassName, splitPaneScrollClassName } from '@/components/layout'
@@ -156,10 +157,13 @@ interface ChangeRequestFormProps {
   onSubmitRequest: (request: string) => void
   /** Request to put in the box for the user to review and send (never sent by itself). */
   askDraft?: BuilderAskDraft | null
+  /** False for a viewer: the box stays visible but off, with the reason. */
+  canChange?: boolean
+  cannotChangeReason?: string | null
 }
 
 /** Prompt box at the bottom of the chat column. */
-function ChangeRequestForm({ isBusy, onSubmitRequest, askDraft }: ChangeRequestFormProps) {
+function ChangeRequestForm({ isBusy, onSubmitRequest, askDraft, canChange = true, cannotChangeReason = null }: ChangeRequestFormProps) {
   const [draftRequest, setDraftRequest] = useState('')
   const promptRef = useRef<HTMLTextAreaElement>(null)
 
@@ -171,7 +175,7 @@ function ChangeRequestForm({ isBusy, onSubmitRequest, askDraft }: ChangeRequestF
 
   function sendRequest() {
     const trimmedRequest = draftRequest.trim()
-    if (!trimmedRequest || isBusy) return
+    if (!trimmedRequest || isBusy || !canChange) return
     onSubmitRequest(trimmedRequest)
     setDraftRequest('')
   }
@@ -201,13 +205,15 @@ function ChangeRequestForm({ isBusy, onSubmitRequest, askDraft }: ChangeRequestF
           value={draftRequest}
           onChange={(event) => setDraftRequest(event.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={messages().builder.describeAChangeLikeSkipPlaces}
+          placeholder={canChange ? messages().builder.describeAChangeLikeSkipPlaces : (cannotChangeReason ?? undefined)}
+          disabled={!canChange}
+          title={canChange ? undefined : (cannotChangeReason ?? undefined)}
           className="flex-auto resize-none border-0 bg-transparent text-[14px] text-ink outline-none"
         />
         <button
           type="submit"
           aria-label={messages().builder.send}
-          disabled={!draftRequest.trim() || isBusy}
+          disabled={!canChange || !draftRequest.trim() || isBusy}
           className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-[9px] border-0 bg-ink text-inverse hover:bg-ink-2 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <StrokeIcon size={18}>
@@ -284,6 +290,7 @@ function ChatRail({ onExpand, onWrite }: { onExpand: () => void; onWrite: () => 
 export function BuilderChatPanel(props: BuilderChatPanelProps) {
   const { agent, steps, openingExplanation, savedMessages, exchanges, latestRevision, isBusy, undoErrorMessage, onSubmitRequest, onToggleUndo, onStopRequest, isStopping = false, pluginSetupMessage, pluginSetupAnchor, askDraft } = props
   const { layout = 'wide', onToggleCollapsed } = props
+  const { canChange, reason: cannotChangeReason } = useCanChange(agent?.id)
   const chatBodyRef = useFollowNewContent()
   const sectionRef = useRef<HTMLElement>(null)
   const isRail = layout === 'rail'
@@ -332,7 +339,7 @@ export function BuilderChatPanel(props: BuilderChatPanelProps) {
                 versionAfter={exchange.versionAfter ?? 0}
                 versionBefore={undoableRevision?.versionBefore ?? 0}
                 isUndone={undoableRevision ? undoableRevision.isUndone : null}
-                isBusy={isBusy}
+                isBusy={isBusy || !canChange}
                 onToggleUndo={onToggleUndo}
               />
             )
@@ -340,7 +347,7 @@ export function BuilderChatPanel(props: BuilderChatPanelProps) {
           return (
             <div key={exchange.id} className="flex flex-col gap-5">
               <UserChatBubble>{exchange.request}</UserChatBubble>
-              <ChangeReply agentId={agent?.id ?? null} exchange={exchange} steps={steps} undoableRevision={undoableRevision} isBusy={isBusy} onToggleUndo={onToggleUndo} onStop={onStopRequest} isStopping={isStopping} />
+              <ChangeReply agentId={agent?.id ?? null} exchange={exchange} steps={steps} undoableRevision={undoableRevision} isBusy={isBusy || !canChange} onToggleUndo={onToggleUndo} onStop={onStopRequest} isStopping={isStopping} />
               {pluginSetupAnchor === exchange.id && exchange.status !== 'pending' && pluginSetupMessage}
             </div>
           )
@@ -352,7 +359,7 @@ export function BuilderChatPanel(props: BuilderChatPanelProps) {
         )}
       </div>
       <div className={isRail ? 'hidden' : undefined}>
-        <ChangeRequestForm isBusy={isBusy || !agent} onSubmitRequest={onSubmitRequest} askDraft={askDraft} />
+        <ChangeRequestForm isBusy={isBusy || !agent} onSubmitRequest={onSubmitRequest} askDraft={askDraft} canChange={canChange} cannotChangeReason={cannotChangeReason} />
       </div>
     </section>
   )

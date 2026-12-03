@@ -1,3 +1,4 @@
+import { ChangeGuard } from '@/components/ChangeGuard'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { addAgentTests, deleteAgentTest, startAgentCheck, updateAgentTest } from '@/api/quality'
@@ -111,7 +112,11 @@ function TestsContent({ agentId, overview, quality }: { agentId: string; overvie
   if (!overview.canCheck) return <p className="m-0 rounded-[10px] border border-amber-line-2 bg-amber-tint px-3 py-2 text-[13px] text-amber-deep">{t.test.cannotCheck}</p>
 
   if (overview.tests.length === 0) {
-    return editor ?? <EmptyTests onSuggest={() => setEditing({ kind: 'suggest' })} onWrite={() => setEditing({ kind: 'new' })} />
+    return editor ?? (
+      <ChangeGuard agentId={agentId}>
+        <EmptyTests onSuggest={() => setEditing({ kind: 'suggest' })} onWrite={() => setEditing({ kind: 'new' })} />
+      </ChangeGuard>
+    )
   }
 
   return (
@@ -129,16 +134,18 @@ function TestsContent({ agentId, overview, quality }: { agentId: string; overvie
       />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="m-0 text-[16px] font-semibold text-ink">{t.test.questionsHeading(overview.tests.length)}</h2>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" size="sm" onClick={() => setEditing({ kind: 'suggest' })} disabled={editing.kind !== 'none'}>
-            <Icon name="lightbulb" size={14} />
-            {t.test.suggest}
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => setEditing({ kind: 'new' })} disabled={editing.kind !== 'none'}>
-            <Icon name="plus" size={14} />
-            {t.test.addMore}
-          </Button>
-        </div>
+        <ChangeGuard agentId={agentId}>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" size="sm" onClick={() => setEditing({ kind: 'suggest' })} disabled={editing.kind !== 'none'}>
+              <Icon name="lightbulb" size={14} />
+              {t.test.suggest}
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setEditing({ kind: 'new' })} disabled={editing.kind !== 'none'}>
+              <Icon name="plus" size={14} />
+              {t.test.addMore}
+            </Button>
+          </div>
+        </ChangeGuard>
       </div>
       {editor}
       <ul aria-label={t.test.questionsHeading(overview.tests.length)} className="m-0 grid list-none grid-cols-1 gap-3 p-0 lg:grid-cols-2">

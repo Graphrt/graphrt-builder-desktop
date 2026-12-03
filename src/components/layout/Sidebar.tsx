@@ -10,6 +10,7 @@ import { useRunnerStatus, type RunnerStatusFacts } from '@/hooks/useRunnerStatus
 import { getKindLabel, getProviderName, getStatusDotTone } from '@/lib/agentDisplay'
 import { adminTabPath, agentOpenPath, agentPath, connectionsTabPath, routePaths } from '@/routes'
 import { useAdminAccess } from '@/hooks/useAdminAccess'
+import { useCanChange } from '@/hooks/useCanChange'
 import { messages, useT } from '@/i18n'
 
 export type MainNavKey = 'home' | 'inbox' | 'runs' | 'schedule' | 'knowledge' | 'skills' | 'plugins' | 'connections' | 'settings' | 'admin'
@@ -199,15 +200,23 @@ export function Sidebar({ activeNav, agents = { kind: 'list' }, runnerStatus, in
   const t = useT().shell.nav
   const { data: conversationCounts } = useConversationCounts()
   const waitingCount = conversationCounts?.waitingForYou ?? inboxCount
+  const { canChange, reason: cannotChangeReason } = useCanChange()
   return (
     <nav aria-label={t.main} className="box-border flex max-w-full flex-[1_1_232px] flex-col gap-[18px] px-3.5 py-5 md:sticky md:top-0 md:max-h-screen md:max-w-[232px] md:overflow-y-auto">
       <Link to={routePaths.home} className="px-1.5 no-underline" aria-label={t.logoHome}>
         <LogoLockup />
       </Link>
-      <Link to={routePaths.newAgent} className="flex h-10 items-center justify-center gap-2 rounded-[10px] bg-ink font-medium no-underline !text-inverse hover:bg-ink-2">
-        <Icon name="plus" size={16} />
-        {t.newAgent}
-      </Link>
+      {canChange ? (
+        <Link to={routePaths.newAgent} className="flex h-10 items-center justify-center gap-2 rounded-[10px] bg-ink font-medium no-underline !text-inverse hover:bg-ink-2">
+          <Icon name="plus" size={16} />
+          {t.newAgent}
+        </Link>
+      ) : (
+        <span role="link" aria-disabled="true" title={cannotChangeReason ?? undefined} className="flex h-10 cursor-not-allowed items-center justify-center gap-2 rounded-[10px] bg-ink font-medium !text-inverse opacity-50">
+          <Icon name="plus" size={16} />
+          {t.newAgent}
+        </span>
+      )}
       <div className="flex flex-col gap-0.5">
         {primaryNavItems.filter((item) => isPrimaryNavItemShown(item.key)).map((item) => (
           <Link key={item.key} to={item.path} aria-current={activeNav === item.key ? 'page' : undefined} className={navLinkClassNames(activeNav === item.key)}>

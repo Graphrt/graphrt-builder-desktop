@@ -1,3 +1,4 @@
+import { useCanChange } from '@/hooks/useCanChange'
 import { useEffect, useId, useRef, useState } from 'react'
 import { getAgentAbilities, setAgentAbility, setAgentSpendingLimit } from '@/api/abilities'
 import type { AgentAbilities } from '@/api/abilitiesTypes'
@@ -28,15 +29,17 @@ interface AbilityCardProps {
   isOpen: boolean
   /** Another ability's editor is open: Change waits until it is saved or cancelled. */
   isBlocked: boolean
+  /** Why Change is off for someone who may only look; null when they may change. */
+  cannotChangeReason: string | null
   onOpen: () => void
   buttonRef: (button: HTMLButtonElement | null) => void
 }
 
 /** One ability at a glance: its name, what it does now (or why it cannot), and Change. */
-function AbilityCard({ title, summary, unavailableReason, isOpen, isBlocked, onOpen, buttonRef }: AbilityCardProps) {
+function AbilityCard({ title, summary, unavailableReason, isOpen, isBlocked, cannotChangeReason, onOpen, buttonRef }: AbilityCardProps) {
   const t = useT().abilities.section
   const reasonId = useId()
-  const isDisabled = unavailableReason !== null || isBlocked
+  const isDisabled = unavailableReason !== null || isBlocked || cannotChangeReason !== null
   return (
     <Card className={joinClassNames('flex h-full min-w-0 flex-col gap-1.5 p-3.5', isOpen && 'border-ink')}>
       <span title={title} className="line-clamp-2 text-[14px] leading-[19px] font-semibold text-ink">
@@ -52,7 +55,7 @@ function AbilityCard({ title, summary, unavailableReason, isOpen, isBlocked, onO
           onClick={() => !isDisabled && onOpen()}
           aria-disabled={isDisabled}
           aria-describedby={unavailableReason ? reasonId : undefined}
-          title={isBlocked ? t.closeOtherFirst : undefined}
+          title={cannotChangeReason ?? (isBlocked ? t.closeOtherFirst : undefined)}
           aria-expanded={isOpen}
           aria-label={`${t.change}: ${title}`}
           className={buttonClassNames('secondary', 'sm', joinClassNames('shrink-0', isDisabled && 'cursor-not-allowed opacity-50'))}
@@ -75,6 +78,7 @@ export function AgentAbilitiesSection({ agentId, agentVersion, onSaved }: AgentA
   const t = all.section
   const headingId = useId()
   const state = useAsyncData(() => getAgentAbilities(agentId), [agentId, agentVersion])
+  const { reason: cannotChangeReason } = useCanChange(agentId)
   const [openAbility, setOpenAbility] = useState<AbilityKey | null>(null)
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -159,6 +163,7 @@ export function AgentAbilitiesSection({ agentId, agentVersion, onSaved }: AgentA
                 unavailableReason={summaries[key].unavailable}
                 isOpen={openAbility === key}
                 isBlocked={openAbility !== null && openAbility !== key}
+                cannotChangeReason={cannotChangeReason}
                 onOpen={() => open(key)}
                 buttonRef={(button) => {
                   if (button) changeButtons.current.set(key, button)

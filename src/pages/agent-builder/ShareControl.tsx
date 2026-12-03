@@ -9,7 +9,6 @@ import {
   joinTeam,
   listTeams,
   onAgentCollabChanged,
-  onSharedAgentChanged,
   openTeamAgent,
   previewInvite,
   shareAgent,
@@ -36,15 +35,13 @@ export function roleLabel(role: CollabRole | string | null | undefined): string 
 
 interface ShareControlProps {
   agent: Agent
-  /** Reloads the agent (after someone else changed it). */
-  onRemoteChange: () => Promise<void> | void
 }
 
 /**
  * The agent header's team part: who else is here (avatars), the connection, and Share.
  * Nothing shows a network call until Share is opened; a local agent stays local.
  */
-export function ShareControl({ agent, onRemoteChange }: ShareControlProps) {
+export function ShareControl({ agent }: ShareControlProps) {
   const t = useT().collab
   const [state, setState] = useState<AgentCollab | null>(null)
   const [isOpen, setIsOpen] = useState(false)
@@ -59,16 +56,9 @@ export function ShareControl({ agent, onRemoteChange }: ShareControlProps) {
 
   useEffect(() => {
     void reload()
-    const stops: Array<Promise<() => void>> = [
-      onAgentCollabChanged((changed) => changed === agent.id && void reload()),
-      onSharedAgentChanged((changed) => {
-        if (changed !== agent.id) return
-        void onRemoteChange()
-        notifyAgentsChanged()
-      }),
-    ]
-    return () => stops.forEach((stop) => void stop.then((unlisten) => unlisten()))
-  }, [agent.id, reload, onRemoteChange])
+    const stop = onAgentCollabChanged((changed) => changed === agent.id && void reload())
+    return () => void stop.then((unlisten) => unlisten())
+  }, [agent.id, reload])
 
   if (!hasRealBackend()) return null
   const people = state?.people ?? []
