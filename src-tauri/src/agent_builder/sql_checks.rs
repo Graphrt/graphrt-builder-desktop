@@ -357,6 +357,7 @@ fn columns_missing_from_sheets(node: &Json, nodes: &[Json], files: &[ExampleFile
             }
             // Unquoted names: DuckDB matches them without case, so only the spelling can differ.
             let plain = without_params(sql);
+            let lowered = plain.to_lowercase();
             let plain_tokens = self::tokens(&plain);
             let made: HashSet<String> = plain_tokens
                 .windows(2)
@@ -365,13 +366,14 @@ fn columns_missing_from_sheets(node: &Json, nodes: &[Json], files: &[ExampleFile
                     _ => None,
                 })
                 .chain(aliases.iter().flat_map(|(alias, table)| [alias.clone(), table.clone()]))
+                .chain(aliases_after_a_call(&lowered))
                 .collect();
             let columns: Vec<&String> = allowed.to_vec();
             let mut reported: Vec<String> = Vec::new();
             for (index, token) in plain_tokens.iter().enumerate() {
                 let Token::Word(word) = token else { continue };
                 let called = plain_tokens.get(index + 1).is_some_and(|next| matches!(next, Token::Other))
-                    && plain.contains(&format!("{word}("));
+                    && is_called(&lowered, word);
                 let qualifier = plain_tokens.get(index + 1) == Some(&Token::Dot);
                 let after_dot = index > 0 && plain_tokens[index - 1] == Token::Dot;
                 let numeric = word.chars().next().is_some_and(|first| first.is_ascii_digit());
@@ -412,6 +414,26 @@ fn without_params(sql: &str) -> String {
         }
     }
     plain
+}
+
+/// Names given without `AS` right after a closing parenthesis: `sum(x) total`.
+fn aliases_after_a_call(sql: &str) -> Vec<String> {
+    sql.match_indices(')')
+        .filter_map(|(at, _)| {
+            let rest = sql[at + 1..].trim_start();
+            let word: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            (!word.is_empty()).then_some(word)
+        })
+        .collect()
+}
+
+/// Whether `word` is written as a function call (`count(*)`, `round (x)`) in the lowercase `sql`.
+fn is_called(sql: &str, word: &str) -> bool {
+    sql.match_indices(word).any(|(at, _)| {
+        let before = sql[..at].chars().next_back();
+        let after = sql[at + word.len()..].trim_start();
+        !before.is_some_and(|character| character.is_alphanumeric() || character == '_') && after.starts_with('(')
+    })
 }
 
 /// Words of SQL that are not column names: keywords, types and the functions written without
@@ -901,7 +923,7 @@ mod tests {
             "{problem}"
         );
         for good in [
-            "SELECT campaign, round(sum(CAST(\"Uplift %\" AS DOUBLE)), 2) AS total, count(*) AS n FROM uplift WHERE campaign <> $month AND campaign IS NOT NULL GROUP BY campaign ORDER BY total DESC LIMIT 5",
+            "SELECT campaign, sum(\"Uplift %\") total, ROUND (SUM(CAST(\"Uplift %\" AS DOUBLE)), 2) AS total, COUNT(*) AS n FROM uplift WHERE campaign <> $month AND campaign IS NOT NULL GROUP BY campaign ORDER BY total DESC LIMIT 5",
             "SELECT u.campaign, CASE WHEN u.campaign LIKE 'a%' THEN 1 ELSE 0 END AS flag FROM uplift u LEFT JOIN uplift v ON u.campaign = v.campaign",
             "SELECT {'campaign': campaign, 'rows': list(campaign ORDER BY campaign)} AS value FROM uplift",
         ] {
