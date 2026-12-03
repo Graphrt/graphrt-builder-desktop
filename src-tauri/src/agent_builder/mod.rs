@@ -53,6 +53,7 @@ mod repair;
 mod report_job;
 mod saved_files;
 mod shape;
+mod sql_bind;
 mod sql_checks;
 mod sql_help;
 pub mod stop;
@@ -840,6 +841,7 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         file_inputs::file_inputs_unread_with(flow_yaml, !trust.files.is_empty()),
         example_inputs::example_inputs_problem(flow_yaml, trust.files),
         sql_checks::sql_columns_problem(flow_yaml, trust.files),
+        sql_checks::sql_bind_problem(flow_yaml, trust.files),
         sql_checks::personal_columns_left_open(flow_yaml, trust.files),
         block_checks::block_sheet_read_as_a_table(flow_yaml, trust.files),
         block_checks::block_facts_not_in_the_narrative(flow_yaml),

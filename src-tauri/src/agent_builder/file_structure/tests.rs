@@ -639,3 +639,36 @@ fn contact_details_are_found_in_text_but_plain_numbers_and_names_are_not() {
     assert!(!holds_contact("2026-10-01 12:00 +07:00"));
     assert!(!holds_contact("a @ b"));
 }
+
+/// Local probe: the SQL binder and the other draft checks on the flows of an eval run folder
+/// (`BIND_PROBE_RUNS=<dir>`), with the dataset's files. Prints what each flow is sent back with.
+#[test]
+#[ignore = "reads local eval runs"]
+fn probe_eval_runs() {
+    let (Ok(runs), Ok(data)) = (std::env::var("BIND_PROBE_RUNS"), std::env::var("GRAPHRT_REPORT_DATA")) else {
+        return;
+    };
+    let names = [
+        "template-detail-report.xlsx",
+        "monthly-segment-campaign.xlsx",
+        "raw-transactions.csv",
+        "sku-2026-10.parquet",
+        "aurora-mbr-2026-09.pptx",
+    ];
+    let paths: Vec<String> = names.iter().map(|name| format!("{data}/{name}")).collect();
+    let (_, _, infos) = structure_note_and_columns(&check_example_files(&paths).unwrap());
+    let mut dirs: Vec<_> = std::fs::read_dir(&runs).unwrap().filter_map(Result::ok).collect();
+    dirs.sort_by_key(std::fs::DirEntry::path);
+    for dir in dirs {
+        let flow = dir.path().join("flow.yaml");
+        let Ok(yaml) = std::fs::read_to_string(&flow) else { continue };
+        let run = std::fs::read_to_string(dir.path().join("run.json")).unwrap_or_default();
+        let status = if run.contains("\"succeeded\"") { "ok" } else { "FAILED" };
+        let problem = crate::agent_builder::sql_checks::sql_bind_problem(&yaml, &infos);
+        println!(
+            "{} [{status}] {}",
+            dir.file_name().to_string_lossy(),
+            problem.unwrap_or_else(|| "-".into()).chars().take(260).collect::<String>()
+        );
+    }
+}

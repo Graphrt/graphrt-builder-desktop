@@ -102,7 +102,53 @@ pub(super) fn block_facts_not_in_the_narrative(flow_yaml: &str) -> Option<String
             }
         }
     }
+    problems.extend(outputs_from_other_numbers(nodes));
     (!problems.is_empty()).then(|| problems.join("; "))
+}
+
+/// A model step the `end` outputs point at that reads none of the block steps while the draft has
+/// some: the run's result (what the person reads, and the report's `summary` and `items`) then
+/// holds numbers from elsewhere, or a sentence about the run, and the narrative of the tabs only
+/// reaches the deck.
+fn outputs_from_other_numbers(nodes: &[Json]) -> Vec<String> {
+    let blocks: Vec<&str> = nodes
+        .iter()
+        .filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP))
+        .filter_map(|node| node.get("id")?.as_str())
+        .collect();
+    if blocks.is_empty() {
+        return Vec::new();
+    }
+    let mut problems = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    for end in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("end")) {
+        let Some(outputs) = end.get("outputs").and_then(Json::as_array) else { continue };
+        for output in outputs {
+            let Some(id) = output.pointer("/value_selector/0").and_then(Json::as_str) else { continue };
+            let Some(model) = nodes.iter().find(|node| node.get("id").and_then(Json::as_str) == Some(id)) else {
+                continue;
+            };
+            if model.get("type").and_then(Json::as_str) != Some("llm") || seen.contains(&id) {
+                continue;
+            }
+            seen.push(id);
+            let mut told = model.clone();
+            if let Some(object) = told.as_object_mut() {
+                object.remove("grounding");
+            }
+            if blocks.iter().all(|block| read_paths(&told, block).is_empty()) {
+                problems.push(format!(
+                    "the `end` outputs come from the model step `{id}`, which reads none of the block steps ({}): \
+                     the run's result must be the report itself. Make the narrative step that reads \
+                     `{{{{#{}.data.digest#}}}}` the one the `end` outputs point at (`summary` and `items` with the \
+                     numbers), with `grounding.facts` listing its facts, and drop any separate \"run report\" step",
+                    blocks.iter().map(|block| format!("`{block}`")).collect::<Vec<_>>().join(", "),
+                    blocks[0]
+                ));
+            }
+        }
+    }
+    problems
 }
 
 /// Whether a grounding selector (`[step, data, facts]`) points into step `id`'s output.
@@ -267,6 +313,21 @@ mod tests {
         assert_eq!(add_personal_data_checks(mended.clone()), mended);
         let unwired = draft(NEW_READ, READING_MODEL);
         assert_eq!(add_personal_data_checks(unwired.clone()), unwired);
+    }
+
+    #[test]
+    fn the_end_outputs_must_come_from_a_step_that_reads_the_blocks() {
+        let report = "    - id: report\n      type: llm\n      prompt_template:\n        - { role: user, text: \"{{#start.month#}}\" }\n";
+        let end = |from: &str| {
+            format!("    - id: end\n      type: end\n      outputs:\n        - {{ variable: summary, value_selector: [{from}, text] }}\n")
+        };
+        let both = format!("{NEW_READ}{READING_MODEL}{report}{}", end("report"));
+        let problem = block_facts_not_in_the_narrative(&draft("", &both)).unwrap();
+        assert!(problem.contains("the `end` outputs come from the model step `report`"), "{problem}");
+        let right = format!("{NEW_READ}{READING_MODEL}{report}{}", end("write"));
+        assert_eq!(block_facts_not_in_the_narrative(&draft("", &right)), None);
+        let no_blocks = format!("{report}{}", end("report"));
+        assert_eq!(block_facts_not_in_the_narrative(&draft("", &no_blocks)), None);
     }
 
     #[test]
