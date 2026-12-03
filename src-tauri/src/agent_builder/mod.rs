@@ -28,6 +28,7 @@
 //! drive them with `graphrt_llm::mock::MockModel`.
 
 mod app_texts;
+mod block_checks;
 mod block_queries;
 mod channels;
 mod data_source;
@@ -52,6 +53,7 @@ mod report_job;
 mod saved_files;
 mod shape;
 mod sql_checks;
+mod sql_help;
 pub mod stop;
 #[cfg(test)]
 mod tests;
@@ -426,7 +428,14 @@ pub(crate) async fn revise_agent_with_model(
                         files.as_ref().map(|files| files.note.as_str()),
                         change_language,
                     ),
-                    [data_source::answer_note(answered_source)],
+                    [
+                        data_source::answer_note(answered_source),
+                        sql_help::repair_note(
+                            instruction,
+                            &agent.flow_yaml,
+                            files.as_ref().map(|files| files.files.as_slice()).unwrap_or_default(),
+                        ),
+                    ],
                 )),
             ];
             report(on_progress, BuildStage::Drafting, "Updating the steps");
@@ -828,6 +837,8 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         example_inputs::example_inputs_problem(flow_yaml, trust.files),
         sql_checks::sql_columns_problem(flow_yaml, trust.files),
         sql_checks::personal_columns_left_open(flow_yaml, trust.files),
+        block_checks::block_sheet_read_as_a_table(flow_yaml, trust.files),
+        block_checks::block_facts_not_in_the_narrative(flow_yaml),
         sql_checks::facts_without_pii_check(flow_yaml),
         sql_checks::facts_without_error_rule(flow_yaml),
     ]

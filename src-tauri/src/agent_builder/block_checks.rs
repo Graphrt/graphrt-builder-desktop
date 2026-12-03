@@ -1,0 +1,180 @@
+//! Draft checks that make the builder read the summary tabs of the person's workbooks with
+//! `excel-csv.extract_blocks` (`guides/sheet_reports.md`) instead of SQL.
+//!
+//! A tab made of blocks (a header that comes back for every store, or tables side by side) read
+//! through `excel-csv.read` and `duckdb.query` made models write SQL that found no block, joined
+//! the wrong rows or used a column the sheet does not have; where they did use the step, some
+//! kept its facts out of the narrative, so the numbers of the deck came from elsewhere. The
+//! structure of the attached workbooks says which sheets are blocks, so a draft that reads one
+//! the old way is sent back with the step to write instead.
+
+use serde_json::Value as Json;
+
+use super::file_structure::ExampleFileInfo;
+use super::sql_checks::read_paths;
+
+const READ_STEP: &str = "excel-csv.read";
+const BLOCKS_STEP: &str = "excel-csv.extract_blocks";
+
+fn is_model(node: &Json) -> bool {
+    matches!(node.get("type").and_then(Json::as_str), Some("llm" | "agent"))
+}
+
+/// The problem to send back when a draft reads a sheet made of blocks with `excel-csv.read`
+/// (and so with SQL); `None` otherwise, also when this app's graphrt or catalog has no
+/// `extract_blocks` step or no attached workbook has such a sheet.
+pub(super) fn block_sheet_read_as_a_table(flow_yaml: &str, files: &[ExampleFileInfo]) -> Option<String> {
+    if !super::report_job::block_extract_available() {
+        return None;
+    }
+    let block_sheets: Vec<(&str, &str)> = files
+        .iter()
+        .flat_map(|file| &file.extract_sheets)
+        .map(|sheet| (sheet.sheet.as_str(), sheet.name_from.as_str()))
+        .collect();
+    if block_sheets.is_empty() {
+        return None;
+    }
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let nodes = document.pointer("/graph/nodes")?.as_array()?;
+    let mut problems = Vec::new();
+    for node in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some(READ_STEP)) {
+        let id = node.get("id").and_then(Json::as_str).unwrap_or("?");
+        let Some(sheet) = node.get("sheet").and_then(Json::as_str).map(str::trim) else { continue };
+        let Some((_, name_from)) = block_sheets.iter().find(|(name, _)| *name == sheet) else { continue };
+        let input = node.get("input").and_then(Json::as_str).unwrap_or("uploads/{{#start.<input>#}}");
+        problems.push(format!(
+            "step `{id}` reads the sheet \"{sheet}\" with `excel-csv.read`, but that sheet is made of blocks (its \
+             structure line says BLOCK LAYOUT): a model's SQL on it found no block or the wrong rows. Make `{id}` \
+             `type: {BLOCKS_STEP}` with `input: \"{input}\"`, `sheet: \"{sheet}\"`, `name_from: {name_from}` and \
+             `digest: true` (no `header_row`, `max_rows` or SQL), drop its table from every `duckdb.query`, and \
+             read its facts in the narrative step: `{{{{#{id}.data.digest#}}}}` in the message and \
+             `grounding.facts: [[{id}, data, facts]]`, with a `text-check` of `text: [{id}, data]` before it"
+        ));
+    }
+    (!problems.is_empty()).then(|| problems.join("; "))
+}
+
+/// The problem to send back when an `excel-csv.extract_blocks` step's facts do not reach a model
+/// step (a draft that reads the tab and then writes the report from other numbers) or a model
+/// step reads them without grounding that lists them; `None` otherwise, also when the draft has
+/// no model step.
+pub(super) fn block_facts_not_in_the_narrative(flow_yaml: &str) -> Option<String> {
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let nodes = document.pointer("/graph/nodes")?.as_array()?;
+    if !nodes.iter().any(is_model) {
+        return None;
+    }
+    let mut problems = Vec::new();
+    for step in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP)) {
+        let Some(id) = step.get("id").and_then(Json::as_str) else { continue };
+        let mut readers = Vec::new();
+        for model in nodes.iter().filter(|node| is_model(node)) {
+            // What the model is told, not its grounding.
+            let mut told = model.clone();
+            if let Some(object) = told.as_object_mut() {
+                object.remove("grounding");
+            }
+            if !read_paths(&told, id).is_empty() {
+                readers.push(model);
+            }
+        }
+        if readers.is_empty() {
+            problems.push(format!(
+                "the facts of `{id}` reach no model step: the report's numbers must come from it. Put \
+                 `{{{{#{id}.data.digest#}}}}` (with `digest: true` on `{id}`) in the message of the `llm` step that \
+                 writes about it and list `[{id}, data, facts]` in that step's `grounding.facts`"
+            ));
+            continue;
+        }
+        for model in readers {
+            let listed = model
+                .pointer("/grounding/facts")
+                .and_then(Json::as_array)
+                .is_some_and(|facts| facts.iter().any(|selector| selector_reads(selector, id)));
+            if !listed {
+                let model_id = model.get("id").and_then(Json::as_str).unwrap_or("?");
+                problems.push(format!(
+                    "the model step `{model_id}` reads `{id}` but its `grounding.facts` does not list \
+                     `[{id}, data, facts]`: add `grounding: {{ facts: [[{id}, data, facts]], check: numbers, \
+                     on_fail: output }}` (several facts lists are fine) so its numbers are checked"
+                ));
+            }
+        }
+    }
+    (!problems.is_empty()).then(|| problems.join("; "))
+}
+
+/// Whether a grounding selector (`[step, data, facts]`) points into step `id`'s output.
+fn selector_reads(selector: &Json, id: &str) -> bool {
+    selector.as_array().and_then(|path| path.first()).and_then(Json::as_str) == Some(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent_builder::file_structure::ExtractSheet;
+    use std::sync::Arc;
+
+    fn files() -> Vec<ExampleFileInfo> {
+        vec![ExampleFileInfo {
+            name: "detail.xlsx".into(),
+            extract_sheets: vec![ExtractSheet { sheet: "Summary".into(), name_from: "first_value".into() }],
+            ..ExampleFileInfo::default()
+        }]
+    }
+
+    fn draft(read: &str, model: &str) -> String {
+        format!("graph:\n  nodes:\n    - id: start\n      type: start\n{read}{model}")
+    }
+
+    const OLD_READ: &str =
+        "    - { id: sum, type: excel-csv.read, input: \"uploads/{{#start.book#}}\", sheet: Summary }\n";
+    const NEW_READ: &str = "    - { id: sum, type: excel-csv.extract_blocks, input: \"uploads/{{#start.book#}}\", sheet: Summary, digest: true }\n";
+    const READING_MODEL: &str = "    - id: write\n      type: llm\n      prompt_template:\n        - { role: user, text: \"{{#sum.data.digest#}}\" }\n      grounding: { facts: [[sum, data, facts]], check: numbers }\n";
+
+    #[tokio::test]
+    async fn a_block_sheet_read_with_excel_csv_read_is_sent_back_with_the_step_to_write() {
+        let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+        crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::report_catalog())));
+        let old = block_sheet_read_as_a_table(&draft(OLD_READ, ""), &files());
+        let new = block_sheet_read_as_a_table(&draft(NEW_READ, ""), &files());
+        let other_sheet = block_sheet_read_as_a_table(&draft(&OLD_READ.replace("Summary", "Flat"), ""), &files());
+        let no_blocks = block_sheet_read_as_a_table(&draft(OLD_READ, ""), &[]);
+        crate::plugins::active::publish_catalog(None);
+        let without_catalog = block_sheet_read_as_a_table(&draft(OLD_READ, ""), &files());
+
+        let old = old.unwrap();
+        assert!(old.contains("step `sum` reads the sheet \"Summary\" with `excel-csv.read`"), "{old}");
+        assert!(old.contains("`name_from: first_value`") && old.contains("[[sum, data, facts]]"), "{old}");
+        assert!(old.contains("input: \"uploads/{{#start.book#}}\""), "{old}");
+        assert_eq!((new, other_sheet, no_blocks, without_catalog), (None, None, None, None));
+    }
+
+    #[test]
+    fn the_example_of_the_guide_passes_the_checks_it_describes() {
+        let guide = include_str!("guides/sheet_reports.md");
+        let yaml = guide.split("```yaml\n").nth(1).and_then(|rest| rest.split("```").next()).unwrap();
+        let nodes: String = yaml.lines().map(|line| format!("    {line}\n")).collect();
+        let flow = format!("graph:\n  nodes:\n    - id: start\n      type: start\n{nodes}");
+        assert_eq!(block_facts_not_in_the_narrative(&flow), None);
+        assert_eq!(super::super::sql_checks::facts_without_pii_check(&flow), None);
+        let document: Json = serde_saphyr::from_str(&flow).unwrap();
+        assert_eq!(document.pointer("/graph/nodes").and_then(Json::as_array).map(Vec::len), Some(6));
+    }
+
+    #[test]
+    fn extract_blocks_facts_must_reach_a_grounded_model_step() {
+        assert_eq!(block_facts_not_in_the_narrative(&draft(NEW_READ, READING_MODEL)), None);
+        assert_eq!(block_facts_not_in_the_narrative(&draft(NEW_READ, "")), None, "no model step, nothing to ground");
+        let elsewhere = "    - id: write\n      type: llm\n      prompt_template:\n        - { role: user, text: \"{{#start.month#}}\" }\n";
+        let unread = block_facts_not_in_the_narrative(&draft(NEW_READ, elsewhere)).unwrap();
+        assert!(unread.contains("the facts of `sum` reach no model step"), "{unread}");
+        // Grounding alone is not reading it.
+        let only_grounding = format!("{elsewhere}      grounding: {{ facts: [[sum, data, facts]], check: numbers }}\n");
+        assert!(block_facts_not_in_the_narrative(&draft(NEW_READ, &only_grounding)).is_some());
+        let ungrounded = READING_MODEL.replace("[[sum, data, facts]]", "[[other, data, value]]");
+        let problem = block_facts_not_in_the_narrative(&draft(NEW_READ, &ungrounded)).unwrap();
+        assert!(problem.contains("`write` reads `sum` but its `grounding.facts` does not list"), "{problem}");
+    }
+}

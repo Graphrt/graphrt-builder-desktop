@@ -203,6 +203,45 @@ fn a_sheet_of_blocks_says_so_without_quoting_a_value() {
     assert!(!note.contains("Kopi Senja") && !note.contains("Teh Pagi") && !note.contains("Email\""), "{note}");
 }
 
+fn extract_sheets_of(path: &Path) -> Vec<(String, String)> {
+    let paths = vec![path.to_string_lossy().into_owned()];
+    let (_, _, infos) = structure_note_and_columns(&check_example_files(&paths).unwrap());
+    infos[0].extract_sheets.iter().map(|sheet| (sheet.sheet.clone(), sheet.name_from.clone())).collect()
+}
+
+#[test]
+fn blocks_side_by_side_or_stacked_are_found_with_the_name_from_that_fits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("blocks.xlsx");
+    let stacked_header = || vec![Some("DF / Type"), Some("Total Converted")];
+    let stacked = sheet_xml(&[
+        stacked_header(),
+        vec![Some("Kopi Senja"), Some("=461")],
+        vec![Some("Email"), Some("=314")],
+        vec![],
+        stacked_header(),
+        vec![Some("Teh Pagi"), Some("=178")],
+        vec![Some("Email"), Some("=126")],
+    ]);
+    // Titles in the row above the headers, two tables next to each other.
+    let side_by_side = sheet_xml(&[
+        vec![Some("Kopi Senja"), None, None, Some("Teh Pagi")],
+        vec![Some("Metric"), Some("Control"), None, Some("Metric"), Some("Control")],
+        vec![Some("Sales"), Some("=10"), None, Some("Sales"), Some("=20")],
+        vec![Some("Orders"), Some("=3"), None, Some("Orders"), Some("=4")],
+    ]);
+    let plain = sheet_xml(&[vec![Some("Brand"), Some("Sales")], vec![Some("A"), Some("=1")]]);
+    write_xlsx(&path, &[("Stacked", stacked), ("Next to each other", side_by_side), ("Plain", plain)]);
+
+    assert_eq!(
+        extract_sheets_of(&path),
+        [("Stacked".to_owned(), "first_value".to_owned()), ("Next to each other".to_owned(), "title".to_owned())]
+    );
+    let note = note_of(&[&path]);
+    assert!(note.contains("comes back to the right of row 2"), "{note}");
+    assert!(!note.contains("Kopi Senja") && !note.contains("Teh Pagi"), "{note}");
+}
+
 #[test]
 fn a_sheet_with_one_header_has_no_block_layout() {
     let dir = tempfile::tempdir().unwrap();

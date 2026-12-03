@@ -25,3 +25,23 @@
   - Personal data: put a `text-check` with `text: [blocks, data]`, `forbid: [{ detect: email }, { detect: phone }]`
     and `on_fail: error` before the first model step that reads the step, as for the SQL steps of the rule above.
     The `rule-check` and `pptx-template.fill` rules above stay the same, with the facts of the blocks as input.
+  - Every sheet whose structure line says BLOCK LAYOUT (stacked blocks, or tables side by side) gets its own
+    `excel-csv.extract_blocks` step, whatever its name (a CRM summary, New Vs Existing, Uplift per storefront): the
+    app sends a draft back that reads one with `excel-csv.read`, and SQL is only for flat tables (a CSV, a sheet with one
+    header row). The narrative reads the digest of each block sheet and the facts of the SQL step together: list
+    every facts source in `grounding.facts`, e.g. `[[blocks, data, facts], [numbers, data, value]]`. A block step
+    that no model step reads is sent back too: the deck's numbers come from the blocks. A table of a deck that must
+    hold a block's cells comes from a second step with `row_format: arrays`, whose `data.facts.0.rows` are lists of cells.
+  - Example (a summary tab of stores, a CSV for the rest):
+```yaml
+- { id: crm, type: excel-csv.extract_blocks, title: "Read the CRM summary tab", input: "uploads/{{#start.detail#}}", sheet: "summary", name_from: first_value, digest: true }
+- { id: uplift, type: excel-csv.extract_blocks, title: "Read the Uplift tab", input: "uploads/{{#start.detail#}}", sheet: "Uplift", digest: true }
+- { id: tab_check, type: text-check, text: [crm, data], forbid: [{ detect: email }, { detect: phone }], on_fail: error }
+- { id: uplift_check, type: text-check, text: [uplift, data], forbid: [{ detect: email }, { detect: phone }], on_fail: error }
+- id: write
+  type: llm
+  prompt_template:
+    - { role: system, text: "One sentence per storefront with its recipients, conversions and sales. Quote only numbers from the facts." }
+    - { role: user, text: "CRM:\n{{#crm.data.digest#}}\nUplift:\n{{#uplift.data.digest#}}\nStorefronts: {{#crm.data.names#}}" }
+  grounding: { facts: [[crm, data, facts], [uplift, data, facts]], check: numbers, on_fail: output }
+```
