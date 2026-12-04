@@ -473,6 +473,22 @@ compile_error!("build Graphrt Studio without the desktop app: --no-default-featu
 
 pub const DATABASE_FILE_NAME: &str = "graphrt.db";
 
+/// How long Graphrt Studio waits for an earlier server's lock on the database to go.
+#[cfg(all(feature = "studio", not(feature = "desktop")))]
+const STUDIO_DATABASE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// Graphrt Studio keeps the file on a network volume and is its only user (see
+/// `Database::open_exclusive`); the desktop app keeps the usual shared mode.
+#[cfg(all(feature = "studio", not(feature = "desktop")))]
+fn open_database(path: &std::path::Path) -> error::AppResult<Database> {
+    Database::open_exclusive(path, STUDIO_DATABASE_LOCK_WAIT)
+}
+
+#[cfg(not(all(feature = "studio", not(feature = "desktop"))))]
+fn open_database(path: &std::path::Path) -> error::AppResult<Database> {
+    Database::open(path)
+}
+
 /// What the host program adds around the backend: the desktop app's notifications, tray
 /// and keep-awake; nothing in Graphrt Studio.
 pub trait HostHooks {
@@ -528,7 +544,7 @@ pub struct HostSetup<'h> {
 pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::error::Error>> {
     let HostSetup { data_dir, credentials, events, hooks, deploy_server } = setup;
     std::fs::create_dir_all(&data_dir)?;
-    let db = Arc::new(Database::open(&data_dir.join(DATABASE_FILE_NAME))?);
+    let db = Arc::new(open_database(&data_dir.join(DATABASE_FILE_NAME))?);
     match db.fail_interrupted_runs() {
         Ok(count) if count > 0 => log::info!("marked {count} interrupted runs as failed"),
         Ok(_) => {}

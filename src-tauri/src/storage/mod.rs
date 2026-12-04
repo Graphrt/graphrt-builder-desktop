@@ -59,6 +59,14 @@ use crate::error::{AppError, AppResult};
 /// How long a statement waits for another connection's lock before failing.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long `open_exclusive` waits between two attempts while the file is locked.
+const OPEN_RETRY_PAUSE: Duration = Duration::from_secs(2);
+
+/// Whether SQLite refused because another connection or process holds a lock.
+fn is_locked(error: &rusqlite::Error) -> bool {
+    matches!(error.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
+}
+
 #[derive(Debug)]
 pub struct Database {
     connection: Mutex<Connection>,
@@ -74,6 +82,46 @@ impl Database {
     /// corrupt the file.
     pub fn open(path: &Path) -> AppResult<Self> {
         let connection = Connection::open(path)?;
+        let journal_mode: String = connection.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
+        if !journal_mode.eq_ignore_ascii_case("wal") {
+            log::warn!("the database stays in {journal_mode} journal mode (write-ahead logging is not available)");
+        }
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
+        Self::from_connection(connection)
+    }
+
+    /// Opens the database for a host that is the only process using the file and keeps
+    /// it on a network file system (Graphrt Studio's team volume, Amazon EFS over NFS).
+    ///
+    /// Write-ahead logging normally shares its index through a memory-mapped `-shm` file
+    /// and `fcntl` locks, which network file systems do not keep coherent: writes then
+    /// fail with "database is locked" although nobody else holds the file. With
+    /// `locking_mode = EXCLUSIVE` set before the first access, the log keeps its index in
+    /// the process's own memory and takes the file lock once, for good. That is only safe
+    /// when no other process opens the file, which the host guarantees (Studio holds a
+    /// lock on its data folder first).
+    ///
+    /// A task that was stopped hard can leave its file lock on the volume until the
+    /// server drops it, so opening retries for up to `wait` before it gives up.
+    ///
+    /// @throws AppError::Database - when the file cannot be opened, or stayed locked for `wait`
+    pub fn open_exclusive(path: &Path, wait: Duration) -> AppResult<Self> {
+        let started = std::time::Instant::now();
+        loop {
+            match Self::try_open_exclusive(path) {
+                Err(AppError::Database(error)) if is_locked(&error) && started.elapsed() < wait => {
+                    log::warn!("the database is still locked by an earlier process, trying again: {error}");
+                    std::thread::sleep(OPEN_RETRY_PAUSE);
+                }
+                other => return other,
+            }
+        }
+    }
+
+    fn try_open_exclusive(path: &Path) -> AppResult<Self> {
+        let connection = Connection::open(path)?;
+        // Before the first read of the file: afterwards the mode does not take hold.
+        connection.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
         let journal_mode: String = connection.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
         if !journal_mode.eq_ignore_ascii_case("wal") {
             log::warn!("the database stays in {journal_mode} journal mode (write-ahead logging is not available)");
@@ -148,5 +196,45 @@ mod tests {
         let database = Database::open_in_memory().unwrap();
         assert_eq!(pragma_text(&database, "foreign_keys"), "1");
         assert_eq!(pragma_text(&database, "busy_timeout"), "5000");
+    }
+
+    #[test]
+    fn an_exclusive_database_keeps_its_log_in_memory_and_survives_a_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("graphrt.db");
+        let database = Database::open_exclusive(&path, Duration::ZERO).unwrap();
+        assert_eq!(pragma_text(&database, "journal_mode"), "wal");
+        assert_eq!(pragma_text(&database, "locking_mode"), "exclusive");
+        let agent = database
+            .create_agent(models::NewAgent {
+                name: "Kept".into(),
+                kind: models::AgentKind::Task,
+                description: String::new(),
+                flow_yaml: "nodes: []".into(),
+            })
+            .unwrap();
+        // No shared-memory index file: the whole point on a network volume.
+        assert!(!directory.path().join("graphrt.db-shm").exists());
+        drop(database);
+        let reopened = Database::open_exclusive(&path, Duration::ZERO).unwrap();
+        assert_eq!(reopened.get_agent(&agent.id).unwrap().name, "Kept");
+        reopened.delete_agent(&agent.id).unwrap();
+    }
+
+    #[test]
+    fn an_exclusive_open_waits_for_a_lock_to_go_and_then_gives_up() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("graphrt.db");
+        let first = Database::open_exclusive(&path, Duration::ZERO).unwrap();
+        let started = std::time::Instant::now();
+        let refused = Database::open_exclusive(&path, Duration::from_millis(100));
+        assert!(matches!(refused, Err(AppError::Database(ref error)) if is_locked(error)), "{refused:?}");
+        assert!(started.elapsed() >= Duration::from_millis(100));
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            drop(first);
+        });
+        Database::open_exclusive(&path, Duration::from_secs(30)).unwrap();
+        releaser.join().unwrap();
     }
 }
