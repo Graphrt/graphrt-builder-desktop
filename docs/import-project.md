@@ -128,6 +128,24 @@ read relative paths against) and `sys.run_dir` (the project folder), and the `ru
 `graphrt.yaml` (`timeout_ms`, `max_steps`; `max_tokens_per_run` only lowers the agent's own
 limit).
 
+## Letting the builder change the folder
+
+A chat change to an imported agent stays in the app by default (the folder is yours, and it wins when a
+file in it changes). On the agent's page, **Let the builder change the files in this folder** writes
+chat changes (and Undo and Redo) into the project instead:
+
+- a SQL or instruction file the workflow reads (`file:`) gets the new text in that same file, and the
+  workflow keeps naming it; a file whose text did not change is not touched (comments in it stay);
+- the workflow file is rewritten only when something else changed (a step added, a setting changed),
+  and comments in a rewritten workflow file are not kept;
+- nothing is created or removed, a file no step reads any more stays, and a file named outside the
+  project folder is refused;
+- if a file of the folder changes while the builder works, the folder is left as it is, the change is
+  saved in the app as a version and the reply says so.
+
+The reply names the files the change touched. Without the tick the reply says once that the change is
+saved in the app only.
+
 ## Settings of graphrt.yaml
 
 | Setting | In the app |

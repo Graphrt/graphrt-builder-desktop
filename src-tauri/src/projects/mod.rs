@@ -32,6 +32,7 @@ pub mod github_cleanup;
 pub mod needs;
 pub mod store;
 pub mod workflows;
+pub mod write_back;
 
 use std::path::{Path, PathBuf};
 
@@ -677,6 +678,8 @@ pub struct AgentProject {
     pub main: String,
     pub read_at: String,
     pub folder_exists: bool,
+    /// The person let the builder change the files of this folder in the chat.
+    pub builder_may_write: bool,
 }
 
 /// The project of `agent_id`, `None` for an agent that was not imported.
@@ -689,7 +692,76 @@ pub fn agent_project(db: &Database, agent_id: &str) -> AppResult<Option<AgentPro
         main: record.main.clone(),
         read_at: record.read_at.clone(),
         folder_exists: record.folder.is_dir(),
+        builder_may_write: write_back::allowed(db, agent_id),
     }))
+}
+
+/// What a chat change would do to the files of the agent's project, before the version is saved.
+#[derive(Debug, Clone, Default)]
+pub struct ChangePreview {
+    /// The files it touches; `None` for an agent that is one document (or imported without the
+    /// person's say-so, whose change stays in the app).
+    pub files: Option<Vec<built::ChangedFile>>,
+    plan: Option<write_back::Plan>,
+}
+
+/// What `new_flow_yaml` would change in the project files of `agent_id`. A failure is logged and
+/// gives no files (the change is then saved in the app only).
+pub fn preview_change(db: &Database, agent_id: &str, new_flow_yaml: &str) -> ChangePreview {
+    match built::changed_files(db, agent_id, new_flow_yaml) {
+        Ok(Some(files)) => return ChangePreview { files: Some(files), plan: None },
+        Ok(None) => {}
+        Err(error) => {
+            log::warn!("could not compare the project files of agent {agent_id}: {error}");
+            return ChangePreview::default();
+        }
+    }
+    match write_back::plan(db, agent_id, new_flow_yaml) {
+        Ok(Some(plan)) => ChangePreview { files: Some(plan.changed.clone()), plan: Some(plan) },
+        Ok(None) => ChangePreview::default(),
+        Err(error) => {
+            log::warn!("could not plan the project files of agent {agent_id}: {error}");
+            ChangePreview::default()
+        }
+    }
+}
+
+/// After the new version `agent` was saved: the project folder says what it says.
+pub fn commit_change(db: &Database, agent: &Agent, preview: &ChangePreview) -> built::Sync {
+    match &preview.plan {
+        Some(plan) => write_back::apply(db, agent, plan),
+        None => built::sync_after_save(db, agent),
+    }
+}
+
+/// After a version was saved without a preview (Restore): the project folder follows it.
+pub fn sync_saved(db: &Database, agent: &Agent) -> built::Sync {
+    match built::sync_after_save(db, agent) {
+        built::Sync::NotBuilt => write_back::sync_saved(db, agent),
+        done => done,
+    }
+}
+
+/// The agent as it is now for a chat change to start from: a file of its project folder edited by
+/// hand is read first (a new version). Any failure gives the agent as stored.
+pub fn fresh(db: &Database, agent: Agent) -> Agent {
+    match store::load(db, &agent.id) {
+        Ok(Some(record)) if record.built => built::prepare(db, agent, record),
+        Ok(Some(_)) => match prepare_run(db, agent.clone()) {
+            Ok((read, _)) => read,
+            Err(error) => {
+                log::info!("agent {}: its project folder could not be read before a change: {error}", agent.id);
+                agent
+            }
+        },
+        _ => agent,
+    }
+}
+
+/// Whether `agent_id` was imported from a folder and the person has not let the builder change it:
+/// its chat changes stay in the app.
+pub fn changes_stay_in_the_app(db: &Database, agent_id: &str) -> bool {
+    matches!(store::load(db, agent_id), Ok(Some(record)) if !record.built) && !write_back::allowed(db, agent_id)
 }
 
 /// The deployments of `provider` the project's workflows use (for "Use this file").

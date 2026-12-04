@@ -217,6 +217,9 @@ export const projects = defineMessages(
     cardMain: 'Main workflow',
     cardReadAt: (when: string) => `Read ${when}`,
     cardFolderGone: 'The folder is not on this computer any more. Put it back, or import the project again.',
+    builderMayWrite: 'Let the builder change the files in this folder',
+    builderMayWriteHelp:
+      'When you ask for a change in the chat, the builder writes it to the SQL and instruction files the workflow reads, and rewrites the workflow file only if something else changed (comments in a rewritten workflow file are not kept). When it is off, changes stay in the app and your folder is not touched.',
     reload: 'Reload from folder',
     reloading: 'Reloading…',
     reloaded: 'Up to date with the folder.',
@@ -439,6 +442,9 @@ export const projects = defineMessages(
     cardMain: 'Workflow utama',
     cardReadAt: (when: string) => `Dibaca ${when}`,
     cardFolderGone: 'Folder-nya sudah tidak ada di komputer ini. Kembalikan, atau import project-nya lagi.',
+    builderMayWrite: 'Izinkan builder mengubah berkas di folder ini',
+    builderMayWriteHelp:
+      'Saat kamu minta perubahan lewat chat, builder menuliskannya ke berkas SQL dan instruksi yang dibaca workflow, dan hanya menulis ulang berkas workflow kalau ada hal lain yang berubah (komentar di berkas workflow yang ditulis ulang tidak dipertahankan). Kalau dimatikan, perubahan tetap di aplikasi dan folder kamu tidak disentuh.',
     reload: 'Muat ulang dari folder',
     reloading: 'Memuat ulang…',
     reloaded: 'Sudah sama dengan folder.',

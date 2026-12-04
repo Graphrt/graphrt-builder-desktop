@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AgentProject, ProjectSummary } from '@/api/projectTypes'
-import { getAgentProject, reloadAgentProject } from '@/api/projects'
+import { getAgentProject, reloadAgentProject, setBuilderWrites } from '@/api/projects'
 import { Button, Card } from '@/components/ui'
 import { formatDateTime } from '@/i18n/format'
 import { useT } from '@/i18n'
@@ -54,6 +54,15 @@ export function AgentProjectCard({ agentId, onReloaded }: { agentId: string; onR
     }
   }
 
+  async function allowBuilder(allowed: boolean) {
+    setError(null)
+    try {
+      setProject(await setBuilderWrites(agentId, allowed))
+    } catch (writeError) {
+      setError(describeError(writeError))
+    }
+  }
+
   return (
     <Card className="flex flex-col gap-2 p-4" aria-label={t.cardTitle}>
       <span className="font-semibold">{t.cardTitle}</span>
@@ -66,6 +75,18 @@ export function AgentProjectCard({ agentId, onReloaded }: { agentId: string; onR
       <span className="text-[12px] text-ink-2">{t.cardReadAt(formatDateTime(new Date(project.readAt)))}</span>
       {!project.folderExists && <span role="alert" className="text-[13px] text-danger">{t.cardFolderGone}</span>}
       {changed.length > 0 && <span className="text-[13px] text-ink-2">{t.pluginsChanged(changed.join(', '))}</span>}
+      <label className="flex items-start gap-2 text-[13px]">
+        <input
+          type="checkbox"
+          checked={project.builderMayWrite}
+          onChange={(event) => void allowBuilder(event.target.checked)}
+          className="mt-0.5 size-4 shrink-0 accent-ink"
+        />
+        <span>
+          {t.builderMayWrite}
+          <span className="block text-[12px] text-muted">{t.builderMayWriteHelp}</span>
+        </span>
+      </label>
       {notice && <span role="status" className="text-[13px] text-ink-2">{notice}</span>}
       {error && <span role="alert" className="text-[13px] text-danger">{error}</span>}
       <div className="flex flex-wrap gap-2">

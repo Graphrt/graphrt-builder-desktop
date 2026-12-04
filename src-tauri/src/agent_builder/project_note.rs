@@ -40,6 +40,8 @@ pub(super) fn without_file_sentences(reply: &str) -> String {
     for (start, end) in [
         ("I kept the long SQL and instructions", "Open the Source tab to read them."),
         ("SQL dan instruksi yang panjang saya simpan", "Buka tab Sumber untuk membacanya."),
+        ("This change is saved in the app only", "files in that folder."),
+        ("Perubahan ini hanya tersimpan di aplikasi", "berkas di folder itu."),
     ] {
         if let Some(from) = text.find(start) {
             if let Some(to) = text[from..].find(end) {
@@ -103,6 +105,25 @@ pub(super) fn changed_files_sentence(files: &[ChangedFile], language: Language) 
             format!("Files changed: {}{rest}.", listed.join(", "))
         }
     }
+}
+
+/// A change to an imported project stays in the app until the person lets the builder change the
+/// folder's files.
+pub(super) fn app_only_note(language: Language) -> String {
+    match language {
+        Language::Indonesian => "Perubahan ini hanya tersimpan di aplikasi; folder project kamu tidak diubah. Centang \
+                                 izin di halaman agent ini kalau builder boleh mengubah berkas di folder itu."
+            .to_owned(),
+        Language::English | Language::Unknown => "This change is saved in the app only; your project folder is not \
+                                                   changed. Tick the permission on this agent's page if the builder may \
+                                                   change the files in that folder."
+            .to_owned(),
+    }
+}
+
+/// Part of [`app_only_note`] in either language, to see that it was said already.
+pub(super) fn said_app_only(reply: &str) -> bool {
+    reply.contains("project folder is not changed") || reply.contains("folder project kamu tidak diubah")
 }
 
 /// The folder was edited while the change was made: it was left as the person had it.
@@ -173,6 +194,15 @@ mod tests {
         let many: Vec<ChangedFile> =
             (0..6).map(|n| changed(&format!("metrics/q{n}.sql"), FileChange::Changed)).collect();
         assert!(changed_files_sentence(&many, Language::English).contains("and 2 more"));
+    }
+
+    #[test]
+    fn the_app_only_note_is_said_once_and_kept_out_of_the_chat_context() {
+        let english = app_only_note(Language::English);
+        assert!(said_app_only(&english) && said_app_only(&app_only_note(Language::Indonesian)));
+        assert!(!said_app_only("I changed the query."));
+        assert_eq!(without_file_sentences(&format!("Done. {english}")), "Done.");
+        assert_eq!(without_file_sentences(&format!("Siap. {}", app_only_note(Language::Indonesian))), "Siap.");
     }
 
     #[test]

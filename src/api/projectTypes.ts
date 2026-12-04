@@ -95,6 +95,8 @@ export interface AgentProject {
   /** RFC 3339 time of the last read of the folder. */
   readAt: string
   folderExists: boolean
+  /** The person let the builder change the files of this folder when a change is asked for in the chat. */
+  builderMayWrite: boolean
 }
 
 /** What preparing a plugin's Python environment did. */

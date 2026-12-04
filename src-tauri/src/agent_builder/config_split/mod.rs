@@ -240,8 +240,54 @@ fn nodes(document: &Json) -> Option<&Vec<Json>> {
     document.get("graph")?.get("nodes")?.as_array()
 }
 
+/// What a slot holds: the text itself, or the `file:` that names it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    Text,
+    Reference,
+}
+
 /// Every text that may become a file, in document order.
 fn slots(document: &Json) -> Result<Vec<Slot>, SplitError> {
+    slots_holding(document, Holds::Text)
+}
+
+/// A text of a document, or the file it was read from, with the place it has in the document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentSlot {
+    /// The place, stable across revisions (`step/query/name`, `step/prompt/system/0`).
+    pub key: String,
+    pub kind: FileKind,
+    /// JSON pointer to the object that holds it.
+    pub owner: String,
+    /// The text, or for [`reference_slots`] the `file:` as written.
+    pub value: String,
+}
+
+/// Every text written in the document itself (of any size), with its place.
+///
+/// # Errors
+/// [`SplitError::NotAWorkflow`].
+pub fn text_slots(document: &Json) -> Result<Vec<DocumentSlot>, SplitError> {
+    Ok(slots_holding(document, Holds::Text)?.into_iter().map(DocumentSlot::from).collect())
+}
+
+/// Every text the document reads from a file (`file:`), with its place; `value` is the reference as
+/// written.
+///
+/// # Errors
+/// [`SplitError::NotAWorkflow`].
+pub fn reference_slots(document: &Json) -> Result<Vec<DocumentSlot>, SplitError> {
+    Ok(slots_holding(document, Holds::Reference)?.into_iter().map(DocumentSlot::from).collect())
+}
+
+impl From<Slot> for DocumentSlot {
+    fn from(slot: Slot) -> Self {
+        Self { key: slot.key, kind: slot.kind, owner: slot.owner, value: slot.text }
+    }
+}
+
+fn slots_holding(document: &Json, holds: Holds) -> Result<Vec<Slot>, SplitError> {
     let nodes = nodes(document).ok_or(SplitError::NotAWorkflow)?;
     let mut found = Vec::new();
     let mut seen_ids: BTreeMap<String, usize> = BTreeMap::new();
@@ -256,15 +302,15 @@ fn slots(document: &Json) -> Result<Vec<Slot>, SplitError> {
         let place = if *count == 1 { id.to_owned() } else { format!("{id}#{count}") };
         let kind = config.get("type").and_then(Json::as_str).or_else(|| node.get("type").and_then(Json::as_str));
         if kind == Some(SQL_NODE_KIND) {
-            sql_slots(config, &config_at, &place, id, &mut found);
+            sql_slots(config, &config_at, &place, id, holds, &mut found);
         }
-        prompt_slots(config, &config_at, &place, id, &mut found);
+        prompt_slots(config, &config_at, &place, id, holds, &mut found);
     }
     Ok(found)
 }
 
-fn sql_slots(config: &Json, config_at: &str, place: &str, id: &str, found: &mut Vec<Slot>) {
-    if let (Some(text), false) = (config.get("sql").and_then(Json::as_str), config.get("file").is_some()) {
+fn sql_slots(config: &Json, config_at: &str, place: &str, id: &str, holds: Holds, found: &mut Vec<Slot>) {
+    if let Some(text) = sql_value(config, holds) {
         found.push(Slot {
             owner: config_at.to_owned(),
             key: format!("{place}/sql"),
@@ -277,9 +323,7 @@ fn sql_slots(config: &Json, config_at: &str, place: &str, id: &str, found: &mut 
     let Some(queries) = config.get("queries").and_then(Json::as_array) else { return };
     let mut seen_names: BTreeMap<String, usize> = BTreeMap::new();
     for (position, query) in queries.iter().enumerate() {
-        let Some(text) = query.get("sql").and_then(Json::as_str).filter(|_| query.get("file").is_none()) else {
-            continue;
-        };
+        let Some(text) = sql_value(query, holds) else { continue };
         let name = query.get("name").and_then(Json::as_str).filter(|name| !name.trim().is_empty());
         let label = name.map(str::to_owned).unwrap_or_else(|| format!("query{}", position + 1));
         let count = seen_names.entry(label.clone()).or_insert(0);
@@ -296,7 +340,7 @@ fn sql_slots(config: &Json, config_at: &str, place: &str, id: &str, found: &mut 
     }
 }
 
-fn prompt_slots(config: &Json, config_at: &str, place: &str, id: &str, found: &mut Vec<Slot>) {
+fn prompt_slots(config: &Json, config_at: &str, place: &str, id: &str, holds: Holds, found: &mut Vec<Slot>) {
     let mut push = |owner: String, key: String, stem: String, text: &str| {
         found.push(Slot { owner, key, kind: FileKind::Rule, fallback_stem: stem.clone(), stem, text: text.to_owned() });
     };
@@ -308,7 +352,7 @@ fn prompt_slots(config: &Json, config_at: &str, place: &str, id: &str, found: &m
                 let nth = per_role.entry(role.clone()).or_insert(0);
                 let this = *nth;
                 *nth += 1;
-                if let Some(text) = text_of(message) {
+                if let Some(text) = text_of(message, holds) {
                     let stem = match this {
                         0 => format!("{id}-{role}"),
                         n => format!("{id}-{role}-{}", n + 1),
@@ -323,7 +367,7 @@ fn prompt_slots(config: &Json, config_at: &str, place: &str, id: &str, found: &m
             }
         }
         Some(message @ Json::Object(_)) => {
-            if let Some(text) = text_of(message) {
+            if let Some(text) = text_of(message, holds) {
                 let role = message.get("role").and_then(Json::as_str).unwrap_or("message");
                 push(
                     format!("{config_at}/prompt_template"),
@@ -336,19 +380,32 @@ fn prompt_slots(config: &Json, config_at: &str, place: &str, id: &str, found: &m
         _ => {}
     }
     if let Some(message) = config.get("revise").and_then(|revise| revise.get("message")) {
-        if let Some(text) = text_of(message) {
+        if let Some(text) = text_of(message, holds) {
             push(format!("{config_at}/revise/message"), format!("{place}/revise"), format!("{id}-revise"), text);
         }
     }
 }
 
-/// The `text` of a message that holds its text itself (not a `file`, not a bare string).
-fn text_of(message: &Json) -> Option<&str> {
+/// The `text` of a message that holds its text itself (not a `file`, not a bare string); for
+/// [`Holds::Reference`] its `file` (when it has no `text`).
+fn text_of(message: &Json, holds: Holds) -> Option<&str> {
     let fields = message.as_object()?;
-    if fields.contains_key("file") {
-        return None;
+    match holds {
+        Holds::Text if fields.contains_key("file") => None,
+        Holds::Text => fields.get("text")?.as_str(),
+        Holds::Reference if fields.contains_key("text") => None,
+        Holds::Reference => fields.get("file")?.as_str(),
     }
-    fields.get("text")?.as_str()
+}
+
+/// The `sql` of a step or query that holds its SQL itself; for [`Holds::Reference`] its `file`.
+fn sql_value(spec: &Json, holds: Holds) -> Option<&str> {
+    match holds {
+        Holds::Text if spec.get("file").is_some() => None,
+        Holds::Text => spec.get("sql")?.as_str(),
+        Holds::Reference if spec.get("sql").is_some() => None,
+        Holds::Reference => spec.get("file")?.as_str(),
+    }
 }
 
 /// The places (`step/query/name`, `step/prompt/system/0`) of texts that pass the thresholds and

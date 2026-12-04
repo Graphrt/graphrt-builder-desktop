@@ -220,6 +220,22 @@ pub async fn read_agent_file(state: State<'_, AppState>, agent_id: String, path:
     run_blocking(move || crate::projects::built::read_file(&db, &agent_id, &path)).await
 }
 
+/// The person's tick on an imported agent's page: the builder may (or may not) change the files of
+/// its project folder when a change is asked for in the chat. Returns the project as it is now.
+#[crate::host::command]
+pub async fn set_builder_writes(
+    state: State<'_, AppState>,
+    agent_id: String,
+    allowed: bool,
+) -> AppResult<Option<AgentProject>> {
+    let db = state.db.clone();
+    run_blocking(move || {
+        crate::projects::write_back::set_allowed(&db, &agent_id, allowed)?;
+        crate::projects::agent_project(&db, &agent_id)
+    })
+    .await
+}
+
 /// "Reload from folder": reads the folder now (a changed file becomes a new version) and,
 /// when the person approved it, installs the plugins whose files changed again. Returns the
 /// project as it is now.
