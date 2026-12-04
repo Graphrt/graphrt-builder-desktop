@@ -124,6 +124,20 @@ fn create_private_dir_all(path: &Path) -> std::io::Result<()> {
 }
 
 /// What the installed graphrt tools say the online copy carries and runs.
+/// The lookup tables (`config/*.csv`) the online copy and the helpers it takes along read as
+/// files, sorted, each once: the one thing of an imported or built project that cannot go online
+/// (SQL and rules are in the saved workflow).
+fn config_files_of(online: &Agent, helpers: &[Agent]) -> Vec<String> {
+    let mut files = std::collections::BTreeSet::new();
+    for agent in std::iter::once(online).chain(helpers) {
+        // A workflow that does not parse has no tables: the checks that read it say so.
+        if let Ok(document) = serde_saphyr::from_str::<serde_json::Value>(&agent.flow_yaml) {
+            files.extend(crate::projects::workflows::static_config_tables(&document));
+        }
+    }
+    files.into_iter().collect()
+}
+
 fn online_support(abilities: &cli::CliAbilities) -> OnlineSupport {
     let builds = |provider: crate::credentials::ModelProvider| {
         abilities.env_model_providers.iter().any(|name| name == provider.registry_name())
@@ -1331,6 +1345,7 @@ impl DeployService {
                 })
                 .collect(),
             uses_knowledge: summary.steps.iter().any(|step| step.node_type == "knowledge-retrieval"),
+            config_files: config_files_of(&online_copy, &helpers),
             keys: keys
                 .iter()
                 // Keys of providers being switched away from are not needed; local providers have none.
@@ -2697,6 +2712,11 @@ impl DeployService {
     fn refuse_what_cannot_go(&self, agent: &Agent, provider: DeployProvider) -> AppResult<()> {
         let abilities = self.cli_abilities();
         let online = self.online_agent(agent)?;
+        let (helpers, _) = self.helpers_or_problem(&online)?;
+        let config_files = config_files_of(&online, &helpers);
+        if !config_files.is_empty() {
+            return Err(AppError::InvalidInput(compatibility::config_files_sentence(&config_files)));
+        }
         let asks_helpers = !crate::agent_graph::abilities::listed_helpers(&online.flow_yaml)?.is_empty();
         let uses_abilities = asks_helpers
             || self.remembers_online(agent)?

@@ -2700,3 +2700,65 @@ esac"#,
         .collect();
     assert!(labels.is_empty() || labels.contains(&"v2".to_owned()), "{labels:?}");
 }
+
+/// `duckdb.query` known as a catalog plugin (as the app knows it), for as long as the guard lives.
+async fn duckdb_in_the_catalog() -> impl Drop {
+    struct Unpublish(#[allow(dead_code)] tokio::sync::MutexGuard<'static, ()>);
+    impl Drop for Unpublish {
+        fn drop(&mut self) {
+            crate::plugins::active::publish_catalog(None);
+        }
+    }
+    let lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(crate::plugins::tests::report_catalog())));
+    Unpublish(lock)
+}
+
+/// A project agent: the SQL is in the saved workflow (it goes online), and `tables:` reads
+/// `config/markets.csv` from the project folder (it cannot: `graphrt serve` does not unpack the
+/// files of an agent file, checked with the v0.12.1 tools).
+fn flow_with_duckdb(tables: &str) -> String {
+    format!(
+        "name: markets\ngraph:\n  nodes:\n    - id: start\n      type: start\n    - id: mix\n      type: duckdb.query\n      \
+         tables: {tables}\n      sql: SELECT region, count(*) AS n FROM markets GROUP BY region\n    - id: end\n      type: end\n  \
+         edges:\n    - {{ source: start, target: mix }}\n    - {{ source: mix, target: end }}\n"
+    )
+}
+
+#[tokio::test]
+async fn an_agent_with_a_lookup_table_file_is_told_it_cannot_go_online_and_the_deploy_refuses() {
+    let _catalog = duckdb_in_the_catalog().await;
+    let harness = harness(&flow_with_duckdb("{ markets: config/markets.csv }"));
+
+    let report = harness.service.check_compatibility(&harness.agent, &[], false).unwrap();
+
+    let item = report.items.iter().find(|item| item.id == "config-files").expect("the lookup table is named");
+    assert_eq!(item.level, CompatibilityLevel::Blocker);
+    assert!(item.detail.contains("config/markets.csv") && item.detail.contains("works as before on this computer"));
+    assert!(!report.ready);
+    // The deploy checks again when it goes (a report made earlier said ready), in the same words, before anything is written.
+    let released = harness.db.released_agent(&harness.agent.id).unwrap();
+    let refused = harness.service.refuse_what_cannot_go(&released, DeployProvider::Fly);
+    assert!(
+        matches!(&refused, Err(AppError::InvalidInput(message)) if message.contains("config/markets.csv") && message.contains("can't take such files")),
+        "{refused:?}"
+    );
+    assert!(harness.db.get_deployment(&harness.agent.id).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn sql_in_the_workflow_and_rows_from_earlier_steps_go_online_unlike_lookup_table_files() {
+    let _catalog = duckdb_in_the_catalog().await;
+    for tables in ["{ markets: { rows: \"{{#start.rows#}}\" } }", "{ markets: data/sales.csv }"] {
+        let harness = harness(&flow_with_duckdb(tables));
+        let report = harness.service.check_compatibility(&harness.agent, &[], false).unwrap();
+        assert!(report.items.iter().all(|item| item.id != "config-files"), "{tables}: {report:?}");
+        let released = harness.db.released_agent(&harness.agent.id).unwrap();
+        // Not refused for a lookup table (the tools may still be missing for other reasons).
+        let refused = harness.service.refuse_what_cannot_go(&released, DeployProvider::Fly);
+        assert!(
+            !matches!(&refused, Err(AppError::InvalidInput(message)) if message.contains("lookup table")),
+            "{refused:?}"
+        );
+    }
+}
