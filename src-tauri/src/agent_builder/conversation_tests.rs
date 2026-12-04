@@ -232,3 +232,83 @@ async fn the_latest_chat_messages_go_with_a_short_reply() {
     assert!(request.contains("Builder: Mau saya hapus teks template itu dari sapaan?"), "{request}");
     assert!(request.contains("Person: kok sapaannya gini"), "{request}");
 }
+
+const APPROVAL_LOOP: &str = include_str!("../../fixtures/flows/approval_loop.yaml");
+const CAFE_REQUEST: &str = "Find cafes in Bandar Lampung on Google Maps, get their name and phone number, \
+                            then send each one a WhatsApp message offering our catering menu";
+
+fn cafe_agent(db: &Database) -> Agent {
+    db.create_agent(NewAgent {
+        name: "Cafe offers".into(),
+        kind: AgentKind::Task,
+        description: CAFE_REQUEST.into(),
+        flow_yaml: APPROVAL_LOOP.into(),
+    })
+    .unwrap()
+}
+
+/// The cafe flow without its question before the search: valid, but one approval short.
+fn cafe_flow_without_the_search_question() -> String {
+    let start = APPROVAL_LOOP.find("    - id: confirm_search").unwrap();
+    let end = APPROVAL_LOOP.find("    - id: find_cafes").unwrap();
+    let without_node = format!("{}{}", &APPROVAL_LOOP[..start], &APPROVAL_LOOP[end..]);
+    let edited = without_node.replace(
+        "    - { source: start, target: confirm_search }\n    - { source: confirm_search, target: find_cafes, handle: search }\n",
+        "    - { source: start, target: find_cafes }\n",
+    );
+    assert_ne!(edited, without_node, "the fixture edit did not apply");
+    edited
+}
+
+fn cafe_flow_retitled() -> String {
+    APPROVAL_LOOP.replace("title: Send the WhatsApp message", "title: Send the WhatsApp text")
+}
+
+#[tokio::test]
+async fn an_approval_the_message_did_not_ask_to_remove_is_put_back() {
+    let db = Database::open_in_memory().unwrap();
+    let agent = cafe_agent(&db);
+    let (mock, builder) = builder_replaying(vec![
+        format!("I removed the approval step.\n```yaml\n{}```\n", cafe_flow_without_the_search_question()),
+        format!("I kept the approval.\n```yaml\n{}```\n", cafe_flow_retitled()),
+    ]);
+
+    let result =
+        revise_agent_with_model(&db, &builder, &agent.id, "Write the message in English", &|_| {}).await.unwrap();
+
+    assert!(result.agent.flow_yaml.contains("id: confirm_search"), "the approval is back");
+    assert_eq!(result.agent.current_version, 2);
+    assert_eq!(mock.requests().len(), 2, "one repair call, no more");
+    let first = user_message(&mock, 0);
+    assert!(first.contains("approval steps"), "the request names the approvals that stay: {first}");
+    assert!(mock.requests()[1].messages.last().unwrap().text().contains("dropped the approval"));
+}
+
+#[tokio::test]
+async fn a_change_that_still_drops_an_approval_saves_nothing_and_says_why() {
+    let db = Database::open_in_memory().unwrap();
+    let agent = cafe_agent(&db);
+    let without = format!("Done.\n```yaml\n{}```\n", cafe_flow_without_the_search_question());
+    let (_mock, builder) = builder_replaying(vec![without.clone(), without]);
+
+    let result =
+        revise_agent_with_model(&db, &builder, &agent.id, "Write the message in English", &|_| {}).await.unwrap();
+
+    assert_eq!(result.agent.current_version, 1);
+    assert_eq!(result.agent.flow_yaml, APPROVAL_LOOP);
+    assert!(result.explanation.starts_with("The change was not made"), "{}", result.explanation);
+}
+
+#[tokio::test]
+async fn a_message_that_asks_to_remove_the_approval_may_drop_it() {
+    let db = Database::open_in_memory().unwrap();
+    let agent = cafe_agent(&db);
+    let (mock, builder) =
+        builder_replaying(vec![format!("Removed.\n```yaml\n{}```\n", cafe_flow_without_the_search_question())]);
+
+    let result = revise_agent_with_model(&db, &builder, &agent.id, "Remove the approval step", &|_| {}).await.unwrap();
+
+    assert_eq!(result.agent.current_version, 2);
+    assert!(!result.agent.flow_yaml.contains("id: confirm_search"));
+    assert_eq!(mock.requests().len(), 1);
+}

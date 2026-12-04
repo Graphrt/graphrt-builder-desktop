@@ -12,7 +12,7 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 ### Fixed
 
 - **The builder remembers what you asked for**: each agent keeps a short list of what you asked when you built it (when it runs, how many items, the style of what it writes, where the data comes from, how it sends) and every chat change is told it, so the schedule, the amount and the style no longer drop out after a few revisions. A requirement changes only when you change it, and the reply says which one. The agent's language is part of that list: it comes from how you wrote the job and changes only when you ask for another language by name.
-- **A question or a complaint in the builder chat is answered, not turned into a change**: "why does it say this?" or "what is this file for?" gets an answer, or a question back, and the agent stays as it is. A change touches only what you asked for, and a short reply such as "yes" is read against the latest messages of the chat.
+- **A question or a complaint in the builder chat is answered, not turned into a change**: "why does it say this?" or "what is this file for?" gets an answer, or a question back, and the agent stays as it is. A change touches only what you asked for: an approval step or an input you did not ask to remove is put back, and when it cannot be kept the change is not made and the reply says why. The builder no longer asks what your example files or the inputs of a run already answer. A short reply such as "yes" is read against the latest messages of the chat.
 
 ## [0.3.3] - 2026-12-04
 

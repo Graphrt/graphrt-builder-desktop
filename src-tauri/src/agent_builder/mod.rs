@@ -49,6 +49,7 @@ mod guided;
 pub mod history;
 mod input_files;
 mod intent;
+mod keep;
 mod kind;
 mod language;
 mod live;
@@ -475,8 +476,13 @@ pub(crate) async fn revise_agent_with_model(
     // An agent drafted from a plan is changed by changing the plan; anything else, and a
     // change that gets no usable plan, is revised as a whole document. A plan has no place
     // for example files, so an agent built with files is revised in full, like its build.
+    // The approvals and inputs the agent has stay unless the message asks to remove them.
+    let kept = keep::KeptParts::of(&before);
     let standing_notes: Vec<String> =
-        [brief.prompt_note(&agent.description, false), recent_chat.clone()].into_iter().flatten().collect();
+        [brief.prompt_note(&agent.description, false), kept.prompt_note(), recent_chat.clone()]
+            .into_iter()
+            .flatten()
+            .collect();
     let guided_draft = if files.is_none() && guided::takes_guided_path(&builder.choice, agent.kind) {
         guided::revise(builder, &agent, instruction, &trusted_hosts, change_language, &standing_notes, on_progress)
             .await?
@@ -489,7 +495,7 @@ pub(crate) async fn revise_agent_with_model(
             // The example files' names count as job words, as in the build.
             let file_names = files.as_ref().map(|files| files.file_names.join(" ")).unwrap_or_default();
             let job = format!("{}\n{instruction}\n{file_names}", agent.description);
-            let messages = vec![
+            let mut messages = vec![
                 Message::system(prompt::revision_system_prompt(
                     &builder.choice,
                     &saved_secret_names(db),
@@ -506,6 +512,7 @@ pub(crate) async fn revise_agent_with_model(
                     ),
                     [
                         brief.prompt_note(&agent.description, true),
+                        kept.prompt_note(),
                         recent_chat.clone(),
                         data_source::answer_note(answered_source),
                         crate::plugins::plugin_note_for_job(&job),
@@ -534,10 +541,30 @@ pub(crate) async fn revise_agent_with_model(
                 language: change_language,
                 unchanged: Some(&agent.flow_yaml),
             };
-            let drafted = draft_until_valid(builder, messages, on_progress, "Updating the steps", context).await;
-            explained_failure(drafted, builder, instruction, change_language).await?
+            let drafted =
+                draft_until_valid(builder, messages.clone(), on_progress, "Updating the steps", context).await;
+            let mut draft = explained_failure(drafted, builder, instruction, change_language).await?;
+            // An approval or an input the message did not ask to remove is put back, once.
+            let dropped = keep::dropped_without_being_asked(&kept, &draft.summary, instruction);
+            if draft.answer.is_none() && !dropped.is_empty() {
+                messages.push(Message::assistant(draft.reply.clone()));
+                messages.push(Message::user(keep::restore_request(&dropped)));
+                report(on_progress, BuildStage::Repairing, "Putting back what was not asked to go");
+                if let Ok(restored) =
+                    draft_until_valid(builder, messages, on_progress, "Updating the steps", context).await
+                {
+                    draft = restored;
+                }
+            }
+            draft
         }
     };
+    // Still dropped (or dropped on the guided path): nothing is saved, and the person is told.
+    let dropped = keep::dropped_without_being_asked(&kept, &draft.summary, instruction);
+    if draft.answer.is_none() && !dropped.is_empty() {
+        save_brief_if_changed(db, agent_id, &brief_before, &brief);
+        return Ok(answered(agent, keep::cannot_keep_sentence(&dropped, change_language), change_language));
+    }
     // The model chose to answer: the agent stays as it is.
     if let Some(answer) = draft.answer {
         save_brief_if_changed(db, agent_id, &brief_before, &brief);

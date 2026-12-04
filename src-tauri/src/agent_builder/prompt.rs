@@ -119,8 +119,9 @@ Questions:
 send through, which of two plugins, a key or account a step needs and where to get it, which file holds which \
 data, which template or deck, the narrative's rules or language, which brands, stores or period): at most 3 \
 short questions in the person's language, one per line. Still build the whole agent with sensible defaults and \
-say in the sentences above that they can answer here to adjust it. Leave out the Questions part when nothing is \
-missing>
+say in the sentences above that they can answer here to adjust it. Never ask what the attached example files \
+already show (sheets, columns, marks) or what the person types at each run through a start input (a month, a \
+brand, a place): read it from them. Leave out the Questions part when nothing is missing>
 Agent name: <2 to 5 plain words naming the agent, written like a title for a person, e.g. \
 Cafe Offers in Bandar Lampung; never snake_case or kebab-case>
 ```yaml
@@ -134,7 +135,7 @@ or delivers), other. Only what the request says; leave out a key it does not men
 
 const REVISION_REPLY_FORMAT: &str = "\
 Start with one or two short sentences, in plain words for a non-programmer, saying what you changed (no \
-markdown); when the change leaves something open (which channel, a key a step needs), ask it there too. Then reply with the complete updated workflow document inside one ```yaml fence and nothing else. \
+markdown); when the change leaves something open (which channel, a key a step needs), ask it there too (never what the attached files or the start inputs already answer). Then reply with the complete updated workflow document inside one ```yaml fence and nothing else. \
 Keep the ids of steps you do not change, and change only what the request needs: do not rewrite, rename, translate \
 or reorder anything the person did not mention, and keep their language settings as they are. Existing model nodes keep their model unless \
 the request is about the model; new model nodes follow the model rule above.\n\
