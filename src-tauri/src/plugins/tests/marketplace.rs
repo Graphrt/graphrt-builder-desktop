@@ -8,11 +8,11 @@ use super::*;
 
 pub(super) const MARKET: &str = "https://market.example.test";
 
-fn sha_hex(bytes: &[u8]) -> String {
+pub(super) fn sha_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn sign_with_comment(bytes: &[u8], comment: &str) -> String {
+pub(super) fn sign_with_comment(bytes: &[u8], comment: &str) -> String {
     let pair = &*TEST_CATALOG_KEY_PAIR;
     minisign::sign(Some(&pair.pk), &pair.sk, bytes, Some(comment), None).unwrap().into_string()
 }
@@ -51,12 +51,12 @@ fn entry(version: &str) -> serde_json::Value {
     index["plugins"][0].clone()
 }
 
-pub(super) struct Published {
-    pub(super) statements: Vec<(String, String)>,
+pub(crate) struct Published {
+    pub(crate) statements: Vec<(String, String)>,
 }
 
 /// Serves a marketplace with these plugin versions (`stable` = the last one), `seq` and yanked versions.
-pub(super) fn publish_marketplace(fixture: &Fixture, versions: &[&str], seq: u64, yanked: &[&str]) -> Published {
+pub(crate) fn publish_marketplace(fixture: &Fixture, versions: &[&str], seq: u64, yanked: &[&str]) -> Published {
     publish_marketplace_with(fixture, versions, seq, yanked, None)
 }
 
@@ -121,7 +121,7 @@ fn serve_list(fixture: &Fixture, statements: &[(String, String)]) {
     );
 }
 
-pub(super) fn marketplace_service(fixture: &Fixture) -> PluginService {
+pub(crate) fn marketplace_service(fixture: &Fixture) -> PluginService {
     fixture.restarted().with_marketplace(MARKET)
 }
 

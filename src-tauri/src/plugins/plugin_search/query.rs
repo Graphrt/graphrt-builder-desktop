@@ -36,7 +36,7 @@ static NUMBER: LazyLock<Regex> = LazyLock::new(|| pattern(r"\+?\d[\d ().\-]{4,}\
 /// characters (cut at a word when it can be). Empty when nothing is left.
 ///
 /// @example `kirim ke budi@mail.com isi /home/budi/data.csv` becomes `kirim ke isi`
-pub(super) fn condense(text: &str) -> String {
+pub(crate) fn condense(text: &str) -> String {
     let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     let text = LONG_QUOTE.replace_all(&text, " ");
     let text = URL.replace_all(&text, " ");

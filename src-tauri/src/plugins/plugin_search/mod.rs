@@ -23,7 +23,7 @@
 
 mod breaker;
 mod cache;
-mod query;
+pub(super) mod query;
 mod verify;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,6 +60,9 @@ pub(crate) enum SearchSource {
 }
 
 /// One plugin that fits the request.
+// `version`, `score` and `reason` are for showing why a plugin was suggested; the prompts use the
+// order only (a score depends on the model and changes when it does).
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(crate) struct PluginHit {
     pub name: String,
@@ -123,6 +126,7 @@ enum Setback {
 impl PluginService {
     /// Switches the marketplace search on or off (the person's privacy choice). Off, the
     /// search never leaves the computer: [`PluginService::search_plugins`] answers locally.
+    #[allow(dead_code)] // the privacy setting that calls it comes with the docs change
     pub(crate) fn set_plugin_search_enabled(&self, enabled: bool) {
         self.plugin_search.enabled.store(enabled, Ordering::SeqCst);
     }
@@ -260,28 +264,38 @@ impl PluginService {
     /// The word matchers over the installed plugins and the saved catalog.
     fn local_hits(&self, request: &str, k: usize) -> Vec<PluginHit> {
         let snapshot = self.snapshot();
-        let catalog = active::current_catalog();
-        let mut names = job_match::ranked_names(request, &snapshot.plugins, catalog.as_deref(), k);
-        if let Some(catalog) = catalog.as_deref() {
-            for name in prompt_guide::named_catalog_names(catalog, request) {
-                if !names.contains(&name) {
-                    names.push(name);
-                }
+        local_hits(request, &snapshot.plugins, active::current_catalog().as_deref(), k)
+    }
+}
+
+/// The plugins whose words fit `request`, best first, at most `k`: the offline stand-in for the
+/// marketplace search (`job_match`, then the plugins `named_by_job` picks).
+pub(crate) fn local_hits(
+    request: &str,
+    installed: &[super::host::PluginState],
+    catalog: Option<&super::models::CatalogIndex>,
+    k: usize,
+) -> Vec<PluginHit> {
+    let mut names = job_match::ranked_names(request, installed, catalog, k);
+    if let Some(catalog) = catalog {
+        for name in prompt_guide::named_catalog_names(catalog, request) {
+            if !names.contains(&name) {
+                names.push(name);
             }
         }
-        names.truncate(k);
-        names
-            .into_iter()
-            .map(|name| {
-                let entry = catalog.as_deref().and_then(|catalog| catalog.plugins.iter().find(|p| p.name == name));
-                PluginHit {
-                    version: entry.map(|entry| entry.version.clone()),
-                    entry: entry.cloned(),
-                    name,
-                    score: None,
-                    reason: None,
-                }
-            })
-            .collect()
     }
+    names.truncate(k);
+    names
+        .into_iter()
+        .map(|name| {
+            let entry = catalog.and_then(|catalog| catalog.plugins.iter().find(|plugin| plugin.name == name));
+            PluginHit {
+                version: entry.map(|entry| entry.version.clone()),
+                entry: entry.cloned(),
+                name,
+                score: None,
+                reason: None,
+            }
+        })
+        .collect()
 }

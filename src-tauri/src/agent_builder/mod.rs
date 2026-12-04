@@ -289,8 +289,15 @@ pub(crate) async fn build_agent_with_model(
             // The example files' names count as job words: `transactions.csv` picks the report guide.
             let job = [description.to_owned(), file_structure::example_file_names(&request.example_files).join(" ")]
                 .join(" ");
+            // Only the request goes to the plugin search, never the file names.
+            let plugins = crate::plugins::plugin_prompt::for_builder(description, &job, &[]).await;
             let messages = vec![
-                Message::system(prompt::build_system_prompt(&builder.choice, &saved_secret_names(db), &job)),
+                Message::system(prompt::build_system_prompt(
+                    &builder.choice,
+                    &saved_secret_names(db),
+                    &job,
+                    &plugins.guide,
+                )),
                 Message::user(with_notes(
                     prompt::build_request(
                         description,
@@ -302,7 +309,7 @@ pub(crate) async fn build_agent_with_model(
                         channels::request_note(&channel_choices),
                         no_sending.then(data_source::no_sending_note),
                         data_source::request_note(source),
-                        crate::plugins::plugin_note_for_job(&job),
+                        plugins.note.clone(),
                     ],
                 )),
             ];
@@ -498,6 +505,14 @@ pub(crate) async fn revise_agent_with_model(
             // The example files' names count as job words, as in the build.
             let file_names = files.as_ref().map(|files| files.file_names.join(" ")).unwrap_or_default();
             let job = format!("{}\n{instruction}\n{file_names}", agent.description);
+            // The change comes first: the plugin search reads only its first 300 characters.
+            let search_text = format!("{instruction}\n{}", agent.description);
+            let plugins = crate::plugins::plugin_prompt::for_builder(
+                &search_text,
+                &job,
+                &prompt::plugin_names_in(&agent.flow_yaml),
+            )
+            .await;
             let mut messages = vec![
                 Message::system(prompt::revision_system_prompt(
                     &builder.choice,
@@ -505,6 +520,7 @@ pub(crate) async fn revise_agent_with_model(
                     &trusted_hosts,
                     job.trim_end(),
                     &agent.flow_yaml,
+                    &plugins.guide,
                 )),
                 Message::user(with_notes(
                     prompt::revision_request(
@@ -518,7 +534,7 @@ pub(crate) async fn revise_agent_with_model(
                         kept.prompt_note(),
                         recent_chat.clone(),
                         data_source::answer_note(answered_source),
-                        crate::plugins::plugin_note_for_job(&job),
+                        plugins.note.clone(),
                         sql_help::repair_note(
                             instruction,
                             &agent.flow_yaml,

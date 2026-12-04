@@ -16,6 +16,8 @@ use super::models::CatalogIndex;
 static ACTIVE_SNAPSHOT: RwLock<Option<SharedSnapshot>> = RwLock::new(None);
 /// The last catalog the app's service fetched or read from its saved copy:
 /// the builder prompt lists its plugins and drafts may use their node kinds.
+/// The service the builder asks which plugins fit a job (see `plugin_prompt`).
+static ACTIVE_SEARCH: RwLock<Option<Arc<super::PluginService>>> = RwLock::new(None);
 static ACTIVE_CATALOG: RwLock<Option<Arc<CatalogIndex>>> = RwLock::new(None);
 
 /// Replaces the published snapshot (`None` clears it).
@@ -54,6 +56,22 @@ pub(crate) fn publish_catalog(catalog: Option<Arc<CatalogIndex>>) {
     match ACTIVE_CATALOG.write() {
         Ok(mut slot) => *slot = catalog,
         Err(poisoned) => *poisoned.into_inner() = catalog,
+    }
+}
+
+/// Makes `service` the one the builder searches plugins with.
+pub(crate) fn publish_search(service: Option<Arc<super::PluginService>>) {
+    match ACTIVE_SEARCH.write() {
+        Ok(mut slot) => *slot = service,
+        Err(poisoned) => *poisoned.into_inner() = service,
+    }
+}
+
+/// The service the builder searches plugins with, if the app published one.
+pub(crate) fn current_search() -> Option<Arc<super::PluginService>> {
+    match ACTIVE_SEARCH.read() {
+        Ok(slot) => slot.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
     }
 }
 
