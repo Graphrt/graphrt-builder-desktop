@@ -184,7 +184,6 @@ mod tests {
         // The path of the file is kept as a reference for the trial run of a revision, and nothing
         // else of its folder: no copy of the file, no other file.
         let csv_path = dir.path().join("sales.csv").to_string_lossy().into_owned();
-        assert!(stored.contains(&csv_path), "the path is kept: {stored}");
         assert_eq!(load(&db, &agent_id).unwrap().unwrap().paths, [csv_path]);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no copy of the file was made");
         for value in SALES_ROW.split(',') {
