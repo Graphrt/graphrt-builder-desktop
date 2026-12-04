@@ -219,7 +219,7 @@ pub(super) async fn revise(
         Message::user(prompt::revision_request(&current_plan_json, instruction, language, standing_notes)),
     ];
     let (new_plan, mut draft) = match planning.plan_until_valid(messages, "Updating the steps").await? {
-        Some(Planned::Ready(plan, draft)) => (plan, draft),
+        Some(Planned::Ready(plan, draft)) => (*plan, draft),
         // The model declined the change: the agent stays as it is and the reason is the answer.
         Some(Planned::Declined(reason)) => {
             let Ok(summary) = crate::flow::summarize_flow(&agent.flow_yaml) else { return Ok(None) };
@@ -247,7 +247,7 @@ pub(super) async fn revise(
 /// What asking for a plan came to.
 enum Planned {
     /// A plan that passed every check, and the draft made from it.
-    Ready(Plan, ValidDraft),
+    Ready(Box<Plan>, ValidDraft),
     /// The model made no change (revisions only) and says why.
     Declined(String),
 }
@@ -433,7 +433,7 @@ impl Planning<'_> {
                             output_tokens: estimate_tokens(reply.len()),
                         }),
                     });
-                    return Ok(Some(Planned::Ready(plan, valid_draft)));
+                    return Ok(Some(Planned::Ready(Box::new(plan), valid_draft)));
                 }
                 Err(problem) => problem,
             };
