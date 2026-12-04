@@ -511,3 +511,241 @@ async fn a_github_copy_with_an_installed_plugin_or_an_agent_is_kept() {
     assert!(root.join("graphrt.yaml").is_file());
     assert!(agent_project(&db, &agent.id).unwrap().unwrap().folder_exists);
 }
+
+// ---- SQL files and lookup tables (`duckdb.query` with `file:` and `config/*.csv`) ----
+
+const MIX: &str = "workflows/store-mix.yaml";
+
+/// A main workflow of the corner shop that reads the month's sales with the SQL of
+/// `metrics/store_share.sql`, joined with the lookup table `config/stores.csv`.
+fn with_store_mix(root: &Path, step: &str) {
+    let workflow = format!(
+        "version: \"1\"\nname: store-mix\ngraph:\n  nodes:\n    - id: start\n      type: start\n      variables:\n        \
+         - {{ variable: month, type: text-input, required: true }}\n{step}    - id: end\n      type: end\n      outputs:\n        \
+         - {{ variable: shares, value_selector: [mix, data, rows] }}\n  edges:\n    - {{ source: start, target: mix }}\n    \
+         - {{ source: mix, target: end }}\n"
+    );
+    std::fs::write(root.join(MIX), workflow).unwrap();
+}
+
+const SQL_STEP: &str =
+    "    - id: mix\n      type: duckdb.query\n      tables:\n        sales: data/sales.csv\n        \
+     stores: { path: config/stores.csv }\n      params: { month: \"{{#start.month#}}\" }\n      \
+     file: metrics/store_share.sql\n";
+
+const QUERIES_STEP: &str =
+    "    - id: mix\n      type: duckdb.query\n      tables:\n        sales: data/sales.csv\n        \
+     stores: config/stores.csv\n      params: { month: \"{{#start.month#}}\" }\n      queries:\n        \
+     - { name: shares, file: metrics/store_share.sql }\n      sql: SELECT * FROM shares\n";
+
+fn read_mix(root: &Path) -> AppResult<workflows::ReadProject> {
+    workflows::read_project(root, MIX, None, None)
+}
+
+#[test]
+fn a_sql_file_is_read_into_the_saved_workflow_like_a_prompt_file() {
+    let (_parent, root) = corner_shop();
+    // The plugin reads `file:` from the project folder (here the folder of graphrt.yaml).
+    with_store_mix(&root, SQL_STEP);
+
+    let read = read_mix(&root).unwrap();
+
+    assert!(read.main_yaml.contains("sum(s.amount) AS total"), "{}", read.main_yaml);
+    assert!(read.main_yaml.contains("a metric a reviewer reads as a file"), "the SQL comments stay");
+    assert!(!read.main_yaml.contains("metrics/store_share.sql"), "{}", read.main_yaml);
+    assert_eq!(read.sql_files, ["metrics/store_share.sql"]);
+    assert_eq!(read.config_files, ["config/stores.csv"]);
+    // The saved text is a valid workflow whose step holds `sql:` and no `file:`.
+    let document: serde_json::Value = serde_saphyr::from_str(&read.main_yaml).unwrap();
+    let step = &document["graph"]["nodes"][1];
+    assert!(step.get("file").is_none());
+    assert_eq!(
+        step["sql"].as_str().unwrap().trim_end(),
+        std::fs::read_to_string(root.join("metrics/store_share.sql")).unwrap().trim_end()
+    );
+}
+
+#[test]
+fn the_sql_file_of_a_named_query_is_read_in_too() {
+    let (_parent, root) = corner_shop();
+    with_store_mix(&root, QUERIES_STEP);
+
+    let read = read_mix(&root).unwrap();
+
+    let document: serde_json::Value = serde_saphyr::from_str(&read.main_yaml).unwrap();
+    let step = &document["graph"]["nodes"][1];
+    assert!(step["queries"][0]["sql"].as_str().unwrap().contains("share_percent"));
+    assert!(step["queries"][0].get("file").is_none());
+    assert_eq!(step["sql"], "SELECT * FROM shares", "the inline SQL of the step is untouched");
+    assert_eq!(read.sql_files, ["metrics/store_share.sql"]);
+}
+
+#[test]
+fn a_workflow_with_inline_sql_is_still_valid_and_read_as_it_is() {
+    let (_parent, root) = corner_shop();
+    let inline = "    - id: mix\n      type: duckdb.query\n      tables:\n        sales: data/sales.csv\n      \
+                  sql: SELECT store, sum(amount) AS total FROM sales GROUP BY store\n";
+    with_store_mix(&root, inline);
+    let written = std::fs::read_to_string(root.join(MIX)).unwrap();
+
+    let read = read_mix(&root).unwrap();
+
+    assert_eq!(read.main_yaml, written, "nothing to read in: the file's own text, as before");
+    assert!(read.sql_files.is_empty() && read.config_files.is_empty());
+    // A step that has both is the plugin's to refuse: the app does not pick one.
+    let both = format!("{inline}      file: metrics/store_share.sql\n");
+    with_store_mix(&root, &both);
+    let read = read_mix(&root).unwrap();
+    assert!(read.sql_files.is_empty());
+    assert!(read.main_yaml.contains("metrics/store_share.sql"));
+}
+
+#[test]
+fn editing_a_sql_file_or_a_lookup_table_changes_the_fingerprint_but_a_data_file_does_not() {
+    let (_parent, root) = corner_shop();
+    with_store_mix(&root, QUERIES_STEP);
+    let first = read_mix(&root).unwrap();
+
+    // Data the agent reads each month is not part of what the agent is.
+    std::fs::write(root.join("data/sales.csv"), "month,store,amount\n2026-11,north,1\n").unwrap();
+    assert_eq!(read_mix(&root).unwrap().fingerprint, first.fingerprint);
+
+    let sql = root.join("metrics/store_share.sql");
+    std::fs::write(&sql, format!("{}-- changed\n", std::fs::read_to_string(&sql).unwrap())).unwrap();
+    let second = read_mix(&root).unwrap();
+    assert_ne!(second.fingerprint, first.fingerprint);
+    assert!(second.main_yaml.contains("-- changed"));
+
+    std::fs::write(root.join("config/stores.csv"), "store,region\nnorth,Hills\nsouth,Coast\n").unwrap();
+    assert_ne!(read_mix(&root).unwrap().fingerprint, second.fingerprint);
+}
+
+#[test]
+fn a_sql_file_that_cannot_be_read_is_said_in_plain_words() {
+    let (parent, root) = corner_shop();
+    with_store_mix(&root, QUERIES_STEP);
+
+    std::fs::write(root.join("metrics/store_share.sql"), "  \n").unwrap();
+    let error = read_mix(&root).unwrap_err().to_string();
+    assert!(error.contains("metrics/store_share.sql is empty"), "{error}");
+
+    std::fs::remove_file(root.join("metrics/store_share.sql")).unwrap();
+    let error = read_mix(&root).unwrap_err().to_string();
+    assert!(error.contains("metrics/store_share.sql is not in the project folder"), "{error}");
+
+    // Outside the project folder is not read.
+    std::fs::write(parent.path().join("outside.sql"), "SELECT 1").unwrap();
+    with_store_mix(&root, &QUERIES_STEP.replace("metrics/store_share.sql", "../outside.sql"));
+    let error = read_mix(&root).unwrap_err().to_string();
+    assert!(error.contains("outside the project folder"), "{error}");
+
+    std::fs::write(root.join("metrics/big.sql"), "x".repeat(300 * 1024)).unwrap();
+    with_store_mix(&root, &QUERIES_STEP.replace("metrics/store_share.sql", "metrics/big.sql"));
+    let error = read_mix(&root).unwrap_err().to_string();
+    assert!(error.contains("larger than 256 KB"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_sql_file_that_is_a_link_out_of_the_project_is_not_read() {
+    let (parent, root) = corner_shop();
+    std::fs::write(parent.path().join("secret.sql"), "SELECT 'secret'").unwrap();
+    std::os::unix::fs::symlink(parent.path().join("secret.sql"), root.join("metrics/linked.sql")).unwrap();
+    with_store_mix(&root, &QUERIES_STEP.replace("metrics/store_share.sql", "metrics/linked.sql"));
+
+    let error = read_mix(&root).unwrap_err().to_string();
+
+    assert!(error.contains("outside the project folder"), "{error}");
+}
+
+#[test]
+fn only_fixed_csv_tables_of_a_config_folder_count_as_lookup_tables() {
+    let found = |yaml: &str| {
+        let document: serde_json::Value = serde_saphyr::from_str(yaml).unwrap();
+        workflows::static_config_tables(&document)
+    };
+    let step = |tables: &str| {
+        format!(
+            "graph:\n  nodes:\n    - id: q\n      type: duckdb.query\n      tables: {tables}\n      sql: SELECT 1\n"
+        )
+    };
+    assert_eq!(
+        found(&step("{ a: config/m.csv, b: { path: ./config/x/n.CSV }, c: data/sales.csv }")),
+        ["./config/x/n.CSV", "config/m.csv"]
+    );
+    // Rows from an earlier step, a value from the run, a glob, an absolute path or another type are not fixed tables.
+    assert!(found(&step("{ a: { rows: \"{{#r.data.rows#}}\" } }")).is_empty());
+    assert!(found(&step(
+        "{ a: \"config/{{#start.month#}}.csv\", b: config/*.csv, c: /etc/config/x.csv, d: config/x.parquet }"
+    ))
+    .is_empty());
+    // Absolute on any platform (Windows calls `/etc/x` relative: it has no drive), and written with backslashes.
+    assert!(found(&step("{ a: '\\\\share\\config\\x.csv', b: \"C:/config/x.csv\", c: /config/x.csv }")).is_empty());
+    assert_eq!(found(&step("{ a: 'config\\x.csv' }")), ["config\\x.csv"]);
+    assert!(found("graph:\n  nodes:\n    - id: q\n      type: llm\n      tables: { a: config/m.csv }\n").is_empty());
+}
+
+/// What `import` saves, without its look at the plugins (the duckdb plugin is not part of the
+/// test fixtures): the agent and its project record.
+fn import_without_plugin_check(db: &Database, root: &Path) -> Agent {
+    let config = config::find(root).unwrap();
+    let read = workflows::read_project(root, MIX, config_path(root, config.as_ref()).as_deref(), None).unwrap();
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Store mix".into(),
+            kind: AgentKind::Task,
+            description: String::new(),
+            flow_yaml: read.main_yaml.clone(),
+        })
+        .unwrap();
+    let record = store::ProjectRecord {
+        folder: root.to_path_buf(),
+        main: MIX.to_owned(),
+        fingerprint: read.fingerprint.clone(),
+        read_at: crate::storage::now_rfc3339(),
+        budgets: store::Budgets::default(),
+        copies: [(agent.current_version, read.fingerprint.clone())].into(),
+    };
+    store::save_copy(db, &agent.id, &read.fingerprint, &store::LinkedCopy { linked: read.linked }).unwrap();
+    store::save(db, &agent.id, &record).unwrap();
+    agent
+}
+
+/// Editing one `.sql` file makes a new version of the imported agent, the version before keeps
+/// the SQL it ran with (so Undo brings it back, and a paused run resumes on it), and editing a
+/// lookup table is a new version too.
+#[cfg_attr(not(feature = "desktop"), ignore = "project plugins and credential files are refused in Studio builds")]
+#[test]
+fn editing_a_sql_file_makes_a_new_version_and_undo_brings_the_old_sql_back() {
+    let (_parent, root) = corner_shop();
+    with_store_mix(&root, SQL_STEP);
+    let db = Database::open_in_memory().unwrap();
+    let agent = import_without_plugin_check(&db, &root);
+    assert!(agent.flow_yaml.contains("share_percent"), "the SQL is in the saved agent");
+    assert!(!agent.flow_yaml.contains("store_share.sql"));
+
+    // Nothing changed: the same version.
+    let (same, _) = prepare_run(&db, agent.clone()).unwrap();
+    assert_eq!(same.current_version, agent.current_version);
+
+    let sql = root.join("metrics/store_share.sql");
+    std::fs::write(&sql, std::fs::read_to_string(&sql).unwrap().replace("ORDER BY total DESC", "ORDER BY total ASC"))
+        .unwrap();
+    let (updated, _) = prepare_run(&db, agent.clone()).unwrap();
+
+    assert_eq!(updated.current_version, agent.current_version + 1);
+    assert!(updated.flow_yaml.contains("ORDER BY total ASC"));
+    let versions = db.list_agent_versions(&agent.id).unwrap();
+    assert!(versions.iter().any(|version| version.change_summary == UPDATED_FROM_FOLDER));
+    // The version before still holds the SQL it was made with: a paused run of it resumes on that.
+    let before = db.get_agent_version(&agent.id, agent.current_version).unwrap();
+    assert!(before.flow_yaml.contains("ORDER BY total DESC") && !before.flow_yaml.contains("ASC"));
+    // Undo is a restore of that version (a new version holding the old SQL).
+    let undone = db.restore_agent_version(&agent.id, agent.current_version).unwrap();
+    assert!(undone.flow_yaml.contains("ORDER BY total DESC"));
+
+    // A lookup table of config/ is a new version as well (the file itself is read at run time).
+    std::fs::write(root.join("config/stores.csv"), "store,region\nnorth,Hills\nsouth,Coast\n").unwrap();
+    let (after_table, _) = prepare_run(&db, undone.clone()).unwrap();
+    assert!(after_table.current_version > undone.current_version);
+}

@@ -106,6 +106,23 @@ workflows it runs), so a paused run resumes on exactly what it started with. An 
 is kept until a file in the folder changes; the folder then wins. If the folder is moved or deleted,
 the next run says so.
 
+**SQL files and lookup tables.** A `duckdb.query` step that names a `.sql` file (`file: metrics/x.sql`,
+also in `queries`) is saved with the SQL text in place of the file name (`sql:`), the same way
+prompt files are read in, so editing one `.sql` file is a new version, Undo brings the old SQL
+back, and a paused run resumes on the SQL it started with. The file is looked up from the folder
+of the nearest `graphrt.yaml` (the plugin's own rule). A step that already has `sql:` is left as
+it is. Fixed lookup tables (`tables: {markets: config/markets.csv}`) stay files the plugin reads
+from the folder at run time, but their content is part of the fingerprint, so editing one is a new
+version too (the version does not keep a copy of the table). Data files outside a `config/` folder
+(`data/sales.csv`, what the agent reads each month) are not part of it.
+
+**Online.** The saved workflow goes online with its SQL and rules in it. A lookup table file does
+not: `graphrt serve` does not unpack the files of an agent file or set `sys.workflow_dir`
+(checked with the graphrt 0.12.1 tools: a bundle with `file:`, with `config/*.csv` and with the
+folder as `--include` assets all fail with `not_found` unless the folder itself is on the server).
+The deploy checklist therefore says so in plain words and refuses, while the agent keeps working
+on this computer. This stays until graphrt's `serve` brings the files along.
+
 Runs get what `graphrt run` gives: `sys.workflow_dir` (the main workflow's folder, which plugins
 read relative paths against) and `sys.run_dir` (the project folder), and the `run` budgets of
 `graphrt.yaml` (`timeout_ms`, `max_steps`; `max_tokens_per_run` only lowers the agent's own

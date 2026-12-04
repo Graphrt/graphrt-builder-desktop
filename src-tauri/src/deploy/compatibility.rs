@@ -9,6 +9,9 @@
 //!   switch to the WhatsApp Business plugin (`whatsapp-api`) when that plugin is available.
 //! - Other plugins that need a browser or a linked session on this computer block, no fix.
 //! - Keys the agent needs but that are not saved block (the person adds them in Connections).
+//! - Lookup tables kept as files next to the agent (`config/*.csv`) block: the online copy has
+//!   no folder to read them from (graphrt `serve` does not unpack the files of an agent file),
+//!   so the step would fail. The agent keeps working on this computer.
 //! - Knowledge is information only: a copy is taken now. Other plugins and saved keys are fine.
 //! - Backup models the online copy cannot ask (on this computer, or tools that do not read
 //!   them) are left out of it: information, never a blocker (the main model still answers).
@@ -45,6 +48,8 @@ pub struct CompatibilityFacts {
     pub model_providers: Vec<String>,
     pub plugins: Vec<PluginFacts>,
     pub uses_knowledge: bool,
+    /// Lookup tables (`config/*.csv`) the agent and the helpers it takes along read as files.
+    pub config_files: Vec<String>,
     pub keys: Vec<KeyFacts>,
     /// API providers with a saved key, best first (the switch target is the first).
     pub connected_api_providers: Vec<ModelProvider>,
@@ -340,6 +345,7 @@ pub fn check_compatibility(facts: &CompatibilityFacts) -> CompatibilityReport {
             fix_label: None,
         });
     }
+    items.extend(config_files_item(&facts.config_files));
     items.extend(facts.keys.iter().map(key_item));
     items.extend(azure_openai_item(facts));
     items.extend(deepseek_item(facts));
@@ -364,6 +370,31 @@ pub fn check_compatibility(facts: &CompatibilityFacts) -> CompatibilityReport {
     });
     let ready = items.iter().all(|item| item.level != CompatibilityLevel::Blocker);
     CompatibilityReport { ready, items }
+}
+
+/// What a person is told when the agent reads lookup tables kept as files: what cannot go
+/// online, and what still works.
+pub fn config_files_sentence(files: &[String]) -> String {
+    format!(
+        "This agent reads a lookup table kept as a file ({}). An online copy can't take such files along yet, so it \
+         would stop at that step. The agent works as before on this computer: you can keep testing and running it here.",
+        files.join(", ")
+    )
+}
+
+/// Lookup tables kept as files block going online (see the module docs).
+fn config_files_item(files: &[String]) -> Option<CompatibilityItem> {
+    if files.is_empty() {
+        return None;
+    }
+    Some(CompatibilityItem {
+        id: "config-files".into(),
+        level: CompatibilityLevel::Blocker,
+        title: "A lookup table kept as a file can't go online yet".into(),
+        detail: config_files_sentence(files),
+        fix: None,
+        fix_label: None,
+    })
 }
 
 /// Azure OpenAI online: only with tools that build it from the keys they are given. Without
@@ -1139,5 +1170,21 @@ mod tests {
         assert!(fallback_runs_online("bedrock", newer));
         assert!(!fallback_runs_online("bedrock", OnlineSupport { model_fallbacks: true, ..OnlineSupport::default() }));
         assert_eq!(api_provider_display_name(ModelProvider::Bedrock), "Amazon Bedrock");
+    }
+
+    #[test]
+    fn a_lookup_table_kept_as_a_file_blocks_and_says_what_still_works() {
+        let report = check_compatibility(&CompatibilityFacts {
+            config_files: vec!["config/markets.csv".into(), "config/stores.csv".into()],
+            ..Default::default()
+        });
+        assert!(!report.ready);
+        let item = &report.items[0];
+        assert_eq!((item.id.as_str(), item.level), ("config-files", CompatibilityLevel::Blocker));
+        assert!(item.fix.is_none());
+        // What cannot go, which files, and what still works: no jargon.
+        assert!(item.detail.contains("config/markets.csv, config/stores.csv"), "{}", item.detail);
+        assert!(item.detail.contains("keep testing and running it here"), "{}", item.detail);
+        assert!(check_compatibility(&CompatibilityFacts::default()).ready);
     }
 }
