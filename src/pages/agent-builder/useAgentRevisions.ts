@@ -106,7 +106,10 @@ export function useAgentRevisions({ agentId, currentVersion, onAgentChanged }: U
         draft: null,
         writingStage: null,
       })
-      setLatestRevision({ exchangeId, versionBefore: currentVersion, versionAfter: revision.agent.currentVersion, isUndone: false })
+      // An answer or a question back saves no version: there is nothing to undo.
+      if (revision.agent.currentVersion !== currentVersion) {
+        setLatestRevision({ exchangeId, versionBefore: currentVersion, versionAfter: revision.agent.currentVersion, isUndone: false })
+      }
     } catch (revisionError) {
       if (isBackendErrorWithCode(revisionError, 'stopped')) {
         updateExchange(exchangeId, { status: 'stopped', reply: messages().lib.stoppedByYou, draft: null, writingStage: null })

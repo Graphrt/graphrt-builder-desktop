@@ -163,6 +163,8 @@ pub(super) async fn revise(
     agent: &Agent,
     instruction: &str,
     trusted_hosts: &TrustedHosts,
+    language: Language,
+    standing_notes: &[String],
     on_progress: ProgressSink<'_>,
 ) -> AppResult<Option<ValidDraft>> {
     if super::report_job::is_report_job(instruction) {
@@ -212,11 +214,7 @@ pub(super) async fn revise(
     };
     let messages = vec![
         Message::system(prompt::system_prompt(&rules)),
-        Message::user(prompt::revision_request(
-            &current_plan_json,
-            instruction,
-            super::language::of_change(instruction, &agent.description),
-        )),
+        Message::user(prompt::revision_request(&current_plan_json, instruction, language, standing_notes)),
     ];
     let Some((new_plan, mut draft)) = planning.plan_until_valid(messages, "Updating the steps").await? else {
         return Ok(None);
@@ -243,6 +241,11 @@ pub(super) fn schedule_in_words(description: &str) -> Option<ScheduledRun> {
 pub(super) fn requested_schedule(text: &str, language: Language) -> Option<(String, String)> {
     let schedule = coverage::schedule_in_words(text)?;
     Some((schedule.cron_expression(), schedule.in_words_in(language)))
+}
+
+/// The schedule in words (`language`), for the brief that every change keeps true.
+pub(super) fn schedule_text(schedule: &ScheduledRun, language: Language) -> String {
+    schedule.schedule.in_words_in(language)
 }
 
 /// Saves the schedule of a new agent, turned off: an agent the person has not tried yet
@@ -630,7 +633,7 @@ impl Planning<'_> {
             if plan.name.is_empty() { String::new() } else { format!("{AGENT_NAME_PREFIX} {}\n", plan.name) };
         // The same shape as a full-path reply, so the name and document are read the same way.
         let reply = format!("{explanation}\n{name_line}```yaml\n{flow_yaml}```\n");
-        Ok((plan, ValidDraft { reply, first_reply: None, flow_yaml, summary, explanation }))
+        Ok((plan, ValidDraft { reply, first_reply: None, flow_yaml, summary, explanation, answer: None }))
     }
 
     /// One model call whose answer is held to `schema`. While it streams, progress carries

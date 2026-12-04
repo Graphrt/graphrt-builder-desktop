@@ -22,6 +22,9 @@
 //! - `stop`: "Stop the builder" cancels a running chat revision.
 //! - `whole_response`: model steps read a looked-up response whole, not by a guessed path.
 //! - `unused_env`: secrets a draft declares but no step reads are dropped.
+//! - `brief`: what the person asked for (schedule, amount, style, language...), kept per agent and
+//!   sent with every chat change, so a revision cannot forget it.
+//! - `intent`: a question or a complaint in the chat is answered, not turned into a change.
 //!
 //! The public functions resolve the model from the user's credentials; the
 //! `*_with_model` functions hold the logic and take any [`ChatModel`], so tests
@@ -30,7 +33,10 @@
 mod app_texts;
 mod block_checks;
 mod block_queries;
+mod brief;
 mod channels;
+#[cfg(test)]
+mod conversation_tests;
 mod data_source;
 pub(crate) mod diff;
 mod draft_audit;
@@ -42,6 +48,8 @@ mod file_structure;
 mod guided;
 pub mod history;
 mod input_files;
+mod intent;
+mod keep;
 mod kind;
 mod language;
 mod live;
@@ -310,6 +318,7 @@ pub(crate) async fn build_agent_with_model(
                 job: description,
                 kept_approvals: &[],
                 language,
+                unchanged: None,
             };
             let drafted = draft_until_valid(builder, messages, on_progress, "Drafting the steps", context).await;
             let draft = explained_failure(drafted, builder, description, language).await?;
@@ -325,8 +334,20 @@ pub(crate) async fn build_agent_with_model(
         .unwrap_or_else(|| extract::name_from_description(description));
     let name = extract::humanize_name(&name);
     let done_message = with_plugin_note("Your agent is ready", &draft.flow_yaml);
+    let brief_lines = [Some(&draft.reply), draft.first_reply.as_ref()]
+        .into_iter()
+        .flatten()
+        .map(|reply| brief::parse_build_lines(reply))
+        .find(|lines| !lines.is_empty())
+        .unwrap_or_default();
+    let schedule_text = schedule.as_ref().map(|schedule| guided::schedule_text(schedule, language));
     let agent =
         db.create_agent(NewAgent { name, kind, description: description.to_owned(), flow_yaml: draft.flow_yaml })?;
+    // What the person asked for stays with the agent: every later change is told it.
+    let new_brief = brief::Brief::for_new_agent(description, language, schedule_text.as_deref(), &brief_lines);
+    if let Err(error) = brief::save(db, &agent.id, &new_brief) {
+        log::warn!("could not keep the brief of agent {}: {error}", agent.id);
+    }
     // Revisions (chat changes, "fix this step") need the files' structure as much as the build did.
     if let Some(files) = &attached {
         let file_names = file_structure::example_file_names(&request.example_files);
@@ -394,10 +415,44 @@ pub(crate) async fn revise_agent_with_model(
     report(on_progress, BuildStage::Understanding, "Understanding the change");
     let agent = db.get_agent(agent_id)?;
     let before = current_summary(&agent);
+    let messages = db.list_builder_messages(agent_id)?;
+    let recent_chat = intent::recent_chat_note(&messages);
+    let earlier_replies: Vec<String> = messages.iter().filter_map(|message| message.explanation.clone()).collect();
+    // What the person asked for when the agent was built; the language is part of it and
+    // changes only when the message names another one.
+    let mut brief = agent_brief(db, &agent)?;
+    let brief_before = brief.clone();
+    let mut brief_changes = Vec::new();
+    let change_language = match brief::explicit_language(instruction) {
+        Some(named) if named != brief.language() => {
+            brief_changes.push(brief::BriefChange { key: "language".into(), text: named.name().map(str::to_owned) });
+            named
+        }
+        _ if brief.language() != language::Language::Unknown => brief.language(),
+        _ => {
+            let detected = language::of_change(instruction, &agent.description);
+            brief.language = detected.code().to_owned();
+            detected
+        }
+    };
+    // A question or a complaint is answered; the agent stays as it is until the person says what to change.
+    let message_intent = intent::classify(instruction);
+    if message_intent != intent::Intent::Change {
+        let request = intent::answer_request(
+            message_intent,
+            instruction,
+            &intent::steps_in_words(&before),
+            brief.prompt_note(&agent.description, false).as_deref(),
+            recent_chat.as_deref(),
+            change_language,
+        );
+        let answer_messages = vec![Message::system(intent::ANSWER_ROLE), Message::user(request)];
+        let reply =
+            ask_model(builder, &answer_messages, on_progress, BuildStage::Drafting, "Reading your message").await?;
+        save_brief_if_changed(db, agent_id, &brief_before, &brief);
+        return Ok(answered(agent, intent::answer_text(&reply), change_language));
+    }
     // A change that names input data without a source asks for it first (once) and changes nothing.
-    let change_language = language::of_change(instruction, &agent.description);
-    let earlier_replies: Vec<String> =
-        db.list_builder_messages(agent_id)?.into_iter().filter_map(|message| message.explanation).collect();
     if let Some(question) =
         data_source::revision_question(instruction, &agent.description, &earlier_replies, change_language)
     {
@@ -421,8 +476,16 @@ pub(crate) async fn revise_agent_with_model(
     // An agent drafted from a plan is changed by changing the plan; anything else, and a
     // change that gets no usable plan, is revised as a whole document. A plan has no place
     // for example files, so an agent built with files is revised in full, like its build.
+    // The approvals and inputs the agent has stay unless the message asks to remove them.
+    let kept = keep::KeptParts::of(&before);
+    let standing_notes: Vec<String> =
+        [brief.prompt_note(&agent.description, false), kept.prompt_note(), recent_chat.clone()]
+            .into_iter()
+            .flatten()
+            .collect();
     let guided_draft = if files.is_none() && guided::takes_guided_path(&builder.choice, agent.kind) {
-        guided::revise(builder, &agent, instruction, &trusted_hosts, on_progress).await?
+        guided::revise(builder, &agent, instruction, &trusted_hosts, change_language, &standing_notes, on_progress)
+            .await?
     } else {
         None
     };
@@ -432,7 +495,7 @@ pub(crate) async fn revise_agent_with_model(
             // The example files' names count as job words, as in the build.
             let file_names = files.as_ref().map(|files| files.file_names.join(" ")).unwrap_or_default();
             let job = format!("{}\n{instruction}\n{file_names}", agent.description);
-            let messages = vec![
+            let mut messages = vec![
                 Message::system(prompt::revision_system_prompt(
                     &builder.choice,
                     &saved_secret_names(db),
@@ -448,6 +511,9 @@ pub(crate) async fn revise_agent_with_model(
                         change_language,
                     ),
                     [
+                        brief.prompt_note(&agent.description, true),
+                        kept.prompt_note(),
+                        recent_chat.clone(),
                         data_source::answer_note(answered_source),
                         crate::plugins::plugin_note_for_job(&job),
                         sql_help::repair_note(
@@ -472,33 +538,71 @@ pub(crate) async fn revise_agent_with_model(
                 files: example_files,
                 job: &whole_job,
                 kept_approvals: &kept_approvals,
-                language: language::of_change(instruction, &agent.description),
+                language: change_language,
+                unchanged: Some(&agent.flow_yaml),
             };
-            let drafted = draft_until_valid(builder, messages, on_progress, "Updating the steps", context).await;
-            explained_failure(drafted, builder, instruction, language::of_change(instruction, &agent.description))
-                .await?
+            let drafted =
+                draft_until_valid(builder, messages.clone(), on_progress, "Updating the steps", context).await;
+            let mut draft = explained_failure(drafted, builder, instruction, change_language).await?;
+            // An approval or an input the message did not ask to remove is put back, once.
+            let dropped = keep::dropped_without_being_asked(&kept, &draft.summary, instruction);
+            if draft.answer.is_none() && !dropped.is_empty() {
+                messages.push(Message::assistant(draft.reply.clone()));
+                messages.push(Message::user(keep::restore_request(&dropped)));
+                report(on_progress, BuildStage::Repairing, "Putting back what was not asked to go");
+                if let Ok(restored) =
+                    draft_until_valid(builder, messages, on_progress, "Updating the steps", context).await
+                {
+                    draft = restored;
+                }
+            }
+            draft
         }
     };
+    // Still dropped (or dropped on the guided path): nothing is saved, and the person is told.
+    let dropped = keep::dropped_without_being_asked(&kept, &draft.summary, instruction);
+    if draft.answer.is_none() && !dropped.is_empty() {
+        save_brief_if_changed(db, agent_id, &brief_before, &brief);
+        return Ok(answered(agent, keep::cannot_keep_sentence(&dropped, change_language), change_language));
+    }
+    // The model chose to answer: the agent stays as it is.
+    if let Some(answer) = draft.answer {
+        save_brief_if_changed(db, agent_id, &brief_before, &brief);
+        return Ok(answered(agent, answer, change_language));
+    }
     let draft = ValidDraft {
         flow_yaml: needs::fill_given_values(draft.flow_yaml, &format!("{}\n{instruction}", agent.description)),
         ..draft
     };
+    // Only a deliberate change touches the brief, and the reply says so.
+    brief_changes.extend(brief::parse_changes(&draft.reply));
+    let brief_note = brief.apply(&brief_changes, change_language);
+    let explanation = if brief_note.is_empty() {
+        draft.explanation.clone()
+    } else {
+        format!("{} {brief_note}", as_sentence(&draft.explanation)).trim().to_owned()
+    };
     if extract::same_document(&draft.flow_yaml, &agent.flow_yaml) {
-        return Err(AppError::InvalidInput("No changes were needed".into()));
+        save_brief_if_changed(db, agent_id, &brief_before, &brief);
+        if brief_note.is_empty() {
+            return Err(AppError::InvalidInput("No changes were needed".into()));
+        }
+        return Ok(RevisionResult {
+            agent,
+            summary: intent::answered_summary(change_language).to_owned(),
+            changed_step_ids: Vec::new(),
+            explanation,
+        });
     }
     let changes = diff::compare_flows(&before, &draft.summary);
     let updated_agent = db.update_agent_flow(agent_id, &draft.flow_yaml, &changes.summary)?;
+    save_brief_if_changed(db, agent_id, &brief_before, &brief);
     report(on_progress, BuildStage::Done, &with_plugin_note("Your change is ready", &draft.flow_yaml));
     // A saved schedule that is not the one asked for is said out loud, never silently kept.
     let schedule_request = format!("{instruction}\n{}", agent.description);
-    let explanation = match draft_audit::schedule_note(
-        db,
-        agent_id,
-        &schedule_request,
-        language::of_change(instruction, &agent.description),
-    ) {
-        Some(note) => format!("{}\n{note}", draft.explanation.trim_end()).trim().to_owned(),
-        None => draft.explanation,
+    let explanation = match draft_audit::schedule_note(db, agent_id, &schedule_request, change_language) {
+        Some(note) => format!("{}\n{note}", explanation.trim_end()).trim().to_owned(),
+        None => explanation,
     };
     Ok(RevisionResult {
         agent: updated_agent,
@@ -506,6 +610,34 @@ pub(crate) async fn revise_agent_with_model(
         changed_step_ids: changes.changed_step_ids,
         explanation,
     })
+}
+
+/// The brief of `agent`: the saved one, or one read from its original request when it was built
+/// before briefs existed (its schedule words included).
+fn agent_brief(db: &Database, agent: &Agent) -> AppResult<brief::Brief> {
+    let schedule = guided::schedule_in_words(&agent.description)
+        .map(|schedule| guided::schedule_text(&schedule, language::detect(&agent.description)));
+    brief::load(db, &agent.id, &agent.description, schedule.as_deref())
+}
+
+/// Saves `after` when a message changed it; a failure is logged, never a failed change.
+fn save_brief_if_changed(db: &Database, agent_id: &str, before: &brief::Brief, after: &brief::Brief) {
+    if before == after {
+        return;
+    }
+    if let Err(error) = brief::save(db, agent_id, after) {
+        log::warn!("could not keep the brief of agent {agent_id}: {error}");
+    }
+}
+
+/// A chat message answered without changing the agent.
+fn answered(agent: Agent, answer: String, language: language::Language) -> RevisionResult {
+    RevisionResult {
+        agent,
+        summary: intent::answered_summary(language).to_owned(),
+        changed_step_ids: Vec::new(),
+        explanation: answer,
+    }
 }
 
 /// Names of the secrets the user saved, for the builder prompt. A read failure only
@@ -551,6 +683,9 @@ struct ValidDraft {
     summary: FlowSummary,
     /// The reply's plain-language opening (the last round's, after repairs).
     explanation: String,
+    /// The model's answer when it chose to change nothing (`No change:`, revisions only):
+    /// `flow_yaml` is then the agent's current document.
+    answer: Option<String>,
 }
 
 /// Asks the model, then validates; on a problem sends the reply and the error
@@ -566,7 +701,7 @@ async fn draft_until_valid(
     drafting_message: &str,
     context: DraftContext<'_>,
 ) -> AppResult<ValidDraft> {
-    let DraftContext { trusted_hosts, agents, columns, files, job, kept_approvals, language } = context;
+    let DraftContext { trusted_hosts, agents, columns, files, job, kept_approvals, language, unchanged } = context;
     let mut reply = ask_model(builder, &messages, on_progress, BuildStage::Drafting, drafting_message).await?;
     // The first reply says what the agent does, names it and asks the questions; a repair
     // reply only says what it fixed ("I added an approval step"), so the person reads the first.
@@ -614,6 +749,20 @@ async fn draft_until_valid(
         // asked for again with the last document in front of the model, and does not use up a
         // repair attempt: it fixed nothing, and the repairs that follow still get their rounds.
         if !extract::has_workflow_document(&reply) {
+            // A message that asks, complains or is unclear is answered, and the agent stays as it is.
+            if let (Some(current), true) = (unchanged, intent::is_no_change(&reply)) {
+                let summary = flow::summarize_flow(current)
+                    .map_err(|error| AppError::DraftNotValid { problem: error.to_string(), explanation: None })?;
+                let answer = intent::answer_text(&reply);
+                return Ok(ValidDraft {
+                    reply,
+                    first_reply: None,
+                    flow_yaml: current.to_owned(),
+                    summary,
+                    explanation: answer.clone(),
+                    answer: Some(answer),
+                });
+            }
             if document_retries >= MAX_DOCUMENT_RETRIES {
                 return Err(AppError::DraftNotValid { problem: NO_DOCUMENT_PROBLEM.to_owned(), explanation: None });
             }
@@ -636,12 +785,12 @@ async fn draft_until_valid(
         last_document = Some(flow_yaml.clone());
         let problem = match validate_draft(&flow_yaml, builder, &trust) {
             Ok(summary) if repair_attempts == 0 => {
-                return Ok(ValidDraft { reply, first_reply: None, flow_yaml, summary, explanation })
+                return Ok(ValidDraft { reply, first_reply: None, flow_yaml, summary, explanation, answer: None })
             }
             Ok(summary) => {
                 let explanation = explanation_after_repairs(&live::opening_text(&first_reply), &explanation);
                 let first_reply = Some(first_reply);
-                return Ok(ValidDraft { reply, first_reply, flow_yaml, summary, explanation });
+                return Ok(ValidDraft { reply, first_reply, flow_yaml, summary, explanation, answer: None });
             }
             Err(problem) => problem,
         };
@@ -678,6 +827,9 @@ struct DraftContext<'a> {
     kept_approvals: &'a [String],
     /// The language of the job (for a change: of the change, else the agent's).
     language: language::Language,
+    /// The agent's current document when the draft is a change: the model may then answer
+    /// `No change:` instead of writing a document. `None` for a new agent.
+    unchanged: Option<&'a str>,
 }
 
 /// `explanation` followed by a "Trust <host> for lookups" line for each of `hosts` it does
