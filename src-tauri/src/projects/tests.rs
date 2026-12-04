@@ -705,6 +705,7 @@ fn import_without_plugin_check(db: &Database, root: &Path) -> Agent {
         read_at: crate::storage::now_rfc3339(),
         budgets: store::Budgets::default(),
         copies: [(agent.current_version, read.fingerprint.clone())].into(),
+        built: false,
     };
     store::save_copy(db, &agent.id, &read.fingerprint, &store::LinkedCopy { linked: read.linked }).unwrap();
     store::save(db, &agent.id, &record).unwrap();

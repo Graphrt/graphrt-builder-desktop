@@ -8,6 +8,7 @@ import type {
   GithubCloneOutcome,
   GithubDiscardOutcome,
   PreparedEnvironment,
+  ProjectFile,
   ProjectSummary,
 } from './projectTypes'
 import type { Agent } from './types'
@@ -177,4 +178,18 @@ export async function getAgentProject(agentId: string): Promise<AgentProject | n
 /** "Reload from folder"; `approvePlugins` installs again the plugins whose files changed. */
 export function reloadAgentProject(agentId: string, approvePlugins: boolean): Promise<ProjectSummary> {
   return callBackend('reload_agent_project', { agentId, approvePlugins })
+}
+
+/**
+ * The files of an agent the builder made with a project folder (long SQL, instructions for the
+ * model, the workflow). Empty for an agent that is one document, and in the browser preview.
+ */
+export async function listAgentFiles(agentId: string): Promise<ProjectFile[]> {
+  if (!hasRealBackend()) return []
+  return callBackend('list_agent_files', { agentId })
+}
+
+/** The text of one file listed by {@link listAgentFiles} (read-only). */
+export function readAgentFile(agentId: string, path: string): Promise<string> {
+  return callBackend('read_agent_file', { agentId, path })
 }

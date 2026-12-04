@@ -23,7 +23,7 @@ pub async fn build_agent(
     };
     // The builder lists catalog plugins too; a slow network only delays this briefly.
     state.plugins.refresh_catalog_for_builder().await;
-    agent_builder::build_agent(&state.db, &state.credentials, request, &report).await
+    agent_builder::build_agent(&state.db, &state.credentials, request, &report, Some(&state.data_dir)).await
 }
 
 #[crate::host::command]

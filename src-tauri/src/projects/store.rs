@@ -45,6 +45,10 @@ pub struct ProjectRecord {
     /// Agent version -> fingerprint of the copy it runs.
     #[serde(default)]
     pub copies: BTreeMap<i64, String>,
+    /// Made by the builder (see [`super::built`]), not imported: the folder mirrors the agent
+    /// and runs keep the agent's own workspace, as for any agent made in the app.
+    #[serde(default)]
+    pub built: bool,
 }
 
 impl ProjectRecord {
@@ -120,6 +124,7 @@ mod tests {
             read_at: "t".into(),
             budgets: Budgets::default(),
             copies: BTreeMap::from([(1, "a".to_owned()), (3, "b".to_owned())]),
+            built: false,
         };
         assert_eq!(record.copy_for(1), Some("a"));
         assert_eq!(record.copy_for(2), Some("a"));

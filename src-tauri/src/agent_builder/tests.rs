@@ -475,7 +475,7 @@ async fn missing_credentials_are_reported() {
     let db = test_database();
     let credentials = CredentialStore::in_memory();
 
-    let build_result = build_agent(&db, &credentials, request(CAFE_REQUEST, None), &|_| {}).await;
+    let build_result = build_agent(&db, &credentials, request(CAFE_REQUEST, None), &|_| {}, None).await;
     assert!(matches!(build_result, Err(AppError::MissingCredentials(_))), "{build_result:?}");
 
     let agent = create_cafe_agent(&db);

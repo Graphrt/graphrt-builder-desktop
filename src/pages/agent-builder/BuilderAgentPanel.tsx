@@ -15,6 +15,7 @@ import { AgentRequirementsList, type BuilderRequirement } from './AgentRequireme
 import { BuilderStepCard } from './BuilderStepCard'
 import { testButtonLabel } from './testButtonLabel'
 import { AgentProjectCard } from '../import-project/AgentProjectCard'
+import { SourceTabContent } from './SourceTabContent'
 import { useCanChange } from '@/hooks/useCanChange'
 import { messages } from '@/i18n'
 import { withLocalizedLabels } from '@/i18n/localized'
@@ -193,13 +194,6 @@ function useAskBuilder(): (text: string) => void {
   )
 }
 
-/** The graphrt workflow document of the current version, as stored. */
-function SourceTabContent({ flowYaml }: { flowYaml: string }) {
-  return (
-    <pre className="m-0 overflow-x-auto rounded-xl border border-line bg-surface p-4 font-mono text-[12px] leading-[1.6] text-ink-2">{flowYaml}</pre>
-  )
-}
-
 interface BuilderAgentPanelProps {
   agent: Agent
   flowSummary: FlowSummary | null
@@ -308,7 +302,7 @@ export function BuilderAgentPanel({
           {activeTab === 'steps' && <TrustedHostsSection agentId={agent.id} />}
           {activeTab === 'steps' && <AgentProjectCard agentId={agent.id} onReloaded={() => void onAgentRenamed?.()} />}
           {activeTab === 'runs' && <RunsTabContent agentId={agent.id} testLabel={testLabel} />}
-          {activeTab === 'source' && <SourceTabContent flowYaml={agent.flowYaml} />}
+          {activeTab === 'source' && <SourceTabContent agentId={agent.id} agentVersion={agent.currentVersion} flowYaml={agent.flowYaml} />}
         </div>
       )}
     </section>
