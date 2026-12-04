@@ -37,7 +37,7 @@ The app and Put it online run graphrt 0.12.1 (unchanged).
 ### Changed
 
 - **Online deploy is refused for an agent that reads config CSV files**: the checklist and Put it online say, in plain words, that the config files cannot go with the agent, and that the agent still runs on this computer. We tested this with graphrt 0.12.1: a bundle's config and SQL assets are not unpacked on the online runtime. SQL written inline in the workflow is kept and can run online. A DuckDB step online also needs the server's `DUCKDB_ALLOWED_DIRS` set, otherwise it asks for setup, even for SQL without a file. We have not looked at that on the Desktop side. (#312)
-- **Studio (not the desktop app)**: the Source tab buttons for editing and exporting are hidden for a viewer. The server does not yet check the role for saving a file or exporting a project; that check is still to be added on the Studio server side. (#318)
+- **Studio (not the desktop app)**: the Source tab buttons for editing and exporting are hidden for a viewer. The Studio server also refuses to save a file or export a project unless the person is an operator or an owner. This is for Studio only, not the desktop app. (#318)
 
 ## [0.3.4] - 2026-12-04
 
