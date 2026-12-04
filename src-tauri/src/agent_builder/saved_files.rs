@@ -3,8 +3,11 @@
 //! A build with example files ([`super::file_structure`]) saves their structure note, column
 //! names and file names in the agent's settings (removed with the agent). Revisions, typed in
 //! the chat or sent by "Ask the builder to fix this step", put the note in their prompt and
-//! check the columns a SQL step hashes or drops against these, like the build. Neither the
-//! paths nor any cell value are kept: the note holds names and type guesses only.
+//! check the columns a SQL step hashes or drops against these, like the build. No cell value and
+//! no copy of a file is kept: the note holds names and type guesses only. The files' paths are
+//! kept as references, so a revision can try the steps that need no model on them like the build
+//! does (`dry_run`, 25 MB and 60 seconds, nothing sent to a model). They stay in the agent's own
+//! settings and go with the agent when it is deleted; a file that moved is skipped with a sentence.
 
 use serde::{Deserialize, Serialize};
 
@@ -30,18 +33,29 @@ pub(super) struct SavedFiles {
     /// before this existed have none and are read as their file names without sheets.
     #[serde(default)]
     pub files: Vec<ExampleFileInfo>,
+    /// Where the files were when the agent was built (references, never copies), for the trial
+    /// run of a revision. Records saved before this existed have none: the trial is then skipped.
+    #[serde(default)]
+    pub paths: Vec<String>,
 }
 
 /// Saves the structure of the example files `agent_id` was built from.
 ///
 /// # Errors
 /// Storage errors.
-pub(super) fn save(db: &Database, agent_id: &str, attached: &AttachedFiles, file_names: Vec<String>) -> AppResult<()> {
+pub(super) fn save(
+    db: &Database,
+    agent_id: &str,
+    attached: &AttachedFiles,
+    file_names: Vec<String>,
+    paths: &[String],
+) -> AppResult<()> {
     let saved = SavedFiles {
         note: attached.note.clone(),
         columns: attached.columns.clone(),
         file_names,
         files: attached.files.clone(),
+        paths: paths.iter().map(|path| path.trim().to_owned()).filter(|path| !path.is_empty()).collect(),
     };
     db.set_agent_setting(agent_id, SETTING_KEY, &serde_json::to_value(&saved)?)
 }
@@ -161,13 +175,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_build_with_example_files_keeps_their_structure_without_paths_or_values() {
+    async fn a_build_with_example_files_keeps_their_structure_and_paths_but_no_values_or_copies() {
         let (_mock, db, agent_id, dir, revised) =
             build_then_revise(&[reply(&retitled_report())], "Rename the numbers step").await;
         revised.unwrap();
 
         let stored = db.get_agent_setting(&agent_id, SETTING_KEY).unwrap().unwrap().to_string();
-        assert!(!stored.contains(&dir.path().to_string_lossy().into_owned()), "no folder is kept: {stored}");
+        // The path of the file is kept as a reference for the trial run of a revision, and nothing
+        // else of its folder: no copy of the file, no other file.
+        let csv_path = dir.path().join("sales.csv").to_string_lossy().into_owned();
+        assert_eq!(load(&db, &agent_id).unwrap().unwrap().paths, [csv_path]);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no copy of the file was made");
         for value in SALES_ROW.split(',') {
             assert!(!stored.contains(value), "value {value} was kept: {stored}");
         }
@@ -257,7 +275,7 @@ mod tests {
             files: Vec::new(),
         };
 
-        save(&db, &agent.id, &attached, vec!["sales.csv".into()]).unwrap();
+        save(&db, &agent.id, &attached, vec!["sales.csv".into()], &["/data/sales.csv".to_owned()]).unwrap();
 
         let saved = load(&db, &agent.id).unwrap().unwrap();
         assert_eq!(saved.note, attached.note);

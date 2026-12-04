@@ -113,7 +113,12 @@ pub(super) fn names_not_added(instruction: &str, before_yaml: &str, after_yaml: 
         .into_iter()
         .filter(|name| {
             let lowered = name.to_lowercase();
-            !after.contains(&lowered) && !before.contains(&lowered)
+            // A country is in the document by the code its column holds as well as by its name.
+            let code = super::filter_change::country_code(name).map(|code| format!("'{}'", code.to_lowercase()));
+            let present = |document: &str| {
+                document.contains(&lowered) || code.as_ref().is_some_and(|code| document.contains(code.as_str()))
+            };
+            !present(&after) && !present(&before)
         })
         .collect()
 }

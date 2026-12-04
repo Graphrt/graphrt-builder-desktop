@@ -30,6 +30,7 @@
 //! `*_with_model` functions hold the logic and take any [`ChatModel`], so tests
 //! drive them with `graphrt_llm::mock::MockModel`.
 
+mod answered_questions;
 mod app_texts;
 mod block_checks;
 mod block_queries;
@@ -38,6 +39,7 @@ mod channels;
 mod config_split;
 #[cfg(test)]
 mod conversation_tests;
+mod cross_source;
 mod data_source;
 pub(crate) mod diff;
 mod draft_audit;
@@ -47,6 +49,7 @@ mod example_inputs;
 mod extract;
 mod file_inputs;
 mod file_structure;
+mod filter_change;
 mod guided;
 pub mod history;
 mod input_files;
@@ -65,6 +68,9 @@ mod prompt;
 mod repair;
 mod reply_claims;
 mod report_job;
+#[cfg(test)]
+mod revision_trial_tests;
+mod rule_facts;
 mod saved_files;
 mod schedule_change;
 mod shape;
@@ -333,6 +339,7 @@ pub(crate) async fn build_agent_with_model(
                 kept_approvals: &[],
                 language,
                 unchanged: None,
+                change: None,
                 samples: attached.as_ref().map(|_| dry_run::Samples { db, paths: &request.example_files }),
             };
             let drafted = draft_until_valid(builder, messages, on_progress, "Drafting the steps", context).await;
@@ -366,7 +373,7 @@ pub(crate) async fn build_agent_with_model(
     // Revisions (chat changes, "fix this step") need the files' structure as much as the build did.
     if let Some(files) = &attached {
         let file_names = file_structure::example_file_names(&request.example_files);
-        if let Err(error) = saved_files::save(db, &agent.id, files, file_names) {
+        if let Err(error) = saved_files::save(db, &agent.id, files, file_names, &request.example_files) {
             log::warn!("could not keep the example file structure of agent {}: {error}", agent.id);
         }
     }
@@ -393,6 +400,10 @@ pub(crate) async fn build_agent_with_model(
     if questions.is_empty() {
         questions = draft.first_reply.as_deref().map(extract::questions).unwrap_or_default();
     }
+    // What the example files, their names and the run inputs already answer is not asked.
+    let known =
+        answered_questions::Known::of(&agent.flow_yaml, file_structure::example_file_names(&request.example_files));
+    questions = answered_questions::without_answered(questions, &known);
     let app_questions: Vec<String> = channels::fallback_question(&channel_choices, &questions, language)
         .into_iter()
         .chain(needs::key_questions(&agent.flow_yaml, &questions, language))
@@ -580,7 +591,11 @@ pub(crate) async fn revise_agent_with_model(
                 kept_approvals: &kept_approvals,
                 language: change_language,
                 unchanged: Some(&agent.flow_yaml),
-                samples: None,
+                change: Some(instruction),
+                samples: files
+                    .as_ref()
+                    .filter(|saved| !saved.paths.is_empty())
+                    .map(|saved| dry_run::Samples { db, paths: &saved.paths }),
             };
             let drafted =
                 draft_until_valid(builder, messages.clone(), on_progress, "Updating the steps", context).await;
@@ -777,8 +792,18 @@ async fn draft_until_valid(
     drafting_message: &str,
     context: DraftContext<'_>,
 ) -> AppResult<ValidDraft> {
-    let DraftContext { trusted_hosts, agents, columns, files, job, kept_approvals, language, unchanged, samples } =
-        context;
+    let DraftContext {
+        trusted_hosts,
+        agents,
+        columns,
+        files,
+        job,
+        kept_approvals,
+        language,
+        unchanged,
+        change,
+        samples,
+    } = context;
     let mut reply = ask_model(builder, &messages, on_progress, BuildStage::Drafting, drafting_message).await?;
     // The first reply says what the agent does, names it and asks the questions; a repair
     // reply only says what it fixed ("I added an approval step"), so the person reads the first.
@@ -811,7 +836,7 @@ async fn draft_until_valid(
         // The check for emails and phone numbers before a model reads the person's cells is always the same.
         let flow_yaml = block_checks::add_personal_data_checks(flow_yaml);
         // A narrative step that reads the blocks of a tab is told to write an entry for each block.
-        let flow_yaml = block_checks::add_block_coverage(flow_yaml);
+        let flow_yaml = block_checks::add_block_coverage(flow_yaml, language);
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
         let flow_yaml = shape::tidy(flow_yaml);
         // Steps the model left untitled get a title in the job's language, not the app's English one.
@@ -874,6 +899,18 @@ async fn draft_until_valid(
         // it is told to the person instead of failing the build, and so is a trial that could not run.
         let max_repairs = if files.is_empty() { MAX_REPAIR_ATTEMPTS } else { MAX_REPAIR_ATTEMPTS_WITH_FILES };
         let mut trial_note: Option<String> = None;
+        // A change that only adds must not narrow the report, and a value a filter compares a column
+        // with must be one the example file has (read locally; no cell value goes to the model).
+        let validated = match validated {
+            Ok(summary) => {
+                let sample_paths = samples.map_or(&[][..], |samples| samples.paths);
+                match filter_change::check(&flow_yaml, unchanged, change, files, sample_paths).await {
+                    Some(problem) => Err(problem),
+                    None => Ok(summary),
+                }
+            }
+            other => other,
+        };
         let validated = match (validated, samples) {
             (Ok(summary), Some(samples)) => match dry_run::check(&flow_yaml, files, samples, language).await {
                 dry_run::Outcome::Problem(problem) if repair_attempts < max_repairs => Err(problem),
@@ -939,8 +976,10 @@ struct DraftContext<'a> {
     /// The agent's current document when the draft is a change: the model may then answer
     /// `No change:` instead of writing a document. `None` for a new agent.
     unchanged: Option<&'a str>,
-    /// Where the example files are, to try the steps that need no model on them (a build with
-    /// example files only: a change has their structure, not the files).
+    /// The person's message when the draft is a change.
+    change: Option<&'a str>,
+    /// Where the example files are, to try the steps that need no model on them: the build's own
+    /// paths, or the ones the agent kept for its revisions.
     samples: Option<dry_run::Samples<'a>>,
 }
 
@@ -1145,6 +1184,8 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         block_checks::block_facts_not_in_the_narrative(flow_yaml),
         sql_checks::facts_without_pii_check(flow_yaml),
         sql_checks::facts_without_error_rule(flow_yaml),
+        rule_facts::rule_reads_missing_fact(flow_yaml),
+        cross_source::rule_compares_one_source(flow_yaml),
     ]
     .into_iter()
     .flatten()

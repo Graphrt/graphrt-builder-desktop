@@ -1,0 +1,478 @@
+//! A check "across sources" must compare two different sources.
+//!
+//! A retest asked for "the total Email + WA must equal the total CRM" over three files (a CRM
+//! summary, a segment workbook, the raw transactions). The draft computed both totals from the
+//! transactions table and compared the table with itself: the rule could never fail, and the CRM
+//! summary file the person meant was not in the comparison.
+//!
+//! The facts of a `duckdb.query` step are the keys of the object its closing `SELECT { ... }`
+//! builds. For a rule of a `rule-check` that compares two of them (`facts.a != facts.b`), this
+//! module follows each key back through the named queries to the tables (`tables:` of the step)
+//! its columns come from. When both come from the same one table, the rule is sent back. Where a
+//! column could come from several tables the answer is "several", never "one": the check only
+//! speaks when it is sure.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use regex::Regex;
+use serde_json::Value as Json;
+
+/// SQL words that are not column names.
+const SQL_WORDS: &[&str] = &[
+    "select",
+    "from",
+    "where",
+    "group",
+    "by",
+    "having",
+    "order",
+    "limit",
+    "join",
+    "left",
+    "right",
+    "full",
+    "outer",
+    "inner",
+    "cross",
+    "on",
+    "using",
+    "as",
+    "and",
+    "or",
+    "not",
+    "is",
+    "null",
+    "in",
+    "case",
+    "when",
+    "then",
+    "else",
+    "end",
+    "distinct",
+    "over",
+    "partition",
+    "true",
+    "false",
+    "between",
+    "like",
+    "asc",
+    "desc",
+    "cast",
+    "filter",
+    "union",
+    "all",
+    "with",
+    "interval",
+    "if",
+];
+
+/// Words that end a table's name in `FROM name alias`.
+const AFTER_TABLE: &[&str] = &[
+    "on", "using", "where", "group", "order", "limit", "having", "left", "right", "full", "inner", "cross", "join",
+    "union", "window", "natural", "outer", "qualify",
+];
+
+#[derive(Debug, Clone, PartialEq)]
+enum Tok {
+    Word(String),
+    Punct(char),
+}
+
+fn tokenize(sql: &str) -> Vec<Tok> {
+    let chars: Vec<char> = sql.chars().collect();
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    while at < chars.len() {
+        let c = chars[at];
+        if c == '\'' {
+            at += 1;
+            while at < chars.len() && !(chars[at] == '\'' && chars.get(at + 1) != Some(&'\'')) {
+                at += if chars[at] == '\'' { 2 } else { 1 };
+            }
+            tokens.push(Tok::Punct('\''));
+        } else if c == '"' {
+            let start = at + 1;
+            at += 1;
+            while at < chars.len() && chars[at] != '"' {
+                at += 1;
+            }
+            tokens.push(Tok::Word(chars[start..at.min(chars.len())].iter().collect::<String>().to_lowercase()));
+        } else if c == '-' && chars.get(at + 1) == Some(&'-') {
+            while at < chars.len() && chars[at] != '\n' {
+                at += 1;
+            }
+        } else if c.is_alphabetic() || c == '_' {
+            let start = at;
+            while at < chars.len() && (chars[at].is_alphanumeric() || chars[at] == '_') {
+                at += 1;
+            }
+            tokens.push(Tok::Word(chars[start..at].iter().collect::<String>().to_lowercase()));
+            continue;
+        } else if !c.is_whitespace() {
+            tokens.push(Tok::Punct(c));
+        }
+        at += 1;
+    }
+    tokens
+}
+
+/// A column an expression reads, with the table or alias in front of it if it has one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Reference {
+    qualifier: Option<String>,
+    column: String,
+}
+
+fn references(tokens: &[Tok]) -> Vec<Reference> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < tokens.len() {
+        let Tok::Word(word) = &tokens[at] else {
+            at += 1;
+            continue;
+        };
+        let is_function = tokens.get(at + 1) == Some(&Tok::Punct('('));
+        if tokens.get(at + 1) == Some(&Tok::Punct('.')) {
+            if let Some(Tok::Word(column)) = tokens.get(at + 2) {
+                found.push(Reference { qualifier: Some(word.clone()), column: column.clone() });
+                at += 3;
+                continue;
+            }
+        }
+        if !is_function
+            && !SQL_WORDS.contains(&word.as_str())
+            && tokens.get(at.wrapping_sub(1)) != Some(&Tok::Punct('.'))
+        {
+            found.push(Reference { qualifier: None, column: word.clone() });
+        }
+        at += 1;
+    }
+    found
+}
+
+/// What one named query (or the closing SQL) offers: the sources it reads under their aliases,
+/// and the expressions behind each name it gives a column.
+#[derive(Debug, Default)]
+struct Query {
+    /// Alias or name (lowercase) to the table or query it stands for.
+    aliases: BTreeMap<String, String>,
+    /// Every source the SQL reads, by name.
+    sources: BTreeSet<String>,
+    /// Column name to the expressions that give it (`expr AS name`).
+    items: BTreeMap<String, Vec<Vec<Tok>>>,
+}
+
+fn parse_query(sql: &str) -> Query {
+    let tokens = tokenize(sql);
+    let mut query = Query::default();
+    for (at, token) in tokens.iter().enumerate() {
+        match token {
+            Tok::Word(word) if word == "from" || word == "join" => {
+                let Some(Tok::Word(name)) = tokens.get(at + 1) else { continue };
+                if SQL_WORDS.contains(&name.as_str()) {
+                    continue;
+                }
+                query.sources.insert(name.clone());
+                query.aliases.insert(name.clone(), name.clone());
+                let alias_at = if matches!(tokens.get(at + 2), Some(Tok::Word(as_word)) if as_word == "as") {
+                    at + 3
+                } else {
+                    at + 2
+                };
+                if let Some(Tok::Word(alias)) = tokens.get(alias_at) {
+                    if !AFTER_TABLE.contains(&alias.as_str()) && !SQL_WORDS.contains(&alias.as_str()) {
+                        query.aliases.insert(alias.clone(), name.clone());
+                    }
+                }
+            }
+            Tok::Word(word) if word == "as" => {
+                let Some(Tok::Word(alias)) = tokens.get(at + 1) else { continue };
+                // The expression: back to the last comma or SELECT at the same depth.
+                let mut depth = 0_i32;
+                let mut start = at;
+                while start > 0 {
+                    match &tokens[start - 1] {
+                        Tok::Punct(')' | '}' | ']') => depth += 1,
+                        Tok::Punct('(' | '{' | '[') => {
+                            if depth == 0 {
+                                break;
+                            }
+                            depth -= 1;
+                        }
+                        Tok::Punct(',') if depth == 0 => break,
+                        Tok::Word(word) if depth == 0 && word == "select" => break,
+                        _ => {}
+                    }
+                    start -= 1;
+                }
+                query.items.entry(alias.clone()).or_default().push(tokens[start..at].to_vec());
+            }
+            _ => {}
+        }
+    }
+    query
+}
+
+/// The tables the facts of a SQL step come from.
+struct Lineage {
+    tables: BTreeSet<String>,
+    queries: BTreeMap<String, Query>,
+    closing: Query,
+}
+
+impl Lineage {
+    fn of(step: &Json) -> Option<Self> {
+        let tables: BTreeSet<String> =
+            step.get("tables")?.as_object()?.keys().map(|name| name.to_lowercase()).collect();
+        let mut queries = BTreeMap::new();
+        for query in step.get("queries").and_then(Json::as_array).into_iter().flatten() {
+            let (Some(name), Some(sql)) =
+                (query.get("name").and_then(Json::as_str), query.get("sql").and_then(Json::as_str))
+            else {
+                continue;
+            };
+            queries.insert(name.to_lowercase(), parse_query(sql));
+        }
+        let closing = parse_query(step.get("sql")?.as_str()?);
+        Some(Lineage { tables, queries, closing })
+    }
+
+    /// Tables a column of `query` comes from; `None` for `query` is the closing SQL.
+    fn column(&self, query: Option<&str>, reference: &Reference, depth: usize) -> BTreeSet<String> {
+        if depth > 8 {
+            return BTreeSet::new();
+        }
+        let Some(info) = query.map_or(Some(&self.closing), |name| self.queries.get(name)) else {
+            return BTreeSet::new();
+        };
+        if let Some(qualifier) = &reference.qualifier {
+            return info
+                .aliases
+                .get(qualifier)
+                .map(|source| self.in_source(source, &reference.column, depth))
+                .unwrap_or_default();
+        }
+        if let Some(expressions) = info.items.get(&reference.column) {
+            let mut sources = BTreeSet::new();
+            for expression in expressions {
+                for inner in references(expression) {
+                    // `coalesce(x, 0) AS x` reads the column x of the sources.
+                    if inner.qualifier.is_none() && inner.column == reference.column {
+                        sources.extend(self.plain(info, &inner.column, depth));
+                    } else {
+                        sources.extend(self.column(query, &inner, depth + 1));
+                    }
+                }
+            }
+            return sources;
+        }
+        self.plain(info, &reference.column, depth)
+    }
+
+    /// A column no expression of the query gives: it comes from the sources the query reads.
+    fn plain(&self, info: &Query, column: &str, depth: usize) -> BTreeSet<String> {
+        info.sources.iter().flat_map(|source| self.in_source(source, column, depth)).collect()
+    }
+
+    fn in_source(&self, source: &str, column: &str, depth: usize) -> BTreeSet<String> {
+        if self.tables.contains(source) {
+            return BTreeSet::from([source.to_owned()]);
+        }
+        if self.queries.contains_key(source) {
+            return self.column(Some(source), &Reference { qualifier: None, column: column.to_owned() }, depth + 1);
+        }
+        BTreeSet::new()
+    }
+}
+
+/// The `'key': expression` entries of the first object literal of `sql`, at its top level.
+fn entries(sql: &str) -> Vec<(String, String)> {
+    let chars: Vec<char> = sql.chars().collect();
+    let mut found = Vec::new();
+    let (mut depth, mut at, mut seen) = (0_usize, 0, false);
+    let mut entry_start: Option<usize> = None;
+    let push = |from: usize, to: usize, found: &mut Vec<(String, String)>| {
+        let text: String = chars[from..to].iter().collect();
+        if let Some((key, expression)) = text.split_once(':') {
+            found.push((key.trim().trim_matches('\'').replace("''", "'"), expression.trim().to_owned()));
+        }
+    };
+    while at < chars.len() {
+        match chars[at] {
+            '\'' => {
+                at += 1;
+                while at < chars.len() && !(chars[at] == '\'' && chars.get(at + 1) != Some(&'\'')) {
+                    at += if chars[at] == '\'' { 2 } else { 1 };
+                }
+            }
+            '{' | '(' | '[' => {
+                depth += 1;
+                if chars[at] == '{' && !seen {
+                    seen = true;
+                    entry_start = Some(at + 1);
+                }
+            }
+            '}' | ')' | ']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 && seen {
+                    if let Some(from) = entry_start.take() {
+                        push(from, at, &mut found);
+                    }
+                    break;
+                }
+            }
+            ',' if depth == 1 && seen => {
+                if let Some(from) = entry_start {
+                    push(from, at, &mut found);
+                    entry_start = Some(at + 1);
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    found
+}
+
+/// The problem to send back when a rule compares two facts that come from one table; `None`
+/// otherwise, also when the sources cannot be told.
+pub(super) fn rule_compares_one_source(flow_yaml: &str) -> Option<String> {
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let nodes = document.pointer("/graph/nodes")?.as_array()?;
+    let comparison = Regex::new(r"\b(\w+)\.(\w+)\s*(?:!=|==|<>|=)\s*(\w+)\.(\w+)\b").ok()?;
+    let mut problems = Vec::new();
+    for rule_check in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("rule-check")) {
+        let Some(values) = rule_check.get("values").and_then(Json::as_object) else { continue };
+        for rule in rule_check.get("rules").and_then(Json::as_array).into_iter().flatten() {
+            let Some(when) = rule.get("when").and_then(Json::as_str) else { continue };
+            for capture in comparison.captures_iter(when) {
+                let (alias_a, key_a, alias_b, key_b) = (&capture[1], &capture[2], &capture[3], &capture[4]);
+                if alias_a != alias_b || !values.contains_key(alias_a) {
+                    continue;
+                }
+                let Some(step_id) = values[alias_a].as_array().and_then(|path| path.first()).and_then(Json::as_str)
+                else {
+                    continue;
+                };
+                let Some(step) = nodes.iter().find(|node| node.get("id").and_then(Json::as_str) == Some(step_id))
+                else {
+                    continue;
+                };
+                if step.get("type").and_then(Json::as_str) != Some("duckdb.query") {
+                    continue;
+                }
+                let Some(lineage) = Lineage::of(step) else { continue };
+                let facts = entries(step.get("sql").and_then(Json::as_str).unwrap_or_default());
+                let sources_of = |key: &str| -> BTreeSet<String> {
+                    let Some((_, expression)) = facts.iter().find(|(name, _)| name == key) else {
+                        return BTreeSet::new();
+                    };
+                    references(&tokenize(expression))
+                        .iter()
+                        .flat_map(|reference| lineage.column(None, reference, 0))
+                        .collect()
+                };
+                let (a, b) = (sources_of(key_a), sources_of(key_b));
+                if a.len() == 1 && a == b {
+                    let table = a.iter().next().cloned().unwrap_or_default();
+                    let rule_id = rule.get("id").and_then(Json::as_str).unwrap_or("?");
+                    problems.push(format!(
+                        "rule `{rule_id}` compares `{alias_a}.{key_a}` with `{alias_a}.{key_b}`, and both are \
+                         computed from the table `{table}` alone: a check between sources that compares a table \
+                         with itself can never fail. Compute the second number from the other source the person \
+                         named (its own table, with its own query) and compare the two. If the message names no \
+                         second source and no attached file holds that number, do not invent one: leave the rule \
+                         out, say in your opening sentence that the check could not be made, and ask under \
+                         Questions which file holds the second number"
+                    ));
+                }
+            }
+        }
+    }
+    problems.dedup();
+    (!problems.is_empty()).then(|| problems.join("; "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The draft of the retest: Email + WA and CRM both from the transactions (`raw`).
+    const ONE_TABLE: &str = r#"
+graph:
+  nodes:
+    - id: compute_checks
+      type: duckdb.query
+      tables:
+        raw: { path: "uploads/{{#start.raw#}}" }
+        crm: { rows: "{{#read_crm.data.rows#}}" }
+      queries:
+        - name: raw_country
+          sql: |-
+            SELECT LOWER(Country) AS country,
+                   SUM(CASE WHEN Email_delivered THEN 1 ELSE 0 END) AS email_delivered,
+                   SUM(CASE WHEN Automation_wa THEN 1 ELSE 0 END) AS wa_delivered,
+                   SUM(CASE WHEN CRM THEN 1 ELSE 0 END) AS crm_rows
+            FROM raw GROUP BY LOWER(Country)
+        - name: crm_country
+          sql: |-
+            SELECT LOWER(Country) AS country, SUM("Total CRM") AS crm_total FROM crm GROUP BY LOWER(Country)
+        - name: country_check
+          sql: |-
+            SELECT COALESCE(r.country, c.country) AS country,
+                   COALESCE(r.crm_rows, 0) AS raw_crm_rows,
+                   COALESCE(r.email_delivered, 0) + COALESCE(r.wa_delivered, 0) AS raw_email_wa_total,
+                   COALESCE(c.crm_total, 0) AS crm_total
+            FROM raw_country r FULL OUTER JOIN crm_country c ON r.country = c.country
+      sql: |-
+        SELECT {
+          'raw_total_email_wa': COALESCE(SUM(raw_email_wa_total), 0),
+          'raw_total_crm': COALESCE(SUM(raw_crm_rows), 0),
+          'summary_total_crm': COALESCE(SUM(crm_total), 0)
+        } AS value FROM country_check
+    - id: qc
+      type: rule-check
+      values: { facts: [compute_checks, data, value] }
+      rules:
+        - { id: same_source, when: "facts.raw_total_email_wa != facts.raw_total_crm", severity: error, message: m }
+        - { id: two_sources, when: "facts.raw_total_email_wa != facts.summary_total_crm", severity: error, message: m }
+"#;
+
+    #[test]
+    fn a_rule_comparing_a_table_with_itself_is_sent_back() {
+        let problem = rule_compares_one_source(ONE_TABLE).unwrap();
+        assert!(problem.contains("rule `same_source`") && problem.contains("table `raw` alone"), "{problem}");
+        assert!(problem.contains("ask under Questions"), "{problem}");
+    }
+
+    #[test]
+    fn a_rule_between_two_tables_passes() {
+        assert!(!rule_compares_one_source(ONE_TABLE).unwrap().contains("two_sources"));
+        let only_two = ONE_TABLE.replace(
+            "        - { id: same_source, when: \"facts.raw_total_email_wa != facts.raw_total_crm\", severity: error, message: m }\n",
+            "",
+        );
+        assert_eq!(rule_compares_one_source(&only_two), None);
+    }
+
+    #[test]
+    fn a_rule_that_is_not_a_comparison_of_two_facts_is_not_judged() {
+        let other = ONE_TABLE.replace("facts.raw_total_email_wa != facts.raw_total_crm", "facts.raw_total_crm == 0");
+        assert_eq!(rule_compares_one_source(&other), None);
+    }
+
+    #[test]
+    fn facts_that_cannot_be_traced_are_not_judged() {
+        let untraceable = ONE_TABLE.replace("tables:\n        raw:", "tables:\n        other:");
+        // `raw` is no table any more: the sources of both keys are unknown.
+        assert_eq!(rule_compares_one_source(&untraceable), None);
+    }
+
+    #[test]
+    fn the_entries_of_the_object_are_read_at_the_top_level() {
+        let found = entries("SELECT {'a': SUM(x), 'b': list({'c': 1, 'd': 2}), 'it''s': 3} AS v FROM t");
+        let keys: Vec<&str> = found.iter().map(|(key, _)| key.as_str()).collect();
+        assert_eq!(keys, ["a", "b", "it's"]);
+        assert_eq!(found[1].1, "list({'c': 1, 'd': 2})");
+    }
+}

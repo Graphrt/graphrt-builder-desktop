@@ -120,8 +120,10 @@ send through, which of two plugins, a key or account a step needs and where to g
 data, which template or deck, the narrative's rules or language, which brands, stores or period): at most 3 \
 short questions in the person's language, one per line. Still build the whole agent with sensible defaults and \
 say in the sentences above that they can answer here to adjust it. Never ask what the attached example files \
-already show (sheets, columns, marks) or what the person types at each run through a start input (a month, a \
-brand, a place): read it from them. Leave out the Questions part when nothing is missing>
+already show (sheets, columns, marks, which file is the summary and which the export: their names and \
+columns say, decide yourself and write it in the opening sentences) or what the person types at each run \
+through a start input (a month, a brand, a place): read it from them. Ask only what nobody but the person \
+knows, such as the channel to send through. Leave out the Questions part when nothing is missing>
 Agent name: <2 to 5 plain words naming the agent, written like a title for a person, e.g. \
 Cafe Offers in Bandar Lampung; never snake_case or kebab-case>
 ```yaml

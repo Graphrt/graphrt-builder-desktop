@@ -57,8 +57,8 @@ pub(super) enum Outcome {
     Skipped(String),
 }
 
-/// Where the example files are on this computer. Revisions have only their structure, not
-/// the files, so they have none.
+/// Where the example files are on this computer: the paths of the build, or the references the
+/// agent kept for its revisions (`saved_files`). An agent built before they were kept has none.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Samples<'a> {
     pub db: &'a Database,
