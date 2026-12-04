@@ -410,6 +410,8 @@ macro_rules! for_each_command {
             commands::projects::list_agent_files,
             commands::projects::read_agent_file,
             commands::projects::set_builder_writes,
+            commands::projects::save_project_file,
+            commands::projects::export_agent_project,
             commands::projects::reload_agent_project,
             commands::plugins::update_plugin,
             commands::plugins::update_all_plugins,

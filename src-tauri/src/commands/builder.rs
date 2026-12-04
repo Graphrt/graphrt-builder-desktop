@@ -40,7 +40,15 @@ pub async fn revise_agent(
         let _ = on_progress.send(progress);
     };
     state.plugins.refresh_catalog_for_builder().await;
-    agent_builder::revise_agent_from_chat(&state.db, &state.credentials, &agent_id, &instruction, &report).await
+    agent_builder::revise_agent_from_chat(
+        &state.db,
+        &state.credentials,
+        &agent_id,
+        &instruction,
+        &report,
+        Some(&state.data_dir),
+    )
+    .await
 }
 
 /// "Stop the builder": cancels the running chat change of `agent_id` (its model call is

@@ -242,6 +242,28 @@ the project folder"; the folder wins when both changed). Runs keep the agent's
 own workspace for the files they read and write. An agent whose folder was removed still runs from
 its saved version.
 
+### Edit, export, split and the versions kept
+
+- **Edit in the Source tab**: a SQL or instruction file can be changed there (Edit, then Save as a
+  new version). The save is refused when the agent moved on since the file was opened, when the file's
+  text is not the one that was opened (a hash is sent back), while the builder is changing the agent,
+  for an empty or too large file, and when graphrt cannot compile the new document. The workflow file
+  and the project's own files are read only. The project folder is written at once; if a file in it
+  changed on disk meanwhile, it is left and the reply says so.
+- **Export**: *Export project (zip)* writes the project as a zip (one folder named after the agent) that
+  Import reads again. It holds the workflow, the SQL and instruction files, `graphrt.yaml` and a README,
+  never example data. The page says in one sentence that the SQL may name clients.
+- **Split an older agent**: for an agent that is one document, "split it into files" (or "pecah jadi
+  berkas") in the chat makes the project folder, without a model and without a new version (the document
+  does not change). "Put it back in one document" (or "jadikan satu dokumen lagi") takes the folder
+  away again. A message of more than 14 words is a change for the model, never one of these.
+- **Versions kept**: an agent keeps its newest 100 versions and its first. A version a release, a
+  chatbot's settings, the online copy or a running or paused run still needs is never deleted, nor is
+  the one Undo goes to (it is the version before the current one).
+- **Graphrt Studio roles**: `list_agent_files` and `read_agent_file` are for viewers. `save_project_file`
+  changes the agent and `export_agent_project` writes a file on the server, so both are for operators
+  and owners (the page hides the buttons from a viewer; the server must refuse them too).
+
 ### Changing such an agent in the chat
 
 The model is shown and answers with one document, as for any agent, so the builder's prompt does

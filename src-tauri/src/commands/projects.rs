@@ -220,6 +220,35 @@ pub async fn read_agent_file(state: State<'_, AppState>, agent_id: String, path:
     run_blocking(move || crate::projects::built::read_file(&db, &agent_id, &path)).await
 }
 
+/// Saves a new text of one SQL or instruction file of an agent the builder made, as a new version
+/// (Source tab). Refused when the agent moved on since `base_version`, when the file's text is no
+/// longer the one with `expected_hash`, or while the builder is changing the agent.
+#[crate::host::command]
+pub async fn save_project_file(
+    state: State<'_, AppState>,
+    agent_id: String,
+    path: String,
+    text: String,
+    expected_hash: String,
+    base_version: i64,
+) -> AppResult<crate::projects::built::SavedFile> {
+    let db = state.db.clone();
+    run_blocking(move || crate::projects::built::save_file(&db, &agent_id, &path, &text, &expected_hash, base_version))
+        .await
+}
+
+/// Writes the project of an agent the builder made as a zip at `path` (a folder Import reads
+/// again). Returns the path written.
+#[crate::host::command]
+pub async fn export_agent_project(state: State<'_, AppState>, agent_id: String, path: String) -> AppResult<String> {
+    let db = state.db.clone();
+    run_blocking(move || {
+        crate::projects::built::export_zip(&db, &agent_id, std::path::Path::new(path.trim()))
+            .map(|written| written.to_string_lossy().into_owned())
+    })
+    .await
+}
+
 /// The person's tick on an imported agent's page: the builder may (or may not) change the files of
 /// its project folder when a change is asked for in the chat. Returns the project as it is now.
 #[crate::host::command]
