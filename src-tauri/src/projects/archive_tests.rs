@@ -355,6 +355,28 @@ async fn a_github_zip_is_unpacked_and_its_folder_and_subfolder_found() {
 }
 
 #[tokio::test]
+async fn the_zip_of_a_private_repository_is_unpacked_like_a_public_one() {
+    let work = tempfile::tempdir().unwrap();
+    let projects = work.path().join("projects/github");
+    let zip =
+        zip_of(&[("acme-shop-1a2b3c/agents/shop/graphrt.yaml", b"name: x\n"), ("acme-shop-1a2b3c/README.md", b"hi")]);
+    let source = github::read_source("acme/shop", Some("main"), Some("agents/shop")).unwrap();
+    let outcome = github::unpack_repository_archive(&source, zip.clone(), &projects).await;
+    let CloneOutcome::Cloned { folder, repository, branch } = outcome else { panic!("{outcome:?}") };
+    assert_eq!(repository, "acme/shop");
+    assert_eq!(branch.as_deref(), Some("main"));
+    assert!(Path::new(&folder).ends_with("agents/shop"), "{folder}");
+
+    // Not a zip, and a folder that is not in the repository, leave nothing behind.
+    let broken = github::unpack_repository_archive(&source, b"<html>no</html>".to_vec(), &projects).await;
+    assert_eq!(broken, CloneOutcome::Failed { reason: CloneFailure::ArchiveInvalid, detail: None });
+    let missing = github::read_source("acme/shop", None, Some("nope")).unwrap();
+    let outcome = github::unpack_repository_archive(&missing, zip, &projects).await;
+    assert_eq!(outcome, CloneOutcome::Failed { reason: CloneFailure::SubfolderNotFound, detail: None });
+    assert_eq!(std::fs::read_dir(&projects).unwrap().count(), 1);
+}
+
+#[tokio::test]
 async fn a_malicious_github_zip_is_refused_like_an_uploaded_one() {
     let work = tempfile::tempdir().unwrap();
     let projects = work.path().join("projects/github");

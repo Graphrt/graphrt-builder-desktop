@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
 import { Button, Card, Icon, LinkButton } from '@/components/ui'
 import type { ProjectSummary } from '@/api/projectTypes'
@@ -7,6 +8,8 @@ import {
   canImportProjects,
   cloneGithubProject,
   discardGithubProject,
+  downloadGithubAppProject,
+  githubAppStatus,
   importProject,
   importProjectZip,
   inspectProjectFolder,
@@ -15,7 +18,7 @@ import {
   maxProjectZipBytes,
   pickProjectFolder,
 } from '@/api/projects'
-import type { GithubCloneOutcome } from '@/api/projectTypes'
+import type { GithubAppStatus, GithubCloneOutcome } from '@/api/projectTypes'
 import { hostCan } from '@/host'
 import { notifyAgentsChanged } from '@/hooks/useAgents'
 import { useT } from '@/i18n'
@@ -25,7 +28,7 @@ import { ImportAside } from './import-project/ImportAside'
 import { ImportNotice } from './import-project/ImportNotice'
 import { ImportStepper, type ImportStage } from './import-project/ImportStepper'
 import { ProgressList } from './import-project/ProgressList'
-import { SourceStep, emptyGithubFields, type GithubFields, type SourceBusy, type SourceKind, type StepFailure } from './import-project/SourceStep'
+import { SourceStep, emptyGithubFields, type GithubFields, type GithubVisibility, type SourceBusy, type SourceKind, type StepFailure } from './import-project/SourceStep'
 import { SummaryCard, type GithubOrigin } from './import-project/SummaryCard'
 import { parseGithubRepository } from './import-project/githubSource'
 import { canImport, runImport, type ProgressStep } from './import-project/importSteps'
@@ -44,8 +47,14 @@ export function ImportProjectPage() {
   const t = useT().projects
   const desktop = canImportProjects()
   const studio = hostCan('fileUploads')
+  const [searchParams] = useSearchParams()
+  // Coming back from GitHub after connecting (or not): Studio sends the person to `?github=connected|failed|cancelled`.
+  const returned = searchParams.get('github')
+  const githubReturn = returned === 'connected' || returned === 'failed' || returned === 'cancelled' ? returned : null
   const [stage, setStage] = useState<ImportStage>('folder')
-  const [sourceKind, setSourceKind] = useState<SourceKind>(studio ? 'zip' : 'folder')
+  const [sourceKind, setSourceKind] = useState<SourceKind>(studio ? (githubReturn ? 'github' : 'zip') : 'folder')
+  const [githubVisibility, setGithubVisibility] = useState<GithubVisibility>(githubReturn ? 'private' : 'public')
+  const [appStatus, setAppStatus] = useState<GithubAppStatus | null>(null)
   const [githubFields, setGithubFields] = useState<GithubFields>(emptyGithubFields)
   const [sourceBusy, setSourceBusy] = useState<SourceBusy>(null)
   const [cloningRepository, setCloningRepository] = useState<string | null>(null)
@@ -58,6 +67,14 @@ export function ImportProjectPage() {
   const [steps, setSteps] = useState<ProgressStep[]>([])
   const [importing, setImporting] = useState(false)
   const [agent, setAgent] = useState<Agent | null>(null)
+  const readAppStatus = useCallback(() => {
+    if (!studio) return
+    void githubAppStatus().then((status) => setAppStatus(status.available ? status : null))
+  }, [studio])
+
+  // Studio: whether the team can import private repositories (read once the page opens).
+  useEffect(readAppStatus, [readAppStatus])
+
   /** The GitHub copy this wizard made that is not an agent yet (given back when left). */
   const pendingCopy = useRef<string | null>(null)
   const importingNow = useRef(false)
@@ -130,9 +147,12 @@ export function ImportProjectPage() {
   }
 
   /** What a copy (GitHub, zip) gave: the failure to show, or the folder to read in Check. */
-  async function useOutcome(outcome: GithubCloneOutcome, origin: GithubOrigin): Promise<void> {
+  async function useOutcome(outcome: GithubCloneOutcome, origin: GithubOrigin, privateRepository = false): Promise<void> {
     if (outcome.status === 'failed') {
-      const failure = (studio && t.studioFailures[outcome.reason as keyof typeof t.studioFailures]) || t.githubFailures[outcome.reason]
+      const failure =
+        (privateRepository && t.privateFailures[outcome.reason as keyof typeof t.privateFailures]) ||
+        (studio && t.studioFailures[outcome.reason as keyof typeof t.studioFailures]) ||
+        t.githubFailures[outcome.reason]
       setSourceFailure({ title: failure.title, hint: failure.hint, detail: outcome.detail })
       setSourceBusy(null)
       return
@@ -142,15 +162,17 @@ export function ImportProjectPage() {
     if (!read) discardPendingCopy()
   }
 
-  async function cloneFromGithub() {
+  async function cloneFromGithub(privateRepository: boolean) {
     const parsed = parseGithubRepository(githubFields.repository)
     setSourceFailure(null)
     setCloningRepository(parsed ? `${parsed.owner}/${parsed.repo}` : githubFields.repository.trim())
     setSourceBusy('cloning')
     discardPendingCopy()
     try {
-      const outcome = await cloneGithubProject(githubFields.repository, githubFields.branch, githubFields.subfolder)
-      await useOutcome(outcome, { repository: outcome.status === 'cloned' ? outcome.repository : '', branch: outcome.status === 'cloned' ? outcome.branch : null })
+      const outcome = privateRepository
+        ? await downloadGithubAppProject(githubFields.repository, githubFields.branch, githubFields.subfolder)
+        : await cloneGithubProject(githubFields.repository, githubFields.branch, githubFields.subfolder)
+      await useOutcome(outcome, { repository: outcome.status === 'cloned' ? outcome.repository : '', branch: outcome.status === 'cloned' ? outcome.branch : null }, privateRepository)
     } catch (cloneError) {
       setSourceFailure({ title: t.githubFailures.other.title, hint: t.githubFailures.other.hint, detail: describeError(cloneError) })
       setSourceBusy(null)
@@ -253,9 +275,17 @@ export function ImportProjectPage() {
                 failure={sourceFailure}
                 disabled={!desktop}
                 studio={studio}
+                appStatus={appStatus}
+                visibility={githubVisibility}
+                onVisibilityChange={(visibility) => {
+                  setGithubVisibility(visibility)
+                  setSourceFailure(null)
+                }}
+                onAppStatusChange={readAppStatus}
+                githubReturn={githubReturn}
                 onChooseFolder={() => void chooseFolder()}
                 onChooseZip={(file) => void importFromZip(file)}
-                onCloneGithub={() => void cloneFromGithub()}
+                onCloneGithub={(privateRepository) => void cloneFromGithub(privateRepository)}
               />
             )}
             {stage === 'check' && summary && (

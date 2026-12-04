@@ -144,3 +144,40 @@ export type GithubCloneOutcome =
       /** git's last line, shown small under the message. */
       detail: string | null
     }
+
+/** One place the Graphrt GitHub App is installed for the team, as the Studio server reports it (`github_app_status`). */
+export interface GithubAppInstallation {
+  id: number
+  /** The GitHub user or organization that installed it ("acme"). */
+  account: string
+  /** `selected`: only the repositories the person chose on GitHub; `all`: every repository of the account. */
+  repositorySelection: 'selected' | 'all'
+  /** Where the person changes which repositories Graphrt may read (github.com). */
+  manageUrl: string
+}
+
+/** Whether private repositories can be imported in Studio, and through what the team connected. */
+export interface GithubAppStatus {
+  /** The Studio server has the Graphrt GitHub App set up. */
+  available: boolean
+  /** The signed-in person may connect or disconnect GitHub for the team (owners). */
+  canConnect: boolean
+  /** The address that starts the connection (github.com sign-in, then back to this page). */
+  connectUrl: string | null
+  installations: GithubAppInstallation[]
+}
+
+/** A repository the Graphrt GitHub App can read (`github_app_repositories`). */
+export interface GithubAppRepository {
+  /** "owner/repo". */
+  fullName: string
+  private: boolean
+  defaultBranch: string
+}
+
+/** The repositories of all the team's installations, sorted by name. */
+export interface GithubAppRepositories {
+  repositories: GithubAppRepository[]
+  /** More repositories exist than the server lists. */
+  truncated: boolean
+}

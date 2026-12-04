@@ -37,7 +37,7 @@ export function ImportStepper({ stage }: { stage: ImportStage }) {
               >
                 {isDone ? <Icon name="check" size={16} strokeWidth={3} /> : index + 1}
               </span>
-              <span className="flex min-w-0 flex-col pt-0.5">
+              <span className={joinClassNames('min-w-0 flex-col pt-0.5', isCurrent ? 'flex' : 'hidden sm:flex')}>
                 <span className={joinClassNames('truncate text-[14px]', isCurrent ? 'font-semibold text-ink' : isDone ? 'font-medium text-ink-2' : 'font-medium text-muted')}>
                   {candidate.label}
                   {isDone && <VisuallyHidden>, {t.stepDone}</VisuallyHidden>}

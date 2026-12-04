@@ -557,6 +557,19 @@ pub async fn download_project(
         Ok(bytes) => bytes,
         Err(error) => return download_failure(&error, source),
     };
+    unpack_repository_archive(source, bytes, projects_dir).await
+}
+
+/// Unpacks the zip of a repository (`bytes`, as GitHub makes it) into a new folder of
+/// `projects_dir` and gives the project folder in it, or why not. Both ways of getting the zip
+/// end here: the public download above, and Graphrt Studio's download of a private repository
+/// the team connected through the Graphrt GitHub App (the server fetches it with a short-lived
+/// read-only token, which never reaches this function). Nothing in the zip runs.
+pub async fn unpack_repository_archive(source: &GithubSource, bytes: Vec<u8>, projects_dir: &Path) -> CloneOutcome {
+    if let Err(error) = tokio::fs::create_dir_all(projects_dir).await {
+        log::warn!("github import: could not make {}: {error}", projects_dir.display());
+        return CloneOutcome::Failed { reason: CloneFailure::Other, detail: Some(error.to_string()) };
+    }
     let target = projects_dir.join(copy_folder_name(source));
     let to = target.clone();
     let unpacked = tokio::task::spawn_blocking(move || super::archive::unpack(std::io::Cursor::new(bytes), &to)).await;

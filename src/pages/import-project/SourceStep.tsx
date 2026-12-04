@@ -1,7 +1,9 @@
 import { useId, useRef, useState, type DragEvent, type FormEvent } from 'react'
 import { Button, Icon, Spinner, joinClassNames, type IconName } from '@/components/ui'
+import type { GithubAppStatus } from '@/api/projectTypes'
 import { useT } from '@/i18n'
 import { ImportNotice } from './ImportNotice'
+import { PrivateRepoPanel } from './PrivateRepoPanel'
 import { githubFieldProblem, parseGithubRepository } from './githubSource'
 
 /** Where the project comes from: a folder (desktop app), an uploaded zip (Studio), or a GitHub repository. */
@@ -15,6 +17,9 @@ export interface GithubFields {
 }
 
 export const emptyGithubFields: GithubFields = { repository: '', branch: '', subfolder: '' }
+
+/** "From GitHub": a public repository by its address, or a private one the team connected. */
+export type GithubVisibility = 'public' | 'private'
 
 /** What step 1 is doing: uploading a zip, copying from GitHub, or reading the project. */
 export type SourceBusy = 'uploading' | 'cloning' | 'reading' | null
@@ -180,6 +185,10 @@ function GithubPanel({
   busy,
   disabled,
   studio,
+  appStatus,
+  visibility,
+  onVisibilityChange,
+  onAppStatusChange,
   onSubmit,
   onUseZip,
 }: {
@@ -188,7 +197,12 @@ function GithubPanel({
   busy: SourceBusy
   disabled: boolean
   studio: boolean
-  onSubmit: () => void
+  /** Studio: whether private repositories can be connected (null: not known yet, or not offered). */
+  appStatus: GithubAppStatus | null
+  visibility: GithubVisibility
+  onVisibilityChange: (visibility: GithubVisibility) => void
+  onAppStatusChange: () => void
+  onSubmit: (privateRepository: boolean) => void
   /** Studio: a private repository goes through "Upload zip". */
   onUseZip: () => void
 }) {
@@ -199,6 +213,8 @@ function GithubPanel({
   const linkOptions = useRef(linkOptionsOf(fields.repository))
   const [showProblem, setShowProblem] = useState(false)
   const [optionsOpen, setOptionsOpen] = useState(fields.branch !== '' || fields.subfolder !== '')
+  const privateOffered = studio && appStatus !== null
+  const privateMode = privateOffered && visibility === 'private'
   const problem = githubFieldProblem(fields.repository, fields.branch, fields.subfolder)
   const visibleProblem = showProblem ? problem : null
   const locked = disabled || busy !== null
@@ -223,14 +239,50 @@ function GithubPanel({
       else setOptionsOpen(true)
       return
     }
-    onSubmit()
+    onSubmit(privateMode)
   }
 
   const repositoryProblemId = `${ids}-repository-problem`
   const optionsProblemId = `${ids}-options-problem`
   return (
     <form noValidate onSubmit={submit} className="flex flex-col gap-4">
-      <div className={fieldClassNames}>
+      {privateOffered && (
+        <div role="radiogroup" aria-label={t.githubVisibilityLabel} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {(['public', 'private'] as const).map((option) => {
+            const isOn = option === visibility
+            return (
+              <button
+                key={option}
+                type="button"
+                role="radio"
+                aria-checked={isOn}
+                disabled={locked}
+                onClick={() => onVisibilityChange(option)}
+                className={joinClassNames(
+                  'flex cursor-pointer items-center gap-3 rounded-xl border p-3 text-left text-[14px] disabled:cursor-default',
+                  isOn ? 'border-brand bg-brand-tint font-semibold text-ink ring-1 ring-brand' : 'border-line-heavy bg-surface font-medium text-body hover:border-brand-line-2',
+                )}
+              >
+                <Icon name={option === 'public' ? 'link' : 'plug'} size={16} className={isOn ? 'text-brand' : 'text-muted'} />
+                <span className="flex min-w-0 flex-col">
+                  <span>{option === 'public' ? t.githubPublic : t.githubPrivate}</span>
+                  <span className="text-[12px] font-normal text-body">{option === 'public' ? t.githubPublicHint : t.githubPrivateHint}</span>
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+      {privateMode && appStatus && (
+        <PrivateRepoPanel
+          status={appStatus}
+          repository={fields.repository}
+          onRepositoryChange={(repository) => onFieldsChange({ ...fields, repository })}
+          onStatusChange={onAppStatusChange}
+          disabled={locked}
+        />
+      )}
+      <div className={joinClassNames(fieldClassNames, privateMode && 'hidden')}>
         <label htmlFor={`${ids}-repository`} className="text-[13px] font-semibold text-ink">
           {t.githubRepository}
         </label>
@@ -305,15 +357,17 @@ function GithubPanel({
           )}
         </div>
       </details>
-      <div className="flex flex-col items-start gap-2 rounded-xl border border-line bg-subtle p-3.5 text-[13px] text-body sm:flex-row sm:items-center sm:gap-3">
-        <Icon name="info" size={18} className="shrink-0 text-brand" />
-        <p className="m-0 min-w-0 flex-1">{studio ? t.githubPublicNote : t.githubPrivateNote}</p>
-        {studio && (
-          <Button variant="secondary" size="sm" onClick={onUseZip} className="shrink-0">
-            {t.githubUseZip}
-          </Button>
-        )}
-      </div>
+      {!privateMode && (
+        <div className="flex flex-col items-start gap-2 rounded-xl border border-line bg-subtle p-3.5 text-[13px] text-body sm:flex-row sm:items-center sm:gap-3">
+          <Icon name="info" size={18} className="shrink-0 text-brand" />
+          <p className="m-0 min-w-0 flex-1">{studio ? (privateOffered ? t.githubPublicNoteWithApp : t.githubPublicNote) : t.githubPrivateNote}</p>
+          {studio && !privateOffered && (
+            <Button variant="secondary" size="sm" onClick={onUseZip} className="shrink-0">
+              {t.githubUseZip}
+            </Button>
+          )}
+        </div>
+      )}
       <div className="flex justify-end border-t border-line pt-4">
         <Button type="submit" disabled={locked || fields.repository.trim() === ''}>
           {t.githubCopy}
@@ -339,6 +393,11 @@ export function SourceStep({
   failure,
   disabled,
   studio,
+  appStatus,
+  visibility,
+  onVisibilityChange,
+  onAppStatusChange,
+  githubReturn,
   onChooseFolder,
   onChooseZip,
   onCloneGithub,
@@ -355,9 +414,16 @@ export function SourceStep({
   disabled: boolean
   /** Graphrt Studio: a zip instead of a folder, and public repositories only. */
   studio: boolean
+  /** Studio: private repositories through the GitHub App (null: not offered). */
+  appStatus: GithubAppStatus | null
+  visibility: GithubVisibility
+  onVisibilityChange: (visibility: GithubVisibility) => void
+  onAppStatusChange: () => void
+  /** Studio: how the person's trip to GitHub to connect it ended, when they just came back from it. */
+  githubReturn: 'connected' | 'failed' | 'cancelled' | null
   onChooseFolder: () => void
   onChooseZip: (file: File) => void
-  onCloneGithub: () => void
+  onCloneGithub: (privateRepository: boolean) => void
 }) {
   const t = useT().projects
   return (
@@ -370,7 +436,28 @@ export function SourceStep({
       <div role="tabpanel" id={`import-source-panel-${kind}`} aria-labelledby={`import-source-tab-${kind}`} className="flex flex-col gap-4">
         {kind === 'folder' && <FolderPanel busy={busy} disabled={disabled} onChooseFolder={onChooseFolder} />}
         {kind === 'zip' && <ZipPanel busy={busy} uploadingName={cloningRepository} disabled={disabled} onChooseZip={onChooseZip} />}
-        {kind === 'github' && <GithubPanel fields={fields} onFieldsChange={onFieldsChange} busy={busy} disabled={disabled} studio={studio} onSubmit={onCloneGithub} onUseZip={() => onKindChange('zip')} />}
+        {kind === 'github' && githubReturn === 'connected' && appStatus && appStatus.installations.length > 0 && (
+          <p role="status" className="m-0 flex items-center gap-2 rounded-xl border border-brand-line bg-brand-tint p-3 text-[13px] text-ink">
+            <Icon name="check" size={16} className="shrink-0 text-brand" />
+            {t.githubReturnConnected}
+          </p>
+        )}
+        {kind === 'github' && (githubReturn === 'failed' || githubReturn === 'cancelled') && <ImportNotice title={t.githubReturn[githubReturn].title} hint={t.githubReturn[githubReturn].hint} />}
+        {kind === 'github' && (
+          <GithubPanel
+            fields={fields}
+            onFieldsChange={onFieldsChange}
+            busy={busy}
+            disabled={disabled}
+            studio={studio}
+            appStatus={appStatus}
+            visibility={visibility}
+            onVisibilityChange={onVisibilityChange}
+            onAppStatusChange={onAppStatusChange}
+            onSubmit={onCloneGithub}
+            onUseZip={() => onKindChange('zip')}
+          />
+        )}
         {busy === 'cloning' && cloningRepository && <BusyLine title={t.githubCopying(cloningRepository)} hint={t.githubCopyingHint} />}
         {busy === 'reading' && <BusyLine title={t.reading} />}
         {failure && busy === null && <ImportNotice title={failure.title} hint={failure.hint} detail={failure.detail} />}

@@ -1,6 +1,15 @@
 import { callBackend, hasRealBackend } from './client'
 import type { InstalledPlugin } from './pluginTypes'
-import type { AgentProject, EnvFileResult, GithubCloneOutcome, GithubDiscardOutcome, PreparedEnvironment, ProjectSummary } from './projectTypes'
+import type {
+  AgentProject,
+  EnvFileResult,
+  GithubAppRepositories,
+  GithubAppStatus,
+  GithubCloneOutcome,
+  GithubDiscardOutcome,
+  PreparedEnvironment,
+  ProjectSummary,
+} from './projectTypes'
 import type { Agent } from './types'
 import { pathsOfPageFiles } from './fileDrop'
 import { getHost, hostCan } from '@/host'
@@ -56,6 +65,51 @@ export function cloneGithubProject(repository: string, branch: string, subfolder
   // Studio's server has no git and no GitHub sign-in: it downloads the zip of a public repository.
   const command = hostCan('fileUploads') ? 'download_github_project' : 'clone_github_project'
   return callBackend(command, { repository, branch: branch.trim() || null, subfolder: subfolder.trim() || null })
+}
+
+/** What Studio answers when private repositories cannot be imported (no GitHub App on the server, or an older server). */
+const githubAppUnavailable: GithubAppStatus = { available: false, canConnect: false, connectUrl: null, installations: [] }
+
+/**
+ * Studio: whether private repositories can be imported through the Graphrt GitHub App, and
+ * which GitHub accounts the team connected. Everywhere else, and when the server does not know
+ * the command, it is "not available": the page then offers the public link and the zip only.
+ */
+export async function githubAppStatus(): Promise<GithubAppStatus> {
+  if (!hostCan('fileUploads')) return githubAppUnavailable
+  try {
+    const status = await callBackend<GithubAppStatus | null>('github_app_status')
+    return status && status.available ? status : githubAppUnavailable
+  } catch (error) {
+    console.warn('could not read the GitHub connection', error)
+    return githubAppUnavailable
+  }
+}
+
+/**
+ * Studio: the repositories the team's GitHub connection can read (private ones included).
+ *
+ * @throws BackendError - when GitHub or the server cannot answer
+ */
+export function githubAppRepositories(): Promise<GithubAppRepositories> {
+  return callBackend('github_app_repositories')
+}
+
+/**
+ * Studio: copies one repository of the connection. The server asks GitHub for a read-only key
+ * that works for this repository alone and lasts an hour, downloads the zip with it, and
+ * unpacks it like an uploaded zip. The key never reaches the page. Same answer as
+ * {@link cloneGithubProject}.
+ *
+ * @param repository - "owner/repo" from {@link githubAppRepositories}
+ */
+export function downloadGithubAppProject(repository: string, branch: string, subfolder: string): Promise<GithubCloneOutcome> {
+  return callBackend('download_github_app_project', { repository, branch: branch.trim() || null, subfolder: subfolder.trim() || null })
+}
+
+/** Studio, owners: forgets the team's GitHub connection (the app stays installed on GitHub until it is removed there). */
+export function disconnectGithubApp(): Promise<null> {
+  return callBackend('github_app_disconnect')
 }
 
 /**
