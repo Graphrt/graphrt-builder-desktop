@@ -801,3 +801,12 @@ impl From<String> for PlanProblem {
 fn estimate_tokens(bytes: usize) -> u32 {
     u32::try_from(bytes.div_ceil(4)).unwrap_or(u32::MAX)
 }
+
+/// The hour of the day `text` names ("jam 10 pagi" is 10), and the hour a schedule that names none
+/// runs at; for the schedule changes of a chat revision (`schedule_change`).
+pub(super) fn named_hour(text: &str) -> Option<u8> {
+    coverage::clock_hour(text)
+}
+
+/// The hour a schedule runs at when the words name none.
+pub(super) const DEFAULT_HOUR: u8 = plan::DEFAULT_SCHEDULE_HOUR;

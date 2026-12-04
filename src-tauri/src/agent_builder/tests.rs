@@ -1662,3 +1662,78 @@ async fn a_draft_with_template_code_in_an_approval_or_an_invented_address_is_sen
     let repair_text = requests[1].messages.last().unwrap().text();
     assert!(repair_text.contains("fd00:aa:bb:2250::acd9:7404") && repair_text.contains("invented"), "{repair_text}");
 }
+
+#[tokio::test]
+async fn a_schedule_change_in_the_chat_is_saved_and_the_reply_says_what_was_saved() {
+    let db = test_database();
+    let agent = create_cafe_agent(&db);
+    db.create_trigger(
+        crate::storage::models::NewTrigger {
+            agent_id: agent.id.clone(),
+            cron_expression: "0 0 8 1 * *".into(),
+            timezone: "Asia/Jakarta".into(),
+            missed_run_policy: crate::storage::models::MissedRunPolicy::Skip,
+            inputs: serde_json::json!({}),
+        },
+        None,
+    )
+    .unwrap();
+    // The model claims a change it cannot make and returns the same document.
+    let claim = format!("I set it up for a 9:00 AM schedule.\n```yaml\n{APPROVAL_LOOP}```");
+    let (_mock, builder) = mock_builder(&[claim]);
+
+    let result =
+        revise_agent_with_model(&db, &builder, &agent.id, "change the schedule to run at 9am", &|_| {}).await.unwrap();
+
+    assert_eq!(db.list_triggers(Some(&agent.id)).unwrap()[0].cron_expression, "0 0 9 1 * *");
+    assert!(result.explanation.contains("saved as `0 0 9 1 * *`"), "{}", result.explanation);
+    assert_eq!(result.changed_step_ids.len(), 0);
+    assert_eq!(result.summary, "Schedule changed");
+
+    // A working day of the month cannot be saved: the reply says so and the trigger stays.
+    let claim = format!("Done, it runs on the 2nd working day.\n```yaml\n{APPROVAL_LOOP}```");
+    let (_mock, builder) = mock_builder(&[claim]);
+    let refused = revise_agent_with_model(
+        &db,
+        &builder,
+        &agent.id,
+        "run it on the 2nd working day of each month at 8am",
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(db.list_triggers(Some(&agent.id)).unwrap()[0].cron_expression, "0 0 9 1 * *");
+    assert!(refused.explanation.contains("I cannot save the schedule"), "{}", refused.explanation);
+    assert!(!refused.explanation.contains("Done, it runs"), "{}", refused.explanation);
+}
+
+#[tokio::test]
+async fn a_new_agent_asked_for_the_3rd_gets_the_3rd_and_one_for_a_working_day_gets_no_schedule() {
+    let db = test_database();
+    let (_mock, builder) = mock_builder(&[fenced_reply("Report", SIMPLE_ANSWER)]);
+    let third = build_agent_with_model(
+        &db,
+        &builder,
+        request("Jawab pertanyaan saya tiap bulan tanggal 3 jam 9", Some(AgentKind::Task)),
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    let [trigger] = db.list_triggers(Some(&third.id)).unwrap().try_into().expect("one schedule");
+    assert_eq!((trigger.cron_expression.as_str(), trigger.enabled), ("0 0 9 3 * *", false));
+    let reply = db.list_builder_messages(&third.id).unwrap().pop().unwrap().explanation.unwrap();
+    assert!(reply.contains("tanggal 3") && reply.contains("`0 0 9 3 * *`"), "{reply}");
+
+    let (_mock, builder) = mock_builder(&[fenced_reply("Report", SIMPLE_ANSWER)]);
+    let working = build_agent_with_model(
+        &db,
+        &builder,
+        request("Answer my question on the 2nd working day of every month at 8am", Some(AgentKind::Task)),
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert!(db.list_triggers(Some(&working.id)).unwrap().is_empty(), "no trigger says the 1st");
+    let reply = db.list_builder_messages(&working.id).unwrap().pop().unwrap().explanation.unwrap();
+    assert!(reply.contains("I cannot save the schedule") && reply.contains("No schedule is saved"), "{reply}");
+}

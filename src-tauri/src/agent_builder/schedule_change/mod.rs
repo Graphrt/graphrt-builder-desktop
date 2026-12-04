@@ -1,0 +1,423 @@
+//! A schedule asked for in the builder chat, and what the reply says about it.
+//!
+//! An evaluation of long chats found the builder writing "set it up for a 9:00 AM schedule"
+//! while the saved trigger stayed `0 0 8 1 * *`, "the 3rd at 9" saved as the 1st, and "the 2nd
+//! working day" saved as the 1st too. Two causes: the schedule was only written when an agent
+//! was built, never when a chat change asked for one, and the reply was the model's account
+//! of what it meant to do. Here a change that names a schedule is applied to the saved
+//! trigger through the same words-to-cron reading as a build, and the sentence the person
+//! reads is made from what is saved. A schedule cron cannot hold (the 2nd working day) is
+//! said plainly and nothing is saved.
+
+use super::guided;
+use super::language::Language;
+use crate::error::AppResult;
+use crate::scheduler;
+use crate::storage::models::{MissedRunPolicy, NewTrigger, Trigger};
+use crate::storage::Database;
+
+/// The last day of the month a fixed date may be: later dates are skipped by shorter months.
+const LAST_SAFE_DAY: u8 = 28;
+/// Words that make a bare hour ("at 9") a schedule change when the agent has a schedule.
+const SCHEDULE_CONTEXT_WORDS: &[&str] =
+    &["jadwal", "schedule", "run", "runs", "jalan", "jalankan", "waktu", "time", "trigger", "scheduled"];
+
+/// Words that say how often something runs.
+const REPEAT_WORDS: &[&str] = &[
+    "every", "each", "daily", "weekly", "monthly", "hourly", "weekday", "weekdays", "setiap", "tiap", "harian",
+    "mingguan", "bulanan", "hari", "minggu", "bulan", "day", "week", "month", "hour", "senin", "monday",
+];
+
+/// A schedule read from the person's words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Requested {
+    /// A schedule cron holds.
+    Cron { cron: String, words: String },
+    /// A schedule cron cannot hold (the 2nd working day, the 31st); nothing is saved for it.
+    Unsupported { words: String },
+    /// Only a time of day, for the schedule the agent already has.
+    HourOnly(u8),
+}
+
+/// What the change did to the saved schedule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Applied {
+    /// The change names no schedule, or the agent has none to change by an hour alone.
+    NotAsked,
+    /// The saved trigger is now `cron`.
+    Changed { cron: String, words: String, enabled: bool },
+    /// Already what was asked.
+    Unchanged,
+    /// Asked for a schedule that cannot be saved; `saved` is what stays.
+    Unsupported { words: String, saved: Option<String> },
+}
+
+// ---------------------------------------------------------------------------------------
+// Reading the words
+// ---------------------------------------------------------------------------------------
+
+/// The schedule `text` asks for: a date of the month, a working day of the month, or what a
+/// build reads (daily, weekly, monthly on the 1st, weekdays, hourly). `None` when it names none.
+pub(super) fn requested(text: &str, language: Language) -> Option<Requested> {
+    let words = split_words(text);
+    let hour = guided::named_hour(text).unwrap_or(guided::DEFAULT_HOUR);
+    if let Some(number) = nth_working_day(&words) {
+        let words = match language {
+            Language::Indonesian => format!("hari kerja ke-{number} setiap bulan pukul {hour:02}:00"),
+            _ => format!("on working day {number} of every month at {hour:02}:00"),
+        };
+        return Some(Requested::Unsupported { words });
+    }
+    // "every working day" / "setiap hari kerja": the weekday schedule a build knows as "weekdays".
+    let each_working_day = words.windows(3).any(|triple| {
+        ["every", "each", "setiap", "tiap"].contains(&triple[0].as_str())
+            && ((triple[1] == "working" || triple[1] == "business") && triple[2] == "day"
+                || (triple[1] == "hari" && triple[2] == "kerja"))
+    });
+    if each_working_day && day_of_month(&words).is_none() {
+        let words = match language {
+            Language::Indonesian => format!("Senin sampai Jumat pukul {hour:02}:00"),
+            _ => format!("Monday to Friday at {hour:02}:00"),
+        };
+        return Some(Requested::Cron { cron: format!("0 0 {hour} * * Mon-Fri"), words });
+    }
+    if let Some(day) = day_of_month(&words) {
+        if day > LAST_SAFE_DAY {
+            let words = match language {
+                Language::Indonesian => format!("setiap tanggal {day} pukul {hour:02}:00"),
+                _ => format!("on day {day} of every month at {hour:02}:00"),
+            };
+            return Some(Requested::Unsupported { words });
+        }
+        let words = match language {
+            Language::Indonesian => format!("setiap tanggal {day} pukul {hour:02}:00"),
+            _ => format!("on day {day} of every month at {hour:02}:00"),
+        };
+        return Some(Requested::Cron { cron: format!("0 0 {hour} {day} * *"), words });
+    }
+    // "ubah jadwalnya jadi jam 9": a time and no word about how often. A build would read that
+    // as daily, which would turn a monthly schedule into a daily one.
+    let says_how_often = words.iter().any(|word| REPEAT_WORDS.contains(&word.as_str()));
+    if !says_how_often {
+        if let Some(hour) = guided::named_hour(text) {
+            let mentions_schedule =
+                words.iter().any(|word| SCHEDULE_CONTEXT_WORDS.iter().any(|known| word.starts_with(known)));
+            if mentions_schedule {
+                return Some(Requested::HourOnly(hour));
+            }
+        }
+    }
+    if let Some((cron, words)) = guided::requested_schedule(text, language) {
+        return Some(Requested::Cron { cron, words });
+    }
+    // The same, when the build's reading found no schedule at all.
+    let mentions_schedule = words.iter().any(|word| SCHEDULE_CONTEXT_WORDS.iter().any(|known| word.starts_with(known)));
+    match guided::named_hour(text) {
+        Some(hour) if mentions_schedule => Some(Requested::HourOnly(hour)),
+        _ => None,
+    }
+}
+
+fn split_words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A number written as "2", "2nd", "ke2" or "kedua".
+fn number_of(word: &str) -> Option<u8> {
+    let named = [
+        ("pertama", 1),
+        ("first", 1),
+        ("kedua", 2),
+        ("second", 2),
+        ("ketiga", 3),
+        ("third", 3),
+        ("keempat", 4),
+        ("fourth", 4),
+        ("kelima", 5),
+        ("fifth", 5),
+    ];
+    if let Some((_, number)) = named.iter().find(|(name, _)| *name == word) {
+        return Some(*number);
+    }
+    let digits = word.trim_end_matches(|character: char| character.is_alphabetic());
+    let suffix = &word[digits.len()..];
+    if !suffix.is_empty() && !["st", "nd", "rd", "th"].contains(&suffix) {
+        return None;
+    }
+    digits.parse::<u8>().ok().filter(|number| (1..=31).contains(number))
+}
+
+/// "hari kerja ke-2", "2nd working day", "second business day": the nth working day.
+fn nth_working_day(words: &[String]) -> Option<u8> {
+    let is_working_day = |index: usize| {
+        let pair = |first: &str, second: &str| {
+            words.get(index).is_some_and(|word| word == first)
+                && words.get(index + 1).is_some_and(|word| word == second)
+        };
+        pair("hari", "kerja")
+            || pair("working", "day")
+            || pair("business", "day")
+            || words.get(index).is_some_and(|word| word == "workday")
+    };
+    let position = (0..words.len()).find(|index| is_working_day(*index))?;
+    let near = words[position.saturating_sub(3)..(position + 5).min(words.len())].iter();
+    near.filter(|word| !["hari", "kerja", "working", "day", "business", "workday"].contains(&word.as_str()))
+        .find_map(|word| number_of(word))
+}
+
+/// "tanggal 3", "on the 15th of every month", "day 5 of the month": a date of the month.
+fn day_of_month(words: &[String]) -> Option<u8> {
+    let monthly = words.iter().any(|word| ["bulan", "bulanan", "month", "monthly", "tanggal"].contains(&word.as_str()));
+    if !monthly {
+        return None;
+    }
+    for (index, word) in words.iter().enumerate() {
+        let next = words.get(index + 1).map(String::as_str).and_then(number_of);
+        if ["tanggal", "date"].contains(&word.as_str()) {
+            if let Some(day) = next {
+                return Some(day);
+            }
+        }
+        // "day 5", only with a month in the words (checked above).
+        if word == "day" {
+            if let Some(day) = next {
+                return Some(day);
+            }
+        }
+        // "the 15th of every month": an ordinal with its suffix, followed by of/each/every/month.
+        if word.ends_with("st") || word.ends_with("nd") || word.ends_with("rd") || word.ends_with("th") {
+            let followed = words[index + 1..(index + 4).min(words.len())]
+                .iter()
+                .any(|later| ["of", "each", "every", "month", "monthly"].contains(&later.as_str()));
+            if let (Some(day), true) = (number_of(word), followed) {
+                return Some(day);
+            }
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------------------
+// Saving it
+// ---------------------------------------------------------------------------------------
+
+/// Applies the schedule the change `instruction` asks for to the agent's saved trigger: the
+/// first one is changed (its on or off state kept); an agent with none gets one, turned off,
+/// as a build saves it. Never touches a schedule the change does not name.
+pub(super) fn apply(db: &Database, agent_id: &str, instruction: &str, language: Language) -> Applied {
+    let Some(requested) = requested(instruction, language) else { return Applied::NotAsked };
+    let triggers = match db.list_triggers(Some(agent_id)) {
+        Ok(triggers) => triggers,
+        Err(error) => {
+            log::warn!("could not read the schedule of agent {agent_id}: {error}");
+            return Applied::NotAsked;
+        }
+    };
+    let existing = triggers.first();
+    let (cron, words) = match requested {
+        Requested::Unsupported { words } => {
+            return Applied::Unsupported { words, saved: existing.map(|trigger| trigger.cron_expression.clone()) };
+        }
+        Requested::Cron { cron, words } => (cron, words),
+        Requested::HourOnly(hour) => {
+            let Some(trigger) = existing else { return Applied::NotAsked };
+            match with_hour(&trigger.cron_expression, hour) {
+                Some(cron) => (cron, hour_words(hour, language)),
+                None => return Applied::NotAsked,
+            }
+        }
+    };
+    if existing.is_some_and(|trigger| same_cron(&trigger.cron_expression, &cron)) {
+        return Applied::Unchanged;
+    }
+    match save(db, agent_id, existing, &cron) {
+        Ok(enabled) => Applied::Changed { cron, words, enabled },
+        Err(error) => {
+            log::warn!("could not save the schedule of agent {agent_id}: {error}");
+            Applied::NotAsked
+        }
+    }
+}
+
+fn save(db: &Database, agent_id: &str, existing: Option<&Trigger>, cron: &str) -> AppResult<bool> {
+    let timezone = existing
+        .map(|trigger| trigger.timezone.clone())
+        .unwrap_or_else(|| iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".to_owned()));
+    let new_trigger = NewTrigger {
+        agent_id: agent_id.to_owned(),
+        cron_expression: cron.to_owned(),
+        timezone: timezone.clone(),
+        missed_run_policy: existing.map_or(MissedRunPolicy::Skip, |trigger| trigger.missed_run_policy),
+        inputs: existing.map_or_else(|| serde_json::json!({}), |trigger| trigger.inputs.clone()),
+    };
+    match existing {
+        Some(trigger) => {
+            // Checked even when turned off, so a schedule that cannot run is never saved.
+            let next = scheduler::next_fire_after(cron, &timezone, chrono::Utc::now())?;
+            let stored_next = if trigger.enabled { next } else { None };
+            db.update_trigger(&trigger.id, new_trigger, stored_next.as_deref())?;
+            Ok(trigger.enabled)
+        }
+        None => {
+            scheduler::next_fire_after(cron, &timezone, chrono::Utc::now())?;
+            let created = db.create_trigger(new_trigger, None)?;
+            db.set_trigger_enabled(&created.id, false, None)?;
+            Ok(false)
+        }
+    }
+}
+
+/// `cron` with its hour field set, "0 0 8 1 * *" and 9 giving "0 0 9 1 * *"; an hourly
+/// schedule becomes daily at that hour. `None` for a cron that is not six fields.
+fn with_hour(cron: &str, hour: u8) -> Option<String> {
+    let mut fields: Vec<String> = cron.split_whitespace().map(str::to_owned).collect();
+    if fields.len() != 6 {
+        return None;
+    }
+    fields[2] = hour.to_string();
+    Some(fields.join(" "))
+}
+
+fn same_cron(left: &str, right: &str) -> bool {
+    left.split_whitespace().eq(right.split_whitespace())
+}
+
+fn hour_words(hour: u8, language: Language) -> String {
+    match language {
+        Language::Indonesian => format!("pukul {hour:02}:00"),
+        _ => format!("at {hour:02}:00"),
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// What the reply says
+// ---------------------------------------------------------------------------------------
+
+/// The sentence the person reads about the schedule, made from what is saved; `None` when
+/// the change had nothing to say about it.
+pub(super) fn sentence(applied: &Applied, language: Language) -> Option<String> {
+    let indonesian = language == Language::Indonesian;
+    match applied {
+        Applied::NotAsked | Applied::Unchanged => None,
+        Applied::Changed { cron, words, enabled } => {
+            Some(match (indonesian, enabled) {
+                (true, true) => format!("Jadwal diubah: {words} (tersimpan `{cron}`)."),
+                (true, false) => {
+                    format!("Jadwal diubah: {words} (tersimpan `{cron}`). Jadwal ini belum aktif; aktifkan di halaman Jadwal.")
+                }
+                (false, true) => format!("Schedule changed: {words} (saved as `{cron}`)."),
+                (false, false) => {
+                    format!("Schedule changed: {words} (saved as `{cron}`). It is not turned on yet; turn it on on the Schedule page.")
+                }
+            })
+        }
+        Applied::Unsupported { words, saved } => {
+            let kept = match (saved, indonesian) {
+                (Some(cron), true) => format!("Jadwal tersimpan tidak berubah (`{cron}`)."),
+                (Some(cron), false) => format!("The saved schedule is unchanged (`{cron}`)."),
+                (None, true) => "Belum ada jadwal yang tersimpan.".to_owned(),
+                (None, false) => "No schedule is saved.".to_owned(),
+            };
+            Some(if indonesian {
+                format!(
+                    "Saya belum bisa menyimpan jadwal \"{words}\": jadwal hanya bisa harian, mingguan, hari kerja, \
+                     atau tanggal tetap 1 sampai 28 setiap bulan. {kept} Sebut tanggal tetap, atau atur sendiri di \
+                     halaman Jadwal."
+                )
+            } else {
+                format!(
+                    "I cannot save the schedule \"{words}\": a schedule can be daily, weekly, on weekdays, or on a \
+                     fixed date from 1 to 28 of each month. {kept} Name a fixed date, or set it yourself on the \
+                     Schedule page."
+                )
+            })
+        }
+    }
+}
+
+/// The change summary for a change that only touched the schedule.
+pub(super) fn summary(applied: &Applied, language: Language) -> String {
+    match (applied, language == Language::Indonesian) {
+        (Applied::Changed { .. }, true) => "Jadwal diubah".to_owned(),
+        (Applied::Changed { .. }, false) => "Schedule changed".to_owned(),
+        (_, true) => "Jadwal tidak diubah".to_owned(),
+        (_, false) => "Schedule not changed".to_owned(),
+    }
+}
+
+/// The schedule sentence of a new agent whose job names a date of the month or a schedule
+/// cron cannot hold, or `None` when a build's own reading stands. The build saved its reading
+/// first (the 1st for any monthly job), so this corrects it: changed to the date, or, for
+/// what cron cannot hold, removed, so no trigger says something the person did not ask.
+pub(super) fn for_new_agent(db: &Database, agent_id: &str, job: &str, language: Language) -> Option<String> {
+    let applied = apply(db, agent_id, job, language);
+    if let Applied::Unsupported { .. } = &applied {
+        for trigger in db.list_triggers(Some(agent_id)).unwrap_or_default() {
+            if let Err(error) = db.delete_trigger(&trigger.id) {
+                log::warn!("could not remove the schedule of agent {agent_id}: {error}");
+            }
+        }
+        return sentence(&Applied::Unsupported { words: unsupported_words(&applied), saved: None }, language);
+    }
+    sentence(&applied, language)
+}
+
+fn unsupported_words(applied: &Applied) -> String {
+    match applied {
+        Applied::Unsupported { words, .. } => words.clone(),
+        _ => String::new(),
+    }
+}
+
+/// `explanation` without the sentences that talk about a schedule, then the true sentence.
+/// The model's own account of a schedule is dropped whenever the change asked for one: it
+/// wrote what it meant to do, and the saved trigger is what counts.
+pub(super) fn explanation_with(explanation: &str, applied: &Applied, language: Language) -> String {
+    let Some(note) = sentence(applied, language) else {
+        return explanation.to_owned();
+    };
+    let kept: Vec<String> = explanation
+        .lines()
+        .filter_map(|line| {
+            // Lines the app reads back (questions, trust buttons) are not prose.
+            if line.starts_with("Trust ") || line.starts_with("Questions:") || line.trim_start().starts_with("- ") {
+                return Some(line.to_owned());
+            }
+            let sentences: Vec<&str> =
+                line.split_inclusive(". ").filter(|sentence| !talks_about_a_schedule(sentence)).collect();
+            let rest = sentences.concat();
+            (!rest.trim().is_empty()).then_some(rest)
+        })
+        .collect();
+    format!("{}\n{note}", kept.join("\n").trim_end()).trim().to_owned()
+}
+
+fn talks_about_a_schedule(sentence: &str) -> bool {
+    let lowered = sentence.to_lowercase();
+    [
+        "schedule",
+        "jadwal",
+        "trigger",
+        "every day at",
+        "every month",
+        "setiap hari",
+        "setiap bulan",
+        "tiap bulan",
+        "working day",
+        "hari kerja",
+        "runs on",
+        "runs at",
+        "run at",
+        "run on",
+        "berjalan",
+    ]
+    .iter()
+    .any(|word| lowered.contains(word))
+}
+
+#[cfg(test)]
+mod tests;

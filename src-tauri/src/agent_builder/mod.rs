@@ -62,6 +62,7 @@ mod prompt;
 mod repair;
 mod report_job;
 mod saved_files;
+mod schedule_change;
 mod shape;
 mod sql_bind;
 mod sql_checks;
@@ -357,6 +358,8 @@ pub(crate) async fn build_agent_with_model(
     }
     // A schedule the job asks for is saved turned off, and the person is told so.
     let schedule_note = schedule.and_then(|schedule| guided::save_paused_schedule(db, &agent, &schedule, language));
+    // A date of the month ("tanggal 3") or a working day is read by `schedule_change`, not defaulted to the 1st.
+    let schedule_note = schedule_change::for_new_agent(db, &agent.id, description, language).or(schedule_note);
     let explanation = match schedule_note {
         Some(note) => format!("{} {note}", as_sentence(&draft.explanation)).trim().to_owned(),
         None => draft.explanation,
@@ -576,23 +579,35 @@ pub(crate) async fn revise_agent_with_model(
     };
     // Only a deliberate change touches the brief, and the reply says so.
     brief_changes.extend(brief::parse_changes(&draft.reply));
+    // A schedule the change names is saved now; the brief and the reply follow what was saved,
+    // not what the model says it did.
+    let applied_schedule = schedule_change::apply(db, agent_id, instruction, change_language);
+    match &applied_schedule {
+        schedule_change::Applied::Changed { words, .. } => {
+            brief_changes.retain(|change| change.key != "schedule");
+            brief_changes.push(brief::BriefChange { key: "schedule".into(), text: Some(words.clone()) });
+        }
+        schedule_change::Applied::Unsupported { .. } => brief_changes.retain(|change| change.key != "schedule"),
+        _ => {}
+    }
     let brief_note = brief.apply(&brief_changes, change_language);
+    let schedule_sentence = schedule_change::sentence(&applied_schedule, change_language);
+    let draft_explanation = schedule_change::explanation_with(&draft.explanation, &applied_schedule, change_language);
     let explanation = if brief_note.is_empty() {
-        draft.explanation.clone()
+        draft_explanation
     } else {
-        format!("{} {brief_note}", as_sentence(&draft.explanation)).trim().to_owned()
+        format!("{} {brief_note}", as_sentence(&draft_explanation)).trim().to_owned()
     };
     if extract::same_document(&draft.flow_yaml, &agent.flow_yaml) {
         save_brief_if_changed(db, agent_id, &brief_before, &brief);
-        if brief_note.is_empty() {
+        if brief_note.is_empty() && schedule_sentence.is_none() {
             return Err(AppError::InvalidInput("No changes were needed".into()));
         }
-        return Ok(RevisionResult {
-            agent,
-            summary: intent::answered_summary(change_language).to_owned(),
-            changed_step_ids: Vec::new(),
-            explanation,
-        });
+        let (summary, agent) = match &schedule_sentence {
+            Some(_) => (schedule_change::summary(&applied_schedule, change_language), db.get_agent(agent_id)?),
+            None => (intent::answered_summary(change_language).to_owned(), agent),
+        };
+        return Ok(RevisionResult { agent, summary, changed_step_ids: Vec::new(), explanation });
     }
     let changes = diff::compare_flows(&before, &draft.summary);
     let updated_agent = db.update_agent_flow(agent_id, &draft.flow_yaml, &changes.summary)?;
