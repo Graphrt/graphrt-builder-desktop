@@ -30,13 +30,6 @@ fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
     writer.finish().unwrap().into_inner()
 }
 
-/// A zip with one symbolic link.
-fn zip_with_link(name: &str, points_to: &str) -> Vec<u8> {
-    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    writer.add_symlink(name, points_to, SimpleFileOptions::default()).unwrap();
-    writer.finish().unwrap().into_inner()
-}
-
 fn unpack_into(bytes: Vec<u8>) -> (tempfile::TempDir, Result<(), CloneFailure>) {
     let parent = tempfile::tempdir().unwrap();
     let result = unpack(Cursor::new(bytes), &parent.path().join("out"));
@@ -106,24 +99,34 @@ fn names_that_leave_the_folder_are_refused_and_nothing_is_written() {
 }
 
 #[test]
-fn links_are_refused() {
+fn links_are_left_out_never_made_and_never_followed() {
     for (name, points_to) in [("link", "/etc/passwd"), ("dir/link", "../../outside"), ("workflows", "..")] {
-        let (parent, result) = unpack_into(zip_with_link(name, points_to));
-        assert_eq!(result, Err(CloneFailure::ArchiveUnsafe), "{name} -> {points_to}");
-        assert!(!parent.path().join("out").exists());
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer.start_file("graphrt.yaml", SimpleFileOptions::default()).unwrap();
+        writer.write_all(b"workflows: workflows\n").unwrap();
+        writer.add_symlink(name, points_to, SimpleFileOptions::default()).unwrap();
+        let (parent, result) = unpack_into(writer.finish().unwrap().into_inner());
+        assert_eq!(result, Ok(()), "{name} -> {points_to}");
+        let out = parent.path().join("out");
+        assert_eq!(names_in(&out), ["graphrt.yaml"], "the link is not there, not even as a file");
+        assert!(std::fs::symlink_metadata(out.join(name)).is_err(), "{name}");
     }
 }
 
 #[test]
-fn a_link_followed_by_a_file_through_it_writes_nothing() {
-    // The classic way out: a link `cfg -> /tmp/x`, then the file `cfg/evil`.
+fn a_link_followed_by_a_file_through_it_writes_inside_the_folder_only() {
+    // The classic way out: a link `cfg -> <outside>`, then the file `cfg/evil`.
+    let work = tempfile::tempdir().unwrap();
+    let outside = work.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    writer.add_symlink("cfg", "/tmp", SimpleFileOptions::default()).unwrap();
+    writer.add_symlink("cfg", outside.to_string_lossy(), SimpleFileOptions::default()).unwrap();
     writer.start_file("cfg/evil", SimpleFileOptions::default()).unwrap();
     writer.write_all(b"x").unwrap();
-    let (parent, result) = unpack_into(writer.finish().unwrap().into_inner());
-    assert_eq!(result, Err(CloneFailure::ArchiveUnsafe));
-    assert!(!parent.path().join("out").exists());
+    let out = work.path().join("out");
+    assert_eq!(unpack(Cursor::new(writer.finish().unwrap().into_inner()), &out), Ok(()));
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "nothing reached the folder the link named");
+    assert!(out.join("cfg/evil").is_file() && !out.join("cfg").is_symlink());
 }
 
 #[test]
@@ -242,7 +245,6 @@ async fn a_zip_without_a_project_or_a_bad_zip_leaves_no_folder() {
         (zip_of(&[("notes/readme.txt", b"hello")]), CloneFailure::NoProject),
         (b"not a zip".to_vec(), CloneFailure::ArchiveInvalid),
         (zip_of(&[("../evil.txt", b"x")]), CloneFailure::ArchiveUnsafe),
-        (zip_with_link("l", "/etc"), CloneFailure::ArchiveUnsafe),
     ] {
         let upload = work.path().join("upload.zip");
         std::fs::write(&upload, bytes).unwrap();
@@ -358,7 +360,6 @@ async fn a_malicious_github_zip_is_refused_like_an_uploaded_one() {
     let projects = work.path().join("projects/github");
     for (bytes, reason) in [
         (zip_of(&[("repo-main/../../escape", b"x")]), CloneFailure::ArchiveUnsafe),
-        (zip_with_link("repo-main/link", "/etc/passwd"), CloneFailure::ArchiveUnsafe),
         (b"<html>rate limited</html>".to_vec(), CloneFailure::ArchiveInvalid),
     ] {
         let outcome = github::download_project(&source(None, None), &projects, &OneAnswer::new(Ok(bytes))).await;
@@ -419,4 +420,37 @@ fn copies_of_both_sources_are_discarded_and_swept() {
     std::fs::create_dir_all(&elsewhere).unwrap();
     assert_eq!(discard_any_copy(data.path(), &elsewhere, &[]), DiscardOutcome::NotACopy);
     assert!(elsewhere.exists());
+}
+
+#[tokio::test]
+async fn a_project_with_links_in_it_is_still_read_from_an_upload_and_from_github() {
+    // A repository with a few links beside its project (like Graphrt's own sdk folders).
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    writer.start_file("repo-main/examples/graphrt.yaml", SimpleFileOptions::default()).unwrap();
+    writer.write_all(b"workflows: workflows\n").unwrap();
+    writer.start_file("repo-main/examples/workflows/hello.yaml", SimpleFileOptions::default()).unwrap();
+    writer.write_all(b"version: '1'\nname: hello\ngraph:\n  nodes: []\n").unwrap();
+    writer
+        .add_symlink("repo-main/sdk/swift/ffi.swift", "../../../target/ffi.swift", SimpleFileOptions::default())
+        .unwrap();
+    writer.add_symlink("repo-main/latest", "/", SimpleFileOptions::default()).unwrap();
+    let bytes = writer.finish().unwrap().into_inner();
+    let work = tempfile::tempdir().unwrap();
+
+    let outcome = github::download_project(
+        &source(None, Some("examples")),
+        &work.path().join("github"),
+        &OneAnswer::new(Ok(bytes.clone())),
+    )
+    .await;
+    let CloneOutcome::Cloned { folder, .. } = outcome else { panic!("{outcome:?}") };
+    assert!(Path::new(&folder).join("workflows/hello.yaml").is_file());
+    assert!(!Path::new(&folder).ancestors().any(|dir| dir.join("latest").exists()));
+
+    let upload = work.path().join("repo.zip");
+    std::fs::write(&upload, bytes).unwrap();
+    let outcome = github::unpack_project_zip(&upload, "repo.zip", &work.path().join("uploaded")).await;
+    // The project is in a folder of the zip, so an upload (no folder to name) finds none at its top.
+    assert_eq!(outcome, CloneOutcome::Failed { reason: CloneFailure::NoProject, detail: None });
+    assert_eq!(std::fs::read_dir(work.path().join("uploaded")).unwrap().count(), 0);
 }

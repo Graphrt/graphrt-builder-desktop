@@ -75,7 +75,7 @@ export const projects = defineMessages(
       archive_invalid: { title: 'This is not a readable zip file', hint: 'The file is damaged or is not a zip. Make the zip again from the project folder.' },
       archive_unsafe: {
         title: 'This zip cannot be used',
-        hint: 'It has a file that points outside its own folder, or a link. For safety nothing was unpacked. Make the zip again from the project folder.',
+        hint: 'It has a file name that points outside its own folder. For safety nothing was unpacked. Make the zip again from the project folder.',
       },
       archive_too_large: {
         title: 'This project is too large',
@@ -243,7 +243,7 @@ export const projects = defineMessages(
       archive_invalid: { title: 'File zip ini tidak bisa dibaca', hint: 'File-nya rusak atau bukan zip. Buat zip lagi dari folder project.' },
       archive_unsafe: {
         title: 'Zip ini tidak bisa dipakai',
-        hint: 'Di dalamnya ada file yang menunjuk ke luar foldernya sendiri, atau sebuah link. Demi keamanan tidak ada yang dibuka. Buat zip lagi dari folder project.',
+        hint: 'Di dalamnya ada nama file yang menunjuk ke luar foldernya sendiri. Demi keamanan tidak ada yang dibuka. Buat zip lagi dari folder project.',
       },
       archive_too_large: {
         title: 'Project ini terlalu besar',
