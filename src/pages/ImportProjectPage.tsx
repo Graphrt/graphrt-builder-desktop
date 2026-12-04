@@ -21,6 +21,7 @@ import { notifyAgentsChanged } from '@/hooks/useAgents'
 import { useT } from '@/i18n'
 import { describeError } from '@/lib/agentDisplay'
 import { agentPath } from '@/routes'
+import { ImportAside } from './import-project/ImportAside'
 import { ImportNotice } from './import-project/ImportNotice'
 import { ImportStepper, type ImportStage } from './import-project/ImportStepper'
 import { ProgressList } from './import-project/ProgressList'
@@ -226,97 +227,100 @@ export function ImportProjectPage() {
     <AppShell agents={{ kind: 'list' }}>
       <PageFrame>
         <PageTitleBlock title={t.title} subtitle={studio ? t.subtitleStudio : t.subtitle} />
-        <Card className="flex w-full max-w-[920px] flex-col gap-6 p-6 sm:p-8">
-          <ImportStepper stage={stage} />
-          {!desktop && (
-            <p className="m-0 flex items-center gap-2 rounded-xl border border-line bg-subtle p-3 text-[13px] text-ink-2">
-              <Icon name="info" size={16} className="shrink-0" />
-              {t.desktopOnly}
-            </p>
-          )}
-          {stage === 'folder' && (
-            <SourceStep
-              kind={sourceKind}
-              onKindChange={(kind) => {
-                setSourceKind(kind)
-                setSourceFailure(null)
-              }}
-              fields={githubFields}
-              onFieldsChange={(fields) => {
-                setGithubFields(fields)
-                setSourceFailure(null)
-              }}
-              busy={sourceBusy}
-              cloningRepository={cloningRepository}
-              failure={sourceFailure}
-              disabled={!desktop}
-              studio={studio}
-              onChooseFolder={() => void chooseFolder()}
-              onChooseZip={(file) => void importFromZip(file)}
-              onCloneGithub={() => void cloneFromGithub()}
-            />
-          )}
-          {stage === 'check' && summary && (
-            <SummaryCard
-              summary={summary}
-              github={githubOrigin}
-              pluginsApproved={pluginsApproved}
-              onApprovePlugins={setPluginsApproved}
-              onPickMain={(file) => void reread(file)}
-              onRefresh={() => void reread(summary.main?.file)}
-            >
-              {checkError && <ImportNotice title={t.readFailedTitle} hint={checkError} />}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Button variant="secondary" onClick={backToSource} disabled={rereading}>
-                  <Icon name="arrowLeft" size={16} />
-                  {t.chooseAnotherFolder}
-                </Button>
-                <Button disabled={!ready || rereading} onClick={() => void startImport()}>
-                  {rereading ? t.reading : t.importAction}
-                  <Icon name="arrowRight" size={16} />
-                </Button>
-              </div>
-            </SummaryCard>
-          )}
-          {stage === 'import' && summary && (
-            <section className="flex w-full flex-col gap-5">
-              <header className="flex flex-col gap-1">
-                <h2 className="m-0 text-[18px] font-semibold">{githubOrigin ? githubOrigin.repository : summary.folderName}</h2>
-                {importing && <span className="text-[13px] text-body">{t.importing}</span>}
-              </header>
-              <ProgressList steps={steps} />
-              {agent && (
-                <div role="status" className="flex items-start gap-3 rounded-xl border border-brand-line bg-brand-tint p-4">
-                  <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-full bg-teal text-ink">
-                    <Icon name="check" size={16} strokeWidth={3} />
-                  </span>
-                  <div className="flex min-w-0 flex-col gap-2">
-                    <span className="text-[16px] font-semibold">{t.doneTitle(agent.name)}</span>
-                    <span className="text-body">{studio ? t.doneBodyServerCopy : githubOrigin ? t.doneBodyGithub : t.doneBody}</span>
-                    {credentialsMissing && <span className="text-ink-2">{t.credentialsStillMissing}</span>}
-                    <div>
-                      <LinkButton to={agentPath('testRun', agent.id)} className="!text-inverse">
-                        {t.openTest}
-                        <Icon name="arrowRight" size={16} />
-                      </LinkButton>
-                    </div>
-                  </div>
-                </div>
-              )}
-              {!agent && !importing && (
-                <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-5">
-                  <Button variant="secondary" onClick={() => setStage('check')}>
+        <div className="grid w-full max-w-[1120px] grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
+          <Card className="flex w-full min-w-0 flex-col gap-6 p-6 sm:p-8">
+            <ImportStepper stage={stage} />
+            {!desktop && (
+              <p className="m-0 flex items-center gap-2 rounded-xl border border-line bg-subtle p-3 text-[13px] text-ink-2">
+                <Icon name="info" size={16} className="shrink-0" />
+                {t.desktopOnly}
+              </p>
+            )}
+            {stage === 'folder' && (
+              <SourceStep
+                kind={sourceKind}
+                onKindChange={(kind) => {
+                  setSourceKind(kind)
+                  setSourceFailure(null)
+                }}
+                fields={githubFields}
+                onFieldsChange={(fields) => {
+                  setGithubFields(fields)
+                  setSourceFailure(null)
+                }}
+                busy={sourceBusy}
+                cloningRepository={cloningRepository}
+                failure={sourceFailure}
+                disabled={!desktop}
+                studio={studio}
+                onChooseFolder={() => void chooseFolder()}
+                onChooseZip={(file) => void importFromZip(file)}
+                onCloneGithub={() => void cloneFromGithub()}
+              />
+            )}
+            {stage === 'check' && summary && (
+              <SummaryCard
+                summary={summary}
+                github={githubOrigin}
+                pluginsApproved={pluginsApproved}
+                onApprovePlugins={setPluginsApproved}
+                onPickMain={(file) => void reread(file)}
+                onRefresh={() => void reread(summary.main?.file)}
+              >
+                {checkError && <ImportNotice title={t.readFailedTitle} hint={checkError} />}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Button variant="secondary" onClick={backToSource} disabled={rereading}>
                     <Icon name="arrowLeft" size={16} />
-                    {t.back}
-                  </Button>
-                  <Button variant="ghost" onClick={backToSource}>
                     {t.chooseAnotherFolder}
                   </Button>
-                </footer>
-              )}
-            </section>
-          )}
-        </Card>
+                  <Button disabled={!ready || rereading} onClick={() => void startImport()}>
+                    {rereading ? t.reading : t.importAction}
+                    <Icon name="arrowRight" size={16} />
+                  </Button>
+                </div>
+              </SummaryCard>
+            )}
+            {stage === 'import' && summary && (
+              <section className="flex w-full flex-col gap-5">
+                <header className="flex flex-col gap-1">
+                  <h2 className="m-0 text-[20px] font-semibold tracking-[-0.2px]">{githubOrigin ? githubOrigin.repository : summary.folderName}</h2>
+                  {importing && <span className="text-[14px] text-body">{t.importing}</span>}
+                </header>
+                <ProgressList steps={steps} />
+                {agent && (
+                  <div role="status" className="flex items-start gap-3 rounded-xl border border-brand-line bg-brand-tint p-4">
+                    <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-full bg-teal text-ink">
+                      <Icon name="check" size={16} strokeWidth={3} />
+                    </span>
+                    <div className="flex min-w-0 flex-col gap-2">
+                      <span className="text-[16px] font-semibold">{t.doneTitle(agent.name)}</span>
+                      <span className="text-body">{studio ? t.doneBodyServerCopy : githubOrigin ? t.doneBodyGithub : t.doneBody}</span>
+                      {credentialsMissing && <span className="text-ink-2">{t.credentialsStillMissing}</span>}
+                      <div>
+                        <LinkButton to={agentPath('testRun', agent.id)} className="!text-inverse">
+                          {t.openTest}
+                          <Icon name="arrowRight" size={16} />
+                        </LinkButton>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                {!agent && !importing && (
+                  <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-5">
+                    <Button variant="secondary" onClick={() => setStage('check')}>
+                      <Icon name="arrowLeft" size={16} />
+                      {t.back}
+                    </Button>
+                    <Button variant="ghost" onClick={backToSource}>
+                      {t.chooseAnotherFolder}
+                    </Button>
+                  </footer>
+                )}
+              </section>
+            )}
+          </Card>
+          <ImportAside stage={stage} studio={studio} />
+        </div>
       </PageFrame>
     </AppShell>
   )
