@@ -1,0 +1,162 @@
+//! Questions the builder asks that the person already answered.
+//!
+//! The prompt says never to ask what the attached files show or what a start input collects at
+//! each run, and a retest still got "which file is the CRM summary" (two example files with their
+//! names in front of the model), "is the transactions export raw-transactions.csv" and "what
+//! month should the report cover" (the agent has a `month` input). Such a question is dropped
+//! before the person reads it; a question that only they can answer (which channel to send
+//! through, which brands, how long a text may be) stays.
+
+use serde_json::Value as Json;
+
+/// Words that make a question about a file, a workbook or a tab.
+const FILE_WORDS: &[&str] = &[
+    "file", "berkas", "excel", "workbook", "csv", "parquet", "sheet", "tab", "spreadsheet", "export", "ekspor",
+    "deck", "dokumen", "lampiran", "attachment",
+];
+
+/// Phrases that ask which file is which ("which file", "file mana", "or another file").
+const WHICH_FILE: &[&str] = &[
+    "which file", "what file", "which one", "which of", "file mana", "file apa", "yang mana", "mana yang",
+    "atau file lain", "or another", "or other", "or is there", "or are there", "atau ada", "main data source",
+    "main source", "primary source", "sumber utama", "sumber data utama", "is it", "itu yang", "itu file",
+    "are these", "is this", "kah file", "yang dipakai", "should be used", "should i use", "should i read",
+    "harus dipakai", "dipakai untuk",
+];
+
+/// Words that make a question about the month or period of a run.
+const PERIOD_PHRASES: &[&str] = &[
+    "which month", "what month", "month should", "month to", "bulan apa", "bulan berapa", "bulan mana",
+    "which period", "what period", "periode apa", "periode mana", "period should", "what date range",
+    "which date range",
+];
+
+/// Names of start inputs that hold the period of a run.
+const PERIOD_INPUTS: &[&str] = &["month", "bulan", "period", "periode"];
+
+/// Words of a question the person alone can answer: where to send, to whom, with what key. (Not
+/// "email" or "whatsapp": a check of "Email + WA totals" is about data.)
+const THEIR_CHOICE: &[&str] = &[
+    "send", "sent", "kirim", "dikirim", "channel", "kanal", "key", "token", "password", "recipient", "penerima",
+    "schedule", "jadwal",
+];
+
+/// What the model has in front of it that answers a question.
+pub(super) struct Known {
+    /// The attached example files' names.
+    pub file_names: Vec<String>,
+    /// The names and labels of the inputs the draft's `start` step asks at each run.
+    pub inputs: Vec<String>,
+}
+
+impl Known {
+    /// What `flow_yaml` asks at each run, with the example files' names.
+    pub(super) fn of(flow_yaml: &str, file_names: Vec<String>) -> Self {
+        let inputs = serde_saphyr::from_str::<Json>(flow_yaml)
+            .ok()
+            .and_then(|document| document.pointer("/graph/nodes").and_then(Json::as_array).cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter(|node| node.get("type").and_then(Json::as_str) == Some("start"))
+            .filter_map(|node| node.get("variables").and_then(Json::as_array).cloned())
+            .flatten()
+            .flat_map(|variable| {
+                ["variable", "label"]
+                    .into_iter()
+                    .filter_map(|key| variable.get(key).and_then(Json::as_str).map(str::to_lowercase))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        Known { file_names, inputs }
+    }
+}
+
+/// `questions` without the ones `known` answers.
+pub(super) fn without_answered(questions: Vec<String>, known: &Known) -> Vec<String> {
+    questions
+        .into_iter()
+        .filter(|question| {
+            let answered = is_answered(question, known);
+            if answered {
+                log::info!("a question the files or inputs already answer was left out: {question}");
+            }
+            !answered
+        })
+        .collect()
+}
+
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_owned).collect()
+}
+
+fn is_answered(question: &str, known: &Known) -> bool {
+    let lowered = question.to_lowercase();
+    let spoken = words(question);
+    if THEIR_CHOICE.iter().any(|word| spoken.iter().any(|spoken| spoken == word)) {
+        return false;
+    }
+    let asks_period = PERIOD_PHRASES.iter().any(|phrase| lowered.contains(phrase));
+    if asks_period && known.inputs.iter().any(|input| PERIOD_INPUTS.iter().any(|name| input.contains(name))) {
+        return true;
+    }
+    let about_a_file = FILE_WORDS.iter().any(|word| spoken.iter().any(|spoken| spoken == word))
+        || known.file_names.iter().any(|name| lowered.contains(&name.to_lowercase()));
+    let asks_which = WHICH_FILE.iter().any(|phrase| lowered.contains(phrase));
+    about_a_file && asks_which && !known.file_names.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn known() -> Known {
+        Known {
+            file_names: vec!["template-detail-report.xlsx".into(), "raw-transactions.csv".into()],
+            inputs: vec!["month".into(), "month (yyyy-mm)".into(), "raw_transactions".into()],
+        }
+    }
+
+    fn kept(questions: &[&str]) -> Vec<String> {
+        without_answered(questions.iter().map(|q| (*q).to_owned()).collect(), &known())
+    }
+
+    #[test]
+    fn the_questions_of_the_retest_that_the_files_and_inputs_answer_are_dropped() {
+        let asked = [
+            "Untuk pengiriman akhir, Anda mau pakai WhatsApp Web, WhatsApp Cloud API, atau Email? Saya sarankan Email.",
+            "File Excel ringkasan CRM per negara itu yang mana: template-detail-report.xlsx, monthly-segment-campaign.xlsx, atau file lain yang belum disebut?",
+            "Export transaksi mentah yang dipakai untuk cek total Email + WA itu raw-transactions.csv, atau ada sumber lain juga?",
+            "Which file should be the main data source for the country report: the Excel workbook with country numbers, or the CSV/Parquet files too?",
+            "What month should the report cover?",
+        ];
+        assert_eq!(kept(&asked), [asked[0]]);
+    }
+
+    #[test]
+    fn what_only_the_person_knows_stays() {
+        let asked = [
+            "Where should the finished deck be sent?",
+            "Which brands go in the report?",
+            "Do you want the report filled into the PowerPoint deck, or just a summary result from the data?",
+            "Should the narrative be in English or Indonesian?",
+        ];
+        assert_eq!(kept(&asked), asked);
+    }
+
+    #[test]
+    fn a_month_question_stays_when_the_agent_has_no_input_for_it_and_a_file_question_when_no_file_is_attached() {
+        let no_inputs = Known { file_names: known().file_names, inputs: vec!["brand".into()] };
+        let month = vec!["What month should the report cover?".to_owned()];
+        assert_eq!(without_answered(month.clone(), &no_inputs), month);
+        let no_files = Known { file_names: Vec::new(), inputs: known().inputs };
+        let which = vec!["Which file holds the CRM summary?".to_owned()];
+        assert_eq!(without_answered(which.clone(), &no_files), which);
+    }
+
+    #[test]
+    fn inputs_are_read_from_the_start_step() {
+        let flow = "graph:\n  nodes:\n    - id: start\n      type: start\n      variables:\n        - { variable: report_month, type: text-input, label: \"Month (YYYY-MM)\" }\n        - { variable: deck, type: file, label: Last deck }\n";
+        let known = Known::of(flow, vec!["a.csv".into()]);
+        assert_eq!(known.inputs, ["report_month", "month (yyyy-mm)", "deck", "last deck"]);
+    }
+}

@@ -11,6 +11,7 @@
 use serde_json::{json, Value as Json};
 
 use super::file_structure::ExampleFileInfo;
+use super::language::Language;
 use super::sql_checks::{pii_checked, read_paths};
 
 const READ_STEP: &str = "excel-csv.read";
@@ -181,16 +182,37 @@ fn selector_reads(selector: &Json, id: &str) -> bool {
     selector.as_array().and_then(|path| path.first()).and_then(Json::as_str) == Some(id)
 }
 
-const COVERAGE_LINE_START: &str = "Write one entry for each of these names, in this order, none left out, ";
-const COVERAGE_LINE_REST: &str =
-    "with the key numbers of its block (recipients, conversions, sales and so on, as written in the facts): ";
+/// The app's line, in the language of the job: no example of what the numbers are (a report on
+/// stores has no "recipients"), and no English sentence inside an Indonesian prompt.
+fn coverage_line(language: Language, names: &str) -> String {
+    match language {
+        Language::Indonesian => format!(
+            "Tulis satu entri untuk setiap nama ini, sesuai urutan, tidak ada yang terlewat, dengan angka \
+             utamanya seperti tertulis di fakta: {names}"
+        ),
+        _ => format!(
+            "Write one entry for each of these names, in this order, none left out, with its key numbers as \
+             written in the facts: {names}"
+        ),
+    }
+}
+
+/// Whether `written` (lowercased) already has the line, in either language or as a model that
+/// copied it from the current document and shortened it wrote it.
+fn has_coverage_line(written: &str) -> bool {
+    let english = written.contains("one entry for each") && written.contains("none left out");
+    let indonesian = written.contains("satu entri untuk setiap") && written.contains("tidak ada yang terlewat");
+    english || indonesian
+}
 
 /// `flow_yaml` with a line added to the last user message of each `llm` step that reads an
 /// `excel-csv.extract_blocks` step without listing its names: "write one entry for each of
 /// <names>, in order, none left out, with its key numbers". A model told to write a report "per
 /// brand" took the brands of a transactions file and left the blocks of the summary tab out of its
-/// text; the line is the same for every such step, so the app writes it.
-pub(super) fn add_block_coverage(flow_yaml: String) -> String {
+/// text; the line is the same for every such step, so the app writes it, in the job's language.
+/// It is added once per step: a line already there (the app's own from an earlier round, or the
+/// model's rewording of it) counts as having it.
+pub(super) fn add_block_coverage(flow_yaml: String, language: Language) -> String {
     let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
     let Some(nodes) = document.get_mut("graph").and_then(|graph| graph.get_mut("nodes")).and_then(Json::as_array_mut)
     else {
@@ -217,14 +239,10 @@ pub(super) fn add_block_coverage(flow_yaml: String) -> String {
         }
         // The app's own line, written before: `whole_response` turns its `names` into the whole
         // `data` on the next round, so the check above no longer sees it and it was added again.
-        // A model that rewrote the line a little ("none left out") counts as having it.
-        let written = Json::Array(messages.clone()).to_string().to_lowercase();
-        if written.contains(&COVERAGE_LINE_START.to_lowercase())
-            || (written.contains("one entry for each") && written.contains("none left out"))
-        {
+        if has_coverage_line(&Json::Array(messages.clone()).to_string().to_lowercase()) {
             continue;
         }
-        let line = format!("{COVERAGE_LINE_START}{COVERAGE_LINE_REST}{names}");
+        let line = coverage_line(language, &names);
         let last_user =
             messages.iter_mut().rev().find(|message| message.get("role").and_then(Json::as_str) == Some("user"));
         match last_user {
@@ -410,28 +428,62 @@ mod tests {
         assert_eq!(add_personal_data_checks(unwired.clone()), unwired);
     }
 
+    /// The words of the app's line that must never be left behind by a rewrite: the old line
+    /// named "recipients, conversions, sales" in a report that had none.
+    const OLD_EXAMPLE_WORDS: &str = "recipients, conversions";
+
     #[test]
     fn a_model_step_reading_blocks_is_told_to_cover_every_name() {
+        let english = Language::English;
         let whole = READING_MODEL.replace("{{#sum.data.names#}} {{#sum.data.digest#}}", "{{#sum.data#}}");
         let flow = draft(NEW_READ, &whole);
-        let mended = add_block_coverage(flow.clone());
+        let mended = add_block_coverage(flow.clone(), english);
         assert!(
             mended.contains("Write one entry for each of these names") && mended.contains("{{#sum.data.names#}}"),
             "{mended}"
         );
+        assert!(!mended.contains(OLD_EXAMPLE_WORDS), "{mended}");
         // Already listing the names, or not reading blocks: untouched; and it stays untouched once mended.
-        assert_eq!(add_block_coverage(draft(NEW_READ, READING_MODEL)), draft(NEW_READ, READING_MODEL));
-        assert_eq!(add_block_coverage(mended.clone()), mended);
+        assert_eq!(
+            add_block_coverage(draft(NEW_READ, READING_MODEL), english),
+            draft(NEW_READ, READING_MODEL)
+        );
+        assert_eq!(add_block_coverage(mended.clone(), english), mended);
         // The next round: the whole-response tidy turns the line's `names` into the whole `data`,
         // and the line must not be added a second and a third time.
         let rewritten = crate::agent_builder::whole_response::read_whole_responses(mended.clone());
-        assert_eq!(add_block_coverage(rewritten.clone()), rewritten);
+        assert_eq!(add_block_coverage(rewritten.clone(), english), rewritten);
         assert_eq!(rewritten.matches("Write one entry for each of these names").count(), 1, "{rewritten}");
         let unrelated = draft(
             NEW_READ,
             "    - id: w\n      type: llm\n      prompt_template:\n        - { role: user, text: hi }\n",
         );
-        assert_eq!(add_block_coverage(unrelated.clone()), unrelated);
+        assert_eq!(add_block_coverage(unrelated.clone(), english), unrelated);
+    }
+
+    #[test]
+    fn the_line_is_in_the_language_of_the_job_and_is_never_written_twice_over_rounds() {
+        let whole = READING_MODEL.replace("{{#sum.data.names#}} {{#sum.data.digest#}}", "{{#sum.data#}}");
+        let flow = draft(NEW_READ, &whole);
+        let indonesian = add_block_coverage(flow.clone(), Language::Indonesian);
+        assert!(indonesian.contains("Tulis satu entri untuk setiap nama ini"), "{indonesian}");
+        assert!(!indonesian.contains("Write one entry") && !indonesian.contains(OLD_EXAMPLE_WORDS), "{indonesian}");
+        // A build and then three revisions (each one re-tidies the document): still one line.
+        let mut document = indonesian.clone();
+        for _ in 0..3 {
+            document = crate::agent_builder::whole_response::read_whole_responses(document);
+            document = add_block_coverage(document, Language::Indonesian);
+            // A revision in English over an Indonesian agent does not add a second, English line.
+            document = add_block_coverage(document, Language::English);
+        }
+        assert_eq!(document.matches("setiap nama ini").count(), 1, "{document}");
+        assert!(!document.contains("Write one entry"), "{document}");
+        // A model that copied the old wording of the line into a revision keeps it as the one line.
+        let old_wording = flow.replace(
+            "{{#sum.data#}}",
+            "Write one entry for each of these names, in this order, none left out, with the key numbers of its block: {{#sum.data#}}",
+        );
+        assert_eq!(add_block_coverage(old_wording.clone(), Language::English), old_wording);
     }
 
     #[test]

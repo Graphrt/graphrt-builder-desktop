@@ -2,7 +2,8 @@
 //!
 //! The file is streamed: the header and the first [`SAMPLE_ROWS`] records are parsed (the
 //! sampled cells only feed the type guess), the rest is counted record by record without
-//! being kept, so a file of hundreds of megabytes costs one pass and little memory.
+//! being kept, so a file of hundreds of megabytes costs one pass and little memory. [`column_values`]
+//! reads the distinct values of one column for the draft checks of a revision.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
@@ -80,6 +81,44 @@ pub(super) fn structure(path: &Path, delimiter: Option<u8>, column_names: &mut V
         kind = if delimiter == b'\t' { "TSV" } else { "CSV" },
         delimiter = delimiter_name(delimiter),
     ))
+}
+
+/// The values of one column of a CSV or TSV file, for a check against what a draft's SQL
+/// compares it with (never sent to a model: a check says only whether a value is there).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ColumnValues {
+    /// Every distinct value of the column (at most [`MAX_DISTINCT_VALUES`]).
+    Few(Vec<String>),
+    /// More distinct values than that: free text or identifiers, nothing to compare with.
+    Many,
+}
+
+/// Most distinct values a column may have to count as a list of codes or names.
+pub(crate) const MAX_DISTINCT_VALUES: usize = 60;
+
+/// The distinct values of the column called `column` (any case) in a CSV or TSV file, read in
+/// one streamed pass; `None` when the file cannot be read or has no such column.
+pub(crate) fn column_values(path: &Path, column: &str) -> Option<ColumnValues> {
+    let file = File::open(path).ok()?;
+    let mut reader = BufReader::with_capacity(256 * 1024, file);
+    let first = next_record(&mut reader).ok()??;
+    let first = first.strip_prefix('\u{feff}').unwrap_or(&first).to_owned();
+    let delimiter = detect_delimiter(&first);
+    let index = split_record(&first, delimiter).iter().position(|name| name.trim().eq_ignore_ascii_case(column.trim()))?;
+    let mut values: Vec<String> = Vec::new();
+    while let Some(record) = next_record(&mut reader).ok()? {
+        let fields = split_record(&record, delimiter);
+        let Some(value) = fields.get(index).map(|value| value.trim()).filter(|value| !value.is_empty()) else {
+            continue;
+        };
+        if !values.iter().any(|known| known == value) {
+            if values.len() >= MAX_DISTINCT_VALUES {
+                return Some(ColumnValues::Many);
+            }
+            values.push(value.to_owned());
+        }
+    }
+    Some(ColumnValues::Few(values))
 }
 
 fn delimiter_name(delimiter: u8) -> &'static str {

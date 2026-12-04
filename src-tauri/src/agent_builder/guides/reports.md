@@ -45,6 +45,9 @@
   - Facts that come out empty must stop the run, not fill a deck with nothing: the `rule-check` has a rule with
     `severity: error` for each list the report is made of (`when: facts.storefronts | length == 0`, and one that
     compares the length with the number of storefronts or segments the person named).
+  - A rule reads and quotes only keys the SQL of the facts gives (`facts.stores`, and `{{ facts.month }}` only when
+    the SELECT has `'month': $month`): the example's "for {{ facts.month }}" is not for every report, and a rule
+    that names a key the facts lack fails the first run.
   - The person's quality rules (a target missed, a number that must not be negative, too few orders) go in
     one `rule-check` over the facts.
   - A report "per brand" or "per store" groups every number by that column (`GROUP BY` the brand or store

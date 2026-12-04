@@ -18,6 +18,7 @@ mod excel;
 mod parquet;
 mod slides;
 mod tabular;
+pub(super) use tabular::ColumnValues;
 #[cfg(test)]
 mod tests;
 
@@ -108,6 +109,23 @@ fn check_example_files(paths: &[String]) -> AppResult<Vec<ExampleFile>> {
             Ok(ExampleFile { name: file_name(&real_path), path: real_path, format })
         })
         .collect()
+}
+
+/// Largest file whose column values are read for a check (the size the trial run takes).
+const MAX_VALUE_CHECK_BYTES: u64 = 25 * 1024 * 1024;
+
+/// The distinct values of `column` in the CSV or TSV file at `path`, for checking what a draft's
+/// SQL compares the column with. `None` for any other kind of file, a file over 25 MB, one that
+/// cannot be read or one without the column: such a check is then skipped.
+pub(super) fn column_values(path: &Path, column: &str) -> Option<ColumnValues> {
+    if !matches!(FileFormat::of(path), Some(FileFormat::Csv | FileFormat::Tsv)) {
+        return None;
+    }
+    let metadata = std::fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_VALUE_CHECK_BYTES {
+        return None;
+    }
+    tabular::column_values(path, column)
 }
 
 fn file_name(path: &Path) -> String {
