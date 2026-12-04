@@ -218,37 +218,161 @@ pub fn prepare(db: &Database, agent: Agent, mut record: ProjectRecord) -> Agent 
     }
 }
 
+/// One folder at a time is read or written, so a run starting while a chat change is written
+/// never reads half of it.
+static FOLDER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn locked() -> std::sync::MutexGuard<'static, ()> {
+    // A panic while holding the lock leaves nothing half-written that the next reader cannot see.
+    FOLDER_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn keep_in_step(db: &Database, agent: &Agent, record: &mut ProjectRecord) -> AppResult<Option<Agent>> {
+    let _guard = locked();
     if !record.folder.is_dir() {
         log::warn!("agent {}: its project folder is gone, the saved version runs", agent.id);
         return Ok(None);
     }
-    let known = record.copies.keys().next_back().copied().unwrap_or(0);
-    let previous = load_map(db, &agent.id)?;
-    if agent.current_version > known {
-        // Saved in the app since the folder was written: the folder follows.
-        let rendered = render(&agent.flow_yaml, &agent.name, &previous, Some(&record.main))?;
-        write(&record.folder, &rendered, &owned(&previous, &record.main))?;
-        let read = read_back(&record.folder, &record.main)?;
-        record.copies.insert(agent.current_version, read.fingerprint.clone());
+    // The folder may have been edited by hand: it wins, and a changed file becomes a new version.
+    let read = read_back(&record.folder, &record.main)?;
+    if read.fingerprint != record.fingerprint {
+        let updated = db.update_agent_flow(&agent.id, &read.main_yaml, UPDATED_FROM_FOLDER)?;
+        record.copies.insert(updated.current_version, read.fingerprint.clone());
         record.fingerprint = read.fingerprint;
         record.read_at = crate::storage::now_rfc3339();
         store::save(db, &agent.id, record)?;
-        save_map(db, &agent.id, &rendered.path_map)?;
-        return Ok(None);
+        log::info!("agent {}: project folder changed, saved as version {}", agent.id, updated.current_version);
+        return Ok(Some(updated));
     }
-    // The folder may have been edited by hand: a changed file becomes a new version.
+    let known = record.copies.keys().next_back().copied().unwrap_or(0);
+    if agent.current_version > known {
+        // Saved in the app since the folder was written: the folder follows.
+        write_current(db, agent, record)?;
+    }
+    Ok(None)
+}
+
+/// Writes the files of the agent's current version to the folder and records what the folder
+/// holds now. The caller holds the folder lock.
+fn write_current(db: &Database, agent: &Agent, record: &mut ProjectRecord) -> AppResult<()> {
+    let previous = load_map(db, &agent.id)?;
+    let rendered = render(&agent.flow_yaml, &agent.name, &previous, Some(&record.main))?;
+    write(&record.folder, &rendered, &owned(&previous, &record.main))?;
     let read = read_back(&record.folder, &record.main)?;
-    if read.fingerprint == record.fingerprint {
-        return Ok(None);
-    }
-    let updated = db.update_agent_flow(&agent.id, &read.main_yaml, UPDATED_FROM_FOLDER)?;
-    record.copies.insert(updated.current_version, read.fingerprint.clone());
+    record.copies.insert(agent.current_version, read.fingerprint.clone());
     record.fingerprint = read.fingerprint;
     record.read_at = crate::storage::now_rfc3339();
     store::save(db, &agent.id, record)?;
-    log::info!("agent {}: project folder changed, saved as version {}", agent.id, updated.current_version);
-    Ok(Some(updated))
+    save_map(db, &agent.id, &rendered.path_map)
+}
+
+/// What happened to the folder when a new version was saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sync {
+    /// Not a built agent: nothing to do.
+    NotBuilt,
+    /// The folder says what the new version says.
+    Written,
+    /// A file of the folder changed while the version was made: the folder was left as it is,
+    /// and the edit becomes the next version when the agent runs next.
+    Conflict,
+    /// The folder is gone or could not be written: the saved version is complete by itself.
+    Skipped,
+}
+
+/// Right after a version of `agent` was saved in the app (a chat change, Restore): writes it to the
+/// folder. Never fails the save. A folder edited since it was last in step is not overwritten (the
+/// person's edit is kept, [`Sync::Conflict`]).
+pub fn sync_after_save(db: &Database, agent: &Agent) -> Sync {
+    let record = match built_record(db, &agent.id) {
+        Ok(Some(record)) => record,
+        Ok(None) => return Sync::NotBuilt,
+        Err(error) => {
+            log::warn!("agent {}: its project record could not be read: {error}", agent.id);
+            return Sync::Skipped;
+        }
+    };
+    let mut record = record;
+    let _guard = locked();
+    if !record.folder.is_dir() {
+        return Sync::Skipped;
+    }
+    let outcome = read_back(&record.folder, &record.main).and_then(|read| {
+        if read.fingerprint != record.fingerprint {
+            return Ok(Sync::Conflict);
+        }
+        write_current(db, agent, &mut record).map(|()| Sync::Written)
+    });
+    outcome.unwrap_or_else(|error| {
+        log::warn!("agent {}: the project folder could not be written: {error}", agent.id);
+        Sync::Skipped
+    })
+}
+
+/// The agent as it is now for a change to start from: a built agent's folder edited by hand
+/// since the last look is read first (a new version), so the change starts from what the folder
+/// says. Other agents, and any failure, give the agent as stored.
+pub fn fresh(db: &Database, agent: Agent) -> Agent {
+    match built_record(db, &agent.id) {
+        Ok(Some(record)) => prepare(db, agent, record),
+        _ => agent,
+    }
+}
+
+/// A file of the project a change touched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFile {
+    pub path: String,
+    pub change: FileChange,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileChange {
+    Added,
+    Changed,
+    Removed,
+}
+
+/// The files of the project that `new_flow_yaml` changes compared with the agent's current
+/// version, SQL and instructions first. `None` for an agent that is one document. Pure: nothing is
+/// written. The project's own files (`graphrt.yaml`, README) are not listed.
+///
+/// # Errors
+/// Storage errors; a document that cannot be split.
+pub fn changed_files(db: &Database, agent_id: &str, new_flow_yaml: &str) -> AppResult<Option<Vec<ChangedFile>>> {
+    let Some(record) = built_record(db, agent_id)? else { return Ok(None) };
+    let agent = db.get_agent(agent_id)?;
+    let map = load_map(db, agent_id)?;
+    let before = render(&agent.flow_yaml, &agent.name, &map, Some(&record.main))?;
+    let after = render(new_flow_yaml, &agent.name, &map, Some(&record.main))?;
+    let mut changed = Vec::new();
+    for (path, text) in &after.files {
+        match before.files.get(path) {
+            None => changed.push(ChangedFile { path: path.clone(), change: FileChange::Added }),
+            Some(old) if old != text => changed.push(ChangedFile { path: path.clone(), change: FileChange::Changed }),
+            Some(_) => {}
+        }
+    }
+    for path in before.files.keys().filter(|path| !after.files.contains_key(*path)) {
+        changed.push(ChangedFile { path: path.clone(), change: FileChange::Removed });
+    }
+    changed.retain(|file| group_of(&file.path) != FileGroup::Project);
+    changed.sort_by(|left, right| (group_of(&left.path), &left.path).cmp(&(group_of(&right.path), &right.path)));
+    Ok(Some(changed))
+}
+
+/// Most bytes of a project's document a chat change sends to the model at once.
+pub const MAX_CHAT_DOCUMENT_BYTES: usize = 120 * 1024;
+
+/// For a project agent whose document is too large to send to the model: the project folder to
+/// edit instead. `None` for any other agent or a document that fits.
+pub fn too_large_for_chat(db: &Database, agent: &Agent) -> Option<std::path::PathBuf> {
+    if agent.flow_yaml.len() <= MAX_CHAT_DOCUMENT_BYTES {
+        return None;
+    }
+    store::load(db, &agent.id).ok().flatten().map(|record| record.folder)
 }
 
 /// The record of `agent_id` when it is a built agent.

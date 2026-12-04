@@ -46,6 +46,8 @@ pub(super) struct ChangeFacts {
     pub(super) missing_names: Vec<String>,
     /// Whether the facts describe a change (a build has no before).
     is_change: bool,
+    /// The files of the agent's project the change touched; `None` for an agent that is one document.
+    files: Option<Vec<crate::projects::built::ChangedFile>>,
 }
 
 impl ChangeFacts {
@@ -71,7 +73,14 @@ impl ChangeFacts {
             steps_removed: steps_before.difference(&steps_after).count(),
             missing_names: names_not_added(instruction, before_yaml, after_yaml),
             is_change: true,
+            files: None,
         }
+    }
+
+    /// The same facts with the files of the project the change touched (`None`: one document).
+    pub(super) fn with_files(mut self, files: Option<&[crate::projects::built::ChangedFile]>) -> Self {
+        self.files = files.map(<[_]>::to_vec);
+        self
     }
 
     fn approvals_added(&self) -> usize {
@@ -254,11 +263,60 @@ fn verdict(sentence: &str, facts: &ChangeFacts, language: Language) -> Verdict {
             return Verdict::Drop(Some(note.to_owned()));
         }
     }
+    if let Some(note) = file_claim_note(sentence, &words, facts, language) {
+        return Verdict::Drop(Some(note));
+    }
     // A sentence about a name that was asked and not added: the true sentence is added once.
     if facts.missing_names.iter().any(|name| lowered.contains(&name.to_lowercase())) {
         return Verdict::Drop(None);
     }
     Verdict::Keep
+}
+
+/// Words that say a file was changed.
+const CHANGED_WORDS: &[&str] = &[
+    "changed",
+    "updated",
+    "edited",
+    "rewrote",
+    "rewritten",
+    "modified",
+    "diubah",
+    "diperbarui",
+    "mengubah",
+    "memperbarui",
+];
+
+/// Words that name a file of a project.
+const FILE_WORDS: &[&str] = &["file", "files", "berkas"];
+
+/// A sentence that says a file of the project was changed when it was not, or names a file
+/// the change did not touch: the true sentence says what was changed. `None` for any other
+/// sentence, and for an agent that is one document.
+fn file_claim_note(sentence: &str, words: &[&str], facts: &ChangeFacts, language: Language) -> Option<String> {
+    let files = facts.files.as_ref().filter(|_| facts.is_change)?;
+    let named: Vec<&str> = sentence
+        .split(|character: char| character.is_whitespace() || "`'\"(),;".contains(character))
+        .map(|word| word.trim_end_matches('.'))
+        .filter(|word| word.contains('/') && (word.ends_with(".sql") || word.ends_with(".md")))
+        .collect();
+    let says_changed = words.iter().any(|word| CHANGED_WORDS.contains(word) || ADDED_WORDS.contains(word));
+    let names_a_file = !named.is_empty() || words.iter().any(|word| FILE_WORDS.contains(word));
+    if !says_changed || !names_a_file {
+        return None;
+    }
+    let touched = |path: &str| files.iter().any(|file| file.path == path);
+    if !named.is_empty() && named.iter().all(|path| touched(path)) {
+        return None;
+    }
+    if named.is_empty() && !files.is_empty() {
+        return None;
+    }
+    Some(match (files.is_empty(), language == Language::Indonesian) {
+        (true, true) => "Tidak ada berkas yang diubah.".to_owned(),
+        (true, false) => "No file was changed.".to_owned(),
+        (false, _) => super::project_note::changed_files_sentence(files, language),
+    })
 }
 
 enum Approval {

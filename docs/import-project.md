@@ -217,8 +217,21 @@ greeting agent or a chatbot with one long persona stays one document. `hash_colu
 
 The Source tab then lists the files of the current version (read only). The agent's saved document
 stays complete (the files are read into it, like an imported project), so versions, paused runs and
-putting it online work as for any agent. The folder follows the agent: a version saved in the app
-(a chat change, the Nodes view, Restore) is written to the folder before the next run, and a file
-edited in the folder becomes a new version ("Updated from the project folder"). Runs keep the agent's
+putting it online work as for any agent. The folder follows the agent: a chat change and Restore
+(Undo and Redo) write the new version to the folder at once, a version saved in the Nodes view is
+written before the next run, and a file edited in the folder becomes a new version ("Updated from
+the project folder"; the folder wins when both changed). Runs keep the agent's
 own workspace for the files they read and write. An agent whose folder was removed still runs from
 its saved version.
+
+### Changing such an agent in the chat
+
+The model is shown and answers with one document, as for any agent, so the builder's prompt does
+not depend on the folder. The app then works out which files the change touched: the summary of the
+version, the reply (`Files changed: metrics/a.sql (changed)`) and `RevisionResult.changed_files`
+name them, and a sentence of the reply that names a file the change did not touch, or says a file
+changed when none did, is replaced by what is so. A file edited by hand since the last look is read
+first as a version of its own, so the change starts from what the folder says. When a file of the
+folder changes while the builder works, the folder is left as the person had it, the change is saved
+as a version and the reply says so. A project whose document is larger than 120 KB is not sent to the
+model: the reply points to the project folder instead.
