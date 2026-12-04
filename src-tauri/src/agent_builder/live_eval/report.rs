@@ -10,7 +10,8 @@
 //! For every brief (`GRAPHRT_EVAL_REQUESTS=0,2` picks some) and attempt it writes to
 //! `GRAPHRT_REPORT_OUT/<model>/b<brief>-a<attempt>/`: `brief.txt`, `flow.yaml`, `build.txt`
 //! (path, time, failure), `inputs.json`, `run.json` (status, outputs, error, questions),
-//! `events.jsonl` and the files the run made. Judging is done afterwards from those files.
+//! `events.jsonl`, `config-split.txt` (criterion d, see `config_split`) and the files the run made.
+//! Judging is done afterwards from those files.
 //! `GRAPHRT_REPORT_FIX_ROUNDS=N` asks the builder to fix a failed step up to N times, as the
 //! run page's "Ask the builder to fix this step" does, and runs again.
 //! `GRAPHRT_REPORT_EXAMPLES=1` attaches the dataset files as example files, as the New agent
@@ -401,6 +402,7 @@ async fn live_eval_report() {
                 }
             };
             std::fs::write(dir.join("flow.yaml"), &agent.flow_yaml).unwrap();
+            super::config_split::record(&dir, &agent.flow_yaml);
             let history =
                 db.list_builder_messages(&agent.id).map(|messages| format!("{messages:#?}")).unwrap_or_default();
             std::fs::write(

@@ -351,6 +351,20 @@ fn text_of(message: &Json) -> Option<&str> {
     fields.get("text")?.as_str()
 }
 
+/// The places (`step/query/name`, `step/prompt/system/0`) of texts that pass the thresholds and
+/// are still in the document, not in a file: what the split would move. Texts that must stay
+/// inline (blank, `<!-- -->`) are not listed.
+///
+/// # Errors
+/// [`SplitError::NotAWorkflow`].
+pub fn long_inline_texts(document: &Json) -> Result<Vec<String>, SplitError> {
+    Ok(slots(document)?
+        .into_iter()
+        .filter(|slot| !slot.must_stay_inline() && slot.over_threshold())
+        .map(|slot| slot.key)
+        .collect())
+}
+
 /// Splits `document` (see the module docs). `previous` is the [`PathMap`] of the last split of
 /// this agent (empty for a new one): texts it names keep their file, even a text that has
 /// become short.
