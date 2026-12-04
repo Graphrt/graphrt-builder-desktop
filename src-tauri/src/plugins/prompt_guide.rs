@@ -30,7 +30,10 @@ const GENERIC_NAME_WORDS: &[&str] = &["api", "app", "web", "mcp", "the", "and", 
 /// Catalog plugins a job asks for without naming them: "an Excel summary and a transactions
 /// CSV" names neither `duckdb` nor `excel-csv` by its plugin name, and "last month's deck"
 /// does not name `pptx-template`. Each entry is job words (English and Indonesian; a plural
-/// `s` is matched too) and the plugins they select. Plugins a job names by name rank first.
+/// `s` is matched too) and the plugins they select.
+///
+/// The prompts do not read this table when the marketplace search answers. Two things still do:
+/// the offline fallback ([`named_catalog_names`]) and the report-job check (`is_report_job`).
 const CATALOG_ALIASES: &[(&[&str], &[&str])] = &[
     (
         &[
@@ -55,7 +58,8 @@ const CATALOG_ALIASES: &[(&[&str], &[&str])] = &[
 /// Two-word phrases that select plugins like [`CATALOG_ALIASES`] ("data export").
 const CATALOG_ALIAS_PHRASES: &[(&str, &str, &[&str])] = &[("data", "export", &["duckdb", "excel-csv"])];
 
-/// The catalog plugins the job's words ask for through [`CATALOG_ALIASES`], in table order.
+/// The catalog plugins the job's words ask for through [`CATALOG_ALIASES`], in table order (the
+/// offline fallback and the report-job check; never the marketplace answer).
 ///
 /// @example "every month a report from the Excel summary and the transactions CSV" gives
 /// `["duckdb", "excel-csv"]`; "fill last month's deck" gives `["pptx-template"]`.
@@ -312,7 +316,7 @@ pub(crate) fn plugin_note(
 }
 
 /// Names of the catalog plugins `job` names or asks for through an alias, best match first:
-/// the part of the old guide that picked plugins, now the offline plugin search's second matcher.
+/// the offline plugin search's second matcher, used only when the marketplace search is not.
 pub(crate) fn named_catalog_names(catalog: &CatalogIndex, job: &str) -> Vec<String> {
     let entries: Vec<&CatalogPlugin> = catalog
         .plugins
@@ -320,22 +324,15 @@ pub(crate) fn named_catalog_names(catalog: &CatalogIndex, job: &str) -> Vec<Stri
         .filter(|entry| !entry.nodes.is_empty())
         .filter(|entry| super::runs_on_this_graphrt(entry))
         .collect();
-    let (named, _) = named_by_job(entries, &words(job), &plugins_aliased_by(job));
-    named.into_iter().map(|entry| entry.name.clone()).collect()
+    named_by_job(entries, &words(job), &plugins_aliased_by(job)).into_iter().map(|entry| entry.name.clone()).collect()
 }
 
 /// The catalog plugins whose name the job uses, then those its words ask for (`aliased`,
-/// see [`plugins_aliased_by`]); best match first, at most [`MAX_JOB_CATALOG_PLUGINS`]. And
-/// the others.
+/// see [`plugins_aliased_by`]); best match first, at most [`MAX_JOB_CATALOG_PLUGINS`].
 ///
 /// @example a job "summarize a Wikipedia page" names `wikipedia`
-fn named_by_job<'a>(
-    plugins: Vec<&'a CatalogPlugin>,
-    job_words: &[String],
-    aliased: &[&str],
-) -> (Vec<&'a CatalogPlugin>, Vec<&'a CatalogPlugin>) {
+fn named_by_job<'a>(plugins: Vec<&'a CatalogPlugin>, job_words: &[String], aliased: &[&str]) -> Vec<&'a CatalogPlugin> {
     let mut scored: Vec<(usize, bool, usize, &CatalogPlugin)> = Vec::new();
-    let mut others = Vec::new();
     for (position, entry) in plugins.into_iter().enumerate() {
         let name_words = words(&format!("{} {}", entry.name, entry.display_name.as_deref().unwrap_or_default()));
         let matches = name_words
@@ -345,9 +342,7 @@ fn named_by_job<'a>(
             .collect::<std::collections::BTreeSet<_>>()
             .len();
         let is_aliased = aliased.contains(&entry.name.as_str());
-        if matches == 0 && !is_aliased {
-            others.push(entry);
-        } else {
+        if matches > 0 || is_aliased {
             scored.push((matches, is_aliased, position, entry));
         }
     }
@@ -355,16 +350,7 @@ fn named_by_job<'a>(
     scored.sort_by_key(|(matches, is_aliased, position, _)| {
         (std::cmp::Reverse(*matches), std::cmp::Reverse(*is_aliased), *position)
     });
-    let mut named = Vec::new();
-    for (index, (_, _, _, entry)) in scored.into_iter().enumerate() {
-        if index < MAX_JOB_CATALOG_PLUGINS {
-            named.push(entry);
-        } else {
-            others.push(entry);
-        }
-    }
-    others.sort_by(|left, right| left.name.cmp(&right.name));
-    (named, others)
+    scored.into_iter().take(MAX_JOB_CATALOG_PLUGINS).map(|(_, _, _, entry)| entry).collect()
 }
 
 /// Up to [`MAX_LISTED_STEPS`] of `steps` (all of them when `every_step`): those sharing a word

@@ -29,6 +29,7 @@ function createInitialSettings(): AppSettings {
     runLimits: { ...defaultRunLimits },
     developerMode: false,
     language: null,
+    pluginSearchEnabled: true,
   }
 }
 

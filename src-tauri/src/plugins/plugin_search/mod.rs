@@ -14,12 +14,14 @@
 //! | every item fails to verify, or the answer is from an older head | [`SearchSource::Local`], logged |
 //! | search is switched off, or there is no marketplace | [`SearchSource::Local`], nothing sent |
 //!
-//! Local is the old word matcher over the saved catalog (`job_match`, `named_by_job`): its hits
+//! Local is the old word matcher over the saved catalog (`job_match` over installed and catalog plugins, then the catalog plugins
+//! `prompt_guide::named_catalog_names` picks): its hits
 //! carry no score. What is sent is only [`query::condense`]'s output (at most 300 characters, no
 //! email, URL, number or path), the count, and the platform and app version the catalog
 //! already filters on.
 //!
-//! Nothing calls this yet; the builder's prompt moves to it in a later change.
+//! The switch is Settings > Privacy and data (`AppSettings::plugin_search_enabled`); the privacy
+//! text is docs/privacy.md.
 
 mod breaker;
 mod cache;
@@ -126,7 +128,6 @@ enum Setback {
 impl PluginService {
     /// Switches the marketplace search on or off (the person's privacy choice). Off, the
     /// search never leaves the computer: [`PluginService::search_plugins`] answers locally.
-    #[allow(dead_code)] // the privacy setting that calls it comes with the docs change
     pub(crate) fn set_plugin_search_enabled(&self, enabled: bool) {
         self.plugin_search.enabled.store(enabled, Ordering::SeqCst);
     }
