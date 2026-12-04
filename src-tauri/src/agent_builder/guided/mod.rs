@@ -238,6 +238,13 @@ pub(super) fn schedule_in_words(description: &str) -> Option<ScheduledRun> {
         .map(|schedule| ScheduledRun { schedule, inputs: serde_json::Value::Object(serde_json::Map::new()) })
 }
 
+/// The cron expression and the plain words (in `language`) of the schedule `text` asks for,
+/// for checks of a stored schedule against the person's request. `None` when it names none.
+pub(super) fn requested_schedule(text: &str, language: Language) -> Option<(String, String)> {
+    let schedule = coverage::schedule_in_words(text)?;
+    Some((schedule.cron_expression(), schedule.in_words_in(language)))
+}
+
 /// Saves the schedule of a new agent, turned off: an agent the person has not tried yet
 /// never starts by itself. Returns the sentence that tells them about it, or `None` when
 /// it could not be saved (logged; the agent itself is fine). The sentence is in `language`
