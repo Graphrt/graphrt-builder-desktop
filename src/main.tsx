@@ -12,6 +12,7 @@ import { OnboardingTourProvider } from './pages/onboarding/OnboardingTourProvide
 import { PluginRuntimeNotice } from './pages/plugins/PluginRuntimeNotice'
 import { StudioSignInGate } from './pages/studio/StudioSignInGate'
 import { getHost, hostCan } from './host'
+import { keepStudioTabTitle } from './host/webTitle'
 import { AppUpdateProvider } from './pages/updates/AppUpdateProvider'
 // Geist ships with the app (variable weight, woff2): no render-blocking request to Google
 // Fonts before the first paint, and the same typeface offline.
@@ -19,7 +20,7 @@ import '@fontsource-variable/geist'
 import './index.css'
 
 // The browser tab says which product this is; the desktop window keeps its own title.
-if (getHost().kind === 'web') document.title = 'Graphrt Studio'
+if (getHost().kind === 'web') keepStudioTabTitle()
 
 // Light or dark before the first paint: the operating system's choice unless Settings says otherwise.
 startAppearance()
