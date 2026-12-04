@@ -1,23 +1,14 @@
-//! The builder's plugin matcher: matches what the person asks for to the plugins that are installed or in the catalog,
-//! before the model writes any step.
+//! The builder's offline plugin matcher: matches what the person asks for to the plugins that are
+//! installed or in the catalog, by words, with no service.
 //!
-//! In a long chat the model built a generic `http-request` to an address it made up, then to a
-//! public endpoint that needs a key, while a ready "Google Maps Scraper" plugin sat in the
-//! list. The plugin section of the prompt is a long reference; this is a short instruction
-//! placed in the request itself: which plugins fit this job, installed ones first, to use in
-//! place of `http-request`, and to ask instead of guessing an address or a data source.
-//!
-//! Matching is by words: the job's words (English and the everyday Indonesian ones) against a
-//! plugin's name, description and step titles. A word of the plugin's name counts double.
+//! It is the fallback of the marketplace search (`plugin_search`) and the way installed
+//! plugins stay in the prompt when the search did not rank them. Matching is by words: the
+//! job's words (English and the everyday Indonesian ones) against a plugin's name, description
+//! and step titles. A word of the plugin's name counts double.
 
-use super::active;
 use super::host::PluginState;
 use super::models::{CatalogIndex, CatalogPlugin};
 
-/// Most plugins named in the note.
-const MAX_MATCHES: usize = 3;
-/// Most step kinds named per plugin.
-const MAX_STEPS_PER_PLUGIN: usize = 4;
 /// Score a plugin needs: one word of its name plus one of its description, or two of its name.
 const MIN_SCORE: usize = 3;
 /// Words that say nothing about a service.
@@ -59,16 +50,6 @@ struct Candidate {
     description: String,
     /// `(step kind, step title)`.
     steps: Vec<(String, String)>,
-    installed: bool,
-}
-
-/// The note for the request: plugins that fit `job`, or `None` when none does. Read from the
-/// plugins and catalog the app published.
-pub(crate) fn plugin_note_for_job(job: &str) -> Option<String> {
-    let snapshot = active::current();
-    let installed = snapshot.as_ref().map(|snapshot| snapshot.plugins.as_slice()).unwrap_or_default();
-    let catalog = active::current_catalog();
-    note_for(job, &candidates(installed, catalog.as_deref()))
 }
 
 /// Names of the plugins that fit `job` by words, best match first, at most `limit`: the
@@ -107,7 +88,6 @@ fn candidates(installed: &[PluginState], catalog: Option<&CatalogIndex>) -> Vec<
                 .iter()
                 .map(|descriptor| (descriptor.kind.to_string(), descriptor.title.to_string()))
                 .collect(),
-            installed: true,
         })
         .collect();
     if let Some(catalog) = catalog {
@@ -116,7 +96,6 @@ fn candidates(installed: &[PluginState], catalog: Option<&CatalogIndex>) -> Vec<
             display_name: entry.display_name.clone(),
             description: entry.description.clone(),
             steps: entry.nodes.iter().map(|node| (node.kind.clone(), node.title.clone())).collect(),
-            installed: false,
         };
         for entry in catalog.plugins.iter().filter(|entry| !entry.nodes.is_empty()) {
             match found.iter_mut().find(|candidate| candidate.name == entry.name) {
@@ -127,45 +106,6 @@ fn candidates(installed: &[PluginState], catalog: Option<&CatalogIndex>) -> Vec<
         }
     }
     found
-}
-
-fn note_for(job: &str, candidates: &[Candidate]) -> Option<String> {
-    let job_words = meaningful_words(job);
-    let mut scored: Vec<(usize, &Candidate)> = candidates
-        .iter()
-        .map(|candidate| (score(candidate, &job_words), candidate))
-        .filter(|(score, _)| *score >= MIN_SCORE)
-        .collect();
-    // An installed plugin is ready now, so it comes first; then the better match.
-    scored.sort_by_key(|(score, candidate)| (!candidate.installed, std::cmp::Reverse(*score)));
-    scored.truncate(MAX_MATCHES);
-    if scored.is_empty() {
-        return None;
-    }
-    let lines: Vec<String> = scored.iter().map(|(_, candidate)| describe(candidate, &job_words)).collect();
-    Some(format!(
-        "Plugins that fit this job:\n{}\nUse their steps (the kind as the node `type`) in place of an `http-request`: a plugin \
-         step needs no address and no key written into the document. A plugin marked \"not installed yet\" is still the \
-         right choice: the app asks the person to install it, and your opening sentence says so. Never write a host, \
-         IP number or URL the person did not give you or a plugin does not own; if no plugin covers a part, read the \
-         address from an `env` value and ask under Questions. If the data could come from more than one place (a \
-         plugin, an API, a file, WhatsApp, email), ask which under Questions instead of assuming.",
-        lines.join("\n")
-    ))
-}
-
-fn describe(candidate: &Candidate, job_words: &[String]) -> String {
-    let title = candidate.display_name.as_deref().map(|name| format!(" ({name})")).unwrap_or_default();
-    let state = if candidate.installed { "installed" } else { "not installed yet" };
-    let mut steps: Vec<&(String, String)> = candidate.steps.iter().collect();
-    // Steps that share a word with the job first.
-    steps.sort_by_key(|(kind, step_title)| {
-        let words = meaningful_words(&format!("{kind} {step_title}"));
-        !words.iter().any(|word| job_words.iter().any(|job_word| same_word(word, job_word)))
-    });
-    let kinds: Vec<String> =
-        steps.iter().take(MAX_STEPS_PER_PLUGIN).map(|(kind, step_title)| format!("`{kind}` ({step_title})")).collect();
-    format!("- `{}`{title}, {state}: steps {}", candidate.name, kinds.join(", "))
 }
 
 fn score(candidate: &Candidate, job_words: &[String]) -> usize {

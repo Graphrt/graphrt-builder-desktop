@@ -24,12 +24,14 @@ mod auto_update;
 mod catalog_plugins;
 mod catalog_signature;
 mod catalog_v2;
-mod marketplace;
+pub(crate) mod marketplace;
 mod mcp_presets;
 mod platform_builds;
 mod plugin_display_names;
 mod plugin_icons;
-mod plugin_search;
+mod plugin_prompt;
+pub(crate) mod plugin_search;
+mod plugin_search_quality;
 mod sideload;
 
 const PLUGIN: &str = "fixture-echo";
@@ -55,6 +57,20 @@ pub(crate) struct FakeDownloader {
     post_answers: Mutex<HashMap<String, Vec<u8>>>,
     /// Every POST as `(url, body)`, in order.
     posts: Mutex<Vec<(String, Vec<u8>)>>,
+    /// Answers a POST from its body when set (the quality test ranks plugins per sentence).
+    post_responder: Mutex<Option<PostResponder>>,
+}
+
+/// `(url, body) -> answer`; `None` fails like an unreachable server.
+type PostFn = dyn Fn(&str, &[u8]) -> Option<Vec<u8>> + Send + Sync;
+
+#[derive(Clone)]
+pub(crate) struct PostResponder(pub Arc<PostFn>);
+
+impl std::fmt::Debug for PostResponder {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("PostResponder")
+    }
 }
 
 /// A throwaway minisign key pair made for this test run only: fixture catalogs are signed
@@ -97,6 +113,11 @@ impl FakeDownloader {
         self.post_answers.lock().unwrap().insert(url.to_owned(), bytes);
     }
 
+    /// Answers every POST with `respond(url, body)`.
+    pub(crate) fn respond_to_posts(&self, respond: impl Fn(&str, &[u8]) -> Option<Vec<u8>> + Send + Sync + 'static) {
+        *self.post_responder.lock().unwrap() = Some(PostResponder(Arc::new(respond)));
+    }
+
     /// The bodies posted to `url`, in order.
     fn posted_to(&self, url: &str) -> Vec<Vec<u8>> {
         self.posts.lock().unwrap().iter().filter(|(posted, _)| posted == url).map(|(_, body)| body.clone()).collect()
@@ -122,7 +143,11 @@ impl Downloader for FakeDownloader {
         _timeout: Duration,
     ) -> BoxFuture<'_, AppResult<Vec<u8>>> {
         self.posts.lock().unwrap().push((url.to_owned(), body));
-        let found = self.post_answers.lock().unwrap().get(url).cloned();
+        let responder = self.post_responder.lock().unwrap().clone();
+        let found = match responder {
+            Some(PostResponder(respond)) => self.posts.lock().unwrap().last().and_then(|(_, body)| respond(url, body)),
+            None => self.post_answers.lock().unwrap().get(url).cloned(),
+        };
         let url = url.to_owned();
         Box::pin(async move {
             let bytes =
@@ -872,11 +897,11 @@ async fn the_catalog_entry_describes_the_settings_of_a_plugin_without_its_own_fi
 #[tokio::test]
 async fn prompt_guide_lists_installed_plugin_steps() {
     let fixture = Fixture::new();
-    assert_eq!(fixture.service.prompt_guide("send mail and scrape a page in the browser"), "");
+    assert_eq!(fixture.service.prompt_guide("fixture-echo: send mail and scrape a page in the browser"), "");
     fixture.publish("1.0.0", good_tarball());
     fixture.service.install(PLUGIN, &echo_catalog_permissions()).await.unwrap();
 
-    let guide = fixture.service.prompt_guide("send mail and scrape a page in the browser");
+    let guide = fixture.service.prompt_guide("fixture-echo: send mail and scrape a page in the browser");
 
     assert!(guide.contains("`fixture-echo.echo` (Echo text)"), "{guide}");
     assert!(guide.contains("text* (string)"), "{guide}");
@@ -936,7 +961,7 @@ async fn the_published_snapshot_feeds_compiles_tools_and_the_approval_check() {
     let unapproved = crate::flow::find_unapproved_sending_steps(flow, &crate::flow::TrustedHosts::none());
     let mut tools = graphrt_core::tool::ToolRegistry::new();
     super::add_plugin_tools(&mut tools);
-    let guide = super::installed_plugins_guide("send mail and scrape a page in the browser");
+    let guide = super::installed_plugins_guide("fixture-echo: send mail and scrape a page in the browser");
     fixture.service.remove(PLUGIN).await.unwrap();
     let after_remove = crate::flow::node_registry().contains("fixture-echo.echo");
     super::active::publish(None);

@@ -43,8 +43,7 @@ pub(crate) mod operations;
 mod optional_settings;
 mod placeholder;
 mod platforms;
-// The builder does not call it yet (the prompt moves to it in the next change).
-#[allow(dead_code)]
+pub(crate) mod plugin_prompt;
 pub(crate) mod plugin_search;
 pub(crate) mod project_link;
 pub(crate) use project_link::check_before_run as check_project_plugins_before_run;
@@ -78,7 +77,6 @@ use display_name::resolve_display_name;
 use download::{require_https, Downloader, ProgressCallback};
 use events::PluginEventSink;
 use host::{build_snapshot, HostInputs, PluginSnapshot, PluginState, SharedSnapshot};
-pub(crate) use job_match::plugin_note_for_job;
 pub use marketplace::DEFAULT_MARKETPLACE_URL;
 use models::{
     InstallRecord, InstalledPlugin, McpServerSummary, PluginActionResult, PluginEvent, PluginInstallStage,
@@ -316,6 +314,11 @@ impl PluginService {
         self.publish_known_catalog();
     }
 
+    /// Lets the builder ask this service which plugins fit a job (the marketplace search).
+    pub fn publish_search(self: &Arc<Self>) {
+        active::publish_search(Some(self.clone()));
+    }
+
     /// The cheap half of [`PluginService::activate`]: the installed plugins (what runs
     /// need) become the process-wide ones. The app publishes the catalog (a disk read and
     /// signature check) later with [`PluginService::publish_known_catalog`].
@@ -371,7 +374,11 @@ impl PluginService {
     /// The builder prompt section for this service's plugins (installed ones, then
     /// catalog plugins not installed yet: with their steps when `job` names them).
     pub fn prompt_guide(&self, job: &str) -> String {
-        prompt_guide::plugin_guide(&self.snapshot().plugins, self.known_catalog().as_deref(), job)
+        let plugins = &self.snapshot().plugins;
+        let catalog = self.known_catalog();
+        let hits = plugin_search::local_hits(job, plugins, catalog.as_deref(), prompt_guide::MAX_LISTED_PLUGINS);
+        let outcome = plugin_search::SearchOutcome { hits, source: plugin_search::SearchSource::Local };
+        prompt_guide::plugin_guide(plugins, catalog.as_deref(), job, &outcome, &[])
     }
 
     /// What `flow_yaml` needs from plugins (see [`requirements`]).

@@ -146,28 +146,35 @@ sentences that answer it, or ask what they meant, in their language.";
 /// System prompt for drafting a new agent. `saved_secret_names` are the secrets the
 /// user saved in the app (names only, never values). A new agent trusts no hosts yet.
 ///
-/// `description` is the job: the catalog plugins it names are listed with their steps.
-pub(super) fn build_system_prompt(model: &ModelChoice, saved_secret_names: &[String], description: &str) -> String {
-    system_prompt(model, BUILD_REPLY_FORMAT, saved_secret_names, &TrustedHosts::none(), description)
+/// `description` is the job; `plugin_guide` is the plugin section for it (see
+/// `plugins::plugin_prompt`, empty for none).
+pub(super) fn build_system_prompt(
+    model: &ModelChoice,
+    saved_secret_names: &[String],
+    description: &str,
+    plugin_guide: &str,
+) -> String {
+    system_prompt(model, BUILD_REPLY_FORMAT, saved_secret_names, &TrustedHosts::none(), description, plugin_guide)
 }
 
 /// System prompt for revising an existing agent; `trusted_hosts` are the agent's trusted lookup hosts.
 ///
-/// The catalog plugins named by `job` (the agent's description and the change) or used by
-/// `flow_yaml` are listed with their steps.
+/// `job` is the agent's description and the change; `flow_yaml` is the document, whose plugin
+/// names count as job words. `plugin_guide` is the plugin section (see `plugins::plugin_prompt`).
 pub(super) fn revision_system_prompt(
     model: &ModelChoice,
     saved_secret_names: &[String],
     trusted_hosts: &TrustedHosts,
     job: &str,
     flow_yaml: &str,
+    plugin_guide: &str,
 ) -> String {
     let job = format!("{job} {}", plugin_names_in(flow_yaml).join(" "));
-    system_prompt(model, REVISION_REPLY_FORMAT, saved_secret_names, trusted_hosts, &job)
+    system_prompt(model, REVISION_REPLY_FORMAT, saved_secret_names, trusted_hosts, &job, plugin_guide)
 }
 
 /// The plugins whose steps a workflow document uses (`email` for `type: email.send_email`).
-fn plugin_names_in(flow_yaml: &str) -> Vec<String> {
+pub(super) fn plugin_names_in(flow_yaml: &str) -> Vec<String> {
     let Ok(document) = serde_saphyr::from_str::<serde_json::Value>(flow_yaml) else { return Vec::new() };
     let Some(nodes) = document.pointer("/graph/nodes").and_then(serde_json::Value::as_array) else {
         return Vec::new();
@@ -188,6 +195,7 @@ fn system_prompt(
     saved_secret_names: &[String],
     trusted_hosts: &TrustedHosts,
     job: &str,
+    plugin_guide: &str,
 ) -> String {
     let rules = SHARED_RULES.replace("{provider}", provider_name(model.provider)).replace("{model}", &model.name);
     let rules = append_domain_guides(rules);
@@ -198,7 +206,7 @@ fn system_prompt(
     } else {
         rules
     };
-    let rules = append_plugin_guide(rules, job);
+    let rules = append_plugin_guide(rules, plugin_guide);
     let rules = append_mcp_guide(rules);
     let rules = append_saved_secrets_guide(rules, saved_secret_names);
     let rules = append_trusted_hosts_guide(rules, trusted_hosts);
@@ -241,9 +249,9 @@ fn append_domain_guides(rules: String) -> String {
         .fold(rules, |combined, guide| format!("{combined}\n{guide}"))
 }
 
-/// Adds the plugins' step types, installed and from the catalog (dynamic, unlike [`DOMAIN_GUIDES`]).
-fn append_plugin_guide(rules: String, job: &str) -> String {
-    let guide = crate::plugins::installed_plugins_guide(job);
+/// Adds the plugins' step types, installed and from the marketplace (dynamic, unlike
+/// [`DOMAIN_GUIDES`]): `guide` is built once for the job by `plugins::plugin_prompt`.
+fn append_plugin_guide(rules: String, guide: &str) -> String {
     if guide.is_empty() {
         rules
     } else {

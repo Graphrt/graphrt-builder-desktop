@@ -554,7 +554,12 @@ fn judge(scenario: &Scenario, agent: &Agent, report: &RunReport, db: &Database) 
 async fn full_document_build(db: &Database, builder: &BuilderModel, request: BuildRequest) -> AppResult<Agent> {
     let kind = kind::infer_kind(&request.description);
     let messages = vec![
-        Message::system(prompt::build_system_prompt(&builder.choice, &[], &request.description)),
+        Message::system(prompt::build_system_prompt(
+            &builder.choice,
+            &[],
+            &request.description,
+            &crate::plugins::installed_plugins_guide(&request.description),
+        )),
         Message::user(prompt::build_request(
             &request.description,
             kind,

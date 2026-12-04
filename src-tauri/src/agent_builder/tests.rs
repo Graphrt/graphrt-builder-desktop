@@ -190,9 +190,8 @@ async fn system_prompt_offers_saved_secret_names_but_never_values() {
 #[test]
 fn system_prompt_has_no_saved_secrets_section_without_saved_secrets() {
     let choice = ModelChoice { provider: ModelProvider::Openai, name: "gpt-4o-mini".into() };
-    assert!(!prompt::build_system_prompt(&choice, &[], "").contains("Secrets the user already saved"));
-    let revision_prompt =
-        prompt::revision_system_prompt(&choice, &["DB_PASSWORD".into()], &TrustedHosts::none(), "", "");
+    assert!(!build_prompt(&choice, &[], "").contains("Secrets the user already saved"));
+    let revision_prompt = revision_prompt(&choice, &["DB_PASSWORD".into()], &TrustedHosts::none(), "", "");
     assert!(revision_prompt.contains("`DB_PASSWORD`"));
 }
 
@@ -518,10 +517,8 @@ async fn draft_that_sends_without_approval_is_sent_back_for_repair() {
 #[test]
 fn system_prompt_includes_the_chatbot_guide() {
     let choice = ModelChoice { provider: ModelProvider::Openai, name: "gpt-4o-mini".into() };
-    for system_prompt in [
-        prompt::build_system_prompt(&choice, &[], ""),
-        prompt::revision_system_prompt(&choice, &[], &TrustedHosts::none(), "", ""),
-    ] {
+    for system_prompt in [build_prompt(&choice, &[], ""), revision_prompt(&choice, &[], &TrustedHosts::none(), "", "")]
+    {
         assert!(system_prompt.contains("variable: handoff_reason"), "{system_prompt}");
         assert!(system_prompt.contains("{{#conversation.notes#}}"));
     }
@@ -533,10 +530,10 @@ async fn system_prompt_lists_installed_plugin_steps() {
     let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
     fixture.service.activate();
     let choice = ModelChoice { provider: ModelProvider::Openai, name: "gpt-4o-mini".into() };
-    let with_plugin = prompt::build_system_prompt(&choice, &[], "");
+    let with_plugin = build_prompt(&choice, &[], "fixture echo");
     crate::plugins::active::publish(None);
     crate::plugins::active::publish_catalog(None);
-    let without_plugin = prompt::build_system_prompt(&choice, &[], "");
+    let without_plugin = build_prompt(&choice, &[], "fixture echo");
 
     assert!(with_plugin.contains("`fixture-echo.echo` (Echo text)"), "{with_plugin}");
     assert!(with_plugin.contains("instead of a raw `http-request`"));
@@ -661,13 +658,10 @@ async fn the_full_drafting_prompt_stays_small_however_large_the_catalog_grows() 
     let choice = ModelChoice { provider: ModelProvider::Openai, name: "gpt-4o-mini".into() };
     // Today's catalog is 150 plugins with ~1,900 steps; ten times that, with longer steps.
     crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::large_catalog(1_500, 13))));
-    let named_one = prompt::build_system_prompt(&choice, &[], "Look up the Wikipedia summary of Jakarta");
-    let names_many = prompt::build_system_prompt(
-        &choice,
-        &[],
-        &(0..200).map(|index| format!("service{index}")).collect::<Vec<_>>().join(" "),
-    );
-    let revision = prompt::revision_system_prompt(&choice, &[], &TrustedHosts::none(), "Send it by email", "");
+    let named_one = build_prompt(&choice, &[], "Look up the Wikipedia summary of Jakarta");
+    let names_many =
+        build_prompt(&choice, &[], &(0..200).map(|index| format!("service{index}")).collect::<Vec<_>>().join(" "));
+    let revision = revision_prompt(&choice, &[], &TrustedHosts::none(), "Send it by email", "");
     crate::plugins::active::publish_catalog(None);
 
     assert!(named_one.contains("`wikipedia.get_page_summary`"), "the plugin the job names is listed");
@@ -681,7 +675,7 @@ async fn drafts_may_use_catalog_plugins_that_are_not_installed() {
     let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
     crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::not_installed_catalog())));
     let choice = ModelChoice { provider: ModelProvider::Openai, name: "gpt-4o-mini".into() };
-    let system_prompt = prompt::build_system_prompt(&choice, &[], "Send an offer by mail");
+    let system_prompt = build_prompt(&choice, &[], "Send an offer by mail");
     let unknown_kind = CATALOG_PLUGIN_DRAFT.replace("fixture-mail.send_mail", "fixture-mail.format_disk");
     let db = test_database();
     let (mock, builder) =
@@ -990,8 +984,8 @@ fn other_jobs_get_neither_the_report_guide_nor_its_example() {
     let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.blocking_lock();
     let choice = ModelChoice { provider: ModelProvider::Openai, name: "gpt-4o-mini".into() };
 
-    let plain = prompt::build_system_prompt(&choice, &[], "Write a polite reply to a complaint");
-    let report = prompt::build_system_prompt(&choice, &[], REPORT_REQUEST);
+    let plain = build_prompt(&choice, &[], "Write a polite reply to a complaint");
+    let report = build_prompt(&choice, &[], REPORT_REQUEST);
 
     assert!(!plain.contains("monthly-store-report") && !plain.contains("Compute every number"), "{plain}");
     let pattern = report_job::report_pattern_available();
@@ -1015,7 +1009,7 @@ async fn a_summary_tab_of_blocks_is_read_by_one_step_when_the_catalog_has_it() {
     let prompt_with = |catalog: crate::plugins::models::CatalogIndex| {
         crate::plugins::active::publish_catalog(Some(Arc::new(catalog)));
         (
-            prompt::build_system_prompt(&choice, &[], REPORT_REQUEST),
+            build_prompt(&choice, &[], REPORT_REQUEST),
             report_job::block_extract_available(),
             report_job::report_pattern_available(),
         )
@@ -1736,4 +1730,90 @@ async fn a_new_agent_asked_for_the_3rd_gets_the_3rd_and_one_for_a_working_day_ge
     assert!(db.list_triggers(Some(&working.id)).unwrap().is_empty(), "no trigger says the 1st");
     let reply = db.list_builder_messages(&working.id).unwrap().pop().unwrap().explanation.unwrap();
     assert!(reply.contains("I cannot save the schedule") && reply.contains("No schedule is saved"), "{reply}");
+}
+
+/// The system prompt for `job` with the plugin section the local matcher gives (no service).
+fn build_prompt(choice: &ModelChoice, secrets: &[String], job: &str) -> String {
+    prompt::build_system_prompt(choice, secrets, job, &crate::plugins::installed_plugins_guide(job))
+}
+
+/// [`build_prompt`] for a change: the plugins the document uses count as job words.
+fn revision_prompt(
+    choice: &ModelChoice,
+    secrets: &[String],
+    hosts: &TrustedHosts,
+    job: &str,
+    flow_yaml: &str,
+) -> String {
+    let words = format!("{job} {}", prompt::plugin_names_in(flow_yaml).join(" "));
+    prompt::revision_system_prompt(
+        choice,
+        secrets,
+        hosts,
+        job,
+        flow_yaml,
+        &crate::plugins::installed_plugins_guide(&words),
+    )
+}
+
+#[tokio::test]
+async fn a_build_lists_the_plugins_the_marketplace_search_suggests_as_candidates() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let (fixture, service) = crate::plugins::tests::plugin_search::published_search_service();
+    crate::plugins::active::publish_search(Some(service));
+    let db = test_database();
+    let (mock, builder) = mock_builder(&[fenced_reply("Echo", APPROVAL_LOOP)]);
+
+    let built = build_agent_with_model(&db, &builder, request("Echo a note back to me", None), &|_| {}).await;
+    crate::plugins::active::publish_search(None);
+
+    built.unwrap();
+    let messages = mock.requests()[0].messages.clone();
+    let system = messages[0].text();
+    let user = messages[1].text();
+    assert!(system.contains("Plugin `fixture-echo` (not installed yet)"), "{system}");
+    assert!(system.contains("candidates"), "{system}");
+    assert!(user.contains("Plugins from the Graphrt marketplace that may fit this job"), "{user}");
+    assert!(user.contains("use one only where it really fits"), "{user}");
+    assert_eq!(crate::plugins::tests::plugin_search::asked_sentences(&fixture), ["Echo a note back to me"]);
+}
+
+#[tokio::test]
+async fn a_build_when_the_search_is_down_uses_the_word_matcher_without_an_error() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let (fixture, service) = crate::plugins::tests::plugin_search::published_search_service();
+    crate::plugins::tests::plugin_search::take_search_down(&fixture);
+    crate::plugins::active::publish_search(Some(service));
+    crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::not_installed_catalog())));
+    let db = test_database();
+    let (mock, builder) = mock_builder(&[fenced_reply("Mail", APPROVAL_LOOP)]);
+
+    let built = build_agent_with_model(&db, &builder, request("Send an offer by mail", None), &|_| {}).await;
+    crate::plugins::active::publish_search(None);
+    crate::plugins::active::publish_catalog(None);
+
+    built.unwrap();
+    let messages = mock.requests()[0].messages.clone();
+    assert!(messages[0].text().contains("Plugin `fixture-mail` (not installed yet)"), "{}", messages[0].text());
+    assert!(messages[1].text().contains("matched by words only"), "{}", messages[1].text());
+    assert_eq!(crate::plugins::tests::plugin_search::asked_sentences(&fixture).len(), 1, "it asked once and fell back");
+}
+
+#[tokio::test]
+async fn a_change_sends_the_instruction_first_and_never_the_document_or_file_names() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let (fixture, service) = crate::plugins::tests::plugin_search::published_search_service();
+    crate::plugins::active::publish_search(Some(service));
+    let db = test_database();
+    let agent = create_cafe_agent(&db);
+    let (_mock, builder) = mock_builder(&[format!("```yaml\n{}```", revised_approval_loop())]);
+
+    let _ =
+        revise_agent_with_model(&db, &builder, &agent.id, "Make the messages shorter and echo a note", &|_| {}).await;
+    crate::plugins::active::publish_search(None);
+
+    let sentences = crate::plugins::tests::plugin_search::asked_sentences(&fixture);
+    let revision = sentences.last().expect("the change asked the search");
+    assert!(revision.starts_with("Make the messages shorter and echo a note"), "{revision}");
+    assert!(!revision.contains("graph:") && !revision.contains("nodes:"), "no document: {revision}");
 }

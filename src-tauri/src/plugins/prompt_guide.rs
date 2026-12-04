@@ -5,7 +5,7 @@
 use graphrt_core::catalog::NodeDescriptor;
 
 use super::host::PluginState;
-use super::models::{CatalogIndex, CatalogNode, CatalogPlugin};
+use super::models::{CatalogIndex, CatalogPlugin};
 use super::placeholder::catalog_descriptor;
 
 /// Most config fields listed per node kind (the rest are optional extras).
@@ -19,10 +19,11 @@ const MAX_CATALOG_DESCRIPTION_CHARS: usize = 110;
 /// plugins with close to 2,000 steps: all of them is about 130,000 tokens, more than a
 /// cloud model reads and 30 times what a local one does.
 const MAX_JOB_CATALOG_PLUGINS: usize = 6;
-/// Most steps listed per catalog plugin; the job's own words pick them first.
-const MAX_CATALOG_NODES_PER_PLUGIN: usize = 30;
-/// Most other catalog plugins listed by name; the catalog grows, the prompt must not.
-const MAX_OTHER_PLUGIN_NAMES: usize = 300;
+/// Most steps listed per plugin; the job's own words pick them first.
+const MAX_LISTED_STEPS: usize = 8;
+/// Most plugins listed: the search asks for this many, and so many not installed ones are
+/// listed. The prompt stays this size however many plugins there are.
+pub(crate) const MAX_LISTED_PLUGINS: usize = 6;
 /// Words of plugin names that say nothing about the service.
 const GENERIC_NAME_WORDS: &[&str] = &["api", "app", "web", "mcp", "the", "and", "for", "with", "tool", "tools", "data"];
 
@@ -90,31 +91,17 @@ installed or not: the app asks the user to install the plugins a draft uses. The
 `next_cursor` when listing); read results as `{{#<node id>.data...#}}`. Set only the fields the job needs: \
 leave an optional field out (a folder, a file name, a limit) so the plugin's own default applies, unless the \
 user asks for a specific value. Plugin steps that send, post, \
-create, update or delete follow the approval rule above.";
+create, update or delete follow the approval rule above. The plugins listed are candidates: use one where it fits the job and leave out the ones that do not.";
 
-/// The section for the published plugins and catalog, or an empty string when there are
-/// none. `job` is what the agent should do (and for a change, also the change and the
-/// plugins its document uses): catalog plugins it names are listed with their steps, the
-/// others by name only.
+/// The plugin section as the person's own words and the local matcher see it, without the
+/// marketplace search: the offline fallback and what tests use.
 pub fn installed_plugins_guide(job: &str) -> String {
     let catalog = super::active::current_catalog();
-    match super::active::current() {
-        Some(snapshot) => plugin_guide(&snapshot.plugins, catalog.as_deref(), job),
-        None => plugin_guide(&[], catalog.as_deref(), job),
-    }
-}
-
-/// Names of the catalog plugins `job` names or asks for through an alias, best match first:
-/// the part of [`plugin_guide`] that picks plugins, for the offline plugin search.
-pub(crate) fn named_catalog_names(catalog: &CatalogIndex, job: &str) -> Vec<String> {
-    let entries: Vec<&CatalogPlugin> = catalog
-        .plugins
-        .iter()
-        .filter(|entry| !entry.nodes.is_empty())
-        .filter(|entry| super::runs_on_this_graphrt(entry))
-        .collect();
-    let (named, _) = named_by_job(entries, &words(job), &plugins_aliased_by(job));
-    named.into_iter().map(|entry| entry.name.clone()).collect()
+    let installed = super::active::current();
+    let plugins = installed.as_ref().map(|snapshot| snapshot.plugins.as_slice()).unwrap_or_default();
+    let hits = super::plugin_search::local_hits(job, plugins, catalog.as_deref(), MAX_LISTED_PLUGINS);
+    let outcome = super::plugin_search::SearchOutcome { hits, source: super::plugin_search::SearchSource::Local };
+    plugin_guide(plugins, catalog.as_deref(), job, &outcome, &[])
 }
 
 /// How much of each node is listed.
@@ -129,46 +116,114 @@ const INSTALLED_DETAIL: Detail =
 const CATALOG_DETAIL: Detail =
     Detail { max_fields: MAX_CATALOG_FIELDS_PER_NODE, max_description_chars: MAX_CATALOG_DESCRIPTION_CHARS };
 
-/// The section for `plugins` (only loaded ones are listed) and the `catalog`
-/// plugins that are not among them: those `job` names with their steps, the rest by name.
-pub(crate) fn plugin_guide(plugins: &[PluginState], catalog: Option<&CatalogIndex>, job: &str) -> String {
+/// The plugins that go into the prompt for one job, installed ones first.
+#[derive(Debug, Default)]
+pub(super) struct Listing<'a> {
+    /// Loaded plugins: those the search or the local matcher picked, and those the document
+    /// being changed already uses. `true` when picked (not only used by the document).
+    pub installed: Vec<(&'a PluginState, bool)>,
+    /// Plugins from the catalog or the search that are not installed, best match first, with
+    /// their steps.
+    pub not_installed: Vec<CatalogPlugin>,
+}
+
+/// Which plugins to list for `job`: the search's hits (`outcome`, in its order), the installed
+/// plugins `used` by the document, and the installed ones the local word matcher picks.
+/// Installed plugins always stay in when they qualify; a plugin that was not picked is not
+/// listed, so the section stays the same size however many plugins there are.
+pub(super) fn listing<'a>(
+    plugins: &'a [PluginState],
+    catalog: Option<&CatalogIndex>,
+    job: &str,
+    outcome: &super::plugin_search::SearchOutcome,
+    used: &[String],
+) -> Listing<'a> {
     let loaded: Vec<&PluginState> =
         plugins.iter().filter(|plugin| plugin.is_loaded() && !plugin.descriptors.is_empty()).collect();
-    let not_installed: Vec<&CatalogPlugin> = catalog
-        .map(|catalog| {
-            catalog
-                .plugins
-                .iter()
-                .filter(|entry| !entry.nodes.is_empty())
-                .filter(|entry| super::runs_on_this_graphrt(entry))
-                .filter(|entry| !loaded.iter().any(|plugin| plugin.name == entry.name))
-                .collect()
-        })
-        .unwrap_or_default();
-    if loaded.is_empty() && not_installed.is_empty() {
+    let find_loaded = |name: &str| loaded.iter().copied().find(|plugin| plugin.name == name);
+    let mut result = Listing::default();
+    let mut add_installed = |plugin: &'a PluginState, picked: bool| match result
+        .installed
+        .iter_mut()
+        .find(|(known, _)| known.name == plugin.name)
+    {
+        Some((_, was_picked)) => *was_picked |= picked,
+        None => result.installed.push((plugin, picked)),
+    };
+    for hit in &outcome.hits {
+        if let Some(plugin) = find_loaded(&hit.name) {
+            add_installed(plugin, true);
+        }
+    }
+    for name in used {
+        if let Some(plugin) = find_loaded(name) {
+            add_installed(plugin, false);
+        }
+    }
+    for name in super::job_match::ranked_names(job, plugins, None, MAX_LISTED_PLUGINS) {
+        if let Some(plugin) = find_loaded(&name) {
+            add_installed(plugin, true);
+        }
+    }
+    for hit in &outcome.hits {
+        if result.not_installed.len() >= MAX_LISTED_PLUGINS || find_loaded(&hit.name).is_some() {
+            continue;
+        }
+        let from_catalog = catalog.and_then(|catalog| catalog.plugins.iter().find(|entry| entry.name == hit.name));
+        let Some(entry) = from_catalog.or(hit.entry.as_ref()) else { continue };
+        let mut entry = entry.clone();
+        if entry.nodes.is_empty() {
+            entry.nodes = entry.node_kinds.iter().map(super::models::CatalogNodeKind::to_node).collect();
+        }
+        if !entry.nodes.is_empty() && super::runs_on_this_graphrt(&entry) {
+            result.not_installed.push(entry);
+        }
+    }
+    result
+}
+
+/// The section for the plugins in `listing`, or an empty string when there are none: installed
+/// plugins with their steps, then the catalog ones that are not installed, with the steps the
+/// job's words ask for first (at most [`MAX_LISTED_STEPS`] each; every step of a plugin the
+/// document already `used`).
+pub(crate) fn plugin_guide(
+    plugins: &[PluginState],
+    catalog: Option<&CatalogIndex>,
+    job: &str,
+    outcome: &super::plugin_search::SearchOutcome,
+    used: &[String],
+) -> String {
+    let listing = listing(plugins, catalog, job, outcome, used);
+    if listing.installed.is_empty() && listing.not_installed.is_empty() {
         return String::new();
     }
+    let job_words = words(job);
     let mut section = SECTION_HEADER.to_owned();
-    for plugin in loaded {
+    for (plugin, _) in &listing.installed {
         section.push_str(&format!(
             "\n  Plugin `{}`: {}",
             plugin.name,
             one_line(&plugin.description, MAX_DESCRIPTION_CHARS)
         ));
-        for descriptor in &plugin.descriptors {
+        let every_step = used.contains(&plugin.name);
+        let chosen =
+            steps_for_job(&plugin.descriptors, |d| (d.kind.to_string(), d.title.to_string()), &job_words, every_step);
+        for descriptor in &chosen {
             section
                 .push_str(&format!("\n  - `{}`", describe_node(descriptor, &plugin.permissions.env, INSTALLED_DETAIL)));
         }
+        if plugin.descriptors.len() > chosen.len() {
+            section
+                .push_str(&format!("\n  - and {} more steps of this plugin", plugin.descriptors.len() - chosen.len()));
+        }
     }
-    let job_words = words(job);
-    let (named, others) = named_by_job(not_installed, &job_words, &plugins_aliased_by(job));
-    for entry in named {
+    for entry in &listing.not_installed {
         section.push_str(&format!(
             "\n  Plugin `{}` (not installed yet): {}",
             entry.name,
             one_line(&entry.description, MAX_DESCRIPTION_CHARS)
         ));
-        let nodes = nodes_for_job(entry, &job_words);
+        let nodes = steps_for_job(&entry.nodes, |n| (n.kind.clone(), n.title.clone()), &job_words, false);
         for node in &nodes {
             let descriptor = catalog_descriptor(node, &entry.name);
             section
@@ -178,18 +233,95 @@ pub(crate) fn plugin_guide(plugins: &[PluginState], catalog: Option<&CatalogInde
             section.push_str(&format!("\n  - and {} more steps of this plugin", entry.nodes.len() - nodes.len()));
         }
     }
-    if !others.is_empty() {
-        let names: Vec<&str> = others.iter().take(MAX_OTHER_PLUGIN_NAMES).map(|entry| entry.name.as_str()).collect();
-        let more = match others.len().saturating_sub(MAX_OTHER_PLUGIN_NAMES) {
-            0 => String::new(),
-            count => format!(" and {count} more"),
-        };
-        section.push_str(&format!(
-            "\n  Other plugins in the catalog, not installed (their steps are not listed here, so do not use them): {}{more}.",
-            names.join(", ")
+    section
+}
+
+/// Most step kinds named per plugin in the note.
+const MAX_NOTE_STEPS: usize = 4;
+
+/// The note placed in the request itself: the plugins that may fit the job, installed ones
+/// first, or `None` when there are none.
+///
+/// They are candidates, not orders: the service ranks by meaning and a plugin that has nothing to
+/// do with the job can still rank in the first few (scores of 0.44 to 0.61 for unrelated
+/// plugins were seen), so the model is told to use one only where it fits. A local match says
+/// so too, because a match by words alone is looser.
+pub(crate) fn plugin_note(
+    plugins: &[PluginState],
+    catalog: Option<&CatalogIndex>,
+    job: &str,
+    outcome: &super::plugin_search::SearchOutcome,
+) -> Option<String> {
+    let listing = listing(plugins, catalog, job, outcome, &[]);
+    let job_words = words(job);
+    let display_name = |name: &str| {
+        catalog
+            .and_then(|catalog| catalog.plugins.iter().find(|entry| entry.name == name))
+            .and_then(|entry| entry.display_name.clone())
+            .map(|display| format!(" ({display})"))
+            .unwrap_or_default()
+    };
+    let mut lines: Vec<String> = Vec::new();
+    for (plugin, picked) in &listing.installed {
+        if *picked {
+            let steps =
+                steps_for_job(&plugin.descriptors, |d| (d.kind.to_string(), d.title.to_string()), &job_words, false);
+            let kinds = steps.iter().take(MAX_NOTE_STEPS).map(|d| format!("`{}` ({})", d.kind, d.title));
+            lines.push(format!(
+                "- `{}`{}, installed: steps {}",
+                plugin.name,
+                display_name(&plugin.name),
+                kinds.collect::<Vec<_>>().join(", ")
+            ));
+        }
+    }
+    for entry in &listing.not_installed {
+        let steps = steps_for_job(&entry.nodes, |n| (n.kind.clone(), n.title.clone()), &job_words, false);
+        let kinds = steps.iter().take(MAX_NOTE_STEPS).map(|n| format!("`{}` ({})", n.kind, n.title));
+        let title = entry.display_name.as_deref().map(|display| format!(" ({display})")).unwrap_or_default();
+        lines.push(format!(
+            "- `{}`{title}, not installed yet: steps {}",
+            entry.name,
+            kinds.collect::<Vec<_>>().join(", ")
         ));
     }
-    section
+    if lines.is_empty() {
+        return None;
+    }
+    let opening = match outcome.source {
+        super::plugin_search::SearchSource::Local => {
+            "Plugins whose words match this job (matched by words only, so a match can be loose). Use one only where it \
+             really fits the job:"
+        }
+        _ => {
+            "Plugins from the Graphrt marketplace that may fit this job, best match first. They are candidates: the \
+             first ones usually fit, but some may have nothing to do with the job, so use one only where it really \
+             fits and ignore the rest:"
+        }
+    };
+    Some(format!(
+        "{opening}\n{}\nWhere a plugin fits a part of the job, use its steps (the kind as the node `type`) in place of \
+         an `http-request`: a plugin step needs no address and no key written into the document. A plugin marked \
+         \"not installed yet\" is still the right choice: the app asks the person to install it, and your opening \
+         sentence says so. If none of them fits, use none and do not force one. Never write a host, IP number or \
+         URL the person did not give you or a plugin does not own; if no plugin covers a part, read the address \
+         from an `env` value and ask under Questions. If the data could come from more than one place (a plugin, \
+         an API, a file, WhatsApp, email), ask which under Questions instead of assuming.",
+        lines.join("\n")
+    ))
+}
+
+/// Names of the catalog plugins `job` names or asks for through an alias, best match first:
+/// the part of the old guide that picked plugins, now the offline plugin search's second matcher.
+pub(crate) fn named_catalog_names(catalog: &CatalogIndex, job: &str) -> Vec<String> {
+    let entries: Vec<&CatalogPlugin> = catalog
+        .plugins
+        .iter()
+        .filter(|entry| !entry.nodes.is_empty())
+        .filter(|entry| super::runs_on_this_graphrt(entry))
+        .collect();
+    let (named, _) = named_by_job(entries, &words(job), &plugins_aliased_by(job));
+    named.into_iter().map(|entry| entry.name.clone()).collect()
 }
 
 /// The catalog plugins whose name the job uses, then those its words ask for (`aliased`,
@@ -235,22 +367,28 @@ fn named_by_job<'a>(
     (named, others)
 }
 
-/// Up to [`MAX_CATALOG_NODES_PER_PLUGIN`] steps of `entry`: those sharing a word with the
-/// job first, then in the plugin's own order.
-fn nodes_for_job<'a>(entry: &'a CatalogPlugin, job_words: &[String]) -> Vec<&'a CatalogNode> {
-    let shares_a_word = |node: &CatalogNode| {
-        let operation = node.kind.split_once('.').map_or(node.kind.as_str(), |(_, operation)| operation);
-        words(&format!("{operation} {}", node.title))
-            .iter()
-            .any(|word| word.chars().count() >= 3 && has_word(job_words, word))
+/// Up to [`MAX_LISTED_STEPS`] of `steps` (all of them when `every_step`): those sharing a word
+/// with the job first, then in the plugin's own order, which groups related steps.
+/// `kind_and_title` reads a step's kind and title.
+fn steps_for_job<'a, T>(
+    steps: &'a [T],
+    kind_and_title: impl Fn(&T) -> (String, String),
+    job_words: &[String],
+    every_step: bool,
+) -> Vec<&'a T> {
+    let shares_a_word = |step: &T| {
+        let (kind, title) = kind_and_title(step);
+        let operation = kind.split_once('.').map_or(kind.as_str(), |(_, operation)| operation);
+        words(&format!("{operation} {title}")).iter().any(|word| word.chars().count() >= 3 && has_word(job_words, word))
     };
-    let (mut chosen, rest): (Vec<&CatalogNode>, Vec<&CatalogNode>) =
-        entry.nodes.iter().partition(|node| shares_a_word(node));
+    let (mut chosen, rest): (Vec<usize>, Vec<usize>) =
+        (0..steps.len()).partition(|&index| shares_a_word(&steps[index]));
     chosen.extend(rest);
-    chosen.truncate(MAX_CATALOG_NODES_PER_PLUGIN);
-    // Listed in the plugin's own order, which groups related steps.
-    chosen.sort_by_key(|node| entry.nodes.iter().position(|other| other.kind == node.kind));
-    chosen
+    if !every_step {
+        chosen.truncate(MAX_LISTED_STEPS);
+    }
+    chosen.sort_unstable();
+    chosen.into_iter().map(|index| &steps[index]).collect()
 }
 
 /// Whether `words` holds `word`, also as a plural ("emails" names "email").
@@ -329,6 +467,17 @@ fn one_line(text: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::models::CatalogNode;
+
+    /// The guide for `job` from the local matcher alone (no marketplace search).
+    fn local_guide(catalog: &CatalogIndex, job: &str) -> String {
+        let hits = crate::plugins::plugin_search::local_hits(job, &[], Some(catalog), MAX_LISTED_PLUGINS);
+        let outcome = crate::plugins::plugin_search::SearchOutcome {
+            hits,
+            source: crate::plugins::plugin_search::SearchSource::Local,
+        };
+        plugin_guide(&[], Some(catalog), job, &outcome, &[])
+    }
 
     /// A catalog the size of the real one: `count` plugins of 12 steps each, plus `wikipedia`.
     fn large_catalog(count: usize) -> CatalogIndex {
@@ -362,14 +511,14 @@ mod tests {
     fn only_the_catalog_plugins_a_job_names_are_listed_with_their_steps() {
         let catalog = large_catalog(150);
 
-        let guide = plugin_guide(&[], Some(&catalog), "Look up the Wikipedia page summary for Jakarta");
+        let guide = local_guide(&catalog, "Look up the Wikipedia page summary for Jakarta");
 
         assert!(guide.contains("Plugin `wikipedia` (not installed yet)"), "{guide}");
         assert!(guide.contains("`wikipedia.get_summary` (Get page summary)"), "{guide}");
         assert!(!guide.contains("service7-api.list_items_0"), "{guide}");
-        assert!(guide.contains("Other plugins in the catalog") && guide.contains("service7-api"), "{guide}");
-        // 150 plugins by name stay far below what a model reads (all steps were ~130,000 tokens).
-        assert!(guide.len() < 6_000, "{} bytes", guide.len());
+        assert!(!guide.contains("Other plugins in the catalog"), "no list of the whole catalog: {guide}");
+        // 150 plugins stay far below what a model reads (all steps were ~130,000 tokens).
+        assert!(guide.len() < 3_000, "{} bytes", guide.len());
     }
 
     #[test]
@@ -378,7 +527,7 @@ mod tests {
         catalog.plugins[0].min_graphrt_version = Some("99.0.0".into());
         let job = "Look up the Wikipedia page summary for Jakarta";
 
-        let guide = plugin_guide(&[], Some(&catalog), job);
+        let guide = local_guide(&catalog, job);
         let operations = crate::plugins::operations::operations_of(&[], Some(&catalog));
         let mut registry = graphrt_core::Registry::with_builtins();
         crate::plugins::placeholder::register_placeholders(&mut registry, &catalog);
@@ -388,17 +537,16 @@ mod tests {
         assert!(!registry.contains("wikipedia.get_summary"), "a draft using it does not compile");
 
         catalog.plugins[0].min_graphrt_version = Some(crate::plugins::catalog::GRAPHRT_RUNTIME_VERSION.into());
-        assert!(plugin_guide(&[], Some(&catalog), job).contains("Plugin `wikipedia` (not installed yet)"));
+        assert!(local_guide(&catalog, job).contains("Plugin `wikipedia` (not installed yet)"));
     }
 
     #[test]
-    fn a_job_that_names_no_plugin_lists_the_catalog_by_name_only() {
+    fn a_job_that_names_no_plugin_lists_none_of_the_catalog() {
         let catalog = large_catalog(3);
 
-        let guide = plugin_guide(&[], Some(&catalog), "Write a polite reply to a complaint");
+        let guide = local_guide(&catalog, "Write a polite reply to a complaint");
 
-        assert!(!guide.contains("(not installed yet)"), "{guide}");
-        assert!(guide.contains("service0-api, service1-api, service2-api, wikipedia."), "{guide}");
+        assert_eq!(guide, "", "no plugin is listed for a job no plugin fits");
     }
 
     #[test]
@@ -414,10 +562,10 @@ mod tests {
             })
             .collect();
 
-        let guide = plugin_guide(&[], Some(&catalog), "Show me a random Wikipedia article");
+        let guide = local_guide(&catalog, "Show me a random Wikipedia article");
 
         assert!(guide.contains("`wikipedia.op_37` (Random article)"), "{guide}");
-        assert!(guide.contains("and 10 more steps of this plugin"), "{guide}");
+        assert!(guide.contains("and 32 more steps of this plugin"), "{guide}");
     }
 
     #[test]
@@ -441,7 +589,7 @@ mod tests {
         let index = serde_json::json!({ "schema": 1, "plugins": plugins });
         let catalog = crate::plugins::catalog::parse_catalog(&serde_json::to_vec(&index).unwrap()).unwrap();
 
-        let guide = plugin_guide(&[], Some(&catalog), "Add a row to my Google Sheets spreadsheet");
+        let guide = local_guide(&catalog, "Add a row to my Google Sheets spreadsheet");
 
         assert!(guide.contains("Plugin `google-sheets` (not installed yet)"), "{guide}");
         assert_eq!(guide.matches("(not installed yet)").count(), MAX_JOB_CATALOG_PLUGINS, "{guide}");
@@ -466,7 +614,7 @@ mod tests {
              last month's PowerPoint deck",
             "Tiap bulan saya buat laporan per brand dari file xlsx dan data transaksi, lalu isi slide bulan lalu",
         ] {
-            let guide = plugin_guide(&[], Some(&catalog), job);
+            let guide = local_guide(&catalog, job);
 
             for plugin in ["duckdb", "excel-csv", "pptx-template"] {
                 assert!(guide.contains(&format!("Plugin `{plugin}` (not installed yet)")), "{plugin}: {guide}");
@@ -493,7 +641,7 @@ mod tests {
         let names = ["google-sheets", "google-drive", "google-calendar", "google-docs", "google-forms", "google-maps"];
         let catalog = report_catalog_with(&names);
 
-        let guide = plugin_guide(&[], Some(&catalog), "Add a row to my Google Sheets spreadsheet");
+        let guide = local_guide(&catalog, "Add a row to my Google Sheets spreadsheet");
 
         assert!(guide.contains("Plugin `google-sheets` (not installed yet)"), "{guide}");
         assert!(!guide.contains("Plugin `duckdb` (not installed yet)"), "the six named plugins fill the list: {guide}");

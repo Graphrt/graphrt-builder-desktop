@@ -245,3 +245,26 @@ async fn nothing_leaves_the_computer_when_search_is_off_or_there_is_no_marketpla
     assert_eq!(fixture.downloader.request_count(HEAD_URL), 0, "not even the head was asked for");
     assert!(MARKET.starts_with("https://"));
 }
+
+/// A marketplace whose search answers with the fixture plugin, as a service the builder can ask.
+pub(crate) fn published_search_service() -> (Fixture, std::sync::Arc<PluginService>) {
+    let (fixture, _) = marketplace_with_answer();
+    let service = std::sync::Arc::new(marketplace_service(&fixture));
+    (fixture, service)
+}
+
+/// Makes the search service unreachable.
+pub(crate) fn take_search_down(fixture: &Fixture) {
+    fixture.downloader.post_answers.lock().unwrap().clear();
+}
+
+/// The sentences posted to the search service, in order.
+pub(crate) fn asked_sentences(fixture: &Fixture) -> Vec<String> {
+    fixture
+        .downloader
+        .posted_to(SEARCH_URL)
+        .iter()
+        .filter_map(|body| serde_json::from_slice::<serde_json::Value>(body).ok())
+        .filter_map(|body| body["q"].as_str().map(str::to_owned))
+        .collect()
+}

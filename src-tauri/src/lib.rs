@@ -617,6 +617,7 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
         .with_marketplace(plugins::DEFAULT_MARKETPLACE_URL),
     );
     plugins.activate_installed();
+    plugins.publish_search();
     let whatsapp_web =
         Arc::new(conversations::channels::whatsapp_web::WhatsAppWebService::new(db.clone(), plugins.clone()));
     let whatsapp_online = Arc::new(conversations::channels::whatsapp_online::WhatsAppOnlineService::new(
