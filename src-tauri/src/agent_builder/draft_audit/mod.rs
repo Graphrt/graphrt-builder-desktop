@@ -12,8 +12,8 @@ use std::net::IpAddr;
 use graphrt_core::Graph;
 use serde_json::Value as Json;
 
-use super::guided;
 use super::language::Language;
+use super::schedule_change;
 use crate::storage::Database;
 
 /// Node kinds whose text the person reads as written: an approval card, a chat answer, a
@@ -148,7 +148,11 @@ fn points_inside_a_network(host: &str) -> bool {
 /// for, or `None` (no schedule asked, none saved, or they match). The builder never changes a
 /// schedule by itself: the person decides, so the note says what is saved and what was asked.
 pub(super) fn schedule_note(db: &Database, agent_id: &str, request: &str, language: Language) -> Option<String> {
-    let (expected_cron, asked_words) = guided::requested_schedule(request, language)?;
+    let (expected_cron, asked_words) = match schedule_change::requested(request, language)? {
+        schedule_change::Requested::Cron { cron, words } => (cron, words),
+        // What cron cannot hold, or an hour alone, is not a schedule to compare.
+        _ => return None,
+    };
     let triggers = match db.list_triggers(Some(agent_id)) {
         Ok(triggers) => triggers,
         Err(error) => {

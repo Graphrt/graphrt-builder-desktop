@@ -24,7 +24,7 @@ const MAX_INPUTS: usize = 5;
 /// Longest input name kept.
 const MAX_INPUT_NAME_CHARS: usize = 32;
 /// Hour a schedule runs at when the plan gives none that makes sense.
-const DEFAULT_SCHEDULE_HOUR: u8 = 8;
+pub(super) const DEFAULT_SCHEDULE_HOUR: u8 = 8;
 
 /// Node ids graphrt reserves, plus the ids the composed document uses itself.
 const RESERVED_INPUT_NAMES: &[&str] = &["sys", "env", "conversation", "start", "end", "item", "index"];
