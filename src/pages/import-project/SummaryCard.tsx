@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Button, Icon, StatusDot } from '@/components/ui'
+import { Button, Icon, StatusDot, joinClassNames } from '@/components/ui'
 import type { CredentialNeed, EnvFileResult, ProjectSummary } from '@/api/projectTypes'
 import type { ModelProvider } from '@/api/types'
 import { canPickProjectFolder, useProjectEnvFile as applyProjectEnvFile } from '@/api/projects'
@@ -21,10 +21,10 @@ export interface GithubOrigin {
 }
 
 /** A labelled section of the summary card. */
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, children, bare = false }: { title: string; children: ReactNode; /** Inside a grid of sections that has its own line above. */ bare?: boolean }) {
   return (
-    <section className="flex flex-col gap-2 border-t border-line pt-4 first:border-t-0 first:pt-0">
-      <h3 className="m-0 text-[14px] font-semibold">{title}</h3>
+    <section className={joinClassNames('flex min-w-0 flex-col gap-2', !bare && 'border-t border-line pt-4 first:border-t-0 first:pt-0')}>
+      <h3 className="m-0 text-[14px] font-semibold text-ink">{title}</h3>
       {children}
     </section>
   )
@@ -87,8 +87,8 @@ function CredentialsSection({
           <li key={`${need.kind}:${need.id}`} className="flex flex-wrap items-center gap-2">
             <StatusDot tone={need.ready ? 'ok' : 'amber'} />
             <span className="font-medium">{credentialLabel(need, t)}</span>
-            <span className="text-[12px] text-muted">{need.envNames.join(', ')}</span>
-            <span className="text-[12px] text-ink-2">{need.ready ? t.credentialReady : t.credentialMissing}</span>
+            <span className="text-[13px] text-muted">{need.envNames.join(', ')}</span>
+            <span className="text-[13px] text-ink-2">{need.ready ? t.credentialReady : t.credentialMissing}</span>
           </li>
         ))}
       </ul>
@@ -101,7 +101,7 @@ function CredentialsSection({
                 <input type="checkbox" className="mt-1 accent-ink" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
                 <span>{t.envFileConsent(summary.envFile.path)}</span>
               </label>
-              <span className="text-[12px] text-ink-2">{t.envFileHint}</span>
+              <span className="text-[13px] text-ink-2">{t.envFileHint}</span>
               <div>
                 <Button variant="secondary" size="sm" disabled={!consent || busy} onClick={() => void useFile()}>
                   {busy ? t.usingEnvFile : t.useEnvFile}
@@ -149,7 +149,7 @@ export function SummaryCard({
   return (
     <section className="flex w-full flex-col gap-5">
       <header className="flex flex-col gap-1">
-        <h2 className="m-0 text-[18px] font-semibold">{github ? github.repository : summary.folderName}</h2>
+        <h2 className="m-0 text-[20px] font-semibold tracking-[-0.2px]">{github ? github.repository : summary.folderName}</h2>
         <span className="text-[12px] break-all text-muted">
           {github?.zip ? t.fromZip(github.repository) : github ? (github.branch ? t.fromGithubBranch(github.repository, github.branch) : t.fromGithub(github.repository)) : summary.folder}
         </span>
@@ -160,6 +160,14 @@ export function SummaryCard({
           </p>
         )}
       </header>
+      {summary.problems.length === 0 && (
+        <p role="status" className="m-0 flex items-center gap-2 rounded-xl border border-brand-line bg-brand-tint p-3 text-[13px] text-ink">
+          <span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full bg-teal text-ink">
+            <Icon name="check" size={12} strokeWidth={3} />
+          </span>
+          {t.checkOk}
+        </p>
+      )}
       <Section title={t.mainWorkflow}>
         {summary.main === null || summary.mainChoices.length > 1 ? (
           <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
@@ -168,29 +176,31 @@ export function SummaryCard({
               <label key={choice.file} className="flex items-center gap-2">
                 <input type="radio" name="main" className="accent-ink" checked={summary.main?.file === choice.file} onChange={() => onPickMain(choice.file)} />
                 <span className="font-medium">{choice.name ?? choice.file}</span>
-                <span className="text-[12px] text-muted">{choice.file}</span>
+                <span className="text-[13px] text-muted">{choice.file}</span>
               </label>
             ))}
           </fieldset>
         ) : (
           <div className="flex flex-col">
             <span className="font-medium">{summary.main.name ?? summary.main.file}</span>
-            <span className="text-[12px] text-muted">{summary.main.file}</span>
+            <span className="text-[13px] text-muted">{summary.main.file}</span>
             {summary.main.description && <span className="text-body">{summary.main.description}</span>}
           </div>
         )}
       </Section>
       {summary.main && (
         <>
-          <Section title={t.subWorkflows}>
-            <span className="text-body">{summary.subWorkflows.length > 0 ? summary.subWorkflows.join(', ') : t.none}</span>
-          </Section>
-          {summary.promptFiles.length > 0 && (
-            <Section title={t.promptFiles}>
-              <span className="text-body">{summary.promptFiles.join(', ')}</span>
-              <span className="text-[12px] text-ink-2">{t.promptFilesNote}</span>
+          <div className="grid grid-cols-1 gap-5 border-t border-line pt-4 sm:grid-cols-2">
+            <Section title={t.subWorkflows} bare>
+              <span className="text-body">{summary.subWorkflows.length > 0 ? summary.subWorkflows.join(', ') : t.none}</span>
             </Section>
-          )}
+            {summary.promptFiles.length > 0 && (
+              <Section title={t.promptFiles} bare>
+                <span className="text-body">{summary.promptFiles.join(', ')}</span>
+                <span className="text-[13px] text-body">{t.promptFilesNote}</span>
+              </Section>
+            )}
+          </div>
           {summary.neededPlugins.length > 0 && (
             <Section title={t.neededPlugins}>
               <NeededPluginsList plugins={summary.neededPlugins} />
@@ -203,8 +213,8 @@ export function SummaryCard({
                   <li key={plugin.folder} className="flex flex-wrap items-center gap-2">
                     <StatusDot tone={plugin.problem ? 'amber' : plugin.approved ? 'ok' : 'paused'} />
                     <span className="font-medium">{plugin.name}</span>
-                    <span className="text-[12px] text-muted">{plugin.version}</span>
-                    <span className="text-[12px] text-ink-2">
+                    <span className="text-[13px] text-muted">{plugin.version}</span>
+                    <span className="text-[13px] text-ink-2">
                       {!plugin.used ? t.pluginNotUsed : plugin.approved ? t.pluginReady : plugin.environment ? t.pluginEnvironment(plugin.environment) : t.pluginRuns(plugin.command)}
                     </span>
                   </li>
@@ -215,7 +225,7 @@ export function SummaryCard({
                   <input type="checkbox" className="mt-1 accent-ink" checked={pluginsApproved} onChange={(event) => onApprovePlugins(event.target.checked)} />
                   <span className="flex flex-col gap-1">
                     <span className="font-medium">{t.approvePlugins}</span>
-                    <span className="text-[12px] text-ink-2">{t.approvePluginsHint}</span>
+                    <span className="text-[13px] text-ink-2">{t.approvePluginsHint}</span>
                   </span>
                 </label>
               )}

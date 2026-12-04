@@ -1,7 +1,9 @@
 import { useId, useRef, useState, type DragEvent, type FormEvent } from 'react'
 import { Button, Icon, Spinner, joinClassNames, type IconName } from '@/components/ui'
+import type { GithubAppStatus } from '@/api/projectTypes'
 import { useT } from '@/i18n'
 import { ImportNotice } from './ImportNotice'
+import { PrivateRepoPanel } from './PrivateRepoPanel'
 import { githubFieldProblem, parseGithubRepository } from './githubSource'
 
 /** Where the project comes from: a folder (desktop app), an uploaded zip (Studio), or a GitHub repository. */
@@ -16,6 +18,9 @@ export interface GithubFields {
 
 export const emptyGithubFields: GithubFields = { repository: '', branch: '', subfolder: '' }
 
+/** "From GitHub": a public repository by its address, or a private one the team connected. */
+export type GithubVisibility = 'public' | 'private'
+
 /** What step 1 is doing: uploading a zip, copying from GitHub, or reading the project. */
 export type SourceBusy = 'uploading' | 'cloning' | 'reading' | null
 
@@ -27,8 +32,8 @@ export interface StepFailure {
 }
 
 const inputClassNames =
-  'box-border h-10 w-full min-w-0 rounded-[9px] border border-line-strong bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-faint focus:border-ink disabled:opacity-60'
-const labelClassNames = 'flex min-w-0 flex-col gap-1.5 text-[13px] font-medium text-ink'
+  'box-border h-11 w-full min-w-0 rounded-[9px] border border-line-heavy bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-muted focus:border-brand focus:ring-2 focus:ring-brand-line disabled:opacity-60'
+const labelClassNames = 'flex min-w-0 flex-col gap-1.5 text-[13px] font-semibold text-ink'
 const fieldClassNames = 'flex min-w-0 flex-col gap-1.5'
 
 /** From this computer / From GitHub in the desktop app, Upload zip / From GitHub in Studio. */
@@ -69,7 +74,7 @@ function SourceTabs({ kind, studio, onChange, disabled }: { kind: SourceKind; st
 /** A spinner with what is happening, for the copy and the read. */
 function BusyLine({ title, hint }: { title: string; hint?: string }) {
   return (
-    <div role="status" className="flex items-center gap-3 rounded-xl border border-brand-line bg-brand-tint p-3">
+    <div role="status" className="flex items-center gap-3 rounded-xl border border-brand-line bg-brand-tint p-3.5">
       <Spinner />
       <span className="flex min-w-0 flex-col">
         <span className="font-medium text-ink">{title}</span>
@@ -82,23 +87,23 @@ function BusyLine({ title, hint }: { title: string; hint?: string }) {
 function FolderPanel({ busy, disabled, onChooseFolder }: { busy: SourceBusy; disabled: boolean; onChooseFolder: () => void }) {
   const t = useT().projects
   return (
-    <div className="flex flex-col items-start gap-4 rounded-xl border border-dashed border-line-heavy bg-subtle p-5 sm:flex-row sm:items-center">
-      <span aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand">
-        <Icon name="upload" size={20} />
+    <div className="flex min-h-[200px] flex-col items-center justify-center gap-4 rounded-xl border-2 border-dashed border-line-heavy bg-subtle p-6 text-center">
+      <span aria-hidden="true" className="flex size-12 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand">
+        <Icon name="upload" size={22} />
       </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="font-semibold text-ink">{t.chooseFolderTitle}</span>
+      <span className="flex min-w-0 flex-col gap-1">
+        <span className="text-[16px] font-semibold text-ink">{t.chooseFolderTitle}</span>
         <span className="text-[13px] text-body">{t.chooseFolderHint}</span>
       </span>
-      <Button onClick={onChooseFolder} disabled={disabled || busy !== null} className="shrink-0">
+      <Button onClick={onChooseFolder} disabled={disabled || busy !== null}>
         {t.chooseFolder}
       </Button>
     </div>
   )
 }
 
-/** Studio: the zip of the project, picked or dropped in the page. */
-function ZipPanel({ busy, disabled, onChooseZip }: { busy: SourceBusy; disabled: boolean; onChooseZip: (file: File) => void }) {
+/** Studio: the zip of the project, picked or dropped in the page. While it is sent the same area shows the progress. */
+function ZipPanel({ busy, uploadingName, disabled, onChooseZip }: { busy: SourceBusy; uploadingName: string | null; disabled: boolean; onChooseZip: (file: File) => void }) {
   const t = useT().projects
   const input = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
@@ -124,17 +129,32 @@ function ZipPanel({ busy, disabled, onChooseZip }: { busy: SourceBusy; disabled:
       onDragLeave={() => setDragging(false)}
       onDrop={drop}
       className={joinClassNames(
-        'flex flex-col items-start gap-4 rounded-xl border border-dashed p-5 sm:flex-row sm:items-center',
+        'flex min-h-[220px] flex-col items-center justify-center gap-4 rounded-xl border-2 border-dashed p-6 text-center transition-colors motion-reduce:transition-none',
         dragging ? 'border-brand bg-brand-tint' : 'border-line-heavy bg-subtle',
       )}
     >
-      <span aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand">
-        <Icon name="upload" size={20} />
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="font-semibold text-ink">{t.zipTitle}</span>
-        <span className="text-[13px] text-body">{t.zipHint}</span>
-      </span>
+      {busy === 'uploading' && uploadingName ? (
+        <div role="status" className="flex flex-col items-center gap-3">
+          <Spinner className="size-7" />
+          <span className="flex min-w-0 flex-col gap-1">
+            <span className="text-[16px] font-semibold break-all text-ink">{t.zipUploading(uploadingName)}</span>
+            <span className="text-[13px] text-body">{t.zipUploadingHint}</span>
+          </span>
+        </div>
+      ) : (
+        <>
+          <span aria-hidden="true" className={'flex size-12 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand'}>
+            <Icon name="upload" size={22} />
+          </span>
+          <span className="flex min-w-0 flex-col gap-1">
+            <span className="text-[16px] font-semibold text-ink">{t.zipTitle}</span>
+            <span className="text-[13px] text-body">{t.zipHint}</span>
+          </span>
+          <Button onClick={() => input.current?.click()} disabled={locked}>
+            {t.zipChoose}
+          </Button>
+        </>
+      )}
       <input
         ref={input}
         type="file"
@@ -149,9 +169,6 @@ function ZipPanel({ busy, disabled, onChooseZip }: { busy: SourceBusy; disabled:
           event.target.value = ''
         }}
       />
-      <Button onClick={() => input.current?.click()} disabled={locked} className="shrink-0">
-        {t.zipChoose}
-      </Button>
     </div>
   )
 }
@@ -168,14 +185,26 @@ function GithubPanel({
   busy,
   disabled,
   studio,
+  appStatus,
+  visibility,
+  onVisibilityChange,
+  onAppStatusChange,
   onSubmit,
+  onUseZip,
 }: {
   fields: GithubFields
   onFieldsChange: (fields: GithubFields) => void
   busy: SourceBusy
   disabled: boolean
   studio: boolean
-  onSubmit: () => void
+  /** Studio: whether private repositories can be connected (null: not known yet, or not offered). */
+  appStatus: GithubAppStatus | null
+  visibility: GithubVisibility
+  onVisibilityChange: (visibility: GithubVisibility) => void
+  onAppStatusChange: () => void
+  onSubmit: (privateRepository: boolean) => void
+  /** Studio: a private repository goes through "Upload zip". */
+  onUseZip: () => void
 }) {
   const t = useT().projects
   const ids = useId()
@@ -184,6 +213,8 @@ function GithubPanel({
   const linkOptions = useRef(linkOptionsOf(fields.repository))
   const [showProblem, setShowProblem] = useState(false)
   const [optionsOpen, setOptionsOpen] = useState(fields.branch !== '' || fields.subfolder !== '')
+  const privateOffered = studio && appStatus !== null
+  const privateMode = privateOffered && visibility === 'private'
   const problem = githubFieldProblem(fields.repository, fields.branch, fields.subfolder)
   const visibleProblem = showProblem ? problem : null
   const locked = disabled || busy !== null
@@ -208,15 +239,51 @@ function GithubPanel({
       else setOptionsOpen(true)
       return
     }
-    onSubmit()
+    onSubmit(privateMode)
   }
 
   const repositoryProblemId = `${ids}-repository-problem`
   const optionsProblemId = `${ids}-options-problem`
   return (
     <form noValidate onSubmit={submit} className="flex flex-col gap-4">
-      <div className={fieldClassNames}>
-        <label htmlFor={`${ids}-repository`} className="text-[13px] font-medium text-ink">
+      {privateOffered && (
+        <div role="radiogroup" aria-label={t.githubVisibilityLabel} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {(['public', 'private'] as const).map((option) => {
+            const isOn = option === visibility
+            return (
+              <button
+                key={option}
+                type="button"
+                role="radio"
+                aria-checked={isOn}
+                disabled={locked}
+                onClick={() => onVisibilityChange(option)}
+                className={joinClassNames(
+                  'flex cursor-pointer items-center gap-3 rounded-xl border p-3 text-left text-[14px] disabled:cursor-default',
+                  isOn ? 'border-brand bg-brand-tint font-semibold text-ink ring-1 ring-brand' : 'border-line-heavy bg-surface font-medium text-body hover:border-brand-line-2',
+                )}
+              >
+                <Icon name={option === 'public' ? 'link' : 'plug'} size={16} className={isOn ? 'text-brand' : 'text-muted'} />
+                <span className="flex min-w-0 flex-col">
+                  <span>{option === 'public' ? t.githubPublic : t.githubPrivate}</span>
+                  <span className="text-[12px] font-normal text-body">{option === 'public' ? t.githubPublicHint : t.githubPrivateHint}</span>
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+      {privateMode && appStatus && (
+        <PrivateRepoPanel
+          status={appStatus}
+          repository={fields.repository}
+          onRepositoryChange={(repository) => onFieldsChange({ ...fields, repository })}
+          onStatusChange={onAppStatusChange}
+          disabled={locked}
+        />
+      )}
+      <div className={joinClassNames(fieldClassNames, privateMode && 'hidden')}>
+        <label htmlFor={`${ids}-repository`} className="text-[13px] font-semibold text-ink">
           {t.githubRepository}
         </label>
         <input
@@ -236,21 +303,21 @@ function GithubPanel({
           className={joinClassNames(inputClassNames, visibleProblem === 'invalid_url' && 'border-danger focus:border-danger')}
         />
         {visibleProblem === 'invalid_url' ? (
-          <span id={repositoryProblemId} className="text-[12px] text-danger">
+          <span id={repositoryProblemId} className="text-[13px] text-danger">
             {t.githubInvalid.invalid_url}
           </span>
         ) : (
-          <span id={`${ids}-repository-hint`} className="text-[12px] text-muted">
+          <span id={`${ids}-repository-hint`} className="text-[13px] text-body">
             {t.githubRepositoryHint}
           </span>
         )}
       </div>
-      <details open={optionsOpen} onToggle={(event) => setOptionsOpen(event.currentTarget.open)} className="group rounded-xl border border-line">
-        <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-[13px] font-medium text-ink [&::-webkit-details-marker]:hidden">
-          <Icon name="chevronRight" size={16} className="text-muted transition-transform group-open:rotate-90" />
+      <details open={optionsOpen} onToggle={(event) => setOptionsOpen(event.currentTarget.open)} className="group">
+        <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-lg py-1 pr-2 text-[13px] font-semibold text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
+          <Icon name="chevronRight" size={16} className="text-muted transition-transform group-open:rotate-90 motion-reduce:transition-none" />
           {t.githubMoreOptions}
         </summary>
-        <div className="flex flex-col gap-3 border-t border-line p-3">
+        <div className="mt-2 flex flex-col gap-3 rounded-xl border border-line bg-subtle p-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className={labelClassNames}>
               {t.githubBranch}
@@ -284,17 +351,24 @@ function GithubPanel({
             </label>
           </div>
           {(visibleProblem === 'invalid_branch' || visibleProblem === 'invalid_subfolder') && (
-            <span id={optionsProblemId} className="text-[12px] text-danger">
+            <span id={optionsProblemId} className="text-[13px] text-danger">
               {t.githubInvalid[visibleProblem]}
             </span>
           )}
         </div>
       </details>
-      <p className="m-0 flex items-start gap-2 text-[13px] text-body">
-        <Icon name="info" size={16} className="mt-0.5 shrink-0 text-muted" />
-        <span>{studio ? t.githubPublicNote : t.githubPrivateNote}</span>
-      </p>
-      <div>
+      {!privateMode && (
+        <div className="flex flex-col items-start gap-2 rounded-xl border border-line bg-subtle p-3.5 text-[13px] text-body sm:flex-row sm:items-center sm:gap-3">
+          <Icon name="info" size={18} className="shrink-0 text-brand" />
+          <p className="m-0 min-w-0 flex-1">{studio ? (privateOffered ? t.githubPublicNoteWithApp : t.githubPublicNote) : t.githubPrivateNote}</p>
+          {studio && !privateOffered && (
+            <Button variant="secondary" size="sm" onClick={onUseZip} className="shrink-0">
+              {t.githubUseZip}
+            </Button>
+          )}
+        </div>
+      )}
+      <div className="flex justify-end border-t border-line pt-4">
         <Button type="submit" disabled={locked || fields.repository.trim() === ''}>
           {t.githubCopy}
           <Icon name="arrowRight" size={16} />
@@ -319,6 +393,11 @@ export function SourceStep({
   failure,
   disabled,
   studio,
+  appStatus,
+  visibility,
+  onVisibilityChange,
+  onAppStatusChange,
+  githubReturn,
   onChooseFolder,
   onChooseZip,
   onCloneGithub,
@@ -335,23 +414,50 @@ export function SourceStep({
   disabled: boolean
   /** Graphrt Studio: a zip instead of a folder, and public repositories only. */
   studio: boolean
+  /** Studio: private repositories through the GitHub App (null: not offered). */
+  appStatus: GithubAppStatus | null
+  visibility: GithubVisibility
+  onVisibilityChange: (visibility: GithubVisibility) => void
+  onAppStatusChange: () => void
+  /** Studio: how the person's trip to GitHub to connect it ended, when they just came back from it. */
+  githubReturn: 'connected' | 'failed' | 'cancelled' | null
   onChooseFolder: () => void
   onChooseZip: (file: File) => void
-  onCloneGithub: () => void
+  onCloneGithub: (privateRepository: boolean) => void
 }) {
   const t = useT().projects
   return (
     <section className="flex w-full flex-col gap-5">
       <header className="flex flex-col gap-1">
-        <h2 className="m-0 text-[18px] font-semibold">{t.sourceTitle}</h2>
-        <span className="text-[13px] text-body">{studio ? t.sourceHintStudio : t.sourceHint}</span>
+        <h2 className="m-0 text-[20px] font-semibold tracking-[-0.2px]">{t.sourceTitle}</h2>
+        <span className="text-[14px] text-body">{studio ? t.sourceHintStudio : t.sourceHint}</span>
       </header>
       <SourceTabs kind={kind} studio={studio} onChange={onKindChange} disabled={busy !== null} />
       <div role="tabpanel" id={`import-source-panel-${kind}`} aria-labelledby={`import-source-tab-${kind}`} className="flex flex-col gap-4">
         {kind === 'folder' && <FolderPanel busy={busy} disabled={disabled} onChooseFolder={onChooseFolder} />}
-        {kind === 'zip' && <ZipPanel busy={busy} disabled={disabled} onChooseZip={onChooseZip} />}
-        {kind === 'github' && <GithubPanel fields={fields} onFieldsChange={onFieldsChange} busy={busy} disabled={disabled} studio={studio} onSubmit={onCloneGithub} />}
-        {busy === 'uploading' && cloningRepository && <BusyLine title={t.zipUploading(cloningRepository)} hint={t.zipUploadingHint} />}
+        {kind === 'zip' && <ZipPanel busy={busy} uploadingName={cloningRepository} disabled={disabled} onChooseZip={onChooseZip} />}
+        {kind === 'github' && githubReturn === 'connected' && appStatus && appStatus.installations.length > 0 && (
+          <p role="status" className="m-0 flex items-center gap-2 rounded-xl border border-brand-line bg-brand-tint p-3 text-[13px] text-ink">
+            <Icon name="check" size={16} className="shrink-0 text-brand" />
+            {t.githubReturnConnected}
+          </p>
+        )}
+        {kind === 'github' && (githubReturn === 'failed' || githubReturn === 'cancelled') && <ImportNotice title={t.githubReturn[githubReturn].title} hint={t.githubReturn[githubReturn].hint} />}
+        {kind === 'github' && (
+          <GithubPanel
+            fields={fields}
+            onFieldsChange={onFieldsChange}
+            busy={busy}
+            disabled={disabled}
+            studio={studio}
+            appStatus={appStatus}
+            visibility={visibility}
+            onVisibilityChange={onVisibilityChange}
+            onAppStatusChange={onAppStatusChange}
+            onSubmit={onCloneGithub}
+            onUseZip={() => onKindChange('zip')}
+          />
+        )}
         {busy === 'cloning' && cloningRepository && <BusyLine title={t.githubCopying(cloningRepository)} hint={t.githubCopyingHint} />}
         {busy === 'reading' && <BusyLine title={t.reading} />}
         {failure && busy === null && <ImportNotice title={failure.title} hint={failure.hint} detail={failure.detail} />}

@@ -43,7 +43,9 @@ to choose another project or copy another repository, and when you leave the wiz
 behind anyway (the app closed in the middle) are removed at a later start once they are a day old.
 A copy an agent or an installed plugin reads from is never removed.
 
-- **Private repositories** use what the computer already has: Git's credential helpers (macOS
+- **Private repositories in Graphrt Studio** go through the Graphrt GitHub App (read-only, on the repositories
+  the person picks on GitHub; no password, no pasted token): see [private-repositories.md](private-repositories.md).
+- **Private repositories in the desktop app** use what the computer already has: Git's credential helpers (macOS
   Keychain, Git Credential Manager, `gh auth setup-git`) and, when the GitHub CLI is installed,
   `gh auth git-credential`. Prompts are off (`GIT_TERMINAL_PROMPT=0`, `credential.interactive=never`,
   `GCM_INTERACTIVE=never`), so a missing sign-in fails at once with "This repository needs a GitHub

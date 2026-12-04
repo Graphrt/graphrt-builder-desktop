@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import type { GithubCloneOutcome, ProjectSummary } from '@/api/projectTypes'
+import type { GithubAppRepositories, GithubAppStatus, GithubCloneOutcome, ProjectSummary } from '@/api/projectTypes'
 import { setHostKindForTests } from '@/host'
 import { ImportProjectPage } from '../ImportProjectPage'
 
@@ -14,6 +14,9 @@ const calls: Array<{ command: string; args: Record<string, unknown> }> = []
 const uploads: File[] = []
 let outcome: GithubCloneOutcome | Promise<GithubCloneOutcome>
 let uploadFails = false
+/** What the server answers for `github_app_status` (null: it does not know the command). */
+let appStatus: GithubAppStatus | null = null
+let appRepositories: GithubAppRepositories = { repositories: [], truncated: false }
 
 function summaryFor(folder: string): ProjectSummary {
   const main = { file: 'workflows/daily.yaml', name: 'Daily sales report', description: null }
@@ -43,8 +46,16 @@ vi.mock('@/api/client', async (importOriginal) => {
     callBackend: async (command: string, args: Record<string, unknown> = {}) => {
       calls.push({ command, args })
       switch (command) {
+        case 'github_app_status':
+          return appStatus
+        case 'github_app_repositories':
+          return appRepositories
+        case 'github_app_disconnect':
+          appStatus = appStatus && { ...appStatus, installations: [] }
+          return null
         case 'unpack_project_zip':
         case 'download_github_project':
+        case 'download_github_app_project':
           return outcome
         case 'inspect_project_folder':
           return summaryFor(String(args.folder))
@@ -85,6 +96,8 @@ beforeEach(() => {
   calls.length = 0
   uploads.length = 0
   uploadFails = false
+  appStatus = null
+  appRepositories = { repositories: [], truncated: false }
   outcome = { status: 'cloned', folder: UNPACKED, repository: 'corner-shop.zip', branch: null }
   setHostKindForTests('web')
 })
@@ -99,9 +112,9 @@ function importCalls() {
   return calls.filter((call) => /project|zip/.test(call.command))
 }
 
-function renderPage() {
+function renderPage(path = '/') {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[path]}>
       <ImportProjectPage />
     </MemoryRouter>,
   )
@@ -221,5 +234,94 @@ describe('Import in Graphrt Studio', () => {
     expect(message).toHaveTextContent('use Upload zip')
     expect(within(message.closest('[role]') ?? document.body).queryByText(/token/i)).not.toBeInTheDocument()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Get the project' })).toBeEnabled())
+  })
+
+  describe('private repositories through the Graphrt GitHub App', () => {
+    const installation = { id: 7, account: 'acme', repositorySelection: 'selected' as const, manageUrl: 'https://github.com/settings/installations/7' }
+    const connectable: GithubAppStatus = { available: true, canConnect: true, connectUrl: '/auth/github/connect', installations: [] }
+
+    function openGithub() {
+      renderPage()
+      fireEvent.click(screen.getByRole('tab', { name: 'From GitHub' }))
+    }
+
+    it('offers nothing new when the server has no GitHub App', async () => {
+      openGithub()
+      await screen.findByText(/Public repositories only/)
+      expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Upload a zip instead' })).toBeInTheDocument()
+    })
+
+    it('explains what connecting means and sends an owner to GitHub, never asking for a token', async () => {
+      appStatus = connectable
+      const assign = vi.fn()
+      vi.stubGlobal('location', { ...window.location, assign })
+      openGithub()
+      fireEvent.click(await screen.findByRole('radio', { name: /Private repository/ }))
+      expect(screen.getByText(/never type a password or a token/)).toBeInTheDocument()
+      expect(screen.getByText(/Read-only/)).toBeInTheDocument()
+      expect(screen.queryByRole('textbox', { name: /token|password/i })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Connect GitHub' }))
+      expect(assign).toHaveBeenCalledWith('/auth/github/connect')
+    })
+
+    it('tells someone who is not an owner to ask an owner', async () => {
+      appStatus = { ...connectable, canConnect: false }
+      openGithub()
+      fireEvent.click(await screen.findByRole('radio', { name: /Private repository/ }))
+      expect(screen.getByText(/Only a team owner can connect GitHub/)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Connect GitHub' })).not.toBeInTheDocument()
+    })
+
+    it('lists the shared repositories, imports the chosen one and words a repository that is not shared', async () => {
+      appStatus = { ...connectable, installations: [installation] }
+      appRepositories = {
+        repositories: [
+          { fullName: 'acme/corner-shop', private: true, defaultBranch: 'main' },
+          { fullName: 'acme/site', private: false, defaultBranch: 'main' },
+        ],
+        truncated: false,
+      }
+      openGithub()
+      fireEvent.click(await screen.findByRole('radio', { name: /Private repository/ }))
+      expect(await screen.findByText('Connected to GitHub: acme')).toBeInTheDocument()
+      const choose = await screen.findByRole('combobox', { name: 'Repository' })
+      expect(within(choose).getByRole('option', { name: 'acme/corner-shop (private)' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Get the project' })).toBeDisabled()
+
+      outcome = { status: 'failed', reason: 'not_found', detail: null }
+      fireEvent.change(choose, { target: { value: 'acme/corner-shop' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Get the project' }))
+      expect(await screen.findByText('This repository is not shared with Graphrt')).toBeInTheDocument()
+      expect(calls.find((call) => call.command === 'download_github_app_project')?.args).toEqual({ repository: 'acme/corner-shop', branch: null, subfolder: null })
+      expect(calls.some((call) => call.command === 'download_github_project')).toBe(false)
+
+      outcome = { status: 'cloned', folder: UNPACKED, repository: 'acme/corner-shop', branch: null }
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Get the project' })).toBeEnabled())
+      fireEvent.click(screen.getByRole('button', { name: 'Get the project' }))
+      expect(await screen.findByRole('heading', { name: 'acme/corner-shop' })).toBeInTheDocument()
+    })
+
+    it('lets an owner disconnect, and shows the connect card again', async () => {
+      appStatus = { ...connectable, installations: [installation] }
+      openGithub()
+      fireEvent.click(await screen.findByRole('radio', { name: /Private repository/ }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Disconnect' }))
+      expect(await screen.findByRole('button', { name: 'Connect GitHub' })).toBeInTheDocument()
+    })
+
+    it('opens on the GitHub tab, private, when the person comes back from connecting', async () => {
+      appStatus = { ...connectable, installations: [installation] }
+      appRepositories = { repositories: [{ fullName: 'acme/corner-shop', private: true, defaultBranch: 'main' }], truncated: false }
+      renderPage('/new/import?github=connected')
+      expect(await screen.findByText('GitHub is connected. Choose the repository to import.')).toBeInTheDocument()
+      expect(await screen.findByRole('combobox', { name: 'Repository' })).toBeInTheDocument()
+    })
+
+    it('says so when connecting did not finish', async () => {
+      appStatus = connectable
+      renderPage('/new/import?github=cancelled')
+      expect(await screen.findByText('GitHub was not connected')).toBeInTheDocument()
+    })
   })
 })
