@@ -16,6 +16,8 @@ use super::language::Language;
 use super::schedule_change;
 use crate::storage::Database;
 
+pub(super) use dead_steps::unused_result_problem;
+
 /// Node kinds whose text the person reads as written: an approval card, a chat answer, a
 /// run's result. graphrt renders `{{#…#}}` there and nothing else.
 const USER_TEXT_KINDS: &[&str] = &["human-input", "answer", "end"];
@@ -179,6 +181,8 @@ pub(super) fn schedule_note(db: &Database, agent_id: &str, request: &str, langua
 fn same_cron(left: &str, right: &str) -> bool {
     left.split_whitespace().eq(right.split_whitespace())
 }
+
+mod dead_steps;
 
 #[cfg(test)]
 mod tests;

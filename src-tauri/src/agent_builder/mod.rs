@@ -309,6 +309,7 @@ pub(crate) async fn build_agent_with_model(
                         channels::request_note(&channel_choices),
                         no_sending.then(data_source::no_sending_note),
                         data_source::request_note(source),
+                        schedule_change::drafting_note(description, language),
                         plugins.note.clone(),
                     ],
                 )),
@@ -489,7 +490,12 @@ pub(crate) async fn revise_agent_with_model(
     // The approvals and inputs the agent has stay unless the message asks to remove them.
     let kept = keep::KeptParts::of(&before);
     let standing_notes: Vec<String> =
-        [brief.prompt_note(&agent.description, false), kept.prompt_note(), recent_chat.clone()]
+        [
+            brief.prompt_note(&agent.description, false),
+            kept.prompt_note(),
+            recent_chat.clone(),
+            schedule_change::drafting_note(instruction, change_language),
+        ]
             .into_iter()
             .flatten()
             .collect();
@@ -534,6 +540,7 @@ pub(crate) async fn revise_agent_with_model(
                         kept.prompt_note(),
                         recent_chat.clone(),
                         data_source::answer_note(answered_source),
+                        schedule_change::drafting_note(instruction, change_language),
                         plugins.note.clone(),
                         sql_help::repair_note(
                             instruction,
@@ -603,7 +610,7 @@ pub(crate) async fn revise_agent_with_model(
             brief_changes.retain(|change| change.key != "schedule");
             brief_changes.push(brief::BriefChange { key: "schedule".into(), text: Some(words.clone()) });
         }
-        schedule_change::Applied::Unsupported { .. } => brief_changes.retain(|change| change.key != "schedule"),
+        schedule_change::Applied::Unsupported { .. } | schedule_change::Applied::Unclear { .. } => brief_changes.retain(|change| change.key != "schedule"),
         _ => {}
     }
     let brief_note = brief.apply(&brief_changes, change_language);
@@ -814,7 +821,14 @@ async fn draft_until_valid(
             continue;
         }
         last_document = Some(flow_yaml.clone());
-        let problem = match validate_draft(&flow_yaml, builder, &trust) {
+        // A step that only works out a value nobody reads does nothing for the job.
+        let validated = validate_draft(&flow_yaml, builder, &trust).and_then(|summary| {
+            match draft_audit::unused_result_problem(&flow_yaml, unchanged) {
+                Some(problem) => Err(problem),
+                None => Ok(summary),
+            }
+        });
+        let problem = match validated {
             Ok(summary) if repair_attempts == 0 => {
                 return Ok(ValidDraft { reply, first_reply: None, flow_yaml, summary, explanation, answer: None })
             }

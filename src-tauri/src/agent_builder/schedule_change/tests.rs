@@ -136,3 +136,35 @@ fn an_agent_without_a_schedule_gets_one_turned_off() {
     let [trigger] = db.list_triggers(Some(&id)).unwrap().try_into().unwrap();
     assert_eq!((trigger.cron_expression.as_str(), trigger.enabled), ("0 0 10 * * *", false));
 }
+
+/// The evaluation's p2 turn 5: a monthly 08:00 schedule, then a change with no date.
+#[test]
+fn moving_a_monthly_schedule_to_nine_keeps_the_date_and_changes_the_hour() {
+    for (text, language, expected) in [
+        ("Add Vietnam to the countries and move the schedule to 9 in the morning.", English, "0 0 9 1 * *"),
+        ("pindahkan jadwalnya ke jam 9 pagi", Indonesian, "0 0 9 1 * *"),
+        ("move the schedule to 7 in the evening", English, "0 0 19 1 * *"),
+        ("change the schedule to the evening", English, "0 0 17 1 * *"),
+    ] {
+        let db = Database::open_in_memory().unwrap();
+        let id = agent_with_trigger(&db, "0 0 8 1 * *", false);
+        let applied = apply(&db, &id, text, language);
+        assert!(matches!(applied, Applied::Changed { .. }), "{text}: {applied:?}");
+        assert_eq!(saved_cron(&db, &id), expected, "{text}");
+    }
+}
+
+#[test]
+fn a_schedule_change_with_no_time_is_refused_and_nothing_is_saved() {
+    let db = Database::open_in_memory().unwrap();
+    let id = agent_with_trigger(&db, "0 0 8 1 * *", false);
+
+    let applied = apply(&db, &id, "move the schedule to lunch", English);
+
+    assert_eq!(applied, Applied::Unclear { saved: Some("0 0 8 1 * *".into()) });
+    assert_eq!(saved_cron(&db, &id), "0 0 8 1 * *", "the monthly schedule is not turned into a daily one");
+    let reply = sentence(&applied, English).unwrap();
+    assert!(reply.contains("could not tell which time") && reply.contains("0 0 8 1 * *"), "{reply}");
+    // A message that does not move the schedule is not asked about it.
+    assert_eq!(apply(&db, &id, "run the report with the new column", English), Applied::NotAsked);
+}
