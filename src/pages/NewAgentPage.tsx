@@ -14,6 +14,7 @@ import {
 import type { BuildRequestLocationState } from './agent-builder/buildRequestState'
 import { ModelPickerChip } from './new-agent/ModelPickerChip'
 import { ExampleFilesPicker } from './new-agent/ExampleFilesPicker'
+import { hostCan } from '@/host'
 import { messages, useLocale } from '@/i18n'
 import { createAgentFromPluginTemplate, listPluginTemplates } from '@/api/plugins'
 import { describeError } from '@/lib/agentDisplay'
@@ -174,7 +175,7 @@ export function NewAgentPage() {
             <div className="flex flex-wrap gap-2">
               <PromptChip>
                 <Icon name="monitor" size={14} />
-                {messages().newAgent.runsOnThisComputer}
+                {hostCan('backgroundRunner') ? messages().newAgent.runsOnThisComputer : messages().newAgent.runsOnTeamServer}
               </PromptChip>
               <ModelPickerChip />
             </div>
