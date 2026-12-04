@@ -37,6 +37,9 @@ pub(super) enum Requested {
     Unsupported { words: String },
     /// Only a time of day, for the schedule the agent already has.
     HourOnly(u8),
+    /// The schedule is to change but the words name no time or how often ("move the schedule
+    /// to lunch"): nothing is saved, the person is asked.
+    Unclear,
 }
 
 /// What the change did to the saved schedule.
@@ -50,6 +53,8 @@ pub(super) enum Applied {
     Unchanged,
     /// Asked for a schedule that cannot be saved; `saved` is what stays.
     Unsupported { words: String, saved: Option<String> },
+    /// The change moves the schedule but names no time; `saved` is what stays.
+    Unclear { saved: Option<String> },
 }
 
 // ---------------------------------------------------------------------------------------
@@ -98,24 +103,45 @@ pub(super) fn requested(text: &str, language: Language) -> Option<Requested> {
     // "ubah jadwalnya jadi jam 9": a time and no word about how often. A build would read that
     // as daily, which would turn a monthly schedule into a daily one.
     let says_how_often = words.iter().any(|word| REPEAT_WORDS.contains(&word.as_str()));
-    if !says_how_often {
-        if let Some(hour) = guided::named_hour(text) {
-            let mentions_schedule =
-                words.iter().any(|word| SCHEDULE_CONTEXT_WORDS.iter().any(|known| word.starts_with(known)));
-            if mentions_schedule {
-                return Some(Requested::HourOnly(hour));
-            }
+    let mentions_schedule = words.iter().any(|word| SCHEDULE_CONTEXT_WORDS.iter().any(|known| word.starts_with(known)));
+    if !says_how_often && mentions_schedule {
+        if let Some(hour) = guided::named_hour(text).or_else(|| part_of_day_hour(&words)) {
+            return Some(Requested::HourOnly(hour));
+        }
+        // "move the schedule to lunch": a change of the schedule that names no time. A build's
+        // reading would make it daily at the default hour, which drops the monthly date.
+        if moves_the_schedule(&words) {
+            return Some(Requested::Unclear);
         }
     }
     if let Some((cron, words)) = guided::requested_schedule(text, language) {
         return Some(Requested::Cron { cron, words });
     }
     // The same, when the build's reading found no schedule at all.
-    let mentions_schedule = words.iter().any(|word| SCHEDULE_CONTEXT_WORDS.iter().any(|known| word.starts_with(known)));
     match guided::named_hour(text) {
         Some(hour) if mentions_schedule => Some(Requested::HourOnly(hour)),
         _ => None,
     }
+}
+
+/// The hour a bare part of the day stands for ("in the evening"), as a build reads it.
+fn part_of_day_hour(words: &[String]) -> Option<u8> {
+    words.iter().find_map(|word| match word.as_str() {
+        "morning" | "pagi" => Some(guided::DEFAULT_HOUR),
+        "noon" | "siang" => Some(12),
+        "afternoon" | "evening" | "sore" => Some(17),
+        "night" | "malam" => Some(20),
+        _ => None,
+    })
+}
+
+/// Words that say the schedule itself is to move, next to a word for the schedule.
+fn moves_the_schedule(words: &[String]) -> bool {
+    const SCHEDULE_NOUNS: &[&str] = &["jadwal", "jadwalnya", "schedule", "trigger"];
+    const MOVE_WORDS: &[&str] =
+        &["move", "change", "set", "shift", "reschedule", "pindahkan", "pindah", "ubah", "ganti", "geser", "make"];
+    words.iter().any(|word| SCHEDULE_NOUNS.contains(&word.as_str()))
+        && words.iter().any(|word| MOVE_WORDS.contains(&word.as_str()))
 }
 
 fn split_words(text: &str) -> Vec<String> {
@@ -222,6 +248,9 @@ pub(super) fn apply(db: &Database, agent_id: &str, instruction: &str, language: 
         Requested::Unsupported { words } => {
             return Applied::Unsupported { words, saved: existing.map(|trigger| trigger.cron_expression.clone()) };
         }
+        Requested::Unclear => {
+            return Applied::Unclear { saved: existing.map(|trigger| trigger.cron_expression.clone()) }
+        }
         Requested::Cron { cron, words } => (cron, words),
         Requested::HourOnly(hour) => {
             let Some(trigger) = existing else { return Applied::NotAsked };
@@ -315,6 +344,19 @@ pub(super) fn sentence(applied: &Applied, language: Language) -> Option<String> 
                 }
             })
         }
+        Applied::Unclear { saved } => {
+            let kept = match (saved, indonesian) {
+                (Some(cron), true) => format!("Jadwal tersimpan tidak berubah (`{cron}`)."),
+                (Some(cron), false) => format!("The saved schedule is unchanged (`{cron}`)."),
+                (None, true) => "Belum ada jadwal yang tersimpan.".to_owned(),
+                (None, false) => "No schedule is saved.".to_owned(),
+            };
+            Some(if indonesian {
+                format!("Saya tidak bisa menangkap jam yang Anda maksud untuk jadwalnya. {kept} Sebut jamnya, misalnya \"jam 9 pagi\".")
+            } else {
+                format!("I could not tell which time you want for the schedule. {kept} Name the time, for example \"9 in the morning\".")
+            })
+        }
         Applied::Unsupported { words, saved } => {
             let kept = match (saved, indonesian) {
                 (Some(cron), true) => format!("Jadwal tersimpan tidak berubah (`{cron}`)."),
@@ -349,12 +391,31 @@ pub(super) fn summary(applied: &Applied, language: Language) -> String {
     }
 }
 
+/// A note for the drafting model when `text` asks for a schedule the app cannot save: the
+/// model is not to model it with steps (an evaluation got a step that counted working days
+/// and whose result nothing read). The app tells the person what is saved.
+pub(super) fn drafting_note(text: &str, language: Language) -> Option<String> {
+    match requested(text, language)? {
+        Requested::Unsupported { .. } => Some(
+            "The request names a schedule the app cannot save (a working day of the month, or a date after the 28th). \
+             The app saves schedules and tells the person; do not add steps, inputs or plugin calls to work out \
+             that date, and do not say the schedule is set. Leave the rest of the request as it is."
+                .to_owned(),
+        ),
+        _ => None,
+    }
+}
+
 /// The schedule sentence of a new agent whose job names a date of the month or a schedule
 /// cron cannot hold, or `None` when a build's own reading stands. The build saved its reading
 /// first (the 1st for any monthly job), so this corrects it: changed to the date, or, for
 /// what cron cannot hold, removed, so no trigger says something the person did not ask.
 pub(super) fn for_new_agent(db: &Database, agent_id: &str, job: &str, language: Language) -> Option<String> {
     let applied = apply(db, agent_id, job, language);
+    // Only a chat change answers "which time?"; a job description without one has nothing to ask.
+    if matches!(applied, Applied::Unclear { .. }) {
+        return None;
+    }
     if let Applied::Unsupported { .. } = &applied {
         for trigger in db.list_triggers(Some(agent_id)).unwrap_or_default() {
             if let Err(error) = db.delete_trigger(&trigger.id) {

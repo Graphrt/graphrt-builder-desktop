@@ -40,6 +40,7 @@ mod conversation_tests;
 mod data_source;
 pub(crate) mod diff;
 mod draft_audit;
+mod dry_run;
 pub mod edit_lock;
 mod example_inputs;
 mod extract;
@@ -52,6 +53,7 @@ mod intent;
 mod keep;
 mod kind;
 mod language;
+mod leaked_text;
 mod live;
 #[cfg(test)]
 mod live_eval;
@@ -60,10 +62,12 @@ mod needs;
 mod plugin_steps;
 mod prompt;
 mod repair;
+mod reply_claims;
 mod report_job;
 mod saved_files;
 mod schedule_change;
 mod shape;
+mod sql_always_true;
 mod sql_bind;
 mod sql_checks;
 mod sql_help;
@@ -309,6 +313,7 @@ pub(crate) async fn build_agent_with_model(
                         channels::request_note(&channel_choices),
                         no_sending.then(data_source::no_sending_note),
                         data_source::request_note(source),
+                        schedule_change::drafting_note(description, language),
                         plugins.note.clone(),
                     ],
                 )),
@@ -327,6 +332,7 @@ pub(crate) async fn build_agent_with_model(
                 kept_approvals: &[],
                 language,
                 unchanged: None,
+                samples: attached.as_ref().map(|_| dry_run::Samples { db, paths: &request.example_files }),
             };
             let drafted = draft_until_valid(builder, messages, on_progress, "Drafting the steps", context).await;
             let draft = explained_failure(drafted, builder, description, language).await?;
@@ -367,9 +373,18 @@ pub(crate) async fn build_agent_with_model(
     let schedule_note = schedule.and_then(|schedule| guided::save_paused_schedule(db, &agent, &schedule, language));
     // A date of the month ("tanggal 3") or a working day is read by `schedule_change`, not defaulted to the 1st.
     let schedule_note = schedule_change::for_new_agent(db, &agent.id, description, language).or(schedule_note);
+    // What the reply says about approvals is what the document holds.
+    let draft_explanation = match flow::summarize_flow(&agent.flow_yaml) {
+        Ok(summary) => reply_claims::explanation_matching(
+            &draft.explanation,
+            &reply_claims::ChangeFacts::of_build(&summary),
+            language,
+        ),
+        Err(_) => draft.explanation,
+    };
     let explanation = match schedule_note {
-        Some(note) => format!("{} {note}", as_sentence(&draft.explanation)).trim().to_owned(),
-        None => draft.explanation,
+        Some(note) => format!("{} {note}", as_sentence(&draft_explanation)).trim().to_owned(),
+        None => draft_explanation,
     };
     // What the job left out is asked in the chat; the agent is built with defaults meanwhile.
     // The app adds what the builder did not ask: which channel, and each key a step needs.
@@ -488,11 +503,15 @@ pub(crate) async fn revise_agent_with_model(
     // for example files, so an agent built with files is revised in full, like its build.
     // The approvals and inputs the agent has stay unless the message asks to remove them.
     let kept = keep::KeptParts::of(&before);
-    let standing_notes: Vec<String> =
-        [brief.prompt_note(&agent.description, false), kept.prompt_note(), recent_chat.clone()]
-            .into_iter()
-            .flatten()
-            .collect();
+    let standing_notes: Vec<String> = [
+        brief.prompt_note(&agent.description, false),
+        kept.prompt_note(),
+        recent_chat.clone(),
+        schedule_change::drafting_note(instruction, change_language),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     let guided_draft = if files.is_none() && guided::takes_guided_path(&builder.choice, agent.kind) {
         guided::revise(builder, &agent, instruction, &trusted_hosts, change_language, &standing_notes, on_progress)
             .await?
@@ -534,6 +553,7 @@ pub(crate) async fn revise_agent_with_model(
                         kept.prompt_note(),
                         recent_chat.clone(),
                         data_source::answer_note(answered_source),
+                        schedule_change::drafting_note(instruction, change_language),
                         plugins.note.clone(),
                         sql_help::repair_note(
                             instruction,
@@ -559,6 +579,7 @@ pub(crate) async fn revise_agent_with_model(
                 kept_approvals: &kept_approvals,
                 language: change_language,
                 unchanged: Some(&agent.flow_yaml),
+                samples: None,
             };
             let drafted =
                 draft_until_valid(builder, messages.clone(), on_progress, "Updating the steps", context).await;
@@ -570,9 +591,25 @@ pub(crate) async fn revise_agent_with_model(
                 messages.push(Message::user(keep::restore_request(&dropped)));
                 report(on_progress, BuildStage::Repairing, "Putting back what was not asked to go");
                 if let Ok(restored) =
-                    draft_until_valid(builder, messages, on_progress, "Updating the steps", context).await
+                    draft_until_valid(builder, messages.clone(), on_progress, "Updating the steps", context).await
                 {
                     draft = restored;
+                }
+            }
+            // A name the message asked to add that the document does not hold is asked for once more;
+            // what still is missing is said in the reply.
+            let missing = reply_claims::names_not_added(instruction, &agent.flow_yaml, &draft.flow_yaml);
+            if draft.answer.is_none() && !missing.is_empty() {
+                messages.push(Message::assistant(draft.reply.clone()));
+                messages.push(Message::user(reply_claims::add_request(&missing)));
+                report(on_progress, BuildStage::Repairing, "Adding what was asked");
+                if let Ok(added) =
+                    draft_until_valid(builder, messages, on_progress, "Updating the steps", context).await
+                {
+                    // Only a draft that still keeps what the person had replaces the first one.
+                    if keep::dropped_without_being_asked(&kept, &added.summary, instruction).is_empty() {
+                        draft = added;
+                    }
                 }
             }
             draft
@@ -603,12 +640,19 @@ pub(crate) async fn revise_agent_with_model(
             brief_changes.retain(|change| change.key != "schedule");
             brief_changes.push(brief::BriefChange { key: "schedule".into(), text: Some(words.clone()) });
         }
-        schedule_change::Applied::Unsupported { .. } => brief_changes.retain(|change| change.key != "schedule"),
+        schedule_change::Applied::Unsupported { .. } | schedule_change::Applied::Unclear { .. } => {
+            brief_changes.retain(|change| change.key != "schedule")
+        }
         _ => {}
     }
+    let brief_changes = brief::deliberate_changes(brief_changes, instruction);
     let brief_note = brief.apply(&brief_changes, change_language);
     let schedule_sentence = schedule_change::sentence(&applied_schedule, change_language);
     let draft_explanation = schedule_change::explanation_with(&draft.explanation, &applied_schedule, change_language);
+    // What the reply says about approvals, steps and names asked to add is what the document holds.
+    let claims =
+        reply_claims::ChangeFacts::of_change(&before, &draft.summary, &agent.flow_yaml, &draft.flow_yaml, instruction);
+    let draft_explanation = reply_claims::explanation_matching(&draft_explanation, &claims, change_language);
     let explanation = if brief_note.is_empty() {
         draft_explanation
     } else {
@@ -732,7 +776,8 @@ async fn draft_until_valid(
     drafting_message: &str,
     context: DraftContext<'_>,
 ) -> AppResult<ValidDraft> {
-    let DraftContext { trusted_hosts, agents, columns, files, job, kept_approvals, language, unchanged } = context;
+    let DraftContext { trusted_hosts, agents, columns, files, job, kept_approvals, language, unchanged, samples } =
+        context;
     let mut reply = ask_model(builder, &messages, on_progress, BuildStage::Drafting, drafting_message).await?;
     // The first reply says what the agent does, names it and asks the questions; a repair
     // reply only says what it fixed ("I added an approval step"), so the person reads the first.
@@ -752,6 +797,8 @@ async fn draft_until_valid(
         let flow_yaml = whole_response::read_whole_responses(flow_yaml);
         // Plugin settings declared as the agent's own secrets would stop every run.
         let flow_yaml = unused_env::drop_unused_env(unused_env::tidy_plugin_fields(flow_yaml));
+        // A sentence the chatbot guide asks for does not belong in an agent with no customer.
+        let flow_yaml = leaked_text::drop_customer_language_from_other_agents(flow_yaml);
         // `type: file-input` and the like are graphrt's `file` / `file-list`.
         let flow_yaml = file_inputs::name_file_input_types(flow_yaml);
         // `row_format: object` and a column both hashed and dropped are mended without a repair round.
@@ -814,7 +861,38 @@ async fn draft_until_valid(
             continue;
         }
         last_document = Some(flow_yaml.clone());
-        let problem = match validate_draft(&flow_yaml, builder, &trust) {
+        // A step that only works out a value nobody reads does nothing for the job.
+        let validated = validate_draft(&flow_yaml, builder, &trust).and_then(|summary| {
+            match draft_audit::unused_result_problem(&flow_yaml, unchanged) {
+                Some(problem) => Err(problem),
+                None => Ok(summary),
+            }
+        });
+        // The steps that need no model are tried on the example files: a SQL error DuckDB finds
+        // only when it binds the query goes back like any other problem. After the repair rounds
+        // it is told to the person instead of failing the build, and so is a trial that could not run.
+        let max_repairs = if files.is_empty() { MAX_REPAIR_ATTEMPTS } else { MAX_REPAIR_ATTEMPTS_WITH_FILES };
+        let mut trial_note: Option<String> = None;
+        let validated = match (validated, samples) {
+            (Ok(summary), Some(samples)) => match dry_run::check(&flow_yaml, files, samples, language).await {
+                dry_run::Outcome::Problem(problem) if repair_attempts < max_repairs => Err(problem),
+                dry_run::Outcome::Problem(problem) => {
+                    trial_note = Some(dry_run::unresolved_sentence(&problem, language));
+                    Ok(summary)
+                }
+                dry_run::Outcome::Skipped(note) => {
+                    trial_note = Some(note);
+                    Ok(summary)
+                }
+                dry_run::Outcome::Passed => Ok(summary),
+            },
+            (other, _) => other,
+        };
+        let explanation = match trial_note {
+            Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
+            None => explanation,
+        };
+        let problem = match validated {
             Ok(summary) if repair_attempts == 0 => {
                 return Ok(ValidDraft { reply, first_reply: None, flow_yaml, summary, explanation, answer: None })
             }
@@ -827,7 +905,6 @@ async fn draft_until_valid(
         };
         log::info!("drafted workflow is invalid (attempt {}): {problem}", repair_attempts + 1);
         log::debug!(target: "graphrt_lib::agent_builder::invalid_drafts", "the invalid draft:\n{flow_yaml}");
-        let max_repairs = if files.is_empty() { MAX_REPAIR_ATTEMPTS } else { MAX_REPAIR_ATTEMPTS_WITH_FILES };
         if repair_attempts >= max_repairs {
             return Err(AppError::DraftNotValid { problem, explanation: None });
         }
@@ -861,6 +938,9 @@ struct DraftContext<'a> {
     /// The agent's current document when the draft is a change: the model may then answer
     /// `No change:` instead of writing a document. `None` for a new agent.
     unchanged: Option<&'a str>,
+    /// Where the example files are, to try the steps that need no model on them (a build with
+    /// example files only: a change has their structure, not the files).
+    samples: Option<dry_run::Samples<'a>>,
 }
 
 /// `explanation` followed by a "Trust <host> for lookups" line for each of `hosts` it does
@@ -1058,6 +1138,7 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         example_inputs::example_inputs_problem(flow_yaml, trust.files),
         sql_checks::sql_columns_problem(flow_yaml, trust.files),
         sql_checks::sql_bind_problem(flow_yaml, trust.files),
+        sql_always_true::always_true_problem(flow_yaml),
         sql_checks::personal_columns_left_open(flow_yaml, trust.files),
         block_checks::block_sheet_read_as_a_table(flow_yaml, trust.files),
         block_checks::block_facts_not_in_the_narrative(flow_yaml),

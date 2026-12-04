@@ -696,3 +696,56 @@ async fn a_sending_step_without_an_input_for_the_recipient_gets_one() {
     assert!(agent.flow_yaml.contains("{{#start.to_address#}}"), "the recipient is the person's: {}", agent.flow_yaml);
     assert!(!agent.flow_yaml.contains("budi@example.com"), "{}", agent.flow_yaml);
 }
+
+#[tokio::test]
+async fn a_change_the_plan_cannot_make_is_declined_and_changes_nothing() {
+    let db = Database::open_in_memory().unwrap();
+    let (_mock, builder) = local_builder(&[&reply_plan()]);
+    let agent = build_agent_with_model(&db, &builder, request("Write a polite reply to a complaint I paste"), &|_| {})
+        .await
+        .unwrap();
+    let flow_before = db.get_agent(&agent.id).unwrap().flow_yaml;
+
+    // The model repeats the plan and says why it did not change it.
+    let declined = reply_plan().replacen(
+        "{",
+        r#"{"no_change": "These steps cannot place a phone call. Write the reply and call the customer yourself.","#,
+        1,
+    );
+    let (mock, builder) = local_builder(&[&declined]);
+    let revision =
+        revise_agent_with_model(&db, &builder, &agent.id, "Call the customer and read the reply aloud", &|_| {})
+            .await
+            .unwrap();
+
+    assert_eq!(revision.agent.current_version, agent.current_version, "no new version");
+    assert_eq!(revision.agent.flow_yaml, flow_before);
+    assert!(revision.changed_step_ids.is_empty());
+    assert!(revision.explanation.starts_with("These steps cannot place a phone call."), "{}", revision.explanation);
+    // The model was given the way to decline: the field in the schema and the sentence in the request.
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1);
+    let Some(ResponseFormat::JsonSchema { schema, .. }) = &requests[0].response_format else { panic!("a schema") };
+    assert!(schema["properties"]["no_change"].is_object(), "{schema}");
+    assert!(requests[0].messages[1].text().contains("\"no_change\""));
+}
+
+#[tokio::test]
+async fn an_empty_no_change_is_a_change_and_a_new_agent_has_no_such_field() {
+    let db = Database::open_in_memory().unwrap();
+    let (mock, builder) = local_builder(&[&reply_plan()]);
+    let agent = build_agent_with_model(&db, &builder, request("Write a polite reply to a complaint I paste"), &|_| {})
+        .await
+        .unwrap();
+    let Some(ResponseFormat::JsonSchema { schema, .. }) = &mock.requests()[0].response_format else { panic!() };
+    assert!(schema["properties"].get("no_change").is_none(), "a build cannot decline");
+
+    let changed = reply_plan().replace("Write a polite reply.", "Write a polite reply in Indonesian.").replacen(
+        "{",
+        r#"{"no_change": "","#,
+        1,
+    );
+    let (_mock, builder) = local_builder(&[&changed]);
+    let revision = revise_agent_with_model(&db, &builder, &agent.id, "Reply in Indonesian", &|_| {}).await.unwrap();
+    assert_eq!(revision.agent.current_version, agent.current_version + 1);
+}

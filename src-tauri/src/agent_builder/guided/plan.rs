@@ -311,7 +311,7 @@ pub(super) struct PlanRules<'a> {
 /// The JSON schema the model's answer must follow. `operations` are the plugin operations
 /// offered for this job; without any, the plan has no `use` step. Every object lists all
 /// its properties as required and allows no others, as OpenAI's strict mode asks.
-pub(super) fn schema(rules: &PlanRules<'_>) -> serde_json::Value {
+pub(super) fn schema(rules: &PlanRules<'_>, for_change: bool) -> serde_json::Value {
     let mut kinds = vec!["write", "lookup"];
     if rules.allows_approvals {
         kinds.push("approve");
@@ -330,7 +330,7 @@ pub(super) fn schema(rules: &PlanRules<'_>) -> serde_json::Value {
         step_properties["operation"] = json!({ "type": "string", "enum": operation_names });
         required_in_step.push("operation");
     }
-    json!({
+    let mut schema = json!({
         "type": "object",
         "properties": {
             "looks_up_the_web": { "type": "boolean" },
@@ -387,7 +387,23 @@ pub(super) fn schema(rules: &PlanRules<'_>) -> serde_json::Value {
         },
         "required": ["looks_up_the_web", "summary", "name", "questions", "inputs", "steps", "schedule", "job_words"],
         "additionalProperties": false
-    })
+    });
+    // A change may be declined: the reason is written here and the plan stays as it was.
+    if for_change {
+        schema["properties"]["no_change"] = json!({ "type": "string" });
+        if let Some(required) = schema["required"].as_array_mut() {
+            required.push(json!("no_change"));
+        }
+    }
+    schema
+}
+
+/// The reason the model gives for declining a change (`"no_change"`), `None` when it made the
+/// change (the field is empty) or the reply is no JSON object.
+pub(super) fn no_change_reason(reply: &str) -> Option<String> {
+    let answer = json_object(reply).ok().and_then(|object| serde_json::from_str::<serde_json::Value>(object).ok())?;
+    let reason = plain_text(answer.get("no_change")?.as_str()?);
+    (!reason.is_empty()).then_some(reason)
 }
 
 /// The JSON object in a model reply. Text around it (a code fence, a sentence) is ignored.
@@ -1662,8 +1678,9 @@ mod tests {
     #[test]
     fn the_plan_schema_is_valid_for_openai_strict_mode() {
         let operations = [send_email_operation()];
-        assert_strict(&schema(&task_rules(&[])), "plan");
-        assert_strict(&schema(&task_rules(&operations)), "plan with operations");
+        assert_strict(&schema(&task_rules(&[]), false), "plan");
+        assert_strict(&schema(&task_rules(&operations), false), "plan with operations");
+        assert_strict(&schema(&task_rules(&operations), true), "plan of a change");
     }
 
     #[test]

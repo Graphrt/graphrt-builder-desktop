@@ -1,0 +1,180 @@
+//! The part of a draft that can run without a model: reading the example files, SQL, checks.
+//!
+//! A model step costs money and a step that sends or saves acts in the world, so a trial run
+//! keeps only the deterministic steps (`excel-csv.*`, `duckdb.query`, `text-check`,
+//! `rule-check`, `template-transform`) and every step whose inputs come from only such steps.
+//! Whatever reads a model step's answer is left out with it.
+
+use std::collections::BTreeSet;
+
+use serde_json::{json, Value as Json};
+
+use crate::agent_builder::draft_audit::selectors_read;
+
+/// Step kinds that run on the computer with no model and no side effect outside the run.
+const KEPT_KINDS: &[&str] = &["duckdb.query", "text-check", "rule-check", "template-transform"];
+
+/// Id of the end step the trial adds, so the run has somewhere to finish.
+const END_ID: &str = "dry_run_end";
+
+/// A start input the trial gives a value.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct StartInput {
+    pub name: String,
+    /// A `file` input takes an example file; any other gets `sample`.
+    pub is_file: bool,
+    pub label: String,
+    pub sample: Json,
+}
+
+/// The document of a trial run and what it needs.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Subflow {
+    pub yaml: String,
+    /// The start inputs the kept steps read.
+    pub inputs: Vec<StartInput>,
+    /// The kept steps, `(id, kind)`, in document order.
+    pub steps: Vec<(String, String)>,
+}
+
+fn is_kept_kind(kind: &str) -> bool {
+    KEPT_KINDS.contains(&kind) || kind.starts_with("excel-csv.")
+}
+
+/// The trial document of `flow_yaml`, or `None` when it has no `duckdb.query` step to try or
+/// cannot be read.
+pub(super) fn deterministic(flow_yaml: &str) -> Option<Subflow> {
+    let mut document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let graph = document.get("graph")?.as_object()?;
+    let nodes = graph.get("nodes")?.as_array()?.clone();
+    let edges = graph.get("edges").and_then(Json::as_array).cloned().unwrap_or_default();
+    let id_of = |node: &Json| node.get("id").and_then(Json::as_str).unwrap_or_default().to_owned();
+    let kind_of = |node: &Json| node.get("type").and_then(Json::as_str).unwrap_or_default().to_owned();
+
+    // Out: every step that is not deterministic, then every step that reads one that is out.
+    let mut out: BTreeSet<String> =
+        nodes.iter().filter(|node| kind_of(node) != "start" && !is_kept_kind(&kind_of(node))).map(id_of).collect();
+    loop {
+        let before = out.len();
+        for node in &nodes {
+            let id = id_of(node);
+            if out.contains(&id) || kind_of(node) == "start" {
+                continue;
+            }
+            let mut reads: BTreeSet<String> =
+                selectors_read(node).into_iter().filter_map(|path| path.into_iter().next()).collect();
+            reads.extend(node.get("parent").and_then(Json::as_str).map(str::to_owned));
+            if reads.iter().any(|read| out.contains(read)) {
+                out.insert(id);
+            }
+        }
+        if out.len() == before {
+            break;
+        }
+    }
+    let kept: Vec<&Json> = nodes.iter().filter(|node| !out.contains(&id_of(node))).collect();
+    let steps: Vec<(String, String)> =
+        kept.iter().filter(|node| kind_of(node) != "start").map(|node| (id_of(node), kind_of(node))).collect();
+    if !steps.iter().any(|(_, kind)| kind == "duckdb.query") {
+        return None;
+    }
+    let kept_ids: BTreeSet<String> = kept.iter().map(|node| id_of(node)).collect();
+
+    // The start inputs the kept steps read.
+    let start = kept.iter().find(|node| kind_of(node) == "start")?;
+    let read_inputs: BTreeSet<String> = kept
+        .iter()
+        .filter(|node| kind_of(node) != "start")
+        .flat_map(|node| selectors_read(node))
+        .filter(|path| path.first().map(String::as_str) == Some("start"))
+        .filter_map(|path| path.get(1).cloned())
+        .collect();
+    let variables: Vec<Json> = start
+        .get("variables")
+        .and_then(Json::as_array)
+        .map(|variables| {
+            variables
+                .iter()
+                .filter(|variable| {
+                    variable.get("variable").and_then(Json::as_str).is_some_and(|name| read_inputs.contains(name))
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let inputs: Vec<StartInput> = variables.iter().filter_map(start_input).collect();
+
+    // Edges between kept steps, one for every read so each reads only what ran, and the start
+    // for a step that would otherwise have no way in.
+    let mut kept_edges: Vec<(String, String)> = Vec::new();
+    for edge in &edges {
+        let (Some(source), Some(target)) =
+            (edge.get("source").and_then(Json::as_str), edge.get("target").and_then(Json::as_str))
+        else {
+            continue;
+        };
+        if kept_ids.contains(source) && kept_ids.contains(target) && edge.get("handle").is_none() {
+            kept_edges.push((source.to_owned(), target.to_owned()));
+        }
+    }
+    for node in kept.iter().filter(|node| kind_of(node) != "start") {
+        let id = id_of(node);
+        for read in selectors_read(node).into_iter().filter_map(|path| path.into_iter().next()) {
+            if read != id && read != "start" && kept_ids.contains(&read) {
+                kept_edges.push((read, id.clone()));
+            }
+        }
+    }
+    kept_edges.sort();
+    kept_edges.dedup();
+    let has_incoming: BTreeSet<&String> = kept_edges.iter().map(|(_, target)| target).collect();
+    let mut entries: Vec<(String, String)> = steps
+        .iter()
+        .filter(|(id, _)| !has_incoming.contains(id))
+        .map(|(id, _)| ("start".to_owned(), id.clone()))
+        .collect();
+    kept_edges.append(&mut entries);
+    let has_outgoing: BTreeSet<String> = kept_edges.iter().map(|(source, _)| source.clone()).collect();
+    let sinks: Vec<String> = steps.iter().map(|(id, _)| id.clone()).filter(|id| !has_outgoing.contains(id)).collect();
+    kept_edges.extend(sinks.into_iter().map(|id| (id, END_ID.to_owned())));
+
+    let mut new_nodes: Vec<Json> = kept
+        .iter()
+        .map(|node| {
+            let mut node = (*node).clone();
+            if kind_of(&node) == "start" {
+                node["variables"] = Json::Array(variables.clone());
+            }
+            node
+        })
+        .collect();
+    new_nodes.push(json!({ "id": END_ID, "type": "end", "outputs": [] }));
+    let new_edges: Vec<Json> =
+        kept_edges.into_iter().map(|(source, target)| json!({ "source": source, "target": target })).collect();
+    document["graph"] = json!({ "nodes": new_nodes, "edges": new_edges });
+    let yaml = serde_saphyr::to_string(&document).ok()?;
+    // Secrets only the left-out steps read are not asked for.
+    let yaml = crate::agent_builder::unused_env::drop_unused_env(yaml);
+    Some(Subflow { yaml, inputs, steps })
+}
+
+fn start_input(variable: &Json) -> Option<StartInput> {
+    let name = variable.get("variable")?.as_str()?.to_owned();
+    let kind = variable.get("type").and_then(Json::as_str).unwrap_or("text-input");
+    let label = variable.get("label").and_then(Json::as_str).unwrap_or_default().to_owned();
+    let hint = format!("{name} {label}").to_lowercase();
+    let sample = if let Some(default) = variable.get("default").filter(|value| !value.is_null()) {
+        default.clone()
+    } else if kind == "number" {
+        json!(1)
+    } else if hint.contains("month") || hint.contains("bulan") {
+        json!("2026-10")
+    } else if hint.contains("year") || hint.contains("tahun") {
+        json!("2026")
+    } else if hint.contains("date") || hint.contains("tanggal") {
+        json!("2026-10-01")
+    } else {
+        json!("sample")
+    };
+    Some(StartInput { name, is_file: matches!(kind, "file"), label, sample })
+}

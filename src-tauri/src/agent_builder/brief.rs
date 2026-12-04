@@ -199,6 +199,25 @@ impl Brief {
     }
 }
 
+/// `changes` without the removals the message did not ask for. A retest saw one revision turn
+/// take out the amount, the style, the data source and the rest of the brief together, because
+/// the model listed them as "removed" while the person only asked to add a country. A part of the
+/// brief goes only when the message says something should go; setting a part to a new text is a
+/// change the model chose to make and tell, and stays.
+pub(super) fn deliberate_changes(changes: Vec<BriefChange>, instruction: &str) -> Vec<BriefChange> {
+    let asked = super::keep::asks_to_remove(instruction);
+    changes
+        .into_iter()
+        .filter(|change| {
+            let keeps = change.text.is_some() || asked;
+            if !keeps {
+                log::info!("the brief part `{}` was not removed: the message did not ask for it", change.key);
+            }
+            keeps
+        })
+        .collect()
+}
+
 /// The language a text names ("English", "bahasa indonesia", "id"); unknown otherwise.
 fn language_named(text: &str) -> Language {
     let lowered = text.trim().to_lowercase();
@@ -413,6 +432,16 @@ mod tests {
         let changes = parse_changes(reply);
         assert_eq!(changes, vec![change("amount", Some("20 bisnis")), change("style", None)]);
         assert!(parse_changes("Done.\n```yaml\ngraph: {}\n```\n").is_empty());
+    }
+
+    #[test]
+    fn a_part_of_the_brief_goes_only_when_the_message_says_so() {
+        let all_gone =
+            vec![change("amount", None), change("style", None), change("other", None), change("style", Some("short"))];
+        let kept = deliberate_changes(all_gone.clone(), "Add Vietnam to the countries and move the schedule to 9");
+        assert_eq!(kept, vec![change("style", Some("short"))]);
+        assert_eq!(deliberate_changes(all_gone.clone(), "remove the style rule").len(), 4);
+        assert_eq!(deliberate_changes(all_gone, "hapus aturan gaya").len(), 4);
     }
 
     #[test]

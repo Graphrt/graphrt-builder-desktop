@@ -312,3 +312,170 @@ async fn a_message_that_asks_to_remove_the_approval_may_drop_it() {
     assert!(!result.agent.flow_yaml.contains("id: confirm_search"));
     assert_eq!(mock.requests().len(), 1);
 }
+
+/// The retest's p2 turn 5, with a scripted model: a monthly 08:00 report, then "Add Vietnam
+/// and move the schedule to 9". The model's revision drops the whole brief, claims an approval
+/// step that is not there and leaves Vietnam out.
+const MONTHLY_JOB: &str = "Every month I want a CRM report for each country from our spreadsheet.";
+
+fn monthly_build_reply() -> String {
+    format!(
+        "This builds the monthly report.\nAgent name: CRM Report\n```yaml\n{SIMPLE_ANSWER}```\n\
+         Brief:\n- amount: five countries\n- style: no semicolons\n- source: the spreadsheet\n- other: customer emails never reach the AI\n"
+    )
+}
+
+fn forgetful_revision_reply() -> String {
+    format!(
+        "I kept the existing source files and approval step as requested.\n```yaml\n{}```\n\
+         Brief changes:\n- amount: remove\n- style: remove\n- source: remove\n- other: remove\n",
+        flow_titled("Countries report")
+    )
+}
+
+async fn monthly_agent(db: &Database, builder: &BuilderModel) -> Agent {
+    let request = BuildRequest { description: MONTHLY_JOB.into(), kind: Some(AgentKind::Task), ..Default::default() };
+    build_agent_with_model(db, builder, request, &|_| {}).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_revision_with_a_name_to_add_and_an_hour_keeps_the_brief_and_tells_the_truth() {
+    let db = Database::open_in_memory().unwrap();
+    let (mock, builder) = builder_replaying(vec![
+        monthly_build_reply(),
+        forgetful_revision_reply(),
+        // Asked once more for Vietnam, the model still leaves it out.
+        forgetful_revision_reply(),
+    ]);
+    let agent = monthly_agent(&db, &builder).await;
+    let items_before = saved_brief(&db, &agent.id).items;
+    assert!(items_before.len() >= 4, "{items_before:?}");
+    assert_eq!(db.list_triggers(Some(&agent.id)).unwrap()[0].cron_expression, "0 0 8 1 * *");
+
+    let result = revise_agent_with_model(
+        &db,
+        &builder,
+        &agent.id,
+        "Add Vietnam to the countries and move the schedule to 9 in the morning.",
+        &|_| {},
+    )
+    .await
+    .unwrap();
+
+    // The monthly date stays, the hour moves.
+    assert_eq!(db.list_triggers(Some(&agent.id)).unwrap()[0].cron_expression, "0 0 9 1 * *");
+    // Nothing the person asked for earlier is gone from the brief.
+    let items_after = saved_brief(&db, &agent.id).items;
+    for item in &items_before {
+        if item.key != "schedule" {
+            assert!(items_after.contains(item), "{} was lost: {items_after:?}", item.key);
+        }
+    }
+    assert!(items_after.iter().any(|item| item.key == "schedule" && item.text.contains("09:00")), "{items_after:?}");
+    assert!(!result.explanation.contains("removed"), "{}", result.explanation);
+    // The reply says what is so.
+    assert!(!result.explanation.contains("approval step as requested"), "{}", result.explanation);
+    assert!(result.explanation.contains("This agent has no approval step."), "{}", result.explanation);
+    assert!(result.explanation.contains("I could not add Vietnam"), "{}", result.explanation);
+    assert!(result.explanation.contains("saved as `0 0 9 1 * *`"), "{}", result.explanation);
+    // The model was asked once more, with the name.
+    assert_eq!(mock.requests().len(), 3);
+    assert!(mock.requests()[2].messages.last().unwrap().text().contains("add Vietnam"));
+}
+
+#[tokio::test]
+async fn a_name_the_second_try_adds_is_not_reported_missing() {
+    let db = Database::open_in_memory().unwrap();
+    let with_vietnam = format!(
+        "Vietnam is in the countries now.\n```yaml\n{}```\n",
+        flow_titled("Countries report, Vietnam included")
+    );
+    let (_mock, builder) = builder_replaying(vec![monthly_build_reply(), forgetful_revision_reply(), with_vietnam]);
+    let agent = monthly_agent(&db, &builder).await;
+
+    let result =
+        revise_agent_with_model(&db, &builder, &agent.id, "Add Vietnam to the countries", &|_| {}).await.unwrap();
+
+    assert!(db.get_agent(&agent.id).unwrap().flow_yaml.contains("Vietnam included"));
+    assert!(!result.explanation.contains("could not add"), "{}", result.explanation);
+    assert!(result.explanation.contains("Vietnam is in the countries now."), "{}", result.explanation);
+    assert_eq!(saved_brief(&db, &agent.id).items.iter().filter(|item| item.key != "schedule").count(), 4);
+}
+
+const CUSTOMER_SENTENCE: &str = "Write your reply in the same language as the customer's message: English if they write English, Indonesian if they write Indonesian, and so on.";
+
+/// The retest found the chatbot's language sentence in a report agent's prompt. A model that
+/// copies it from the guide leaves nothing of it in the saved agent, and the guide itself
+/// says it is for chatbots only.
+#[tokio::test]
+async fn a_report_agent_has_no_customer_sentence_in_its_prompt() {
+    let db = Database::open_in_memory().unwrap();
+    let leaky = SIMPLE_ANSWER.replace(
+        "You answer clearly in at most three sentences.",
+        &format!("You write the monthly report. {CUSTOMER_SENTENCE}"),
+    );
+    let reply = format!("This builds the monthly report.\nAgent name: CRM Report\n```yaml\n{leaky}```\n");
+    let (mock, builder) = builder_replaying(vec![reply]);
+
+    let agent = monthly_agent(&db, &builder).await;
+
+    assert!(agent.flow_yaml.contains("You write the monthly report."), "{}", agent.flow_yaml);
+    assert!(!agent.flow_yaml.contains("customer"), "{}", agent.flow_yaml);
+    let system = mock.requests()[0].messages[0].text();
+    assert!(system.contains("In a chatbot only"), "the guide limits the sentence to chatbots");
+}
+
+/// The draft whose SQL passes every static check and fails when DuckDB binds it: sent back with
+/// DuckDB's own words, fixed by the second draft. Needs the duckdb plugin installed on this
+/// computer (as the app has it) and node; skipped elsewhere. No model is called: the mock replays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sql_error_only_duckdb_finds_goes_back_to_the_model_before_the_agent_is_ready() {
+    let plugin = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join(".local/share/com.graphrt.desktop/plugins/duckdb");
+    if !plugin.join("graphrt-plugin.json").is_file()
+        || std::process::Command::new("node").arg("--version").output().is_err()
+    {
+        eprintln!("the duckdb plugin or node is not installed here: skipped");
+        return;
+    }
+    let rig = crate::plugins::tests::Fixture::new();
+    rig.service.link_project_plugin(&plugin).await.unwrap();
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    rig.service.activate();
+
+    let data = tempfile::tempdir().unwrap();
+    let csv = data.path().join("sales-by-country.csv");
+    std::fs::write(&csv, "Country,DF,GMV\nID,a,10.5\nVN,b,20\n").unwrap();
+    let draft = |sql: &str| {
+        format!(
+            "This counts sales per country.\nAgent name: Country Sales\n```yaml\n\
+version: \"1\"\nname: country-sales\ngraph:\n  nodes:\n    - id: start\n      type: start\n      variables:\n        \
+- {{ variable: sales_by_country, type: file, required: true, label: Sales by country CSV }}\n    - id: numbers\n      \
+type: duckdb.query\n      title: Count sales\n      tables:\n        sales: {{ path: \"uploads/{{{{#start.sales_by_country#}}}}\" }}\n      \
+queries:\n        - {{ name: per_country, sql: \"SELECT Country, DF, sum(GMV) AS gmv FROM sales GROUP BY Country, DF\" }}\n        \
+- {{ name: per_df, sql: \"SELECT DF, count(*) AS n FROM sales GROUP BY DF\" }}\n      sql: \"{sql}\"\n    - id: end\n      \
+type: end\n      outputs:\n        - {{ variable: rows, value_selector: [numbers, data] }}\n  edges:\n    - {{ source: start, target: numbers }}\n    \
+- {{ source: numbers, target: end }}\n```\n"
+        )
+    };
+    let (mock, builder) = builder_replaying(vec![
+        draft("SELECT DF, gmv, n FROM per_country CROSS JOIN per_df"),
+        draft("SELECT per_country.Country, per_country.DF, gmv, n FROM per_country JOIN per_df ON per_country.DF = per_df.DF"),
+    ]);
+    let db = Database::open_in_memory().unwrap();
+    let request = BuildRequest {
+        description: "Count sales per country from my CSV".into(),
+        kind: Some(AgentKind::Task),
+        example_files: vec![csv.display().to_string()],
+    };
+
+    let agent = build_agent_with_model(&db, &builder, request, &|_| {}).await.unwrap();
+    crate::plugins::active::publish(None);
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2, "the first draft was sent back once");
+    let repair = requests[1].messages.last().unwrap().text();
+    assert!(repair.contains("Ambiguous reference to column name"), "{repair}");
+    assert!(repair.contains("`numbers`"), "{repair}");
+    assert!(agent.flow_yaml.contains("per_country.DF = per_df.DF"), "{}", agent.flow_yaml);
+}

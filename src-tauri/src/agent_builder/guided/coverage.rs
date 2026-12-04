@@ -351,6 +351,9 @@ pub(super) fn schedule_in_words(description: &str) -> Option<Schedule> {
     Some(Schedule { repeat, hour })
 }
 
+/// Words that may stand between an hour and its part of the day: "9 in the morning", "9 di pagi hari".
+const PART_OF_DAY_FILLERS: &[&str] = &["in", "the", "of", "di", "pada", "hari", "o", "clock"];
+
 /// Words before an hour of the day: "jam 10", "pukul 7", "at 10".
 const CLOCK_WORDS: &[&str] = &["jam", "pukul", "at"];
 
@@ -364,7 +367,6 @@ pub(super) fn clock_hour(text: &str) -> Option<u8> {
     let words = words(text);
     for (index, word) in words.iter().enumerate() {
         let next = words.get(index + 1).map(String::as_str);
-        let after_next = words.get(index + 2).map(String::as_str);
         // "10am", "3pm"
         for (suffix, is_afternoon) in [("am", false), ("pm", true)] {
             if let Some(number) = word.strip_suffix(suffix).and_then(|digits| digits.parse::<u8>().ok()) {
@@ -382,12 +384,13 @@ pub(super) fn clock_hour(text: &str) -> Option<u8> {
         // "17:30" or "07.30" (split into "17", "30"), with or without "jam"/"at" before it.
         let has_minutes = next.is_some_and(|minutes| minutes.len() == 2 && minutes.parse::<u8>().is_ok_and(|m| m < 60))
             && text_has_clock_separator(text, word, next.unwrap_or_default());
-        // The part of the day after the number: "10 pagi", "7 malam", "3 pm".
-        let part_of_day = if has_minutes { after_next } else { next };
+        // The part of the day after the number: "10 pagi", "7 malam", "3 pm", "9 in the morning".
+        let after_number = &words[(index + 1 + usize::from(has_minutes)).min(words.len())..];
+        let part_of_day = after_number.iter().map(String::as_str).find(|word| !PART_OF_DAY_FILLERS.contains(word));
         let shifts_to_afternoon = match part_of_day {
-            Some("pm" | "sore" | "malam") => Some(true),
+            Some("pm" | "sore" | "malam" | "afternoon" | "evening" | "night") => Some(true),
             Some("siang") => Some(number < 11),
-            Some("am" | "pagi") => Some(false),
+            Some("am" | "pagi" | "morning") => Some(false),
             _ => None,
         };
         if let Some(is_afternoon) = shifts_to_afternoon.filter(|_| number <= 12) {
@@ -667,6 +670,10 @@ mod tests {
         assert_eq!(clock_hour("at 12 am"), Some(0));
         assert_eq!(clock_hour("at 12 pm"), Some(12));
         assert_eq!(clock_hour("10am"), Some(10));
+        assert_eq!(clock_hour("move the schedule to 9 in the morning"), Some(9));
+        assert_eq!(clock_hour("run it at 7 in the evening"), Some(19));
+        assert_eq!(clock_hour("pindahkan ke jam 9 pagi"), Some(9));
+        assert_eq!(clock_hour("scrape 10 in the cafes"), None);
         assert_eq!(clock_hour("scrape 10 bisnis"), None);
         assert_eq!(clock_hour("every hour"), None);
         assert_eq!(clock_hour("Setiap jam"), None);

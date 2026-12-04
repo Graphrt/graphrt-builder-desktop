@@ -1,0 +1,105 @@
+use super::*;
+use crate::agent_builder::language::Language::{English, Indonesian};
+use crate::flow::summarize_flow;
+
+const WITH_APPROVAL: &str = include_str!("../../../fixtures/flows/approval_loop.yaml");
+const WITHOUT_APPROVAL: &str = include_str!("../../../fixtures/flows/simple_answer.yaml");
+
+fn facts(before: &str, after: &str, instruction: &str) -> ChangeFacts {
+    ChangeFacts::of_change(
+        &summarize_flow(before).unwrap(),
+        &summarize_flow(after).unwrap(),
+        before,
+        after,
+        instruction,
+    )
+}
+
+#[test]
+fn a_build_that_says_to_approve_first_but_has_no_approval_step_says_so() {
+    let facts = ChangeFacts::of_build(&summarize_flow(WITHOUT_APPROVAL).unwrap());
+    let said = "Agent ini membuat ringkasan. Hasilnya untuk Anda lihat dan setujui dulu sebelum apa pun dikirim.\nQuestions:\n- Kirim lewat apa?";
+    let reply = explanation_matching(said, &facts, Indonesian);
+    assert!(!reply.contains("setujui dulu"), "{reply}");
+    assert!(reply.contains("Agent ini belum punya langkah persetujuan."), "{reply}");
+    assert!(reply.contains("Agent ini membuat ringkasan."), "{reply}");
+    assert!(reply.ends_with("Questions:\n- Kirim lewat apa?"), "the questions stay last: {reply}");
+}
+
+#[test]
+fn a_reply_that_matches_the_document_is_left_alone() {
+    let build = ChangeFacts::of_build(&summarize_flow(WITH_APPROVAL).unwrap());
+    let said = "It asks for your approval before each message.";
+    assert_eq!(explanation_matching(said, &build, English), said);
+    let none = ChangeFacts::of_build(&summarize_flow(WITHOUT_APPROVAL).unwrap());
+    let no_approval = "This agent has no approval step. It answers once.";
+    assert_eq!(explanation_matching(no_approval, &none, English), no_approval);
+}
+
+#[test]
+fn removing_an_approval_that_is_still_there_is_not_claimed() {
+    let facts = facts(WITH_APPROVAL, WITH_APPROVAL, "write the texts in English");
+    let said = "I removed the approval step. The texts are in English.";
+    let reply = explanation_matching(said, &facts, English);
+    assert!(!reply.contains("removed the approval"), "{reply}");
+    assert!(reply.contains("The approval step was not removed; it is still there."), "{reply}");
+    assert!(reply.contains("The texts are in English."), "{reply}");
+}
+
+#[test]
+fn a_removed_approval_may_be_said_and_an_added_one_too() {
+    let removed = facts(WITH_APPROVAL, WITHOUT_APPROVAL, "no need to ask me");
+    let said = "I removed the approval step.";
+    assert_eq!(explanation_matching(said, &removed, English), said);
+    let added = facts(WITHOUT_APPROVAL, WITH_APPROVAL, "ask me before sending");
+    let said = "I added an approval step.";
+    assert_eq!(explanation_matching(said, &added, English), said);
+}
+
+#[test]
+fn an_approval_added_twice_over_is_not_claimed_when_it_was_already_there() {
+    let facts = facts(WITH_APPROVAL, WITH_APPROVAL, "make the offer shorter");
+    let reply = explanation_matching("I added an approval step.", &facts, English);
+    assert_eq!(reply, "The approval step was already there; none was added.");
+}
+
+#[test]
+fn a_name_asked_to_add_that_is_not_in_the_document_is_said_plainly() {
+    let doc = WITH_APPROVAL;
+    let facts = facts(doc, doc, "Add Vietnam to the countries and move the schedule to 9 in the morning.");
+    assert_eq!(facts.missing_names, vec!["Vietnam".to_owned()]);
+    let said = "I also kept the existing source files as requested. Vietnam is added to the countries.";
+    let reply = explanation_matching(said, &facts, English);
+    assert!(!reply.contains("Vietnam is added"), "{reply}");
+    assert!(reply.contains("I also kept the existing source files as requested."), "{reply}");
+    assert!(reply.contains("I could not add Vietnam"), "{reply}");
+}
+
+#[test]
+fn a_name_that_reached_the_document_is_not_missing() {
+    let after = WITH_APPROVAL.replace("Find cafes on Google Maps", "Find cafes in Vietnam");
+    assert!(facts(WITH_APPROVAL, &after, "Add Vietnam to the countries").missing_names.is_empty());
+    // Already there before the change: nothing to add.
+    assert!(facts(&after, &after, "Add Vietnam").missing_names.is_empty());
+}
+
+#[test]
+fn only_capitalised_names_after_add_are_expected_in_the_document() {
+    let names = |text: &str| requested_names(text);
+    assert_eq!(names("Add Vietnam to the countries"), ["Vietnam"]);
+    assert_eq!(names("tolong tambahkan Thailand dan Vietnam ke daftar negara"), ["Thailand", "Vietnam"]);
+    assert_eq!(names("add the phone number to the result"), Vec::<String>::new());
+    assert_eq!(names("Add a column, Region, to the table"), ["Region"]);
+    assert_eq!(names("write it in English"), Vec::<String>::new());
+}
+
+#[test]
+fn removed_or_added_steps_are_claimed_only_when_there_were_some() {
+    let same = facts(WITH_APPROVAL, WITH_APPROVAL, "make it shorter");
+    let reply = explanation_matching("I removed a step. I made the offer shorter.", &same, English);
+    assert!(reply.contains("No step was removed.") && reply.contains("I made the offer shorter."), "{reply}");
+    assert!(!reply.contains("I removed a step"), "{reply}");
+    let trimmed = facts(WITH_APPROVAL, WITHOUT_APPROVAL, "drop the cafes");
+    let said = "I removed a step.";
+    assert_eq!(explanation_matching(said, &trimmed, English), said);
+}

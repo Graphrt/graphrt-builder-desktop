@@ -217,7 +217,11 @@ pub(super) fn add_block_coverage(flow_yaml: String) -> String {
         }
         // The app's own line, written before: `whole_response` turns its `names` into the whole
         // `data` on the next round, so the check above no longer sees it and it was added again.
-        if Json::Array(messages.clone()).to_string().contains(COVERAGE_LINE_START) {
+        // A model that rewrote the line a little ("none left out") counts as having it.
+        let written = Json::Array(messages.clone()).to_string().to_lowercase();
+        if written.contains(&COVERAGE_LINE_START.to_lowercase())
+            || (written.contains("one entry for each") && written.contains("none left out"))
+        {
             continue;
         }
         let line = format!("{COVERAGE_LINE_START}{COVERAGE_LINE_REST}{names}");

@@ -120,7 +120,9 @@ pub(super) fn revision_request(
     format!(
         "This is the agent's current plan:\n{current_plan_json}\n\n{notes}Change it as follows, and change nothing \
          else:\n<<<\n{instruction}\n>>>\n\nReply with the complete updated plan as JSON. In \"summary\", say in one \
-         short sentence what the agent does now.\n\n{}",
+         short sentence what the agent does now. Leave \"no_change\" empty when you made the change. When the \
+         change cannot be made with these steps, or asks for something the agent should not do, make no change: \
+         repeat the current plan and write one short sentence in \"no_change\" saying what cannot be done and why.\n\n{}",
         language.plan_line()
     )
 }
