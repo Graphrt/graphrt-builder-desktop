@@ -39,4 +39,17 @@ describe('useAgentRevisions', () => {
     expect(onAgentChanged).toHaveBeenCalledWith(1)
     expect(consoleError).not.toHaveBeenCalled()
   })
+
+  it('offers no Undo for an answer that saved no version', async () => {
+    builderMock.reviseAgent.mockResolvedValue({ agent: { currentVersion: 1 }, summary: 'No changes made', changedStepIds: [], explanation: 'It holds the places.' } as unknown as RevisionResult)
+    const onAgentChanged = vi.fn().mockResolvedValue(undefined)
+    const { result } = renderHook(() => useAgentRevisions({ agentId: 'maps-leads', currentVersion: 1, onAgentChanged }))
+
+    await act(async () => {
+      await result.current.sendChangeRequest('what is this file for?')
+    })
+
+    expect(result.current.exchanges[0]?.status).toBe('done')
+    expect(result.current.latestRevision).toBeNull()
+  })
 })

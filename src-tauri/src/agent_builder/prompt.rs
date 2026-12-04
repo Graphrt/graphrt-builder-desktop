@@ -125,13 +125,22 @@ Agent name: <2 to 5 plain words naming the agent, written like a title for a per
 Cafe Offers in Bandar Lampung; never snake_case or kebab-case>
 ```yaml
 <the complete workflow document>
-```";
+```
+Brief:
+- <after the closing fence: one line per thing the person asked that the agent must keep doing on every run, `key: \
+text` in the person's words and language, with keys from: schedule (when it runs by itself), amount (how many \
+items), style (tone and what must differ between runs), source (where its data comes from), channel (how it sends \
+or delivers), other. Only what the request says; leave out a key it does not mention>";
 
 const REVISION_REPLY_FORMAT: &str = "\
 Start with one or two short sentences, in plain words for a non-programmer, saying what you changed (no \
 markdown); when the change leaves something open (which channel, a key a step needs), ask it there too. Then reply with the complete updated workflow document inside one ```yaml fence and nothing else. \
-Keep the ids of steps you do not change, and change only what the request needs. Existing model nodes keep their model unless \
-the request is about the model; new model nodes follow the model rule above.";
+Keep the ids of steps you do not change, and change only what the request needs: do not rewrite, rename, translate \
+or reorder anything the person did not mention, and keep their language settings as they are. Existing model nodes keep their model unless \
+the request is about the model; new model nodes follow the model rule above.\n\
+If the message is not an order to change the agent (a question, a complaint, or too unclear to tell what to \
+change), do not write a workflow document and change nothing: reply with `No change:` and then one to three short \
+sentences that answer it, or ask what they meant, in their language.";
 
 /// System prompt for drafting a new agent. `saved_secret_names` are the secrets the
 /// user saved in the app (names only, never values). A new agent trusts no hosts yet.

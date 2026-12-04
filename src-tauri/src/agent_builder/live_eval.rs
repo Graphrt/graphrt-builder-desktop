@@ -572,6 +572,7 @@ async fn full_document_build(db: &Database, builder: &BuilderModel, request: Bui
         job: &request.description,
         kept_approvals: &[],
         language: crate::agent_builder::language::detect(&request.description),
+        unchanged: None,
     };
     let draft = draft_until_valid(builder, messages, &|_| {}, "Drafting the steps", context).await?;
     db.create_agent(NewAgent {
