@@ -52,6 +52,7 @@ mod intent;
 mod keep;
 mod kind;
 mod language;
+mod leaked_text;
 mod live;
 #[cfg(test)]
 mod live_eval;
@@ -796,6 +797,8 @@ async fn draft_until_valid(
         let flow_yaml = whole_response::read_whole_responses(flow_yaml);
         // Plugin settings declared as the agent's own secrets would stop every run.
         let flow_yaml = unused_env::drop_unused_env(unused_env::tidy_plugin_fields(flow_yaml));
+        // A sentence the chatbot guide asks for does not belong in an agent with no customer.
+        let flow_yaml = leaked_text::drop_customer_language_from_other_agents(flow_yaml);
         // `type: file-input` and the like are graphrt's `file` / `file-list`.
         let flow_yaml = file_inputs::name_file_input_types(flow_yaml);
         // `row_format: object` and a column both hashed and dropped are mended without a repair round.

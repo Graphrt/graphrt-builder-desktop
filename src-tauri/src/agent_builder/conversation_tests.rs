@@ -402,3 +402,26 @@ async fn a_name_the_second_try_adds_is_not_reported_missing() {
     assert!(result.explanation.contains("Vietnam is in the countries now."), "{}", result.explanation);
     assert_eq!(saved_brief(&db, &agent.id).items.iter().filter(|item| item.key != "schedule").count(), 4);
 }
+
+const CUSTOMER_SENTENCE: &str = "Write your reply in the same language as the customer's message: English if they write English, Indonesian if they write Indonesian, and so on.";
+
+/// The retest found the chatbot's language sentence in a report agent's prompt. A model that
+/// copies it from the guide leaves nothing of it in the saved agent, and the guide itself
+/// says it is for chatbots only.
+#[tokio::test]
+async fn a_report_agent_has_no_customer_sentence_in_its_prompt() {
+    let db = Database::open_in_memory().unwrap();
+    let leaky = SIMPLE_ANSWER.replace(
+        "You answer clearly in at most three sentences.",
+        &format!("You write the monthly report. {CUSTOMER_SENTENCE}"),
+    );
+    let reply = format!("This builds the monthly report.\nAgent name: CRM Report\n```yaml\n{leaky}```\n");
+    let (mock, builder) = builder_replaying(vec![reply]);
+
+    let agent = monthly_agent(&db, &builder).await;
+
+    assert!(agent.flow_yaml.contains("You write the monthly report."), "{}", agent.flow_yaml);
+    assert!(!agent.flow_yaml.contains("customer"), "{}", agent.flow_yaml);
+    let system = mock.requests()[0].messages[0].text();
+    assert!(system.contains("In a chatbot only"), "the guide limits the sentence to chatbots");
+}
