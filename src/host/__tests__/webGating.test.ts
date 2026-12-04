@@ -3,7 +3,7 @@ import { setHostKindForTests } from '..'
 import { canHostShowSettingsSection, settingsSectionKeys } from '@/lib/settings'
 import { getCredentialStoreName, getCredentialStoreShortName } from '@/lib/platform'
 import { isConnectionsTabShown } from '@/pages/connections/connectionsTabs'
-import { canImportProjects } from '@/api/projects'
+import { canImportProjects, canPickProjectFolder } from '@/api/projects'
 import { isUpdaterAvailable } from '@/api/updates'
 import { pathsOfPageFiles, picksFilesInPage } from '@/api/fileDrop'
 import { offersProjectImport } from '@/api/projects'
@@ -46,14 +46,16 @@ describe('what Graphrt Studio hides (plan §5)', () => {
     expect(getCredentialStoreName('macos')).toBe('macOS Keychain')
   })
 
-  it('picks files in the page, never imports folders and never updates itself', () => {
+  it('picks files in the page, imports zips and links but no folders, and never updates itself', () => {
     setHostKindForTests('web')
     expect(picksFilesInPage()).toBe(true)
-    expect(canImportProjects()).toBe(false)
+    expect(canImportProjects()).toBe(true)
+    expect(canPickProjectFolder()).toBe(false)
     expect(isUpdaterAvailable()).toBe(false)
     setHostKindForTests('tauri')
     expect(picksFilesInPage()).toBe(false)
     expect(canImportProjects()).toBe(true)
+    expect(canPickProjectFolder()).toBe(true)
     expect(isUpdaterAvailable()).toBe(true)
   })
 
@@ -73,9 +75,9 @@ describe('what Graphrt Studio hides (plan §5)', () => {
     await expect(pathsOfPageFiles([new File(['x'], 'big.pdf')])).rejects.toMatchObject({ code: 'invalid_input', message: 'File too large' })
   })
 
-  it('offers Import everywhere but Studio', () => {
+  it('offers Import everywhere, Studio included', () => {
     setHostKindForTests('web')
-    expect(offersProjectImport()).toBe(false)
+    expect(offersProjectImport()).toBe(true)
     setHostKindForTests('sample')
     expect(offersProjectImport()).toBe(true)
   })

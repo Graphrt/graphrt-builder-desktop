@@ -8,11 +8,15 @@ import {
   cloneGithubProject,
   discardGithubProject,
   importProject,
+  importProjectZip,
   inspectProjectFolder,
   linkProjectPlugin,
   prepareProjectPluginEnvironment,
+  maxProjectZipBytes,
   pickProjectFolder,
 } from '@/api/projects'
+import type { GithubCloneOutcome } from '@/api/projectTypes'
+import { hostCan } from '@/host'
 import { notifyAgentsChanged } from '@/hooks/useAgents'
 import { useT } from '@/i18n'
 import { describeError } from '@/lib/agentDisplay'
@@ -30,12 +34,17 @@ import { canImport, runImport, type ProgressStep } from './import-project/import
  * repository (copied into the app's data folder), see what it makes and needs, approve its
  * plugins, import. The main workflow becomes an agent that keeps reading the folder before every
  * run (see `src-tauri/src/projects`).
+ *
+ * In Graphrt Studio there is no folder on the person's computer to read: the first step is an
+ * uploaded zip or a public GitHub link, which the team server unpacks into the team's workspace;
+ * the steps after it are the same.
  */
 export function ImportProjectPage() {
   const t = useT().projects
   const desktop = canImportProjects()
+  const studio = hostCan('fileUploads')
   const [stage, setStage] = useState<ImportStage>('folder')
-  const [sourceKind, setSourceKind] = useState<SourceKind>('folder')
+  const [sourceKind, setSourceKind] = useState<SourceKind>(studio ? 'zip' : 'folder')
   const [githubFields, setGithubFields] = useState<GithubFields>(emptyGithubFields)
   const [sourceBusy, setSourceBusy] = useState<SourceBusy>(null)
   const [cloningRepository, setCloningRepository] = useState<string | null>(null)
@@ -119,6 +128,19 @@ export function ImportProjectPage() {
     if (folder) await readNewProject(folder, null)
   }
 
+  /** What a copy (GitHub, zip) gave: the failure to show, or the folder to read in Check. */
+  async function useOutcome(outcome: GithubCloneOutcome, origin: GithubOrigin): Promise<void> {
+    if (outcome.status === 'failed') {
+      const failure = (studio && t.studioFailures[outcome.reason as keyof typeof t.studioFailures]) || t.githubFailures[outcome.reason]
+      setSourceFailure({ title: failure.title, hint: failure.hint, detail: outcome.detail })
+      setSourceBusy(null)
+      return
+    }
+    pendingCopy.current = outcome.folder
+    const read = await readNewProject(outcome.folder, origin)
+    if (!read) discardPendingCopy()
+  }
+
   async function cloneFromGithub() {
     const parsed = parseGithubRepository(githubFields.repository)
     setSourceFailure(null)
@@ -127,17 +149,34 @@ export function ImportProjectPage() {
     discardPendingCopy()
     try {
       const outcome = await cloneGithubProject(githubFields.repository, githubFields.branch, githubFields.subfolder)
-      if (outcome.status === 'failed') {
-        const failure = t.githubFailures[outcome.reason]
-        setSourceFailure({ title: failure.title, hint: failure.hint, detail: outcome.detail })
-        setSourceBusy(null)
-        return
-      }
-      pendingCopy.current = outcome.folder
-      const read = await readNewProject(outcome.folder, { repository: outcome.repository, branch: outcome.branch })
-      if (!read) discardPendingCopy()
+      await useOutcome(outcome, { repository: outcome.status === 'cloned' ? outcome.repository : '', branch: outcome.status === 'cloned' ? outcome.branch : null })
     } catch (cloneError) {
       setSourceFailure({ title: t.githubFailures.other.title, hint: t.githubFailures.other.hint, detail: describeError(cloneError) })
+      setSourceBusy(null)
+    } finally {
+      setCloningRepository(null)
+    }
+  }
+
+  /** Studio: checks the file, uploads it and has the server unpack it. */
+  async function importFromZip(file: File) {
+    setSourceFailure(null)
+    if (!/\.zip$/i.test(file.name)) {
+      setSourceFailure(t.zipNotZip)
+      return
+    }
+    if (file.size > maxProjectZipBytes) {
+      setSourceFailure(t.zipTooBig)
+      return
+    }
+    setCloningRepository(file.name)
+    setSourceBusy('uploading')
+    discardPendingCopy()
+    try {
+      const outcome = await importProjectZip(file)
+      await useOutcome(outcome, { repository: file.name, branch: null, zip: true })
+    } catch (uploadError) {
+      setSourceFailure({ title: t.zipFailedTitle, hint: describeError(uploadError) })
       setSourceBusy(null)
     } finally {
       setCloningRepository(null)
@@ -186,7 +225,7 @@ export function ImportProjectPage() {
   return (
     <AppShell agents={{ kind: 'list' }}>
       <PageFrame>
-        <PageTitleBlock title={t.title} subtitle={t.subtitle} />
+        <PageTitleBlock title={t.title} subtitle={studio ? t.subtitleStudio : t.subtitle} />
         <Card className="flex w-full max-w-[920px] flex-col gap-6 p-6 sm:p-8">
           <ImportStepper stage={stage} />
           {!desktop && (
@@ -211,7 +250,9 @@ export function ImportProjectPage() {
               cloningRepository={cloningRepository}
               failure={sourceFailure}
               disabled={!desktop}
+              studio={studio}
               onChooseFolder={() => void chooseFolder()}
+              onChooseZip={(file) => void importFromZip(file)}
               onCloneGithub={() => void cloneFromGithub()}
             />
           )}
@@ -251,7 +292,7 @@ export function ImportProjectPage() {
                   </span>
                   <div className="flex min-w-0 flex-col gap-2">
                     <span className="text-[16px] font-semibold">{t.doneTitle(agent.name)}</span>
-                    <span className="text-body">{githubOrigin ? t.doneBodyGithub : t.doneBody}</span>
+                    <span className="text-body">{studio ? t.doneBodyServerCopy : githubOrigin ? t.doneBodyGithub : t.doneBody}</span>
                     {credentialsMissing && <span className="text-ink-2">{t.credentialsStillMissing}</span>}
                     <div>
                       <LinkButton to={agentPath('testRun', agent.id)} className="!text-inverse">

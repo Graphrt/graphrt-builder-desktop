@@ -4,6 +4,7 @@ import { createBlankAgent } from '@/api/agents'
 import { offersProjectImport } from '@/api/projects'
 import { AppShell } from '@/components/layout'
 import { Icon, LogoMark, type IconName } from '@/components/ui'
+import { hostCan } from '@/host'
 import { messages } from '@/i18n'
 import { describeError } from '@/lib/agentDisplay'
 import { agentPath, builderTabParam, importProjectPath, routePaths } from '@/routes'
@@ -67,7 +68,7 @@ export function NewAgentChoicePage() {
         <ChoiceGrid>
           {offersProjectImport() && (
             <Link to={importProjectPath} className={cardClassName}>
-              <ChoiceCardBody icon="download" title={t.importTitle} description={t.importDescription} cue={t.importCue} />
+              <ChoiceCardBody icon="download" title={t.importTitle} description={hostCan('fileUploads') ? t.importDescriptionStudio : t.importDescription} cue={hostCan('fileUploads') ? t.importCueStudio : t.importCue} />
             </Link>
           )}
           <button type="button" onClick={() => void startFromScratch()} disabled={isMaking} className={cardClassName}>

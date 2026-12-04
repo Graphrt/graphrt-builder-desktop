@@ -117,18 +117,24 @@ export type GithubCloneFailure =
   | 'no_project'
   | 'network'
   | 'timed_out'
+  | 'archive_invalid'
+  | 'archive_unsafe'
+  | 'archive_too_large'
   | 'other'
 
-/** What "From GitHub" gives (backend `CloneOutcome`): the project folder of a fresh copy, or why not. */
 /** What giving back a GitHub copy did (`in_use`: an agent or plugin reads it, kept). */
 export type GithubDiscardOutcome = 'removed' | 'in_use' | 'not_a_copy'
 
+/**
+ * What "From GitHub" and "Upload zip" give (backend `CloneOutcome`): the project folder of a fresh
+ * copy, or why not.
+ */
 export type GithubCloneOutcome =
   | {
       status: 'cloned'
       /** The project folder in the app's data folder (the copy, or the folder inside it). */
       folder: string
-      /** "owner/repo". */
+      /** "owner/repo", or the zip's file name. */
       repository: string
       branch: string | null
     }

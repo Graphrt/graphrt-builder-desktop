@@ -399,6 +399,8 @@ macro_rules! for_each_command {
             commands::plugins::install_local_plugin,
             commands::projects::inspect_project_folder,
             commands::projects::clone_github_project,
+            commands::projects::download_github_project,
+            commands::projects::unpack_project_zip,
             commands::projects::discard_github_project,
             commands::projects::prepare_project_plugin_environment,
             commands::projects::link_project_plugin,
@@ -705,6 +707,7 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
         whatsapp_web,
         whatsapp_online,
         teams_online,
+        data_dir,
     })
 }
 

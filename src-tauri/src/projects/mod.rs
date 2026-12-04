@@ -23,6 +23,7 @@
 //! repository in the app's data folder; everything after "which folder" is the same. Copies
 //! that never became an agent are removed ([`github_cleanup`]).
 
+pub mod archive;
 pub mod config;
 pub mod env_file;
 pub mod github;
@@ -208,6 +209,27 @@ pub fn inspect(
     credentials: &CredentialStore,
     db: &Database,
 ) -> AppResult<ProjectSummary> {
+    inspect_for_host(folder, main, plugins, credentials, db, PROJECT_PLUGINS_RUN_HERE)
+}
+
+/// Whether the plugins a project brings may be installed and run by this program: the desktop
+/// app runs them on the person's own computer after they approved them; Graphrt Studio's server
+/// is shared by a team and never runs code that came in a zip or a repository.
+const PROJECT_PLUGINS_RUN_HERE: bool = cfg!(feature = "desktop");
+
+/// What a project plugin says where it cannot be used (Graphrt Studio).
+const PROJECT_PLUGIN_NOT_HERE: &str = "plugins that come with a project run only in the Graphrt Desktop app, not in \
+     Graphrt Studio: import this project in the Desktop app, or use a catalog plugin";
+
+/// [`inspect`] with the host's rule for project plugins spelled out.
+pub(crate) fn inspect_for_host(
+    folder: &str,
+    main: Option<&str>,
+    plugins: &PluginService,
+    credentials: &CredentialStore,
+    db: &Database,
+    project_plugins_run_here: bool,
+) -> AppResult<ProjectSummary> {
     let root = project_root(folder)?;
     let config = config::find(&root)?;
     let found = workflows::find_workflows(&root, &workflow_folders(&root, config.as_ref()))?;
@@ -272,6 +294,11 @@ pub fn inspect(
     let document_refs: Vec<&Json> = documents.iter().collect();
     let used_plugins = plugins_used(&document_refs);
     summary.plugins = project_plugins(&root, config.as_ref(), &used_plugins, plugins);
+    if !project_plugins_run_here {
+        for plugin in &mut summary.plugins {
+            plugin.problem = Some(PROJECT_PLUGIN_NOT_HERE.to_owned());
+        }
+    }
     for plugin in summary.plugins.iter().filter(|plugin| plugin.used) {
         if let Some(problem) = &plugin.problem {
             summary.problems.push(format!("Plugin {}: {problem}", plugin.name));

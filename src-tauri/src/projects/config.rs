@@ -115,7 +115,54 @@ pub fn find(folder: &Path) -> AppResult<Option<ProjectConfig>> {
     }
     let text = std::fs::read_to_string(&path)
         .map_err(|error| AppError::InvalidInput(format!("{file_name} could not be read ({error})")))?;
-    parse(&text, &file_name, folder, home_dir().as_deref()).map(Some)
+    let mut config = parse(&text, &file_name, folder, home_dir().as_deref())?;
+    if !cfg!(feature = "desktop") {
+        config.confine_to(folder)?;
+    }
+    Ok(Some(config))
+}
+
+impl ProjectConfig {
+    /// For Graphrt Studio, whose server is shared and holds other people's files: a project from a
+    /// zip or a repository may only name folders inside itself, and the server never reads a
+    /// credential file it names or hands plugins paths it names.
+    ///
+    /// - `plugins` and `workflows` must be folders inside `root` (a `..` part, an absolute path
+    ///   elsewhere or `~` is refused, in plain words);
+    /// - `env_file` is dropped (the keys are entered in Connections);
+    /// - `plugin_env` is dropped and listed with the settings the app does not apply.
+    ///
+    /// # Errors
+    /// `InvalidInput` naming the setting that points outside the project.
+    pub fn confine_to(&mut self, root: &Path) -> AppResult<()> {
+        let inside = |path: &Path| {
+            path.starts_with(root) && path.components().all(|part| !matches!(part, std::path::Component::ParentDir))
+        };
+        let outside = |setting: &str, path: &Path| {
+            AppError::InvalidInput(format!(
+                "{} sets `{setting}` to {}, which is outside the project folder: in Graphrt Studio a project can only \
+                 name folders inside itself",
+                self.file_name,
+                path.display()
+            ))
+        };
+        for dir in &self.plugin_dirs {
+            if !inside(dir) {
+                return Err(outside("plugins", dir));
+            }
+        }
+        if let Some(folder) = &self.workflows {
+            if !inside(folder) {
+                return Err(outside("workflows", folder));
+            }
+        }
+        self.env_file = None;
+        if !self.plugin_env.is_empty() {
+            self.plugin_env = PluginEnv::default();
+            self.unused_keys.push("plugin_env".to_owned());
+        }
+        Ok(())
+    }
 }
 
 /// Parses a project config whose relative paths are read against `base`.
@@ -250,6 +297,33 @@ mod tests {
 
     fn parse_text(text: &str) -> AppResult<ProjectConfig> {
         parse(text, "graphrt.yaml", Path::new("/work/shop"), Some(Path::new("/home/me")))
+    }
+
+    #[test]
+    fn studio_keeps_a_project_to_its_own_folder() {
+        let root = Path::new("/work/shop");
+        let mut inside = parse_text(
+            "plugins: [plugins, ./more]\nworkflows: flows\nenv_file: .env\nplugin_env:\n  x:\n    A: /etc\n",
+        )
+        .unwrap();
+        assert!(inside.env_file.is_some() && !inside.plugin_env.is_empty());
+        inside.confine_to(root).unwrap();
+        assert!(inside.env_file.is_none(), "a credential file is never read on the server");
+        assert!(inside.plugin_env.is_empty() && inside.unused_keys == ["plugin_env"]);
+        assert_eq!(inside.workflows.as_deref(), Some(Path::new("/work/shop/flows")));
+
+        for text in [
+            "plugins: [../other]\n",
+            "plugins: [/data/studio-files]\n",
+            "plugins: [~/plugins]\n",
+            "workflows: ../../data\n",
+            "workflows: /etc\n",
+            "workflows: a/../../b\n",
+        ] {
+            let mut config = parse_text(text).unwrap();
+            let error = config.confine_to(root).unwrap_err().to_string();
+            assert!(error.contains("outside the project folder"), "{text}: {error}");
+        }
     }
 
     #[test]

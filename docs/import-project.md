@@ -1,4 +1,4 @@
-# Import a Graphrt project from a folder or GitHub
+# Import a Graphrt project from a folder, GitHub or a zip
 
 A project made with the `graphrt` CLI (a `graphrt.yaml`, workflow files, prompt files and its own
 plugins) can become an agent: **Home › Agents › Import**.
@@ -61,6 +61,35 @@ A copy an agent or an installed plugin reads from is never removed.
 
 The agent reads its copy like any project folder. To use newer changes from GitHub, import the
 project again.
+
+## In Graphrt Studio: a zip or a public GitHub link
+
+The Studio server has no folder of the person to read, so *Import* there has two tabs: *Upload zip*
+and *From GitHub*. Both end in the same Check and Import steps; the server unpacks the project into
+a new folder of the team's workspace (`<data>/projects/uploaded/` and `<data>/projects/github/`)
+and the agent reads that copy before every run. Only people who may build (operators) can use it.
+
+- **Upload zip**: `POST /files`, then `unpack_project_zip`. **From GitHub**: `download_github_project`
+  downloads the zip of a **public** repository from `https://github.com/<owner>/<repo>/archive/...`
+  (the only host asked; a redirect may only go to `codeload.github.com`; public addresses only, at
+  most 100 MB, two minutes) and unpacks it the same way. Private repositories are not supported: the
+  page tells people to download the zip from GitHub and upload it. Studio never asks for a token.
+- **Safe unpacking** (`src-tauri/src/projects/archive.rs`): every name is checked before anything is
+  written. A name with `..`, an absolute path, a drive letter, `:` or NUL refuses the whole archive;
+  links and device files refuse it; a name used twice (or a file where a folder is needed) refuses
+  it; files are made new, without the archive's permissions (nothing becomes executable);
+  `__MACOSX/`, `.DS_Store` and `.git/` are left out. Limits: 100 MB zipped, 300 MB unpacked, 100 MB
+  per file, 10,000 files, 32 folders deep, counted from what is written, not from the sizes the
+  archive declares. A refused archive leaves no folder behind.
+- **Nothing from the project runs on the server.** Plugins that come with a project are refused
+  ("run only in the Graphrt Desktop app"); `env_file` is dropped (no credential file is read) and
+  `plugin_env` is dropped (listed with the settings the app does not apply); `plugins:` and
+  `workflows:` of graphrt.yaml must name folders inside the project. Workflow files and prompt files
+  already had to stay inside the project folder. The project's steps run like those of any agent.
+- **The server rewrites the paths** the page sends: the zip must be in the person's own upload
+  folder, and the folder handed back to Check, Import and Discard must be inside `<data>/projects`.
+- **Cleanup**: a copy that never became an agent is given back when the page is left, and copies
+  older than a day that no agent uses are removed at the next start (both copy folders).
 
 ## The folder stays the source
 

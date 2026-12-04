@@ -2,26 +2,36 @@ import { callBackend, hasRealBackend } from './client'
 import type { InstalledPlugin } from './pluginTypes'
 import type { AgentProject, EnvFileResult, GithubCloneOutcome, GithubDiscardOutcome, PreparedEnvironment, ProjectSummary } from './projectTypes'
 import type { Agent } from './types'
+import { pathsOfPageFiles } from './fileDrop'
 import { getHost, hostCan } from '@/host'
 
 /**
- * Import a Graphrt project from a folder (Home › Agents › Import). Desktop app only: the
- * browser preview has no folders to read.
+ * Import a Graphrt project (Home › Agents › Import). The desktop app reads a folder on the
+ * computer (or copies a GitHub repository with git); Graphrt Studio has no folder of the person
+ * to read, so the project arrives as an uploaded zip or a public GitHub link and the team
+ * server unpacks it into the team's workspace.
  */
 
-/** Whether importing a project is possible here (the desktop app: Studio has no folders of the person to read). */
+/** Whether importing a project is possible here: the desktop app, or Studio (zip and GitHub link). */
 export function canImportProjects(): boolean {
+  return hasRealBackend() && (hostCan('nativeFileDialogs') || hostCan('fileUploads'))
+}
+
+/** Whether the person can choose a folder of projects on their computer (the desktop app only). */
+export function canPickProjectFolder(): boolean {
   return hasRealBackend() && hostCan('nativeFileDialogs')
 }
 
 /**
- * Whether screens offer "Import" at all: not in Studio, where the person's files arrive as
- * uploads and there is no project folder to read. The browser preview offers it (it explains
- * that importing works in the desktop app).
+ * Whether screens offer "Import" at all: everywhere. The browser preview offers it too (the page
+ * explains that importing works in the desktop app or Studio).
  */
 export function offersProjectImport(): boolean {
-  return !hostCan('fileUploads')
+  return true
 }
+
+/** The largest zip Studio takes, in bytes (the server's upload limit; the page says so before uploading). */
+export const maxProjectZipBytes = 100 * 1024 * 1024
 
 /**
  * Opens the system picker for the project folder.
@@ -43,7 +53,22 @@ export async function pickProjectFolder(title: string): Promise<string | null> {
  * @param subfolder - The project's folder inside the repository (empty: the top)
  */
 export function cloneGithubProject(repository: string, branch: string, subfolder: string): Promise<GithubCloneOutcome> {
-  return callBackend('clone_github_project', { repository, branch: branch.trim() || null, subfolder: subfolder.trim() || null })
+  // Studio's server has no git and no GitHub sign-in: it downloads the zip of a public repository.
+  const command = hostCan('fileUploads') ? 'download_github_project' : 'clone_github_project'
+  return callBackend(command, { repository, branch: branch.trim() || null, subfolder: subfolder.trim() || null })
+}
+
+/**
+ * Studio: uploads the zip the person picked and has the server unpack it into the team's
+ * workspace (nothing in it runs). The folder it gives goes to {@link inspectProjectFolder} like
+ * a chosen one.
+ *
+ * @throws BackendError - when the upload fails
+ */
+export async function importProjectZip(file: File): Promise<GithubCloneOutcome> {
+  const [path] = await pathsOfPageFiles([file])
+  if (!path) throw { code: 'internal', message: `The Studio server did not take ${file.name}` }
+  return callBackend('unpack_project_zip', { path })
 }
 
 /**
@@ -90,8 +115,8 @@ export function useProjectEnvFile(folder: string, main: string): Promise<EnvFile
 
 /** The project of an imported agent; null for other agents (and in the browser preview). */
 export async function getAgentProject(agentId: string): Promise<AgentProject | null> {
-  // Studio imports no folders, so no agent has a project there.
-  if (!canImportProjects()) return null
+  // The project card is about a folder on this computer: Studio's agents keep their copy on the team server.
+  if (!canPickProjectFolder()) return null
   return callBackend('get_agent_project', { agentId })
 }
 

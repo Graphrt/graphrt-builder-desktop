@@ -115,8 +115,9 @@ pub fn sweep_orphans(projects_dir: &Path, in_use: &[PathBuf], cutoff: SystemTime
 /// Start-up: [`sweep_orphans`] with [`ORPHAN_AGE`]. Removes nothing when the agents or the
 /// plugin links cannot be read.
 pub fn sweep_at_startup(app_data_dir: &Path, db: &Database, plugins: &PluginService) {
-    let projects_dir = app_data_dir.join(super::github::GITHUB_PROJECTS_DIR);
-    if !projects_dir.is_dir() {
+    let folders: Vec<PathBuf> =
+        super::github::PROJECT_COPY_DIRS.iter().map(|dir| app_data_dir.join(dir)).filter(|dir| dir.is_dir()).collect();
+    if folders.is_empty() {
         return;
     }
     let in_use = match folders_in_use(db, plugins) {
@@ -127,10 +128,21 @@ pub fn sweep_at_startup(app_data_dir: &Path, db: &Database, plugins: &PluginServ
         }
     };
     let cutoff = SystemTime::now().checked_sub(ORPHAN_AGE).unwrap_or(SystemTime::UNIX_EPOCH);
-    let removed = sweep_orphans(&projects_dir, &in_use, cutoff);
+    let removed: usize = folders.iter().map(|projects_dir| sweep_orphans(projects_dir, &in_use, cutoff)).sum();
     if removed > 0 {
         log::info!("github import: removed {removed} old copies no agent uses");
     }
+}
+
+/// [`discard_copy`] for the copies of every source (GitHub, uploaded zip) under `app_data_dir`.
+pub fn discard_any_copy(app_data_dir: &Path, folder: &Path, in_use: &[PathBuf]) -> DiscardOutcome {
+    for dir in super::github::PROJECT_COPY_DIRS {
+        match discard_copy(&app_data_dir.join(dir), folder, in_use) {
+            DiscardOutcome::NotACopy => {}
+            decided => return decided,
+        }
+    }
+    DiscardOutcome::NotACopy
 }
 
 #[cfg(test)]

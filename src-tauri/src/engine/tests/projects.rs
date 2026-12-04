@@ -18,6 +18,7 @@ fn system_prompt(request: &ChatRequest) -> String {
         .join("\n")
 }
 
+#[cfg_attr(not(feature = "desktop"), ignore = "project plugins and credential files are refused in Studio builds")]
 #[tokio::test]
 async fn an_imported_project_runs_its_plugin_sub_workflow_and_current_rules() {
     if std::process::Command::new("python3").arg("--version").output().is_err() {
@@ -56,6 +57,7 @@ async fn an_imported_project_runs_its_plugin_sub_workflow_and_current_rules() {
 
 /// `plugin_env` of graphrt.yaml names the sales file the project's plugin reads: the run uses
 /// it, a `./` path is read against the project folder, and nothing of it stays for later runs.
+#[cfg_attr(not(feature = "desktop"), ignore = "project plugins and credential files are refused in Studio builds")]
 #[tokio::test]
 async fn plugin_env_of_the_project_reaches_its_plugin_for_its_runs_only() {
     if std::process::Command::new("python3").arg("--version").output().is_err() {

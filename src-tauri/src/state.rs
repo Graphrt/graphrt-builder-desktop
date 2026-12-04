@@ -52,4 +52,6 @@ pub struct AppState {
     /// WhatsApp Business of chatbots that run online.
     pub whatsapp_online: Arc<crate::conversations::channels::whatsapp_online::WhatsAppOnlineService>,
     pub teams_online: Arc<crate::conversations::channels::teams_online::TeamsOnlineService>,
+    /// The folder of the data: where project copies (GitHub, uploaded zips) are made.
+    pub data_dir: std::path::PathBuf,
 }

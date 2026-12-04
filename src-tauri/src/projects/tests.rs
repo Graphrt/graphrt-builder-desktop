@@ -39,6 +39,7 @@ fn text(path: &Path) -> String {
 
 const MAIN: &str = "workflows/monthly.yaml";
 
+#[cfg_attr(not(feature = "desktop"), ignore = "project plugins and credential files are refused in Studio builds")]
 #[test]
 fn inspect_says_what_the_import_makes_and_needs() {
     let (_parent, root) = corner_shop();
@@ -145,6 +146,7 @@ fn with_environment(root: &Path) {
     std::fs::write(root.join("src/shop/__pycache__/__init__.cpython-312.pyc"), "cache").unwrap();
 }
 
+#[cfg_attr(not(feature = "desktop"), ignore = "project plugins and credential files are refused in Studio builds")]
 #[test]
 fn a_plugin_with_a_python_environment_is_listed_with_it() {
     let (_parent, root) = corner_shop();
@@ -187,6 +189,7 @@ async fn the_approval_covers_the_lockfile_and_the_python_path_outside_the_plugin
     assert_eq!(link.first_change().as_deref(), Some("src/shop/new.py"));
 }
 
+#[cfg_attr(not(feature = "desktop"), ignore = "project plugins and credential files are refused in Studio builds")]
 #[test]
 fn the_model_of_graphrt_yaml_is_applied_to_every_ai_step() {
     let (_parent, root) = corner_shop();
@@ -208,6 +211,7 @@ fn the_model_of_graphrt_yaml_is_applied_to_every_ai_step() {
 }
 
 // Installing the plugin finds `python3`, which Windows runners do not have under that name.
+#[cfg_attr(not(feature = "desktop"), ignore = "project plugins and credential files are refused in Studio builds")]
 #[cfg(unix)]
 #[tokio::test]
 async fn import_links_the_plugin_then_makes_the_agent_from_the_folder() {
@@ -244,6 +248,7 @@ async fn import_links_the_plugin_then_makes_the_agent_from_the_folder() {
 }
 
 // Installing the plugin finds `python3`, which Windows runners do not have under that name.
+#[cfg_attr(not(feature = "desktop"), ignore = "project plugins and credential files are refused in Studio builds")]
 #[cfg(unix)]
 #[tokio::test]
 async fn a_changed_file_becomes_a_new_version_before_the_next_run() {
@@ -354,6 +359,7 @@ async fn a_catalog_plugin_for_a_newer_graphrt_stops_the_import_and_says_so() {
     );
 }
 
+#[cfg_attr(not(feature = "desktop"), ignore = "project plugins and credential files are refused in Studio builds")]
 #[tokio::test]
 async fn the_check_lists_every_plugin_the_workflows_need_and_where_it_comes_from() {
     let plugins = crate::plugins::tests::fixture_with_known_catalog().await;
@@ -480,6 +486,7 @@ fn a_project_with_rule_check_steps_can_be_imported() {
 }
 
 // Installing the plugin finds `python3`, which Windows runners do not have under that name.
+#[cfg_attr(not(feature = "desktop"), ignore = "project plugins and credential files are refused in Studio builds")]
 #[cfg(unix)]
 #[tokio::test]
 async fn a_github_copy_with_an_installed_plugin_or_an_agent_is_kept() {
