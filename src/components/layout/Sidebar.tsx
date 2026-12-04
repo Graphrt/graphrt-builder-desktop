@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom'
-import { Icon, LogoLockup, StatusDot, joinClassNames, type IconName } from '@/components/ui'
+import { Icon, LogoLockup, Skeleton, StatusDot, VisuallyHidden, joinClassNames, type IconName } from '@/components/ui'
 import { hasRealBackend } from '@/api/client'
 import { hostCan } from '@/host'
 import type { Agent } from '@/api/types'
@@ -91,12 +91,27 @@ function SidebarAgentLink({ agent, isActive }: { agent: Agent; isActive: boolean
   )
 }
 
+/** Three grey rows in the shape of agent links while the list loads. */
+function SidebarAgentsSkeleton({ label }: { label: string }) {
+  return (
+    <div className="flex flex-col gap-3 px-2.5 py-2">
+      {[0, 1, 2].map((row) => (
+        <div key={row} className="flex items-center gap-2">
+          <Skeleton tone="accent" className="size-2 rounded-full" />
+          <Skeleton className="h-4 w-3/4" />
+        </div>
+      ))}
+      <VisuallyHidden>{label}</VisuallyHidden>
+    </div>
+  )
+}
+
 /** Every agent from the backend; quiet text while loading or when the list cannot be read. */
 function SidebarAgentList({ activeAgentId }: { activeAgentId?: string }) {
   const t = useT().shell.nav
   const { data: agents, error } = useAgents()
   if (error) return <span className="px-2.5 py-2 leading-normal text-muted">{t.couldNotLoadAgents}</span>
-  if (!agents) return <span className="px-2.5 py-2 text-muted">{t.loadingAgents}</span>
+  if (!agents) return <SidebarAgentsSkeleton label={t.loadingAgents} />
   if (agents.length === 0) return <span className="px-2.5 py-2 leading-normal text-muted">{t.noAgentsYet}</span>
   return (
     <>

@@ -1,5 +1,5 @@
 import { getHost } from '@/host'
-import { Badge, Icon, joinClassNames } from '@/components/ui'
+import { Badge, Icon, Skeleton, VisuallyHidden, joinClassNames } from '@/components/ui'
 import type { RunRecord } from '@/pages/runs/runRecordTypes'
 import { formatRelativeTime } from '@/pages/home-dashboard/homeLinks'
 import { toPreviewText } from '@/lib/previewText'
@@ -146,6 +146,27 @@ export function RunsTable({ runs, selectedRunId, onSelectRun, now = new Date() }
           ))}
         </tbody>
       </table>
+    </div>
+  )
+}
+
+/** Grey rows in the shape of the runs table, while the first list of runs loads. */
+export function RunsTableSkeleton() {
+  const t = useT().runs
+  return (
+    <div className="overflow-x-auto rounded-[14px] border border-line bg-surface">
+      <div className="min-w-[720px]">
+        {[0, 1, 2, 3, 4].map((row) => (
+          <div key={row} className="flex items-center gap-4 border-b border-line px-4 py-3.5 last:border-b-0">
+            <Skeleton className="h-4 w-[22%]" />
+            <Skeleton tone="accent" className="h-5 w-20 rounded-full" />
+            <Skeleton className="h-4 flex-1" />
+            <Skeleton className="h-4 w-20" />
+            <Skeleton className="h-4 w-24" />
+          </div>
+        ))}
+      </div>
+      <VisuallyHidden>{t.loading}</VisuallyHidden>
     </div>
   )
 }
