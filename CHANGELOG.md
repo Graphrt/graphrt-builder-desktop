@@ -9,10 +9,29 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-04
+
+The app and Put it online run graphrt 0.12.1 (unchanged).
+
+### Added
+
+- **The builder suggests plugins from the marketplace**: when you describe a job, the builder now asks the plugin marketplace which plugins might fit and offers them as options, instead of listing every plugin it knows. It uses one only where it really fits and uses none when none fits. It never invents a web address or IP that nobody gave it. If the marketplace cannot be reached, it falls back to matching words, as before, and you see no error. Only your request is sent, with emails, links, file paths and long numbers removed first. (#304, #305, #301)
+- **New agent starts with a choice**: *New agent* first asks how you want to start: import a project, build it by hand from an empty agent (no AI needed), or describe it to the AI. (#293)
+- **Clearer Import page**: Import shows the steps (Project, Check, Import), a larger drop area for a zip, short notes on the side and a clear state for loading, errors and done. In Graphrt Studio, private GitHub repositories can be imported through a Graphrt GitHub App, without a password or a pasted token. (#306)
+
 ### Fixed
 
-- **The builder remembers what you asked for**: each agent keeps a short list of what you asked when you built it (when it runs, how many items, the style of what it writes, where the data comes from, how it sends) and every chat change is told it, so the schedule, the amount and the style no longer drop out after a few revisions. A requirement changes only when you change it, and the reply says which one. The agent's language is part of that list: it comes from how you wrote the job and changes only when you ask for another language by name.
-- **A question or a complaint in the builder chat is answered, not turned into a change**: "why does it say this?" or "what is this file for?" gets an answer, or a question back, and the agent stays as it is. A change touches only what you asked for: an approval step or an input you did not ask to remove is put back, and when it cannot be kept the change is not made and the reply says why. The builder no longer asks what your example files or the inputs of a run already answer. A short reply such as "yes" is read against the latest messages of the chat.
+- **The builder remembers what you asked for**: each agent keeps a short list of what you asked when you built it (when it runs, how many items, the style of what it writes, where the data comes from, how it sends) and every chat change is told it, so the schedule, the amount and the style no longer drop out after a few revisions. A requirement changes only when you change it, and the reply says which one. The agent's language is part of that list: it comes from how you wrote the job and changes only when you ask for another language by name. (#299)
+- **A question or a complaint in the builder chat is answered, not turned into a change**: "why does it say this?" or "what is this file for?" gets an answer, or a question back, and the agent stays as it is. A change touches only what you asked for: an approval step or an input you did not ask to remove is put back, and when it cannot be kept the change is not made and the reply says why. The builder no longer asks what your example files or the inputs of a run already answer. A short reply such as "yes" is read against the latest messages of the chat. (#299)
+- **Drafts are checked before you see them**: a draft that leaves template code in the text people read, uses an invented address (a bare IP number, localhost or an internal name) or has a schedule that differs from what you asked is sent back to the model to be fixed. (#298)
+- **Schedules asked for in chat are saved**: "on the 3rd of every month", "every working day" or "make it 9 o'clock" now changes the saved schedule, and the reply tells what was saved. What a schedule cannot hold (the 2nd working day, dates after the 28th) is refused with a reason instead of quietly becoming the 1st. A change that only touches the schedule no longer ends in "No changes were needed". (#302)
+- **When the model fails, you are told which one and what else you can use**: a failed call names the provider and model, says so when it is a quota or credit problem, and lists the models of your other connected providers. The builder does not switch model by itself. (#301)
+- **A project zip with links inside is no longer refused**: links in a zip are left out and the rest is imported. (#303)
+- **New agent in Graphrt Studio**: the page says the agent runs on the team server, not on this computer. (#295)
+
+### Changed
+
+- **Internal (Graphrt Studio)**: lists show the last answer at once and refresh in the background, with grey placeholders instead of spinners (#296); the browser tab has the Graphrt icon and the team name (#294); Import accepts an uploaded zip or a public GitHub link (#297); the team database opens in a mode that works on the team's network disk (#300). The desktop app is not affected.
 
 ## [0.3.3] - 2026-12-04
 
