@@ -1643,3 +1643,22 @@ async fn the_answer_to_the_source_question_tells_the_builder_to_read_from_it() {
     assert!(model_request.contains("the person chose email"), "{model_request}");
     assert!(model_request.contains("Needs"), "{model_request}");
 }
+
+#[tokio::test]
+async fn a_draft_with_template_code_in_an_approval_or_an_invented_address_is_sent_back() {
+    let db = test_database();
+    let leaked = APPROVAL_LOOP.replacen(
+        "https://maps.googleapis.com/maps/api/place/textsearch/json",
+        "http://[fd00:aa:bb:2250::acd9:7404]/places",
+        1,
+    );
+    assert_ne!(leaked, APPROVAL_LOOP, "the fixture edit did not apply");
+    let (mock, builder) = mock_builder(&[fenced_reply("Cafes", &leaked), fenced_reply("Cafes", APPROVAL_LOOP)]);
+
+    build_agent_with_model(&db, &builder, request(CAFE_REQUEST, None), &|_| {}).await.unwrap();
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2, "one repair round");
+    let repair_text = requests[1].messages.last().unwrap().text();
+    assert!(repair_text.contains("fd00:aa:bb:2250::acd9:7404") && repair_text.contains("invented"), "{repair_text}");
+}

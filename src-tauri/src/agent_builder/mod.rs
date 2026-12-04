@@ -33,6 +33,7 @@ mod block_queries;
 mod channels;
 mod data_source;
 pub(crate) mod diff;
+mod draft_audit;
 pub mod edit_lock;
 mod example_inputs;
 mod extract;
@@ -471,11 +472,22 @@ pub(crate) async fn revise_agent_with_model(
     let changes = diff::compare_flows(&before, &draft.summary);
     let updated_agent = db.update_agent_flow(agent_id, &draft.flow_yaml, &changes.summary)?;
     report(on_progress, BuildStage::Done, &with_plugin_note("Your change is ready", &draft.flow_yaml));
+    // A saved schedule that is not the one asked for is said out loud, never silently kept.
+    let schedule_request = format!("{instruction}\n{}", agent.description);
+    let explanation = match draft_audit::schedule_note(
+        db,
+        agent_id,
+        &schedule_request,
+        language::of_change(instruction, &agent.description),
+    ) {
+        Some(note) => format!("{}\n{note}", draft.explanation.trim_end()).trim().to_owned(),
+        None => draft.explanation,
+    };
     Ok(RevisionResult {
         agent: updated_agent,
         summary: changes.summary,
         changed_step_ids: changes.changed_step_ids,
-        explanation: draft.explanation,
+        explanation,
     })
 }
 
@@ -859,6 +871,11 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
     let template_problems = flow::find_template_problems(flow_yaml).map_err(|error| error.to_string())?;
     if !template_problems.is_empty() {
         return Err(template_problems.join("; "));
+    }
+    // Raw template code in what the person reads, and addresses a model made up.
+    let graph = flow::compile_draft(flow_yaml).map_err(|error| error.to_string())?;
+    if let Some(problem) = draft_audit::draft_problem(&graph) {
+        return Err(problem);
     }
     // The person reads an approval text as written: "<area>" is never filled in.
     if let Some(problem) = needs::placeholder_problem(flow_yaml) {
