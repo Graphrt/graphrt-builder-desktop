@@ -13,7 +13,7 @@ const listRefreshEventTypes = new Set(['status_changed', 'run_started'])
  */
 export function useRuns(filter: RunFilter = {}): LoadedData<Run[]> {
   const { agentId, status, limit } = filter
-  const loadedRuns = useLoadedData(() => listRuns({ agentId, status, limit }), [agentId, status, limit])
+  const loadedRuns = useLoadedData(() => listRuns({ agentId, status, limit }), [agentId, status, limit], `runs:${JSON.stringify([agentId ?? null, status ?? null, limit ?? null])}`)
   useRunEventSubscription((payload) => {
     if (listRefreshEventTypes.has(payload.event.type)) loadedRuns.reload()
   })

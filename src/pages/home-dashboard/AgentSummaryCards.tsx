@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom'
 import type { PluginRequirement } from '@/api/pluginRequirementTypes'
 import type { AgentRunStats } from '@/api/runSummaryTypes'
 import type { Agent, Run, Trigger } from '@/api/types'
-import { LinkButton, StatusDot } from '@/components/ui'
+import { LinkButton, Skeleton, StatusDot, VisuallyHidden } from '@/components/ui'
 import { getKindLabel } from '@/lib/agentDisplay'
 import { StatusPill } from '@/pages/agent-run/StatusPill'
 import { agentPath, importProjectPath, pluginDetailPath, routePaths } from '@/routes'
@@ -132,7 +132,23 @@ interface AgentSummaryCardsProps {
 function AgentCardsBody({ agents, loadError, runs, runStats, triggers, pluginRequirements }: AgentSummaryCardsProps) {
   const t = useT().home
   if (loadError) return <p className="m-0 text-muted">{t.couldNotLoadAgents(loadError.message)}</p>
-  if (!agents) return <p className="m-0 text-muted">{t.loadingAgents}</p>
+  if (!agents) {
+    return (
+      <div className="flex flex-col gap-3">
+        {[0, 1].map((card) => (
+          <div key={card} className="flex flex-col gap-3 rounded-[14px] border border-line bg-surface p-4">
+            <div className="flex items-center gap-2.5">
+              <Skeleton tone="accent" className="size-2.5 rounded-full" />
+              <Skeleton className="h-4 w-40" />
+            </div>
+            <Skeleton className="h-3 w-3/4" />
+            <Skeleton className="h-8 w-28 rounded-lg" />
+          </div>
+        ))}
+        <VisuallyHidden>{t.loadingAgents}</VisuallyHidden>
+      </div>
+    )
+  }
   if (agents.length === 0) {
     return (
       <p className="m-0 text-muted">

@@ -16,7 +16,7 @@ export function notifyAgentsChanged(): void {
  * @returns `{ data: Agent[] | null, error, isLoading, reload }` (AsyncDataState<Agent[]>)
  */
 export function useAgents(): AsyncDataState<Agent[]> {
-  const agentsState = useAsyncData(listAgents, [])
+  const agentsState = useAsyncData(listAgents, [], { cacheKey: 'agents' })
   const { reload } = agentsState
   useEffect(() => {
     const handleAgentsChanged = () => void reload()

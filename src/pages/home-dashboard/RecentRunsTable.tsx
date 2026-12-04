@@ -1,6 +1,6 @@
 import type { MouseEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { joinClassNames } from '@/components/ui'
+import { Skeleton, VisuallyHidden, joinClassNames } from '@/components/ui'
 import type { RecentRun, RecentRunStatus } from '@/pages/home-dashboard/homeDashboardTypes'
 import { StatusPill, type StatusPillTone } from '@/pages/agent-run/StatusPill'
 import { routePaths } from '@/routes'
@@ -67,7 +67,21 @@ function RecentRunRow({ run }: { run: RecentRun }) {
 function RecentRunsBody({ runs, loadError }: RecentRunsTableProps) {
   const t = useT().home
   if (loadError) return <p className="m-0 text-muted">{t.couldNotLoadRecentRuns(loadError.message)}</p>
-  if (!runs) return <p className="m-0 text-muted">{t.loadingRuns}</p>
+  if (!runs) {
+    return (
+      <div className="flex flex-col rounded-[14px] border border-line bg-surface">
+        {[0, 1, 2].map((row) => (
+          <div key={row} className="flex items-center gap-4 border-b border-line px-4 py-3.5 last:border-b-0">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-4 w-20" />
+            <Skeleton className="h-4 flex-1" />
+            <Skeleton tone="accent" className="h-5 w-16 rounded-full" />
+          </div>
+        ))}
+        <VisuallyHidden>{t.loadingRuns}</VisuallyHidden>
+      </div>
+    )
+  }
   if (runs.length === 0) return <p className="m-0 text-muted">{t.noRunsYet}</p>
   return (
     <div className="overflow-x-auto rounded-[14px] border border-line bg-surface">

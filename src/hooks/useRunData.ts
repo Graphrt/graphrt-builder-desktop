@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type DependencyList } from 'react'
 import { subscribeToRunEvents } from '@/api/runs'
 import type { RunEventPayload } from '@/api/types'
+import { readCached, writeCached } from '@/lib/dataCache'
 import { toError } from '@/lib/errors'
 
 /** State of a backend read: the latest data, the last error, and whether a load is in flight. */
@@ -20,21 +21,32 @@ export interface LoadedData<Data> {
  *
  * @param loadData - Returns the promise to wait for (() => Promise<Data>)
  * @param dependencies - Reload whenever one of these changes (DependencyList)
+ * @param cacheKey - Shows the last answer under this key first (Graphrt Studio only); it must name what the load depends on (string, optional)
  * @returns The data, error and loading state (LoadedData<Data>)
  *
  * @example
  * const { data: runs, error } = useLoadedData(() => listRuns({ agentId }), [agentId])
  */
-export function useLoadedData<Data>(loadData: () => Promise<Data>, dependencies: DependencyList): LoadedData<Data> {
-  const [data, setDataState] = useState<Data | null>(null)
+export function useLoadedData<Data>(loadData: () => Promise<Data>, dependencies: DependencyList, cacheKey?: string): LoadedData<Data> {
+  const [data, setDataState] = useState<Data | null>(() => (cacheKey ? readCached<Data>(cacheKey) : null))
   const [error, setError] = useState<Error | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [reloadCount, setReloadCount] = useState(0)
   const loadDataRef = useRef(loadData)
   loadDataRef.current = loadData
+  const cacheKeyRef = useRef(cacheKey)
+  cacheKeyRef.current = cacheKey
+  const shownCacheKeyRef = useRef(cacheKey)
 
   useEffect(() => {
     let isCurrent = true
+    const requestCacheKey = cacheKeyRef.current
+    // Other dependencies: show what was cached for them at once (nothing cached keeps the data on screen, as before).
+    if (shownCacheKeyRef.current !== requestCacheKey) {
+      shownCacheKeyRef.current = requestCacheKey
+      const cachedData = requestCacheKey ? readCached<Data>(requestCacheKey) : null
+      if (cachedData !== null) setDataState(cachedData)
+    }
     setIsLoading(true)
     loadDataRef
       .current()
@@ -42,6 +54,7 @@ export function useLoadedData<Data>(loadData: () => Promise<Data>, dependencies:
         if (!isCurrent) return
         setDataState(loadedData)
         setError(null)
+        if (requestCacheKey) writeCached(requestCacheKey, loadedData)
       })
       .catch((loadError: unknown) => {
         if (isCurrent) setError(toError(loadError))

@@ -11,7 +11,7 @@ export type AgentNameLookup = (agentId: string) => string
  * A failed agent list is not fatal: names fall back the same way.
  */
 export function useAgentNames(): AgentNameLookup {
-  const { data: agents } = useLoadedData(() => listAgents(), [])
+  const { data: agents } = useLoadedData(() => listAgents(), [], 'agents')
   return useMemo(() => {
     // The browser preview's sample agents fill in for runs and triggers the agent list lacks.
     const namesById: Record<string, string> = { ...getPreviewContent()?.agentNamesById }

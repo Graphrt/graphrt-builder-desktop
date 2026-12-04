@@ -17,7 +17,7 @@ import { toRunStepTemplate } from '@/pages/agent-run/runProgress'
 import { buildRunStepViews } from '@/pages/agent-run/runSteps'
 import { buildHelperTree, readRunEnd, settleHelperStatuses } from '@/pages/agent-run/runAbilityEvents'
 import { RunDetailPanel } from './runs/RunDetailPanel'
-import { RunsTable } from './runs/RunsTable'
+import { RunsTable, RunsTableSkeleton } from './runs/RunsTable'
 import { RunsToolbar } from './runs/RunsToolbar'
 import { RunsEmptyStateView, RunsSummary } from './runs/RunsOverviewParts'
 import { mergeRunsByPlace, toOnlineRunRecord, toPlaceFilter, type RunsPlaceFilter } from './runs/onlineRuns'
@@ -122,7 +122,9 @@ export function RunsPage() {
         {placeFilter !== 'local' && (onlineRunsState.data?.problems.length ?? 0) > 0 && (
           <p role="status" className="m-0 text-[13px] text-amber-strong">{t.onlineProblems(onlineRunsState.data?.problems.join(' · ') ?? '')}</p>
         )}
-        {emptyState ? (
+        {isFirstLoad ? (
+          <RunsTableSkeleton />
+        ) : emptyState ? (
           <RunsEmptyStateView state={emptyState} onClearFilters={clearFilters} />
         ) : (
           <RunsTable runs={visibleRecords} selectedRunId={selectedRunId} onSelectRun={setSelectedRunId} />
