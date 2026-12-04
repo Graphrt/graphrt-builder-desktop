@@ -55,6 +55,7 @@ export const newAgent = defineMessages(
     fromThePlugin: (plugin: string) => `From the ${plugin} plugin`,
     readyToUse: 'Ready to use',
     readyToUseNote: (plugin: string) => `the ${plugin} plugin, nothing else. Click to make it`,
+    needsPluginsNote: (plugins: string) => `${plugins}, not installed yet. Install it to use this agent`,
     makingAgent: (title: string) => `Making ${title}…`,
     couldNotMakeAgent: (title: string, reason: string) => `Could not make ${title}: ${reason}`,
     exampleFiles: {
@@ -140,6 +141,7 @@ export const newAgent = defineMessages(
     fromThePlugin: (plugin) => `Dari plugin ${plugin}`,
     readyToUse: 'Siap pakai',
     readyToUseNote: (plugin) => `plugin ${plugin}, tidak ada yang lain. Klik untuk membuatnya`,
+    needsPluginsNote: (plugins) => `${plugins}, belum terpasang. Pasang dulu untuk memakai agent ini`,
     makingAgent: (title) => `Membuat ${title}…`,
     couldNotMakeAgent: (title, reason) => `Tidak bisa membuat ${title}. ${reason}`,
     exampleFiles: {

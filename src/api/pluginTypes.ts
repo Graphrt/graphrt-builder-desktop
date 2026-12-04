@@ -140,6 +140,19 @@ export interface PluginTemplateInfo {
   readyToUse?: boolean
   /** The language a ready-made agent is written in (`en`, `id`), when the plugin says so. */
   language?: string | null
+  /**
+   * Plugins this ready-made agent also uses that are not installed yet. While there are
+   * any, the agent cannot be made: the screen names them and offers to install them.
+   */
+  missingPlugins?: MissingPlugin[]
+}
+
+/** A plugin a ready-made agent needs that is not installed. */
+export interface MissingPlugin {
+  /** Technical name, e.g. "three-render" (install calls). */
+  name: string
+  /** What people see, e.g. "Three Render". */
+  displayName: string
 }
 
 /** One plugin moved between versions. */

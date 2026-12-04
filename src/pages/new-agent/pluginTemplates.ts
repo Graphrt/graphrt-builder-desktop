@@ -36,6 +36,11 @@ export function pluginTemplateCards(templates: PluginTemplateInfo[], language: s
       setupNote: t.fromThePlugin(template.pluginDisplayName),
     }
     if (!template.readyToUse) return card
+    const missingPlugins = template.missingPlugins ?? []
+    // Not offered as ready until its companion plugins are installed: the card says what is missing.
+    if (missingPlugins.length > 0) {
+      return { ...card, setupNote: t.needsPluginsNote(missingPlugins.map((plugin) => plugin.displayName).join(', ')), kindLabel: t.readyToUse, missingPlugins }
+    }
     return { ...card, setupNote: t.readyToUseNote(template.pluginDisplayName), kindLabel: t.readyToUse, readyAgent: { plugin: template.plugin, templateId: template.id } }
   })
 }

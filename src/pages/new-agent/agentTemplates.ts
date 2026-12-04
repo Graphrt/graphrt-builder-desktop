@@ -1,3 +1,4 @@
+import type { MissingPlugin } from '@/api/pluginTypes'
 import { routePaths } from '@/routes'
 import { messages } from '@/i18n'
 import { localizedArray, withLocalizedLabels } from '@/i18n/localized'
@@ -37,6 +38,8 @@ export interface AgentTemplate {
   kindLabel?: string
   /** A plugin ships this agent finished: picking the card makes it at once, without a model. */
   readyAgent?: { plugin: string; templateId: string }
+  /** Plugins this card still needs installed: the card cannot be picked until they are. */
+  missingPlugins?: MissingPlugin[]
 }
 
 /** Id of the flagship template (Google Maps → WhatsApp), linked from Home. */
