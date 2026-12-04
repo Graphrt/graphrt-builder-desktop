@@ -25,6 +25,7 @@ use serde_json::json;
 
 use super::*;
 
+mod config_split;
 mod data_source;
 mod language;
 mod report;
