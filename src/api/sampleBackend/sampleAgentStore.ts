@@ -100,6 +100,35 @@ export function readStoredAgent(agentId: string): Agent {
   return toAgent(findStoredAgent(agentId))
 }
 
+/** Adds a draft task agent that has only a start and an end step ("Start from scratch"). */
+export function addStoredBlankAgent(name: string): Agent {
+  const now = new Date().toISOString()
+  const storedAgent: StoredAgent = {
+    id: `blank-${storedAgents.length + 1}-${now}`,
+    name,
+    kind: 'task',
+    description: '',
+    status: 'draft',
+    inputs: [],
+    createdAt: now,
+    updatedAt: now,
+    versions: [
+      {
+        version: 1,
+        changeSummary: 'Created',
+        createdAt: now,
+        steps: [
+          { id: 'start', nodeType: 'start', title: 'Start', detail: '', needsApproval: false, depth: 0 },
+          { id: 'end', nodeType: 'end', title: 'End', detail: '', needsApproval: false, depth: 0 },
+        ],
+      },
+    ],
+    builderMessages: [],
+  }
+  storedAgents = [...storedAgents, storedAgent]
+  return toAgent(storedAgent)
+}
+
 /** @throws BackendError - `not_found` */
 export function updateStoredAgent(agentId: string, changes: { name?: string; status?: AgentStatus }): Agent {
   const storedAgent = findStoredAgent(agentId)

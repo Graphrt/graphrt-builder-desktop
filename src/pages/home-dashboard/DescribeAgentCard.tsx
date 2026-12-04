@@ -29,7 +29,7 @@ function StartFromTemplateLinks() {
           {featuredTemplate.title}
         </Link>
       ) : null}
-      <Link to={routePaths.newAgent} className="font-medium !text-ink">
+      <Link to={routePaths.describeAgent} className="font-medium !text-ink">
         {t.allTemplates}
       </Link>
     </p>

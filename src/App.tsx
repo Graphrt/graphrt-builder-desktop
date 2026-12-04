@@ -24,6 +24,7 @@ function lazyScreen<Module extends Record<string, unknown>, ExportName extends k
 
 const ScreenIndexPage = lazyScreen(() => import('./pages/ScreenIndexPage'), 'ScreenIndexPage')
 const WelcomePage = lazyScreen(() => import('./pages/WelcomePage'), 'WelcomePage')
+const NewAgentChoicePage = lazyScreen(() => import('./pages/NewAgentChoicePage'), 'NewAgentChoicePage')
 const NewAgentPage = lazyScreen(() => import('./pages/NewAgentPage'), 'NewAgentPage')
 const ImportProjectPage = lazyScreen(() => import('./pages/ImportProjectPage'), 'ImportProjectPage')
 const GeneratingPage = lazyScreen(() => import('./pages/GeneratingPage'), 'GeneratingPage')
@@ -84,7 +85,8 @@ const idlePrefetchedScreens: readonly ChunkLoader[] = [
 /** Screen components keyed by route, in canvas order. */
 const screenRoutes = [
   { path: routePaths.welcome, element: <WelcomePage /> },
-  { path: routePaths.newAgent, element: <NewAgentPage /> },
+  { path: routePaths.newAgent, element: <NewAgentChoicePage /> },
+  { path: routePaths.describeAgent, element: <NewAgentPage /> },
   { path: importProjectPath, element: <ImportProjectPage /> },
   { path: routePaths.generating, element: <GeneratingPage /> },
   { path: agentRoutePatterns.builder, element: <BuilderPage /> },

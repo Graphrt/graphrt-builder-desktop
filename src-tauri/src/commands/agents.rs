@@ -15,6 +15,13 @@ pub fn get_agent(state: State<'_, AppState>, agent_id: String) -> AppResult<Agen
     state.db.get_agent(&agent_id)
 }
 
+/// "Start from scratch": a task agent with only a start and an end step, made without a
+/// model. `name` is optional; the person can rename the agent in the builder.
+#[crate::host::command]
+pub fn create_blank_agent(state: State<'_, AppState>, name: Option<String>) -> AppResult<Agent> {
+    crate::blank_agent::create_blank_agent(&state.db, name.as_deref())
+}
+
 #[crate::host::command]
 pub fn rename_agent(state: State<'_, AppState>, agent_id: String, name: String) -> AppResult<Agent> {
     state.db.rename_agent(&agent_id, &name)

@@ -294,9 +294,9 @@ describe('HomePage in the desktop app', () => {
     // Before the first agent there is no Agents section: importing a project starts here.
     expect(within(templates).getByRole('link', { name: 'Import' })).toHaveAttribute('href', '/new/import')
     expect(templateCards[0]).toHaveAccessibleName('Find businesses on Maps and message them on WhatsApp')
-    expect(templateCards[0]).toHaveAttribute('href', `${routePaths.newAgent}?template=maps-whatsapp`)
+    expect(templateCards[0]).toHaveAttribute('href', `${routePaths.describeAgent}?template=maps-whatsapp`)
     expect(templateCards[0]).toHaveTextContent('Use template')
-    expect(within(templates).getByRole('link', { name: 'All templates' })).toHaveAttribute('href', routePaths.newAgent)
+    expect(within(templates).getByRole('link', { name: 'All templates' })).toHaveAttribute('href', routePaths.describeAgent)
 
     const checklist = await screen.findByRole('region', { name: /Getting started/ })
     expect(within(checklist).getByText('0 of 5 done')).toBeInTheDocument()

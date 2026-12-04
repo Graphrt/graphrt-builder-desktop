@@ -176,6 +176,16 @@ describe('BuilderPage', () => {
     expect(within(screen.getByRole('tabpanel')).getByText(/type: iteration/)).toBeInTheDocument()
   })
 
+  it('opens on the tab named by ?tab= and on Steps otherwise', async () => {
+    const first = renderBuilderPage('maps-leads', { tab: 'nodes' })
+    expect(await screen.findByRole('toolbar', { name: 'Nodes' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Nodes' })).toHaveAttribute('aria-selected', 'true')
+    first.unmount()
+    renderBuilderPage('maps-leads', { tab: 'nonsense' })
+    expect(await screen.findByText('Search Google Maps')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Steps' })).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('explains a failed change in the chat', async () => {
     vi.spyOn(sampleBuilderBackend, 'reviseAgent').mockRejectedValue(new BackendError('model', 'The model is not reachable'))
     renderBuilderPage()

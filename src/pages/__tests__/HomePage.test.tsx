@@ -28,7 +28,7 @@ function renderHomePage() {
         <Route path={routePaths.batchApproval} element={<p>Review screen</p>} />
         <Route path={routePaths.runs} element={<p>Runs screen</p>} />
         <Route path={routePaths.generating} element={<GeneratingPage />} />
-        <Route path={routePaths.newAgent} element={<NewAgentStandIn />} />
+        <Route path={routePaths.describeAgent} element={<NewAgentStandIn />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -250,7 +250,7 @@ describe('HomePage', () => {
     expect(screen.getByText('New agent screen ?template=maps-whatsapp')).toBeInTheDocument()
   })
 
-  it('links "All templates" to the New agent screen', () => {
+  it('links "All templates" to the describe screen', () => {
     renderHomePage()
     fireEvent.click(within(screen.getByRole('region', { name: 'Describe a new agent' })).getByRole('link', { name: 'All templates' }))
     expect(screen.getByText(/New agent screen/)).toBeInTheDocument()

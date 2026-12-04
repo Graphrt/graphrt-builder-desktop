@@ -16,7 +16,8 @@ interface ScreenExpectation {
 
 const screens: ScreenExpectation[] = [
   { path: '/welcome', heading: { en: 'Welcome to graphrt', id: 'Selamat datang di Graphrt' } },
-  { path: '/new', heading: { en: 'What should your agent do?', id: 'Agent kamu mau mengerjakan apa?' } },
+  { path: '/new', heading: { en: 'How do you want to start?', id: 'Mau mulai dari mana?' } },
+  { path: '/new/describe', heading: { en: 'What should your agent do?', id: 'Agent kamu mau mengerjakan apa?' } },
   { path: '/home', heading: { en: /^Good (morning|afternoon|evening)$/, id: /^Selamat (pagi|siang|malam)$/ } },
   { path: '/knowledge', heading: { en: 'Knowledge', id: 'Pengetahuan' } },
   { path: '/plugins', heading: { en: 'Plugins', id: 'Plugin' } },
@@ -46,7 +47,7 @@ describe.each<Locale>(['en', 'id'])('screens in %s', (locale) => {
   it.each(screens)('$path shows its heading in the language', async ({ path, heading }) => {
     renderApp(path)
     expect(await screen.findByRole('heading', { level: 1, name: heading[locale] })).toBeInTheDocument()
-    if (path !== '/welcome' && path !== '/new') {
+    if (path !== '/welcome' && path !== '/new' && path !== '/new/describe') {
       const sidebar = screen.getByRole('navigation', { name: locale === 'en' ? 'Main' : 'Utama' })
       expect(sidebar).toHaveTextContent(locale === 'en' ? 'Connections' : 'Koneksi')
       expect(sidebar).toHaveTextContent(locale === 'en' ? 'New agent' : 'Agent baru')

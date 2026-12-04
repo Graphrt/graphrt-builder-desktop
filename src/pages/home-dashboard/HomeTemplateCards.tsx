@@ -50,7 +50,7 @@ export function HomeTemplateCards() {
   // Before the first agent the Agents section (and its Import button) is not shown: Import sits here.
   const allTemplatesLink = (
     <span className="flex items-center gap-3">
-      <Link to={routePaths.newAgent} className="text-[13px] font-medium !text-body no-underline hover:underline">
+      <Link to={routePaths.describeAgent} className="text-[13px] font-medium !text-body no-underline hover:underline">
         {t.allTemplates}
       </Link>
       {offersProjectImport() && (
