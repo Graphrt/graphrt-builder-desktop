@@ -4,7 +4,7 @@ import { BackendError } from '@/api/client'
 import { resetSampleCredentials, sampleCredentialsBackend } from '@/api/sampleBackend/credentials'
 import mapsWhatsAppTemplate from '@/pages/new-agent/mapsWhatsAppTemplate.json'
 import { agentTemplates, jobDescriptionPlaceholder, newAgentTemplatePath } from '@/pages/new-agent/agentTemplates'
-import { samplePluginsBackend } from '@/api/sampleBackend/plugins'
+import { resetSamplePlugins, samplePluginsBackend } from '@/api/sampleBackend/plugins'
 import { setHostKindForTests, webHost } from '@/host'
 import { setLocale } from '@/i18n'
 import { agentPath, agentRoutePatterns, connectionsTabPath, routePaths } from '@/routes'
@@ -43,7 +43,10 @@ function renderNewAgentPage(initialEntry: string = routePaths.describeAgent) {
 }
 
 describe('NewAgentPage', () => {
-  beforeEach(() => resetSampleCredentials())
+  beforeEach(() => {
+    resetSampleCredentials()
+    resetSamplePlugins()
+  })
   afterEach(() => {
     vi.restoreAllMocks()
     setHostKindForTests(null)
@@ -175,6 +178,30 @@ describe('NewAgentPage', () => {
     expect(await screen.findByText('Test form of agent-7')).toBeInTheDocument()
     expect(create).toHaveBeenCalledWith('document-templates', 'make-invoice')
     expect(screen.queryByText(/Generating screen/)).not.toBeInTheDocument()
+  })
+
+  it('shows a ready-made agent that needs another plugin with what is missing, and offers it once the plugin is installed', async () => {
+    const waiting = { plugin: 'short-video', pluginDisplayName: 'Short Video', id: 'make-short-video-3d', title: 'Make a short video with 3D layers', description: 'Draws 3D scenes', prompt: '', readyToUse: true, language: 'en', missingPlugins: [{ name: 'telegram-bot', displayName: 'Telegram Bot' }] }
+    vi.spyOn(samplePluginsBackend, 'listPluginTemplates').mockResolvedValueOnce([waiting]).mockResolvedValue([{ ...waiting, missingPlugins: [] }])
+    const create = vi.spyOn(samplePluginsBackend, 'createAgentFromPluginTemplate')
+    renderNewAgentPage()
+
+    // Named, not clickable: nothing can be made while the plugin is missing.
+    const card = await screen.findByRole('article', { name: 'Make a short video with 3D layers' })
+    expect(within(card).getByText(/Telegram Bot, not installed yet/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Make a short video with 3D layers/ })).not.toBeInTheDocument()
+
+    // The Plugins page's own install: first the approval, then the install.
+    fireEvent.click(within(card).getByRole('button', { name: 'Install Telegram Bot' }))
+    expect(within(card).getByRole('group', { name: 'Install Telegram Bot?' })).toBeInTheDocument()
+    fireEvent.click(within(card).getByRole('button', { name: 'Confirm install Telegram Bot' }))
+
+    const ready = await screen.findByRole('button', { name: /Make a short video with 3D layers/ })
+    expect(within(ready).getByText('Ready to use')).toBeInTheDocument()
+    expect(screen.queryByRole('article', { name: 'Make a short video with 3D layers' })).not.toBeInTheDocument()
+    expect(create).not.toHaveBeenCalled()
+    const installed = await samplePluginsBackend.listInstalledPlugins()
+    expect(installed.map((plugin) => plugin.name)).toContain('telegram-bot')
   })
 
   it('says why a ready-made agent could not be made and stays on the page', async () => {

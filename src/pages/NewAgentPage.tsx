@@ -16,11 +16,13 @@ import { ModelPickerChip } from './new-agent/ModelPickerChip'
 import { ExampleFilesPicker } from './new-agent/ExampleFilesPicker'
 import { hostCan } from '@/host'
 import { messages, useLocale } from '@/i18n'
-import { createAgentFromPluginTemplate, listPluginTemplates } from '@/api/plugins'
+import { createAgentFromPluginTemplate, listenToPluginEvents, listPluginTemplates } from '@/api/plugins'
+import { useBackendSubscription } from '@/hooks/useBackendSubscription'
 import { describeError } from '@/lib/agentDisplay'
 import { agentPath, routePaths } from '@/routes'
 import { useAsyncData } from '@/hooks/useAsyncData'
 import { pluginTemplateCards } from './new-agent/pluginTemplates'
+import { MissingPluginInstall } from './new-agent/MissingPluginInstall'
 
 /** Pill radio group for choosing what kind of agent to make. */
 function AgentKindPicker({ selectedKind, onSelect }: { selectedKind: AgentKind; onSelect: (kind: AgentKind) => void }) {
@@ -67,6 +69,15 @@ function TemplateNeedChip({ label }: { label: string }) {
  * a short setup note, and the services/size line at the bottom.
  */
 function TemplateCard({ template, isDisabled, onPick }: { template: AgentTemplate; isDisabled: boolean; onPick: (template: AgentTemplate) => void }) {
+  const missingPlugins = template.missingPlugins ?? []
+  // A card that waits for plugins is not a button (it holds the install buttons); it makes nothing until they are installed.
+  if (missingPlugins.length > 0) {
+    return (
+      <article aria-label={template.title} className="flex h-full flex-col gap-2 rounded-[14px] border border-line bg-surface p-[18px] text-left text-ink">
+        <TemplateCardBody template={template} footer={<MissingPluginInstall missingPlugins={missingPlugins} />} />
+      </article>
+    )
+  }
   return (
     <button
       type="button"
@@ -74,6 +85,15 @@ function TemplateCard({ template, isDisabled, onPick }: { template: AgentTemplat
       disabled={isDisabled}
       className="flex h-full cursor-pointer flex-col gap-2 rounded-[14px] border border-line bg-surface p-[18px] text-left text-ink hover:border-line-heavy disabled:cursor-wait disabled:opacity-60"
     >
+      <TemplateCardBody template={template} />
+    </button>
+  )
+}
+
+/** The rows every starter card has; `footer` (the install buttons of a waiting card) goes under the setup note. */
+function TemplateCardBody({ template, footer }: { template: AgentTemplate; footer?: ReactNode }) {
+  return (
+    <>
       <span className="flex items-start justify-between gap-2">
         <span className="font-semibold">{template.title}</span>
         {template.kindLabel ? <span className="shrink-0 text-[11px] font-semibold text-brand-strong">{template.kindLabel}</span> : null}
@@ -87,8 +107,9 @@ function TemplateCard({ template, isDisabled, onPick }: { template: AgentTemplat
         </span>
         <span className="text-[12px] text-ink-2">{messages().newAgent.youllNeed}{' '}{template.setupNote}</span>
       </span>
+      {footer}
       <span className="text-[12px] text-muted">{template.meta}</span>
-    </button>
+    </>
   )
 }
 
@@ -110,6 +131,11 @@ export function NewAgentPage() {
   const [initialTemplate] = useState(() => findAgentTemplate(searchParams.get('template')))
   // Templates of installed plugins (e.g. the Upwork MCP preset); none when they cannot be read.
   const pluginTemplates = useAsyncData(listPluginTemplates, [])
+  // A plugin installed from a card here (or anywhere) can make a waiting ready-made agent usable.
+  const reloadPluginTemplates = pluginTemplates.reload
+  useBackendSubscription(listenToPluginEvents, (pluginEvent) => {
+    if (pluginEvent.type !== 'install_progress') void reloadPluginTemplates()
+  })
   const [selectedKind, setSelectedKind] = useState<AgentKind>(initialTemplate?.kind ?? 'task')
   const [jobDescription, setJobDescription] = useState(initialTemplate ? templatePromptText(initialTemplate) : '')
   const jobDescriptionRef = useRef<HTMLTextAreaElement>(null)

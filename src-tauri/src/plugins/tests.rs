@@ -1247,3 +1247,62 @@ async fn a_plugins_ready_made_agent_is_offered_and_made_only_when_its_workflow_i
     assert!(matches!(fixture.service.create_ready_agent("not-installed", "send-a-text"), Err(AppError::NotFound(_))));
     assert_eq!(fixture.db.list_agents().unwrap().len(), 1, "a refused agent is not saved");
 }
+
+/// A ready-made agent that declares `uses_plugins` is offered even while a companion plugin is
+/// missing, with that plugin named so the screen can offer to install it; it cannot be made
+/// until the companion is loaded, and then its steps (and `iteration`) pass the check.
+#[tokio::test]
+async fn a_ready_made_agent_that_uses_another_plugin_waits_for_it() {
+    const COMPANION: &str = "fixture-companion";
+    let fixture = installed_fixture().await;
+    let workflow =
+        "version: \"1\"\nname: both\ngraph:\n  nodes:\n    - id: start\n      type: start\n      variables:\n        \
+         - { variable: text, label: Text, type: text-input, required: true, default: hi }\n    \
+         - { id: ask, type: human-input, prompt: \"Go?\", actions: [{ id: go, title: Go }] }\n    \
+         - { id: first, type: fixture-echo.send_text, title: First, text: \"{{#start.text#}}\" }\n    \
+         - { id: second, type: fixture-companion.send_text, title: Second, text: \"{{#start.text#}}\" }\n    \
+         - { id: done, type: answer, answer: ok }\n  edges:\n    \
+         - { source: start, target: ask }\n    - { source: ask, target: first, handle: go }\n    \
+         - { source: first, target: second }\n    - { source: second, target: done }\n";
+    let folder = fixture.plugins_dir().join(PLUGIN);
+    std::fs::create_dir(folder.join("agents")).unwrap();
+    std::fs::write(folder.join("agents").join("both.yaml"), workflow).unwrap();
+    std::fs::write(
+        folder.join("graphrt-agents.json"),
+        r#"{ "agents": [
+            { "id": "both", "title": "Both", "description": "Uses two plugins", "workflow": "agents/both.yaml",
+              "uses_plugins": ["fixture-companion"] },
+            { "id": "alone", "title": "Alone", "description": "Same, undeclared", "workflow": "agents/both.yaml" }
+        ] }"#,
+    )
+    .unwrap();
+    fixture.service.reload();
+
+    // The companion is missing: the declaring agent is offered with what to install, the other is not.
+    let templates = fixture.service.templates();
+    assert_eq!(templates.len(), 1, "{templates:?}");
+    assert_eq!(templates[0].id, "both");
+    assert!(templates[0].ready_to_use);
+    assert_eq!(
+        templates[0].missing_plugins,
+        vec![super::models::MissingPlugin { name: COMPANION.into(), display_name: "Fixture Companion".into() }],
+    );
+    let refused = fixture.service.create_ready_agent(PLUGIN, "both");
+    assert!(matches!(&refused, Err(AppError::InvalidInput(message)) if message.contains(COMPANION)), "{refused:?}");
+    assert!(fixture.db.list_agents().unwrap().is_empty());
+
+    // The companion arrives (a copy of the echo fixture under another name).
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/plugins").join(PLUGIN);
+    let companion_folder = fixture.plugins_dir().join(COMPANION);
+    std::fs::create_dir(&companion_folder).unwrap();
+    std::fs::copy(source.join("plugin.mjs"), companion_folder.join("plugin.mjs")).unwrap();
+    let manifest = std::fs::read_to_string(source.join("graphrt-plugin.json")).unwrap().replace(PLUGIN, COMPANION);
+    std::fs::write(companion_folder.join("graphrt-plugin.json"), manifest).unwrap();
+    fixture.service.reload();
+
+    let templates = fixture.service.templates();
+    assert_eq!(templates.len(), 1, "{templates:?}");
+    assert!(templates[0].missing_plugins.is_empty(), "{templates:?}");
+    let agent = fixture.service.create_ready_agent(PLUGIN, "both").unwrap();
+    assert_eq!(agent.flow_yaml, workflow);
+}

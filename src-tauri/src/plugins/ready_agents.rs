@@ -10,6 +10,10 @@
 //!                "language": "en", "workflow": "agents/make-invoice.yaml" }] }
 //! ```
 //!
+//! `uses_plugins` (optional) names one or two other plugins whose operations the workflow
+//! also uses (`["three-render"]`). The agent is offered as ready only where all of them are
+//! installed; otherwise the screen says which ones are missing and offers to install them.
+//!
 //! `id` is `[a-z0-9-]{1,64}` and unique in the file, `title` at most 120 characters,
 //! `description` at most 400, `language` (optional) two lowercase letters, `workflow` a
 //! `.yaml` file inside the plugin folder (forward slashes, no `..`, a plain file and not a
@@ -36,7 +40,11 @@ const MAX_ID_CHARS: usize = 64;
 const MAX_TITLE_CHARS: usize = 120;
 const MAX_DESCRIPTION_CHARS: usize = 400;
 const WORKFLOW_EXTENSION: &str = ".yaml";
-const ITEM_KEYS: &[&str] = &["id", "title", "description", "language", "workflow"];
+const MAX_USES_PLUGINS: usize = 2;
+const ITEM_KEYS: &[&str] = &["id", "title", "description", "language", "workflow", "uses_plugins"];
+
+/// Core steps a workflow may add once it declares `uses_plugins`: one pass per item.
+const SCOPE_CORE_KINDS: &[&str] = &["iteration", "iteration-start"];
 
 /// Core steps a ready-made agent may use: a form, branching, text templates, an approval and
 /// the answer. No model, no web request, no code, no shell, no other plugin.
@@ -51,6 +59,8 @@ pub(crate) struct ReadyAgent {
     pub description: String,
     /// Two lowercase letters (`en`, `id`), when the plugin says which language it is in.
     pub language: Option<String>,
+    /// Other plugins whose operations the workflow also uses; the agent needs them installed.
+    pub uses_plugins: Vec<String>,
     pub workflow_yaml: String,
 }
 
@@ -91,9 +101,10 @@ fn read_item(plugin_dir: &Path, item: &Json) -> Result<ReadyAgent, String> {
         Ok(value.to_owned())
     };
     let id = text("id", MAX_ID_CHARS)?;
-    if !id.chars().all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-') {
+    if !is_plugin_name(&id) {
         return Err(format!("the id `{id}` may only have a-z, 0-9 and -"));
     }
+    let uses_plugins = read_uses_plugins(fields.get("uses_plugins")).map_err(|reason| format!("`{id}`: {reason}"))?;
     let language = match fields.get("language") {
         None | Some(Json::Null) => None,
         Some(Json::String(code)) if code.len() == 2 && code.chars().all(|letter| letter.is_ascii_lowercase()) => {
@@ -108,8 +119,40 @@ fn read_item(plugin_dir: &Path, item: &Json) -> Result<ReadyAgent, String> {
         description: text("description", MAX_DESCRIPTION_CHARS)?,
         id,
         language,
+        uses_plugins,
         workflow_yaml,
     })
+}
+
+/// `[a-z0-9-]`, 1 to [`MAX_ID_CHARS`] characters: the shape of an agent id and of a plugin name.
+fn is_plugin_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MAX_ID_CHARS
+        && name
+            .chars()
+            .all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-')
+}
+
+/// The `uses_plugins` of an item: absent or null is none, otherwise one or two distinct plugin names.
+fn read_uses_plugins(value: Option<&Json>) -> Result<Vec<String>, String> {
+    let items = match value {
+        None | Some(Json::Null) => return Ok(Vec::new()),
+        Some(Json::Array(items)) => items,
+        Some(_) => return Err("`uses_plugins` must be a list of plugin names".to_owned()),
+    };
+    if items.is_empty() || items.len() > MAX_USES_PLUGINS {
+        return Err(format!("`uses_plugins` must name 1 to {MAX_USES_PLUGINS} plugins"));
+    }
+    let mut names: Vec<String> = Vec::new();
+    for item in items {
+        let name = item.as_str().map(str::trim).filter(|name| is_plugin_name(name));
+        let name = name.ok_or_else(|| format!("`uses_plugins` has {item}, which is not a plugin name"))?;
+        if names.iter().any(|known| known == name) {
+            return Err(format!("`uses_plugins` names `{name}` twice"));
+        }
+        names.push(name.to_owned());
+    }
+    Ok(names)
 }
 
 /// The text of `relative` inside `plugin_dir`. `Err` says why the file is not used.
@@ -154,7 +197,9 @@ fn read_plain_file(path: &Path, max_bytes: u64, missing_is_normal: bool) -> Opti
     std::fs::read(path).map_err(|error| log::warn!("could not read {}: {error}", path.display())).ok()
 }
 
-/// Checks a ready-made workflow of `plugin` before it becomes an agent.
+/// Checks a ready-made workflow of `plugin` before it becomes an agent. A workflow that
+/// declares `uses_plugins` may also use those plugins' operations and the `iteration` steps;
+/// `registry` must then have those plugins loaded.
 ///
 /// # Errors
 /// A sentence saying what is wrong: a step that is neither a safe core step nor one of the
@@ -162,17 +207,24 @@ fn read_plain_file(path: &Path, max_bytes: u64, missing_is_normal: bool) -> Opti
 /// creates something without an approval before it, or an approval that answers by itself.
 pub(crate) fn check_workflow(
     plugin: &str,
+    uses_plugins: &[String],
     workflow_yaml: &str,
     registry: &graphrt_core::Registry,
 ) -> Result<(), String> {
     let workflow = graphrt_core::Workflow::parse(workflow_yaml).map_err(|error| error.to_string())?;
-    let own_prefix = format!("{plugin}.");
+    let own_prefixes: Vec<String> =
+        std::iter::once(plugin).chain(uses_plugins.iter().map(String::as_str)).map(|name| format!("{name}.")).collect();
+    let scope_kinds: &[&str] = if uses_plugins.is_empty() { &[] } else { SCOPE_CORE_KINDS };
     let foreign: Vec<&str> = workflow
         .graph
         .nodes
         .iter()
         .map(|node| node.kind.as_str())
-        .filter(|kind| !SAFE_CORE_KINDS.contains(kind) && !kind.starts_with(&own_prefix))
+        .filter(|kind| {
+            !SAFE_CORE_KINDS.contains(kind)
+                && !scope_kinds.contains(kind)
+                && !own_prefixes.iter().any(|prefix| kind.starts_with(prefix.as_str()))
+        })
         .collect();
     if !foreign.is_empty() {
         return Err(format!("a ready-made agent may not use these steps: {}", foreign.join(", ")));
@@ -243,6 +295,7 @@ graph:
             title: "Ask first".into(),
             description: "Asks, then answers".into(),
             language: Some("en".into()),
+            uses_plugins: Vec::new(),
             workflow_yaml: ASK_THEN_ANSWER.into(),
         };
         assert_eq!(agents.len(), 2, "{agents:?}");
@@ -314,7 +367,7 @@ graph:
     #[test]
     fn only_safe_core_steps_and_the_plugins_own_operations_pass() {
         let registry = crate::flow::builtin_node_registry();
-        assert_eq!(check_workflow("docs", ASK_THEN_ANSWER, &registry), Ok(()));
+        assert_eq!(check_workflow("docs", &[], ASK_THEN_ANSWER, &registry), Ok(()));
 
         for (kind, config) in [
             ("http-request", "method: get, url: \"https://example.org\""),
@@ -326,9 +379,61 @@ graph:
                 "    - { id: done, type: answer,",
                 &format!("    - {{ id: extra, type: {kind}, {config} }}\n    - {{ id: done, type: answer,"),
             );
-            let refused = check_workflow("docs", &with_step, &registry).unwrap_err();
+            let refused = check_workflow("docs", &[], &with_step, &registry).unwrap_err();
             assert!(refused.contains(kind), "{kind}: {refused}");
         }
-        assert!(check_workflow("docs", "not: a workflow", &registry).is_err());
+        assert!(check_workflow("docs", &[], "not: a workflow", &registry).is_err());
+    }
+
+    #[test]
+    fn uses_plugins_names_one_or_two_other_plugins() {
+        let folder = plugin_folder(
+            r#"{ "agents": [
+                { "id": "one", "title": "x", "description": "x", "workflow": "agents/ask.yaml", "uses_plugins": ["three-render"] },
+                { "id": "two", "title": "x", "description": "x", "workflow": "agents/ask.yaml", "uses_plugins": ["a", "b"] },
+                { "id": "none", "title": "x", "description": "x", "workflow": "agents/ask.yaml", "uses_plugins": null },
+                { "id": "empty", "title": "x", "description": "x", "workflow": "agents/ask.yaml", "uses_plugins": [] },
+                { "id": "three", "title": "x", "description": "x", "workflow": "agents/ask.yaml", "uses_plugins": ["a", "b", "c"] },
+                { "id": "twice", "title": "x", "description": "x", "workflow": "agents/ask.yaml", "uses_plugins": ["a", "a"] },
+                { "id": "bad-name", "title": "x", "description": "x", "workflow": "agents/ask.yaml", "uses_plugins": ["Three_Render"] },
+                { "id": "not-text", "title": "x", "description": "x", "workflow": "agents/ask.yaml", "uses_plugins": [3] },
+                { "id": "not-list", "title": "x", "description": "x", "workflow": "agents/ask.yaml", "uses_plugins": "three-render" }
+            ] }"#,
+        );
+        let agents = read_ready_agents(folder.path());
+        let uses: Vec<(&str, &[String])> =
+            agents.iter().map(|agent| (agent.id.as_str(), agent.uses_plugins.as_slice())).collect();
+        assert_eq!(
+            uses,
+            vec![
+                ("one", &["three-render".to_owned()][..]),
+                ("two", &["a".to_owned(), "b".to_owned()][..]),
+                ("none", &[][..]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_declared_plugin_widens_the_steps_to_its_operations_and_iteration_only() {
+        let registry = crate::flow::builtin_node_registry();
+        let with_step = |kind: &str| {
+            ASK_THEN_ANSWER.replace(
+                "    - { id: done, type: answer,",
+                &format!("    - {{ id: extra, type: {kind} }}\n    - {{ id: done, type: answer,"),
+            )
+        };
+        let declared = ["three-render".to_owned()];
+        // Without the declaration the other plugin's step is refused, with it the step is not "foreign".
+        let undeclared = check_workflow("docs", &[], &with_step("three-render.render_scene"), &registry).unwrap_err();
+        assert!(undeclared.contains("three-render.render_scene"), "{undeclared}");
+        let widened =
+            check_workflow("docs", &declared, &with_step("three-render.render_scene"), &registry).unwrap_err();
+        assert!(!widened.contains("may not use these steps"), "{widened}");
+        // `iteration` needs a declaration; a model, the web or code stay refused even with one.
+        assert!(check_workflow("docs", &[], &with_step("iteration"), &registry).unwrap_err().contains("iteration"));
+        for kind in ["http-request", "code", "llm", "other-plugin.send_text"] {
+            let refused = check_workflow("docs", &declared, &with_step(kind), &registry).unwrap_err();
+            assert!(refused.contains(kind), "{kind}: {refused}");
+        }
     }
 }

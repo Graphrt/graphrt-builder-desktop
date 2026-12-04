@@ -612,4 +612,15 @@ pub struct PluginTemplateInfo {
     pub ready_to_use: bool,
     /// The language a ready-made agent is written in (`en`, `id`), when the plugin says so.
     pub language: Option<String>,
+    /// Plugins a ready-made agent also uses (`uses_plugins`) that are not installed yet; the
+    /// agent cannot be made until they are. Empty for everything else.
+    pub missing_plugins: Vec<MissingPlugin>,
+}
+
+/// A plugin a ready-made agent needs that is not installed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingPlugin {
+    pub name: String,
+    pub display_name: String,
 }

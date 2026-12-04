@@ -79,8 +79,8 @@ use events::PluginEventSink;
 use host::{build_snapshot, HostInputs, PluginSnapshot, PluginState, SharedSnapshot};
 pub use marketplace::DEFAULT_MARKETPLACE_URL;
 use models::{
-    InstallRecord, InstalledPlugin, McpServerSummary, PluginActionResult, PluginEvent, PluginInstallStage,
-    PluginPermissions, PluginTemplateInfo, SettingDeclaration,
+    InstallRecord, InstalledPlugin, McpServerSummary, MissingPlugin, PluginActionResult, PluginEvent,
+    PluginInstallStage, PluginPermissions, PluginTemplateInfo, SettingDeclaration,
 };
 pub(crate) use placeholder::{catalog_config_problem, catalog_config_schema};
 pub use prompt_guide::installed_plugins_guide;
@@ -550,6 +550,12 @@ impl PluginService {
         let snapshot = self.snapshot();
         let display_names = self.plugin_display_names();
         let registry = self.node_registry();
+        let loaded: HashSet<&str> = snapshot
+            .plugins
+            .iter()
+            .filter(|plugin| plugin.load_error.is_none())
+            .map(|plugin| plugin.name.as_str())
+            .collect();
         let mut templates = Vec::new();
         for plugin in snapshot.plugins.iter().filter(|plugin| plugin.load_error.is_none()) {
             let display_name = display_names.get(&plugin.name).cloned().unwrap_or_else(|| plugin.name.clone());
@@ -562,15 +568,42 @@ impl PluginService {
                 prompt: template.prompt.clone(),
                 ready_to_use: false,
                 language: None,
+                missing_plugins: Vec::new(),
             }));
             for agent in &plugin.ready_agents {
                 // A ready-made agent never replaces a manifest template with the same id.
                 if plugin.templates.iter().any(|template| template.id == agent.id) {
                     continue;
                 }
-                if let Err(reason) = ready_agents::check_workflow(&plugin.name, &agent.workflow_yaml, &registry) {
-                    log::warn!("not offering the ready-made agent {} of plugin {}: {reason}", agent.id, plugin.name);
-                    continue;
+                // Its workflow cannot be compiled before the plugins it uses are loaded, so
+                // that agent is offered with what is missing and checked once they are.
+                let missing_plugins: Vec<MissingPlugin> = agent
+                    .uses_plugins
+                    .iter()
+                    .filter(|name| !loaded.contains(name.as_str()))
+                    .map(|name| MissingPlugin {
+                        name: name.clone(),
+                        display_name: display_names
+                            .get(name)
+                            .cloned()
+                            .unwrap_or_else(|| resolve_display_name(name, [None])),
+                    })
+                    .collect();
+                if missing_plugins.is_empty() {
+                    let checked = ready_agents::check_workflow(
+                        &plugin.name,
+                        &agent.uses_plugins,
+                        &agent.workflow_yaml,
+                        &registry,
+                    );
+                    if let Err(reason) = checked {
+                        log::warn!(
+                            "not offering the ready-made agent {} of plugin {}: {reason}",
+                            agent.id,
+                            plugin.name
+                        );
+                        continue;
+                    }
                 }
                 templates.push(PluginTemplateInfo {
                     plugin: plugin.name.clone(),
@@ -581,6 +614,7 @@ impl PluginService {
                     prompt: String::new(),
                     ready_to_use: true,
                     language: agent.language.clone(),
+                    missing_plugins,
                 });
             }
         }
@@ -617,7 +651,19 @@ impl PluginService {
             .filter(|state| state.load_error.is_none())
             .and_then(|state| state.ready_agents.iter().find(|agent| agent.id == id))
             .ok_or_else(|| AppError::NotFound(format!("the ready-made agent {id} of plugin {plugin}")))?;
-        ready_agents::check_workflow(plugin, &agent.workflow_yaml, &self.node_registry())
+        let missing: Vec<&str> = agent
+            .uses_plugins
+            .iter()
+            .map(String::as_str)
+            .filter(|name| snapshot.plugin(name).is_none_or(|state| state.load_error.is_some()))
+            .collect();
+        if !missing.is_empty() {
+            return Err(AppError::InvalidInput(format!(
+                "the ready-made agent {id} needs these plugins installed first: {}",
+                missing.join(", ")
+            )));
+        }
+        ready_agents::check_workflow(plugin, &agent.uses_plugins, &agent.workflow_yaml, &self.node_registry())
             .map_err(|reason| AppError::InvalidInput(format!("the ready-made agent {id} cannot be used: {reason}")))?;
         Ok(agent.clone())
     }

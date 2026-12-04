@@ -31,7 +31,7 @@ function describeCardMeta(item: PluginListItem): string {
  * and installs only after the second click. Nothing installs from a single stray click.
  * While the plugin runtime (Node.js) is missing it says the same click downloads it too.
  */
-function InstallApproval({ item, plugins, onCancel }: { item: PluginListItem; plugins: PluginsState; onCancel: () => void }) {
+export function InstallApproval({ item, plugins, onCancel }: { item: PluginListItem; plugins: PluginsState; onCancel: () => void }) {
   const asksFor = [...(item.mcpServer ? [messages().plugins.mcpServerBadge] : []), ...describePermissionChips(item.permissions, item.needsBrowser)]
   const isInstalling = plugins.operationByName[item.name] === 'installing'
   const communityNote = describeCommunityInstallNote(item)
