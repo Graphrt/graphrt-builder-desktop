@@ -9,12 +9,27 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-04
+
+The app and Put it online run graphrt 0.12.1 (unchanged).
+
+### Added
+
+- **Plugin versions, betas and withdrawn versions**: when the plugin marketplace has more than one version of a plugin, its page lists the earlier and beta versions (with a Beta badge) and the withdrawn ones (struck through, with the reason, no button). *Use vX* asks once and installs that version in place; a withdrawn version is refused. A withdrawn or deprecated plugin shows a notice on its page and a small badge on its card. Typing in the plugin search also asks the marketplace; without the marketplace the page filters its own list as before. (#266)
+- **Download counts on plugins**: cards show the number of downloads and the plugin page shows the total and the last 30 days. (#271)
+- **Publisher pages**: the publisher name on a plugin page opens a page with the publisher, whether it is official or reviewed by Graphrt, its plugins and their downloads. (#275)
+- **The builder asks where your data comes from**: a job that works on a list (invoices, orders, bills) without saying where the list comes from now opens with that question (paste it, a CSV or Excel file, email, an API, a spreadsheet, WhatsApp) instead of assuming it; when you say you paste it, the reply only confirms that in one line, and when you name a source it uses it. A job that says not to send (*jangan kirim*, *do not send*) is no longer offered a WhatsApp or Email step. (#282)
+- **Report jobs read summary tabs made of blocks directly**: a tab whose header comes back for every brand or store is read by one step of the Excel and CSV plugin (`extract_blocks`) instead of SQL, and the report must cover every block. SQL written for report jobs is checked against the real columns of your files before it runs, and a failed query is sent back with those columns. (#286, #288, #291)
+
 ### Fixed
 
-- **Report jobs: summary tabs made of blocks are split by the app, empty facts stop the run, and the personal-data check covers every row**: when the rows of a sheet whose header comes back for every brand or store (one block each, with rows labelled Email, WA, ...) go into a `duckdb.query`, the app adds the query that splits the blocks (`<table>_blocks`, with the block's name, the row's label and its place), so the model's SQL no longer filters on a label that is in every block (empty facts, wrong columns). The `header_row` of each sheet read from an attached workbook is set to the row that holds its column names (a title above the header made the title the column names). A report draft needs a `rule-check` rule that fails the run when a list of the facts is empty, and a `text-check` for emails and phone numbers must cover what a model reads of a SQL step, `data.results.<query>.rows` included.
-- **Schedule dialog: the agent's own name, inputs and saved schedule**: the dialog used to show the Maps demo for every agent (title "Maps leads to WhatsApp", Search for / City / Approval fields) and saved those values into the schedule of whatever agent was being scheduled, so the scheduled runs of any other agent failed with a missing input. It now shows the agent's name and one field per input that agent has (none when it has none), saves only those, opens with the schedule the agent already has (time, days, zone) instead of Weekdays 09:00, updates that schedule instead of adding a second one, and pauses it when you pick By hand.
-- **Report jobs: the draft is checked against the files you attached**: two inputs that read sheets of the same workbook are sent back (another workbook has no input), a column the SQL names that no attached file has, or that the sheet it reads does not have (`u.campaign` on the rows of a sheet without a `campaign` column), is sent back with the columns that exist, a table or earlier query used like a column without a `FROM` is explained, and every personal-data column of a CSV or Parquet file must be hashed or dropped. A column that holds email addresses or phone numbers in its cells (a coupon name such as "Birthday 15% for ana@…") is now marked as personal data in the file structure, whatever it is called (no cell value is written), and a draft where the output of a SQL step reaches a model without its own text check for emails and phone numbers is sent back (a check on one step left another step's rows going to the model). A file input that no step reads gets the way to read each kind of file; the problems of one draft come back in one message, and a build from example files gets four repair rounds instead of two. A reply with a fenced block that is not a workflow (a SQL snippet, only the changed steps) counts as a reply without a document and is asked for again with the last document. Start inputs written as a map are mended. The report guide asks for a narrative that covers every storefront and segment in the facts.
-- **Report jobs: one input per attached file, block-shaped summary tabs, no lost repair rounds**: a draft built from example files must declare one file input per file and read each Excel sheet through the input of the workbook that has it (before, models forgot a workbook and read its sheet from another file, and the run stopped with "No sheet"). A summary tab made of blocks (the header comes back for every brand or store) is described as such in the file structure, with the SQL pattern to split the blocks. A reply that holds no workflow document (usually a question) is asked for again with the last document and no longer uses up a repair round.
+- **Schedule dialog: the agent's own name, inputs and saved schedule**: the dialog used to show the Maps demo for every agent and saved those values into the schedule of whatever agent was being scheduled, so the scheduled runs of any other agent failed with a missing input. It now shows the agent's name and one field per input that agent has, saves only those, opens with the schedule the agent already has, updates that schedule instead of adding a second one, and pauses it when you pick By hand. (#270)
+- **Report jobs are checked against the files you attached**: a draft that reads a sheet through the wrong workbook, names a column no attached file has, or lets personal data (emails, phone numbers, also found by what the cells hold) reach a model without a check is sent back with what is wrong; a draft gets one file input per attached file, empty facts stop the run, and the personal-data check covers every row a model reads. Block-shaped summary tabs are explained and split by the app, and header rows under a title are found. A reply without a workflow document is asked for again and no longer uses up a repair round. (#267, #276, #283)
+- **The app no longer stops when its output is a closed pipe**: logging used to panic when the app was started from something that closed its standard output or error. (#290)
+
+### Changed
+
+- **Internal: the same builder can now run in a browser** (Graphrt Studio). The app's core was split from the desktop window and its secret storage went behind one interface; the desktop app keeps using the system keychain and works as before. (#280)
 
 ## [0.3.2] - 2026-12-03
 
@@ -356,7 +371,8 @@ The first release of Graphrt Desktop, for Apple silicon Macs, signed with Develo
 - **Local crash reports, no telemetry**: scrubbed reports stay on this computer until you choose to share one. (#35)
 - **Windows and Linux support in the app** (wording, keychain, tray, keeping the computer awake). This release ships for Apple silicon Macs only; Linux builds start with 0.1.5. (#32)
 
-[Unreleased]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.2.1...v0.3.0
