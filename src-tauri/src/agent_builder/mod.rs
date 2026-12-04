@@ -600,14 +600,9 @@ pub(crate) async fn revise_agent_with_model(
     report(on_progress, BuildStage::Done, &with_plugin_note("Your change is ready", &draft.flow_yaml));
     // A saved schedule that is not the one asked for is said out loud, never silently kept.
     let schedule_request = format!("{instruction}\n{}", agent.description);
-    let explanation = match draft_audit::schedule_note(
-        db,
-        agent_id,
-        &schedule_request,
-        language::of_change(instruction, &agent.description),
-    ) {
-        Some(note) => format!("{}\n{note}", draft.explanation.trim_end()).trim().to_owned(),
-        None => draft.explanation,
+    let explanation = match draft_audit::schedule_note(db, agent_id, &schedule_request, change_language) {
+        Some(note) => format!("{}\n{note}", explanation.trim_end()).trim().to_owned(),
+        None => explanation,
     };
     Ok(RevisionResult {
         agent: updated_agent,
