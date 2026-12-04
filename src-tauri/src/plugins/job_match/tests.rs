@@ -92,3 +92,11 @@ fn word_forms_and_indonesian_words_match() {
     assert!(!same_word("plan", "planet") && !same_word("mail", "mailchimp"));
     assert_eq!(meaningful_words("Cari bisnis, cari usaha"), vec!["search", "business"]);
 }
+
+#[test]
+fn the_ranked_names_are_the_matches_best_first_and_at_most_the_limit() {
+    let job = "Find businesses on Google Maps and send WhatsApp messages";
+    assert_eq!(ranked_candidates(job, &plugins(), 8), ["google-maps-scraper", "whatsapp-browser"]);
+    assert_eq!(ranked_candidates(job, &plugins(), 1), ["google-maps-scraper"]);
+    assert!(ranked_candidates("tell me a joke", &plugins(), 8).is_empty());
+}

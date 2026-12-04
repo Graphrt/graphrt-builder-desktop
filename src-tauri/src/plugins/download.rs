@@ -41,6 +41,23 @@ pub trait Downloader: Send + Sync + fmt::Debug {
         timeout: Duration,
         progress: Option<ProgressCallback>,
     ) -> BoxFuture<'_, AppResult<Vec<u8>>>;
+
+    /// Sends `body` (JSON) to `url` with POST and reads the answer, with the same limits and
+    /// errors as [`Downloader::fetch`]. Only the plugin search uses it; a downloader that
+    /// cannot post answers an error.
+    ///
+    /// # Errors
+    /// As [`Downloader::fetch`]; `Internal` when this downloader does not post.
+    fn post_json(
+        &self,
+        url: &str,
+        _body: Vec<u8>,
+        _max_bytes: u64,
+        _timeout: Duration,
+    ) -> BoxFuture<'_, AppResult<Vec<u8>>> {
+        let url = url.to_owned();
+        Box::pin(async move { Err(AppError::Internal(format!("this downloader cannot post to {url}"))) })
+    }
 }
 
 /// `InvalidInput` unless `url` is an `https://` URL whose host is not a
@@ -248,37 +265,62 @@ impl HttpsDownloader {
 
     async fn fetch_inner(&self, url: &str, max_bytes: u64, progress: Option<ProgressCallback>) -> AppResult<Vec<u8>> {
         require_https(url)?;
-        let download_error =
-            |error: reqwest::Error| AppError::Internal(format!("download failed: {}", describe_error(&error)));
-        let mut response = self.client.get(url).send().await.map_err(download_error)?;
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
-            return Err(AppError::NotFound(url.to_owned()));
-        }
-        if response.status().is_redirection() {
-            return Err(AppError::Internal(format!(
-                "download failed: {url} answered {} (redirects are not followed for this download)",
-                response.status()
-            )));
-        }
-        if !response.status().is_success() {
-            return Err(AppError::Internal(format!("download failed: {url} answered {}", response.status())));
-        }
-        let total = response.content_length();
-        if total.is_some_and(|length| length > max_bytes) {
+        let response = self.client.get(url).send().await.map_err(download_error)?;
+        read_body(response, url, max_bytes, progress).await
+    }
+
+    async fn post_inner(&self, url: &str, body: Vec<u8>, max_bytes: u64) -> AppResult<Vec<u8>> {
+        require_https(url)?;
+        let response = self
+            .client
+            .post(url)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body)
+            .send()
+            .await
+            .map_err(download_error)?;
+        read_body(response, url, max_bytes, None).await
+    }
+}
+
+fn download_error(error: reqwest::Error) -> AppError {
+    AppError::Internal(format!("download failed: {}", describe_error(&error)))
+}
+
+/// The body of a successful answer, within `max_bytes`.
+async fn read_body(
+    mut response: reqwest::Response,
+    url: &str,
+    max_bytes: u64,
+    progress: Option<ProgressCallback>,
+) -> AppResult<Vec<u8>> {
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(AppError::NotFound(url.to_owned()));
+    }
+    if response.status().is_redirection() {
+        return Err(AppError::Internal(format!(
+            "download failed: {url} answered {} (redirects are not followed for this download)",
+            response.status()
+        )));
+    }
+    if !response.status().is_success() {
+        return Err(AppError::Internal(format!("download failed: {url} answered {}", response.status())));
+    }
+    let total = response.content_length();
+    if total.is_some_and(|length| length > max_bytes) {
+        return Err(too_large(max_bytes));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(download_error)? {
+        if u64::try_from(body.len().saturating_add(chunk.len())).unwrap_or(u64::MAX) > max_bytes {
             return Err(too_large(max_bytes));
         }
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(download_error)? {
-            if u64::try_from(body.len().saturating_add(chunk.len())).unwrap_or(u64::MAX) > max_bytes {
-                return Err(too_large(max_bytes));
-            }
-            body.extend_from_slice(&chunk);
-            if let Some(callback) = &progress {
-                callback(u64::try_from(body.len()).unwrap_or(u64::MAX), total);
-            }
+        body.extend_from_slice(&chunk);
+        if let Some(callback) = &progress {
+            callback(u64::try_from(body.len()).unwrap_or(u64::MAX), total);
         }
-        Ok(body)
     }
+    Ok(body)
 }
 
 impl Downloader for HttpsDownloader {
@@ -294,6 +336,21 @@ impl Downloader for HttpsDownloader {
             tokio::time::timeout(timeout, self.fetch_inner(&url, max_bytes, progress))
                 .await
                 .map_err(|_| AppError::Internal(format!("download of {url} timed out")))?
+        })
+    }
+
+    fn post_json(
+        &self,
+        url: &str,
+        body: Vec<u8>,
+        max_bytes: u64,
+        timeout: Duration,
+    ) -> BoxFuture<'_, AppResult<Vec<u8>>> {
+        let url = url.to_owned();
+        Box::pin(async move {
+            tokio::time::timeout(timeout, self.post_inner(&url, body, max_bytes))
+                .await
+                .map_err(|_| AppError::Internal(format!("request to {url} timed out")))?
         })
     }
 }

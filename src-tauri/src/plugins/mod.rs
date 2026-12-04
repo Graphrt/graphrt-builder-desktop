@@ -43,6 +43,9 @@ pub(crate) mod operations;
 mod optional_settings;
 mod placeholder;
 mod platforms;
+// The builder does not call it yet (the prompt moves to it in the next change).
+#[allow(dead_code)]
+pub(crate) mod plugin_search;
 pub(crate) mod project_link;
 pub(crate) use project_link::check_before_run as check_project_plugins_before_run;
 mod prompt_guide;
@@ -218,6 +221,8 @@ pub struct PluginService {
     marketplace_head: Mutex<Option<graphrt_plugin::marketplace::Head>>,
     /// Download counts per plugin from the marketplace (`/v1/stats`, unsigned display data).
     marketplace_downloads: Mutex<std::collections::HashMap<String, marketplace::DownloadCounts>>,
+    /// The marketplace plugin search: cache, breaker and switch (see [`plugin_search`]).
+    plugin_search: plugin_search::SearchState,
 }
 
 impl std::fmt::Debug for PluginService {
@@ -297,6 +302,7 @@ impl PluginService {
             marketplace: None,
             marketplace_head: Mutex::new(None),
             marketplace_downloads: Mutex::new(std::collections::HashMap::new()),
+            plugin_search: plugin_search::SearchState::new(&config.app_data_dir),
         };
         service.catalog_files.remove_obsolete_v1();
         service.reload();

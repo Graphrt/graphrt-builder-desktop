@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 
-const MARKET: &str = "https://market.example.test";
+pub(super) const MARKET: &str = "https://market.example.test";
 
 fn sha_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
@@ -51,12 +51,12 @@ fn entry(version: &str) -> serde_json::Value {
     index["plugins"][0].clone()
 }
 
-struct Published {
-    statements: Vec<(String, String)>,
+pub(super) struct Published {
+    pub(super) statements: Vec<(String, String)>,
 }
 
 /// Serves a marketplace with these plugin versions (`stable` = the last one), `seq` and yanked versions.
-fn publish_marketplace(fixture: &Fixture, versions: &[&str], seq: u64, yanked: &[&str]) -> Published {
+pub(super) fn publish_marketplace(fixture: &Fixture, versions: &[&str], seq: u64, yanked: &[&str]) -> Published {
     publish_marketplace_with(fixture, versions, seq, yanked, None)
 }
 
@@ -121,7 +121,7 @@ fn serve_list(fixture: &Fixture, statements: &[(String, String)]) {
     );
 }
 
-fn marketplace_service(fixture: &Fixture) -> PluginService {
+pub(super) fn marketplace_service(fixture: &Fixture) -> PluginService {
     fixture.restarted().with_marketplace(MARKET)
 }
 

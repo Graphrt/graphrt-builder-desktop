@@ -79,6 +79,32 @@ pub(super) enum MarketplaceFetchError {
     Refused(AppError),
 }
 
+/// A head that verified, with what the caller needs to remember its `seq`.
+#[derive(Debug)]
+pub(super) struct FetchedHead {
+    pub signed: SignedHead,
+    pub head: Head,
+    pub public_key: String,
+    state: State,
+    pub highest_seen: Option<u64>,
+}
+
+impl FetchedHead {
+    /// Remembers this head's `seq` as the lowest any later head may have (rollback protection).
+    pub fn remember(mut self, source: &MarketplaceSource) {
+        let seq = self.head.seq.max(self.highest_seen.unwrap_or(0));
+        remember_seq(source, &mut self.state, self.public_key, seq);
+    }
+}
+
+fn remember_seq(source: &MarketplaceSource, state: &mut State, public_key: String, seq: u64) {
+    state.marketplaces.entry(source.base_url.clone()).or_default().insert(public_key, seq);
+    match serde_json::to_vec_pretty(state) {
+        Ok(bytes) => catalog::write_cache(&source.state, &bytes),
+        Err(error) => log::warn!("could not remember the marketplace head: {error}"),
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct ListPage {
     #[serde(default)]
@@ -88,9 +114,9 @@ struct ListPage {
 }
 
 #[derive(Debug, Deserialize)]
-struct ListItem {
-    statement: String,
-    signature: String,
+pub(super) struct ListItem {
+    pub statement: String,
+    pub signature: String,
 }
 
 /// What is saved for offline use: the head and the statements the catalog was built from.
@@ -160,29 +186,8 @@ impl PluginService {
         let base = &source.base_url;
         let unavailable = MarketplaceFetchError::Unavailable;
         let keys = self.catalog_files.keys.shared().map_err(MarketplaceFetchError::Refused)?;
-        let head_bytes = self
-            .downloader
-            .fetch(&format!("{base}/v1/head"), MAX_HEAD_BYTES as u64 + 8192, timeout, None)
-            .await
-            .map_err(unavailable)?;
-        let signed: SignedHead = serde_json::from_slice(&head_bytes).map_err(|error| {
-            MarketplaceFetchError::Unavailable(AppError::InvalidInput(format!(
-                "{base}/v1/head is not a signed head: {error}"
-            )))
-        })?;
-        let public_key = keys
-            .verify(signed.head.as_bytes(), &signed.signature)
-            .map(|verified| verified.public_key)
-            .map_err(|error| MarketplaceFetchError::Refused(refused(base, &MarketplaceError::from(error))))?;
-        let mut state = read_state(&source.state);
-        let highest_seen = state.marketplaces.get(base).and_then(|keys| keys.get(&public_key)).copied();
-        let head = match verify_head(&keys, &signed, now_unix_seconds(), highest_seen) {
-            Ok(head) => head,
-            Err(error @ MarketplaceError::Expired { .. }) => {
-                return Err(MarketplaceFetchError::Unavailable(AppError::InvalidInput(error.to_string())))
-            }
-            Err(error) => return Err(MarketplaceFetchError::Refused(refused(base, &error))),
-        };
+        let fetched = self.fetch_verified_head(source, timeout).await?;
+        let FetchedHead { signed, head, public_key, mut state, highest_seen } = fetched;
         let mut statements = Vec::new();
         for section in ["plugins", "skills"] {
             let mut cursor: Option<String> = None;
@@ -203,18 +208,10 @@ impl PluginService {
                 }
             }
         }
-        let mut index = build_index(&keys, &head.head, &statements)
+        let mut index = build_index(&keys, &head, &statements)
             .map_err(|error| MarketplaceFetchError::Refused(refused(base, &error)))?;
         catalog::restrict_asset_urls(&mut index, &self.catalog_files.asset_prefixes);
-        state
-            .marketplaces
-            .entry(base.clone())
-            .or_default()
-            .insert(public_key, head.head.seq.max(highest_seen.unwrap_or(0)));
-        match serde_json::to_vec_pretty(&state) {
-            Ok(bytes) => catalog::write_cache(&source.state, &bytes),
-            Err(error) => log::warn!("could not remember the marketplace head: {error}"),
-        }
+        remember_seq(source, &mut state, public_key, head.seq.max(highest_seen.unwrap_or(0)));
         let saved = SavedMarketplace {
             base_url: base.clone(),
             head: signed.head,
@@ -225,9 +222,45 @@ impl PluginService {
             Ok(bytes) => catalog::write_cache(&source.saved, &bytes),
             Err(error) => log::warn!("could not save the marketplace catalog: {error}"),
         }
-        self.remember_head(head.head);
+        self.remember_head(head);
         self.refresh_downloads(base, timeout).await;
         Ok(index)
+    }
+
+    /// `GET /v1/head`, checked as the catalog does: signature, expiry and no rollback below the
+    /// highest `seq` this computer accepted. Nothing is remembered: the caller does that
+    /// ([`remember_seq`]) once it trusts what it read.
+    pub(super) async fn fetch_verified_head(
+        &self,
+        source: &MarketplaceSource,
+        timeout: Duration,
+    ) -> Result<FetchedHead, MarketplaceFetchError> {
+        let base = &source.base_url;
+        let keys = self.catalog_files.keys.shared().map_err(MarketplaceFetchError::Refused)?;
+        let head_bytes = self
+            .downloader
+            .fetch(&format!("{base}/v1/head"), MAX_HEAD_BYTES as u64 + 8192, timeout, None)
+            .await
+            .map_err(MarketplaceFetchError::Unavailable)?;
+        let signed: SignedHead = serde_json::from_slice(&head_bytes).map_err(|error| {
+            MarketplaceFetchError::Unavailable(AppError::InvalidInput(format!(
+                "{base}/v1/head is not a signed head: {error}"
+            )))
+        })?;
+        let public_key = keys
+            .verify(signed.head.as_bytes(), &signed.signature)
+            .map(|verified| verified.public_key)
+            .map_err(|error| MarketplaceFetchError::Refused(refused(base, &MarketplaceError::from(error))))?;
+        let state = read_state(&source.state);
+        let highest_seen = state.marketplaces.get(base).and_then(|keys| keys.get(&public_key)).copied();
+        let head = match verify_head(&keys, &signed, now_unix_seconds(), highest_seen) {
+            Ok(head) => head.head,
+            Err(error @ MarketplaceError::Expired { .. }) => {
+                return Err(MarketplaceFetchError::Unavailable(AppError::InvalidInput(error.to_string())))
+            }
+            Err(error) => return Err(MarketplaceFetchError::Refused(refused(base, &error))),
+        };
+        Ok(FetchedHead { signed, head, public_key, state, highest_seen })
     }
 
     /// The saved marketplace catalog and when it was saved, verified again; `None` when there
@@ -331,14 +364,14 @@ impl PluginService {
         }
     }
 
-    fn remember_head(&self, head: Head) {
+    pub(super) fn remember_head(&self, head: Head) {
         if let Ok(mut slot) = self.marketplace_head.lock() {
             *slot = Some(head);
         }
     }
 
     /// Keeps a saved head only when nothing newer was fetched this session.
-    fn remember_head_if_newer(&self, head: Head) {
+    pub(super) fn remember_head_if_newer(&self, head: Head) {
         if let Ok(mut slot) = self.marketplace_head.lock() {
             if slot.as_ref().is_none_or(|known| known.seq < head.seq) {
                 *slot = Some(head);
@@ -346,7 +379,7 @@ impl PluginService {
         }
     }
 
-    fn known_head(&self) -> Option<Head> {
+    pub(super) fn known_head(&self) -> Option<Head> {
         self.marketplace_head.lock().ok().and_then(|slot| slot.clone())
     }
 

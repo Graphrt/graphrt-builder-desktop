@@ -104,6 +104,19 @@ pub fn installed_plugins_guide(job: &str) -> String {
     }
 }
 
+/// Names of the catalog plugins `job` names or asks for through an alias, best match first:
+/// the part of [`plugin_guide`] that picks plugins, for the offline plugin search.
+pub(crate) fn named_catalog_names(catalog: &CatalogIndex, job: &str) -> Vec<String> {
+    let entries: Vec<&CatalogPlugin> = catalog
+        .plugins
+        .iter()
+        .filter(|entry| !entry.nodes.is_empty())
+        .filter(|entry| super::runs_on_this_graphrt(entry))
+        .collect();
+    let (named, _) = named_by_job(entries, &words(job), &plugins_aliased_by(job));
+    named.into_iter().map(|entry| entry.name.clone()).collect()
+}
+
 /// How much of each node is listed.
 #[derive(Clone, Copy)]
 struct Detail {
