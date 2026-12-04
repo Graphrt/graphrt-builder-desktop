@@ -345,7 +345,7 @@ async fn a_github_zip_is_unpacked_and_its_folder_and_subfolder_found() {
     )
     .await;
     let CloneOutcome::Cloned { folder, branch, .. } = outcome else { panic!("{outcome:?}") };
-    assert!(folder.ends_with("agents/shop"), "{folder}");
+    assert!(Path::new(&folder).ends_with("agents/shop"), "{folder}");
     assert_eq!(branch.as_deref(), Some("main"));
     // A folder that leaves the repository never reaches here (read_source), one that is not there:
     let outcome = github::download_project(&source(None, Some("nope")), &projects, &OneAnswer::new(Ok(nested))).await;
