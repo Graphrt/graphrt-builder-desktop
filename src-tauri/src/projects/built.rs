@@ -222,7 +222,7 @@ pub fn prepare(db: &Database, agent: Agent, mut record: ProjectRecord) -> Agent 
 /// never reads half of it.
 static FOLDER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn locked() -> std::sync::MutexGuard<'static, ()> {
+pub(super) fn locked() -> std::sync::MutexGuard<'static, ()> {
     // A panic while holding the lock leaves nothing half-written that the next reader cannot see.
     FOLDER_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -307,16 +307,6 @@ pub fn sync_after_save(db: &Database, agent: &Agent) -> Sync {
         log::warn!("agent {}: the project folder could not be written: {error}", agent.id);
         Sync::Skipped
     })
-}
-
-/// The agent as it is now for a change to start from: a built agent's folder edited by hand
-/// since the last look is read first (a new version), so the change starts from what the folder
-/// says. Other agents, and any failure, give the agent as stored.
-pub fn fresh(db: &Database, agent: Agent) -> Agent {
-    match built_record(db, &agent.id) {
-        Ok(Some(record)) => prepare(db, agent, record),
-        _ => agent,
-    }
 }
 
 /// A file of the project a change touched.

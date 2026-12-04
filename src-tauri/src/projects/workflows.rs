@@ -292,7 +292,7 @@ fn read_inlined(
 
 /// The folder the duckdb plugin reads relative paths from for the workflow in `folder`: the
 /// nearest one with a `graphrt.yaml` at or above it (not above `root`), else `folder`.
-fn project_dir_of(root: &Path, folder: &Path) -> PathBuf {
+pub(super) fn project_dir_of(root: &Path, folder: &Path) -> PathBuf {
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     for dir in folder.ancestors() {
         if !dir.starts_with(&root) {

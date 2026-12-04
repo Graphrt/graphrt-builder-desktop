@@ -193,3 +193,11 @@ export async function listAgentFiles(agentId: string): Promise<ProjectFile[]> {
 export function readAgentFile(agentId: string, path: string): Promise<string> {
   return callBackend('read_agent_file', { agentId, path })
 }
+
+/**
+ * The tick on an imported agent's page: the builder may change the files of its project folder
+ * when a change is asked for in the chat (off: the change stays in the app).
+ */
+export function setBuilderWrites(agentId: string, allowed: boolean): Promise<AgentProject | null> {
+  return callBackend('set_builder_writes', { agentId, allowed })
+}

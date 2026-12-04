@@ -13,6 +13,7 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 - **Report agents come with their files**: when the builder makes an agent with long SQL or long instructions for the model, it keeps them in separate files (`metrics/*.sql`, `rules/*.md`) next to the workflow, the way a project made with the `graphrt` CLI does, and says so in its first reply. The Source tab lists the files (read only). Small agents stay one document. A chat change now names the files it touched (in the reply and in the version history), writes them to the project folder at once, and Undo and Redo bring the files back too.
 - **Ready-made agents that use another plugin**: a plugin's ready-made agent can name the other plugins it needs (`uses_plugins` in `graphrt-agents.json`, for example the 3D short video agents of the Short Video plugin need Three Render). On *New agent* such a card says which plugin is missing and has an *Install* button that opens the same install approval as the Plugins page; once the plugin is installed the card becomes a normal *Ready to use* agent. Until then nothing is made.
+- **Let the builder change an imported project's files**: on an imported agent's page, one tick lets chat changes (and Undo and Redo) be written into the project's own SQL, instruction and workflow files. Without it, changes stay in the app as before and the reply says so once.
 
 ## [0.3.4] - 2026-12-04
 

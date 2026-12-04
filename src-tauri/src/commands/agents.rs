@@ -78,8 +78,8 @@ pub fn list_agent_versions(state: State<'_, AppState>, agent_id: String) -> AppR
 pub fn restore_agent_version(state: State<'_, AppState>, agent_id: String, version: i64) -> AppResult<Agent> {
     let agent_before = state.db.get_agent(&agent_id)?;
     let restored_agent = state.db.restore_agent_version(&agent_id, version)?;
-    // A built agent's project folder follows the restored version now (Undo and Redo included).
-    crate::projects::built::sync_after_save(&state.db, &restored_agent);
+    // The project folder follows the restored version now (Undo and Redo included).
+    crate::projects::sync_saved(&state.db, &restored_agent);
     agent_builder::history::record_restore(&state.db, &agent_before, &restored_agent, version);
     Ok(restored_agent)
 }

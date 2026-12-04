@@ -489,7 +489,7 @@ pub(crate) async fn revise_agent_with_model(
     report(on_progress, BuildStage::Understanding, "Understanding the change");
     // A file of the project folder edited by hand since the last look is read first (a new
     // version), so the change starts from what the folder says.
-    let agent = crate::projects::built::fresh(db, db.get_agent(agent_id)?);
+    let agent = crate::projects::fresh(db, db.get_agent(agent_id)?);
     let before = current_summary(&agent);
     let messages = db.list_builder_messages(agent_id)?;
     let recent_chat = intent::recent_chat_note(&messages);
@@ -713,13 +713,8 @@ pub(crate) async fn revise_agent_with_model(
     let draft_explanation = schedule_change::explanation_with(&draft.explanation, &applied_schedule, change_language);
     // What the reply says about approvals, steps and names asked to add is what the document holds.
     // The files of the project the change touches, for the claims, the summary and the reply.
-    let changed_files = match crate::projects::built::changed_files(db, agent_id, &draft.flow_yaml) {
-        Ok(files) => files,
-        Err(error) => {
-            log::warn!("could not compare the project files of agent {agent_id}: {error}");
-            None
-        }
-    };
+    let preview = crate::projects::preview_change(db, agent_id, &draft.flow_yaml);
+    let changed_files = preview.files.clone();
     let claims =
         reply_claims::ChangeFacts::of_change(&before, &draft.summary, &agent.flow_yaml, &draft.flow_yaml, instruction)
             .with_files(changed_files.as_deref());
@@ -755,7 +750,7 @@ pub(crate) async fn revise_agent_with_model(
     let updated_agent = db.update_agent_flow(agent_id, &draft.flow_yaml, &version_summary)?;
     save_brief_if_changed(db, agent_id, &brief_before, &brief);
     // The project folder says what the new version says, now and not at the next run.
-    let sync = crate::projects::built::sync_after_save(db, &updated_agent);
+    let sync = crate::projects::commit_change(db, &updated_agent, &preview);
     let explanation = match (sync, files.is_empty()) {
         (crate::projects::built::Sync::Conflict, _) => {
             format!("{}\n{}", explanation.trim_end(), project_note::conflict_note(change_language)).trim().to_owned()
@@ -766,6 +761,14 @@ pub(crate) async fn revise_agent_with_model(
                 .to_owned()
         }
         _ => explanation,
+    };
+    // A change to an imported project the builder may not write into stays in the app: said once.
+    let explanation = if crate::projects::changes_stay_in_the_app(db, agent_id)
+        && !earlier_replies.iter().any(|reply| project_note::said_app_only(reply))
+    {
+        format!("{} {}", as_sentence(&explanation), project_note::app_only_note(change_language)).trim().to_owned()
+    } else {
+        explanation
     };
     report(on_progress, BuildStage::Done, &with_plugin_note("Your change is ready", &draft.flow_yaml));
     // A saved schedule that is not the one asked for is said out loud, never silently kept.

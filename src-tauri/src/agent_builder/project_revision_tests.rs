@@ -292,3 +292,62 @@ async fn an_agent_that_is_one_document_changes_as_before() {
     assert!(!result.explanation.contains("Files changed"), "{}", result.explanation);
     assert!(!result.summary.contains("Files:"), "{}", result.summary);
 }
+
+// ---- an imported project the person let the builder change ----
+
+use crate::projects::write_back::{self, tests as shop};
+
+/// A change typed in the chat: the request and the reply are saved to the chat, as the app does.
+async fn chat(db: &Database, builder: &BuilderModel, agent_id: &str, instruction: &str) -> AppResult<RevisionResult> {
+    let revision = revise_agent_with_model(db, builder, agent_id, instruction, &|_| {});
+    stoppable_revision_with_history(db, agent_id, instruction, revision).await
+}
+
+async fn imported_revision(
+    allowed: bool,
+) -> (Database, tempfile::TempDir, PathBuf, Agent, Arc<MockModel>, BuilderModel) {
+    let db = Database::open_in_memory().unwrap();
+    let (keep, root, agent) = shop::imported(&db);
+    if allowed {
+        write_back::set_allowed(&db, &agent.id, true).unwrap();
+    }
+    let new = edit_text(&agent.flow_yaml, shop::TOTALS, &format!("{}-- by store\n", shop::TOTALS));
+    let (mock, builder) = builder_with(vec![
+        revision_reply("I changed the query.", &new),
+        revision_reply("I changed the query again.", &new.replace("by store", "by day")),
+    ]);
+    (db, keep, root, agent, mock, builder)
+}
+
+#[tokio::test]
+async fn a_chat_change_is_written_to_an_imported_projects_files_when_the_person_allowed_it() {
+    let _catalog = PublishedCatalog::publish().await;
+    let (db, _keep, root, agent, _mock, builder) = imported_revision(true).await;
+    let result = revise_agent_with_model(&db, &builder, &agent.id, "Add a comment about stores to the query", &|_| {})
+        .await
+        .unwrap();
+    assert_eq!(result.changed_files, [changed(shop::SQL, FileChange::Changed)], "{result:#?}");
+    assert!(std::fs::read_to_string(root.join(shop::SQL)).unwrap().contains("-- by store"));
+    let workflow = std::fs::read_to_string(root.join(shop::MAIN)).unwrap();
+    assert!(workflow.starts_with("# the shop's own comment"), "the workflow file was rewritten");
+    assert!(result.explanation.contains(&format!("Files changed: {} (changed)", shop::SQL)), "{}", result.explanation);
+    assert!(!result.explanation.contains("saved in the app only"), "{}", result.explanation);
+    let (run, _) = crate::projects::prepare_run(&db, db.get_agent(&agent.id).unwrap()).unwrap();
+    assert_eq!(run.current_version, 2);
+}
+
+#[tokio::test]
+async fn without_the_tick_a_chat_change_stays_in_the_app_and_the_reply_says_so_once() {
+    let _catalog = PublishedCatalog::publish().await;
+    let (db, _keep, root, agent, _mock, builder) = imported_revision(false).await;
+    let first = chat(&db, &builder, &agent.id, "Add a comment about stores to the query").await.unwrap();
+    assert!(first.changed_files.is_empty());
+    assert_eq!(std::fs::read_to_string(root.join(shop::SQL)).unwrap(), shop::TOTALS, "the person's folder was changed");
+    assert!(first.explanation.contains("saved in the app only"), "{}", first.explanation);
+    assert!(first.agent.flow_yaml.contains("-- by store"));
+    // The app keeps the change until a file of the folder changes.
+    let (run, _) = crate::projects::prepare_run(&db, db.get_agent(&agent.id).unwrap()).unwrap();
+    assert_eq!(run.current_version, 2);
+    let second = chat(&db, &builder, &agent.id, "Make the comment say by day").await.unwrap();
+    assert!(!second.explanation.contains("saved in the app only"), "said again: {}", second.explanation);
+}
