@@ -51,7 +51,7 @@ use self::active_runs::ActiveRuns;
 pub(crate) use self::agent_tools::EngineDependencies;
 pub(crate) use self::approval_expiry::spawn_approval_expiry;
 use self::approval_pauses::PauseSettings;
-pub(crate) use self::chosen_files::{check_chosen_path, MAX_CHOSEN_FILE_BYTES};
+pub(crate) use self::chosen_files::{attach_chosen_files, check_chosen_path, MAX_CHOSEN_FILE_BYTES};
 use self::chunk_buffer::ChunkBufferLimits;
 use self::driver::RunDriver;
 pub(crate) use self::helpers::link_helper_agents;
@@ -81,9 +81,9 @@ struct RunFolders {
 }
 
 /// `sys` name of the main workflow's folder (graphrt CLI's `sys.workflow_dir`).
-const PROJECT_WORKFLOW_DIR: &str = "workflow_dir";
+pub(crate) const PROJECT_WORKFLOW_DIR: &str = "workflow_dir";
 /// `sys` name of the folder a run starts in (graphrt CLI's `sys.run_dir`).
-const PROJECT_RUN_DIR: &str = "run_dir";
+pub(crate) const PROJECT_RUN_DIR: &str = "run_dir";
 
 /// The app's limits with an imported project's `run` budgets of `graphrt.yaml`: its timeout and
 /// step budget replace the app's (the project knows how long its runs take), a token budget

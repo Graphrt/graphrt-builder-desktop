@@ -40,6 +40,7 @@ mod conversation_tests;
 mod data_source;
 pub(crate) mod diff;
 mod draft_audit;
+mod dry_run;
 pub mod edit_lock;
 mod example_inputs;
 mod extract;
@@ -331,6 +332,9 @@ pub(crate) async fn build_agent_with_model(
                 kept_approvals: &[],
                 language,
                 unchanged: None,
+                samples: attached
+                    .as_ref()
+                    .map(|_| dry_run::Samples { db, paths: &request.example_files }),
             };
             let drafted = draft_until_valid(builder, messages, on_progress, "Drafting the steps", context).await;
             let draft = explained_failure(drafted, builder, description, language).await?;
@@ -578,6 +582,7 @@ pub(crate) async fn revise_agent_with_model(
                 kept_approvals: &kept_approvals,
                 language: change_language,
                 unchanged: Some(&agent.flow_yaml),
+                samples: None,
             };
             let drafted =
                 draft_until_valid(builder, messages.clone(), on_progress, "Updating the steps", context).await;
@@ -777,7 +782,7 @@ async fn draft_until_valid(
     drafting_message: &str,
     context: DraftContext<'_>,
 ) -> AppResult<ValidDraft> {
-    let DraftContext { trusted_hosts, agents, columns, files, job, kept_approvals, language, unchanged } = context;
+    let DraftContext { trusted_hosts, agents, columns, files, job, kept_approvals, language, unchanged, samples } = context;
     let mut reply = ask_model(builder, &messages, on_progress, BuildStage::Drafting, drafting_message).await?;
     // The first reply says what the agent does, names it and asks the questions; a repair
     // reply only says what it fixed ("I added an approval step"), so the person reads the first.
@@ -868,6 +873,30 @@ async fn draft_until_valid(
                 None => Ok(summary),
             }
         });
+        // The steps that need no model are tried on the example files: a SQL error DuckDB finds
+        // only when it binds the query goes back like any other problem. After the repair rounds
+        // it is told to the person instead of failing the build, and so is a trial that could not run.
+        let max_repairs = if files.is_empty() { MAX_REPAIR_ATTEMPTS } else { MAX_REPAIR_ATTEMPTS_WITH_FILES };
+        let mut trial_note: Option<String> = None;
+        let validated = match (validated, samples) {
+            (Ok(summary), Some(samples)) => match dry_run::check(&flow_yaml, files, samples, language).await {
+                dry_run::Outcome::Problem(problem) if repair_attempts < max_repairs => Err(problem),
+                dry_run::Outcome::Problem(problem) => {
+                    trial_note = Some(dry_run::unresolved_sentence(&problem, language));
+                    Ok(summary)
+                }
+                dry_run::Outcome::Skipped(note) => {
+                    trial_note = Some(note);
+                    Ok(summary)
+                }
+                dry_run::Outcome::Passed => Ok(summary),
+            },
+            (other, _) => other,
+        };
+        let explanation = match trial_note {
+            Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
+            None => explanation,
+        };
         let problem = match validated {
             Ok(summary) if repair_attempts == 0 => {
                 return Ok(ValidDraft { reply, first_reply: None, flow_yaml, summary, explanation, answer: None })
@@ -881,7 +910,6 @@ async fn draft_until_valid(
         };
         log::info!("drafted workflow is invalid (attempt {}): {problem}", repair_attempts + 1);
         log::debug!(target: "graphrt_lib::agent_builder::invalid_drafts", "the invalid draft:\n{flow_yaml}");
-        let max_repairs = if files.is_empty() { MAX_REPAIR_ATTEMPTS } else { MAX_REPAIR_ATTEMPTS_WITH_FILES };
         if repair_attempts >= max_repairs {
             return Err(AppError::DraftNotValid { problem, explanation: None });
         }
@@ -915,6 +943,9 @@ struct DraftContext<'a> {
     /// The agent's current document when the draft is a change: the model may then answer
     /// `No change:` instead of writing a document. `None` for a new agent.
     unchanged: Option<&'a str>,
+    /// Where the example files are, to try the steps that need no model on them (a build with
+    /// example files only: a change has their structure, not the files).
+    samples: Option<dry_run::Samples<'a>>,
 }
 
 /// `explanation` followed by a "Trust <host> for lookups" line for each of `hosts` it does

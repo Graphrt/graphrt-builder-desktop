@@ -58,27 +58,35 @@ fn value_only_steps(flow_yaml: &str) -> (BTreeSet<String>, BTreeSet<String>) {
 
 /// Step ids read by the strings and `value_selector` lists inside `value`.
 fn collect_reads(value: &Json, found: &mut BTreeSet<String>) {
+    found.extend(selectors_read(value).into_iter().filter_map(|path| path.into_iter().next()));
+}
+
+/// Every `{{#step.output.key#}}` in the strings and every `value_selector` list (`[step, output, key]`)
+/// inside `value`, as its parts.
+pub(crate) fn selectors_read(value: &Json) -> Vec<Vec<String>> {
+    let mut found = Vec::new();
+    collect_selectors(value, &mut found);
+    found
+}
+
+fn collect_selectors(value: &Json, found: &mut Vec<Vec<String>>) {
     match value {
         Json::String(text) => {
             let mut rest = text.as_str();
             while let Some(start) = rest.find("{{#") {
                 let after = &rest[start + 3..];
                 let end = after.find("#}}").unwrap_or(after.len());
-                if let Some(id) = after[..end].split('.').next() {
-                    found.insert(id.trim().to_owned());
-                }
+                found.push(after[..end].split('.').map(|part| part.trim().to_owned()).collect());
                 rest = &after[end.min(after.len())..];
             }
         }
         Json::Array(items) => {
-            if let (Some(Json::String(first)), true) = (items.first(), items.len() >= 2) {
-                if items.iter().all(Json::is_string) {
-                    found.insert(first.clone());
-                }
+            if items.len() >= 2 && items.iter().all(Json::is_string) {
+                found.push(items.iter().filter_map(Json::as_str).map(str::to_owned).collect());
             }
-            items.iter().for_each(|item| collect_reads(item, found));
+            items.iter().for_each(|item| collect_selectors(item, found));
         }
-        Json::Object(fields) => fields.values().for_each(|field| collect_reads(field, found)),
+        Json::Object(fields) => fields.values().for_each(|field| collect_selectors(field, found)),
         _ => {}
     }
 }

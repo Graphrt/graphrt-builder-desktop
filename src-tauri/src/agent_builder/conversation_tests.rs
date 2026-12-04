@@ -425,3 +425,58 @@ async fn a_report_agent_has_no_customer_sentence_in_its_prompt() {
     let system = mock.requests()[0].messages[0].text();
     assert!(system.contains("In a chatbot only"), "the guide limits the sentence to chatbots");
 }
+
+/// The draft whose SQL passes every static check and fails when DuckDB binds it: sent back with
+/// DuckDB's own words, fixed by the second draft. Needs the duckdb plugin installed on this
+/// computer (as the app has it) and node; skipped elsewhere. No model is called: the mock replays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sql_error_only_duckdb_finds_goes_back_to_the_model_before_the_agent_is_ready() {
+    let plugin = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join(".local/share/com.graphrt.desktop/plugins/duckdb");
+    if !plugin.join("graphrt-plugin.json").is_file() || std::process::Command::new("node").arg("--version").output().is_err()
+    {
+        eprintln!("the duckdb plugin or node is not installed here: skipped");
+        return;
+    }
+    let rig = crate::plugins::tests::Fixture::new();
+    rig.service.link_project_plugin(&plugin).await.unwrap();
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    rig.service.activate();
+
+    let data = tempfile::tempdir().unwrap();
+    let csv = data.path().join("sales-by-country.csv");
+    std::fs::write(&csv, "Country,DF,GMV\nID,a,10.5\nVN,b,20\n").unwrap();
+    let draft = |sql: &str| {
+        format!(
+            "This counts sales per country.\nAgent name: Country Sales\n```yaml\n\
+version: \"1\"\nname: country-sales\ngraph:\n  nodes:\n    - id: start\n      type: start\n      variables:\n        \
+- {{ variable: sales_by_country, type: file, required: true, label: Sales by country CSV }}\n    - id: numbers\n      \
+type: duckdb.query\n      title: Count sales\n      tables:\n        sales: {{ path: \"uploads/{{{{#start.sales_by_country#}}}}\" }}\n      \
+queries:\n        - {{ name: per_country, sql: \"SELECT Country, DF, sum(GMV) AS gmv FROM sales GROUP BY Country, DF\" }}\n        \
+- {{ name: per_df, sql: \"SELECT DF, count(*) AS n FROM sales GROUP BY DF\" }}\n      sql: \"{sql}\"\n    - id: end\n      \
+type: end\n      outputs:\n        - {{ variable: rows, value_selector: [numbers, data] }}\n  edges:\n    - {{ source: start, target: numbers }}\n    \
+- {{ source: numbers, target: end }}\n```\n"
+        )
+    };
+    let (mock, builder) = builder_replaying(vec![
+        draft("SELECT DF, gmv, n FROM per_country CROSS JOIN per_df"),
+        draft("SELECT per_country.Country, per_country.DF, gmv, n FROM per_country JOIN per_df ON per_country.DF = per_df.DF"),
+    ]);
+    let db = Database::open_in_memory().unwrap();
+    let request = BuildRequest {
+        description: "Count sales per country from my CSV".into(),
+        kind: Some(AgentKind::Task),
+        example_files: vec![csv.display().to_string()],
+        ..Default::default()
+    };
+
+    let agent = build_agent_with_model(&db, &builder, request, &|_| {}).await.unwrap();
+    crate::plugins::active::publish(None);
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2, "the first draft was sent back once");
+    let repair = requests[1].messages.last().unwrap().text();
+    assert!(repair.contains("Ambiguous reference to column name"), "{repair}");
+    assert!(repair.contains("`numbers`"), "{repair}");
+    assert!(agent.flow_yaml.contains("per_country.DF = per_df.DF"), "{}", agent.flow_yaml);
+}
