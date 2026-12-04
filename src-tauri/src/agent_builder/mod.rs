@@ -46,6 +46,7 @@ mod language;
 mod live;
 #[cfg(test)]
 mod live_eval;
+pub(crate) mod model_choice;
 mod needs;
 mod plugin_steps;
 mod prompt;
@@ -157,7 +158,9 @@ pub async fn build_agent(
     on_progress: &(dyn Fn(BuildProgress) + Send + Sync),
 ) -> AppResult<Agent> {
     let builder = resolve_builder_model(db, credentials)?;
-    build_agent_with_model(db, &builder, request, on_progress).await
+    build_agent_with_model(db, &builder, request, on_progress)
+        .await
+        .map_err(|error| offer_other_models(error, db, credentials, &builder.choice))
 }
 
 /// Applies a plain-language change to an agent's flow and saves it as a new version.
@@ -169,7 +172,19 @@ pub async fn revise_agent(
     on_progress: &(dyn Fn(BuildProgress) + Send + Sync),
 ) -> AppResult<RevisionResult> {
     let builder = resolve_builder_model(db, credentials)?;
-    revise_agent_with_model(db, &builder, agent_id, instruction, on_progress).await
+    revise_agent_with_model(db, &builder, agent_id, instruction, on_progress)
+        .await
+        .map_err(|error| offer_other_models(error, db, credentials, &builder.choice))
+}
+
+/// `error` with the model used and the other connected models named, when a stronger model
+/// could help (see [`model_choice`]). Other errors are returned as they are.
+fn offer_other_models(error: AppError, db: &Database, credentials: &CredentialStore, used: &ModelChoice) -> AppError {
+    if !matches!(error, AppError::Model(_) | AppError::DraftNotValid { .. }) {
+        return error;
+    }
+    let others = model_choice::other_connected_models(db, credentials, used);
+    model_choice::with_offer(error, used, &others)
 }
 
 /// [`revise_agent`] for a request typed in the builder chat: the request and the
@@ -277,6 +292,7 @@ pub(crate) async fn build_agent_with_model(
                         channels::request_note(&channel_choices),
                         no_sending.then(data_source::no_sending_note),
                         data_source::request_note(source),
+                        crate::plugins::plugin_note_for_job(&job),
                     ],
                 )),
             ];
@@ -432,6 +448,7 @@ pub(crate) async fn revise_agent_with_model(
                     ),
                     [
                         data_source::answer_note(answered_source),
+                        crate::plugins::plugin_note_for_job(&job),
                         sql_help::repair_note(
                             instruction,
                             &agent.flow_yaml,
@@ -802,10 +819,12 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
     if !placeholders.is_empty() {
         return Err(format!(
             "these steps call placeholder addresses that do not exist: {}. Use the real API of the service, or a \
-             plugin step if a listed plugin covers it. To find businesses or places, use the Google Places text \
-             search of the cafe example (`https://maps.googleapis.com/maps/api/place/textsearch/json` with a \
-             `GOOGLE_MAPS_API_KEY` secret in the `key` param), keep it a lookup and propose trusting its host; ask \
-             about the key under Questions. Only if no real API or plugin fits, read the address from an `env` value \
+             plugin step if a listed plugin, installed or not, covers it: look at the plugin list first and prefer \
+             its steps. Only when no listed plugin covers a part of the job, and it is a lookup of businesses or \
+             places, use the Google Places text search of the cafe example \
+             (`https://maps.googleapis.com/maps/api/place/textsearch/json` with a `GOOGLE_MAPS_API_KEY` secret in \
+             the `key` param), keep it a lookup and propose trusting its host; ask about the key under Questions. \
+             Never write an address the person did not give you. If no real API or plugin fits, read the address from an `env` value \
              (e.g. `{{{{#env.SEND_URL#}}}}`) and say in your opening sentence which service or plugin the user \
              should connect",
             placeholders.join(", ")
@@ -963,7 +982,7 @@ async fn ask_model(
                 log::info!("the model call was cut off ({error}); asking once more");
                 retried = true;
             }
-            Err(error) => return Err(model_error(&error)),
+            Err(error) => return Err(model_error(&error, &builder.choice)),
         }
     }
 }
@@ -974,8 +993,8 @@ pub(super) fn is_dropped_connection(error: &LlmError) -> bool {
     matches!(error, LlmError::Network(_))
 }
 
-fn model_error(error: &LlmError) -> AppError {
-    AppError::Model(format!("the model could not draft the agent: {error}"))
+fn model_error(error: &LlmError, choice: &ModelChoice) -> AppError {
+    AppError::Model(model_choice::failure_text(error, choice))
 }
 
 /// "Your agent is ready · needs 2 plugins" when the flow uses plugins that are

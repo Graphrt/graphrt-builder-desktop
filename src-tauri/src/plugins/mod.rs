@@ -36,6 +36,7 @@ pub mod events;
 pub(crate) mod host;
 mod icons;
 mod install;
+mod job_match;
 pub(crate) mod marketplace;
 pub mod models;
 pub(crate) mod operations;
@@ -74,6 +75,7 @@ use display_name::resolve_display_name;
 use download::{require_https, Downloader, ProgressCallback};
 use events::PluginEventSink;
 use host::{build_snapshot, HostInputs, PluginSnapshot, PluginState, SharedSnapshot};
+pub(crate) use job_match::plugin_note_for_job;
 pub use marketplace::DEFAULT_MARKETPLACE_URL;
 use models::{
     InstallRecord, InstalledPlugin, McpServerSummary, PluginActionResult, PluginEvent, PluginInstallStage,

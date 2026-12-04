@@ -677,7 +677,7 @@ impl Planning<'_> {
                     log::info!("the model call was cut off ({error}); asking once more");
                     retried = true;
                 }
-                Err(error) => return Err(model_error(&error)),
+                Err(error) => return Err(model_error(&error, &self.builder.choice)),
             }
         };
         log::debug!("builder model {schema_name} ({} chars):\n{}", response.text.len(), response.text);
