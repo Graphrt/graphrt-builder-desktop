@@ -76,7 +76,7 @@ and the agent reads that copy before every run. Only people who may build (opera
   page tells people to download the zip from GitHub and upload it. Studio never asks for a token.
 - **Safe unpacking** (`src-tauri/src/projects/archive.rs`): every name is checked before anything is
   written. A name with `..`, an absolute path, a drive letter, `:` or NUL refuses the whole archive;
-  links and device files refuse it; a name used twice (or a file where a folder is needed) refuses
+  links and device files are left out (not made, never followed, so one link in a repository does not stop the import); a name used twice (or a file where a folder is needed) refuses
   it; files are made new, without the archive's permissions (nothing becomes executable);
   `__MACOSX/`, `.DS_Store` and `.git/` are left out. Limits: 100 MB zipped, 300 MB unpacked, 100 MB
   per file, 10,000 files, 32 folders deep, counted from what is written, not from the sizes the

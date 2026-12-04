@@ -6,7 +6,8 @@
 //!
 //! - every entry name is checked before anything is written: no absolute path, drive letter,
 //!   `..`, or NUL; a name with `\` is read as a Windows path;
-//! - links (and device files) are refused, so no file can point outside the folder;
+//! - links (and device files) are left out, uploaded or downloaded alike: nothing is made from
+//!   them and nothing follows them, so no file can point outside the folder;
 //! - files are created new (never over another file), without the permissions the archive
 //!   asks for (nothing becomes executable);
 //! - limits: size of the archive, number of files, size of one file and of everything
@@ -102,10 +103,15 @@ fn plan_entries<R: Read + Seek>(zip: &mut zip::ZipArchive<R>) -> Result<Vec<(usi
     let mut declared_total: u64 = 0;
     for index in 0..zip.len() {
         let entry = zip.by_index_raw(index).map_err(|_| CloneFailure::ArchiveInvalid)?;
-        if entry.is_symlink() || !is_plain_kind(entry.unix_mode()) {
-            return Err(CloneFailure::ArchiveUnsafe);
-        }
         let name = entry.name().map_err(|_| CloneFailure::ArchiveUnsafe)?;
+        if entry.is_symlink() || !is_plain_kind(entry.unix_mode()) {
+            // Left out, never made and never followed: real repositories hold a few links (a
+            // shared header, a `latest` folder) that have nothing to do with the project, and
+            // one of them must not stop the whole import. A later entry below the link's name
+            // becomes a plain folder of the copy, inside it like every other file.
+            log::info!("project zip: left out the link or special file {name}");
+            continue;
+        }
         let Some(relative) = clean_entry_name(&name)? else { continue };
         declared_total = declared_total.saturating_add(entry.size());
         if entry.size() > MAX_FILE_BYTES || declared_total > MAX_UNPACKED_BYTES {
