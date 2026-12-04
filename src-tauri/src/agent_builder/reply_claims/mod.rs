@@ -1,0 +1,278 @@
+//! What the reply says about the document, checked against the document.
+//!
+//! A retest of long chats found the builder's reply claiming what the saved document did not
+//! hold: "for you to approve first" with no approval step, "removed the approval step" while it
+//! was still there, "kept the approval step as requested" next to an addition (Vietnam) that
+//! never reached the document. The schedule got this check in `schedule_change`; here it
+//! covers approvals, added and removed steps, and names the person asked to be added.
+//!
+//! The facts come from the documents ([`ChangeFacts`]). A sentence of the model's reply that
+//! contradicts them is dropped, and one true sentence says what is so, so the reply never
+//! claims more than the document does.
+
+use std::collections::BTreeSet;
+
+use super::language::Language;
+use crate::flow::{FlowStep, FlowSummary};
+
+/// Words that make a sentence say "not": an approval sentence with one is not a claim that there is one.
+const NEGATIONS: &[&str] = &["no", "not", "none", "never", "without", "belum", "tidak", "tanpa", "bukan"];
+
+/// Words that name an approval step.
+const APPROVAL_WORDS: &[&str] = &["approval", "approve", "approved", "persetujuan", "setujui", "disetujui", "menyetujui"];
+
+/// Words that say something was added.
+const ADDED_WORDS: &[&str] = &["added", "adding", "tambah", "menambah", "menambahkan", "ditambah", "ditambahkan"];
+
+/// Words that say something was taken out.
+const REMOVED_WORDS: &[&str] = &["removed", "deleted", "dropped", "dihapus", "menghapus", "dibuang"];
+
+/// Words that mark a verb phrase's object as a step ("added a step", "menambah langkah").
+const STEP_WORDS: &[&str] = &["step", "steps", "langkah"];
+
+/// Names the document does not need to hold for them to count as added: words that start a
+/// sentence or name no thing.
+const NOT_A_NAME: &[&str] = &["The", "A", "An", "It", "This", "That", "Also", "Please", "Tolong", "Juga", "Dan", "And"];
+
+/// What the saved document does, for checking the sentences about it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct ChangeFacts {
+    approvals_before: BTreeSet<String>,
+    approvals_after: BTreeSet<String>,
+    steps_added: usize,
+    steps_removed: usize,
+    /// Names the message asked to add that the new document does not hold.
+    pub(super) missing_names: Vec<String>,
+    /// Whether the facts describe a change (a build has no before).
+    is_change: bool,
+}
+
+impl ChangeFacts {
+    /// The facts of a new agent.
+    pub(super) fn of_build(after: &FlowSummary) -> Self {
+        Self { approvals_after: approvals(after), ..Self::default() }
+    }
+
+    /// The facts of a change: `before` and `after` summaries and documents, and the message.
+    pub(super) fn of_change(
+        before: &FlowSummary,
+        after: &FlowSummary,
+        before_yaml: &str,
+        after_yaml: &str,
+        instruction: &str,
+    ) -> Self {
+        let steps_before: BTreeSet<&str> = before.steps.iter().map(|step| step.id.as_str()).collect();
+        let steps_after: BTreeSet<&str> = after.steps.iter().map(|step| step.id.as_str()).collect();
+        Self {
+            approvals_before: approvals(before),
+            approvals_after: approvals(after),
+            steps_added: steps_after.difference(&steps_before).count(),
+            steps_removed: steps_before.difference(&steps_after).count(),
+            missing_names: names_not_added(instruction, before_yaml, after_yaml),
+            is_change: true,
+        }
+    }
+
+    fn approvals_added(&self) -> usize {
+        self.approvals_after.difference(&self.approvals_before).count()
+    }
+
+    fn approvals_removed(&self) -> usize {
+        self.approvals_before.difference(&self.approvals_after).count()
+    }
+}
+
+/// The message that asks the model once more for names the change was to add and did not.
+pub(super) fn add_request(names: &[String]) -> String {
+    format!(
+        "The change asks to add {names}, but the new document does not mention {them}. Add {them} where the \
+         document lists or uses the others of its kind (a list, a filter, a condition, a prompt), so it really \
+         changes what the agent does. Do not write a condition that is always true. Answer with the whole \
+         workflow document again.",
+        names = names.join(", "),
+        them = if names.len() == 1 { "it" } else { "them" },
+    )
+}
+
+fn approvals(summary: &FlowSummary) -> BTreeSet<String> {
+    summary.steps.iter().filter(|step: &&FlowStep| step.needs_approval).map(|step| step.id.clone()).collect()
+}
+
+// ---------------------------------------------------------------------------------------
+// Names the message asked to add
+// ---------------------------------------------------------------------------------------
+
+/// The names ("Vietnam") a message asks to add with "add X to ..." / "tambah X ke ..." that are
+/// not in the new document, though they were not in the old one: the change did not do it.
+/// Only capitalised names count: a lowercase thing to add cannot be found in a document by its word.
+pub(super) fn names_not_added(instruction: &str, before_yaml: &str, after_yaml: &str) -> Vec<String> {
+    let before = before_yaml.to_lowercase();
+    let after = after_yaml.to_lowercase();
+    requested_names(instruction)
+        .into_iter()
+        .filter(|name| {
+            let lowered = name.to_lowercase();
+            !after.contains(&lowered) && !before.contains(&lowered)
+        })
+        .collect()
+}
+
+fn requested_names(instruction: &str) -> Vec<String> {
+    let words: Vec<&str> = instruction.split_whitespace().collect();
+    let mut names = Vec::new();
+    for (index, word) in words.iter().enumerate() {
+        let verb = word.trim_matches(|character: char| !character.is_alphanumeric()).to_lowercase();
+        if !["add", "include", "tambah", "tambahkan", "masukkan"].contains(&verb.as_str()) {
+            continue;
+        }
+        // The phrase after the verb, up to a preposition or the end of the clause.
+        let mut phrase = Vec::new();
+        for next in &words[index + 1..] {
+            let bare = next.trim_matches(|character: char| !character.is_alphanumeric());
+            let ends_clause = next.ends_with(['.', ';', '!', '?']);
+            if ["to", "into", "in", "ke", "di", "for", "untuk"].contains(&bare.to_lowercase().as_str()) {
+                break;
+            }
+            phrase.push(*next);
+            if ends_clause {
+                break;
+            }
+        }
+        for part in phrase.join(" ").split([',']).flat_map(|part| part.split(" and ")).flat_map(|part| part.split(" dan ")) {
+            let name = part.trim_matches(|character: char| !character.is_alphanumeric() && character != ' ').trim();
+            let first = name.chars().next();
+            let is_name = first.is_some_and(char::is_uppercase)
+                && name.split_whitespace().count() <= 3
+                && !NOT_A_NAME.contains(&name)
+                && !names.iter().any(|known: &String| known == name);
+            if is_name {
+                names.push(name.to_owned());
+            }
+        }
+    }
+    names
+}
+
+// ---------------------------------------------------------------------------------------
+// The sentences
+// ---------------------------------------------------------------------------------------
+
+/// What to do with one sentence of the model's reply.
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    Keep,
+    /// The sentence is wrong; `Some` says what is so instead.
+    Drop(Option<String>),
+}
+
+/// Whether a line is one the app reads back (questions, trust buttons, lists), not prose.
+fn is_app_line(line: &str) -> bool {
+    line.starts_with("Trust ") || line.starts_with("Questions:") || line.trim_start().starts_with("- ")
+}
+
+/// `explanation` with each sentence that contradicts `facts` taken out, then one true sentence
+/// for each thing taken out and for each name that was asked and not added. The true sentences
+/// come before the lines the app reads back, so the questions stay last.
+pub(super) fn explanation_matching(explanation: &str, facts: &ChangeFacts, language: Language) -> String {
+    let mut notes: Vec<String> = Vec::new();
+    let mut prose: Vec<String> = Vec::new();
+    let mut app_lines: Vec<String> = Vec::new();
+    for line in explanation.lines() {
+        if is_app_line(line) || !app_lines.is_empty() {
+            app_lines.push(line.to_owned());
+            continue;
+        }
+        let kept: String = line
+            .split_inclusive(". ")
+            .filter(|sentence| match verdict(sentence, facts, language) {
+                Verdict::Keep => true,
+                Verdict::Drop(note) => {
+                    notes.extend(note);
+                    false
+                }
+            })
+            .collect();
+        if !kept.trim().is_empty() {
+            prose.push(kept.trim_end().to_owned());
+        }
+    }
+    notes.extend(facts.missing_names.iter().map(|name| not_added_sentence(name, language)));
+    let mut seen = BTreeSet::new();
+    notes.retain(|note| seen.insert(note.clone()));
+    if notes.is_empty() && prose.join("\n") == explanation.lines().take(prose.len()).collect::<Vec<_>>().join("\n") {
+        return explanation.to_owned();
+    }
+    let mut lines = prose;
+    lines.extend(notes);
+    lines.extend(app_lines);
+    lines.join("\n").trim().to_owned()
+}
+
+fn verdict(sentence: &str, facts: &ChangeFacts, language: Language) -> Verdict {
+    let lowered = sentence.to_lowercase();
+    let words: Vec<&str> =
+        lowered.split(|character: char| !character.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    let has = |list: &[&str]| words.iter().any(|word| list.contains(word));
+    let removal = has(REMOVED_WORDS) || has(&["without", "tanpa"]);
+    if has(APPROVAL_WORDS) {
+        if removal && facts.is_change && facts.approvals_removed() == 0 {
+            let note = if facts.approvals_after.is_empty() { Approval::NoneExists } else { Approval::StillThere };
+            return Verdict::Drop(Some(approval_note(&note, language)));
+        }
+        if !removal && facts.approvals_after.is_empty() && !has(NEGATIONS) {
+            return Verdict::Drop(Some(approval_note(&Approval::NoneExists, language)));
+        }
+        if !removal && has(ADDED_WORDS) && facts.is_change && !facts.approvals_after.is_empty() && facts.approvals_added() == 0 {
+            return Verdict::Drop(Some(approval_note(&Approval::AlreadyThere, language)));
+        }
+    }
+    if facts.is_change && has(STEP_WORDS) {
+        let indonesian = language == Language::Indonesian;
+        if has(REMOVED_WORDS) && facts.steps_removed == 0 {
+            let note = if indonesian { "Tidak ada langkah yang dihapus." } else { "No step was removed." };
+            return Verdict::Drop(Some(note.to_owned()));
+        }
+        if has(ADDED_WORDS) && facts.steps_added == 0 {
+            let note = if indonesian {
+                "Tidak ada langkah baru; langkah yang ada diubah."
+            } else {
+                "No new step was added; existing steps were changed."
+            };
+            return Verdict::Drop(Some(note.to_owned()));
+        }
+    }
+    // A sentence about a name that was asked and not added: the true sentence is added once.
+    if facts.missing_names.iter().any(|name| lowered.contains(&name.to_lowercase())) {
+        return Verdict::Drop(None);
+    }
+    Verdict::Keep
+}
+
+enum Approval {
+    NoneExists,
+    StillThere,
+    AlreadyThere,
+}
+
+fn approval_note(kind: &Approval, language: Language) -> String {
+    match (kind, language == Language::Indonesian) {
+        (Approval::NoneExists, true) => "Agent ini belum punya langkah persetujuan.".to_owned(),
+        (Approval::NoneExists, false) => "This agent has no approval step.".to_owned(),
+        (Approval::StillThere, true) => "Langkah persetujuan tidak dihapus; masih ada.".to_owned(),
+        (Approval::StillThere, false) => "The approval step was not removed; it is still there.".to_owned(),
+        (Approval::AlreadyThere, true) => "Langkah persetujuan sudah ada sebelumnya; tidak ada yang ditambah.".to_owned(),
+        (Approval::AlreadyThere, false) => "The approval step was already there; none was added.".to_owned(),
+    }
+}
+
+fn not_added_sentence(name: &str, language: Language) -> String {
+    match language {
+        Language::Indonesian => format!(
+            "Saya belum bisa menambahkan {name}: langkah-langkahnya tidak menyebutnya. Sebut di langkah mana {name} harus masuk."
+        ),
+        _ => format!("I could not add {name}: the steps do not mention it. Tell me which step it belongs in."),
+    }
+}
+
+#[cfg(test)]
+mod tests;

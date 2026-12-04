@@ -60,10 +60,12 @@ mod needs;
 mod plugin_steps;
 mod prompt;
 mod repair;
+mod reply_claims;
 mod report_job;
 mod saved_files;
 mod schedule_change;
 mod shape;
+mod sql_always_true;
 mod sql_bind;
 mod sql_checks;
 mod sql_help;
@@ -368,9 +370,18 @@ pub(crate) async fn build_agent_with_model(
     let schedule_note = schedule.and_then(|schedule| guided::save_paused_schedule(db, &agent, &schedule, language));
     // A date of the month ("tanggal 3") or a working day is read by `schedule_change`, not defaulted to the 1st.
     let schedule_note = schedule_change::for_new_agent(db, &agent.id, description, language).or(schedule_note);
+    // What the reply says about approvals is what the document holds.
+    let draft_explanation = match flow::summarize_flow(&agent.flow_yaml) {
+        Ok(summary) => reply_claims::explanation_matching(
+            &draft.explanation,
+            &reply_claims::ChangeFacts::of_build(&summary),
+            language,
+        ),
+        Err(_) => draft.explanation,
+    };
     let explanation = match schedule_note {
-        Some(note) => format!("{} {note}", as_sentence(&draft.explanation)).trim().to_owned(),
-        None => draft.explanation,
+        Some(note) => format!("{} {note}", as_sentence(&draft_explanation)).trim().to_owned(),
+        None => draft_explanation,
     };
     // What the job left out is asked in the chat; the agent is built with defaults meanwhile.
     // The app adds what the builder did not ask: which channel, and each key a step needs.
@@ -577,9 +588,25 @@ pub(crate) async fn revise_agent_with_model(
                 messages.push(Message::user(keep::restore_request(&dropped)));
                 report(on_progress, BuildStage::Repairing, "Putting back what was not asked to go");
                 if let Ok(restored) =
-                    draft_until_valid(builder, messages, on_progress, "Updating the steps", context).await
+                    draft_until_valid(builder, messages.clone(), on_progress, "Updating the steps", context).await
                 {
                     draft = restored;
+                }
+            }
+            // A name the message asked to add that the document does not hold is asked for once more;
+            // what still is missing is said in the reply.
+            let missing = reply_claims::names_not_added(instruction, &agent.flow_yaml, &draft.flow_yaml);
+            if draft.answer.is_none() && !missing.is_empty() {
+                messages.push(Message::assistant(draft.reply.clone()));
+                messages.push(Message::user(reply_claims::add_request(&missing)));
+                report(on_progress, BuildStage::Repairing, "Adding what was asked");
+                if let Ok(added) =
+                    draft_until_valid(builder, messages, on_progress, "Updating the steps", context).await
+                {
+                    // Only a draft that still keeps what the person had replaces the first one.
+                    if keep::dropped_without_being_asked(&kept, &added.summary, instruction).is_empty() {
+                        draft = added;
+                    }
                 }
             }
             draft
@@ -613,9 +640,19 @@ pub(crate) async fn revise_agent_with_model(
         schedule_change::Applied::Unsupported { .. } | schedule_change::Applied::Unclear { .. } => brief_changes.retain(|change| change.key != "schedule"),
         _ => {}
     }
+    let brief_changes = brief::deliberate_changes(brief_changes, instruction);
     let brief_note = brief.apply(&brief_changes, change_language);
     let schedule_sentence = schedule_change::sentence(&applied_schedule, change_language);
     let draft_explanation = schedule_change::explanation_with(&draft.explanation, &applied_schedule, change_language);
+    // What the reply says about approvals, steps and names asked to add is what the document holds.
+    let claims = reply_claims::ChangeFacts::of_change(
+        &before,
+        &draft.summary,
+        &agent.flow_yaml,
+        &draft.flow_yaml,
+        instruction,
+    );
+    let draft_explanation = reply_claims::explanation_matching(&draft_explanation, &claims, change_language);
     let explanation = if brief_note.is_empty() {
         draft_explanation
     } else {
@@ -1072,6 +1109,7 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         example_inputs::example_inputs_problem(flow_yaml, trust.files),
         sql_checks::sql_columns_problem(flow_yaml, trust.files),
         sql_checks::sql_bind_problem(flow_yaml, trust.files),
+        sql_always_true::always_true_problem(flow_yaml),
         sql_checks::personal_columns_left_open(flow_yaml, trust.files),
         block_checks::block_sheet_read_as_a_table(flow_yaml, trust.files),
         block_checks::block_facts_not_in_the_narrative(flow_yaml),
