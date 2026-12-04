@@ -67,7 +67,11 @@ fn only_the_steps_that_need_no_model_and_change_nothing_are_kept() {
     let subflow = subflow::deterministic(REPORT).unwrap();
     // The model step, the deck, the send and everything after a model are left out.
     assert_eq!(ids(&subflow), ["rows", "numbers", "no_contacts"]);
-    assert!(!subflow.yaml.contains("llm") && !subflow.yaml.contains("pptx-template") && !subflow.yaml.contains("http-request"));
+    assert!(
+        !subflow.yaml.contains("llm")
+            && !subflow.yaml.contains("pptx-template")
+            && !subflow.yaml.contains("http-request")
+    );
     // Only what the kept steps read: the workbook, not the deck or the month.
     let names: Vec<&str> = subflow.inputs.iter().map(|input| input.name.as_str()).collect();
     assert_eq!(names, ["sales_workbook"]);
@@ -101,7 +105,10 @@ fn a_file_input_is_given_the_example_file_it_stands_for_and_nothing_else() {
     let paths = vec![path.display().to_string()];
 
     let given = inputs_for(&subflow, REPORT, &[workbook()], &paths).unwrap();
-    assert_eq!(given.get("sales_workbook").map(|value| value.to_json()), Some(serde_json::json!(path.display().to_string())));
+    assert_eq!(
+        given.get("sales_workbook").map(|value| value.to_json()),
+        Some(serde_json::json!(path.display().to_string()))
+    );
 
     // No attached file, a file that is not here, a file no input matches, a file too large: skipped, with a reason.
     assert!(inputs_for(&subflow, REPORT, &[workbook()], &[]).unwrap_err().contains("no example file"));
@@ -179,7 +186,11 @@ graph:
 #[tokio::test]
 async fn the_engine_runs_a_model_free_document_and_reports_the_step_that_fails() {
     let db = Database::open_in_memory().unwrap();
-    let good = subflow::Subflow { yaml: BUILT_IN.to_owned(), inputs: Vec::new(), steps: vec![("fine".into(), "template-transform".into())] };
+    let good = subflow::Subflow {
+        yaml: BUILT_IN.to_owned(),
+        inputs: Vec::new(),
+        steps: vec![("fine".into(), "template-transform".into())],
+    };
     run(&db, &good, IndexMap::new()).await.unwrap();
 
     let failing = BUILT_IN.replace(r#"template: "ok""#, r#"template: "{{ 1 / 0 }}""#);
@@ -233,7 +244,8 @@ fn dirs_next_data() -> std::path::PathBuf {
 /// synthetic CSV. Needs the duckdb plugin installed in the app's folder and node; skipped otherwise.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_real_duckdb_finds_the_binding_errors_the_static_checks_miss() {
-    let (Some(folder), true) = (installed_plugin("duckdb"), std::process::Command::new("node").arg("--version").output().is_ok())
+    let (Some(folder), true) =
+        (installed_plugin("duckdb"), std::process::Command::new("node").arg("--version").output().is_ok())
     else {
         eprintln!("the duckdb plugin or node is not installed here: skipped");
         return;

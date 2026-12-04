@@ -436,7 +436,8 @@ mod tests {
 
     #[test]
     fn a_part_of_the_brief_goes_only_when_the_message_says_so() {
-        let all_gone = vec![change("amount", None), change("style", None), change("other", None), change("style", Some("short"))];
+        let all_gone =
+            vec![change("amount", None), change("style", None), change("other", None), change("style", Some("short"))];
         let kept = deliberate_changes(all_gone.clone(), "Add Vietnam to the countries and move the schedule to 9");
         assert_eq!(kept, vec![change("style", Some("short"))]);
         assert_eq!(deliberate_changes(all_gone.clone(), "remove the style rule").len(), 4);

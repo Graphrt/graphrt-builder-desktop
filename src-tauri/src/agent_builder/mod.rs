@@ -332,9 +332,7 @@ pub(crate) async fn build_agent_with_model(
                 kept_approvals: &[],
                 language,
                 unchanged: None,
-                samples: attached
-                    .as_ref()
-                    .map(|_| dry_run::Samples { db, paths: &request.example_files }),
+                samples: attached.as_ref().map(|_| dry_run::Samples { db, paths: &request.example_files }),
             };
             let drafted = draft_until_valid(builder, messages, on_progress, "Drafting the steps", context).await;
             let draft = explained_failure(drafted, builder, description, language).await?;
@@ -505,16 +503,15 @@ pub(crate) async fn revise_agent_with_model(
     // for example files, so an agent built with files is revised in full, like its build.
     // The approvals and inputs the agent has stay unless the message asks to remove them.
     let kept = keep::KeptParts::of(&before);
-    let standing_notes: Vec<String> =
-        [
-            brief.prompt_note(&agent.description, false),
-            kept.prompt_note(),
-            recent_chat.clone(),
-            schedule_change::drafting_note(instruction, change_language),
-        ]
-            .into_iter()
-            .flatten()
-            .collect();
+    let standing_notes: Vec<String> = [
+        brief.prompt_note(&agent.description, false),
+        kept.prompt_note(),
+        recent_chat.clone(),
+        schedule_change::drafting_note(instruction, change_language),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     let guided_draft = if files.is_none() && guided::takes_guided_path(&builder.choice, agent.kind) {
         guided::revise(builder, &agent, instruction, &trusted_hosts, change_language, &standing_notes, on_progress)
             .await?
@@ -643,7 +640,9 @@ pub(crate) async fn revise_agent_with_model(
             brief_changes.retain(|change| change.key != "schedule");
             brief_changes.push(brief::BriefChange { key: "schedule".into(), text: Some(words.clone()) });
         }
-        schedule_change::Applied::Unsupported { .. } | schedule_change::Applied::Unclear { .. } => brief_changes.retain(|change| change.key != "schedule"),
+        schedule_change::Applied::Unsupported { .. } | schedule_change::Applied::Unclear { .. } => {
+            brief_changes.retain(|change| change.key != "schedule")
+        }
         _ => {}
     }
     let brief_changes = brief::deliberate_changes(brief_changes, instruction);
@@ -651,13 +650,8 @@ pub(crate) async fn revise_agent_with_model(
     let schedule_sentence = schedule_change::sentence(&applied_schedule, change_language);
     let draft_explanation = schedule_change::explanation_with(&draft.explanation, &applied_schedule, change_language);
     // What the reply says about approvals, steps and names asked to add is what the document holds.
-    let claims = reply_claims::ChangeFacts::of_change(
-        &before,
-        &draft.summary,
-        &agent.flow_yaml,
-        &draft.flow_yaml,
-        instruction,
-    );
+    let claims =
+        reply_claims::ChangeFacts::of_change(&before, &draft.summary, &agent.flow_yaml, &draft.flow_yaml, instruction);
     let draft_explanation = reply_claims::explanation_matching(&draft_explanation, &claims, change_language);
     let explanation = if brief_note.is_empty() {
         draft_explanation
@@ -782,7 +776,8 @@ async fn draft_until_valid(
     drafting_message: &str,
     context: DraftContext<'_>,
 ) -> AppResult<ValidDraft> {
-    let DraftContext { trusted_hosts, agents, columns, files, job, kept_approvals, language, unchanged, samples } = context;
+    let DraftContext { trusted_hosts, agents, columns, files, job, kept_approvals, language, unchanged, samples } =
+        context;
     let mut reply = ask_model(builder, &messages, on_progress, BuildStage::Drafting, drafting_message).await?;
     // The first reply says what the agent does, names it and asks the questions; a repair
     // reply only says what it fixed ("I added an approval step"), so the person reads the first.

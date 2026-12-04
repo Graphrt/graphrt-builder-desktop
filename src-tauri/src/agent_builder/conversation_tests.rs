@@ -393,9 +393,8 @@ async fn a_name_the_second_try_adds_is_not_reported_missing() {
     let (_mock, builder) = builder_replaying(vec![monthly_build_reply(), forgetful_revision_reply(), with_vietnam]);
     let agent = monthly_agent(&db, &builder).await;
 
-    let result = revise_agent_with_model(&db, &builder, &agent.id, "Add Vietnam to the countries", &|_| {})
-        .await
-        .unwrap();
+    let result =
+        revise_agent_with_model(&db, &builder, &agent.id, "Add Vietnam to the countries", &|_| {}).await.unwrap();
 
     assert!(db.get_agent(&agent.id).unwrap().flow_yaml.contains("Vietnam included"));
     assert!(!result.explanation.contains("could not add"), "{}", result.explanation);
@@ -433,7 +432,8 @@ async fn a_report_agent_has_no_customer_sentence_in_its_prompt() {
 async fn a_sql_error_only_duckdb_finds_goes_back_to_the_model_before_the_agent_is_ready() {
     let plugin = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
         .join(".local/share/com.graphrt.desktop/plugins/duckdb");
-    if !plugin.join("graphrt-plugin.json").is_file() || std::process::Command::new("node").arg("--version").output().is_err()
+    if !plugin.join("graphrt-plugin.json").is_file()
+        || std::process::Command::new("node").arg("--version").output().is_err()
     {
         eprintln!("the duckdb plugin or node is not installed here: skipped");
         return;
@@ -467,7 +467,6 @@ type: end\n      outputs:\n        - {{ variable: rows, value_selector: [numbers
         description: "Count sales per country from my CSV".into(),
         kind: Some(AgentKind::Task),
         example_files: vec![csv.display().to_string()],
-        ..Default::default()
     };
 
     let agent = build_agent_with_model(&db, &builder, request, &|_| {}).await.unwrap();

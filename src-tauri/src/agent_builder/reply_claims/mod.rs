@@ -19,7 +19,8 @@ use crate::flow::{FlowStep, FlowSummary};
 const NEGATIONS: &[&str] = &["no", "not", "none", "never", "without", "belum", "tidak", "tanpa", "bukan"];
 
 /// Words that name an approval step.
-const APPROVAL_WORDS: &[&str] = &["approval", "approve", "approved", "persetujuan", "setujui", "disetujui", "menyetujui"];
+const APPROVAL_WORDS: &[&str] =
+    &["approval", "approve", "approved", "persetujuan", "setujui", "disetujui", "menyetujui"];
 
 /// Words that say something was added.
 const ADDED_WORDS: &[&str] = &["added", "adding", "tambah", "menambah", "menambahkan", "ditambah", "ditambahkan"];
@@ -138,7 +139,9 @@ fn requested_names(instruction: &str) -> Vec<String> {
                 break;
             }
         }
-        for part in phrase.join(" ").split([',']).flat_map(|part| part.split(" and ")).flat_map(|part| part.split(" dan ")) {
+        for part in
+            phrase.join(" ").split([',']).flat_map(|part| part.split(" and ")).flat_map(|part| part.split(" dan "))
+        {
             let name = part.trim_matches(|character: char| !character.is_alphanumeric() && character != ' ').trim();
             let first = name.chars().next();
             let is_name = first.is_some_and(char::is_uppercase)
@@ -222,7 +225,12 @@ fn verdict(sentence: &str, facts: &ChangeFacts, language: Language) -> Verdict {
         if !removal && facts.approvals_after.is_empty() && !has(NEGATIONS) {
             return Verdict::Drop(Some(approval_note(&Approval::NoneExists, language)));
         }
-        if !removal && has(ADDED_WORDS) && facts.is_change && !facts.approvals_after.is_empty() && facts.approvals_added() == 0 {
+        if !removal
+            && has(ADDED_WORDS)
+            && facts.is_change
+            && !facts.approvals_after.is_empty()
+            && facts.approvals_added() == 0
+        {
             return Verdict::Drop(Some(approval_note(&Approval::AlreadyThere, language)));
         }
     }
@@ -260,7 +268,9 @@ fn approval_note(kind: &Approval, language: Language) -> String {
         (Approval::NoneExists, false) => "This agent has no approval step.".to_owned(),
         (Approval::StillThere, true) => "Langkah persetujuan tidak dihapus; masih ada.".to_owned(),
         (Approval::StillThere, false) => "The approval step was not removed; it is still there.".to_owned(),
-        (Approval::AlreadyThere, true) => "Langkah persetujuan sudah ada sebelumnya; tidak ada yang ditambah.".to_owned(),
+        (Approval::AlreadyThere, true) => {
+            "Langkah persetujuan sudah ada sebelumnya; tidak ada yang ditambah.".to_owned()
+        }
         (Approval::AlreadyThere, false) => "The approval step was already there; none was added.".to_owned(),
     }
 }

@@ -136,7 +136,9 @@ pub(super) async fn draft(
         Message::system(prompt::system_prompt(&rules)),
         Message::user(prompt::plan_request(description, super::language::detect(description))),
     ];
-    let Some((plan, draft)) = planning.plan_until_valid(messages, "Drafting the steps").await? else { return Ok(None) };
+    let Some(Planned::Ready(plan, draft)) = planning.plan_until_valid(messages, "Drafting the steps").await? else {
+        return Ok(None);
+    };
     let schedule = plan.schedule.map(|schedule| ScheduledRun {
         schedule,
         inputs: plan
@@ -216,8 +218,22 @@ pub(super) async fn revise(
         Message::system(prompt::system_prompt(&rules)),
         Message::user(prompt::revision_request(&current_plan_json, instruction, language, standing_notes)),
     ];
-    let Some((new_plan, mut draft)) = planning.plan_until_valid(messages, "Updating the steps").await? else {
-        return Ok(None);
+    let (new_plan, mut draft) = match planning.plan_until_valid(messages, "Updating the steps").await? {
+        Some(Planned::Ready(plan, draft)) => (plan, draft),
+        // The model declined the change: the agent stays as it is and the reason is the answer.
+        Some(Planned::Declined(reason)) => {
+            let Ok(summary) = crate::flow::summarize_flow(&agent.flow_yaml) else { return Ok(None) };
+            log::info!("the change was declined on the guided path: {reason}");
+            return Ok(Some(ValidDraft {
+                reply: reason.clone(),
+                first_reply: None,
+                flow_yaml: agent.flow_yaml.clone(),
+                summary,
+                explanation: reason.clone(),
+                answer: Some(reason),
+            }));
+        }
+        None => return Ok(None),
     };
     // What each changed step does now, and what the change asked for that is not there.
     let sentences = changes::describe_changes(&current_plan, &new_plan, instruction);
@@ -226,6 +242,14 @@ pub(super) async fn revise(
     }
     draft.explanation = super::extract::with_questions(&draft.explanation, &super::extract::questions(&draft.reply));
     Ok(Some(draft))
+}
+
+/// What asking for a plan came to.
+enum Planned {
+    /// A plan that passed every check, and the draft made from it.
+    Ready(Plan, ValidDraft),
+    /// The model made no change (revisions only) and says why.
+    Declined(String),
 }
 
 /// The schedule the description's own words ask for ("every morning"), for an agent drafted
@@ -367,13 +391,10 @@ impl Planning<'_> {
     }
 
     /// Asks for a plan until one passes every check, at most [`MAX_PLAN_ATTEMPTS`] times.
-    async fn plan_until_valid(
-        &self,
-        mut messages: Vec<Message>,
-        first_message: &str,
-    ) -> AppResult<Option<(Plan, ValidDraft)>> {
+    async fn plan_until_valid(&self, mut messages: Vec<Message>, first_message: &str) -> AppResult<Option<Planned>> {
         let rules = self.rules();
-        let schema = plan::schema(&rules);
+        // A change may be declined (`no_change`); a new agent has nothing to decline.
+        let schema = plan::schema(&rules, self.previous.is_some());
         for attempt in 1..=MAX_PLAN_ATTEMPTS {
             let (stage, stage_message) = if attempt == 1 {
                 (BuildStage::Drafting, first_message)
@@ -382,6 +403,11 @@ impl Planning<'_> {
             };
             report(self.on_progress, stage, stage_message);
             let reply = self.ask_for_json(&messages, "agent_plan", schema.clone(), true, stage, stage_message).await?;
+            if self.previous.is_some() {
+                if let Some(reason) = plan::no_change_reason(&reply) {
+                    return Ok(Some(Planned::Declined(reason)));
+                }
+            }
             let check_message = if attempt == 1 { "Checking the steps" } else { "Checking it again" };
             report(self.on_progress, BuildStage::Checking, check_message);
             let checked = match self.checked_plan(&reply, &rules) {
@@ -407,7 +433,7 @@ impl Planning<'_> {
                             output_tokens: estimate_tokens(reply.len()),
                         }),
                     });
-                    return Ok(Some((plan, valid_draft)));
+                    return Ok(Some(Planned::Ready(plan, valid_draft)));
                 }
                 Err(problem) => problem,
             };

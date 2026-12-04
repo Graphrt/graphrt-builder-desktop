@@ -149,7 +149,8 @@ pub(super) fn deterministic(flow_yaml: &str) -> Option<Subflow> {
         })
         .collect();
     new_nodes.push(json!({ "id": END_ID, "type": "end", "outputs": [] }));
-    let new_edges: Vec<Json> = kept_edges.into_iter().map(|(source, target)| json!({ "source": source, "target": target })).collect();
+    let new_edges: Vec<Json> =
+        kept_edges.into_iter().map(|(source, target)| json!({ "source": source, "target": target })).collect();
     document["graph"] = json!({ "nodes": new_nodes, "edges": new_edges });
     let yaml = serde_saphyr::to_string(&document).ok()?;
     // Secrets only the left-out steps read are not asked for.

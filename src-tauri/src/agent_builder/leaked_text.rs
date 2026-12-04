@@ -30,7 +30,9 @@ pub(super) fn drop_customer_language_from_other_agents(flow_yaml: String) -> Str
     }
     match serde_saphyr::to_string(&document) {
         Ok(yaml) => {
-            log::info!("the customer-language sentence was removed from {removed} text(s) of an agent with no customer");
+            log::info!(
+                "the customer-language sentence was removed from {removed} text(s) of an agent with no customer"
+            );
             yaml
         }
         Err(error) => {
@@ -72,7 +74,9 @@ fn strip(value: &mut Json, removed: &mut usize) {
 fn without_sentence(text: &str) -> Option<String> {
     let start = text.find(SENTENCE_START)?;
     let after = &text[start..];
-    let end = after.find(SENTENCE_END).map_or(after.find(". ").map_or(after.len(), |dot| dot + 1), |at| at + SENTENCE_END.len());
+    let end = after
+        .find(SENTENCE_END)
+        .map_or(after.find(". ").map_or(after.len(), |dot| dot + 1), |at| at + SENTENCE_END.len());
     let (before, behind) = (text[..start].trim_end(), after[end..].trim_start());
     Some(match (before.is_empty(), behind.is_empty()) {
         (false, false) => format!("{before} {behind}"),

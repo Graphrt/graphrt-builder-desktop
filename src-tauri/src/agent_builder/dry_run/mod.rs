@@ -77,7 +77,12 @@ impl ModelRegistrySource for NoModels {
 
 /// Runs the model-free steps of `flow_yaml` on the example files at `samples.paths`.
 /// `files` is their structure (to tell which file a `file` input stands for).
-pub(super) async fn check(flow_yaml: &str, files: &[ExampleFileInfo], samples: Samples<'_>, language: Language) -> Outcome {
+pub(super) async fn check(
+    flow_yaml: &str,
+    files: &[ExampleFileInfo],
+    samples: Samples<'_>,
+    language: Language,
+) -> Outcome {
     let Some(subflow) = subflow::deterministic(flow_yaml) else { return Outcome::Passed };
     let inputs = match inputs_for(&subflow, flow_yaml, files, samples.paths) {
         Ok(inputs) => inputs,
@@ -121,7 +126,8 @@ fn inputs_for(
         }
         let file = super::input_files::file_of_input(&nodes, &input.name, files)
             .ok_or_else(|| format!("it could not tell which example file `{}` stands for", input.label_or_name()))?;
-        let path = by_name.get(&file.name).ok_or_else(|| format!("the example file {} is not on this computer", file.name))?;
+        let path =
+            by_name.get(&file.name).ok_or_else(|| format!("the example file {} is not on this computer", file.name))?;
         let Ok(metadata) = std::fs::metadata(path.trim()) else {
             return Err(format!("the example file {} is not on this computer", file.name));
         };
@@ -155,12 +161,13 @@ enum Failure {
 async fn run(db: &Database, subflow: &subflow::Subflow, mut inputs: IndexMap<String, Value>) -> Result<(), Failure> {
     // The agent's own folder, as a real run has it: the example files are copied to `uploads/`,
     // which is where the SQL step reads them, and the plugins read and save only below it.
-    let workspace = tempfile::tempdir().map_err(|error| Failure::NotRun(format!("no room for a work folder ({error})")))?;
+    let workspace =
+        tempfile::tempdir().map_err(|error| Failure::NotRun(format!("no room for a work folder ({error})")))?;
     let root = workspace.path().to_path_buf();
     let output = root.join(crate::agent_files::REPORTS_DIR);
-    std::fs::create_dir_all(root.join("uploads")).and_then(|()| std::fs::create_dir_all(&output)).map_err(|error| {
-        Failure::NotRun(format!("could not set up a work folder ({error})"))
-    })?;
+    std::fs::create_dir_all(root.join("uploads"))
+        .and_then(|()| std::fs::create_dir_all(&output))
+        .map_err(|error| Failure::NotRun(format!("could not set up a work folder ({error})")))?;
     for input in subflow.inputs.iter().filter(|input| input.is_file) {
         let Some(Value::String(path)) = inputs.get(&input.name) else { continue };
         let source = Path::new(path.as_ref());
@@ -185,7 +192,8 @@ async fn run(db: &Database, subflow: &subflow::Subflow, mut inputs: IndexMap<Str
         graphrt_core::tool::ToolRegistry::new(),
     )
     .map_err(not_run)?;
-    crate::engine::attach_chosen_files(&subflow.yaml, &mut inputs).map_err(|error| Failure::NotRun(error.to_string()))?;
+    crate::engine::attach_chosen_files(&subflow.yaml, &mut inputs)
+        .map_err(|error| Failure::NotRun(error.to_string()))?;
     let mut run_input = RunInput::new()
         .sys(crate::engine::PROJECT_WORKFLOW_DIR, root.to_string_lossy().as_ref())
         .sys(crate::engine::PROJECT_RUN_DIR, root.to_string_lossy().as_ref());

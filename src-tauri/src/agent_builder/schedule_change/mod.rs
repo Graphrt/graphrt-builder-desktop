@@ -248,7 +248,9 @@ pub(super) fn apply(db: &Database, agent_id: &str, instruction: &str, language: 
         Requested::Unsupported { words } => {
             return Applied::Unsupported { words, saved: existing.map(|trigger| trigger.cron_expression.clone()) };
         }
-        Requested::Unclear => return Applied::Unclear { saved: existing.map(|trigger| trigger.cron_expression.clone()) },
+        Requested::Unclear => {
+            return Applied::Unclear { saved: existing.map(|trigger| trigger.cron_expression.clone()) }
+        }
         Requested::Cron { cron, words } => (cron, words),
         Requested::HourOnly(hour) => {
             let Some(trigger) = existing else { return Applied::NotAsked };

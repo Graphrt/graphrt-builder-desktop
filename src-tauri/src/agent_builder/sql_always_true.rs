@@ -31,7 +31,10 @@ pub(super) fn always_true_problem(flow_yaml: &str) -> Option<String> {
                 let column = last_name(&captures[1]);
                 let list = &captures[2];
                 if list.split(',').any(|item| last_name(item) == column && !item.trim().starts_with('\'')) {
-                    found.push(format!("step `{id}`: `{}`", captures[0].split_whitespace().collect::<Vec<_>>().join(" ")));
+                    found.push(format!(
+                        "step `{id}`: `{}`",
+                        captures[0].split_whitespace().collect::<Vec<_>>().join(" ")
+                    ));
                 }
             }
         }
@@ -62,10 +65,11 @@ mod tests {
 
     #[test]
     fn a_column_in_its_own_list_is_sent_back() {
-        let problem =
-            always_true_problem(&flow("SELECT * FROM t WHERE Country IN ('Vietnam', Country)")).unwrap();
+        let problem = always_true_problem(&flow("SELECT * FROM t WHERE Country IN ('Vietnam', Country)")).unwrap();
         assert!(problem.contains("`facts`") && problem.contains("filters nothing"), "{problem}");
-        assert!(always_true_problem(&flow("SELECT * FROM t WHERE t.\\\"Country\\\" IN ('Vietnam', t.Country)")).is_some());
+        assert!(
+            always_true_problem(&flow("SELECT * FROM t WHERE t.\\\"Country\\\" IN ('Vietnam', t.Country)")).is_some()
+        );
     }
 
     #[test]

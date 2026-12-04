@@ -16,8 +16,8 @@ use super::language::Language;
 use super::schedule_change;
 use crate::storage::Database;
 
-pub(super) use dead_steps::unused_result_problem;
 pub(crate) use dead_steps::selectors_read;
+pub(super) use dead_steps::unused_result_problem;
 
 /// Node kinds whose text the person reads as written: an approval card, a chat answer, a
 /// run's result. graphrt renders `{{#…#}}` there and nothing else.
