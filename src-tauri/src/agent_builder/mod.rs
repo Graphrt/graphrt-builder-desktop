@@ -35,6 +35,7 @@ mod block_checks;
 mod block_queries;
 mod brief;
 mod channels;
+mod config_split;
 #[cfg(test)]
 mod conversation_tests;
 mod data_source;

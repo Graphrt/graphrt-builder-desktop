@@ -1,0 +1,435 @@
+version: "1"
+name: laporan-crm-aurora-run
+description: >-
+  Membaca data CRM Aurora Run, mengecek angka, menulis narasi Inggris per negara
+  dan segmen, lalu menyiapkan deck dan ringkasan untuk persetujuan.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Bulan laporan (YYYY-MM)
+    - variable: crm_summary_file
+      type: file
+      required: true
+      label: File Excel ringkasan CRM per negara
+    - variable: segment_campaign_file
+      type: file
+      required: true
+      label: File Excel performa segmen dan campaign
+    - variable: raw_transactions_file
+      type: file
+      required: true
+      label: Export transaksi mentah (CSV)
+    - variable: sku_parquet_file
+      type: file
+      required: true
+      label: File SKU (Parquet)
+    - variable: last_month_deck
+      type: file
+      required: true
+      label: Deck bulan lalu (PowerPoint)
+  - id: read_crm_summary
+    type: excel-csv.list_sheets
+    title: Baca sheet ringkasan CRM
+    input: uploads/{{#start.crm_summary_file#}}
+  - id: read_segment_summary
+    type: excel-csv.read
+    title: Baca performa segmen
+    input: uploads/{{#start.segment_campaign_file#}}
+    sheet: Segment Summary Collab
+    header_row: 1
+  - id: read_uplift_summary
+    type: excel-csv.read
+    title: Baca ringkasan uplift
+    input: uploads/{{#start.segment_campaign_file#}}
+    sheet: Uplift Summary
+    header_row: 1
+  - id: read_sku_parquet
+    type: duckdb.query
+    title: Baca file SKU
+    tables:
+      sku:
+        path: uploads/{{#start.sku_parquet_file#}}
+    queries:
+    - name: sku_stats
+      sql: |-
+        SELECT count(*) AS row_count,
+               count(DISTINCT brand_name) AS brand_count,
+               round(sum(GMV), 2) AS gmv_total,
+               round(sum(QTY), 0) AS qty_total
+        FROM sku
+    - name: facts
+      sql: |-
+        SELECT {'row_count': (SELECT row_count FROM sku_stats),
+                'brand_count': (SELECT brand_count FROM sku_stats),
+                'gmv_total': (SELECT gmv_total FROM sku_stats),
+                'qty_total': (SELECT qty_total FROM sku_stats)} AS facts
+  - id: raw_numbers
+    type: duckdb.query
+    title: Hitung angka dari transaksi mentah
+    tables:
+      raw:
+        path: uploads/{{#start.raw_transactions_file#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+        drop_columns: []
+    params:
+      month: "{{#start.month#}}"
+    queries:
+    - name: by_country
+      sql: |-
+        SELECT Country AS country,
+               count(*) AS trx_count,
+               round(sum(CASE WHEN Email_delivered THEN 1 ELSE 0 END), 0) AS email_delivered,
+               round(sum(CASE WHEN WA_camp_delivered OR Automation_wa THEN 1 ELSE 0 END), 0) AS wa_delivered,
+               round(sum(CASE WHEN CRM THEN 1 ELSE 0 END), 0) AS crm_flagged,
+               round(sum(GMV), 2) AS gmv,
+               round(sum(QTY), 0) AS qty
+        FROM raw WHERE Country IN ('id', 'ph', 'my', 'sg', 'vn') GROUP BY Country
+    - name: totals
+      sql: |-
+        SELECT round(sum(email_delivered), 0) AS email_total,
+               round(sum(wa_delivered), 0) AS wa_total,
+               round(sum(crm_flagged), 0) AS crm_total,
+               round(sum(gmv), 2) AS gmv_total,
+               round(sum(qty), 0) AS qty_total
+        FROM by_country
+    - name: facts
+      sql: |-
+        SELECT {'month': $month,
+                'countries': list(country_rows ORDER BY country_rows.country),
+                'totals': (SELECT {'email_total': email_total, 'wa_total': wa_total, 'crm_total': crm_total, 'gmv_total': gmv_total, 'qty_total': qty_total} FROM totals)} AS facts
+        FROM (SELECT {'country': country, 'trx_count': trx_count, 'email_delivered': email_delivered, 'wa_delivered': wa_delivered, 'crm_flagged': crm_flagged, 'gmv': gmv, 'qty': qty} AS country_rows FROM by_country)
+  - id: segment_check_text
+    type: text-check
+    title: Cek data segmen
+    text:
+    - read_segment_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: uplift_check_text
+    type: text-check
+    title: Cek data uplift
+    text:
+    - read_uplift_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: sku_check_text
+    type: text-check
+    title: Cek data SKU
+    text:
+    - read_sku_parquet
+    - data
+    - value
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: raw_check_text
+    type: text-check
+    title: Cek data mentah
+    text:
+    - raw_numbers
+    - data
+    - value
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: rule_check
+    type: rule-check
+    title: Cek angka utama
+    values:
+      facts:
+      - raw_numbers
+      - data
+      - value
+    rules:
+    - id: totals_match
+      when: >-
+        facts.totals.email_total != facts.totals.crm_total or facts.totals.wa_total !=
+        facts.totals.crm_total
+      severity: error
+      message: Total Email + WA harus sama dengan total CRM.
+    - id: no_country_data
+      for_each: facts.countries
+      when: item.trx_count == 0
+      severity: error
+      section: "{{ item.country }}"
+      message: Data negara {{ item.country }} kosong.
+    - id: odd_country
+      for_each: facts.countries
+      when: item.gmv < 0 or item.qty < 0
+      severity: error
+      section: "{{ item.country }}"
+      message: Data negara {{ item.country }} terlihat aneh.
+    on_fail: output
+  - id: write_narrative
+    type: llm
+    title: Tulis narasi laporan
+    model:
+      provider: azure-openai
+      name: gpt-5.4-mini
+    prompt_template:
+    - role: system
+      text: >-
+        Anda menulis narasi laporan CRM bulanan dalam Bahasa Inggris. Gunakan hanya
+        angka dari fakta. Tulis singkat, yakin, per negara dan per segmen, tiap klaim harus
+        menyebut angka, tanpa titik koma. Tutup tiap bagian dengan satu kalimat saran
+        konkret. Jika ada data kosong atau aneh, sebutkan apa adanya dan jangan menebak.
+        {{#context#}}
+    - role: user
+      text: "Bulan: {{#start.month#}} Negara target: id, ph, my, sg, vn Fakta transaksi mentah: {{#raw_numbers.data.value#}} Fakta SKU: {{#read_sku_parquet.data.value#}} Data segmen: {{#read_segment_summary.data#}} Data uplift: {{#read_uplift_summary.data#}}"
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+              required:
+              - title
+              - status
+          countries_narrative:
+            type: array
+            items:
+              type: string
+          segments_narrative:
+            type: array
+            items:
+              type: string
+          data_issues:
+            type: array
+            items:
+              type: string
+          countries_checked:
+            type: number
+          segments_checked:
+            type: number
+          total_email:
+            type: number
+          total_wa:
+            type: number
+          total_crm:
+            type: number
+        required:
+        - summary
+        - items
+        - countries_narrative
+        - segments_narrative
+        - data_issues
+        - countries_checked
+        - segments_checked
+        - total_email
+        - total_wa
+        - total_crm
+    grounding:
+      facts:
+      - - raw_numbers
+        - data
+        - value
+      - - read_sku_parquet
+        - data
+        - value
+      - - read_segment_summary
+        - data
+        - rows
+      - - read_uplift_summary
+        - data
+        - rows
+      check: numbers
+      on_fail: output
+    revise:
+      max_rounds: 2
+      checks:
+        forbid:
+        - text: ;
+          message: jangan pakai titik koma
+  - id: summary_report
+    type: llm
+    title: Tulis ringkasan temuan
+    model:
+      provider: azure-openai
+      name: gpt-5.4-mini
+    prompt_template:
+    - role: system
+      text: >-
+        Anda menulis ringkasan temuan pengecekan angka dalam Bahasa Indonesia. Jelaskan
+        singkat apakah total Email + WA sama dengan total CRM, dan sebutkan negara yang
+        kosong atau aneh jika ada.
+    - role: user
+      text: "Fakta angka: {{#raw_numbers.data.value#}} Hasil cek: {{#rule_check.flags#}}"
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+          findings:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+              required:
+              - title
+              - status
+          issues_found:
+            type: number
+        required:
+        - summary
+        - findings
+        - issues_found
+  - id: approve_before_export
+    type: human-input
+    title: Tinjau sebelum simpan
+    prompt: |-
+      Silakan baca dulu narasi dan ringkasan temuan di bawah ini. Setujui hanya jika sudah sesuai, atau lewati kalau belum.
+      Ringkasan: {{#write_narrative.structured_output.summary#}}
+      Temuan: {{#summary_report.structured_output.summary#}}
+    actions:
+    - id: approve
+      title: Setujui dan lanjutkan
+    - id: skip
+      title: Lewati dulu
+  - id: fill_deck
+    type: pptx-template.fill
+    title: Isi deck bulan lalu
+    template: uploads/{{#start.last_month_deck#}}
+    values:
+      month: "{{#start.month#}}"
+      summary: "{{#write_narrative.structured_output.summary#}}"
+      countries_narrative: "{{#write_narrative.structured_output.countries_narrative#}}"
+      segments_narrative: "{{#write_narrative.structured_output.segments_narrative#}}"
+      data_issues: "{{#write_narrative.structured_output.data_issues#}}"
+    output_name: aurora-mbr-{{#start.month#}}.pptx
+  - id: export_report
+    type: document-templates.render_pdf
+    title: Buat file ringkasan temuan
+    template: uploads/{{#start.last_month_deck#}}
+    output_name: ringkasan-temuan-{{#start.month#}}.pdf
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write_narrative
+      - structured_output
+      - summary
+    - variable: items
+      value_selector:
+      - write_narrative
+      - structured_output
+      - items
+    - variable: countries_checked
+      value_selector:
+      - write_narrative
+      - structured_output
+      - countries_checked
+    - variable: segments_checked
+      value_selector:
+      - write_narrative
+      - structured_output
+      - segments_checked
+    - variable: total_email
+      value_selector:
+      - write_narrative
+      - structured_output
+      - total_email
+    - variable: total_wa
+      value_selector:
+      - write_narrative
+      - structured_output
+      - total_wa
+    - variable: total_crm
+      value_selector:
+      - write_narrative
+      - structured_output
+      - total_crm
+    - variable: findings_summary
+      value_selector:
+      - summary_report
+      - structured_output
+      - summary
+    - variable: findings
+      value_selector:
+      - summary_report
+      - structured_output
+      - findings
+    - variable: deck
+      value_selector:
+      - fill_deck
+      - data
+      - deck
+    - variable: report_file
+      value_selector:
+      - export_report
+      - data
+      - file
+  edges:
+  - source: start
+    target: read_crm_summary
+  - source: read_crm_summary
+    target: read_segment_summary
+  - source: read_segment_summary
+    target: read_uplift_summary
+  - source: read_uplift_summary
+    target: read_sku_parquet
+  - source: read_sku_parquet
+    target: raw_numbers
+  - source: raw_numbers
+    target: segment_check_text
+  - source: segment_check_text
+    target: uplift_check_text
+  - source: uplift_check_text
+    target: sku_check_text
+  - source: sku_check_text
+    target: raw_check_text
+  - source: raw_check_text
+    target: rule_check
+  - source: rule_check
+    target: write_narrative
+  - source: write_narrative
+    target: summary_report
+  - source: summary_report
+    target: approve_before_export
+  - source: approve_before_export
+    target: fill_deck
+    handle: approve
+  - source: approve_before_export
+    target: end
+    handle: skip
+  - source: fill_deck
+    target: export_report
+  - source: export_report
+    target: end

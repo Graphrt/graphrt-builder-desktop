@@ -1,0 +1,325 @@
+version: "1"
+name: monthly-crm-report
+description: Builds a monthly CRM country report from the provided data files and deck.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Month (YYYY-MM)
+    - variable: campaign_detail
+      type: file
+      required: true
+      label: Campaign detail workbook
+    - variable: segment_workbook
+      type: file
+      required: true
+      label: Monthly segment workbook
+    - variable: raw_transactions
+      type: file
+      required: true
+      label: Raw transactions CSV
+    - variable: sku_parquet
+      type: file
+      required: true
+      label: SKU parquet file
+    - variable: deck
+      type: file
+      required: true
+      label: Last month deck
+
+  - id: read_segment_summary
+    type: excel-csv.read
+    title: Read the segment summary sheet
+    input: "uploads/{{#start.segment_workbook#}}"
+    sheet: "Segment Summary Collab"
+    header_row: 1
+
+  - id: read_uplift_summary
+    type: excel-csv.read
+    title: Read the uplift summary sheet
+    input: "uploads/{{#start.segment_workbook#}}"
+    sheet: "Uplift Summary"
+    header_row: 1
+
+  - id: read_campaign_detail_summary
+    type: excel-csv.extract_blocks
+    title: Read the campaign detail summary sheet
+    input: "uploads/{{#start.campaign_detail#}}"
+    sheet: "summary not welcom"
+    digest: true
+
+  - id: segment_check
+    type: text-check
+    title: Check segment data
+    text:
+    - read_segment_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+
+  - id: uplift_check
+    type: text-check
+    title: Check uplift data
+    text:
+    - read_uplift_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+
+  - id: campaign_check
+    type: text-check
+    title: Check campaign data
+    text:
+    - read_campaign_detail_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+
+  - id: country_numbers
+    type: duckdb.query
+    title: Compute country results
+    tables:
+      tx:
+        path: "uploads/{{#start.raw_transactions#}}"
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+        drop_columns:
+        - discount_description
+        - check_exposed
+        - check_reseller
+      sku:
+        path: "uploads/{{#start.sku_parquet#}}"
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+        drop_columns:
+        - discount_description
+      segment:
+        rows: "{{#read_segment_summary.data.rows#}}"
+      uplift:
+        rows: "{{#read_uplift_summary.data.rows#}}"
+    params:
+      month: "{{#start.month#}}"
+    queries:
+    - name: per_country
+      sql: |-
+        SELECT Country AS country,
+               round(sum(GMV), 2) AS gmv,
+               round(sum(QTY), 0) AS qty,
+               count(*) AS trx_count
+        FROM tx
+        GROUP BY Country
+    - name: segment_totals
+      sql: |-
+        SELECT Segment AS segment,
+               round(sum("Unique Recipient"), 0) AS unique_recipient,
+               round(sum("Unique Open"), 0) AS unique_open,
+               round(sum("Unique Click"), 0) AS unique_click,
+               round(sum("New Customers"), 0) AS new_customers,
+               round(sum("Existing Customers"), 0) AS existing_customers
+        FROM segment
+        GROUP BY Segment
+    - name: segment_customer_totals
+      sql: |-
+        SELECT DF AS segment,
+               count(DISTINCT customer_email) AS customers
+        FROM tx
+        GROUP BY DF
+    - name: uplift_totals
+      sql: |-
+        SELECT Type AS type,
+               round(sum("Total TRX"), 0) AS total_trx,
+               round(sum("Total Unique Customer"), 0) AS total_unique_customer,
+               round(sum("Total GMV"), 2) AS total_gmv,
+               round(sum("Total QTY"), 0) AS total_qty,
+               round(avg(session), 2) AS avg_session,
+               round(avg(avg_open), 4) AS avg_open,
+               round(avg(avg_ctr), 4) AS avg_ctr,
+               round(sum("Total Recipients"), 0) AS total_recipients,
+               round(sum("total control"), 0) AS total_control
+        FROM uplift
+        GROUP BY Type
+    sql: |-
+      SELECT {
+        'month': $month,
+        'countries': (SELECT list({'country': country, 'gmv': gmv, 'qty': qty, 'trx_count': trx_count} ORDER BY gmv DESC) FROM per_country),
+        'segments': (SELECT list({'segment': segment, 'unique_recipient': unique_recipient, 'unique_open': unique_open, 'unique_click': unique_click, 'new_customers': new_customers, 'existing_customers': existing_customers, 'customers': customers} ORDER BY segment) FROM (
+          SELECT s.segment, s.unique_recipient, s.unique_open, s.unique_click, s.new_customers, s.existing_customers, coalesce(c.customers, 0) AS customers
+          FROM segment_totals s
+          LEFT JOIN segment_customer_totals c ON c.segment = s.segment
+        )),
+        'uplift_types': (SELECT list({'type': type, 'total_trx': total_trx, 'total_unique_customer': total_unique_customer, 'total_gmv': total_gmv, 'total_qty': total_qty, 'avg_session': avg_session, 'avg_open': avg_open, 'avg_ctr': avg_ctr, 'total_recipients': total_recipients, 'total_control': total_control} ORDER BY type) FROM uplift_totals)
+      } AS facts
+
+  - id: facts_check
+    type: text-check
+    title: Check computed facts
+    text:
+    - country_numbers
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+
+  - id: facts_rules
+    type: rule-check
+    title: Stop on empty lists
+    values:
+      facts:
+      - country_numbers
+      - data
+      - value
+    rules:
+    - id: no_countries
+      when: facts.countries | length == 0
+      severity: error
+      message: No country rows were found for {{ facts.month }}.
+    - id: no_segments
+      when: facts.segments | length == 0
+      severity: error
+      message: No segment rows were found in the workbook.
+    - id: no_uplift
+      when: facts.uplift_types | length == 0
+      severity: error
+      message: No uplift rows were found in the workbook.
+    on_fail: output
+
+  - id: report_text
+    type: llm
+    title: Write the report
+    model:
+      provider: azure-openai
+      name: gpt-5.4-mini
+    prompt_template:
+    - role: system
+      text: >-
+        Write a monthly CRM performance report in English. Use only the facts provided
+        in {{#context#}}. Write one entry for each country, and also summarize the
+        segment and uplift facts. Do not invent numbers. Keep it clear and plain.
+    - role: user
+      text: |-
+        Month: {{#start.month#}}
+        Campaign detail facts: {{#read_campaign_detail_summary.data#}}
+        Computed facts: {{#country_numbers.data.value#}}
+
+        Write one entry for each of these names, in this order, none left out, with the key numbers of its block (recipients, conversions, sales and so on, as written in the facts): {{#read_campaign_detail_summary.data#}}
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+              required:
+              - title
+              - status
+          countries_found:
+            type: number
+          segments_found:
+            type: number
+          uplift_types_found:
+            type: number
+        required:
+        - summary
+        - items
+        - countries_found
+        - segments_found
+        - uplift_types_found
+    grounding:
+      facts:
+      - - read_campaign_detail_summary
+        - data
+        - facts
+      - - country_numbers
+        - data
+        - value
+      check: numbers
+      on_fail: output
+
+  - id: approve_report
+    type: human-input
+    title: Approve the report text
+    prompt: |-
+      Please review this text before it is saved or emailed to the CRM lead.
+
+      Summary:
+      {{#report_text.structured_output.summary#}}
+
+      Items:
+      {{#report_text.structured_output.items#}}
+    actions:
+    - { id: send, title: Save and email }
+    - { id: skip, title: Skip }
+
+  - id: fill_deck
+    type: pptx-template.fill
+    title: Fill the deck
+    template: "uploads/{{#start.deck#}}"
+    values:
+      month: "{{#start.month#}}"
+      summary: "{{#report_text.structured_output.summary#}}"
+      items: "{{#report_text.structured_output.items#}}"
+      countries: "{{#country_numbers.data.value.countries#}}"
+      segments: "{{#country_numbers.data.value.segments#}}"
+      uplift_types: "{{#country_numbers.data.value.uplift_types#}}"
+    output_name: "crm-report-{{#start.month#}}.pptx"
+
+  - id: end
+    type: end
+    outputs:
+    - { variable: summary, value_selector: [report_text, structured_output, summary] }
+    - { variable: items, value_selector: [report_text, structured_output, items] }
+    - { variable: countries_found, value_selector: [report_text, structured_output, countries_found] }
+    - { variable: segments_found, value_selector: [report_text, structured_output, segments_found] }
+    - { variable: uplift_types_found, value_selector: [report_text, structured_output, uplift_types_found] }
+    - { variable: deck, value_selector: [fill_deck, data, deck] }
+
+  edges:
+  - { source: start, target: read_segment_summary }
+  - { source: start, target: read_uplift_summary }
+  - { source: start, target: read_campaign_detail_summary }
+  - { source: read_segment_summary, target: segment_check }
+  - { source: read_uplift_summary, target: uplift_check }
+  - { source: read_campaign_detail_summary, target: campaign_check }
+  - { source: segment_check, target: country_numbers }
+  - { source: uplift_check, target: country_numbers }
+  - { source: campaign_check, target: country_numbers }
+  - { source: country_numbers, target: facts_check }
+  - { source: facts_check, target: facts_rules }
+  - { source: facts_rules, target: report_text }
+  - { source: report_text, target: approve_report }
+  - { source: approve_report, target: fill_deck, handle: send }
+  - { source: fill_deck, target: end }

@@ -1,0 +1,332 @@
+version: "1"
+name: monthly-crm-country-report
+description: >-
+  Builds a monthly CRM country report from the attached files and fills the
+  PowerPoint template.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Month to report
+    - variable: template_detail_report
+      type: file
+      required: true
+      label: template-detail-report.xlsx
+    - variable: monthly_segment_campaign
+      type: file
+      required: true
+      label: monthly-segment-campaign.xlsx
+    - variable: raw_transactions
+      type: file
+      required: true
+      label: raw-transactions.csv
+    - variable: sku_2026_10
+      type: file
+      required: true
+      label: sku-2026-10.parquet
+    - variable: aurora_mbr_2026_09
+      type: file
+      required: true
+      label: aurora-mbr-2026-09.pptx
+  - id: read_template_summary
+    type: excel-csv.extract_blocks
+    title: Read the template summary tab
+    input: uploads/{{#start.template_detail_report#}}
+    sheet: summary not welcom
+    digest: true
+  - id: template_check
+    type: text-check
+    title: Check the template facts
+    text:
+    - read_template_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: read_segment_summary
+    type: excel-csv.read
+    title: Read the segment summary sheet
+    input: uploads/{{#start.monthly_segment_campaign#}}
+    sheet: Segment Summary Collab
+    header_row: 1
+    row_format: objects
+  - id: read_uplift_summary
+    type: excel-csv.read
+    title: Read the uplift summary sheet
+    input: uploads/{{#start.monthly_segment_campaign#}}
+    sheet: Uplift Summary
+    header_row: 1
+    row_format: objects
+  - id: numbers
+    type: duckdb.query
+    title: Compute the report facts
+    tables:
+      segment_summary:
+        rows: "{{#read_segment_summary.data.rows#}}"
+      uplift_summary:
+        rows: "{{#read_uplift_summary.data.rows#}}"
+      raw_transactions:
+        path: uploads/{{#start.raw_transactions#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+        drop_columns: []
+      sku_data:
+        path: uploads/{{#start.sku_2026_10#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+        drop_columns: []
+    params:
+      month: "{{#start.month#}}"
+    queries:
+    - name: segment_rows
+      sql: >-
+        SELECT "Campaign", "DF Segment", "Segment", "Unique Recipient", "Unique Open",
+        "Unique Click", "TRX Delivery", "New Customers", "Existing Customers" FROM
+        segment_summary
+    - name: segment_customer_counts
+      sql: |-
+        SELECT segment_key, count(DISTINCT customer_email) AS customer_count FROM (
+          SELECT
+            campaign AS segment_key,
+            customer_email
+          FROM raw_transactions
+          WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+        ) t GROUP BY segment_key
+    - name: uplift_rows
+      sql: >-
+        SELECT "Campaign", "Type", "Total TRX", "Total Unique Customer", "Total GMV",
+        "Total QTY", session, avg_open, avg_ctr, "Total Recipients", "total control" FROM
+        uplift_summary
+    - name: trx_by_country
+      sql: >-
+        SELECT Country, count(*) AS trx_count, round(sum(GMV), 2) AS gmv,
+        round(sum(QTY), 2) AS qty, sum(CASE WHEN Email_delivered THEN 1 ELSE 0 END) AS
+        email_delivered_count, sum(CASE WHEN Email_open THEN 1 ELSE 0 END) AS email_open_count, sum(CASE
+        WHEN campaign_delivered THEN 1 ELSE 0 END) AS campaign_delivered_count, sum(CASE
+        WHEN Automation_wa THEN 1 ELSE 0 END) AS automation_wa_count, sum(CASE WHEN
+        Automation_email THEN 1 ELSE 0 END) AS automation_email_count, sum(CASE WHEN
+        WA_camp_delivered THEN 1 ELSE 0 END) AS wa_camp_delivered_count, sum(CASE WHEN
+        WA_camp_read THEN 1 ELSE 0 END) AS wa_camp_read_count, sum(CASE WHEN welcome_email THEN 1
+        ELSE 0 END) AS welcome_email_count FROM raw_transactions WHERE
+        strftime(CAST(ordertime AS DATE), '%Y-%m') = $month GROUP BY Country
+    - name: sku_by_country
+      sql: >-
+        SELECT Country, round(sum(GMV), 2) AS sku_gmv, round(sum(QTY), 2) AS sku_qty,
+        round(sum(gmv_sku), 2) AS gmv_sku, round(sum(qty_sku), 2) AS qty_sku FROM sku_data
+        WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month GROUP BY Country
+    - name: country_facts
+      sql: |-
+        SELECT
+          {'month': $month,
+           'countries': list(
+             {'country': r.Country,
+              'trx_count': r.trx_count,
+              'gmv': r.gmv,
+              'qty': r.qty,
+              'email_delivered_count': r.email_delivered_count,
+              'email_open_count': r.email_open_count,
+              'campaign_delivered_count': r.campaign_delivered_count,
+              'automation_wa_count': r.automation_wa_count,
+              'automation_email_count': r.automation_email_count,
+              'wa_camp_delivered_count': r.wa_camp_delivered_count,
+              'wa_camp_read_count': r.wa_camp_read_count,
+              'welcome_email_count': r.welcome_email_count,
+              'sku_gmv': s.sku_gmv,
+              'sku_qty': s.sku_qty,
+              'gmv_sku': s.gmv_sku,
+              'qty_sku': s.qty_sku}
+             ORDER BY r.gmv DESC)
+          } AS facts
+        FROM trx_by_country r LEFT JOIN sku_by_country s ON s.Country = r.Country
+  - id: data_check
+    type: text-check
+    title: Check for personal data
+    text:
+    - numbers
+    - data
+    - value
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: rules
+    type: rule-check
+    title: Check the facts
+    values:
+      facts:
+      - numbers
+      - data
+      - value
+    rules:
+    - id: no_countries
+      when: facts.countries | length == 0
+      severity: error
+      message: No country data was found for {{ facts.month }}.
+    on_fail: output
+  - id: write_report
+    type: llm
+    title: Write the report
+    model:
+      provider: azure-openai
+      name: gpt-5.4-mini
+    prompt_template:
+    - role: system
+      text: >-
+        Write a monthly CRM country report in English. Use only the facts in
+        {{#context#}}. Cover every country in the same order as the facts list, none left out, and
+        mention each country's key numbers clearly. Do not invent numbers. Keep the
+        summary to one sentence and each item to one short sentence.
+    - role: user
+      text: |-
+        Template summary facts: {{#read_template_summary.data#}}
+        Month: {{#start.month#}} Country facts: {{#numbers.data.value#}}
+
+        Write one entry for each of these names, in this order, none left out, with the key numbers of its block (recipients, conversions, sales and so on, as written in the facts): {{#read_template_summary.data#}}
+
+        Write one entry for each of these names, in this order, none left out, with the key numbers of its block (recipients, conversions, sales and so on, as written in the facts): {{#read_template_summary.data.names#}}
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+              required:
+              - title
+              - status
+          countries_found:
+            type: number
+          trx_count:
+            type: number
+          gmv_total:
+            type: number
+        required:
+        - summary
+        - items
+        - countries_found
+        - trx_count
+        - gmv_total
+    grounding:
+      facts:
+      - - read_template_summary
+        - data
+        - facts
+      - - numbers
+        - data
+        - value
+      check: numbers
+      on_fail: output
+    revise:
+      max_rounds: 2
+      checks:
+        forbid:
+        - text: ;
+          message: Use a full stop instead of a semicolon.
+  - id: fill_deck
+    type: pptx-template.fill
+    title: Fill the deck
+    template: uploads/{{#start.aurora_mbr_2026_09#}}
+    values:
+      month: "{{#start.month#}}"
+      summary: "{{#write_report.structured_output.summary#}}"
+      items: "{{#write_report.structured_output.items#}}"
+      countries_found: "{{#write_report.structured_output.countries_found#}}"
+      trx_count: "{{#write_report.structured_output.trx_count#}}"
+      gmv_total: "{{#write_report.structured_output.gmv_total#}}"
+    output_name: crm-country-report-{{#start.month#}}.pptx
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write_report
+      - structured_output
+      - summary
+    - variable: items
+      value_selector:
+      - write_report
+      - structured_output
+      - items
+    - variable: countries_found
+      value_selector:
+      - write_report
+      - structured_output
+      - countries_found
+    - variable: trx_count
+      value_selector:
+      - write_report
+      - structured_output
+      - trx_count
+    - variable: gmv_total
+      value_selector:
+      - write_report
+      - structured_output
+      - gmv_total
+    - variable: deck
+      value_selector:
+      - fill_deck
+      - data
+      - deck
+    - variable: deck_flags
+      value_selector:
+      - fill_deck
+      - data
+      - flags
+    - variable: rule_flags
+      value_selector:
+      - rules
+      - flags
+    - variable: template_digest
+      value_selector:
+      - read_template_summary
+      - data
+      - digest
+  edges:
+  - source: start
+    target: read_template_summary
+  - source: read_template_summary
+    target: template_check
+  - source: template_check
+    target: read_segment_summary
+  - source: read_segment_summary
+    target: read_uplift_summary
+  - source: read_uplift_summary
+    target: numbers
+  - source: numbers
+    target: data_check
+  - source: data_check
+    target: rules
+  - source: rules
+    target: write_report
+  - source: write_report
+    target: fill_deck
+  - source: fill_deck
+    target: end
