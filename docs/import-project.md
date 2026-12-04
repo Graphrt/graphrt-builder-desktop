@@ -196,3 +196,29 @@ like the Connect button does.
 
 Importing from a GitHub repository is another way to get the folder (clone, then the same steps);
 nothing after "which folder" changes.
+
+## Agents the builder makes with files
+
+An agent the builder makes from a request is one document, unless it has something worth a file:
+a SQL query of more than 6 lines, or an instruction for the model of more than 300 characters (or
+8 lines). Then the builder also keeps a project folder for it at `<app data>/projects/built/<agent id>/`,
+in the layout of a folder Import reads:
+
+```text
+graphrt.yaml
+workflows/<name>.yaml      the steps; prompt files are named ../rules/<file>.md
+metrics/<name>.sql         long queries
+rules/<step>-<role>.md     instructions and style rules for the model
+```
+
+A report agent (one with a SQL step) gets a folder even when only one instruction is long; a
+greeting agent or a chatbot with one long persona stays one document. `hash_columns`, `columns`,
+`forbid` and `require` rules and inputs always stay in the workflow.
+
+The Source tab then lists the files of the current version (read only). The agent's saved document
+stays complete (the files are read into it, like an imported project), so versions, paused runs and
+putting it online work as for any agent. The folder follows the agent: a version saved in the app
+(a chat change, the Nodes view, Restore) is written to the folder before the next run, and a file
+edited in the folder becomes a new version ("Updated from the project folder"). Runs keep the agent's
+own workspace for the files they read and write. An agent whose folder was removed still runs from
+its saved version.

@@ -35,7 +35,7 @@ mod block_checks;
 mod block_queries;
 mod brief;
 mod channels;
-mod config_split;
+pub(crate) mod config_split;
 #[cfg(test)]
 mod conversation_tests;
 mod data_source;
@@ -61,6 +61,9 @@ mod live_eval;
 pub(crate) mod model_choice;
 mod needs;
 mod plugin_steps;
+mod project_note;
+#[cfg(test)]
+mod project_tests;
 mod prompt;
 mod repair;
 mod reply_claims;
@@ -166,14 +169,19 @@ pub(crate) struct BuilderModel {
 }
 
 /// Generates, validates and saves a new draft agent.
+///
+/// With `data_dir` (the app's data folder), an agent with long SQL or long instructions gets a
+/// project folder for them there ([`crate::projects::built`]); without it every agent is one
+/// document.
 pub async fn build_agent(
     db: &Database,
     credentials: &CredentialStore,
     request: BuildRequest,
     on_progress: &(dyn Fn(BuildProgress) + Send + Sync),
+    data_dir: Option<&std::path::Path>,
 ) -> AppResult<Agent> {
     let builder = resolve_builder_model(db, credentials)?;
-    build_agent_with_model(db, &builder, request, on_progress)
+    build_agent_in(db, &builder, request, on_progress, data_dir)
         .await
         .map_err(|error| offer_other_models(error, db, credentials, &builder.choice))
 }
@@ -249,12 +257,24 @@ fn provider_name(provider: ModelProvider) -> &'static str {
     provider.registry_name()
 }
 
-/// [`build_agent`] with an explicit model.
+/// [`build_agent`] with an explicit model, every agent one document.
+#[cfg(test)]
 pub(crate) async fn build_agent_with_model(
     db: &Database,
     builder: &BuilderModel,
     request: BuildRequest,
     on_progress: ProgressSink<'_>,
+) -> AppResult<Agent> {
+    build_agent_in(db, builder, request, on_progress, None).await
+}
+
+/// [`build_agent`] with an explicit model.
+pub(crate) async fn build_agent_in(
+    db: &Database,
+    builder: &BuilderModel,
+    request: BuildRequest,
+    on_progress: ProgressSink<'_>,
+    data_dir: Option<&std::path::Path>,
 ) -> AppResult<Agent> {
     let description = request.description.trim();
     if description.is_empty() {
@@ -370,6 +390,14 @@ pub(crate) async fn build_agent_with_model(
             log::warn!("could not keep the example file structure of agent {}: {error}", agent.id);
         }
     }
+    // Long SQL and long instructions go to a project folder; a small agent stays one document.
+    let project_files = data_dir.and_then(|dir| match crate::projects::built::attach(db, dir, &agent) {
+        Ok(files) => files,
+        Err(error) => {
+            log::warn!("could not make the project folder of agent {}: {error}", agent.id);
+            None
+        }
+    });
     // A schedule the job asks for is saved turned off, and the person is told so.
     let schedule_note = schedule.and_then(|schedule| guided::save_paused_schedule(db, &agent, &schedule, language));
     // A date of the month ("tanggal 3") or a working day is read by `schedule_change`, not defaulted to the 1st.
@@ -386,6 +414,10 @@ pub(crate) async fn build_agent_with_model(
     let explanation = match schedule_note {
         Some(note) => format!("{} {note}", as_sentence(&draft_explanation)).trim().to_owned(),
         None => draft_explanation,
+    };
+    let explanation = match &project_files {
+        Some(files) => format!("{} {}", as_sentence(&explanation), project_note::files_note(files, language)),
+        None => explanation,
     };
     // What the job left out is asked in the chat; the agent is built with defaults meanwhile.
     // The app adds what the builder did not ask: which channel, and each key a step needs.

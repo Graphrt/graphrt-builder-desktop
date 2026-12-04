@@ -181,3 +181,14 @@ export interface GithubAppRepositories {
   /** More repositories exist than the server lists. */
   truncated: boolean
 }
+
+/** What a file of an agent's project is, in the order the Source tab lists them. */
+export type ProjectFileGroup = 'workflow' | 'sql' | 'rules' | 'project'
+
+/** A file of a project the builder made for an agent (backend `ProjectFile`). */
+export interface ProjectFile {
+  /** Relative to the project folder, `/`-separated. */
+  path: string
+  kind: ProjectFileGroup
+  bytes: number
+}

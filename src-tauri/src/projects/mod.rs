@@ -24,6 +24,7 @@
 //! that never became an agent are removed ([`github_cleanup`]).
 
 pub mod archive;
+pub mod built;
 pub mod config;
 pub mod env_file;
 pub mod github;
@@ -542,6 +543,7 @@ pub fn import(
         read_at: crate::storage::now_rfc3339(),
         budgets: budgets(config.as_ref()),
         copies: [(agent.current_version, read.fingerprint.clone())].into(),
+        built: false,
     };
     store::save_copy(db, &agent.id, &read.fingerprint, &LinkedCopy { linked: read.linked })?;
     store::save(db, &agent.id, &record)?;
@@ -576,6 +578,10 @@ fn budgets(config: Option<&config::ProjectConfig>) -> Budgets {
 /// `InvalidInput` in plain words when the folder is gone or a file cannot be used any more.
 pub fn prepare_run(db: &Database, agent: Agent) -> AppResult<(Agent, Option<ProjectRun>)> {
     let Some(mut record) = store::load(db, &agent.id)? else { return Ok((agent, None)) };
+    // A project the builder made mirrors the agent and runs in the agent's own workspace.
+    if record.built {
+        return Ok((built::prepare(db, agent, record), None));
+    }
     if !record.folder.is_dir() {
         return Err(AppError::InvalidInput(format!(
             "the project folder of this agent ({}) is not on this computer any more: put it back, or import the \
@@ -616,6 +622,7 @@ pub fn prepare_run(db: &Database, agent: Agent) -> AppResult<(Agent, Option<Proj
 /// Storage errors.
 pub fn run_for_version(db: &Database, agent_id: &str, version: i64) -> AppResult<Option<ProjectRun>> {
     match store::load(db, agent_id)? {
+        Some(record) if record.built => Ok(None),
         Some(record) => {
             // Settings are read from the folder as it is now: they are never kept in the app.
             let plugin_env = config::find(&record.folder)?.map(|config| config.plugin_env).unwrap_or_default();
@@ -630,8 +637,8 @@ pub fn run_for_version(db: &Database, agent_id: &str, version: i64) -> AppResult
 /// plugins' own settings.
 pub fn plugin_env_of(db: &Database, agent_id: &str) -> crate::plugins::run_env::PluginEnv {
     let record = match store::load(db, agent_id) {
-        Ok(Some(record)) => record,
-        Ok(None) => return Default::default(),
+        Ok(Some(record)) if !record.built => record,
+        Ok(Some(_) | None) => return Default::default(),
         Err(error) => {
             log::warn!("could not read the project of agent {agent_id}: {error}");
             return Default::default();
@@ -677,7 +684,7 @@ pub struct AgentProject {
 /// # Errors
 /// Storage errors.
 pub fn agent_project(db: &Database, agent_id: &str) -> AppResult<Option<AgentProject>> {
-    Ok(store::load(db, agent_id)?.map(|record| AgentProject {
+    Ok(store::load(db, agent_id)?.filter(|record| !record.built).map(|record| AgentProject {
         folder: record.folder.display().to_string(),
         main: record.main.clone(),
         read_at: record.read_at.clone(),

@@ -202,6 +202,24 @@ pub async fn get_agent_project(state: State<'_, AppState>, agent_id: String) -> 
     run_blocking(move || crate::projects::agent_project(&db, &agent_id)).await
 }
 
+/// The files of an agent the builder made with a project folder (long SQL, instructions, the
+/// workflow), for the Source tab. Empty for an agent that is one document.
+#[crate::host::command]
+pub async fn list_agent_files(
+    state: State<'_, AppState>,
+    agent_id: String,
+) -> AppResult<Vec<crate::projects::built::ProjectFile>> {
+    let db = state.db.clone();
+    run_blocking(move || crate::projects::built::files(&db, &agent_id)).await
+}
+
+/// The text of one file listed by [`list_agent_files`] (read-only).
+#[crate::host::command]
+pub async fn read_agent_file(state: State<'_, AppState>, agent_id: String, path: String) -> AppResult<String> {
+    let db = state.db.clone();
+    run_blocking(move || crate::projects::built::read_file(&db, &agent_id, &path)).await
+}
+
 /// "Reload from folder": reads the folder now (a changed file becomes a new version) and,
 /// when the person approved it, installs the plugins whose files changed again. Returns the
 /// project as it is now.

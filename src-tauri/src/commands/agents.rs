@@ -50,6 +50,10 @@ pub fn delete_agent(state: State<'_, AppState>, agent_id: String) -> AppResult<(
     if let Err(error) = state.agent_files.forget_agent(&agent_id) {
         log::warn!("could not remove the files of deleted agent {agent_id}: {error}");
     }
+    // And the project folder the builder made for it.
+    if let Err(error) = crate::projects::built::forget(&state.data_dir, &agent_id) {
+        log::warn!("could not remove the project folder of deleted agent {agent_id}: {error}");
+    }
     // So does what it remembered about people.
     if let Err(error) = state.memory.forget_agent(&agent_id) {
         log::warn!("could not remove the memory of deleted agent {agent_id}: {error}");
