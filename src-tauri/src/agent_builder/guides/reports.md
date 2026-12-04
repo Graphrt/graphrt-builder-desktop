@@ -48,6 +48,10 @@
   - A rule reads and quotes only keys the SQL of the facts gives (`facts.stores`, and `{{ facts.month }}` only when
     the SELECT has `'month': $month`): the example's "for {{ facts.month }}" is not for every report, and a rule
     that names a key the facts lack fails the first run.
+  - A check between sources ("the total Email + WA must equal the total CRM") compares a number from each source the
+    person named: the CRM summary file's total against the total counted in the transactions, each from its own
+    table. Two numbers counted from one table check nothing. When the second source is not in the message or the
+    attached files, say so in the opening sentence and ask under Questions which file holds it.
   - The person's quality rules (a target missed, a number that must not be negative, too few orders) go in
     one `rule-check` over the facts.
   - A report "per brand" or "per store" groups every number by that column (`GROUP BY` the brand or store

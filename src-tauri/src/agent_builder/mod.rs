@@ -39,6 +39,7 @@ mod channels;
 mod config_split;
 #[cfg(test)]
 mod conversation_tests;
+mod cross_source;
 mod data_source;
 pub(crate) mod diff;
 mod draft_audit;
@@ -46,9 +47,9 @@ mod dry_run;
 pub mod edit_lock;
 mod example_inputs;
 mod extract;
-mod filter_change;
 mod file_inputs;
 mod file_structure;
+mod filter_change;
 mod guided;
 pub mod history;
 mod input_files;
@@ -400,7 +401,8 @@ pub(crate) async fn build_agent_with_model(
         questions = draft.first_reply.as_deref().map(extract::questions).unwrap_or_default();
     }
     // What the example files, their names and the run inputs already answer is not asked.
-    let known = answered_questions::Known::of(&agent.flow_yaml, file_structure::example_file_names(&request.example_files));
+    let known =
+        answered_questions::Known::of(&agent.flow_yaml, file_structure::example_file_names(&request.example_files));
     questions = answered_questions::without_answered(questions, &known);
     let app_questions: Vec<String> = channels::fallback_question(&channel_choices, &questions, language)
         .into_iter()
@@ -790,8 +792,18 @@ async fn draft_until_valid(
     drafting_message: &str,
     context: DraftContext<'_>,
 ) -> AppResult<ValidDraft> {
-    let DraftContext { trusted_hosts, agents, columns, files, job, kept_approvals, language, unchanged, change, samples } =
-        context;
+    let DraftContext {
+        trusted_hosts,
+        agents,
+        columns,
+        files,
+        job,
+        kept_approvals,
+        language,
+        unchanged,
+        change,
+        samples,
+    } = context;
     let mut reply = ask_model(builder, &messages, on_progress, BuildStage::Drafting, drafting_message).await?;
     // The first reply says what the agent does, names it and asks the questions; a repair
     // reply only says what it fixed ("I added an approval step"), so the person reads the first.
@@ -1173,6 +1185,7 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         sql_checks::facts_without_pii_check(flow_yaml),
         sql_checks::facts_without_error_rule(flow_yaml),
         rule_facts::rule_reads_missing_fact(flow_yaml),
+        cross_source::rule_compares_one_source(flow_yaml),
     ]
     .into_iter()
     .flatten()

@@ -126,7 +126,8 @@ mod tests {
         )
     }
 
-    const SQL: &str = "SELECT {'month': $month, 'countries': (SELECT list({'country': country, 'gmv': gmv}) FROM c)} AS value";
+    const SQL: &str =
+        "SELECT {'month': $month, 'countries': (SELECT list({'country': country, 'gmv': gmv}) FROM c)} AS value";
 
     #[test]
     fn a_fact_the_sql_does_not_give_is_a_problem_naming_what_it_has() {
@@ -145,7 +146,8 @@ mod tests {
 
     #[test]
     fn a_missing_fact_is_found_in_for_each_and_section_too() {
-        let rules = "        - { id: low, for_each: facts.stores, when: item.gmv < 1, severity: warning, message: m }\n";
+        let rules =
+            "        - { id: low, for_each: facts.stores, when: item.gmv < 1, severity: warning, message: m }\n";
         assert!(rule_reads_missing_fact(&flow(SQL, rules)).unwrap().contains("`facts.stores`"));
     }
 

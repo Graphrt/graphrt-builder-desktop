@@ -104,7 +104,8 @@ pub(crate) fn column_values(path: &Path, column: &str) -> Option<ColumnValues> {
     let first = next_record(&mut reader).ok()??;
     let first = first.strip_prefix('\u{feff}').unwrap_or(&first).to_owned();
     let delimiter = detect_delimiter(&first);
-    let index = split_record(&first, delimiter).iter().position(|name| name.trim().eq_ignore_ascii_case(column.trim()))?;
+    let index =
+        split_record(&first, delimiter).iter().position(|name| name.trim().eq_ignore_ascii_case(column.trim()))?;
     let mut values: Vec<String> = Vec::new();
     while let Some(record) = next_record(&mut reader).ok()? {
         let fields = split_record(&record, delimiter);

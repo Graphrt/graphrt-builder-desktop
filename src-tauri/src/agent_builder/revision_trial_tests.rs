@@ -36,7 +36,8 @@ type: end\n      outputs:\n        - {{ variable: rows, value_selector: [numbers
 }
 
 const ALL_COUNTRIES: &str = "SELECT Country, DF, sum(GMV) AS gmv FROM sales GROUP BY Country, DF";
-const CLOSING: &str = "SELECT per_country.Country, per_country.DF, gmv, n FROM per_country JOIN per_df ON per_country.DF = per_df.DF";
+const CLOSING: &str =
+    "SELECT per_country.Country, per_country.DF, gmv, n FROM per_country JOIN per_df ON per_country.DF = per_df.DF";
 
 /// Builds the agent from a CSV of `Country,DF,GMV` rows with country codes, returns it with the
 /// folder of the file (kept alive) and the path of the file.
@@ -140,16 +141,12 @@ async fn adding_a_country_keeps_the_ones_it_had_and_uses_the_codes_the_file_hold
     let (_mock, builder) = builder_replaying(vec![filtered("'ID', 'PH'")]);
     let limited =
         revise_agent_with_model(&db, &builder, &agent.id, "Only Indonesia and the Philippines", &|_| {}).await.unwrap();
-    let (mock, builder) = builder_replaying(vec![
-        filtered("'Vietnam'"),
-        filtered("'ID', 'PH', 'Vietnam'"),
-        filtered("'ID', 'PH', 'VN'"),
-    ]);
+    let (mock, builder) =
+        builder_replaying(vec![filtered("'Vietnam'"), filtered("'ID', 'PH', 'Vietnam'"), filtered("'ID', 'PH', 'VN'")]);
 
-    let result =
-        revise_agent_with_model(&db, &builder, &limited.agent.id, "Add Vietnam to the countries", &|_| {})
-            .await
-            .unwrap();
+    let result = revise_agent_with_model(&db, &builder, &limited.agent.id, "Add Vietnam to the countries", &|_| {})
+        .await
+        .unwrap();
     crate::plugins::active::publish(None);
 
     let requests = mock.requests();
@@ -169,18 +166,19 @@ async fn a_build_does_not_ask_what_the_files_and_the_inputs_answer_but_still_ask
         - What month should the report cover?\n\
         - Mau dikirim lewat WhatsApp atau Email?\n\
         - Which file should be the main data source?\n";
-    let with_month = reply(ALL_COUNTRIES, CLOSING)
-        .replacen("Agent name:", &format!("{asked}Agent name:"), 1)
-        .replacen(
-            "variables:\n",
-            "variables:\n        - { variable: month, type: text-input, required: true, label: Month }\n",
-            1,
-        );
+    let with_month = reply(ALL_COUNTRIES, CLOSING).replacen("Agent name:", &format!("{asked}Agent name:"), 1).replacen(
+        "variables:\n",
+        "variables:\n        - { variable: month, type: text-input, required: true, label: Month }\n",
+        1,
+    );
     let Some((agent, _data, _csv, _rig)) = built_from_csv(&db, Some(with_month)).await else { return };
     crate::plugins::active::publish(None);
 
     let messages = db.list_builder_messages(&agent.id).unwrap();
     let said = messages.iter().filter_map(|message| message.explanation.clone()).collect::<Vec<_>>().join("\n");
     assert!(said.contains("Mau dikirim lewat WhatsApp atau Email?"), "{said}");
-    assert!(!said.contains("What month") && !said.contains("File mana") && !said.contains("main data source"), "{said}");
+    assert!(
+        !said.contains("What month") && !said.contains("File mana") && !said.contains("main data source"),
+        "{said}"
+    );
 }

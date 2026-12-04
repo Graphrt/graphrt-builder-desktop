@@ -444,10 +444,7 @@ mod tests {
         );
         assert!(!mended.contains(OLD_EXAMPLE_WORDS), "{mended}");
         // Already listing the names, or not reading blocks: untouched; and it stays untouched once mended.
-        assert_eq!(
-            add_block_coverage(draft(NEW_READ, READING_MODEL), english),
-            draft(NEW_READ, READING_MODEL)
-        );
+        assert_eq!(add_block_coverage(draft(NEW_READ, READING_MODEL), english), draft(NEW_READ, READING_MODEL));
         assert_eq!(add_block_coverage(mended.clone(), english), mended);
         // The next round: the whole-response tidy turns the line's `names` into the whole `data`,
         // and the line must not be added a second and a third time.

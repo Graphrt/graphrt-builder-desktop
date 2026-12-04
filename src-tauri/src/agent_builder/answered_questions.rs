@@ -11,23 +11,73 @@ use serde_json::Value as Json;
 
 /// Words that make a question about a file, a workbook or a tab.
 const FILE_WORDS: &[&str] = &[
-    "file", "berkas", "excel", "workbook", "csv", "parquet", "sheet", "tab", "spreadsheet", "export", "ekspor",
-    "deck", "dokumen", "lampiran", "attachment",
+    "file",
+    "berkas",
+    "excel",
+    "workbook",
+    "csv",
+    "parquet",
+    "sheet",
+    "tab",
+    "spreadsheet",
+    "export",
+    "ekspor",
+    "deck",
+    "dokumen",
+    "lampiran",
+    "attachment",
 ];
 
 /// Phrases that ask which file is which ("which file", "file mana", "or another file").
 const WHICH_FILE: &[&str] = &[
-    "which file", "what file", "which one", "which of", "file mana", "file apa", "yang mana", "mana yang",
-    "atau file lain", "or another", "or other", "or is there", "or are there", "atau ada", "main data source",
-    "main source", "primary source", "sumber utama", "sumber data utama", "is it", "itu yang", "itu file",
-    "are these", "is this", "kah file", "yang dipakai", "should be used", "should i use", "should i read",
-    "harus dipakai", "dipakai untuk",
+    "which file",
+    "what file",
+    "which one",
+    "which of",
+    "file mana",
+    "file apa",
+    "yang mana",
+    "mana yang",
+    "atau file lain",
+    "or another",
+    "or other",
+    "or is there",
+    "or are there",
+    "atau ada",
+    "main data source",
+    "main source",
+    "primary source",
+    "sumber utama",
+    "sumber data utama",
+    "is it",
+    "itu yang",
+    "itu file",
+    "are these",
+    "is this",
+    "kah file",
+    "yang dipakai",
+    "should be used",
+    "should i use",
+    "should i read",
+    "harus dipakai",
+    "dipakai untuk",
 ];
 
 /// Words that make a question about the month or period of a run.
 const PERIOD_PHRASES: &[&str] = &[
-    "which month", "what month", "month should", "month to", "bulan apa", "bulan berapa", "bulan mana",
-    "which period", "what period", "periode apa", "periode mana", "period should", "what date range",
+    "which month",
+    "what month",
+    "month should",
+    "month to",
+    "bulan apa",
+    "bulan berapa",
+    "bulan mana",
+    "which period",
+    "what period",
+    "periode apa",
+    "periode mana",
+    "period should",
+    "what date range",
     "which date range",
 ];
 
@@ -37,8 +87,19 @@ const PERIOD_INPUTS: &[&str] = &["month", "bulan", "period", "periode"];
 /// Words of a question the person alone can answer: where to send, to whom, with what key. (Not
 /// "email" or "whatsapp": a check of "Email + WA totals" is about data.)
 const THEIR_CHOICE: &[&str] = &[
-    "send", "sent", "kirim", "dikirim", "channel", "kanal", "key", "token", "password", "recipient", "penerima",
-    "schedule", "jadwal",
+    "send",
+    "sent",
+    "kirim",
+    "dikirim",
+    "channel",
+    "kanal",
+    "key",
+    "token",
+    "password",
+    "recipient",
+    "penerima",
+    "schedule",
+    "jadwal",
 ];
 
 /// What the model has in front of it that answers a question.
@@ -86,7 +147,11 @@ pub(super) fn without_answered(questions: Vec<String>, known: &Known) -> Vec<Str
 }
 
 fn words(text: &str) -> Vec<String> {
-    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_owned).collect()
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn is_answered(question: &str, known: &Known) -> bool {

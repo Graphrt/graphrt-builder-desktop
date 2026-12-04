@@ -25,8 +25,19 @@ use serde_json::Value as Json;
 use super::file_structure::{self, ColumnValues, ExampleFileInfo};
 
 /// Words of a message that add something to what the agent has.
-const ADD_WORDS: &[&str] =
-    &["add", "adding", "include", "including", "also", "tambah", "tambahkan", "tambahin", "sertakan", "juga", "masukkan"];
+const ADD_WORDS: &[&str] = &[
+    "add",
+    "adding",
+    "include",
+    "including",
+    "also",
+    "tambah",
+    "tambahkan",
+    "tambahin",
+    "sertakan",
+    "juga",
+    "masukkan",
+];
 
 /// Words of a message that ask for fewer values, or for the filter itself.
 const RESTRICT_WORDS: &[&str] = &[
@@ -117,10 +128,7 @@ fn restrictions(flow_yaml: &str) -> Vec<Restriction> {
 }
 
 fn has_word(message: &str, words: &[&str]) -> bool {
-    message
-        .to_lowercase()
-        .split(|character: char| !character.is_alphanumeric())
-        .any(|word| words.contains(&word))
+    message.to_lowercase().split(|character: char| !character.is_alphanumeric()).any(|word| words.contains(&word))
 }
 
 fn quoted(values: &[String]) -> String {
@@ -182,7 +190,9 @@ fn unknown_values(fresh: &[Restriction], names: &[String], paths: &[String]) -> 
         let found = paths
             .iter()
             .filter(|path| {
-                Path::new(path.trim()).file_name().is_some_and(|name| names.iter().any(|known| *known == name.to_string_lossy()))
+                Path::new(path.trim())
+                    .file_name()
+                    .is_some_and(|name| names.iter().any(|known| *known == name.to_string_lossy()))
             })
             .find_map(|path| file_structure::column_values(Path::new(path.trim()), &restriction.column));
         let Some(ColumnValues::Few(values)) = found else { continue };
