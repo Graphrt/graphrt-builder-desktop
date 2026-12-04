@@ -24,8 +24,17 @@ use serde::Serialize;
 /// Where the copies live, under the app's data folder.
 pub const GITHUB_PROJECTS_DIR: &str = "projects/github";
 
+/// Where the zips unpacked in Graphrt Studio live, beside the GitHub copies.
+pub const UPLOADED_PROJECTS_DIR: &str = "projects/uploaded";
+
+/// Both folders of project copies, for cleaning up.
+pub const PROJECT_COPY_DIRS: [&str; 2] = [GITHUB_PROJECTS_DIR, UPLOADED_PROJECTS_DIR];
+
 /// A clone that takes longer than this is stopped (a huge repository or a stalled network).
 const CLONE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// A download of a repository archive that takes longer is stopped.
+const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The longest detail line shown under a failure.
 const MAX_DETAIL_CHARS: usize = 300;
@@ -43,6 +52,17 @@ impl GithubSource {
     /// The only address the app clones from.
     pub fn clone_url(&self) -> String {
         format!("https://github.com/{}/{}.git", self.owner, self.repo)
+    }
+
+    /// Where GitHub gives the zip of the repository: the default branch (`HEAD`) or the branch
+    /// named. The names were checked ([`parse_repository`], [`check_branch`]), so none holds
+    /// anything but letters, digits and `-_./+`.
+    pub fn archive_url(&self) -> String {
+        let reference = match &self.branch {
+            Some(branch) => format!("refs/heads/{branch}"),
+            None => "HEAD".to_owned(),
+        };
+        format!("https://github.com/{}/{}/archive/{reference}.zip", self.owner, self.repo)
     }
 
     /// `owner/repo`, as shown to the person.
@@ -74,6 +94,12 @@ pub enum CloneFailure {
     /// GitHub could not be reached.
     Network,
     TimedOut,
+    /// Not a zip file, or one that cannot be read (Studio: an uploaded zip, a downloaded one).
+    ArchiveInvalid,
+    /// A zip with a file name that leaves the folder, or a link (Studio).
+    ArchiveUnsafe,
+    /// A zip over the size limits: the file, what is in it, or how many files (Studio).
+    ArchiveTooLarge,
     Other,
 }
 
@@ -432,20 +458,138 @@ pub async fn clone_project(source: &GithubSource, projects_dir: &Path, tools: Op
 /// (which must exist, stay inside the copy and hold a project).
 fn project_folder_in(copy: &Path, subfolder: Option<&str>) -> Result<String, CloneFailure> {
     let copy_root = std::fs::canonicalize(copy).map_err(|_| CloneFailure::Other)?;
+    folder_in(&copy_root, &copy_root, subfolder)
+}
+
+/// `subfolder` of `base` (or `base` itself), which must stay inside `copy_root` and hold a project.
+fn folder_in(copy_root: &Path, base: &Path, subfolder: Option<&str>) -> Result<String, CloneFailure> {
     let folder = match subfolder {
         Some(subfolder) => {
-            let joined = subfolder.split('/').fold(copy_root.clone(), |path, part| path.join(part));
+            let joined = subfolder.split('/').fold(base.to_path_buf(), |path, part| path.join(part));
             match std::fs::canonicalize(&joined) {
-                Ok(folder) if folder.starts_with(&copy_root) && folder.is_dir() => folder,
+                Ok(folder) if folder.starts_with(copy_root) && folder.is_dir() => folder,
                 _ => return Err(CloneFailure::SubfolderNotFound),
             }
         }
-        None => copy_root,
+        None => base.to_path_buf(),
     };
     if !has_project(&folder) {
         return Err(CloneFailure::NoProject);
     }
     Ok(folder.to_string_lossy().into_owned())
+}
+
+/// A new folder name for an unpacked zip: the file's name made safe, time and random part.
+fn zip_folder_name(file_name: &str) -> String {
+    let stem = Path::new(file_name).file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+    let safe: String = stem
+        .chars()
+        .map(
+            |character| {
+                if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
+                    character
+                } else {
+                    '-'
+                }
+            },
+        )
+        .take(40)
+        .collect();
+    let safe = safe.trim_matches('-');
+    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    let random = uuid::Uuid::new_v4().simple().to_string();
+    let short = random.get(..6).unwrap_or("copy");
+    format!("{}-{stamp}-{short}", if safe.is_empty() { "project" } else { safe }).to_ascii_lowercase()
+}
+
+/// Unpacks the zip at `archive` into a new folder of `projects_dir` and returns the project
+/// folder in it (see [`super::archive`]); the folder is removed again when the zip is refused or
+/// holds no project. `label` is what the page shows as the source (the file's name).
+pub async fn unpack_project_zip(archive: &Path, label: &str, projects_dir: &Path) -> CloneOutcome {
+    if let Err(error) = tokio::fs::create_dir_all(projects_dir).await {
+        log::warn!("zip import: could not make {}: {error}", projects_dir.display());
+        return CloneOutcome::Failed { reason: CloneFailure::Other, detail: Some(error.to_string()) };
+    }
+    let target = projects_dir.join(zip_folder_name(label));
+    let (from, to) = (archive.to_path_buf(), target.clone());
+    let unpacked = tokio::task::spawn_blocking(move || super::archive::unpack_file(&from, &to)).await;
+    finish_unpacked(unpacked.unwrap_or(Err(CloneFailure::Other)), &target, label, None, None).await
+}
+
+/// What a finished unpack gives the page (the folder is removed when it failed or holds no project).
+async fn finish_unpacked(
+    unpacked: Result<(), CloneFailure>,
+    target: &Path,
+    repository: &str,
+    branch: Option<String>,
+    subfolder: Option<&str>,
+) -> CloneOutcome {
+    let outcome = unpacked.and_then(|()| {
+        let copy_root = std::fs::canonicalize(target).map_err(|_| CloneFailure::Other)?;
+        let base = super::archive::content_root(&copy_root);
+        folder_in(&copy_root, &base, subfolder)
+    });
+    match outcome {
+        Ok(folder) => CloneOutcome::Cloned { folder, repository: repository.to_owned(), branch },
+        Err(reason) => {
+            remove_copy(target).await;
+            CloneOutcome::failed(reason)
+        }
+    }
+}
+
+/// "From GitHub" without git (Graphrt Studio's server has none, and no GitHub sign-in): the zip
+/// GitHub makes of a public repository, downloaded over https from github.com only and unpacked
+/// like an uploaded zip. A private repository answers "not found", as with an address that does
+/// not exist.
+pub async fn download_project(
+    source: &GithubSource,
+    projects_dir: &Path,
+    downloader: &dyn crate::plugins::download::Downloader,
+) -> CloneOutcome {
+    if let Err(error) = tokio::fs::create_dir_all(projects_dir).await {
+        log::warn!("github import: could not make {}: {error}", projects_dir.display());
+        return CloneOutcome::Failed { reason: CloneFailure::Other, detail: Some(error.to_string()) };
+    }
+    let url = source.archive_url();
+    log::info!("github import: downloading the archive of {} (branch {:?})", source.full_name(), source.branch);
+    let bytes = match downloader.fetch(&url, super::archive::MAX_ARCHIVE_BYTES, ARCHIVE_TIMEOUT, None).await {
+        Ok(bytes) => bytes,
+        Err(error) => return download_failure(&error, source),
+    };
+    let target = projects_dir.join(copy_folder_name(source));
+    let to = target.clone();
+    let unpacked = tokio::task::spawn_blocking(move || super::archive::unpack(std::io::Cursor::new(bytes), &to)).await;
+    finish_unpacked(
+        unpacked.unwrap_or(Err(CloneFailure::Other)),
+        &target,
+        &source.full_name(),
+        source.branch.clone(),
+        source.subfolder.as_deref(),
+    )
+    .await
+}
+
+/// Whether `message` is the downloader's "larger than the limit" answer.
+fn is_too_large_message(message: &str) -> bool {
+    matches!(
+        crate::plugins::download::too_large(super::archive::MAX_ARCHIVE_BYTES),
+        crate::error::AppError::InvalidInput(known) if known == message
+    )
+}
+
+/// Sorts a failed download into a [`CloneFailure`] (the repository, or the branch when one was named).
+fn download_failure(error: &crate::error::AppError, source: &GithubSource) -> CloneOutcome {
+    use crate::error::AppError;
+    let reason = match error {
+        AppError::NotFound(_) if source.branch.is_some() => CloneFailure::BranchNotFound,
+        AppError::NotFound(_) => CloneFailure::NotFound,
+        AppError::InvalidInput(message) if is_too_large_message(message) => CloneFailure::ArchiveTooLarge,
+        AppError::Internal(message) if message.ends_with("timed out") => CloneFailure::TimedOut,
+        _ => CloneFailure::Network,
+    };
+    log::info!("github import: download of {} failed ({reason:?}): {error}", source.full_name());
+    CloneOutcome::Failed { reason, detail: Some(error.to_string().chars().take(MAX_DETAIL_CHARS).collect()) }
 }
 
 async fn remove_copy(target: &Path) {

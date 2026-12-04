@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { Button, Icon, StatusDot } from '@/components/ui'
 import type { CredentialNeed, EnvFileResult, ProjectSummary } from '@/api/projectTypes'
 import type { ModelProvider } from '@/api/types'
-import { useProjectEnvFile as applyProjectEnvFile } from '@/api/projects'
+import { canPickProjectFolder, useProjectEnvFile as applyProjectEnvFile } from '@/api/projects'
 import { useT } from '@/i18n'
 import { describeError } from '@/lib/agentDisplay'
 import { modelProviderNames } from '@/lib/settings'
@@ -13,9 +13,11 @@ import { NeededPluginsList } from './NeededPluginsList'
 
 /** Where a project from GitHub came from, for the Check step's heading. */
 export interface GithubOrigin {
-  /** "owner/repo". */
+  /** "owner/repo", or the zip's file name. */
   repository: string
   branch: string | null
+  /** An uploaded zip (Studio) instead of a GitHub repository. */
+  zip?: boolean
 }
 
 /** A labelled section of the summary card. */
@@ -149,12 +151,12 @@ export function SummaryCard({
       <header className="flex flex-col gap-1">
         <h2 className="m-0 text-[18px] font-semibold">{github ? github.repository : summary.folderName}</h2>
         <span className="text-[12px] break-all text-muted">
-          {github ? (github.branch ? t.fromGithubBranch(github.repository, github.branch) : t.fromGithub(github.repository)) : summary.folder}
+          {github?.zip ? t.fromZip(github.repository) : github ? (github.branch ? t.fromGithubBranch(github.repository, github.branch) : t.fromGithub(github.repository)) : summary.folder}
         </span>
         {github && (
           <p className="m-0 mt-2 flex items-start gap-2 rounded-xl border border-brand-line bg-brand-tint p-3 text-[13px] text-body">
             <Icon name="info" size={16} className="mt-0.5 shrink-0 text-brand" />
-            <span>{t.githubCopyNote}</span>
+            <span>{github.zip || !canPickProjectFolder() ? t.serverCopyNote : t.githubCopyNote}</span>
           </p>
         )}
       </header>

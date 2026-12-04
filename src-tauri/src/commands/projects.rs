@@ -55,25 +55,55 @@ pub async fn clone_github_project(
     Ok(github::clone_project(&source, &data_dir.join(github::GITHUB_PROJECTS_DIR), tools).await)
 }
 
-/// The page no longer needs a GitHub copy it made (the wizard was left, Check could not read
-/// it, or another repository is copied): removes the whole copy holding `folder`, unless an
-/// agent or an installed plugin reads from it. Folders outside the copies folder are never
-/// touched. See `crate::projects::github_cleanup`.
+/// "From GitHub" in Graphrt Studio, whose server has no git: the zip GitHub makes of a public
+/// repository, downloaded from github.com only and unpacked like an uploaded zip into the
+/// team's workspace (see `crate::projects::github::download_project`). Same answer as
+/// [`clone_github_project`]; nothing from the repository runs.
+#[crate::host::command]
+pub async fn download_github_project(
+    state: State<'_, AppState>,
+    repository: String,
+    branch: Option<String>,
+    subfolder: Option<String>,
+) -> AppResult<crate::projects::github::CloneOutcome> {
+    use crate::projects::github::{self, CloneOutcome};
+    let source = match github::read_source(&repository, branch.as_deref(), subfolder.as_deref()) {
+        Ok(source) => source,
+        Err(reason) => return Ok(CloneOutcome::Failed { reason, detail: None }),
+    };
+    let downloader = crate::plugins::download::HttpsDownloader::for_github_archives()?;
+    Ok(github::download_project(&source, &state.data_dir.join(github::GITHUB_PROJECTS_DIR), &downloader).await)
+}
+
+/// Import from a zip in Graphrt Studio: unpacks the zip the person uploaded (`path`, a file in
+/// their upload folder) into a new folder of the team's workspace and gives the project folder
+/// in it, or why not (`CloneOutcome::Failed`: not a zip, a name or link that leaves the folder,
+/// over the size limits, no project in it). Nothing in the zip runs. See `crate::projects::archive`.
+#[crate::host::command]
+pub async fn unpack_project_zip(
+    state: State<'_, AppState>,
+    path: String,
+) -> AppResult<crate::projects::github::CloneOutcome> {
+    use crate::projects::github;
+    let archive = Path::new(&path);
+    let label = archive.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok(github::unpack_project_zip(archive, &label, &state.data_dir.join(github::UPLOADED_PROJECTS_DIR)).await)
+}
+
+/// The page no longer needs a copy it made (the wizard was left, Check could not read it, or
+/// another source is copied): removes the whole copy holding `folder`, unless an agent or an
+/// installed plugin reads from it. Folders outside the copies folders are never touched. See
+/// `crate::projects::github_cleanup`.
 #[crate::host::command]
 pub async fn discard_github_project(
-    app: AppHandle,
     state: State<'_, AppState>,
     folder: String,
 ) -> AppResult<crate::projects::github_cleanup::DiscardOutcome> {
-    use crate::projects::{github, github_cleanup};
-    let data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| AppError::Internal(format!("the app's data folder is unknown: {error}")))?;
-    let (plugins, db) = (state.plugins.clone(), state.db.clone());
+    use crate::projects::github_cleanup;
+    let (plugins, db, data_dir) = (state.plugins.clone(), state.db.clone(), state.data_dir.clone());
     run_blocking(move || {
         let in_use = github_cleanup::folders_in_use(&db, &plugins)?;
-        Ok(github_cleanup::discard_copy(&data_dir.join(github::GITHUB_PROJECTS_DIR), Path::new(&folder), &in_use))
+        Ok(github_cleanup::discard_any_copy(&data_dir, Path::new(&folder), &in_use))
     })
     .await
 }

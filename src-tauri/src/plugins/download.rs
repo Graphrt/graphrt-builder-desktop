@@ -91,6 +91,9 @@ enum Addresses {
 pub const OFFICIAL_CATALOG_HOSTS: &[&str] =
     &["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "plugins.graphrt.com"];
 
+/// The hosts a GitHub repository archive is served from (`for_github_archives`).
+pub const GITHUB_ARCHIVE_HOSTS: &[&str] = &["github.com", "codeload.github.com"];
+
 impl Addresses {
     /// The rule for one host name.
     fn for_host(self, host: &str) -> Addresses {
@@ -171,7 +174,7 @@ impl HttpsDownloader {
     /// # Errors
     /// `Internal` when the HTTP client cannot be built.
     pub fn new() -> AppResult<Self> {
-        Self::build(Addresses::PublicOnly, system_lookup())
+        Self::build(Addresses::PublicOnly, system_lookup(), None)
     }
 
     /// Downloads from a source pinned in the app (the Node.js runtime from nodejs.org,
@@ -181,7 +184,7 @@ impl HttpsDownloader {
     /// # Errors
     /// `Internal` when the HTTP client cannot be built.
     pub fn for_pinned_source() -> AppResult<Self> {
-        Self::build(Addresses::AsResolved, system_lookup())
+        Self::build(Addresses::AsResolved, system_lookup(), None)
     }
 
     /// Downloads for the plugin service from the official catalog: any address the
@@ -191,18 +194,38 @@ impl HttpsDownloader {
     /// # Errors
     /// `Internal` when the HTTP client cannot be built.
     pub fn for_official_catalog() -> AppResult<Self> {
-        Self::build(Addresses::AsResolvedFor(OFFICIAL_CATALOG_HOSTS), system_lookup())
+        Self::build(Addresses::AsResolvedFor(OFFICIAL_CATALOG_HOSTS), system_lookup(), None)
     }
 
-    fn build(addresses: Addresses, lookup: Lookup) -> AppResult<Self> {
+    /// Downloads of repository archives from GitHub (project import): public addresses only,
+    /// and a redirect may only go to [`GITHUB_ARCHIVE_HOSTS`] (`github.com/<o>/<r>/archive/..`
+    /// answers with one redirect to `codeload.github.com`), so a link can never lead the server
+    /// to another site.
+    ///
+    /// # Errors
+    /// `Internal` when the HTTP client cannot be built.
+    pub fn for_github_archives() -> AppResult<Self> {
+        Self::build(Addresses::PublicOnly, system_lookup(), Some(GITHUB_ARCHIVE_HOSTS))
+    }
+
+    fn build(addresses: Addresses, lookup: Lookup, redirect_hosts: Option<&'static [&'static str]>) -> AppResult<Self> {
         install_crypto_provider();
         let redirect_policy = match addresses {
-            Addresses::PublicOnly | Addresses::AsResolvedFor(_) => reqwest::redirect::Policy::custom(|attempt| {
+            Addresses::PublicOnly | Addresses::AsResolvedFor(_) => reqwest::redirect::Policy::custom(move |attempt| {
                 if attempt.previous().len() >= MAX_REDIRECTS {
                     return attempt.error("too many redirects");
                 }
                 if attempt.url().scheme() != "https" {
                     return attempt.error("redirect to a non-https URL");
+                }
+                if let Some(hosts) = redirect_hosts {
+                    if !attempt
+                        .url()
+                        .host_str()
+                        .is_some_and(|host| hosts.iter().any(|allowed| allowed.eq_ignore_ascii_case(host)))
+                    {
+                        return attempt.error("redirect to a host that is not GitHub");
+                    }
                 }
                 if let Err(error) = egress_policy().check_url(attempt.url()) {
                     return attempt.error(format!("redirect to a non-public address: {error}"));
@@ -275,7 +298,7 @@ impl Downloader for HttpsDownloader {
     }
 }
 
-fn too_large(max_bytes: u64) -> AppError {
+pub(crate) fn too_large(max_bytes: u64) -> AppError {
     const MIB: u64 = 1024 * 1024;
     let limit = if max_bytes >= MIB { format!("{} MB", max_bytes / MIB) } else { format!("{} KB", max_bytes / 1024) };
     AppError::InvalidInput(format!("the download is larger than the {limit} limit"))
@@ -373,7 +396,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_fake_ip_answer_is_refused_for_other_downloads_and_the_message_says_why() {
-        let downloader = HttpsDownloader::build(Addresses::PublicOnly, fixed_lookup(address("198.18.0.7"))).unwrap();
+        let downloader =
+            HttpsDownloader::build(Addresses::PublicOnly, fixed_lookup(address("198.18.0.7")), None).unwrap();
         let error = downloader.fetch(NODE_URL, 1024, Duration::from_secs(10), None).await.unwrap_err().to_string();
         assert!(error.contains("error sending request"), "{error}");
         assert!(error.contains("198.18.0.7 is not a public address"), "the cause is spelled out: {error}");
@@ -388,7 +412,8 @@ mod tests {
             let (socket, _) = listener.accept().await.unwrap();
             drop(socket);
         });
-        let downloader = HttpsDownloader::build(Addresses::AsResolved, fixed_lookup(address("127.0.0.1"))).unwrap();
+        let downloader =
+            HttpsDownloader::build(Addresses::AsResolved, fixed_lookup(address("127.0.0.1")), None).unwrap();
         let url = format!("https://nodejs.org:{port}/dist/x.tar.xz");
         let error = downloader.fetch(&url, 1024, Duration::from_secs(10), None).await.unwrap_err().to_string();
         tokio::time::timeout(Duration::from_secs(5), accepted)
@@ -429,6 +454,7 @@ mod tests {
         let downloader = HttpsDownloader::build(
             Addresses::AsResolvedFor(OFFICIAL_CATALOG_HOSTS),
             fixed_lookup(address("127.0.0.1")),
+            None,
         )
         .unwrap();
         let url = format!("https://github.com:{port}/Graphrt/graphrt-plugins/releases/download/catalog/index-v2.json");
@@ -445,6 +471,7 @@ mod tests {
         let downloader = HttpsDownloader::build(
             Addresses::AsResolvedFor(OFFICIAL_CATALOG_HOSTS),
             fixed_lookup(address("198.18.0.7")),
+            None,
         )
         .unwrap();
         let error = downloader

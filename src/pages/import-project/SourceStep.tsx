@@ -1,10 +1,11 @@
-import { useId, useRef, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type DragEvent, type FormEvent } from 'react'
 import { Button, Icon, Spinner, joinClassNames, type IconName } from '@/components/ui'
 import { useT } from '@/i18n'
 import { ImportNotice } from './ImportNotice'
 import { githubFieldProblem, parseGithubRepository } from './githubSource'
 
-export type SourceKind = 'folder' | 'github'
+/** Where the project comes from: a folder (desktop app), an uploaded zip (Studio), or a GitHub repository. */
+export type SourceKind = 'folder' | 'zip' | 'github'
 
 /** The three fields of "From GitHub", kept by the page so Back finds them filled. */
 export interface GithubFields {
@@ -15,8 +16,8 @@ export interface GithubFields {
 
 export const emptyGithubFields: GithubFields = { repository: '', branch: '', subfolder: '' }
 
-/** What step 1 is doing: opening the picker, copying from GitHub, or reading the project. */
-export type SourceBusy = 'cloning' | 'reading' | null
+/** What step 1 is doing: uploading a zip, copying from GitHub, or reading the project. */
+export type SourceBusy = 'uploading' | 'cloning' | 'reading' | null
 
 /** A problem shown in the step's card. */
 export interface StepFailure {
@@ -30,11 +31,11 @@ const inputClassNames =
 const labelClassNames = 'flex min-w-0 flex-col gap-1.5 text-[13px] font-medium text-ink'
 const fieldClassNames = 'flex min-w-0 flex-col gap-1.5'
 
-/** From this computer / From GitHub. */
-function SourceTabs({ kind, onChange, disabled }: { kind: SourceKind; onChange: (kind: SourceKind) => void; disabled: boolean }) {
+/** From this computer / From GitHub in the desktop app, Upload zip / From GitHub in Studio. */
+function SourceTabs({ kind, studio, onChange, disabled }: { kind: SourceKind; studio: boolean; onChange: (kind: SourceKind) => void; disabled: boolean }) {
   const t = useT().projects
   const tabs: Array<{ key: SourceKind; label: string; icon: IconName }> = [
-    { key: 'folder', label: t.sourceFolder, icon: 'monitor' },
+    studio ? { key: 'zip', label: t.sourceZip, icon: 'upload' } : { key: 'folder', label: t.sourceFolder, icon: 'monitor' },
     { key: 'github', label: t.sourceGithub, icon: 'link' },
   ]
   return (
@@ -96,6 +97,65 @@ function FolderPanel({ busy, disabled, onChooseFolder }: { busy: SourceBusy; dis
   )
 }
 
+/** Studio: the zip of the project, picked or dropped in the page. */
+function ZipPanel({ busy, disabled, onChooseZip }: { busy: SourceBusy; disabled: boolean; onChooseZip: (file: File) => void }) {
+  const t = useT().projects
+  const input = useRef<HTMLInputElement>(null)
+  const [dragging, setDragging] = useState(false)
+  const locked = disabled || busy !== null
+
+  function choose(files: FileList | null) {
+    const file = files?.[0]
+    if (file) onChooseZip(file)
+  }
+
+  function drop(event: DragEvent) {
+    event.preventDefault()
+    setDragging(false)
+    if (!locked) choose(event.dataTransfer.files)
+  }
+
+  return (
+    <div
+      onDragOver={(event) => {
+        event.preventDefault()
+        if (!locked) setDragging(true)
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={drop}
+      className={joinClassNames(
+        'flex flex-col items-start gap-4 rounded-xl border border-dashed p-5 sm:flex-row sm:items-center',
+        dragging ? 'border-brand bg-brand-tint' : 'border-line-heavy bg-subtle',
+      )}
+    >
+      <span aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand">
+        <Icon name="upload" size={20} />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="font-semibold text-ink">{t.zipTitle}</span>
+        <span className="text-[13px] text-body">{t.zipHint}</span>
+      </span>
+      <input
+        ref={input}
+        type="file"
+        accept=".zip,application/zip,application/x-zip-compressed"
+        aria-label={t.zipInputLabel}
+        className="sr-only"
+        tabIndex={-1}
+        disabled={locked}
+        onChange={(event) => {
+          choose(event.target.files)
+          // The same file can be chosen again after a failure.
+          event.target.value = ''
+        }}
+      />
+      <Button onClick={() => input.current?.click()} disabled={locked} className="shrink-0">
+        {t.zipChoose}
+      </Button>
+    </div>
+  )
+}
+
 /** The branch and folder a `/tree/<branch>/<folder>` link names ('' for none). */
 function linkOptionsOf(repository: string): { branch: string; subfolder: string } {
   const parsed = parseGithubRepository(repository)
@@ -107,12 +167,14 @@ function GithubPanel({
   onFieldsChange,
   busy,
   disabled,
+  studio,
   onSubmit,
 }: {
   fields: GithubFields
   onFieldsChange: (fields: GithubFields) => void
   busy: SourceBusy
   disabled: boolean
+  studio: boolean
   onSubmit: () => void
 }) {
   const t = useT().projects
@@ -230,7 +292,7 @@ function GithubPanel({
       </details>
       <p className="m-0 flex items-start gap-2 text-[13px] text-body">
         <Icon name="info" size={16} className="mt-0.5 shrink-0 text-muted" />
-        <span>{t.githubPrivateNote}</span>
+        <span>{studio ? t.githubPublicNote : t.githubPrivateNote}</span>
       </p>
       <div>
         <Button type="submit" disabled={locked || fields.repository.trim() === ''}>
@@ -243,8 +305,9 @@ function GithubPanel({
 }
 
 /**
- * Step 1: where the project is. A folder on this computer (the system picker) or a GitHub
- * repository (copied by the app, see `cloneGithubProject`); both end in the same Check step.
+ * Step 1: where the project is. A folder on this computer (the system picker), or in Studio a
+ * zip the person uploads, or a GitHub repository (copied by the app, see `cloneGithubProject`);
+ * all end in the same Check step.
  */
 export function SourceStep({
   kind,
@@ -255,7 +318,9 @@ export function SourceStep({
   cloningRepository,
   failure,
   disabled,
+  studio,
   onChooseFolder,
+  onChooseZip,
   onCloneGithub,
 }: {
   kind: SourceKind
@@ -263,12 +328,15 @@ export function SourceStep({
   fields: GithubFields
   onFieldsChange: (fields: GithubFields) => void
   busy: SourceBusy
-  /** "owner/repo" while it is being copied. */
+  /** "owner/repo" while it is being copied, the zip's file name while it is uploaded. */
   cloningRepository: string | null
   failure: StepFailure | null
   /** Not the desktop app: nothing can be read. */
   disabled: boolean
+  /** Graphrt Studio: a zip instead of a folder, and public repositories only. */
+  studio: boolean
   onChooseFolder: () => void
+  onChooseZip: (file: File) => void
   onCloneGithub: () => void
 }) {
   const t = useT().projects
@@ -276,15 +344,14 @@ export function SourceStep({
     <section className="flex w-full flex-col gap-5">
       <header className="flex flex-col gap-1">
         <h2 className="m-0 text-[18px] font-semibold">{t.sourceTitle}</h2>
-        <span className="text-[13px] text-body">{t.sourceHint}</span>
+        <span className="text-[13px] text-body">{studio ? t.sourceHintStudio : t.sourceHint}</span>
       </header>
-      <SourceTabs kind={kind} onChange={onKindChange} disabled={busy !== null} />
+      <SourceTabs kind={kind} studio={studio} onChange={onKindChange} disabled={busy !== null} />
       <div role="tabpanel" id={`import-source-panel-${kind}`} aria-labelledby={`import-source-tab-${kind}`} className="flex flex-col gap-4">
-        {kind === 'folder' ? (
-          <FolderPanel busy={busy} disabled={disabled} onChooseFolder={onChooseFolder} />
-        ) : (
-          <GithubPanel fields={fields} onFieldsChange={onFieldsChange} busy={busy} disabled={disabled} onSubmit={onCloneGithub} />
-        )}
+        {kind === 'folder' && <FolderPanel busy={busy} disabled={disabled} onChooseFolder={onChooseFolder} />}
+        {kind === 'zip' && <ZipPanel busy={busy} disabled={disabled} onChooseZip={onChooseZip} />}
+        {kind === 'github' && <GithubPanel fields={fields} onFieldsChange={onFieldsChange} busy={busy} disabled={disabled} studio={studio} onSubmit={onCloneGithub} />}
+        {busy === 'uploading' && cloningRepository && <BusyLine title={t.zipUploading(cloningRepository)} hint={t.zipUploadingHint} />}
         {busy === 'cloning' && cloningRepository && <BusyLine title={t.githubCopying(cloningRepository)} hint={t.githubCopyingHint} />}
         {busy === 'reading' && <BusyLine title={t.reading} />}
         {failure && busy === null && <ImportNotice title={failure.title} hint={failure.hint} detail={failure.detail} />}

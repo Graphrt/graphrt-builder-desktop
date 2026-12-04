@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { BackendError } from '@/api/client'
+import { setHostKindForTests } from '@/host'
 import { resetSampleAgents, sampleAgentsBackend } from '@/api/sampleBackend/agents'
 import { sampleBuilderBackend } from '@/api/sampleBackend/builder'
 import { agentRoutePatterns, importProjectPath, routePaths } from '@/routes'
@@ -34,6 +35,23 @@ describe('NewAgentChoicePage', () => {
     expect(screen.getByRole('link', { name: /Import a project/ })).toHaveAttribute('href', importProjectPath)
     expect(screen.getByRole('button', { name: /Build it yourself/ })).toBeEnabled()
     expect(screen.getByRole('link', { name: /Describe it to AI/ })).toHaveAttribute('href', routePaths.describeAgent)
+  })
+
+  it('offers the Import card in Studio too, worded for a zip or a link', () => {
+    setHostKindForTests('web')
+    // Studio's event stream: nothing happens on it here.
+    vi.stubGlobal('EventSource', class { addEventListener() {} removeEventListener() {} close() {} })
+    try {
+      renderChoicePage()
+      const card = screen.getByRole('link', { name: /Import a project/ })
+      expect(card).toHaveAttribute('href', importProjectPath)
+      expect(card).toHaveTextContent('as a zip file or a public GitHub link')
+      expect(card).toHaveTextContent('Upload a zip or paste a link')
+      expect(card).not.toHaveTextContent('folder')
+    } finally {
+      setHostKindForTests(null)
+      vi.unstubAllGlobals()
+    }
   })
 
   it('opens the existing project import from the Import card', () => {
