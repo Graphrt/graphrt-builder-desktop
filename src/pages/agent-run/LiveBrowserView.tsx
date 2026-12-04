@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { LiveBrowserLightbox } from './LiveBrowserLightbox'
 import { useDecodedFrame } from './useDecodedFrame'
+import { hostCan } from '@/host'
 import { messages } from '@/i18n'
 
 /** After this long without a picture, the plugin is probably an older version without live view. */
@@ -53,7 +54,7 @@ export function LiveBrowserView({ image }: LiveBrowserViewProps) {
       </div>
       <figcaption className="flex items-center gap-1.5 text-[12px] text-muted">
         <span aria-hidden="true" className="size-1.5 rounded-full bg-danger motion-safe:animate-pulse" />
-        {messages().agentRun.liveStaysOnThisComputerNot}
+        {hostCan('localDataFolder') ? messages().agentRun.liveStaysOnThisComputerNot : messages().agentRun.liveStaysOnTeamServerNot}
       </figcaption>
       {isEnlarged && frame.src && <LiveBrowserLightbox src={frame.src} aspectRatio={frame.aspectRatio} onClose={closeEnlarged} />}
     </figure>

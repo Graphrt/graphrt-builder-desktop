@@ -17,6 +17,7 @@ import { DraftStepCards, PoliteAnnouncement } from './agent-builder/DraftPreview
 import { PluginRequirementsMessage } from './agent-builder/PluginRequirementsMessage'
 import { usePluginSetup, type PluginSetupState } from './agent-builder/usePluginSetup'
 import { buildChecklistStages, openBuilderDelayMs, useAgentBuild, type AgentBuildState } from './agent-builder/useAgentBuild'
+import { hostCan } from '@/host'
 import { messages } from '@/i18n'
 import { localizedRecord } from '@/i18n/localized'
 
@@ -104,7 +105,7 @@ function BuildErrorNotice({ buildError, onRetry }: { buildError: Error; onRetry:
       <span className="font-semibold">{isMissingCredentials ? messages().newAgent.connectAModelToBuildAgents : messages().newAgent.couldNotBuildTheAgent}</span>
       <span className="leading-normal text-danger-deep">{describeError(buildError)}</span>
       {isMissingCredentials && (
-        <span className="leading-normal text-body">{messages().newAgent.useClaudeCodeOrCodexOn}</span>
+        <span className="leading-normal text-body">{hostCan('localCli') ? messages().newAgent.useClaudeCodeOrCodexOn : messages().newAgent.addAnApiKeyOnTheTeamServer}</span>
       )}
       {draftProblem !== null && (
         <>

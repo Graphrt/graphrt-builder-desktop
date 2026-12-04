@@ -1,10 +1,12 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { BackendError } from '@/api/client'
 import { resetSampleCredentials, sampleCredentialsBackend } from '@/api/sampleBackend/credentials'
 import mapsWhatsAppTemplate from '@/pages/new-agent/mapsWhatsAppTemplate.json'
 import { agentTemplates, jobDescriptionPlaceholder, newAgentTemplatePath } from '@/pages/new-agent/agentTemplates'
 import { samplePluginsBackend } from '@/api/sampleBackend/plugins'
+import { setHostKindForTests, webHost } from '@/host'
+import { setLocale } from '@/i18n'
 import { agentPath, agentRoutePatterns, connectionsTabPath, routePaths } from '@/routes'
 import { NewAgentPage } from '../NewAgentPage'
 
@@ -42,7 +44,11 @@ function renderNewAgentPage(initialEntry: string = routePaths.describeAgent) {
 
 describe('NewAgentPage', () => {
   beforeEach(() => resetSampleCredentials())
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    setHostKindForTests(null)
+    setLocale('en')
+  })
 
   it('starts with an empty prompt, the example as placeholder, kind pills and templates', async () => {
     renderNewAgentPage()
@@ -55,6 +61,22 @@ describe('NewAgentPage', () => {
     expect(screen.getByRole('button', { name: /Customer chatbot/ })).toBeInTheDocument()
     expect(screen.getByText('Runs on this computer')).toBeInTheDocument()
     expect(await screen.findByRole('combobox', { name: 'Model for new agents' })).toHaveDisplayValue('gpt-4o-mini')
+  })
+
+  it('says where the agent runs: this computer in the app, the team server in Studio', () => {
+    renderNewAgentPage()
+    expect(screen.getByText('Runs on this computer')).toBeInTheDocument()
+    cleanup()
+    setHostKindForTests('web')
+    vi.spyOn(webHost, 'invoke').mockRejectedValue(new Error('no team server in this test'))
+    vi.spyOn(webHost, 'listen').mockResolvedValue(() => {})
+    renderNewAgentPage()
+    expect(screen.getByText('Runs on the team server')).toBeInTheDocument()
+    expect(screen.queryByText('Runs on this computer')).not.toBeInTheDocument()
+    cleanup()
+    setLocale('id')
+    renderNewAgentPage()
+    expect(screen.getByText('Jalan di server tim')).toBeInTheDocument()
   })
 
   it('lists the agents that already exist in the sidebar instead of saying there are none', async () => {
