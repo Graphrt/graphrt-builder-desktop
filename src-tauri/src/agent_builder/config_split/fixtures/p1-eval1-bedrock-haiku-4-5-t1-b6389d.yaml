@@ -1,0 +1,361 @@
+version: "1"
+name: aurora-crm-monthly-report
+description: >-
+  Bulanan CRM Aurora Run lima negara dari Excel, verifikasi data, narasi per
+  negara dan segmen, persetujuan, lalu deck PowerPoint.
+env:
+- name: BRAND
+  type: string
+  value: Aurora Run
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Bulan (YYYY-MM)
+    - variable: crm_summary
+      type: file
+      required: true
+      label: Ringkasan CRM per negara (Excel)
+    - variable: segment_campaign
+      type: file
+      required: true
+      label: Performa segmen dan campaign (Excel)
+    - variable: raw_transactions
+      type: file
+      required: true
+      label: Transaksi mentah (CSV)
+    - variable: sku_transactions
+      type: file
+      required: true
+      label: SKU transaksi (Parquet)
+    - variable: last_deck
+      type: file
+      required: true
+      label: Deck bulan lalu (PowerPoint)
+  - id: read_crm_summary
+    type: excel-csv.extract_blocks
+    title: Baca ringkasan CRM per negara
+    input: uploads/{{#start.crm_summary#}}
+    sheet: summary not welcom
+    name_from: first_value
+    digest: true
+  - id: read_segment_summary
+    type: excel-csv.read
+    title: Baca ringkasan segmen
+    input: uploads/{{#start.segment_campaign#}}
+    sheet: Segment Summary Collab
+    header_row: 1
+    max_rows: 500
+  - id: read_uplift_summary
+    type: excel-csv.read
+    title: Baca ringkasan uplift
+    input: uploads/{{#start.segment_campaign#}}
+    sheet: Uplift Summary
+    header_row: 1
+    max_rows: 100
+  - id: compute_metrics
+    type: duckdb.query
+    title: Hitung metrik dari transaksi dan verifikasi
+    tables:
+      raw_trans:
+        path: uploads/{{#start.raw_transactions#}}
+        hash_columns:
+        - customer_email
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        drop_columns:
+        - customer_firstname
+        - customer_lastname
+        - coupon_rule_name
+      sku_trans:
+        path: uploads/{{#start.sku_transactions#}}
+        hash_columns:
+        - customer_email
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        drop_columns:
+        - customer_firstname
+        - customer_lastname
+      segment_data:
+        rows: "{{#read_segment_summary.data.rows#}}"
+      uplift_data:
+        rows: "{{#read_uplift_summary.data.rows#}}"
+    queries:
+    - name: email_wa_per_country
+      sql: >-
+        SELECT Country,  COUNT(DISTINCT CASE WHEN Email_delivered = true THEN
+        increment_id END) AS Email_Total, COUNT(DISTINCT CASE WHEN Automation_wa = true OR
+        WA_camp_delivered = true THEN increment_id END) AS WA_Total, COUNT(DISTINCT CASE WHEN
+        CRM = true THEN increment_id END) AS CRM_Total FROM raw_trans WHERE brand = $brand
+        GROUP BY Country ORDER BY Country
+    - name: segment_per_country
+      sql: >-
+        SELECT s."Campaign", s."DF Segment", s."Segment", CAST(s."Unique Recipient" AS
+        INTEGER) AS Unique_Recipient, CAST(s."Unique Open" AS INTEGER) AS Unique_Open,
+        CAST(s."Unique Click" AS INTEGER) AS Unique_Click, CAST(s."TRX Delivery" AS
+        INTEGER) AS TRX_Delivery, CAST(s."New Customers" AS INTEGER) AS New_Customers,
+        CAST(s."Existing Customers" AS INTEGER) AS Existing_Customers FROM segment_data s
+    - name: uplift_per_country
+      sql: >-
+        SELECT u."Campaign", u."Type", CAST(u."Total TRX" AS INTEGER) AS Total_TRX,
+        CAST(u."Total Unique Customer" AS INTEGER) AS Total_Unique_Customer, CAST(u."Total
+        GMV" AS DOUBLE) AS Total_GMV, CAST(u."Total QTY" AS INTEGER) AS Total_QTY,
+        CAST(u."Total Recipients" AS INTEGER) AS Total_Recipients FROM uplift_data u
+    sql: |-
+      SELECT {
+        'month': $month,
+        'brand': $brand,
+        'email_wa_verification': (SELECT list(json_object('country', Country, 'email_total', Email_Total, 'wa_total', WA_Total, 'crm_total', CRM_Total, 'match', Email_Total + WA_Total = CRM_Total) ORDER BY Country) FROM email_wa_per_country),
+        'segments': (SELECT list(s ORDER BY s."Campaign", s."Segment") FROM segment_per_country s),
+        'uplift': (SELECT list(u ORDER BY u."Campaign") FROM uplift_per_country u)
+      } AS facts
+  - id: check_data_consistency
+    type: rule-check
+    title: Verifikasi konsistensi data
+    values:
+      facts:
+      - compute_metrics
+      - data
+      - value
+    rules:
+    - id: empty_segments
+      when: facts.segments | length == 0
+      severity: error
+      message: "Tidak ada data segmen: periksa file dan sheet yang dimuat."
+    - id: empty_verification
+      when: facts.email_wa_verification | length == 0
+      severity: error
+      message: "Tidak ada data verifikasi Email+WA: periksa file transaksi mentah."
+    - id: verification_mismatch
+      for_each: facts.email_wa_verification
+      when: item.match == false
+      severity: warning
+      section: "{{item.country}}"
+      message: "Negara {{item.country}}: Email ({{item.email_total}}) + WA ({{item.wa_total}}) ≠ CRM Total ({{item.crm_total}})."
+    - id: empty_country_data
+      for_each: facts.email_wa_verification
+      when: item.crm_total == 0
+      severity: warning
+      section: "{{item.country}}"
+      message: Negara {{item.country}} tidak memiliki data CRM untuk bulan ini.
+    on_fail: output
+  - id: check_crm_pii
+    type: text-check
+    title: Pastikan tidak ada data pribadi di CRM summary
+    text:
+    - read_crm_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: check_no_pii
+    type: text-check
+    title: Pastikan tidak ada data pribadi di transaksi
+    text:
+    - compute_metrics
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: write_narrative
+    type: llm
+    title: Tulis narasi per negara dan segmen
+    model:
+      provider: bedrock
+      name: us.anthropic.claude-haiku-4-5-20251001-v1:0
+      completion_params:
+        temperature: 0.2
+        max_tokens: 2000
+    prompt_template:
+    - role: system
+      text: "Anda menulis laporan CRM bulanan untuk Aurora Run dalam Bahasa Inggris. Gunakan HANYA angka dari data yang diberikan—jangan tebak atau tambah. Struktur: satu bagian per negara, dalam setiap negara satu subseksi per segmen unik. Tiap subseksi: 2–3 kalimat singkat dan yakin, setiap klaim dengan angkanya, tanpa titik koma. Tutup tiap bagian dengan satu kalimat saran konkret berdasarkan angka tersebut. Contoh: \"With 1,250 unique recipients and 15% open rate, increase email frequency by 20%.\" Jangan ciptakan angka. Jika data kosong atau aneh, tulis \"Data unavailable for [country]\" dan berikan alasan. Tulis dalam Bahasa Inggris."
+    - role: user
+      text: |-
+        CRM Summary (digest):
+        {{#read_crm_summary.data#}}
+
+        Verifikasi data:
+        {{#check_data_consistency.values.facts#}}
+
+        Data lengkap transaksi:
+        {{#compute_metrics.data.value#}}
+
+        Write one entry for each of these names, in this order, none left out, with the key numbers of its block (recipients, conversions, sales and so on, as written in the facts): {{#read_crm_summary.data.names#}}
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+            description: Satu kalimat ringkasan keseluruhan kampanye Aurora Run bulan ini.
+          by_country:
+            type: array
+            items:
+              type: object
+              properties:
+                country:
+                  type: string
+                narrative:
+                  type: string
+                status:
+                  type: string
+                  enum:
+                  - complete
+                  - incomplete
+                  - unavailable
+          warnings:
+            type: array
+            items:
+              type: string
+            description: Peringatan data atau masalah konsistensi.
+        required:
+        - summary
+        - by_country
+    grounding:
+      facts:
+      - - read_crm_summary
+        - data
+        - facts
+      - - compute_metrics
+        - data
+        - value
+      check: numbers
+      numbers:
+        tolerance: rounding
+        ratios_as_percent: true
+      on_fail: output
+  - id: prepare_summary_report
+    type: template-transform
+    title: Siapkan ringkasan periksa data
+    template: |
+      AURORA RUN MONTHLY CRM REPORT - DATA VERIFICATION SUMMARY
+      Month: {{month}}
+      Brand: {{brand}}
+
+      VERIFICATION RESULTS:
+      {% for flag in verification_flags %}
+      - {{flag}}
+      {% endfor %}
+
+      EMAIL + WA MATCH WITH CRM:
+      {% for item in email_wa_verification %}
+      - {{item.country}}: Email={{item.email_total}}, WA={{item.wa_total}}, CRM Total={{item.crm_total}}, Match={{item.match}}
+      {% endfor %}
+
+      DATA QUALITY NOTES:
+      {% for warning in warnings %}
+      - {{warning}}
+      {% endfor %}
+    variables:
+    - variable: month
+      value_selector:
+      - start
+      - month
+    - variable: brand
+      value_selector:
+      - env
+      - BRAND
+    - variable: email_wa_verification
+      value_selector:
+      - compute_metrics
+      - data
+      - value
+      - email_wa_verification
+    - variable: verification_flags
+      value_selector:
+      - check_data_consistency
+      - flags
+    - variable: warnings
+      value_selector:
+      - write_narrative
+      - structured_output
+      - warnings
+  - id: approve_narrative
+    type: human-input
+    title: Setujui narasi dan verifikasi data
+    prompt: >-
+      Silakan tinjau ringkasan verifikasi dan narasi per negara di atas. Apakah Anda
+      ingin melanjutkan dan isi deck PowerPoint?
+    form:
+      fields:
+      - name: approval_note
+        label: Catatan (opsional)
+        type: text
+        required: false
+    actions:
+    - id: approve
+      title: Setuju, lanjutkan ke deck
+    - id: revise
+      title: Revisi narasi
+  - id: fill_deck_powerpoint
+    type: pptx-template.fill
+    title: Isi deck PowerPoint dengan narasi dan tabel
+    template: uploads/{{#start.last_deck#}}
+    output_name: aurora-run-crm-{{#start.month#}}.pptx
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write_narrative
+      - structured_output
+      - summary
+    - variable: items
+      value_selector:
+      - write_narrative
+      - structured_output
+      - by_country
+    - variable: data_verification_flags
+      value_selector:
+      - check_data_consistency
+      - flags
+    - variable: verification_summary
+      value_selector:
+      - prepare_summary_report
+      - output
+    - variable: powerpoint_deck
+      value_selector:
+      - fill_deck_powerpoint
+      - data
+      - deck
+  edges:
+  - source: start
+    target: read_crm_summary
+  - source: start
+    target: read_segment_summary
+  - source: start
+    target: read_uplift_summary
+  - source: read_crm_summary
+    target: check_crm_pii
+  - source: read_segment_summary
+    target: compute_metrics
+  - source: read_uplift_summary
+    target: compute_metrics
+  - source: compute_metrics
+    target: check_data_consistency
+  - source: check_crm_pii
+    target: check_no_pii
+  - source: check_data_consistency
+    target: check_no_pii
+  - source: check_no_pii
+    target: write_narrative
+  - source: write_narrative
+    target: prepare_summary_report
+  - source: prepare_summary_report
+    target: approve_narrative
+  - source: approve_narrative
+    target: fill_deck_powerpoint
+    handle: approve
+  - source: fill_deck_powerpoint
+    target: end

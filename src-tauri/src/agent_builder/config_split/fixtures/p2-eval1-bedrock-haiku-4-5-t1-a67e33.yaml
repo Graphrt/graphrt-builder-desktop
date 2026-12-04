@@ -1,0 +1,302 @@
+version: "1"
+name: monthly-crm-report
+description: >-
+  Computes CRM channel metrics per country from transactions and campaigns,
+  checks them, and fills a PowerPoint report.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Month (YYYY-MM)
+    - variable: detail_file
+      type: file
+      required: true
+      label: Template detail report (Excel)
+    - variable: segment_file
+      type: file
+      required: true
+      label: Monthly segment campaign (Excel)
+    - variable: transactions_csv
+      type: file
+      required: true
+      label: Raw transactions (CSV)
+    - variable: sku_parquet
+      type: file
+      required: true
+      label: SKU data (Parquet)
+    - variable: last_deck
+      type: file
+      required: true
+      label: Last month's deck (PowerPoint)
+  - id: read_detail_summary
+    type: excel-csv.extract_blocks
+    title: Read detail summary blocks
+    input: uploads/{{#start.detail_file#}}
+    sheet: summary not welcom
+    name_from: first_value
+    digest: true
+  - id: read_segment_summary
+    type: excel-csv.read
+    title: Read segment summary
+    input: uploads/{{#start.segment_file#}}
+    sheet: Segment Summary Collab
+    header_row: 1
+    max_rows: 500
+  - id: read_uplift_summary
+    type: excel-csv.read
+    title: Read uplift summary
+    input: uploads/{{#start.segment_file#}}
+    sheet: Uplift Summary
+    header_row: 1
+    max_rows: 100
+  - id: compute_metrics
+    type: duckdb.query
+    title: Compute CRM channel metrics per country
+    tables:
+      transactions:
+        path: uploads/{{#start.transactions_csv#}}
+        hash_columns:
+        - customer_email
+        - increment_id
+        - increment_id_1
+        - email
+        drop_columns:
+        - customer_firstname
+        - customer_lastname
+        - telephone
+        - coupon_rule_name
+      sku_detail:
+        path: uploads/{{#start.sku_parquet#}}
+        hash_columns:
+        - customer_email
+        - increment_id
+        - increment_id_1
+        - email
+        drop_columns:
+        - customer_firstname
+        - customer_lastname
+        - telephone
+      segment_summary:
+        rows: "{{#read_segment_summary.data.rows#}}"
+      uplift_data:
+        rows: "{{#read_uplift_summary.data.rows#}}"
+    params:
+      month: "{{#start.month#}}"
+    queries:
+    - name: txn_per_country_channel
+      sql: >-
+        SELECT Country, 'Email' AS channel, COUNT(DISTINCT CASE WHEN Email_delivered
+        THEN increment_id END) AS delivered, COUNT(DISTINCT CASE WHEN Email_open THEN
+        increment_id END) AS opened, ROUND(SUM(CASE WHEN Email_delivered THEN GMV ELSE 0 END),
+        2) AS gmv_email, COUNT(DISTINCT CASE WHEN Email_delivered THEN increment_id END)
+        AS transactions_email FROM transactions WHERE strftime(CAST(ordertime AS DATE),
+        '%Y-%m') = $month GROUP BY Country UNION ALL SELECT Country, 'WhatsApp' AS
+        channel, COUNT(DISTINCT CASE WHEN WA_camp_delivered THEN increment_id END) AS
+        delivered, COUNT(DISTINCT CASE WHEN WA_camp_read THEN increment_id END) AS opened,
+        ROUND(SUM(CASE WHEN WA_camp_delivered THEN GMV ELSE 0 END), 2) AS gmv_wa, COUNT(DISTINCT
+        CASE WHEN WA_camp_delivered THEN increment_id END) AS transactions_wa FROM
+        transactions WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month GROUP BY
+        Country UNION ALL SELECT Country, 'Automation' AS channel, COUNT(DISTINCT CASE WHEN
+        automation THEN increment_id END) AS delivered, COUNT(DISTINCT CASE WHEN automation
+        THEN increment_id END) AS opened, ROUND(SUM(CASE WHEN automation THEN GMV ELSE 0
+        END), 2) AS gmv_auto, COUNT(DISTINCT CASE WHEN automation THEN increment_id END)
+        AS transactions_auto FROM transactions WHERE strftime(CAST(ordertime AS DATE),
+        '%Y-%m') = $month GROUP BY Country
+    - name: segment_per_campaign
+      sql: >-
+        SELECT Campaign, Segment, SUM("Unique Recipient") AS recipients, SUM("Unique
+        Open") AS opens, SUM("Unique Click") AS clicks, SUM("New Customers") AS
+        new_customers, SUM("Existing Customers") AS existing_customers FROM segment_summary GROUP BY
+        Campaign, Segment
+    - name: uplift_per_campaign
+      sql: >-
+        SELECT Campaign, Type, SUM("Total TRX") AS total_trx, SUM("Total Unique
+        Customer") AS unique_customers, ROUND(SUM("Total GMV"), 2) AS total_gmv, SUM("Total
+        QTY") AS total_qty, ROUND(AVG("avg_open"), 4) AS avg_open, ROUND(AVG("avg_ctr"), 4)
+        AS avg_ctr FROM uplift_data GROUP BY Campaign, Type
+    - name: country_summary
+      sql: >-
+        SELECT DISTINCT Country FROM transactions WHERE strftime(CAST(ordertime AS
+        DATE), '%Y-%m') = $month ORDER BY Country
+    sql: |-
+      SELECT {
+        'month': $month,
+        'countries': (SELECT list(Country) FROM country_summary),
+        'channels_per_country': (SELECT list(json_object('country', Country, 'channel', channel, 'delivered', delivered, 'opened', opened, 'gmv', COALESCE(gmv_email, gmv_wa, gmv_auto, 0), 'transactions', COALESCE(transactions_email, transactions_wa, transactions_auto, 0)) ORDER BY Country, channel) FROM txn_per_country_channel),
+        'segment_summary': (SELECT list(json_object('campaign', Campaign, 'segment', Segment, 'recipients', recipients, 'opens', opens, 'clicks', clicks, 'new_customers', new_customers, 'existing_customers', existing_customers)) FROM segment_per_campaign),
+        'uplift_summary': (SELECT list(json_object('campaign', Campaign, 'type', Type, 'total_trx', total_trx, 'unique_customers', unique_customers, 'total_gmv', total_gmv, 'total_qty', total_qty, 'avg_open', avg_open, 'avg_ctr', avg_ctr)) FROM uplift_per_campaign)
+      } AS facts
+  - id: check_detail_pii
+    type: text-check
+    title: Verify no personal data in detail blocks
+    text:
+    - read_detail_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: check_no_pii
+    type: text-check
+    title: Verify no personal data leaked in metrics
+    text:
+    - compute_metrics
+    - data
+    - value
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: validate_metrics
+    type: rule-check
+    title: Validate computed metrics
+    values:
+      facts:
+      - compute_metrics
+      - data
+      - value
+    rules:
+    - id: countries_found
+      when: facts.countries | length == 0
+      severity: error
+      message: No transactions found for the month. Check the month and data files.
+    - id: channels_found
+      when: facts.channels_per_country | length == 0
+      severity: error
+      message: No channel data computed. Check the transaction structure.
+    on_fail: error
+  - id: write_report
+    type: llm
+    title: Write channel insights per country
+    model:
+      provider: bedrock
+      name: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    prompt_template:
+    - role: system
+      text: >-
+        You are a data analyst writing a CRM performance report. For each country,
+        analyse its channel performance (Email, WhatsApp, Automation) and block summary data
+        using only the provided metrics. Write 2–3 sentences per country highlighting
+        top-performing channels, conversion trends, and customer engagement. Write your
+        reply in English.
+    - role: user
+      text: |-
+        Report period: {{#start.month#}}
+
+        Block summary:
+        {{#read_detail_summary.data#}}
+
+        Countries: {{#compute_metrics.data.value.countries#}}
+
+        Metrics per country and channel:
+        {{#compute_metrics.data.value.channels_per_country#}}
+
+        Segment summary:
+        {{#compute_metrics.data.value.segment_summary#}}
+
+        Uplift summary:
+        {{#compute_metrics.data.value.uplift_summary#}}
+
+        Write one entry for each of these names, in this order, none left out, with the key numbers of its block (recipients, conversions, sales and so on, as written in the facts): {{#read_detail_summary.data.names#}}
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+            description: Overall CRM performance summary across all countries.
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                  description: Country name.
+                status:
+                  type: string
+                  description: Channel performance narrative for this country.
+          countries_analyzed:
+            type: number
+          channels_reported:
+            type: number
+    grounding:
+      facts:
+      - - read_detail_summary
+        - data
+        - facts
+      - - compute_metrics
+        - data
+        - value
+      check: numbers
+      on_fail: output
+  - id: fill_deck
+    type: pptx-template.fill
+    title: Fill monthly report deck
+    template: uploads/{{#start.last_deck#}}
+    values:
+      month: "{{#start.month#}}"
+      summary: "{{#write_report.structured_output.summary#}}"
+      items: "{{#write_report.structured_output.items#}}"
+      channels_per_country: "{{#compute_metrics.data.value.channels_per_country#}}"
+      segment_summary: "{{#compute_metrics.data.value.segment_summary#}}"
+      uplift_summary: "{{#compute_metrics.data.value.uplift_summary#}}"
+    output_name: CRM-Report-{{#start.month#}}.pptx
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write_report
+      - structured_output
+      - summary
+    - variable: items
+      value_selector:
+      - write_report
+      - structured_output
+      - items
+    - variable: countries_analyzed
+      value_selector:
+      - write_report
+      - structured_output
+      - countries_analyzed
+    - variable: channels_reported
+      value_selector:
+      - write_report
+      - structured_output
+      - channels_reported
+    - variable: deck
+      value_selector:
+      - fill_deck
+      - data
+      - deck
+    - variable: validation_flags
+      value_selector:
+      - validate_metrics
+      - flags
+  edges:
+  - source: start
+    target: read_detail_summary
+  - source: read_detail_summary
+    target: read_segment_summary
+  - source: read_segment_summary
+    target: read_uplift_summary
+  - source: read_uplift_summary
+    target: compute_metrics
+  - source: compute_metrics
+    target: check_detail_pii
+  - source: check_detail_pii
+    target: check_no_pii
+  - source: check_no_pii
+    target: validate_metrics
+  - source: validate_metrics
+    target: write_report
+  - source: write_report
+    target: fill_deck
+  - source: fill_deck
+    target: end

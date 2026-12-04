@@ -1,0 +1,365 @@
+version: "1"
+name: monthly-crm-channel-report
+description: Builds a monthly CRM channel report from the attached files and fills the PowerPoint deck.
+env: []
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: month, type: text-input, required: true, label: Month (YYYY-MM) }
+        - { variable: template_detail_report, type: file, required: true, label: template-detail-report.xlsx }
+        - { variable: monthly_segment_campaign, type: file, required: true, label: monthly-segment-campaign.xlsx }
+        - { variable: raw_transactions, type: file, required: true, label: raw-transactions.csv }
+        - { variable: sku_2026_10, type: file, required: true, label: sku-2026-10.parquet }
+        - { variable: aurora_mbr_2026_09, type: file, required: true, label: aurora-mbr-2026-09.pptx }
+
+    - id: read_template_summary
+      type: excel-csv.extract_blocks
+      title: Read the summary blocks
+      input: uploads/{{#start.template_detail_report#}}
+      sheet: summary not welcom
+      name_from: first_value
+      digest: true
+
+    - id: read_template_new_existing
+      type: excel-csv.extract_blocks
+      title: Read the new vs existing blocks
+      input: uploads/{{#start.template_detail_report#}}
+      sheet: New Vs Existing
+      name_from: first_value
+      digest: true
+
+    - id: read_segment_summary
+      type: excel-csv.read
+      title: Read the segment summary sheet
+      input: uploads/{{#start.monthly_segment_campaign#}}
+      sheet: Segment Summary Collab
+      header_row: 1
+      max_rows: 500
+
+    - id: read_uplift_summary
+      type: excel-csv.read
+      title: Read the uplift summary sheet
+      input: uploads/{{#start.monthly_segment_campaign#}}
+      sheet: Uplift Summary
+      header_row: 1
+      max_rows: 100
+
+    - id: transactions
+      type: duckdb.query
+      title: Read the transactions table
+      tables:
+        raw_transactions:
+          path: uploads/{{#start.raw_transactions#}}
+          hash_columns:
+            - customer_email
+            - customer_firstname
+            - customer_lastname
+            - increment_id
+            - telephone
+            - increment_id_1
+            - email
+            - coupon_rule_name
+      queries:
+        - name: per_country
+          sql: |-
+            SELECT Country, medium, type, campaign, DF, brand,
+                   count(*) AS orders,
+                   round(sum(GMV), 2) AS gmv,
+                   round(sum(QTY), 2) AS qty
+            FROM raw_transactions
+            WHERE Country IN ('Vietnam', Country)
+            GROUP BY Country, medium, type, campaign, DF, brand
+        - name: per_segment
+          sql: |-
+            SELECT DF, count(DISTINCT email) AS customers
+            FROM raw_transactions
+            GROUP BY DF
+      sql: "SELECT {'countries': list({'country': Country, 'medium': medium, 'type': type, 'campaign': campaign, 'df': DF, 'brand': brand, 'orders': orders, 'gmv': gmv, 'qty': qty} ORDER BY gmv DESC), 'segments': list({'segment': DF, 'customers': customers} ORDER BY customers DESC)} AS value FROM per_country CROSS JOIN per_segment"
+
+    - id: sku_table
+      type: duckdb.query
+      title: Read the SKU table
+      tables:
+        sku:
+          path: uploads/{{#start.sku_2026_10#}}
+          hash_columns:
+            - customer_email
+            - customer_firstname
+            - customer_lastname
+            - increment_id
+            - telephone
+            - increment_id_1
+            - email
+      queries:
+        - name: per_country
+          sql: |-
+            SELECT Country, brand_name, category,
+                   count(*) AS rows_count,
+                   round(sum(gmv_sku), 2) AS gmv_sku,
+                   round(sum(qty_sku), 2) AS qty_sku
+            FROM sku GROUP BY Country, brand_name, category
+      sql: "SELECT {'sku_rows': list({'country': Country, 'brand_name': brand_name, 'category': category, 'rows_count': rows_count, 'gmv_sku': gmv_sku, 'qty_sku': qty_sku} ORDER BY gmv_sku DESC)} AS value FROM per_country"
+
+    - id: template_summary_check
+      type: text-check
+      title: Check the summary block data
+      text:
+        - read_template_summary
+        - data
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: template_new_existing_check
+      type: text-check
+      title: Check the new vs existing block data
+      text:
+        - read_template_new_existing
+        - data
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: segment_check
+      type: text-check
+      title: Check segment data
+      text:
+        - read_segment_summary
+        - data
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: uplift_check
+      type: text-check
+      title: Check uplift data
+      text:
+        - read_uplift_summary
+        - data
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: transaction_check
+      type: text-check
+      title: Check the transaction data
+      text:
+        - transactions
+        - data
+        - value
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: sku_check
+      type: text-check
+      title: Check the SKU data
+      text:
+        - sku_table
+        - data
+        - value
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: facts_check
+      type: rule-check
+      title: Stop if facts are empty
+      values:
+        summary_blocks:
+          - read_template_summary
+          - data
+          - facts
+        new_existing_blocks:
+          - read_template_new_existing
+          - data
+          - facts
+        segments:
+          - read_segment_summary
+          - data
+          - rows
+        uplifts:
+          - read_uplift_summary
+          - data
+          - rows
+        countries:
+          - transactions
+          - data
+          - value
+          - countries
+        segment_counts:
+          - transactions
+          - data
+          - value
+          - segments
+        sku_rows:
+          - sku_table
+          - data
+          - value
+          - sku_rows
+      rules:
+        - id: no_summary_blocks
+          when: summary_blocks | length == 0
+          severity: error
+          message: No summary blocks were found.
+        - id: no_new_existing_blocks
+          when: new_existing_blocks | length == 0
+          severity: error
+          message: No New Vs Existing blocks were found.
+        - id: no_segments
+          when: segments | length == 0
+          severity: error
+          message: No segment rows were found.
+        - id: no_uplifts
+          when: uplifts | length == 0
+          severity: error
+          message: No uplift rows were found.
+        - id: no_countries
+          when: countries | length == 0
+          severity: error
+          message: No country facts were found.
+        - id: no_segment_counts
+          when: segment_counts | length == 0
+          severity: error
+          message: No segment customer counts were found.
+        - id: no_sku_rows
+          when: sku_rows | length == 0
+          severity: error
+          message: No SKU facts were found.
+      on_fail: error
+
+    - id: write_run_report
+      type: llm
+      title: Write the run report
+      model:
+        provider: azure-openai
+        name: gpt-5.4-mini
+        completion_params:
+          temperature: 0
+          max_tokens: 900
+      prompt_template:
+        - role: system
+          text: >-
+            You write a short monthly report in English from the provided facts only.
+            Use plain words and no semicolons. Every number must come from the facts.
+            Write one entry for each block, segment, uplift and country in the facts, in order, none left out.
+        - role: user
+          text: |-
+            Month: {{#start.month#}}
+            Summary blocks: {{#read_template_summary.data#}}
+            New vs existing blocks: {{#read_template_new_existing.data#}}
+            Segment Summary Collab rows: {{#read_segment_summary.data#}}
+            Uplift Summary rows: {{#read_uplift_summary.data#}}
+            Transactions: {{#transactions.data.value#}}
+            SKU: {{#sku_table.data.value#}}
+
+            Write one entry for each of these names, in this order, none left out, with the key numbers of its block
+            (recipients, conversions, sales and so on, as written in the facts): {{#read_template_summary.data#}}
+      structured_output_enabled: true
+      structured_output:
+        schema:
+          type: object
+          properties:
+            summary:
+              type: string
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  title:
+                    type: string
+                  status:
+                    type: string
+                required:
+                  - title
+                  - status
+            countries_reviewed:
+              type: number
+            campaigns_reviewed:
+              type: number
+          required:
+            - summary
+            - items
+            - countries_reviewed
+            - campaigns_reviewed
+      grounding:
+        facts:
+          - - read_template_summary
+            - data
+            - facts
+          - - read_template_new_existing
+            - data
+            - facts
+          - - read_segment_summary
+            - data
+            - rows
+          - - read_uplift_summary
+            - data
+            - rows
+          - - transactions
+            - data
+            - value
+          - - sku_table
+            - data
+            - value
+        check: numbers
+        on_fail: output
+
+    - id: approve_lead_text
+      type: human-input
+      title: Approve the text
+      prompt: |-
+        Please approve the text before anything is saved or emailed to the CRM lead.
+
+        {{#write_run_report.text#}}
+      actions:
+        - { id: send, title: Send }
+        - { id: skip, title: Skip }
+
+    - id: fill_deck
+      type: pptx-template.fill
+      title: Fill the PowerPoint deck
+      template: uploads/{{#start.aurora_mbr_2026_09#}}
+      values:
+        month: "{{#start.month#}}"
+        summary: "{{#write_run_report.structured_output.summary#}}"
+        items: "{{#write_run_report.structured_output.items#}}"
+      output_name: crm-channel-report-{{#start.month#}}.pptx
+
+    - id: end
+      type: end
+      outputs:
+        - { variable: summary, value_selector: [write_run_report, structured_output, summary] }
+        - { variable: items, value_selector: [write_run_report, structured_output, items] }
+        - { variable: countries_reviewed, value_selector: [write_run_report, structured_output, countries_reviewed] }
+        - { variable: campaigns_reviewed, value_selector: [write_run_report, structured_output, campaigns_reviewed] }
+        - { variable: deck, value_selector: [fill_deck, data, deck] }
+        - { variable: deck_flags, value_selector: [fill_deck, data, flags] }
+
+  edges:
+    - { source: start, target: read_template_summary }
+    - { source: read_template_summary, target: read_template_new_existing }
+    - { source: read_template_new_existing, target: read_segment_summary }
+    - { source: read_segment_summary, target: read_uplift_summary }
+    - { source: read_uplift_summary, target: transactions }
+    - { source: transactions, target: sku_table }
+    - { source: sku_table, target: template_summary_check }
+    - { source: template_summary_check, target: template_new_existing_check }
+    - { source: template_new_existing_check, target: segment_check }
+    - { source: segment_check, target: uplift_check }
+    - { source: uplift_check, target: transaction_check }
+    - { source: transaction_check, target: sku_check }
+    - { source: sku_check, target: facts_check }
+    - { source: facts_check, target: write_run_report }
+    - { source: write_run_report, target: approve_lead_text }
+    - { source: approve_lead_text, target: fill_deck, handle: send }
+    - { source: fill_deck, target: end }

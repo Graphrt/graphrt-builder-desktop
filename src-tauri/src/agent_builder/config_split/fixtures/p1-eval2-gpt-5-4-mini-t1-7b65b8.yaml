@@ -1,0 +1,424 @@
+version: "1"
+name: laporan-crm-aurora-bulanan
+description: >-
+  Mengecek angka CRM bulanan Aurora Run, menulis narasi per negara dan segmen,
+  lalu menyiapkan deck dan ringkasan untuk ditinjau dulu.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Bulan laporan (YYYY-MM)
+    - variable: crm_summary
+      type: file
+      required: true
+      label: template-detail-report.xlsx
+    - variable: segment_campaign
+      type: file
+      required: true
+      label: monthly-segment-campaign.xlsx
+    - variable: raw_transactions
+      type: file
+      required: true
+      label: raw-transactions.csv
+    - variable: sku_data
+      type: file
+      required: true
+      label: sku-2026-10.parquet
+    - variable: last_deck
+      type: file
+      required: true
+      label: aurora-mbr-2026-09.pptx
+    - variable: countries
+      type: text-input
+      required: false
+      default: id, ph, my, sg, vn
+      label: Negara yang dicek
+    - variable: brand_name
+      type: text-input
+      required: false
+      default: Aurora Run
+      label: Nama brand
+  - id: read_seg_summary
+    type: excel-csv.read
+    title: Baca ringkasan segmen
+    input: uploads/{{#start.segment_campaign#}}
+    sheet: Segment Summary Collab
+    header_row: 1
+    max_rows: 500
+  - id: read_uplift_summary
+    type: excel-csv.read
+    title: Baca uplift segmen
+    input: uploads/{{#start.segment_campaign#}}
+    sheet: Uplift Summary
+    header_row: 1
+    max_rows: 100
+  - id: read_crm_sheet
+    type: excel-csv.extract_blocks
+    title: Baca ringkasan CRM negara
+    input: uploads/{{#start.crm_summary#}}
+    sheet: summary not welcom
+    name_from: first_value
+    digest: true
+  - id: read_sku
+    type: duckdb.query
+    title: Baca SKU
+    tables:
+      sku:
+        path: uploads/{{#start.sku_data#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        drop_columns: []
+    sql: |-
+      SELECT count(*) AS sku_rows,
+             round(sum(GMV), 2) AS gmv,
+             round(sum(sale_price), 2) AS sales,
+             round(sum(promo), 2) AS promo
+      FROM sku
+  - id: country_numbers
+    type: duckdb.query
+    title: Hitung angka negara
+    tables:
+      raw:
+        path: uploads/{{#start.raw_transactions#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+        drop_columns: []
+    params:
+      countries: "{{#start.countries#}}"
+    queries:
+    - name: per_country
+      sql: |-
+        SELECT Country AS country,
+               count(*) AS trx_rows,
+               sum(CASE WHEN Email_delivered THEN 1 ELSE 0 END) AS email_delivered,
+               sum(CASE WHEN Automation_wa OR WA_camp_delivered THEN 1 ELSE 0 END) AS wa_delivered,
+               sum(CASE WHEN Email_delivered THEN 1 ELSE 0 END) + sum(CASE WHEN Automation_wa OR WA_camp_delivered THEN 1 ELSE 0 END) AS total_email_wa,
+               round(sum(GMV), 2) AS gmv,
+               round(sum(sale_price), 2) AS sales,
+               round(sum(promo), 2) AS promo
+        FROM raw WHERE Country IN ('id', 'ph', 'my', 'sg', 'vn') GROUP BY Country
+    sql: |-
+      SELECT {
+        'countries': list(country ORDER BY country),
+        'country_rows': list({'country': country, 'trx_rows': trx_rows, 'email_delivered': email_delivered, 'wa_delivered': wa_delivered, 'total_email_wa': total_email_wa, 'gmv': gmv, 'sales': sales, 'promo': promo} ORDER BY country)
+      } AS value FROM per_country
+  - id: seg_numbers
+    type: duckdb.query
+    title: Hitung angka segmen
+    tables:
+      seg:
+        rows: "{{#read_seg_summary.data.rows#}}"
+    queries:
+    - name: per_segment
+      sql: |-
+        SELECT "DF Segment" AS df_segment,
+               "Segment" AS segment,
+               round(sum("Unique Recipient"), 0) AS unique_recipient,
+               round(sum("Unique Open"), 0) AS unique_open,
+               round(sum("Unique Click"), 0) AS unique_click,
+               round(sum("TRX Delivery"), 0) AS trx_delivery,
+               round(sum("New Customers"), 0) AS new_customers,
+               round(sum("Existing Customers"), 0) AS existing_customers
+        FROM seg GROUP BY "DF Segment", "Segment"
+    sql: |-
+      SELECT {
+        'segment_rows': list({'df_segment': df_segment, 'segment': segment, 'unique_recipient': unique_recipient, 'unique_open': unique_open, 'unique_click': unique_click, 'trx_delivery': trx_delivery, 'new_customers': new_customers, 'existing_customers': existing_customers} ORDER BY df_segment, segment)
+      } AS value FROM per_segment
+  - id: campaign_numbers
+    type: duckdb.query
+    title: Hitung angka campaign
+    tables:
+      uplift:
+        rows: "{{#read_uplift_summary.data.rows#}}"
+    queries:
+    - name: per_campaign
+      sql: |-
+        SELECT Campaign AS campaign,
+               Type AS type,
+               round(sum("Total TRX"), 0) AS total_trx,
+               round(sum("Total Unique Customer"), 0) AS total_unique_customer,
+               round(sum("Total GMV"), 2) AS total_gmv,
+               round(sum("Total QTY"), 0) AS total_qty,
+               round(sum(session), 0) AS session,
+               round(avg(avg_open), 4) AS avg_open,
+               round(avg(avg_ctr), 4) AS avg_ctr,
+               round(sum("Total Recipients"), 0) AS total_recipients,
+               round(sum("total control"), 0) AS total_control
+        FROM uplift GROUP BY Campaign, Type
+    sql: |-
+      SELECT {
+        'campaign_rows': list({'campaign': campaign, 'type': type, 'total_trx': total_trx, 'total_unique_customer': total_unique_customer, 'total_gmv': total_gmv, 'total_qty': total_qty, 'session': session, 'avg_open': avg_open, 'avg_ctr': avg_ctr, 'total_recipients': total_recipients, 'total_control': total_control} ORDER BY campaign, type)
+      } AS value FROM per_campaign
+  - id: raw_check
+    type: text-check
+    title: Cek data mentah
+    text:
+    - country_numbers
+    - data
+    - value
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: sku_check
+    type: text-check
+    title: Cek data SKU
+    text:
+    - read_sku
+    - text
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: seg_check
+    type: text-check
+    title: Cek data segmen
+    text:
+    - seg_numbers
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: campaign_check
+    type: text-check
+    title: Cek data campaign
+    text:
+    - campaign_numbers
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: crm_check
+    type: text-check
+    title: Cek blok CRM
+    text:
+    - read_crm_sheet
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: rule_check
+    type: rule-check
+    title: Cek angka penting
+    values:
+      facts:
+      - country_numbers
+      - data
+      - value
+    rules:
+    - id: no_country
+      when: facts.country_rows | length == 0
+      severity: error
+      message: Data negara kosong, jangan ditebak.
+    on_fail: output
+  - id: write_report
+    type: llm
+    title: Tulis laporan
+    model:
+      provider: azure-openai
+      name: gpt-5.4-mini
+    prompt_template:
+    - role: system
+      text: "Kamu menulis laporan CRM bulanan dalam Bahasa Inggris. Gunakan hanya angka dari fakta. Buat bagian per negara dan per segmen. Singkat, yakin, setiap klaim wajib punya angka. Jangan pakai titik koma. Tutup tiap bagian dengan satu kalimat saran konkret. Jika ada negara kosong atau aneh, sebutkan apa adanya dan jangan menebak. Gunakan juga fakta blok CRM dari konteks. Tulis jawabanmu dalam bahasa Inggris. Write your reply in the same language as the customer's message: English if they write English, Indonesian if they write Indonesian, and so on."
+    - role: user
+      text: |-
+        Brand: {{#start.brand_name#}} Month: {{#start.month#}} Countries: {{#start.countries#}} CRM blocks: {{#read_crm_sheet.data#}} Country facts: {{#country_numbers.data.value#}} Segment facts: {{#seg_numbers.data.value#}} Campaign facts: {{#campaign_numbers.data.value#}}
+
+        Write one entry for each of these names, in this order, none left out, with the key numbers of its block (recipients, conversions, sales and so on, as written in the facts): {{#read_crm_sheet.data.names#}}
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+              required:
+              - title
+              - status
+          countries_reported:
+            type: number
+          segments_reported:
+            type: number
+          checks_flagged:
+            type: number
+        required:
+        - summary
+        - items
+        - countries_reported
+        - segments_reported
+        - checks_flagged
+    grounding:
+      facts:
+      - - read_crm_sheet
+        - data
+        - facts
+      - - country_numbers
+        - data
+        - value
+      - - seg_numbers
+        - data
+        - value
+      - - campaign_numbers
+        - data
+        - value
+      check: numbers
+      on_fail: output
+    revise:
+      max_rounds: 2
+      checks:
+        forbid:
+        - name: semicolon
+          text: ;
+          message: Use a full stop instead.
+  - id: fill_deck
+    type: pptx-template.fill
+    title: Isi deck bulan lalu
+    template: uploads/{{#start.last_deck#}}
+    values:
+      month: "{{#start.month#}}"
+      brand: "{{#start.brand_name#}}"
+      summary: "{{#write_report.structured_output.summary#}}"
+      items: "{{#write_report.structured_output.items#}}"
+      country_rows: "{{#country_numbers.data.value.country_rows#}}"
+      segment_rows: "{{#seg_numbers.data.value.segment_rows#}}"
+      campaign_rows: "{{#campaign_numbers.data.value.campaign_rows#}}"
+      crm_digest: "{{#read_crm_sheet.data.digest#}}"
+      sku_text: "{{#read_sku.text#}}"
+    output_name: aurora-run-mbr-{{#start.month#}}.pptx
+  - id: findings_file
+    type: template-transform
+    title: Buat ringkasan pengecekan
+    template: |-
+      # Ringkasan pengecekan angka
+
+      Bulan: {{ start_month }}
+      Brand: {{ start_brand_name }}
+
+      ## Hasil
+      {{ write_report.structured_output.summary }}
+
+      ## Item
+      {% for item in write_report.structured_output.items %}
+      - {{ item.title }}: {{ item.status }}
+      {% endfor %}
+    variables:
+    - variable: write_report
+      value_selector:
+      - write_report
+      - structured_output
+    - variable: start_month
+      value_selector:
+      - start
+      - month
+    - variable: start_brand_name
+      value_selector:
+      - start
+      - brand_name
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write_report
+      - structured_output
+      - summary
+    - variable: items
+      value_selector:
+      - write_report
+      - structured_output
+      - items
+    - variable: countries_reported
+      value_selector:
+      - write_report
+      - structured_output
+      - countries_reported
+    - variable: segments_reported
+      value_selector:
+      - write_report
+      - structured_output
+      - segments_reported
+    - variable: checks_flagged
+      value_selector:
+      - write_report
+      - structured_output
+      - checks_flagged
+    - variable: deck
+      value_selector:
+      - fill_deck
+      - data
+      - deck
+    - variable: findings_file
+      value_selector:
+      - findings_file
+      - output
+    - variable: deck_flags
+      value_selector:
+      - fill_deck
+      - data
+      - flags
+    - variable: qc_flags
+      value_selector:
+      - rule_check
+      - flags
+  edges:
+  - source: start
+    target: read_seg_summary
+  - source: read_seg_summary
+    target: read_uplift_summary
+  - source: read_uplift_summary
+    target: read_crm_sheet
+  - source: read_crm_sheet
+    target: read_sku
+  - source: read_sku
+    target: country_numbers
+  - source: country_numbers
+    target: raw_check
+  - source: raw_check
+    target: seg_numbers
+  - source: seg_numbers
+    target: seg_check
+  - source: seg_check
+    target: campaign_numbers
+  - source: campaign_numbers
+    target: campaign_check
+  - source: campaign_check
+    target: crm_check
+  - source: crm_check
+    target: rule_check
+  - source: rule_check
+    target: write_report
+  - source: write_report
+    target: fill_deck
+  - source: fill_deck
+    target: findings_file
+  - source: findings_file
+    target: end
