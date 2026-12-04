@@ -1,4 +1,4 @@
-import type { AzureCheck } from './types'
+import type { Agent, AzureCheck } from './types'
 
 /** A workflow file the person can pick as the main workflow (backend `WorkflowChoice`). */
 export interface WorkflowChoice {
@@ -193,4 +193,15 @@ export interface ProjectFile {
   path: string
   kind: ProjectFileGroup
   bytes: number
+  /** Identifies the text; sent back with a save so a text that changed meanwhile is not overwritten. */
+  hash: string
+  /** SQL and instruction files can be changed in the Source tab. */
+  editable: boolean
+}
+
+/** What saving a file did (backend `SavedFile`). */
+export interface SavedProjectFile {
+  agent: Agent
+  /** Something to tell the person (the project folder was not written because a file in it changed). */
+  note: string | null
 }

@@ -10,6 +10,7 @@ import type {
   PreparedEnvironment,
   ProjectFile,
   ProjectSummary,
+  SavedProjectFile,
 } from './projectTypes'
 import type { Agent } from './types'
 import { pathsOfPageFiles } from './fileDrop'
@@ -200,4 +201,52 @@ export function readAgentFile(agentId: string, path: string): Promise<string> {
  */
 export function setBuilderWrites(agentId: string, allowed: boolean): Promise<AgentProject | null> {
   return callBackend('set_builder_writes', { agentId, allowed })
+}
+
+/**
+ * Saves a new text of one SQL or instruction file as a new version of the agent.
+ *
+ * @param expectedHash - the file's `hash` when it was opened
+ * @param baseVersion - the agent's version when it was opened
+ * @throws BackendError - `invalid_input` in plain words (a text that changed meanwhile, an empty file),
+ *   `version_conflict` when the agent moved on, `builder_busy` while a chat change runs
+ */
+export function saveProjectFile(
+  agentId: string,
+  path: string,
+  text: string,
+  expectedHash: string,
+  baseVersion: number,
+): Promise<SavedProjectFile> {
+  return callBackend('save_project_file', { agentId, path, text, expectedHash, baseVersion })
+}
+
+/** A file name from an agent's name: letters, digits and dashes. */
+export function zipFileName(agentName: string): string {
+  const slug = agentName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return `${slug || 'agent'}.zip`
+}
+
+/**
+ * Exports the project of an agent the builder made as a zip that Import reads again. The desktop app
+ * asks where to save it; Graphrt Studio writes it to the session's download folder and the browser
+ * downloads it.
+ *
+ * @returns The path written, or null when the dialog was closed
+ */
+export async function exportAgentProject(agentId: string, agentName: string, dialogTitle: string): Promise<string | null> {
+  const host = getHost()
+  const fileName = zipFileName(agentName)
+  const defaultPath = await host.paths.inDownloads(fileName)
+  if (hostCan('fileUploads')) {
+    const written = await callBackend<string>('export_agent_project', { agentId, path: defaultPath })
+    await host.files.download(written)
+    return written
+  }
+  const path = await host.dialogs.save({ title: dialogTitle, defaultPath, filters: [{ name: 'Zip', extensions: ['zip'] }] })
+  if (!path) return null
+  return callBackend('export_agent_project', { agentId, path })
 }

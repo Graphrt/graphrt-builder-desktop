@@ -351,3 +351,77 @@ async fn without_the_tick_a_chat_change_stays_in_the_app_and_the_reply_says_so_o
     let second = chat(&db, &builder, &agent.id, "Make the comment say by day").await.unwrap();
     assert!(!second.explanation.contains("saved in the app only"), "said again: {}", second.explanation);
 }
+
+// ---- "split it into files" for an agent made as one document ----
+
+use crate::credentials::CredentialStore;
+
+async fn say(db: &Database, data: &Path, agent_id: &str, message: &str) -> RevisionResult {
+    // No model is set up: these requests never need one.
+    revise_agent_from_chat(db, &CredentialStore::in_memory(), agent_id, message, &|_| {}, Some(data)).await.unwrap()
+}
+
+#[tokio::test]
+async fn an_agent_that_is_one_document_is_split_into_files_and_put_back_by_saying_so() {
+    let (db, data) = (Database::open_in_memory().unwrap(), tempfile::tempdir().unwrap());
+    let agent = db
+        .create_agent(crate::storage::models::NewAgent {
+            name: "Old report".into(),
+            kind: AgentKind::Task,
+            description: String::new(),
+            flow_yaml: report_draft(),
+        })
+        .unwrap();
+    let split = say(&db, data.path(), &agent.id, "split it into files").await;
+    assert!(
+        split.explanation.starts_with("Done.") && split.explanation.contains("Source tab"),
+        "{}",
+        split.explanation
+    );
+    assert!(!split.changed_files.is_empty() && split.changed_files.iter().all(|file| file.change == FileChange::Added));
+    // No model, no new version, the same document, and the files are there.
+    assert_eq!(split.agent.current_version, 1);
+    assert_eq!(db.get_agent(&agent.id).unwrap().flow_yaml, agent.flow_yaml);
+    assert!(!built::files(&db, &agent.id).unwrap().is_empty());
+    assert!(!edit_lock::is_builder_editing(&agent.id), "the agent was left locked");
+    // The exchange is in the chat.
+    assert_eq!(db.list_builder_messages(&agent.id).unwrap().len(), 2);
+    // Saying it again changes nothing.
+    assert!(say(&db, data.path(), &agent.id, "split it into files")
+        .await
+        .explanation
+        .contains("already has its files"));
+    // And back.
+    let back = say(&db, data.path(), &agent.id, "put it back in one document").await;
+    assert!(back.explanation.contains("one document again"), "{}", back.explanation);
+    assert!(built::files(&db, &agent.id).unwrap().is_empty());
+    assert!(!data.path().join("projects/built").join(&agent.id).exists());
+    assert_eq!(db.get_agent(&agent.id).unwrap().flow_yaml, agent.flow_yaml);
+}
+
+#[tokio::test]
+async fn the_request_is_answered_in_the_language_it_is_written_in_and_small_agents_stay_whole() {
+    let (db, data) = (Database::open_in_memory().unwrap(), tempfile::tempdir().unwrap());
+    let small = db
+        .create_agent(crate::storage::models::NewAgent {
+            name: "Greeter".into(),
+            kind: AgentKind::Task,
+            description: String::new(),
+            flow_yaml: include_str!("../../fixtures/flows/simple_answer.yaml").to_owned(),
+        })
+        .unwrap();
+    let answer = say(&db, data.path(), &small.id, "tolong pecah SQL dan instruksinya jadi berkas dong").await;
+    assert!(answer.explanation.contains("tetap satu dokumen"), "{}", answer.explanation);
+    assert!(built::files(&db, &small.id).unwrap().is_empty());
+    assert!(!data.path().join("projects").exists());
+    let report = db
+        .create_agent(crate::storage::models::NewAgent {
+            name: "Laporan".into(),
+            kind: AgentKind::Task,
+            description: String::new(),
+            flow_yaml: report_draft(),
+        })
+        .unwrap();
+    let done = say(&db, data.path(), &report.id, "tolong pecah SQL dan instruksinya jadi berkas dong").await;
+    assert!(done.explanation.contains("Buka tab Sumber"), "{}", done.explanation);
+}

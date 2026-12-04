@@ -51,6 +51,16 @@ pub struct ProjectFile {
     pub path: String,
     pub kind: FileGroup,
     pub bytes: usize,
+    /// Identifies the text, so a save made on an older text is refused ([`save_file`]).
+    pub hash: String,
+    /// Whether the Source tab may change it: SQL and instructions only.
+    pub editable: bool,
+}
+
+/// A short fingerprint of a file's text.
+pub(crate) fn hash_of(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes()).iter().take(8).map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// What a file is, for the order and the label in the tree.
@@ -105,7 +115,7 @@ fn readme(name: &str, main: &str) -> String {
     format!(
         "# {name}\n\nMade by the builder in Graphrt Desktop. The workflow is `{main}`; long SQL is in `metrics/` and \
          instructions for the model are in `rules/`. Edit those files without touching the steps.\n\nRun it with \
-         `graphrt run {main}`.\n"
+         `graphrt run {main}`.\n\nThe SQL may name your clients. No example data is in this folder.\n"
     )
 }
 
@@ -309,6 +319,179 @@ pub fn sync_after_save(db: &Database, agent: &Agent) -> Sync {
     })
 }
 
+/// What a save from the Source tab did.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedFile {
+    pub agent: Agent,
+    /// Something to tell the person: the project folder was not written because a file in it
+    /// changed meanwhile.
+    pub note: Option<String>,
+}
+
+/// What asking an agent to be split into files did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Conversion {
+    /// The project folder was made; these are its SQL and instruction files.
+    Split(Vec<String>),
+    /// Nothing is long enough to be worth a file: the agent stays one document.
+    NothingToSplit,
+    /// The agent has a project folder already (built, or imported from one).
+    AlreadyAProject,
+}
+
+/// Gives an agent that is one document a project folder, as a new build would (no new version: the
+/// document does not change). [`detach`] undoes it.
+///
+/// # Errors
+/// Storage and disk errors; the agent is left one document.
+pub fn convert(db: &Database, data_dir: &Path, agent: &Agent) -> AppResult<Conversion> {
+    if store::load(db, &agent.id)?.is_some() {
+        return Ok(Conversion::AlreadyAProject);
+    }
+    Ok(match attach(db, data_dir, agent)? {
+        Some(files) => Conversion::Split(files),
+        None => Conversion::NothingToSplit,
+    })
+}
+
+/// Takes the project folder of a built agent away again: the agent is one document as before (the
+/// document never changed). `false` for an agent that has none, or an imported one (its folder is
+/// the person's).
+///
+/// # Errors
+/// Storage and disk errors.
+pub fn detach(db: &Database, data_dir: &Path, agent_id: &str) -> AppResult<bool> {
+    let _guard = locked();
+    if built_record(db, agent_id)?.is_none() {
+        return Ok(false);
+    }
+    db.delete_agent_setting(agent_id, store::RECORD_KEY)?;
+    db.delete_agent_setting(agent_id, PATHS_KEY)?;
+    forget(data_dir, agent_id).map_err(invalid)?;
+    Ok(true)
+}
+
+/// Saves a new text of one SQL or instruction file of a built agent as a new version.
+///
+/// `base_version` is the version the person was looking at and `expected_hash` the hash of the
+/// text they started from ([`ProjectFile::hash`]): the save is refused when the agent moved on
+/// (a chat change, another save) or the text changed, so nobody overwrites what they did not see.
+/// It is also refused while the builder is changing this agent. The new document is checked like
+/// any other (graphrt must be able to compile it).
+///
+/// # Errors
+/// `BuilderBusy`, `VersionConflict`, `InvalidInput` in plain words (not a built agent, not an
+/// editable file, a changed text, an empty or too large text, a document graphrt refuses).
+pub fn save_file(
+    db: &Database,
+    agent_id: &str,
+    path: &str,
+    text: &str,
+    expected_hash: &str,
+    base_version: i64,
+) -> AppResult<SavedFile> {
+    if crate::agent_builder::edit_lock::is_builder_editing(agent_id) {
+        return Err(AppError::BuilderBusy);
+    }
+    built_record(db, agent_id)?
+        .ok_or_else(|| AppError::InvalidInput("this agent is one document, it has no files".into()))?;
+    let agent = db.get_agent(agent_id)?;
+    let kind = match group_of(path) {
+        FileGroup::Sql => config_split::FileKind::Sql,
+        FileGroup::Rules => config_split::FileKind::Rule,
+        _ => return Err(AppError::InvalidInput("only SQL and instruction files can be changed here".into())),
+    };
+    let map = load_map(db, agent_id)?;
+    let document: Json = serde_saphyr::from_str(&agent.flow_yaml).map_err(invalid)?;
+    let split = config_split::split(&document, &map).map_err(invalid)?;
+    let current = split.files.get(path).ok_or_else(|| AppError::InvalidInput("this agent has no such file".into()))?;
+    if hash_of(current) != expected_hash {
+        return Err(AppError::InvalidInput(
+            "this file changed since you opened it: close it and open it again to see the new text".into(),
+        ));
+    }
+    let max = match kind {
+        config_split::FileKind::Sql => config_split::LIMITS.sql_bytes,
+        config_split::FileKind::Rule => config_split::LIMITS.rule_bytes,
+    };
+    if text.trim().is_empty() || text.contains('\0') {
+        return Err(AppError::InvalidInput("a file cannot be empty".into()));
+    }
+    if text.len() > max {
+        return Err(AppError::InvalidInput(format!("a file of this kind may hold at most {} KB", max / 1024)));
+    }
+    if kind == config_split::FileKind::Rule && text.contains("<!--") {
+        return Err(AppError::InvalidInput(
+            "a comment (<!-- -->) would be dropped when the agent runs: leave it out".into(),
+        ));
+    }
+    let mut files = split.files.clone();
+    files.insert(path.to_owned(), text.to_owned());
+    let joined = config_split::join(&split.document, &files).map_err(invalid)?;
+    let flow_yaml = serde_saphyr::to_string(&joined).map_err(invalid)?;
+    crate::flow::compile_draft(&flow_yaml)?;
+    let updated = db.update_agent_flow_from_version(
+        agent_id,
+        base_version,
+        &flow_yaml,
+        &format!("Edited {path} in the Source tab"),
+    )?;
+    let note = match sync_after_save(db, &updated) {
+        Sync::Conflict => Some(
+            "A file in the project folder was changed on disk at the same time, so the folder was not written. \
+             Your edit is saved as a version; the folder's own change is read the next time the agent runs."
+                .to_owned(),
+        ),
+        _ => None,
+    };
+    Ok(SavedFile { agent: updated, note })
+}
+
+/// Writes the project of a built agent as a zip at `destination` (a `.zip` is added when the name
+/// has none): everything in the folder, under one folder named after the agent, so Import reads
+/// it again. The zip holds no example data, only the workflow, SQL and instruction files.
+///
+/// # Errors
+/// `InvalidInput` for an agent that is one document or a destination that cannot be written.
+pub fn export_zip(db: &Database, agent_id: &str, destination: &Path) -> AppResult<std::path::PathBuf> {
+    use std::io::Write as _;
+    let rendered = current_rendering(db, agent_id)?
+        .ok_or_else(|| AppError::InvalidInput("this agent is one document, it has no project to export".into()))?;
+    let agent = db.get_agent(agent_id)?;
+    if destination.is_dir() {
+        return Err(AppError::InvalidInput("choose a file name for the zip, not a folder".into()));
+    }
+    let mut target = destination.to_path_buf();
+    if target.extension().is_none_or(|extension| !extension.eq_ignore_ascii_case("zip")) {
+        target.as_mut_os_string().push(".zip");
+    }
+    if target.is_dir() {
+        return Err(AppError::InvalidInput("choose a file name for the zip, not a folder".into()));
+    }
+    let top = paths::slug(&agent.name);
+    let staged = target.with_extension("zip.part");
+    let written = (|| -> std::io::Result<()> {
+        let file = std::fs::File::create(&staged)?;
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for (path, text) in &rendered.files {
+            zip.start_file(format!("{top}/{path}"), options).map_err(std::io::Error::other)?;
+            zip.write_all(text.as_bytes())?;
+        }
+        zip.finish().map_err(std::io::Error::other)?.sync_all()
+    })();
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&staged);
+        return Err(AppError::InvalidInput(format!("could not write the zip: {error}")));
+    }
+    std::fs::rename(&staged, &target).map_err(|error| {
+        let _ = std::fs::remove_file(&staged);
+        AppError::InvalidInput(format!("could not write the zip: {error}"))
+    })?;
+    Ok(target)
+}
+
 /// A file of the project a change touched.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -387,7 +570,16 @@ pub fn files(db: &Database, agent_id: &str) -> AppResult<Vec<ProjectFile>> {
     let mut list: Vec<ProjectFile> = rendered
         .files
         .iter()
-        .map(|(path, text)| ProjectFile { path: path.clone(), kind: group_of(path), bytes: text.len() })
+        .map(|(path, text)| {
+            let kind = group_of(path);
+            ProjectFile {
+                path: path.clone(),
+                kind,
+                bytes: text.len(),
+                hash: hash_of(text),
+                editable: matches!(kind, FileGroup::Sql | FileGroup::Rules),
+            }
+        })
         .collect();
     list.sort_by(|left, right| (left.kind, &left.path).cmp(&(right.kind, &right.path)));
     Ok(list)
@@ -611,5 +803,200 @@ mod tests {
         assert!(attach(&db, data.path(), &agent).is_err());
         assert!(store::load(&db, &agent.id).unwrap().is_none());
         assert!(files(&db, &agent.id).unwrap().is_empty());
+    }
+
+    /// The catalog with the report plugins published while a save is checked, as in the app.
+    struct PublishedCatalog(#[allow(dead_code)] tokio::sync::MutexGuard<'static, ()>);
+
+    fn published_catalog() -> PublishedCatalog {
+        let lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.blocking_lock();
+        crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(crate::plugins::tests::report_catalog())));
+        PublishedCatalog(lock)
+    }
+
+    impl Drop for PublishedCatalog {
+        fn drop(&mut self) {
+            crate::plugins::active::publish_catalog(None);
+        }
+    }
+
+    fn edited_file(db: &Database, agent: &Agent, group: FileGroup) -> (ProjectFile, String) {
+        let file = files(db, &agent.id).unwrap().into_iter().find(|file| file.kind == group).unwrap();
+        let text = read_file(db, &agent.id, &file.path).unwrap();
+        (file, text)
+    }
+
+    #[test]
+    fn a_file_saved_from_the_source_tab_is_a_new_version_and_the_folder_follows() {
+        let _catalog = published_catalog();
+        let (db, data) = (Database::open_in_memory().unwrap(), tempfile::tempdir().unwrap());
+        let agent = built(&db, data.path());
+        let (file, text) = edited_file(&db, &agent, FileGroup::Sql);
+        assert!(file.editable && !file.hash.is_empty());
+        let new = format!("{text}\n-- saved from the Source tab");
+        let saved = save_file(&db, &agent.id, &file.path, &new, &file.hash, 1).unwrap();
+        assert_eq!((saved.agent.current_version, saved.note), (2, None));
+        let versions = db.list_agent_versions(&agent.id).unwrap();
+        assert!(versions
+            .iter()
+            .any(|version| version.change_summary == format!("Edited {} in the Source tab", file.path)));
+        assert_eq!(read_file(&db, &agent.id, &file.path).unwrap(), new);
+        let on_disk = std::fs::read_to_string(folder_of(data.path(), &agent).join(&file.path)).unwrap();
+        assert_eq!(on_disk, new);
+        // The hash moved on with the text, and a run adds no version.
+        let now = files(&db, &agent.id).unwrap().into_iter().find(|candidate| candidate.path == file.path).unwrap();
+        assert_ne!(now.hash, file.hash);
+        let (run, _) = crate::projects::prepare_run(&db, db.get_agent(&agent.id).unwrap()).unwrap();
+        assert_eq!(run.current_version, 2);
+        // The same edit again, from the old text, is refused: nobody overwrites what they did not see.
+        assert!(save_file(&db, &agent.id, &file.path, &new, &file.hash, 2).is_err());
+    }
+
+    #[test]
+    fn an_instruction_file_can_be_saved_too() {
+        let _catalog = published_catalog();
+        let (db, data) = (Database::open_in_memory().unwrap(), tempfile::tempdir().unwrap());
+        let agent = built(&db, data.path());
+        let (file, text) = edited_file(&db, &agent, FileGroup::Rules);
+        let saved = save_file(&db, &agent.id, &file.path, &format!("{text} No semicolons."), &file.hash, 1).unwrap();
+        assert!(saved.agent.flow_yaml.contains("No semicolons."));
+    }
+
+    #[test]
+    fn a_save_that_could_overwrite_something_unseen_or_break_the_agent_is_refused() {
+        let _catalog = published_catalog();
+        let (db, data) = (Database::open_in_memory().unwrap(), tempfile::tempdir().unwrap());
+        let agent = built(&db, data.path());
+        let (sql, text) = edited_file(&db, &agent, FileGroup::Sql);
+        let (rule, rule_text) = edited_file(&db, &agent, FileGroup::Rules);
+        let ok = |text: &str| save_file(&db, &agent.id, &sql.path, text, &sql.hash, 1);
+        assert!(ok("").is_err() && ok("   \n").is_err(), "an empty file");
+        assert!(ok(&"x".repeat(config_split::LIMITS.sql_bytes + 1)).is_err(), "too large");
+        assert!(save_file(&db, &agent.id, &rule.path, &format!("{rule_text}<!-- note -->"), &rule.hash, 1).is_err());
+        assert!(matches!(save_file(&db, &agent.id, &sql.path, &text, "0000", 1), Err(AppError::InvalidInput(_))));
+        assert!(matches!(
+            save_file(&db, &agent.id, &sql.path, &text, &sql.hash, 7),
+            Err(AppError::VersionConflict { .. })
+        ));
+        // Only SQL and instructions, only files the agent has.
+        let main = files(&db, &agent.id).unwrap().into_iter().find(|file| file.kind == FileGroup::Workflow).unwrap();
+        assert!(!main.editable);
+        for path in [
+            main.path.as_str(),
+            "graphrt.yaml",
+            "README.md",
+            "../x.sql",
+            "metrics/../../x.sql",
+            "metrics/none.sql",
+            "/etc/passwd",
+        ] {
+            assert!(save_file(&db, &agent.id, path, "SELECT 1", "x", 1).is_err(), "{path}");
+        }
+        // The builder is changing this agent: wait.
+        let guard = crate::agent_builder::edit_lock::begin_builder_edit(&agent.id);
+        assert!(matches!(ok(&format!("{text}\n-- x")), Err(AppError::BuilderBusy)));
+        drop(guard);
+        assert_eq!(db.get_agent(&agent.id).unwrap().current_version, 1, "nothing was saved");
+        // An agent that is one document has no files to save.
+        let small = make_agent(&db, &small_yaml());
+        assert!(save_file(&db, &small.id, "metrics/a.sql", "SELECT 1", "x", 1).is_err());
+    }
+
+    #[test]
+    fn a_folder_changed_on_disk_meanwhile_is_not_overwritten_by_a_save() {
+        let _catalog = published_catalog();
+        let (db, data) = (Database::open_in_memory().unwrap(), tempfile::tempdir().unwrap());
+        let agent = built(&db, data.path());
+        let (file, text) = edited_file(&db, &agent, FileGroup::Sql);
+        let (other, other_text) = edited_file(&db, &agent, FileGroup::Rules);
+        let mine = format!("{other_text} by hand");
+        std::fs::write(folder_of(data.path(), &agent).join(&other.path), &mine).unwrap();
+        let saved = save_file(&db, &agent.id, &file.path, &format!("{text}\n-- x"), &file.hash, 1).unwrap();
+        assert!(saved.note.is_some_and(|note| note.contains("changed on disk")));
+        assert_eq!(std::fs::read_to_string(folder_of(data.path(), &agent).join(&other.path)).unwrap(), mine);
+    }
+
+    #[test]
+    fn the_project_is_exported_as_a_zip_that_import_reads_again() {
+        let (db, data) = (Database::open_in_memory().unwrap(), tempfile::tempdir().unwrap());
+        let agent = built(&db, data.path());
+        let out = tempfile::tempdir().unwrap();
+        let written = export_zip(&db, &agent.id, &out.path().join("my report")).unwrap();
+        assert_eq!(written, out.path().join("my report.zip"));
+        assert!(!out.path().join("my report.zip.part").exists());
+        let unpacked = out.path().join("unpacked");
+        crate::projects::archive::unpack_file(&written, &unpacked).unwrap();
+        let root = crate::projects::archive::content_root(&unpacked);
+        let record = store::load(&db, &agent.id).unwrap().unwrap();
+        let read = read_back(&root, &record.main).unwrap();
+        assert!(same_document(&read.main_yaml, &agent.flow_yaml), "the zip does not read back as the agent");
+        let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
+        assert!(readme.contains("may name your clients") && readme.contains("No example data"));
+        // Every file is the project's own: nothing else travels.
+        let mut names: Vec<String> = walk_files(&root);
+        names.sort();
+        let mut expected: Vec<String> = files(&db, &agent.id).unwrap().into_iter().map(|file| file.path).collect();
+        expected.sort();
+        assert_eq!(names, expected);
+    }
+
+    fn walk_files(root: &Path) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(folder) = pending.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    found.push(
+                        path.strip_prefix(root)
+                            .unwrap()
+                            .components()
+                            .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                            .collect::<Vec<_>>()
+                            .join("/"),
+                    );
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn an_export_that_cannot_be_made_says_why_and_leaves_nothing() {
+        let (db, data) = (Database::open_in_memory().unwrap(), tempfile::tempdir().unwrap());
+        let agent = built(&db, data.path());
+        let out = tempfile::tempdir().unwrap();
+        assert!(export_zip(&db, &agent.id, out.path()).is_err(), "a folder is not a file name");
+        assert!(export_zip(&db, &agent.id, &out.path().join("missing").join("a.zip")).is_err());
+        assert!(walk_files(out.path()).is_empty());
+        let small = make_agent(&db, &small_yaml());
+        assert!(export_zip(&db, &small.id, &out.path().join("a.zip")).is_err());
+    }
+
+    #[test]
+    fn an_agent_that_is_one_document_can_be_split_and_put_back() {
+        let (db, data) = (Database::open_in_memory().unwrap(), tempfile::tempdir().unwrap());
+        let agent = make_agent(&db, &report_yaml());
+        let Conversion::Split(made) = convert(&db, data.path(), &agent).unwrap() else { panic!("nothing was split") };
+        assert!(!made.is_empty());
+        assert_eq!(convert(&db, data.path(), &agent).unwrap(), Conversion::AlreadyAProject);
+        assert!(!files(&db, &agent.id).unwrap().is_empty());
+        let after = db.get_agent(&agent.id).unwrap();
+        assert_eq!(
+            (after.current_version, after.flow_yaml.as_str()),
+            (1, agent.flow_yaml.as_str()),
+            "the document did not change"
+        );
+        assert!(detach(&db, data.path(), &agent.id).unwrap());
+        assert!(files(&db, &agent.id).unwrap().is_empty());
+        assert!(!folder_of(data.path(), &agent).exists());
+        assert!(!detach(&db, data.path(), &agent.id).unwrap());
+        let again = db.get_agent(&agent.id).unwrap();
+        assert_eq!((again.current_version, again.flow_yaml.as_str()), (1, agent.flow_yaml.as_str()));
+        // Something small has nothing to split, and an imported project is not the builder's to take apart.
+        let small = make_agent(&db, &small_yaml());
+        assert_eq!(convert(&db, data.path(), &small).unwrap(), Conversion::NothingToSplit);
     }
 }

@@ -302,7 +302,7 @@ export function BuilderAgentPanel({
           {activeTab === 'steps' && <TrustedHostsSection agentId={agent.id} />}
           {activeTab === 'steps' && <AgentProjectCard agentId={agent.id} onReloaded={() => void onAgentRenamed?.()} />}
           {activeTab === 'runs' && <RunsTabContent agentId={agent.id} testLabel={testLabel} />}
-          {activeTab === 'source' && <SourceTabContent agentId={agent.id} agentVersion={agent.currentVersion} flowYaml={agent.flowYaml} />}
+          {activeTab === 'source' && <SourceTabContent agentId={agent.id} agentName={agent.name} agentVersion={agent.currentVersion} flowYaml={agent.flowYaml} onSaved={onAbilitiesSaved} />}
         </div>
       )}
     </section>

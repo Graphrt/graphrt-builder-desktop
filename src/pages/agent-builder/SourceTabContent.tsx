@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { listAgentFiles, readAgentFile } from '@/api/projects'
+import { exportAgentProject, listAgentFiles, readAgentFile, saveProjectFile } from '@/api/projects'
 import type { ProjectFile, ProjectFileGroup } from '@/api/projectTypes'
-import { joinClassNames } from '@/components/ui'
+import { Button, joinClassNames } from '@/components/ui'
+import { useCanChange } from '@/hooks/useCanChange'
 import { messages } from '@/i18n'
 import { describeError } from '@/lib/agentDisplay'
 
@@ -14,12 +15,29 @@ export function fileLabel(path: string): string {
 }
 
 /**
+ * The Source tab (see below). `onSaved` runs after a file was saved as a new version, so the page
+ * reads the agent again.
+ */
+/**
  * The Source tab. An agent that is one document shows its workflow document as stored. An agent
  * the builder made with files (long SQL, instructions for the model) shows its files: a list on
  * the left, the chosen file on the right, read only (changes go through the chat). The files are
  * those of the current version, loaded again when a new version is saved.
  */
-export function SourceTabContent({ agentId, agentVersion, flowYaml }: { agentId: string; agentVersion: number; flowYaml: string }) {
+export function SourceTabContent({
+  agentId,
+  agentName,
+  agentVersion,
+  flowYaml,
+  onSaved,
+}: {
+  agentId: string
+  agentName: string
+  agentVersion: number
+  flowYaml: string
+  onSaved?: () => void
+}) {
+  const { canChange } = useCanChange(agentId)
   const [files, setFiles] = useState<ProjectFile[]>([])
   const [chosen, setChosen] = useState<string | null>(null)
 
@@ -35,25 +53,82 @@ export function SourceTabContent({ agentId, agentVersion, flowYaml }: { agentId:
 
   if (files.length === 0) return <pre className={codeClassNames}>{flowYaml}</pre>
   const current = files.find((file) => file.path === chosen) ?? files[0]
-  return <SourceFiles agentId={agentId} agentVersion={agentVersion} files={files} current={current} onChoose={setChosen} />
+  return (
+    <SourceFiles
+      agentId={agentId}
+      agentName={agentName}
+      agentVersion={agentVersion}
+      files={files}
+      current={current}
+      onChoose={setChosen}
+      canChange={canChange}
+      onSaved={onSaved}
+    />
+  )
 }
 
 function SourceFiles({
   agentId,
+  agentName,
   agentVersion,
   files,
   current,
   onChoose,
+  canChange,
+  onSaved,
 }: {
   agentId: string
+  agentName: string
   agentVersion: number
   files: ProjectFile[]
   current: ProjectFile
   onChoose: (path: string) => void
+  canChange: boolean
+  onSaved?: () => void
 }) {
   const t = messages().builder.sourceFiles
   const [text, setText] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // The text being edited, or null when the file is only shown.
+  const [draft, setDraft] = useState<string | null>(null)
+  const [busy, setBusy] = useState<false | 'save' | 'export'>(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    setDraft(null)
+    setProblem(null)
+  }, [current.path, agentVersion])
+
+  async function save() {
+    if (draft === null) return
+    setBusy('save')
+    setProblem(null)
+    try {
+      const saved = await saveProjectFile(agentId, current.path, draft, current.hash, agentVersion)
+      setDraft(null)
+      setNotice(saved.note)
+      onSaved?.()
+    } catch (saveError) {
+      setProblem(describeError(saveError))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function exportProject() {
+    setBusy('export')
+    setProblem(null)
+    setNotice(null)
+    try {
+      const written = await exportAgentProject(agentId, agentName, t.exportTitle)
+      if (written) setNotice(t.exported(written))
+    } catch (exportError) {
+      setProblem(describeError(exportError))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   useEffect(() => {
     let isCurrent = true
@@ -96,13 +171,51 @@ function SourceFiles({
             )
           })}
         </nav>
-        <div className="min-w-0 flex-1">
-          <pre aria-label={current.path} className={codeClassNames}>
-            {error ?? text ?? t.loading}
-          </pre>
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          {draft === null ? (
+            <pre aria-label={current.path} className={codeClassNames}>
+              {error ?? text ?? t.loading}
+            </pre>
+          ) : (
+            <textarea
+              aria-label={t.editLabel(current.path)}
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              spellCheck={false}
+              className={joinClassNames(codeClassNames, 'min-h-[260px] w-full resize-y')}
+            />
+          )}
+          {canChange && current.editable && text !== null && (
+            <div className="flex flex-wrap gap-2">
+              {draft === null ? (
+                <Button variant="secondary" size="sm" onClick={() => setDraft(text)}>
+                  {t.edit}
+                </Button>
+              ) : (
+                <>
+                  <Button size="sm" disabled={busy !== false || draft === text} onClick={() => void save()}>
+                    {busy === 'save' ? t.saving : t.save}
+                  </Button>
+                  <Button variant="secondary" size="sm" disabled={busy !== false} onClick={() => setDraft(null)}>
+                    {t.cancel}
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </div>
+      {problem && <span role="alert" className="text-[13px] text-danger">{problem}</span>}
+      {notice && <span role="status" className="text-[13px] text-ink-2">{notice}</span>}
       <p className="m-0 text-[12px] text-muted">{t.readOnly}</p>
+      {canChange && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="secondary" size="sm" disabled={busy !== false} onClick={() => void exportProject()}>
+            {busy === 'export' ? t.exporting : t.export}
+          </Button>
+          <span className="text-[12px] text-muted">{t.exportWarning}</span>
+        </div>
+      )}
     </div>
   )
 }

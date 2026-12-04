@@ -67,6 +67,7 @@ mod plugin_steps;
 mod project_note;
 #[cfg(test)]
 mod project_revision_tests;
+mod project_split;
 #[cfg(test)]
 mod project_tests;
 mod prompt;
@@ -205,6 +206,23 @@ pub async fn revise_agent(
     instruction: &str,
     on_progress: &(dyn Fn(BuildProgress) + Send + Sync),
 ) -> AppResult<RevisionResult> {
+    revise_agent_in(db, credentials, agent_id, instruction, on_progress, None).await
+}
+
+/// [`revise_agent`] for a request typed in the chat. With `data_dir` (the app's data folder) the
+/// two requests about files ("split it into files", "put it back in one document") are answered
+/// without a model ([`project_split`]).
+pub async fn revise_agent_in(
+    db: &Database,
+    credentials: &CredentialStore,
+    agent_id: &str,
+    instruction: &str,
+    on_progress: &(dyn Fn(BuildProgress) + Send + Sync),
+    data_dir: Option<&std::path::Path>,
+) -> AppResult<RevisionResult> {
+    if let Some(done) = project_split::handle(db, data_dir, agent_id, instruction.trim())? {
+        return Ok(done);
+    }
     let builder = resolve_builder_model(db, credentials)?;
     revise_agent_with_model(db, &builder, agent_id, instruction, on_progress)
         .await
@@ -231,8 +249,9 @@ pub async fn revise_agent_from_chat(
     agent_id: &str,
     instruction: &str,
     on_progress: &(dyn Fn(BuildProgress) + Send + Sync),
+    data_dir: Option<&std::path::Path>,
 ) -> AppResult<RevisionResult> {
-    let revision = revise_agent(db, credentials, agent_id, instruction, on_progress);
+    let revision = revise_agent_in(db, credentials, agent_id, instruction, on_progress, data_dir);
     stoppable_revision_with_history(db, agent_id, instruction, revision).await
 }
 
