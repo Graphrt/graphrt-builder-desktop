@@ -71,6 +71,29 @@ pub(crate) fn plugin_note_for_job(job: &str) -> Option<String> {
     note_for(job, &candidates(installed, catalog.as_deref()))
 }
 
+/// Names of the plugins that fit `job` by words, best match first, at most `limit`: the
+/// offline stand-in for the marketplace search (see `plugin_search`). Installed plugins are
+/// not put first here; the order is the match.
+pub(crate) fn ranked_names(
+    job: &str,
+    installed: &[PluginState],
+    catalog: Option<&CatalogIndex>,
+    limit: usize,
+) -> Vec<String> {
+    ranked_candidates(job, &candidates(installed, catalog), limit)
+}
+
+fn ranked_candidates(job: &str, candidates: &[Candidate], limit: usize) -> Vec<String> {
+    let job_words = meaningful_words(job);
+    let mut scored: Vec<(usize, String)> = candidates
+        .iter()
+        .map(|candidate| (score(candidate, &job_words), candidate.name.clone()))
+        .filter(|(score, _)| *score >= MIN_SCORE)
+        .collect();
+    scored.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+    scored.into_iter().map(|(_, name)| name).take(limit).collect()
+}
+
 fn candidates(installed: &[PluginState], catalog: Option<&CatalogIndex>) -> Vec<Candidate> {
     let mut found: Vec<Candidate> = installed
         .iter()

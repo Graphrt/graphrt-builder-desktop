@@ -29,6 +29,7 @@ mod mcp_presets;
 mod platform_builds;
 mod plugin_display_names;
 mod plugin_icons;
+mod plugin_search;
 mod sideload;
 
 const PLUGIN: &str = "fixture-echo";
@@ -50,6 +51,10 @@ pub(crate) struct FakeDownloader {
     files: Mutex<HashMap<String, Vec<u8>>>,
     /// Every URL asked for, in order.
     requests: Mutex<Vec<String>>,
+    /// What `POST` answers per URL; a URL without an answer fails like an unreachable server.
+    post_answers: Mutex<HashMap<String, Vec<u8>>>,
+    /// Every POST as `(url, body)`, in order.
+    posts: Mutex<Vec<(String, Vec<u8>)>>,
 }
 
 /// A throwaway minisign key pair made for this test run only: fixture catalogs are signed
@@ -87,6 +92,16 @@ impl FakeDownloader {
         self.files.lock().unwrap().insert(url.to_owned(), bytes);
     }
 
+    /// Answers a POST to `url` with `bytes`.
+    fn serve_post(&self, url: &str, bytes: Vec<u8>) {
+        self.post_answers.lock().unwrap().insert(url.to_owned(), bytes);
+    }
+
+    /// The bodies posted to `url`, in order.
+    fn posted_to(&self, url: &str) -> Vec<Vec<u8>> {
+        self.posts.lock().unwrap().iter().filter(|(posted, _)| posted == url).map(|(_, body)| body.clone()).collect()
+    }
+
     fn forget(&self, url: &str) {
         self.files.lock().unwrap().remove(url);
         self.files.lock().unwrap().remove(&format!("{url}.minisig"));
@@ -99,6 +114,26 @@ impl FakeDownloader {
 }
 
 impl Downloader for FakeDownloader {
+    fn post_json(
+        &self,
+        url: &str,
+        body: Vec<u8>,
+        max_bytes: u64,
+        _timeout: Duration,
+    ) -> BoxFuture<'_, AppResult<Vec<u8>>> {
+        self.posts.lock().unwrap().push((url.to_owned(), body));
+        let found = self.post_answers.lock().unwrap().get(url).cloned();
+        let url = url.to_owned();
+        Box::pin(async move {
+            let bytes =
+                found.ok_or_else(|| AppError::Internal(format!("download failed: {url} could not be reached")))?;
+            if bytes.len() as u64 > max_bytes {
+                return Err(AppError::InvalidInput("too large".into()));
+            }
+            Ok(bytes)
+        })
+    }
+
     fn fetch(
         &self,
         url: &str,
