@@ -181,6 +181,10 @@ fn selector_reads(selector: &Json, id: &str) -> bool {
     selector.as_array().and_then(|path| path.first()).and_then(Json::as_str) == Some(id)
 }
 
+const COVERAGE_LINE_START: &str = "Write one entry for each of these names, in this order, none left out, ";
+const COVERAGE_LINE_REST: &str =
+    "with the key numbers of its block (recipients, conversions, sales and so on, as written in the facts): ";
+
 /// `flow_yaml` with a line added to the last user message of each `llm` step that reads an
 /// `excel-csv.extract_blocks` step without listing its names: "write one entry for each of
 /// <names>, in order, none left out, with its key numbers". A model told to write a report "per
@@ -211,10 +215,12 @@ pub(super) fn add_block_coverage(flow_yaml: String) -> String {
         {
             continue;
         }
-        let line = format!(
-            "Write one entry for each of these names, in this order, none left out, with the key numbers of its \
-             block (recipients, conversions, sales and so on, as written in the facts): {names}"
-        );
+        // The app's own line, written before: `whole_response` turns its `names` into the whole
+        // `data` on the next round, so the check above no longer sees it and it was added again.
+        if Json::Array(messages.clone()).to_string().contains(COVERAGE_LINE_START) {
+            continue;
+        }
+        let line = format!("{COVERAGE_LINE_START}{COVERAGE_LINE_REST}{names}");
         let last_user =
             messages.iter_mut().rev().find(|message| message.get("role").and_then(Json::as_str) == Some("user"));
         match last_user {
@@ -412,6 +418,11 @@ mod tests {
         // Already listing the names, or not reading blocks: untouched; and it stays untouched once mended.
         assert_eq!(add_block_coverage(draft(NEW_READ, READING_MODEL)), draft(NEW_READ, READING_MODEL));
         assert_eq!(add_block_coverage(mended.clone()), mended);
+        // The next round: the whole-response tidy turns the line's `names` into the whole `data`,
+        // and the line must not be added a second and a third time.
+        let rewritten = crate::agent_builder::whole_response::read_whole_responses(mended.clone());
+        assert_eq!(add_block_coverage(rewritten.clone()), rewritten);
+        assert_eq!(rewritten.matches("Write one entry for each of these names").count(), 1, "{rewritten}");
         let unrelated = draft(
             NEW_READ,
             "    - id: w\n      type: llm\n      prompt_template:\n        - { role: user, text: hi }\n",
