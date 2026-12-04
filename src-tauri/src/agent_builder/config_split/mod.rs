@@ -29,7 +29,8 @@
 //! What is split, and when (see `docs/plans` of the config split): a query of more than
 //! [`SQL_MIN_LINES`] lines, a prompt message of more than [`PROMPT_MIN_CHARS`] characters or
 //! [`PROMPT_MIN_LINES`] lines. A document becomes a project only when at least one SQL file
-//! results, or at least two files: a long persona alone stays in the one document. A text that
+//! results, at least two files, or one file in an agent with a SQL step (a report agent: its
+//! instructions are the report's rules). A long persona alone stays in the one document. A text that
 //! was a file once stays a file (so a revision that shortens it does not move it around), and
 //! a text with `<!-- -->` stays inline (graphrt strips those from prompt files, so the round
 //! trip would change it). `hash_columns`, `columns`, `forbid` and `require` rules and inputs
@@ -368,7 +369,9 @@ pub(crate) fn split_with_limits(document: &Json, previous: &PathMap, limits: &Li
         .filter(|slot| !slot.must_stay_inline() && (slot.over_threshold() || previous.0.contains_key(&slot.key)))
         .collect();
     let has_sql = chosen.iter().any(|slot| slot.kind == FileKind::Sql);
-    if chosen.is_empty() || !(has_sql || chosen.len() >= 2 || chosen.iter().any(|s| previous.0.contains_key(&s.key))) {
+    let reads_data = has_data_step(document);
+    let was_a_file = chosen.iter().any(|slot| previous.0.contains_key(&slot.key));
+    if chosen.is_empty() || !(has_sql || reads_data || chosen.len() >= 2 || was_a_file) {
         return Ok(Split {
             layout: Layout::Single,
             document: document.clone(),
@@ -401,6 +404,18 @@ pub(crate) fn split_with_limits(document: &Json, previous: &PathMap, limits: &Li
         return Err(SplitError::TooBig { bytes: total, max: limits.total_bytes });
     }
     Ok(Split { layout: Layout::Project, document: out, files, path_map: PathMap(path_map) })
+}
+
+/// Whether the agent has a SQL step over data (`duckdb.query`): a report agent. Its instructions
+/// are the report's rules, so one long instruction is enough to make a project.
+fn has_data_step(document: &Json) -> bool {
+    nodes(document).is_some_and(|all| {
+        all.iter().any(|node| {
+            let config = node.get("data").filter(|data| data.is_object()).unwrap_or(node);
+            config.get("type").and_then(Json::as_str).or_else(|| node.get("type").and_then(Json::as_str))
+                == Some(SQL_NODE_KIND)
+        })
+    })
 }
 
 /// How the document names a file: prompt files relative to the workflow, SQL files relative to

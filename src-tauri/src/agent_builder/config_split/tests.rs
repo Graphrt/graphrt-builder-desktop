@@ -153,6 +153,24 @@ fn one_long_persona_alone_does_not_make_a_folder() {
 }
 
 #[test]
+fn one_long_instruction_makes_a_folder_when_the_agent_has_a_sql_step() {
+    let report = workflow(json!([
+        {"id": "numbers", "type": "duckdb.query", "sql": "SELECT 1"},
+        {"id": "write", "type": "llm", "prompt_template": [{"role": "user", "text": long_rule()}]}
+    ]));
+    let split = split(&report, &PathMap::default()).unwrap();
+    assert_eq!(split.layout, Layout::Project);
+    assert_eq!(split.files.keys().collect::<Vec<_>>(), ["rules/write-user.md"]);
+    assert_eq!(join(&split.document, &split.files).unwrap(), report);
+    // No SQL step and a short instruction: still one document.
+    let short = workflow(json!([
+        {"id": "numbers", "type": "duckdb.query", "sql": "SELECT 1"},
+        {"id": "write", "type": "llm", "prompt_template": [{"role": "user", "text": "Write it."}]}
+    ]));
+    assert_eq!(super::split(&short, &PathMap::default()).unwrap().layout, Layout::Single);
+}
+
+#[test]
 fn one_long_query_makes_a_folder_and_then_long_instructions_follow() {
     let split = split(&report_document(), &PathMap::default()).unwrap();
     assert_eq!(split.layout, Layout::Project);
