@@ -312,6 +312,9 @@ fn is_literal_relative(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('~')
         && !Path::new(path).is_absolute()
+        // Absolute on any platform: `/etc/x` and `\\x` have no drive, so Windows calls them relative.
+        && !path.starts_with(['/', '\\'])
+        && !path.as_bytes().get(1).is_some_and(|colon| *colon == b':')
         && !path.contains("{{")
         && !path.contains(['*', '?', '[', '{'])
 }
@@ -404,9 +407,10 @@ pub fn static_config_tables(document: &Json) -> Vec<String> {
                 _ => None,
             };
             let Some(path) = path.map(str::trim).filter(|path| is_literal_relative(path)) else { continue };
-            let path_ref = Path::new(path);
-            let in_config_folder =
-                path_ref.parent().is_some_and(|parent| parent.components().any(|part| part.as_os_str() == "config"));
+            // Split on both separators: the text means the same on every platform.
+            let mut folders: Vec<&str> = path.split(['/', '\\']).collect();
+            folders.pop();
+            let in_config_folder = folders.contains(&"config");
             if in_config_folder && path.to_ascii_lowercase().ends_with(".csv") {
                 found.insert(path.to_owned());
             }

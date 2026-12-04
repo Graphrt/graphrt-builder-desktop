@@ -679,6 +679,9 @@ fn only_fixed_csv_tables_of_a_config_folder_count_as_lookup_tables() {
         "{ a: \"config/{{#start.month#}}.csv\", b: config/*.csv, c: /etc/config/x.csv, d: config/x.parquet }"
     ))
     .is_empty());
+    // Absolute on any platform (Windows calls `/etc/x` relative: it has no drive), and written with backslashes.
+    assert!(found(&step("{ a: '\\\\share\\config\\x.csv', b: \"C:/config/x.csv\", c: /config/x.csv }")).is_empty());
+    assert_eq!(found(&step("{ a: 'config\\x.csv' }")), ["config\\x.csv"]);
     assert!(found("graph:\n  nodes:\n    - id: q\n      type: llm\n      tables: { a: config/m.csv }\n").is_empty());
 }
 
