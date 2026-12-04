@@ -36,6 +36,7 @@ pub mod agent_graph;
 pub mod agent_steps;
 pub mod azure_openai;
 pub mod bedrock;
+pub mod blank_agent;
 pub mod chains;
 pub mod chatbot_setup;
 pub mod child_env;
@@ -119,6 +120,7 @@ macro_rules! for_each_command {
         $callback! {
             commands::agents::list_agents,
             commands::agents::get_agent,
+            commands::agents::create_blank_agent,
             commands::agents::rename_agent,
             commands::agents::set_agent_status,
             commands::agents::delete_agent,

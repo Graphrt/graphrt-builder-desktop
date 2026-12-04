@@ -14,6 +14,18 @@ export function getAgent(agentId: string): Promise<Agent> {
   return callBackend('get_agent', { agentId })
 }
 
+/**
+ * "Start from scratch": makes a task agent with only a start and an end step. It never calls
+ * a model, so it works with none connected. The person adds steps in the builder's Nodes view.
+ *
+ * @param name - The agent's name; blank or null gives "New agent" (string | null)
+ * @returns The new agent, a draft at version 1 (Agent)
+ */
+export function createBlankAgent(name: string | null = null): Promise<Agent> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleAgentsBackend.createBlankAgent(name)
+  return callBackend('create_blank_agent', { name })
+}
+
 export function renameAgent(agentId: string, name: string): Promise<Agent> {
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleAgentsBackend.renameAgent(agentId, name)
   return callBackend('rename_agent', { agentId, name })

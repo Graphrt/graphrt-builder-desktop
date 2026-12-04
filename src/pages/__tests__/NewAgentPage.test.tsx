@@ -26,11 +26,11 @@ function TestFormStandIn() {
 
 const mapsWhatsAppTitle = 'Find businesses on Maps and message them on WhatsApp'
 
-function renderNewAgentPage(initialEntry: string = routePaths.newAgent) {
+function renderNewAgentPage(initialEntry: string = routePaths.describeAgent) {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
-        <Route path={routePaths.newAgent} element={<NewAgentPage />} />
+        <Route path={routePaths.describeAgent} element={<NewAgentPage />} />
         <Route path={routePaths.generating} element={<GeneratingStandIn />} />
         <Route path={routePaths.chatbotSetup} element={<ChatbotSetupStandIn />} />
         <Route path={connectionsTabPath('models')} element={<p>Connections screen</p>} />

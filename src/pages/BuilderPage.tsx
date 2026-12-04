@@ -1,6 +1,6 @@
 import { getHost } from '@/host'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import type { Agent } from '@/api/types'
 import { AppShell, splitPaneMainClassName, type SidebarProps } from '@/components/layout'
 import { useAgent } from '@/hooks/useAgent'
@@ -10,7 +10,7 @@ import { setAgentSetting, setWorkflowSecret } from '@/api/credentials'
 import { useProviderStatuses } from '@/hooks/useProviderStatuses'
 import { useWorkflowSecrets } from '@/hooks/useWorkflowSecrets'
 import { describeError } from '@/lib/agentDisplay'
-import { sampleAgentId } from '@/routes'
+import { builderTabParam, sampleAgentId } from '@/routes'
 import { BuilderAgentPanel, type BuilderTabKey } from './agent-builder/BuilderAgentPanel'
 import { BuilderChatPanel } from './agent-builder/BuilderChatPanel'
 import { listBuilderRequirements, listPluginSetupRequirements } from './agent-builder/builderRequirements'
@@ -31,6 +31,11 @@ function getSidebarAgents(agentId: string, agent: Agent | null): SidebarProps['a
   const draftStatus = agent ? draftStatusLabels[agent.status] : undefined
   if (agent && draftStatus) return { kind: 'draft', name: agent.name, status: draftStatus, agentId }
   return { kind: 'list', activeAgentId: agentId }
+}
+
+/** The tab named by `?tab=` ("Start from scratch" opens Nodes); Steps for anything else. */
+function firstBuilderTab(requested: string | null): BuilderTabKey {
+  return requested === 'nodes' || requested === 'runs' || requested === 'source' ? requested : 'steps'
 }
 
 /** Shown in the agent column while the agent loads or when it cannot be read. */
@@ -71,7 +76,8 @@ export function BuilderPage() {
     if (urlAskDraft) setAskDraft((current) => ({ text: urlAskDraft.text, sequence: (current?.sequence ?? 0) + 1 }))
   }, [urlAskDraft])
   // The Nodes view narrows the chat to 360px (spec A) and can fold it to a rail.
-  const [activeTab, setActiveTab] = useState<BuilderTabKey>('steps')
+  const [searchParams] = useSearchParams()
+  const [activeTab, setActiveTab] = useState<BuilderTabKey>(() => firstBuilderTab(searchParams.get(builderTabParam)))
   const chatRail = useChatRailPreference()
   const { setCollapsed: setChatCollapsed } = chatRail
   const chatLayout = activeTab !== 'nodes' ? 'wide' : chatRail.isCollapsed ? 'rail' : 'narrow'

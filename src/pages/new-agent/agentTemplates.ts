@@ -99,13 +99,13 @@ export function findAgentTemplate(templateId: string | null): AgentTemplate | un
 }
 
 /**
- * New agent screen with a template already picked.
+ * The describe screen (02b) with a template already picked.
  *
  * @example
- * newAgentTemplatePath('maps-whatsapp') // "/new?template=maps-whatsapp"
+ * newAgentTemplatePath('maps-whatsapp') // "/new/describe?template=maps-whatsapp"
  */
 export function newAgentTemplatePath(templateId: string): string {
-  return `${routePaths.newAgent}?${new URLSearchParams({ template: templateId })}`
+  return `${routePaths.describeAgent}?${new URLSearchParams({ template: templateId })}`
 }
 
 /**

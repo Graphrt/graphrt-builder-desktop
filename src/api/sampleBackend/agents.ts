@@ -1,5 +1,6 @@
 import type { Agent, AgentStatus, AgentVersion } from '../types'
 import {
+  addStoredBlankAgent,
   listStoredAgents,
   listStoredVersions,
   readStoredAgent,
@@ -18,6 +19,7 @@ import { requireText, respondWith } from './sampleResponse'
 export const sampleAgentsBackend = {
   listAgents: (): Promise<Agent[]> => respondWith(listStoredAgents),
   getAgent: (agentId: string): Promise<Agent> => respondWith(() => readStoredAgent(agentId)),
+  createBlankAgent: (name: string | null): Promise<Agent> => respondWith(() => addStoredBlankAgent(name?.trim() || 'New agent')),
   renameAgent: (agentId: string, name: string): Promise<Agent> =>
     respondWith(() => updateStoredAgent(agentId, { name: requireText(name, 'give the agent a name') })),
   setAgentStatus: (agentId: string, status: AgentStatus): Promise<Agent> => respondWith(() => updateStoredAgent(agentId, { status })),

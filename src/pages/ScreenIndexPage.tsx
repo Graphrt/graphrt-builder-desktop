@@ -7,6 +7,7 @@ import { messages } from '@/i18n'
 const screenList: Array<{ number: string; title: string; routeKey: RouteKey }> = [
   { number: '01', title: 'Welcome', routeKey: 'welcome' },
   { number: '02', title: 'New agent', routeKey: 'newAgent' },
+  { number: '02b', title: 'Describe a new agent', routeKey: 'describeAgent' },
   { number: '03', title: 'Building the agent', routeKey: 'generating' },
   { number: '04', title: 'Review and edit steps', routeKey: 'builder' },
   { number: '05', title: 'Connect WhatsApp', routeKey: 'connectWhatsApp' },

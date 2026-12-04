@@ -6,7 +6,8 @@ import type { AgentKind } from '@/api/types'
  */
 export const routePaths = {
   welcome: '/welcome', // 01
-  newAgent: '/new', // 02
+  newAgent: '/new', // 02, how to start: import, from scratch or with AI
+  describeAgent: '/new/describe', // 02b, describe the job to AI (and the templates)
   generating: '/new/building', // 03
   builder: '/agents/maps-leads/steps', // 04
   connectWhatsApp: '/agents/maps-leads/connect-whatsapp', // 05
@@ -228,6 +229,15 @@ export type AgentRouteKey = keyof typeof agentRoutePatterns
  * agentPath('builder', agent.id, { [builderAskParam]: 'Please fix the "Send" step.' })
  */
 export const builderAskParam = 'ask'
+
+/**
+ * Search param of the builder (04) naming the tab to open first (`nodes`, `steps`, `runs` or
+ * `source`). "Start from scratch" opens the Nodes tab, where an agent is built by hand.
+ *
+ * @example
+ * agentPath('builder', agent.id, { [builderTabParam]: 'nodes' })
+ */
+export const builderTabParam = 'tab'
 
 /** Agent id used by the sample data when no real agent exists (browser preview, tests). */
 export const sampleAgentId = 'maps-leads'
