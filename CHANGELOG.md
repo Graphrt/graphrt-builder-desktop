@@ -9,12 +9,35 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-05
+
+The app and Put it online run graphrt 0.12.1 (unchanged).
+
 ### Added
 
-- **Report agents come with their files**: when the builder makes an agent with long SQL or long instructions for the model, it keeps them in separate files (`metrics/*.sql`, `rules/*.md`) next to the workflow, the way a project made with the `graphrt` CLI does, and says so in its first reply. The Source tab lists the files (read only). Small agents stay one document. A chat change now names the files it touched (in the reply and in the version history), writes them to the project folder at once, and Undo and Redo bring the files back too.
-- **Ready-made agents that use another plugin**: a plugin's ready-made agent can name the other plugins it needs (`uses_plugins` in `graphrt-agents.json`, for example the 3D short video agents of the Short Video plugin need Three Render). On *New agent* such a card says which plugin is missing and has an *Install* button that opens the same install approval as the Plugins page; once the plugin is installed the card becomes a normal *Ready to use* agent. Until then nothing is made.
-- **Edit, export and split an agent's files**: in the Source tab, a SQL or instruction file can be edited and saved as a new version, and *Export project (zip)* saves the project as a zip that Import reads again (with a line that the SQL may name your clients). Saying "split it into files" in the chat gives an older agent a project folder, and "put it back in one document" takes it away. An agent keeps its newest 100 versions (and its first, releases, the online copy and running runs' versions).
-- **Let the builder change an imported project's files**: on an imported agent's page, one tick lets chat changes (and Undo and Redo) be written into the project's own SQL, instruction and workflow files. Without it, changes stay in the app as before and the reply says so once.
+- **Agents made by the builder can be a project folder**: when the builder makes an agent with long SQL or long instructions for the model, it keeps them in separate files (`metrics/*.sql`, `rules/*.md`) next to the workflow, the way a project made with the `graphrt` CLI does, and says so in its first reply. The Source tab lists the files. Small agents stay one document. A chat change names the files it touched (in the reply and in the version history), writes them to the project folder at once, and Undo and Redo bring the files back too. If you edit a file in the folder by hand, your edit is kept and the builder starts from it. A project over 120 KB is not sent to the model; the reply says so. (#310, #314, #315)
+- **Edit and export an agent's files**: in the Source tab, a SQL or instruction file can be edited and saved as a new version. The save is refused when the agent or the file changed meanwhile, when the file is empty or too large, or when graphrt cannot read the result. *Export project (zip)* saves the project as a zip that Import reads again; the zip has no example data, but the SQL may name your clients. (#318)
+- **Split an older agent by chat**: saying "split it into files" gives an agent that is one document a project folder, and "put it back in one document" takes it away. Nothing is split by itself. An imported project is never taken apart. (#318)
+- **Let the builder change an imported project's files**: on an imported agent's page, one tick lets chat changes (and Undo and Redo) be written into the project's own SQL, instruction and workflow files. Off by default. Comments in a workflow file that has to be rewritten are not kept. Without the tick, changes stay in the app and the reply says so once. (#316)
+- **SQL files are part of an imported agent's versions**: a SQL file named by a `duckdb.query` (`file:`) is read into the saved agent like an instruction file. Editing one `.sql` file makes a new version ("Updated from the project folder"), and Undo, Restore and paused runs use the SQL that version had. Static config CSV files also count as a change, but they are still read from the folder at run time and are not copied per version. (#312)
+- **Ready-made agents that use another plugin**: a plugin's ready-made agent can name the other plugins it needs (`uses_plugins` in `graphrt-agents.json`, for example the 3D short video agents of the Short Video plugin need Three Render). On *New agent* such a card says which plugin is missing and has an *Install* button that opens the same install approval as the Plugins page. Once the plugin is installed the card becomes a normal *Ready to use* agent. Until then nothing is made. (#317)
+- **A switch for the plugin search**: in Settings, Privacy and data, one switch (on by default) turns off the builder's question to the plugin marketplace. When it is off nothing is sent and the builder matches words on this computer, as it does when the marketplace cannot be reached. A new page, `docs/privacy.md`, says what is sent (the request shortened to 300 characters, with emails, links, file paths and long numbers removed), where it goes, and that the marketplace's web server keeps the IP address of every request in its access log for 7 days. (#309)
+- **A version keeps its newest 100**: an agent keeps its newest 100 versions and its first. A version that a release, a chatbot's saved settings, the online copy or a running or paused run still needs is never deleted. (#318)
+
+### Fixed
+
+- **Six gaps left by the last builder retest** (#313). These checks catch the cases we found; they do not promise that every draft is right, and a small model can still vary from run to run, so test an agent before you rely on it.
+  - A message that adds something ("add Vietnam", "tambah") may not narrow the SQL: a new filter, or a filter that drops the old values, is sent back to the model. A value in the filter is also compared with the values in your example CSV (CSV and TSV only, not Excel or Parquet), and the model is told the shape that fits (for example the short code), never a cell value.
+  - A revision's SQL is tried again on your example files (up to 25 MB, 60 seconds, no model). The agent keeps the paths of those files, not copies. Agents built before this have no paths and skip the trial, and a moved file gets a sentence that the trial was not done.
+  - A rule that reads `facts.<name>` must name a value the query really returns.
+  - The sentence about what a report covers is in the language of the job, appears once per step and no longer gives the "recipients, conversions, sales" example.
+  - A rule that compares two numbers that come from the same single source is sent back, with a request to use a second source or to ask you.
+  - Questions your files or inputs already answer (which file is which, which month) are dropped before you read them. Questions about the channel stay. The limit of 3 questions is applied first, so a dropped question can still use a slot.
+
+### Changed
+
+- **Online deploy is refused for an agent that reads config CSV files**: the checklist and Put it online say, in plain words, that the config files cannot go with the agent, and that the agent still runs on this computer. We tested this with graphrt 0.12.1: a bundle's config and SQL assets are not unpacked on the online runtime. SQL written inline in the workflow is kept and can run online. A DuckDB step online also needs the server's `DUCKDB_ALLOWED_DIRS` set, otherwise it asks for setup, even for SQL without a file. We have not looked at that on the Desktop side. (#312)
+- **Studio (not the desktop app)**: the Source tab buttons for editing and exporting are hidden for a viewer. The Studio server also refuses to save a file or export a project unless the person is an operator or an owner. This is for Studio only, not the desktop app. (#318)
 
 ## [0.3.4] - 2026-12-04
 
