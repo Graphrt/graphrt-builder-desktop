@@ -31,6 +31,7 @@ const KEY_AUTO_DOWNLOAD_UPDATES: &str = "app.auto_download_updates";
 const KEY_AUTO_UPDATE_PLUGINS: &str = "app.auto_update_plugins";
 const KEY_DEVELOPER_MODE: &str = "app.developer_mode";
 const KEY_LANGUAGE: &str = "app.language";
+const KEY_PLUGIN_SEARCH: &str = "app.plugin_search_enabled";
 
 /// Stored value of [`AppSettings::run_history_retention_days`] = `None`.
 const RETENTION_FOREVER: &str = "forever";
@@ -83,6 +84,9 @@ pub struct AppSettings {
     /// UI language (`en` / `id`). `None` until the frontend stores the system language on
     /// first launch; saving `None` keeps the stored value, so an older frontend cannot clear it.
     pub language: Option<UiLanguage>,
+    /// Let the builder find plugins through the marketplace service (a shortened version of the
+    /// request is sent, see `plugins::plugin_search`). Off: it matches words on this computer.
+    pub plugin_search_enabled: bool,
 }
 
 impl Default for AppSettings {
@@ -105,6 +109,7 @@ impl Default for AppSettings {
             run_limits: RunLimitsSettings::default(),
             developer_mode: false,
             language: None,
+            plugin_search_enabled: true,
         }
     }
 }
@@ -132,6 +137,7 @@ impl AppSettings {
             run_limits: RunLimitsSettings::load(db)?,
             developer_mode: read_flag(db, KEY_DEVELOPER_MODE, defaults.developer_mode)?,
             language: read_language(db)?,
+            plugin_search_enabled: read_flag(db, KEY_PLUGIN_SEARCH, defaults.plugin_search_enabled)?,
         })
     }
 
@@ -167,6 +173,7 @@ impl AppSettings {
             (KEY_AUTO_DOWNLOAD_UPDATES, self.auto_download_updates),
             (KEY_AUTO_UPDATE_PLUGINS, self.auto_update_plugins),
             (KEY_DEVELOPER_MODE, self.developer_mode),
+            (KEY_PLUGIN_SEARCH, self.plugin_search_enabled),
         ];
         for (key, value) in flags {
             db.set_setting(key, if value { "true" } else { "false" })?;
@@ -256,6 +263,7 @@ mod tests {
     fn fresh_database_has_the_defaults() {
         let settings = AppSettings::load(&test_database()).unwrap();
         assert_eq!(settings, AppSettings::default());
+        assert!(settings.plugin_search_enabled, "the marketplace search is on until the person turns it off");
         assert!(!settings.open_at_login);
         assert!(settings.show_in_menu_bar && settings.notify_on_approval && settings.notify_on_failure);
         assert_eq!(settings.missed_run_default_policy, MissedRunPolicy::RunOnce);
@@ -281,6 +289,7 @@ mod tests {
             run_limits: RunLimitsSettings { max_parallel_steps: 8, ..RunLimitsSettings::default() },
             developer_mode: true,
             language: Some(UiLanguage::Id),
+            plugin_search_enabled: false,
         };
         changed.save(&database).unwrap();
         assert_eq!(AppSettings::load(&database).unwrap(), changed);

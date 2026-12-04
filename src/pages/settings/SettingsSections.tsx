@@ -118,7 +118,7 @@ interface PrivacySectionProps extends SectionProps {
   onDataDeleted: () => void
 }
 
-/** Privacy and data group: data folder, run history retention, crash reports, export and delete. */
+/** Privacy and data group: data folder, run history retention, plugin search, crash reports, export and delete. */
 export function PrivacySection({ appSettings, updateAppSetting, appInfo, onDataDeleted }: PrivacySectionProps) {
   const t = useT().settings
   const [folderAction, setFolderAction] = useState<FolderActionState>({ kind: 'idle' })
@@ -151,6 +151,14 @@ export function PrivacySection({ appSettings, updateAppSetting, appInfo, onDataD
           value={describeRetention(appSettings.runHistoryRetentionDays)}
           options={listRetentionLabels(appSettings.runHistoryRetentionDays)}
           onSelect={(label) => void updateAppSetting('runHistoryRetentionDays', findRetentionDays(label, appSettings.runHistoryRetentionDays))}
+        />
+      )}
+      {appSettings && (
+        <ToggleRow
+          title={t.pluginSearch}
+          description={t.pluginSearchHint}
+          isChecked={appSettings.pluginSearchEnabled}
+          onToggle={(isChecked) => void updateAppSetting('pluginSearchEnabled', isChecked)}
         />
       )}
       <CrashReportsPanel />

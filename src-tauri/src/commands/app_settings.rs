@@ -33,6 +33,7 @@ pub fn update_app_settings(
     let previous_retention = AppSettings::load_or_default(&state.db).run_history_retention_days;
     settings.save(&state.db)?;
     desktop_integration::apply_settings(&app_handle, &settings);
+    state.plugins.set_plugin_search_enabled(settings.plugin_search_enabled);
     if settings.run_history_retention_days != previous_retention {
         match settings.prune_run_history(&state.db) {
             Ok(deleted_count) => log::info!("pruned {deleted_count} run events after the retention changed"),
@@ -94,6 +95,7 @@ pub async fn delete_all_data(
     }
     let summary = data::delete_all_data(&state.db, &state.credentials, remove_keychain_items)?;
     desktop_integration::apply_settings(&app_handle, &AppSettings::default());
+    state.plugins.set_plugin_search_enabled(AppSettings::default().plugin_search_enabled);
     // The MCP server list was a setting: new runs must not see the deleted servers.
     crate::mcp::publish(Vec::new());
     Ok(summary)

@@ -48,6 +48,11 @@ export interface AppSettings {
    * keeps the stored language.
    */
   language: Locale | null
+  /**
+   * Let the builder find plugins through the Graphrt marketplace, which gets a shortened version
+   * of the request. Off: it matches words on this computer and sends nothing.
+   */
+  pluginSearchEnabled: boolean
 }
 
 /**

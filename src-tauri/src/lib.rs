@@ -618,6 +618,8 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
     );
     plugins.activate_installed();
     plugins.publish_search();
+    // The person's choice about the marketplace plugin search, before the first build can ask.
+    plugins.set_plugin_search_enabled(desktop::app_settings::AppSettings::load_or_default(&db).plugin_search_enabled);
     let whatsapp_web =
         Arc::new(conversations::channels::whatsapp_web::WhatsAppWebService::new(db.clone(), plugins.clone()));
     let whatsapp_online = Arc::new(conversations::channels::whatsapp_online::WhatsAppOnlineService::new(

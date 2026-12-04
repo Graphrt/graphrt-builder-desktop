@@ -194,4 +194,15 @@ describe('SettingsPage', () => {
     await waitFor(() => expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ autoUpdatePlugins: false })))
     expect((await sampleAppSettingsBackend.getAppSettings()).autoUpdatePlugins).toBe(false)
   })
+
+  it('switches the marketplace plugin search off under Privacy and data', async () => {
+    const updateSpy = vi.spyOn(sampleAppSettingsBackend, 'updateAppSettings')
+    renderSettingsPage()
+    const toggle = await screen.findByRole('checkbox', { name: /Find plugins with the Graphrt marketplace/ })
+    expect(toggle).toBeChecked()
+    expect(screen.getByText(/up to 300 characters/)).toBeInTheDocument()
+    fireEvent.click(toggle)
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ pluginSearchEnabled: false })))
+    expect((await sampleAppSettingsBackend.getAppSettings()).pluginSearchEnabled).toBe(false)
+  })
 })
