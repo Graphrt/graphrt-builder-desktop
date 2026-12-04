@@ -66,6 +66,8 @@ mod needs;
 mod plugin_steps;
 mod project_note;
 #[cfg(test)]
+mod project_revision_tests;
+#[cfg(test)]
 mod project_tests;
 mod prompt;
 mod repair;
@@ -159,6 +161,9 @@ pub struct RevisionResult {
     pub changed_step_ids: Vec<String>,
     /// The model's own opening words about the change; may be empty.
     pub explanation: String,
+    /// The files of the agent's project the change touched (empty for an agent that is one document).
+    #[serde(default)]
+    pub changed_files: Vec<crate::projects::built::ChangedFile>,
 }
 
 /// Progress callback shared by the builder functions.
@@ -482,7 +487,9 @@ pub(crate) async fn revise_agent_with_model(
     // Hand edits in the Nodes view wait while this revision runs (released on every return).
     let _edit_guard = edit_lock::begin_builder_edit(agent_id);
     report(on_progress, BuildStage::Understanding, "Understanding the change");
-    let agent = db.get_agent(agent_id)?;
+    // A file of the project folder edited by hand since the last look is read first (a new
+    // version), so the change starts from what the folder says.
+    let agent = crate::projects::built::fresh(db, db.get_agent(agent_id)?);
     let before = current_summary(&agent);
     let messages = db.list_builder_messages(agent_id)?;
     let recent_chat = intent::recent_chat_note(&messages);
@@ -521,6 +528,12 @@ pub(crate) async fn revise_agent_with_model(
         save_brief_if_changed(db, agent_id, &brief_before, &brief);
         return Ok(answered(agent, intent::answer_text(&reply), change_language));
     }
+    // A project whose document is too large to send to the model in one go is changed in its files.
+    if let Some(folder) = crate::projects::built::too_large_for_chat(db, &agent) {
+        save_brief_if_changed(db, agent_id, &brief_before, &brief);
+        let note = project_note::too_large_note(&folder, agent.flow_yaml.len() / 1024, change_language);
+        return Ok(answered(agent, note, change_language));
+    }
     // A change that names input data without a source asks for it first (once) and changes nothing.
     if let Some(question) =
         data_source::revision_question(instruction, &agent.description, &earlier_replies, change_language)
@@ -530,6 +543,7 @@ pub(crate) async fn revise_agent_with_model(
             summary: data_source::waiting_summary(change_language).to_owned(),
             changed_step_ids: Vec::new(),
             explanation: question,
+            changed_files: Vec::new(),
         });
     }
     // The answer to that question decides the first step.
@@ -698,8 +712,17 @@ pub(crate) async fn revise_agent_with_model(
     let schedule_sentence = schedule_change::sentence(&applied_schedule, change_language);
     let draft_explanation = schedule_change::explanation_with(&draft.explanation, &applied_schedule, change_language);
     // What the reply says about approvals, steps and names asked to add is what the document holds.
+    // The files of the project the change touches, for the claims, the summary and the reply.
+    let changed_files = match crate::projects::built::changed_files(db, agent_id, &draft.flow_yaml) {
+        Ok(files) => files,
+        Err(error) => {
+            log::warn!("could not compare the project files of agent {agent_id}: {error}");
+            None
+        }
+    };
     let claims =
-        reply_claims::ChangeFacts::of_change(&before, &draft.summary, &agent.flow_yaml, &draft.flow_yaml, instruction);
+        reply_claims::ChangeFacts::of_change(&before, &draft.summary, &agent.flow_yaml, &draft.flow_yaml, instruction)
+            .with_files(changed_files.as_deref());
     let draft_explanation = reply_claims::explanation_matching(&draft_explanation, &claims, change_language);
     let explanation = if brief_note.is_empty() {
         draft_explanation
@@ -715,11 +738,35 @@ pub(crate) async fn revise_agent_with_model(
             Some(_) => (schedule_change::summary(&applied_schedule, change_language), db.get_agent(agent_id)?),
             None => (intent::answered_summary(change_language).to_owned(), agent),
         };
-        return Ok(RevisionResult { agent, summary, changed_step_ids: Vec::new(), explanation });
+        return Ok(RevisionResult {
+            agent,
+            summary,
+            changed_step_ids: Vec::new(),
+            explanation,
+            changed_files: Vec::new(),
+        });
     }
     let changes = diff::compare_flows(&before, &draft.summary);
-    let updated_agent = db.update_agent_flow(agent_id, &draft.flow_yaml, &changes.summary)?;
+    let files = changed_files.unwrap_or_default();
+    let version_summary = match files.is_empty() {
+        true => changes.summary.clone(),
+        false => format!("{}. {}", changes.summary, project_note::files_summary(&files)),
+    };
+    let updated_agent = db.update_agent_flow(agent_id, &draft.flow_yaml, &version_summary)?;
     save_brief_if_changed(db, agent_id, &brief_before, &brief);
+    // The project folder says what the new version says, now and not at the next run.
+    let sync = crate::projects::built::sync_after_save(db, &updated_agent);
+    let explanation = match (sync, files.is_empty()) {
+        (crate::projects::built::Sync::Conflict, _) => {
+            format!("{}\n{}", explanation.trim_end(), project_note::conflict_note(change_language)).trim().to_owned()
+        }
+        (_, false) => {
+            format!("{} {}", as_sentence(&explanation), project_note::changed_files_sentence(&files, change_language))
+                .trim()
+                .to_owned()
+        }
+        _ => explanation,
+    };
     report(on_progress, BuildStage::Done, &with_plugin_note("Your change is ready", &draft.flow_yaml));
     // A saved schedule that is not the one asked for is said out loud, never silently kept.
     let schedule_request = format!("{instruction}\n{}", agent.description);
@@ -729,9 +776,10 @@ pub(crate) async fn revise_agent_with_model(
     };
     Ok(RevisionResult {
         agent: updated_agent,
-        summary: changes.summary,
+        summary: version_summary,
         changed_step_ids: changes.changed_step_ids,
         explanation,
+        changed_files: files,
     })
 }
 
@@ -760,6 +808,7 @@ fn answered(agent: Agent, answer: String, language: language::Language) -> Revis
         summary: intent::answered_summary(language).to_owned(),
         changed_step_ids: Vec::new(),
         explanation: answer,
+        changed_files: Vec::new(),
     }
 }
 

@@ -10,12 +10,12 @@ use super::*;
 
 const SIMPLE_ANSWER: &str = include_str!("../../fixtures/flows/simple_answer.yaml");
 
-fn report_draft() -> String {
+pub(super) fn report_draft() -> String {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/agent_builder/config_split/fixtures");
     let name = std::fs::read_dir(&folder)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with("p2-eval2-gpt-5-4-mini-t4-56848d"))
+        .filter(|name| name.starts_with("p2-eval2-gpt-5-4-mini-t2-9031cb"))
         .min()
         .unwrap();
     std::fs::read_to_string(folder.join(name)).unwrap()
@@ -41,12 +41,12 @@ async fn build(db: &Database, yaml: &str, job: &str, data: Option<&Path>) -> Age
 
 /// The catalog with the report plugins (`duckdb`, `excel-csv`...) published for one test, so a
 /// report draft is checked as in the app.
-struct PublishedCatalog {
+pub(super) struct PublishedCatalog {
     _lock: tokio::sync::MutexGuard<'static, ()>,
 }
 
 impl PublishedCatalog {
-    async fn publish() -> Self {
+    pub(super) async fn publish() -> Self {
         let lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
         crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::report_catalog())));
         Self { _lock: lock }

@@ -11,7 +11,7 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ### Added
 
-- **Report agents come with their files**: when the builder makes an agent with long SQL or long instructions for the model, it keeps them in separate files (`metrics/*.sql`, `rules/*.md`) next to the workflow, the way a project made with the `graphrt` CLI does, and says so in its first reply. The Source tab lists the files (read only). Small agents stay one document. Chat changes still work as before.
+- **Report agents come with their files**: when the builder makes an agent with long SQL or long instructions for the model, it keeps them in separate files (`metrics/*.sql`, `rules/*.md`) next to the workflow, the way a project made with the `graphrt` CLI does, and says so in its first reply. The Source tab lists the files (read only). Small agents stay one document. A chat change now names the files it touched (in the reply and in the version history), writes them to the project folder at once, and Undo and Redo bring the files back too.
 
 ## [0.3.4] - 2026-12-04
 

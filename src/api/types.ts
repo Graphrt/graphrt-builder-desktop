@@ -339,6 +339,8 @@ export interface RevisionResult {
   changedStepIds: string[]
   /** The model's own words about the change ("I replaced the Maps search with…"); may be empty. */
   explanation: string
+  /** The files of the agent's project the change touched; absent or empty for an agent that is one document. */
+  changedFiles?: { path: string; change: 'added' | 'changed' | 'removed' }[]
 }
 
 /**

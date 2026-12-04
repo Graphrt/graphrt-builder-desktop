@@ -184,6 +184,7 @@ pub(super) fn recent_chat_note(messages: &[BuilderMessage]) -> Option<String> {
                     ("Builder", message.explanation.as_deref().filter(|text| !text.trim().is_empty())?)
                 }
             };
+            let text = super::project_note::without_file_sentences(text);
             let text: String =
                 text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_MESSAGE_CHARS).collect();
             Some(format!("{who}: {text}"))

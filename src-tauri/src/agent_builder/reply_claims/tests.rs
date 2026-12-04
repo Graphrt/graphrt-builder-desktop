@@ -103,3 +103,46 @@ fn removed_or_added_steps_are_claimed_only_when_there_were_some() {
     let said = "I removed a step.";
     assert_eq!(explanation_matching(said, &trimmed, English), said);
 }
+
+fn file(path: &str, change: crate::projects::built::FileChange) -> crate::projects::built::ChangedFile {
+    crate::projects::built::ChangedFile { path: path.to_owned(), change }
+}
+
+fn with_files(files: Option<Vec<crate::projects::built::ChangedFile>>) -> ChangeFacts {
+    let base = facts(WITHOUT_APPROVAL, WITHOUT_APPROVAL, "x");
+    base.with_files(files.as_deref())
+}
+
+#[test]
+fn a_sentence_that_names_a_file_the_change_did_not_touch_is_replaced_by_the_files_that_changed() {
+    use crate::projects::built::FileChange::Changed;
+    let facts = with_files(Some(vec![file("rules/write-system.md", Changed)]));
+    let reply = "I rewrote the query in metrics/by_country.sql. The tone is shorter now.";
+    let out = explanation_matching(reply, &facts, Language::English);
+    assert!(!out.contains("metrics/by_country.sql"), "{out}");
+    assert!(out.contains("The tone is shorter now."));
+    assert!(out.contains("Files changed: rules/write-system.md (changed)."), "{out}");
+    // A sentence that names the file that did change is kept.
+    let kept = explanation_matching("I updated rules/write-system.md.", &facts, Language::English);
+    assert_eq!(kept, "I updated rules/write-system.md.");
+}
+
+#[test]
+fn a_sentence_that_says_a_file_changed_when_no_file_did_is_replaced() {
+    let facts = with_files(Some(Vec::new()));
+    let out = explanation_matching("I updated the file with the rules. Anything else?", &facts, Language::English);
+    assert!(!out.contains("updated the file"), "{out}");
+    assert!(out.contains("No file was changed."), "{out}");
+    let id = explanation_matching("Saya mengubah berkas aturan.", &facts, Language::Indonesian);
+    assert_eq!(id, "Tidak ada berkas yang diubah.");
+    // A vague sentence is kept when some file did change.
+    let some = with_files(Some(vec![file("metrics/a.sql", crate::projects::built::FileChange::Changed)]));
+    assert_eq!(explanation_matching("I updated the files.", &some, Language::English), "I updated the files.");
+}
+
+#[test]
+fn an_agent_that_is_one_document_has_no_file_claims_to_check() {
+    let facts = with_files(None);
+    let reply = "I updated metrics/a.sql and the file with the rules.";
+    assert_eq!(explanation_matching(reply, &facts, Language::English), reply);
+}
