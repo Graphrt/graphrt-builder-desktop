@@ -77,6 +77,7 @@ mod report_job;
 #[cfg(test)]
 mod revision_trial_tests;
 mod rule_facts;
+mod rule_stop;
 mod saved_files;
 mod schedule_change;
 mod shape;
@@ -84,6 +85,7 @@ mod sql_always_true;
 mod sql_bind;
 mod sql_checks;
 mod sql_help;
+mod step_outputs;
 pub mod stop;
 #[cfg(test)]
 mod tests;
@@ -932,6 +934,8 @@ async fn draft_until_valid(
         let flow_yaml = file_inputs::name_file_input_types(flow_yaml);
         // `row_format: object` and a column both hashed and dropped are mended without a repair round.
         let flow_yaml = plugin_steps::tidy(flow_yaml);
+        // A rule that guards empty facts stops the run, whatever the model wrote for `on_fail`.
+        let flow_yaml = rule_stop::stop_on_empty_facts(flow_yaml);
         // The query that splits a sheet of blocks is the same for every such sheet: the app writes it.
         let flow_yaml = input_files::mend_sheet_inputs(flow_yaml, files);
         let flow_yaml = block_queries::set_header_rows(flow_yaml, files);
@@ -1287,6 +1291,8 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         block_checks::block_facts_not_in_the_narrative(flow_yaml),
         sql_checks::facts_without_pii_check(flow_yaml),
         sql_checks::facts_without_error_rule(flow_yaml),
+        step_outputs::reads_of_missing_sql_output(flow_yaml),
+        rule_stop::mixed_error_rules_problem(flow_yaml),
         rule_facts::rule_reads_missing_fact(flow_yaml),
         cross_source::rule_compares_one_source(flow_yaml),
     ]

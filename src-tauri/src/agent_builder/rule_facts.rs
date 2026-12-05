@@ -79,7 +79,7 @@ fn listed(keys: &BTreeSet<String>) -> String {
 
 /// The keys of the object literal the closing SQL selects (`SELECT { 'a': ..., 'b': ... } AS facts`),
 /// the top level of the first `{ }` outside strings. `None` when there is no such literal, or no key.
-fn object_keys(sql: &str) -> Option<BTreeSet<String>> {
+pub(super) fn object_keys(sql: &str) -> Option<BTreeSet<String>> {
     let chars: Vec<char> = sql.chars().collect();
     let mut keys = BTreeSet::new();
     let (mut depth, mut seen_object, mut at) = (0_usize, false, 0);

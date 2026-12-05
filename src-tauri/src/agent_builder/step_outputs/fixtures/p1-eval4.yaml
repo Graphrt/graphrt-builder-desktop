@@ -1,0 +1,361 @@
+version: "1"
+name: laporan-crm-aurora
+description: >-
+  Membuat report CRM bulanan Aurora Run per negara dan per segmen, mengecek
+  angka, lalu menyiapkan deck dan ringkasan temuan untuk disetujui dulu.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Bulan laporan (YYYY-MM)
+    - variable: crm_summary_file
+      type: file
+      required: true
+      label: File Excel ringkasan CRM per negara
+    - variable: segment_campaign_file
+      type: file
+      required: true
+      label: File Excel performa segmen dan campaign
+    - variable: raw_transactions_file
+      type: file
+      required: true
+      label: Export transaksi mentah (CSV)
+    - variable: sku_file
+      type: file
+      required: true
+      label: File SKU Parquet
+    - variable: last_month_deck
+      type: file
+      required: true
+      label: Deck PowerPoint bulan lalu
+  - id: read_crm_summary
+    type: excel-csv.extract_blocks
+    title: Baca ringkasan CRM
+    input: uploads/{{#start.crm_summary_file#}}
+    sheet: summary not welcom
+    name_from: first_value
+    digest: true
+  - id: read_segment_summary
+    type: excel-csv.read
+    title: Baca ringkasan segmen
+    input: uploads/{{#start.segment_campaign_file#}}
+    sheet: Segment Summary Collab
+    header_row: 1
+    max_rows: 500
+  - id: read_uplift_summary
+    type: excel-csv.read
+    title: Baca uplift summary
+    input: uploads/{{#start.segment_campaign_file#}}
+    sheet: Uplift Summary
+    header_row: 1
+    max_rows: 100
+  - id: counts
+    type: duckdb.query
+    title: Hitung angka dari transaksi
+    tables:
+      raw:
+        path: uploads/{{#start.raw_transactions_file#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+        drop_columns: []
+      sku:
+        path: uploads/{{#start.sku_file#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        drop_columns: []
+      seg:
+        rows: "{{#read_segment_summary.data.rows#}}"
+      uplift:
+        rows: "{{#read_uplift_summary.data.rows#}}"
+    params:
+      month: "{{#start.month#}}"
+    queries:
+    - name: country_counts
+      sql: |-
+        SELECT Country AS country,
+               count(*) AS trx_rows,
+               round(sum(CASE WHEN Email_delivered THEN 1 ELSE 0 END), 0) AS email_count,
+               round(sum(CASE WHEN Automation_wa OR WA_camp_delivered THEN 1 ELSE 0 END), 0) AS wa_count,
+               round(sum(CASE WHEN CRM THEN 1 ELSE 0 END), 0) AS crm_count,
+               round(sum(GMV), 2) AS gmv,
+               round(sum(QTY), 0) AS qty
+        FROM raw WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month GROUP BY Country
+    - name: country_check
+      sql: |-
+        SELECT country,
+               trx_rows,
+               email_count,
+               wa_count,
+               crm_count,
+               (email_count + wa_count) AS email_wa_total,
+               round((email_count + wa_count) - crm_count, 0) AS diff
+        FROM country_counts
+    - name: segment_rollup
+      sql: |-
+        SELECT COALESCE("DF Segment", Segment) AS segment,
+               count(*) AS rows_count,
+               round(sum("Unique Recipient"), 0) AS recipients,
+               round(sum("Unique Open"), 0) AS opens,
+               round(sum("Unique Click"), 0) AS clicks,
+               round(sum("TRX Delivery"), 0) AS trx_delivery,
+               round(sum("New Customers"), 0) AS new_customers,
+               round(sum("Existing Customers"), 0) AS existing_customers
+        FROM seg GROUP BY COALESCE("DF Segment", Segment)
+    - name: uplift_rollup
+      sql: |-
+        SELECT Type AS type,
+               round(sum("Total TRX"), 0) AS total_trx,
+               round(sum("Total Unique Customer"), 0) AS total_unique_customer,
+               round(sum("Total GMV"), 2) AS total_gmv,
+               round(sum("Total QTY"), 0) AS total_qty,
+               round(sum("Total Recipients"), 0) AS total_recipients
+        FROM uplift GROUP BY Type
+    sql: |-
+      SELECT {
+        'month': $month,
+        'countries': (SELECT list({
+          'country': country,
+          'trx_rows': trx_rows,
+          'email_count': email_count,
+          'wa_count': wa_count,
+          'crm_count': crm_count,
+          'email_wa_total': email_wa_total,
+          'diff': diff
+        } ORDER BY country) FROM country_check),
+        'segments': (SELECT list({
+          'segment': segment,
+          'recipients': recipients,
+          'opens': opens,
+          'clicks': clicks,
+          'trx_delivery': trx_delivery,
+          'new_customers': new_customers,
+          'existing_customers': existing_customers
+        } ORDER BY segment) FROM segment_rollup),
+        'uplift_types': (SELECT list({
+          'type': type,
+          'total_trx': total_trx,
+          'total_unique_customer': total_unique_customer,
+          'total_gmv': total_gmv,
+          'total_qty': total_qty,
+          'total_recipients': total_recipients
+        } ORDER BY type) FROM uplift_rollup),
+        'total_crm': (SELECT sum(crm_count) FROM country_check),
+        'total_email': (SELECT sum(email_count) FROM country_check),
+        'total_wa': (SELECT sum(wa_count) FROM country_check)
+      } AS facts
+  - id: crm_check
+    type: text-check
+    title: Cek ringkasan CRM
+    text:
+    - read_crm_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: counts_check
+    type: text-check
+    title: Cek data sensitif
+    text:
+    - counts
+    - data
+    - value
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: qc
+    type: rule-check
+    title: Cek angka dan kelengkapan
+    values:
+      facts:
+      - counts
+      - data
+      - value
+    rules:
+    - id: no_country
+      when: facts.countries | length == 0
+      severity: error
+      message: Data negara kosong. Tolong periksa file transaksi dan bulan yang dipilih.
+    - id: mismatch_total
+      when: facts.total_email + facts.total_wa != facts.total_crm
+      severity: error
+      message: Total Email + WA tidak sama dengan total CRM.
+    - id: empty_country
+      for_each: facts.countries
+      when: item.trx_rows == 0 or item.crm_count == 0
+      severity: error
+      section: "{{ item.country }}"
+      message: Negara {{ item.country }} kosong atau aneh.
+    - id: negative_diff
+      for_each: facts.countries
+      when: item.diff != 0
+      severity: warning
+      section: "{{ item.country }}"
+      message: Selisih angka di {{ item.country }} adalah {{ item.diff }}.
+    on_fail: output
+  - id: draft_narrative
+    type: llm
+    title: Tulis narasi
+    model:
+      provider: azure-openai
+      name: gpt-5.4-mini
+    prompt_template:
+    - role: system
+      text: >-
+        Tulis report CRM bulanan dalam Bahasa Inggris. Gunakan hanya angka dari facts.
+        Buat bagian per negara dan per segmen. Gaya singkat dan yakin. Tiap klaim harus
+        menyebut angkanya. Jangan pakai titik koma. Tutup tiap bagian dengan satu kalimat
+        saran konkret. Jika angka atau data negara tidak ada atau aneh, katakan saja
+        datanya tidak cukup dan jangan menebak. {{#context#}}
+    - role: user
+      text: |-
+        Bulan: {{#start.month#}}
+        CRM blocks:
+        {{#read_crm_summary.data#}}
+        Facts:
+        {{#counts.data.value#}}
+
+        Tulis satu entri untuk setiap nama ini, sesuai urutan, tidak ada yang terlewat, dengan angka utamanya seperti tertulis di fakta: {{#read_crm_summary.data.names#}}
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+              required:
+              - title
+              - status
+          countries_count:
+            type: number
+          segments_count:
+            type: number
+        required:
+        - summary
+        - items
+        - countries_count
+        - segments_count
+    grounding:
+      facts:
+      - - read_crm_summary
+        - data
+        - facts
+      - - counts
+        - data
+        - value
+      check: numbers
+      on_fail: output
+  - id: fill_deck
+    type: pptx-template.fill
+    title: Isi deck bulan ini
+    template: uploads/{{#start.last_month_deck#}}
+    values:
+      month: "{{#start.month#}}"
+      summary: "{{#draft_narrative.structured_output.summary#}}"
+      items: "{{#draft_narrative.structured_output.items#}}"
+      country_count: "{{#draft_narrative.structured_output.countries_count#}}"
+      segment_count: "{{#draft_narrative.structured_output.segments_count#}}"
+    output_name: aurora-mbr-{{#start.month#}}.pptx
+  - id: approve
+    type: human-input
+    title: Setujui sebelum dikirim
+    prompt: |-
+      Ini draf deck dan laporan temuan. Lanjutkan pengiriman atau simpan saja?
+
+      Deck: {{#fill_deck.data.deck#}}
+      Ringkasan: {{#draft_narrative.structured_output.summary#}}
+    actions:
+    - id: send
+      title: Setujui
+    - id: skip
+      title: Jangan kirim
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - draft_narrative
+      - structured_output
+      - summary
+    - variable: items
+      value_selector:
+      - draft_narrative
+      - structured_output
+      - items
+    - variable: countries_count
+      value_selector:
+      - draft_narrative
+      - structured_output
+      - countries_count
+    - variable: segments_count
+      value_selector:
+      - draft_narrative
+      - structured_output
+      - segments_count
+    - variable: deck
+      value_selector:
+      - fill_deck
+      - data
+      - deck
+    - variable: qc_flags
+      value_selector:
+      - qc
+      - flags
+    - variable: unsupported_numbers
+      value_selector:
+      - draft_narrative
+      - unsupported
+  edges:
+  - source: start
+    target: read_crm_summary
+  - source: read_crm_summary
+    target: crm_check
+  - source: crm_check
+    target: read_segment_summary
+  - source: read_segment_summary
+    target: read_uplift_summary
+  - source: read_uplift_summary
+    target: counts
+  - source: counts
+    target: counts_check
+  - source: counts_check
+    target: qc
+  - source: qc
+    target: draft_narrative
+  - source: draft_narrative
+    target: fill_deck
+  - source: fill_deck
+    target: approve
+  - source: approve
+    target: end
+    handle: skip
+  - source: approve
+    target: end
+    handle: send

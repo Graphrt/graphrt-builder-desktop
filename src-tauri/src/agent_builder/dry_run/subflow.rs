@@ -145,6 +145,10 @@ pub(super) fn deterministic(flow_yaml: &str) -> Option<Subflow> {
             if kind_of(&node) == "start" {
                 node["variables"] = Json::Array(variables.clone());
             }
+            // The trial wants the flags a rule raises, not a failed step that hides which rule it was.
+            if kind_of(&node) == "rule-check" {
+                node["on_fail"] = json!("output");
+            }
             node
         })
         .collect();
