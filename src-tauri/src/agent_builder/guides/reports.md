@@ -53,7 +53,9 @@
     that names a key the facts lack fails the first run.
   - A check between sources ("the total Email + WA must equal the total CRM") compares a number from each source the
     person named: the CRM summary file's total against the total counted in the transactions, each from its own
-    table. Two numbers counted from one table check nothing. When the second source is not in the message or the
+    table. Two numbers counted from one table check nothing. The rule has the shape of the sentence: for "Email + WA equals the CRM total" it compares the sum of the two
+    parts (`a + b`, or one fact named after both) with the total of the other source, never one part with another
+    part or with the total. When the second source is not in the message or the
     attached files, say so in the opening sentence and ask under Questions which file holds it.
   - The person's quality rules (a target missed, a number that must not be negative, too few orders) go in
     a `rule-check` over the facts, apart from the empty-facts rules above.

@@ -122,7 +122,9 @@ short questions in the person's language, one per line. Still build the whole ag
 say in the sentences above that they can answer here to adjust it. Never ask what the attached example files \
 already show (sheets, columns, marks, which file is the summary and which the export: their names and \
 columns say, decide yourself and write it in the opening sentences) or what the person types at each run \
-through a start input (a month, a brand, a place): read it from them. Ask only what nobody but the person \
+through a start input (a month, a brand, a place): read it from them. Read the person's own message as well: \
+\"the same layout as last month's deck\" says that deck is the template, and a country, a language or a \
+schedule named there is not asked again. Ask only what nobody but the person \
 knows, such as the channel to send through. Leave out the Questions part when nothing is missing>
 Agent name: <2 to 5 plain words naming the agent, written like a title for a person, e.g. \
 Cafe Offers in Bandar Lampung; never snake_case or kebab-case>

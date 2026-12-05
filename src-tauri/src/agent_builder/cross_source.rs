@@ -342,23 +342,63 @@ fn entries(sql: &str) -> Vec<(String, String)> {
     found
 }
 
+/// A fact a rule reads: `facts.total_wa` (key `total_wa`) or `facts.raw_totals.total_wa` (key
+/// `raw_totals`, field `total_wa` of the object that fact is).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FactPath {
+    alias: String,
+    key: String,
+    field: Option<String>,
+}
+
+impl FactPath {
+    fn parse(path: &str) -> Option<Self> {
+        let mut parts = path.split('.');
+        let alias = parts.next()?.to_owned();
+        let key = parts.next()?.to_owned();
+        Some(FactPath { alias, key, field: parts.next().map(str::to_owned) })
+    }
+
+    /// The name that tells what the number is: the field when the fact is an object.
+    fn name(&self) -> &str {
+        self.field.as_deref().unwrap_or(&self.key)
+    }
+
+    fn written(&self) -> String {
+        match &self.field {
+            Some(field) => format!("{}.{}.{field}", self.alias, self.key),
+            None => format!("{}.{}", self.alias, self.key),
+        }
+    }
+}
+
+/// The comparisons `a.b(.c) != a.b(.c)` of a rule's `when`, in order.
+fn comparisons(when: &str) -> Vec<(FactPath, FactPath)> {
+    let Ok(comparison) = Regex::new(r"\b(\w+(?:\.\w+)+)\s*(?:!=|==|<>|=)\s*(\w+(?:\.\w+)+)") else {
+        return Vec::new();
+    };
+    comparison
+        .captures_iter(when)
+        .filter_map(|capture| Some((FactPath::parse(&capture[1])?, FactPath::parse(&capture[2])?)))
+        .collect()
+}
+
 /// The problem to send back when a rule compares two facts that come from one table; `None`
 /// otherwise, also when the sources cannot be told.
 pub(super) fn rule_compares_one_source(flow_yaml: &str) -> Option<String> {
     let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
     let nodes = document.pointer("/graph/nodes")?.as_array()?;
-    let comparison = Regex::new(r"\b(\w+)\.(\w+)\s*(?:!=|==|<>|=)\s*(\w+)\.(\w+)\b").ok()?;
     let mut problems = Vec::new();
     for rule_check in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("rule-check")) {
         let Some(values) = rule_check.get("values").and_then(Json::as_object) else { continue };
         for rule in rule_check.get("rules").and_then(Json::as_array).into_iter().flatten() {
             let Some(when) = rule.get("when").and_then(Json::as_str) else { continue };
-            for capture in comparison.captures_iter(when) {
-                let (alias_a, key_a, alias_b, key_b) = (&capture[1], &capture[2], &capture[3], &capture[4]);
-                if alias_a != alias_b || !values.contains_key(alias_a) {
+            for (left, right) in comparisons(when) {
+                if left.alias != right.alias || !values.contains_key(&left.alias) {
                     continue;
                 }
-                let Some(step_id) = values[alias_a].as_array().and_then(|path| path.first()).and_then(Json::as_str)
+                let alias = &left.alias;
+                let Some(step_id) = values[alias].as_array().and_then(|path| path.first()).and_then(Json::as_str)
                 else {
                     continue;
                 };
@@ -371,34 +411,96 @@ pub(super) fn rule_compares_one_source(flow_yaml: &str) -> Option<String> {
                 }
                 let Some(lineage) = Lineage::of(step) else { continue };
                 let facts = entries(step.get("sql").and_then(Json::as_str).unwrap_or_default());
-                let sources_of = |key: &str| -> BTreeSet<String> {
-                    let Some((_, expression)) = facts.iter().find(|(name, _)| name == key) else {
+                let sources_of = |fact: &FactPath| -> BTreeSet<String> {
+                    let Some((_, expression)) = facts.iter().find(|(name, _)| *name == fact.key) else {
                         return BTreeSet::new();
                     };
                     // A fact built from its own subquery (`(SELECT sum(x) FROM country_check)`) reads the
                     // sources of that subquery, not every source of the closing SQL.
                     let own = parse_query(expression);
-                    references(&tokenize(expression))
+                    // A field of an object fact: the expression the field is given by, in that subquery.
+                    let wanted = match &fact.field {
+                        Some(field) => entries(expression)
+                            .into_iter()
+                            .find(|(name, _)| name == field)
+                            .map_or_else(|| expression.clone(), |(_, field_expression)| field_expression),
+                        None => expression.clone(),
+                    };
+                    references(&tokenize(&wanted))
                         .iter()
                         .flat_map(|reference| lineage.fact_column(&own, reference))
                         .collect()
                 };
-                let (a, b) = (sources_of(key_a), sources_of(key_b));
+                let (a, b) = (sources_of(&left), sources_of(&right));
                 if a.len() == 1 && a == b {
                     let table = a.iter().next().cloned().unwrap_or_default();
                     let rule_id = rule.get("id").and_then(Json::as_str).unwrap_or("?");
                     problems.push(format!(
-                        "rule `{rule_id}` compares `{alias_a}.{key_a}` with `{alias_a}.{key_b}`, and both are \
+                        "rule `{rule_id}` compares `{}` with `{}`, and both are \
                          computed from the table `{table}` alone: a check between sources that compares a table \
                          with itself can never fail. Compute the second number from the other source the person \
                          named (its own table, with its own query: a summary sheet a step reads is a table of \
                          this step too, `rows: \"{{{{#<read step>.data.rows#}}}}\"`, `.data.facts` for a blocks step) and compare the two. If the message names no \
                          second source and no attached file holds that number, do not invent one: leave the rule \
                          out, say in your opening sentence that the check could not be made, and ask under \
-                         Questions which file holds the second number"
+                         Questions which file holds the second number",
+                        left.written(),
+                        right.written()
                     ));
                 }
             }
+        }
+    }
+    problems.dedup();
+    (!problems.is_empty()).then(|| problems.join("; "))
+}
+
+/// The parts of a sum a rule's message states: "Total Email + WA does not equal the CRM total" gives
+/// `email` and `wa`.
+fn stated_parts(text: &str) -> Option<(String, String)> {
+    let sum = Regex::new(r"(?i)\b([a-z][a-z0-9_]+)\s*(?:\+|\bplus\b)\s*([a-z][a-z0-9_]+)\b").ok()?;
+    let found = sum.captures(text)?;
+    Some((found[1].to_lowercase(), found[2].to_lowercase()))
+}
+
+/// The problem to send back when a rule says it checks a sum ("Email + WA equals the CRM total")
+/// but its condition compares one part with another part or with the total: the shape of the
+/// check is wrong whatever the sources are. `None` when the condition adds the parts itself, or the
+/// facts it compares name neither part alone.
+pub(super) fn rule_compares_parts_not_their_sum(flow_yaml: &str) -> Option<String> {
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let nodes = document.pointer("/graph/nodes")?.as_array()?;
+    let mut problems = Vec::new();
+    for rule_check in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("rule-check")) {
+        for rule in rule_check.get("rules").and_then(Json::as_array).into_iter().flatten() {
+            let Some(when) = rule.get("when").and_then(Json::as_str) else { continue };
+            let message = rule.get("message").and_then(Json::as_str).unwrap_or_default();
+            let Some((first, second)) = stated_parts(message) else { continue };
+            // The condition adds the parts itself.
+            if when.contains('+') {
+                continue;
+            }
+            let pairs = comparisons(when);
+            let names_one_part = |fact: &FactPath| {
+                let name = fact.name().to_lowercase();
+                name.contains(&first) != name.contains(&second)
+            };
+            let Some((left, right)) = pairs.iter().find(|(left, right)| names_one_part(left) || names_one_part(right))
+            else {
+                continue;
+            };
+            let rule_id = rule.get("id").and_then(Json::as_str).unwrap_or("?");
+            problems.push(format!(
+                "rule `{rule_id}` says it checks the sum \"{message}\" but compares `{}` with `{}`: a part \
+                 against a part or against the total, not the sum of the two parts against the total of the \
+                 other source. Compute the sum of `{first}` and `{second}` (in the SQL as one fact, or `a + b` \
+                 in the condition) and compare it with the total of the other source the person named. If \
+                 the message names no second source and no attached file holds that total, do not invent one: \
+                 leave the rule out, say in your opening sentence that the check could not be made, and ask \
+                 under Questions which file holds the total",
+                left.written(),
+                right.written()
+            ));
         }
     }
     problems.dedup();
@@ -501,5 +603,48 @@ graph:
             problem.contains("the table `raw` alone") && problem.contains("a summary sheet a step reads"),
             "{problem}"
         );
+    }
+
+    /// The draft of the fifth retest (p1): the totals are the fields of one object fact, and the
+    /// rule compares email with WA, then email with the CRM column of the same transactions.
+    const P1_EVAL5: &str = include_str!("eval5_fixtures/p1-eval5.yaml");
+
+    #[test]
+    fn the_fields_of_an_object_fact_are_traced_to_their_table() {
+        let problem = rule_compares_one_source(P1_EVAL5).unwrap();
+        assert!(
+            problem.contains(
+                "rule `mismatch_email_wa` compares `facts.raw_totals.total_email` with `facts.raw_totals.total_wa`"
+            ),
+            "{problem}"
+        );
+        assert!(problem.contains("the table `raw` alone"), "{problem}");
+    }
+
+    #[test]
+    fn a_rule_that_compares_a_part_with_a_part_is_sent_back_for_its_shape() {
+        let problem = rule_compares_parts_not_their_sum(P1_EVAL5).unwrap();
+        assert!(problem.contains("rule `mismatch_email_wa` says it checks the sum"), "{problem}");
+        assert!(problem.contains("Total Email + WA tidak sama dengan total CRM"), "{problem}");
+        assert!(problem.contains("ask") && problem.contains("under Questions which file holds the total"), "{problem}");
+    }
+
+    #[test]
+    fn a_sum_compared_with_a_total_has_the_right_shape() {
+        let adds = P1_EVAL5.replace(
+            "facts.raw_totals.total_email != facts.raw_totals.total_wa or\n        facts.raw_totals.total_email != facts.raw_totals.total_crm",
+            "facts.raw_totals.total_email + facts.raw_totals.total_wa != facts.crm_totals.total_crm",
+        );
+        assert_ne!(adds, P1_EVAL5, "the fixture's condition changed");
+        assert_eq!(rule_compares_parts_not_their_sum(&adds), None);
+        // The sum as one fact, named after both parts, against a total.
+        let one_fact = adds.replace(
+            "facts.raw_totals.total_email + facts.raw_totals.total_wa != facts.crm_totals.total_crm",
+            "facts.raw_totals.email_wa_total != facts.crm_totals.total_crm",
+        );
+        assert_eq!(rule_compares_parts_not_their_sum(&one_fact), None);
+        // A message that states no sum is not judged.
+        let plain = P1_EVAL5.replace("Total Email + WA tidak sama dengan total CRM.", "Totals differ.");
+        assert_eq!(rule_compares_parts_not_their_sum(&plain), None);
     }
 }

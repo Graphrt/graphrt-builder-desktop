@@ -47,6 +47,8 @@ mod draft_audit;
 mod dry_run;
 pub mod edit_lock;
 #[cfg(test)]
+mod eval5_checks_tests;
+#[cfg(test)]
 mod eval5_tests;
 mod example_inputs;
 mod extract;
@@ -67,6 +69,7 @@ mod live_eval;
 pub(crate) mod model_choice;
 mod narrative_lines;
 mod needs;
+mod output_file;
 mod plugin_steps;
 mod project_note;
 #[cfg(test)]
@@ -465,7 +468,8 @@ pub(crate) async fn build_agent_in(
     }
     // What the example files, their names and the run inputs already answer is not asked.
     let known =
-        answered_questions::Known::of(&agent.flow_yaml, file_structure::example_file_names(&request.example_files));
+        answered_questions::Known::of(&agent.flow_yaml, file_structure::example_file_names(&request.example_files))
+            .with_request(description);
     questions = answered_questions::without_answered(questions, &known);
     let app_questions: Vec<String> = channels::fallback_question(&channel_choices, &questions, language)
         .into_iter()
@@ -478,6 +482,8 @@ pub(crate) async fn build_agent_in(
         .map(|files| deck_places::questions(&agent.flow_yaml, &files.files, language))
         .unwrap_or_default();
     questions.splice(0..0, deck_questions);
+    // A file the person asked for that the agent does not make is asked about, not left unsaid.
+    questions.extend(output_file::question(description, &agent.flow_yaml, language));
     questions.truncate(MAX_CHAT_QUESTIONS);
     let explanation = extract::with_questions(&explanation, &questions);
     let explanation = data_source::with_opening_line(&explanation, data_source::opening_line(source, language));
@@ -786,6 +792,11 @@ pub(crate) async fn revise_agent_with_model(
         format!("{} {brief_note}", as_sentence(&draft_explanation)).trim().to_owned()
     };
     let explanation = extract::with_questions(&explanation, &deck_questions);
+    // A file the change asked for that the agent still does not make is asked about.
+    let explanation = extract::with_questions(
+        &explanation,
+        &output_file::question(instruction, &draft.flow_yaml, change_language).into_iter().collect::<Vec<_>>(),
+    );
     if extract::same_document(&draft.flow_yaml, &agent.flow_yaml) {
         save_brief_if_changed(db, agent_id, &brief_before, &brief);
         if brief_note.is_empty() && schedule_sentence.is_none() {
@@ -1345,6 +1356,7 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         rule_facts::rule_reads_missing_fact(flow_yaml),
         cross_source::rule_compares_one_source(flow_yaml),
         deck_places::mismatch_problem(flow_yaml, trust.files),
+        cross_source::rule_compares_parts_not_their_sum(flow_yaml),
         leaked_text::context_without_source(flow_yaml),
     ]
     .into_iter()
