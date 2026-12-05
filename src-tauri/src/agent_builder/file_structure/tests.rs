@@ -321,6 +321,18 @@ fn a_tsv_without_header_gets_numbered_columns() {
 }
 
 #[test]
+fn a_deck_gives_all_its_marks_for_the_check_of_what_the_agent_fills() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("last_month.pptx");
+    write_pptx(&path);
+
+    let marks = super::slides::marks(&path).unwrap();
+
+    assert_eq!(marks, ["{{month}}", "{{list:highlights}}", "{{total}}"]);
+    assert_eq!(super::slides::marks(&dir.path().join("missing.pptx")), None);
+}
+
+#[test]
 fn a_deck_gives_slides_in_order_with_titles_marks_boxes_and_tables() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("last_month.pptx");

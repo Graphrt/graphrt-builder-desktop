@@ -1,0 +1,356 @@
+version: "1"
+name: laporan-crm-aurora-run
+description: >-
+  Membuat laporan CRM bulanan Aurora Run dari tiga sumber data, mengecek angka,
+  lalu menyiapkan deck dan ringkasan untuk disetujui dulu.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Bulan laporan (YYYY-MM)
+    - variable: crm_summary_file
+      type: file
+      required: true
+      label: template-detail-report.xlsx
+    - variable: segment_campaign_file
+      type: file
+      required: true
+      label: monthly-segment-campaign.xlsx
+    - variable: raw_transactions_file
+      type: file
+      required: true
+      label: raw-transactions.csv
+    - variable: sku_file
+      type: file
+      required: true
+      label: sku-2026-10.parquet
+    - variable: last_deck
+      type: file
+      required: true
+      label: aurora-mbr-2026-09.pptx
+    - variable: send_channel
+      type: select
+      required: false
+      label: Saluran kirim
+      options:
+      - WhatsApp Web
+      - WhatsApp Cloud API
+      - Email
+  - id: read_crm_summary
+    type: excel-csv.extract_blocks
+    title: Baca ringkasan CRM
+    input: uploads/{{#start.crm_summary_file#}}
+    sheet: summary not welcom
+    name_from: first_value
+    digest: true
+  - id: read_segment_summary
+    type: excel-csv.read
+    title: Baca ringkasan segmen
+    input: uploads/{{#start.segment_campaign_file#}}
+    sheet: Segment Summary Collab
+    header_row: 1
+  - id: read_uplift_summary
+    type: excel-csv.read
+    title: Baca ringkasan uplift
+    input: uploads/{{#start.segment_campaign_file#}}
+    sheet: Uplift Summary
+    header_row: 1
+  - id: read_sku_file
+    type: duckdb.query
+    title: Baca file SKU
+    tables:
+      sku:
+        path: uploads/{{#start.sku_file#}}
+    sql: SELECT count(*) AS row_count FROM sku
+  - id: raw_numbers
+    type: duckdb.query
+    title: Hitung angka mentah
+    tables:
+      raw:
+        path: uploads/{{#start.raw_transactions_file#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+        drop_columns: []
+      segment:
+        rows: "{{#read_segment_summary.data.rows#}}"
+      uplift:
+        rows: "{{#read_uplift_summary.data.rows#}}"
+    params:
+      month: "{{#start.month#}}"
+    queries:
+    - name: raw_by_country
+      sql: |-
+        SELECT Country AS country,
+               count(*) AS trx_rows,
+               sum(CASE WHEN Email_delivered THEN 1 ELSE 0 END) AS email_delivered,
+               sum(CASE WHEN Automation_wa OR WA_camp_delivered THEN 1 ELSE 0 END) AS wa_delivered,
+               sum(CASE WHEN CRM THEN 1 ELSE 0 END) AS crm_rows
+        FROM raw WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month GROUP BY Country
+    - name: raw_totals
+      sql: |-
+        SELECT
+          sum(email_delivered) AS total_email,
+          sum(wa_delivered) AS total_wa,
+          sum(crm_rows) AS total_crm
+        FROM raw_by_country
+    sql: |-
+      SELECT {
+        'month': $month,
+        'raw_by_country': (SELECT list(raw_by_country ORDER BY country) FROM raw_by_country),
+        'raw_totals': (SELECT {'total_email': total_email, 'total_wa': total_wa, 'total_crm': total_crm} FROM raw_totals)
+      } AS value
+  - id: raw_check
+    type: rule-check
+    title: Cek angka sumber mentah
+    values:
+      facts:
+      - raw_numbers
+      - data
+      - value
+    rules:
+    - id: empty_country
+      for_each: facts.raw_by_country
+      when: item.country is string and (item.trx_rows is not number or item.trx_rows == 0)
+      severity: error
+      section: "{{ item.country }}"
+      message: Data negara {{ item.country }} kosong atau tidak wajar.
+    - id: mismatch_email_wa
+      when: >-
+        facts.raw_totals.total_email != facts.raw_totals.total_wa or
+        facts.raw_totals.total_email != facts.raw_totals.total_crm
+      severity: error
+      message: Total Email + WA tidak sama dengan total CRM.
+    on_fail: output
+  - id: segment_check
+    type: text-check
+    title: Cek data segmen
+    text:
+    - read_segment_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: uplift_check
+    type: text-check
+    title: Cek data uplift
+    text:
+    - read_uplift_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: crm_check
+    type: text-check
+    title: Cek data CRM
+    text:
+    - read_crm_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: sku_check
+    type: text-check
+    title: Cek file SKU
+    text:
+    - read_sku_file
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: raw_numbers_check
+    type: text-check
+    title: Cek fakta mentah untuk narasi
+    text:
+    - raw_numbers
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: write_narrative
+    type: llm
+    title: Tulis narasi laporan
+    model:
+      provider: azure-openai
+      name: gpt-5.4-mini
+    prompt_template:
+    - role: system
+      text: >-
+        Write the monthly CRM report in English. Use only the facts and numbers in the
+        provided context. Write one section per country and one section per segment. Be
+        short and confident. Every claim must include numbers. Do not use semicolons. End
+        each section with one concrete recommendation sentence. Say when a country is
+        empty or suspicious and do not guess. Write only from the context and say so when a
+        number is not there.
+    - role: user
+      text: |-
+        Month: {{#start.month#}}
+        CRM blocks: {{#read_crm_summary.data#}}
+        Raw facts: {{#raw_numbers.data.value#}}
+        Segment sheet: {{#read_segment_summary.data#}}
+        Uplift sheet: {{#read_uplift_summary.data#}}
+
+        Write one entry for each of these names, in this order, none left out, with its key numbers as written in the facts: {{#read_crm_summary.data.names#}}. Title each entry with a readable name (spell the label out: brand and country, not the raw code). Never state the number of entries as a number of countries or segments unless the facts give that number.
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+              required:
+              - title
+              - status
+          countries_found:
+            type: number
+          segments_found:
+            type: number
+          checks_found:
+            type: number
+        required:
+        - summary
+        - items
+        - countries_found
+        - segments_found
+        - checks_found
+    grounding:
+      facts:
+      - - read_crm_summary
+        - data
+        - facts
+      - - raw_numbers
+        - data
+        - value
+      check: numbers
+      on_fail: output
+    revise:
+      max_rounds: 2
+      checks:
+        forbid:
+        - text: ;
+          message: Use a full stop instead of a semicolon.
+  - id: approve_report
+    type: human-input
+    title: Tinjau laporan sebelum disimpan
+    prompt: |-
+      Ini ringkasan yang akan disimpan dan dikirim ke tim.
+
+      Ringkasan:
+      {{#write_narrative.structured_output.summary#}}
+
+      Item:
+      {{#write_narrative.structured_output.items#}}
+
+      Apakah Anda mau lanjut?
+    actions:
+    - id: approve
+      title: Setuju dan lanjut
+    - id: skip
+      title: Lewati
+  - id: fill_deck
+    type: pptx-template.fill
+    title: Isi deck bulan lalu
+    template: uploads/{{#start.last_deck#}}
+    values:
+      month: "{{#start.month#}}"
+      summary: "{{#write_narrative.structured_output.summary#}}"
+      items: "{{#write_narrative.structured_output.items#}}"
+    output_name: aurora-run-mbr-{{#start.month#}}.pptx
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write_narrative
+      - structured_output
+      - summary
+    - variable: items
+      value_selector:
+      - write_narrative
+      - structured_output
+      - items
+    - variable: countries_found
+      value_selector:
+      - write_narrative
+      - structured_output
+      - countries_found
+    - variable: segments_found
+      value_selector:
+      - write_narrative
+      - structured_output
+      - segments_found
+    - variable: checks_found
+      value_selector:
+      - write_narrative
+      - structured_output
+      - checks_found
+    - variable: deck
+      value_selector:
+      - fill_deck
+      - data
+      - deck
+    - variable: deck_flags
+      value_selector:
+      - fill_deck
+      - data
+      - flags
+    - variable: raw_flags
+      value_selector:
+      - raw_check
+      - flags
+  edges:
+  - source: start
+    target: read_crm_summary
+  - source: read_crm_summary
+    target: read_segment_summary
+  - source: read_segment_summary
+    target: read_uplift_summary
+  - source: read_uplift_summary
+    target: read_sku_file
+  - source: read_sku_file
+    target: raw_numbers
+  - source: raw_numbers
+    target: raw_check
+  - source: raw_check
+    target: segment_check
+  - source: segment_check
+    target: uplift_check
+  - source: uplift_check
+    target: crm_check
+  - source: crm_check
+    target: sku_check
+  - source: sku_check
+    target: raw_numbers_check
+  - source: raw_numbers_check
+    target: write_narrative
+  - source: write_narrative
+    target: approve_report
+  - source: approve_report
+    target: fill_deck
+    handle: approve
+  - source: fill_deck
+    target: end

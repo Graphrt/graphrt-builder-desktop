@@ -220,6 +220,10 @@ pub(crate) struct ExampleFileInfo {
     /// must hash or drop each of them.
     #[serde(default)]
     pub personal_columns: Vec<String>,
+    /// For a PowerPoint deck: every `{{mark}}` its slides hold (empty: a deck without marks, which
+    /// needs a template map). `None` for any other file, and for a deck kept before this was read.
+    #[serde(default)]
+    pub deck_marks: Option<Vec<String>>,
 }
 
 /// File names of the example files at `paths`, for the job words that pick the guides
@@ -277,7 +281,10 @@ fn file_section(number: usize, file: &ExampleFile, info: &mut ExampleFileInfo) -
         FileFormat::Csv => tabular::structure(&file.path, None, &mut found),
         FileFormat::Tsv => tabular::structure(&file.path, Some(b'\t'), &mut found),
         FileFormat::Parquet => parquet::structure(&file.path, &mut found),
-        FileFormat::PowerPoint => slides::structure(&file.path),
+        FileFormat::PowerPoint => {
+            info.deck_marks = slides::marks(&file.path);
+            slides::structure(&file.path)
+        }
     };
     info.columns = found.iter().map(|column| column.name.clone()).collect();
     info.personal_columns = found

@@ -41,6 +41,7 @@ pub(crate) mod config_split;
 mod conversation_tests;
 mod cross_source;
 mod data_source;
+mod deck_places;
 pub(crate) mod diff;
 mod draft_audit;
 mod dry_run;
@@ -467,6 +468,12 @@ pub(crate) async fn build_agent_in(
         .chain(needs::key_questions(&agent.flow_yaml, &questions, language))
         .collect();
     questions.extend(app_questions);
+    // A deck the agent cannot fill is asked about first: the run would end with the template unchanged.
+    let deck_questions = attached
+        .as_ref()
+        .map(|files| deck_places::questions(&agent.flow_yaml, &files.files, language))
+        .unwrap_or_default();
+    questions.splice(0..0, deck_questions);
     questions.truncate(MAX_CHAT_QUESTIONS);
     let explanation = extract::with_questions(&explanation, &questions);
     let explanation = data_source::with_opening_line(&explanation, data_source::opening_line(source, language));
@@ -731,6 +738,17 @@ pub(crate) async fn revise_agent_with_model(
         flow_yaml: needs::fill_given_values(draft.flow_yaml, &format!("{}\n{instruction}", agent.description)),
         ..draft
     };
+    // A deck the change leaves with no place to fill is asked about, once: not again when it was so before.
+    let deck_questions = match files.as_ref() {
+        Some(saved) => {
+            let before_gaps = deck_places::questions(&agent.flow_yaml, &saved.files, change_language);
+            deck_places::questions(&draft.flow_yaml, &saved.files, change_language)
+                .into_iter()
+                .filter(|question| !before_gaps.contains(question))
+                .collect::<Vec<_>>()
+        }
+        None => Vec::new(),
+    };
     // Only a deliberate change touches the brief, and the reply says so.
     brief_changes.extend(brief::parse_changes(&draft.reply));
     // A schedule the change names is saved now; the brief and the reply follow what was saved,
@@ -763,6 +781,7 @@ pub(crate) async fn revise_agent_with_model(
     } else {
         format!("{} {brief_note}", as_sentence(&draft_explanation)).trim().to_owned()
     };
+    let explanation = extract::with_questions(&explanation, &deck_questions);
     if extract::same_document(&draft.flow_yaml, &agent.flow_yaml) {
         save_brief_if_changed(db, agent_id, &brief_before, &brief);
         if brief_note.is_empty() && schedule_sentence.is_none() {
@@ -963,6 +982,8 @@ async fn draft_until_valid(
         // A narrative step that reads the blocks of a tab is told to write an entry for each block.
         // (in the language the person asked the text in, which may not be the one they write in)
         let flow_yaml = block_checks::add_block_coverage(flow_yaml, language::text_language(job).unwrap_or(language));
+        // A deck step whose deck has no marks and no map is checked after the run for table cells that did not change.
+        let flow_yaml = deck_places::add_deck_guard(flow_yaml, files, language);
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
         let flow_yaml = shape::tidy(flow_yaml);
         // Steps the model left untitled get a title in the job's language, not the app's English one.
@@ -1314,6 +1335,7 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         rule_stop::mixed_error_rules_problem(flow_yaml),
         rule_facts::rule_reads_missing_fact(flow_yaml),
         cross_source::rule_compares_one_source(flow_yaml),
+        deck_places::mismatch_problem(flow_yaml, trust.files),
         leaked_text::context_without_source(flow_yaml),
     ]
     .into_iter()
