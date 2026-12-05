@@ -16,6 +16,15 @@ name: Release
 # Installed apps read `releases/latest/download/latest.json`, so an update reaches users
 # from then on. See CONTRIBUTING.md > Releasing.
 #
+# macOS can also be added AFTER the release is published (it never holds Windows and Linux
+# back, and a failed or late macOS job must not leave a hole): the macOS job uploads its
+# bundles to the published release and the job `finalize-macos` then adds the darwin entries
+# to latest.json (the Linux and Windows entries must stay exactly as published, or the job
+# stops) and rewrites SHA256SUMS. To do that for a release that is already published, run
+# this workflow by hand (workflow_dispatch) with that tag and, if needed, `macos_runner`: it
+# builds nothing but macOS from the tag and changes nothing else. A tag that is already
+# published is never rebuilt for Windows or Linux.
+#
 # macOS never holds the other platforms back: the draft is completed for Windows and
 # Linux first (job `finalize`) and says "macOS: not in this release yet" until the macOS
 # job attaches its bundles (job `finalize-macos`). macOS is attached only when it is signed
@@ -85,6 +94,8 @@ jobs:
       release: ${{ steps.tag.outputs.release }}
       tag: ${{ steps.tag.outputs.tag }}
       release-id: ${{ steps.draft.outputs.release-id }}
+      # "true" when the release of the tag is already published: only macOS is built then
+      published: ${{ steps.draft.outputs.published }}
       # signed | test | skip
       macos: ${{ steps.macos.outputs.mode }}
     steps:
@@ -185,12 +196,15 @@ jobs:
           if [ -n "$existing" ]; then
             read -r release_id is_draft <<<"$existing"
             if [ "$is_draft" != "true" ]; then
-              echo "::error::Release $RELEASE_TAG is already published; refusing to change it."
-              exit 1
+              # Windows and Linux of a published release are never rebuilt or replaced.
+              # Only macOS may be added to it (checked below: it needs the Apple secrets).
+              echo "published=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::Release $RELEASE_TAG is already published: only macOS is built and added to it."
+            else
+              # Its notes are kept (a maintainer may have edited them); the platform blocks
+              # are refreshed by the finalize jobs.
+              echo "Reusing draft release $release_id"
             fi
-            # Its notes are kept (a maintainer may have edited them); the platform blocks
-            # are refreshed by the finalize jobs.
-            echo "Reusing draft release $release_id"
           else
             release_id="$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
               -f tag_name="$RELEASE_TAG" -f name="Graphrt Desktop ${RELEASE_TAG#v}" -F draft=true \
@@ -209,6 +223,7 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           TEST_BUILD: ${{ inputs.macos_test_build }}
+          PUBLISHED: ${{ steps.draft.outputs.published }}
         run: |
           # Only the names of missing secrets are printed, never a value.
           missing=""
@@ -221,12 +236,16 @@ jobs:
           if [ -z "$missing" ]; then
             mode=signed
           else
-            echo "::warning::macOS is NOT in this release: repository secrets not set:$missing. An app that is not signed and notarized is never attached. Add the secrets and re-run this workflow for the tag, or add macOS from a Mac with scripts/release-macos-local.sh."
+            echo "::warning::macOS is NOT in this release: repository secrets not set:$missing. An app that is not signed and notarized is never attached. Add the secrets and run this workflow again for the tag."
             if [ "$TEST_BUILD" = "true" ]; then
               mode="test"
             else
               mode=skip
             fi
+          fi
+          if [ "$PUBLISHED" = "true" ] && [ "$mode" != "signed" ]; then
+            echo "::error::The release is already published and macOS can only be added to it signed and notarized (mode: $mode)."
+            exit 1
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "macOS: $mode"
@@ -235,7 +254,7 @@ jobs:
     name: bundle (${{ matrix.name }})
     timeout-minutes: 60
     needs: prepare
-    if: needs.prepare.outputs.release == 'true'
+    if: needs.prepare.outputs.release == 'true' && needs.prepare.outputs.published != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -317,7 +336,7 @@ jobs:
     name: latest.json + SHA256SUMS + notes
     timeout-minutes: 15
     needs: [prepare, build]
-    if: always() && needs.prepare.outputs.release == 'true'
+    if: always() && needs.prepare.outputs.release == 'true' && needs.prepare.outputs.published != 'true'
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -345,7 +364,7 @@ jobs:
             done
             case "$MACOS_MODE" in
               signed) echo "- macOS: not attached yet. The job \"$MACOS_JOB_NAME\" attaches it, signed and notarized, when it finishes; until then the notes say macOS is not in this release." ;;
-              *) echo "- **macOS: NOT in the draft** (Apple signing secrets are not set). The release is published with Windows and Linux only. Add macOS with the secrets and a re-run for this tag, or from a Mac with \`scripts/release-macos-local.sh\`." ;;
+              *) echo "- **macOS: NOT in the draft** (Apple signing secrets are not set). The release is published with Windows and Linux only. Add macOS with the secrets and run this workflow again for the tag." ;;
             esac
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -368,6 +387,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.tag }}
+      # The release scripts of this workflow run (not of the tag): an older tag, built again
+      # to add macOS, does not have them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: workflow-scripts
+          sparse-checkout: scripts
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
@@ -423,7 +448,12 @@ jobs:
             export APPLE_SIGNING_IDENTITY="-"
             echo "::warning::Test build without Apple secrets: ad-hoc signed, not attached to the release."
           fi
-          pnpm tauri build --target universal-apple-darwin --bundles app,dmg
+          # Apple's time-stamp server is unreachable for a few minutes now and then: codesign
+          # then fails with "A timestamp was expected but was not found". That, and only
+          # that, is tried again (3 runs, 60 s then 120 s apart); a real failure is not.
+          workflow-scripts/scripts/run-with-retry.sh \
+            'A timestamp was expected but was not found|The timestamp service is not available' 3 60 -- \
+            pnpm tauri build --target universal-apple-darwin --bundles app,dmg
       - name: Check the app
         run: |
           app="$BUNDLE_DIR/macos/graphrt.app"
@@ -476,15 +506,17 @@ jobs:
           cp "$BUNDLE_DIR/macos/graphrt.app.tar.gz" "macos-release/graphrt_${version}_universal.app.tar.gz"
           cp "$BUNDLE_DIR/macos/graphrt.app.tar.gz.sig" "macos-release/graphrt_${version}_universal.app.tar.gz.sig"
           ls -l macos-release
-      - name: Attach to the draft release
+      - name: Attach to the release
         if: needs.prepare.outputs.macos == 'signed'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.prepare.outputs.release-id }}
         run: |
+          # Only the three macOS files are uploaded. When the release is already published
+          # (the Linux and Windows part went out first), they are added to it; latest.json
+          # and SHA256SUMS follow in the job "add macOS to latest.json + SHA256SUMS + notes".
           if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .draft)" != "true" ]; then
-            echo "::error::Release $RELEASE_TAG was published while macOS was building; refusing to change it. Add macOS with scripts/release-macos-local.sh."
-            exit 1
+            echo "::notice::Release $RELEASE_TAG is already published: adding the macOS files to it."
           fi
           gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber macos-release/*
       - name: Keep the test build as a workflow artifact
@@ -498,7 +530,7 @@ jobs:
       - name: Say what a failure means
         if: failure() || cancelled()
         run: |
-          echo "::error::macOS was not attached to the draft release $RELEASE_TAG. The draft stays complete for Windows and Linux and its notes say macOS is not in this release. Re-run this job (Re-run failed jobs), or add macOS from a Mac with scripts/release-macos-local.sh."
+          echo "::error::macOS was not attached to the release $RELEASE_TAG. Windows and Linux are not affected and the notes say macOS is not in this release. Re-run the failed jobs of this run, or start this workflow by hand (Run workflow) with the tag $RELEASE_TAG: it adds macOS to the published release."
 
   # A job that waits for a runner has no timeout of its own. This one gives the macOS job
   # a limit: when it still has no runner after MAX_QUEUE_MINUTES, the run is cancelled with
@@ -528,7 +560,7 @@ jobs:
                 exit 0 ;;
             esac
             if [ "$waited" -ge "$MAX_QUEUE_MINUTES" ]; then
-              echo "::error::The macOS job waited more than $MAX_QUEUE_MINUTES minutes for a runner (status: ${status:-unknown}). Cancelling this run. The draft release $RELEASE_TAG is complete for Windows and Linux and says macOS is not in it. Run the workflow again for the tag (try the other macOS runner), or add macOS from a Mac with scripts/release-macos-local.sh."
+              echo "::error::The macOS job waited more than $MAX_QUEUE_MINUTES minutes for a runner (status: ${status:-unknown}). Cancelling this run. The draft release $RELEASE_TAG is complete for Windows and Linux and says macOS is not in it. Run the workflow again for the tag (Run workflow, try the other macOS runner): it adds macOS to the release."
               gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
               exit 1
             fi
@@ -547,17 +579,22 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
     steps:
+      # The scripts of this workflow run (a tag built again later may not have the ones that
+      # can add macOS to a published release), the CHANGELOG of the tag.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.tag }}
-      - name: Complete the draft release with macOS
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Take CHANGELOG.md from the tag
+        run: git checkout "refs/tags/$RELEASE_TAG" -- CHANGELOG.md
+      - name: Add macOS to the release
         run: scripts/finalize-release.sh "$RELEASE_TAG" --macos-signed
       - name: Summary
         run: |
           {
-            echo "## macOS added to draft release $RELEASE_TAG"
+            echo "## macOS added to release $RELEASE_TAG"
             echo
-            echo "Universal app, signed with Developer ID and notarized. The draft is complete: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases"
+            echo "Universal app, signed with Developer ID and notarized. The release is complete: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Publishes the draft once it is complete. Windows and Linux must all be there; macOS is
@@ -570,6 +607,7 @@ jobs:
     needs: [prepare, build, finalize, macos, finalize-macos]
     if: >-
       always() && needs.prepare.outputs.release == 'true' &&
+      needs.prepare.outputs.published != 'true' &&
       needs.build.result == 'success' && needs.finalize.result == 'success' &&
       (needs.prepare.outputs.macos != 'signed' || needs.macos.result != 'success' ||
        needs.finalize-macos.result == 'success')
