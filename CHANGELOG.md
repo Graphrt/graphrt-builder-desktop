@@ -9,6 +9,32 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-05
+
+The app and Put it online run graphrt 0.12.1 (unchanged).
+
+### Fixed
+
+These come from the fifth retest of the builder. The checks catch the cases we found. They do not promise that every draft is right, and a small model can still vary from run to run, so test an agent before you rely on it. We did not call a model for these changes, so we have not measured how much they change what a real model writes.
+
+- **A deck with no place to fill**: when the plugin that fills a deck says `replaced`, it only means that a deck with that name was already there and was overwritten. It does not mean the deck was filled. The builder now reads the `{{...}}` marks of your example deck. A deck with no marks and no `map` becomes a question to you (give a template map, or add marks to the deck). A deck whose marks match none of the names in `values` goes back to the model, and becomes a question if it still does not match. When the run is made, a deck we know has no marks also gets a warning check that flags a run where the table cells came out the same as in the template, and the flag shows in the result. This check is only added for a deck we know has no marks. A deck that is not attached, or that has marks, is not covered, because there the plugin itself reports values that have no place. (#324)
+- **Example numbers in a report**: the guide for run results used `messages_sent` and `places_found` as examples, and drafts copied them into reports that sent nothing and looked up nothing. The guide now says to count only what the job really counted, and a report summary should start with what was found, not with a line such as "Template blocks found: 7". A local draft that still carries those two example names has them removed. (#324)
+- **One entry per segment, with a spelled-out title**: when you ask for text "per country" and "per segment", the builder adds one sentence to the request to the model that asks for one entry for each kind you named and that the instructions do not already name, with a title written as a name and not as a code or sheet label. (#324)
+- **No extra helper sentence when the instructions already say it**: the sentence about the blocks is no longer added when the model's instruction already says what it covers in its own words ("one section per country and one section per segment"). A step keeps one such paragraph, and it does not pile up across rounds or languages. (#324)
+- **A check across two sources through nested numbers**: when a total was kept as a field inside one fact object (for example `facts.raw_totals.total_email`), the builder did not follow it back to its table, so a check of two numbers from one source was not seen. It now follows these paths too. (#325)
+- **A rule that says "sum" but compares parts**: when the message of a rule says a sum ("Email + WA does not match ..."), but the condition compares one part with another part or with the total, the draft goes back to the model once. It is asked to add the two parts and compare the sum with the total of the other source. If the other source is not clear, it must not make one up, but say so in the opening sentence and ask you once. A condition that adds the parts itself, or a fact whose name already holds both parts, is accepted. (#325)
+- **No question about something you already said**: a question that only asks you to confirm the role of a kind of file (deck, Excel, CSV) is dropped when your message already states that role, for example "same layout as last month's deck". Other questions, such as which sheet or where to send, stay. The builder's prompt also tells the model to read your message before it asks. (#325)
+- **An honest question when you ask for a file but nothing makes it**: when you ask for an output file ("plus a summary file", "save to CSV") and the draft has no step that writes files, the builder now asks one question that says the result only shows in the run result, and asks which format and which folder you want. It works for a new agent and for a change. An input file ("the Excel file of the CRM summary") does not count. (#325)
+
+### Not done yet
+
+- We did not measure on a real model how well it follows the new lines for one entry per segment with a spelled-out title, or the shorter helper sentence. The tests only show what goes into the request and what is saved, not how a model writes the titles.
+- A request such as "show me which checks you do" is still not handled.
+- A deck without marks still needs your answer. The builder does not write a template map by itself, and it does not write a step that makes the output file by itself: it only asks, because the format and folder are your choice.
+- The check on a run only covers a deck we know has no marks. Because `replaced` only means that a deck with that name was overwritten, we cannot tell more from it.
+- The new check for a rule that says "sum" only works when the message of the rule writes the sum (`A + B`). A check across two sources whose message does not write the sum is still judged only by where the numbers come from.
+- A small model can still vary from run to run, so a draft can differ between two tries.
+
 ## [0.4.1] - 2026-12-05
 
 The app and Put it online run graphrt 0.12.1 (unchanged).
