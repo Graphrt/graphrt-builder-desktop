@@ -56,6 +56,36 @@ fn is_chatbot(document: &Json) -> bool {
     answers && has_message_input
 }
 
+/// A message for the model when a model step writes `{{#context#}}` in its prompt without a
+/// `context` setting that fills it (the knowledge guide's wording, copied into a report agent): the
+/// run would send the words `{{#context#}}` or nothing, and the person reads them in the rules file.
+pub(super) fn context_without_source(flow_yaml: &str) -> Option<String> {
+    if !flow_yaml.contains("{{#context#}}") {
+        return None;
+    }
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let nodes = document.pointer("/graph/nodes")?.as_array()?;
+    let ids: Vec<&str> = nodes
+        .iter()
+        .filter(|node| node.get("type").and_then(Json::as_str) == Some("llm"))
+        .filter(|node| {
+            let enabled = node.pointer("/context/enabled").and_then(Json::as_bool).unwrap_or(false);
+            !enabled && node.get("prompt_template").is_some_and(|prompt| prompt.to_string().contains("{{#context#}}"))
+        })
+        .filter_map(|node| node.get("id").and_then(Json::as_str))
+        .collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let named = ids.iter().map(|id| format!("`{id}`")).collect::<Vec<_>>().join(", ");
+    Some(format!(
+        "step(s) {named} write `{{{{#context#}}}}` in the prompt, but have no `context` setting, so nothing fills it. \
+         `{{{{#context#}}}}` is only for a step fed by a retrieval step (`context: {{ enabled: true, variable_selector: \
+         [...] }}`). Take it out and say in plain words what the step reads (\"the facts below\"); the facts are \
+         already in the user message"
+    ))
+}
+
 fn strip(value: &mut Json, removed: &mut usize) {
     match value {
         Json::String(text) => {
@@ -104,6 +134,23 @@ mod tests {
         assert!(cleaned.contains("Write the monthly report in English. Use no semicolons."), "{cleaned}");
         // Running it again changes nothing.
         assert_eq!(drop_customer_language_from_other_agents(cleaned.clone()), cleaned);
+    }
+
+    #[test]
+    fn a_prompt_that_names_a_context_nothing_fills_goes_back() {
+        let flow = |extra: &str| {
+            format!(
+                "graph:\n  nodes:\n    - id: write\n      type: llm\n{extra}      prompt_template:\n        - {{ role: system, text: \"Use only {{{{#context#}}}}.\" }}\n"
+            )
+        };
+        let problem = context_without_source(&flow("")).unwrap();
+        assert!(problem.contains("`write`") && problem.contains("no `context` setting"), "{problem}");
+        let filled = flow("      context: { enabled: true, variable_selector: [look_up, result] }\n");
+        assert_eq!(context_without_source(&filled), None);
+        assert_eq!(context_without_source("graph:\n  nodes: []\n"), None);
+        // The retest's Indonesian prompt.
+        let retest = include_str!("eval4_fixtures/p1-eval4.yaml");
+        assert!(context_without_source(retest).unwrap().contains("`draft_narrative`"));
     }
 
     #[test]

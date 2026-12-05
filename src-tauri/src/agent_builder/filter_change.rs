@@ -90,6 +90,14 @@ pub(super) async fn check(
     tokio::task::spawn_blocking(move || unknown_values(&fresh, &names, &paths)).await.ok().flatten()
 }
 
+/// Whether no `duckdb.query` step of `flow_yaml` limits a column to a list of values: everything
+/// in the data is counted, so a value to "add" is in the report already when the file has it.
+pub(super) fn limits_nothing(flow_yaml: &str) -> bool {
+    // A country code written in the SQL (`'ID'`, in a `CASE` that names the countries) is a list too.
+    let names_codes = Regex::new(r"'[A-Z]{2}'").is_ok_and(|code| code.is_match(flow_yaml));
+    flow_yaml.contains("duckdb.query") && restrictions(flow_yaml).is_empty() && !names_codes
+}
+
 /// The comparisons of every `duckdb.query` step of `flow_yaml`: `WHERE col IN ('a', 'b')` and
 /// `AND col = 'a'`, merged per column (any case). A column wrapped in a function, `NOT IN`, `OR`
 /// and a value taken from a parameter are not read.

@@ -19,6 +19,9 @@
     (grounding reads the facts, not the digest). It quotes numbers only from those facts. A number the narrative must
     state exactly is put in by path template, such as `{{#blocks.data.facts.0.rows.1#}}` (the second row of the first
     block), so a model never copies it. Block names come from `data.names`, captions from `data.notes`.
+    A block name is the sheet's own label (`AuroraRun.id`: brand and country code in one cell): tell the step to title
+    each entry with a readable name (the brand and the country in words) and never to count blocks as countries or
+    segments; a count is stated only when the facts hold it.
   - A report for one brand or market filters by the block's `name` in the facts (a `condition` on
     `{{#blocks.data.names#}}`, or the entry of `facts` whose `name` matches): never with SQL. With several brands or
     markets, one `llm` step over the digest, or an `iteration` over `facts` when each needs its own text.

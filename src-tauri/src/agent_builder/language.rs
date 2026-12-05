@@ -170,6 +170,45 @@ const ENGLISH_WORDS: &[&str] = &[
 /// The fewest common words a text needs before its language counts as known.
 const MIN_COMMON_WORDS: usize = 2;
 
+/// The language the message asks the written text of the report in, when it names one next to a
+/// word for the text ("Narasinya Bahasa Inggris", "write it in English"). `None` when it names none.
+/// The person writes to the builder in one language and may want the report in another.
+pub(crate) fn text_language(request: &str) -> Option<Language> {
+    const TEXT_WORDS: &[&str] = &[
+        "narasi",
+        "narasinya",
+        "narrative",
+        "laporan",
+        "report",
+        "teks",
+        "text",
+        "tulis",
+        "write",
+        "written",
+        "ringkasan",
+        "summary",
+        "insight",
+    ];
+    let lowered = request.to_lowercase();
+    for clause in lowered.split(['.', '!', '?', '\n', ';']) {
+        let words: Vec<&str> = clause.split(|character: char| !character.is_alphanumeric()).collect();
+        let named =
+            if clause.contains("bahasa inggris") || clause.contains("in english") || clause.contains("dalam inggris") {
+                Some(Language::English)
+            } else if clause.contains("bahasa indonesia") || clause.contains("in indonesian") {
+                Some(Language::Indonesian)
+            } else {
+                None
+            };
+        if let Some(language) =
+            named.filter(|_| words.iter().any(|word| TEXT_WORDS.iter().any(|text| word.starts_with(text))))
+        {
+            return Some(language);
+        }
+    }
+    None
+}
+
 /// The language `text` is written in, by its common words.
 ///
 /// @example `detect("Setiap jam 10 pagi tolong scrape 10 bisnis") == Language::Indonesian`
@@ -237,7 +276,24 @@ impl Language {
     /// The line added to a build or change request that says which language to write in.
     ///
     /// @example `Language::Indonesian.request_line()` names Indonesian for the reply and the agent.
+    #[cfg(test)]
     pub(crate) fn request_line(self) -> String {
+        self.request_line_for(None)
+    }
+
+    /// [`request_line`](Self::request_line) when the person asked for the text the model steps write
+    /// in `text` (see [`text_language`]): the prompts of those steps are written in it, so what they
+    /// write and what they are told agree, and the rest stays in the person's own language.
+    pub(crate) fn request_line_for(self, text: Option<Language>) -> String {
+        let text_line = match (text.filter(|text| *text != self && *text != Language::Unknown), self.name()) {
+            (Some(text), Some(own)) => format!(
+                " The person asked for the text the model steps write (the report, the messages) in {text}: write \
+                 the prompts of those steps, every instruction in them and the instruction files they use, in {text}, \
+                 not in {own}, and name {text} in them. Everything else a person reads stays in {own}.",
+                text = text.name().unwrap_or_default()
+            ),
+            _ => String::new(),
+        };
         let language = match self.name() {
             Some(name) => format!("{name}, the language the person wrote in"),
             None => "the language the person wrote the request in".to_owned(),
@@ -246,7 +302,7 @@ impl Language {
             "Language: write everything a person reads in {language}: your opening sentences and questions, the \
              agent name, step titles, input labels, approval texts and buttons, and the prompts of model steps (say \
              the language in them, so what the agent writes is in it too). Technical names stay in English: ids, \
-             `env` names, output names and YAML keys."
+             `env` names, output names and YAML keys.{text_line}"
         )
     }
 
@@ -303,6 +359,30 @@ mod tests {
         assert_eq!(of_change("Also add the phone number to the result", OWNER_JOB), Language::English);
         assert_eq!(of_change("lebih singkat ya", "Send me a summary every morning"), Language::English);
         assert_eq!(of_change("tolong bikin lebih singkat ya", "Send me a summary every morning"), Language::Indonesian);
+    }
+
+    #[test]
+    fn the_language_of_the_text_is_read_next_to_a_word_for_the_text() {
+        let p1 = "Narasinya Bahasa Inggris, per negara dan per segmen, gaya singkat dan yakin. Semua angka dari data";
+        assert_eq!(text_language(p1), Some(Language::English));
+        assert_eq!(text_language("Write it in English, no semicolons"), Some(Language::English));
+        assert_eq!(text_language("Laporannya dalam bahasa Indonesia ya"), Some(Language::Indonesian));
+        assert_eq!(text_language("Kirim lewat email setiap pagi"), None);
+        assert_eq!(text_language("Tampilkan nama negara dalam bahasa inggris di kolom"), None);
+    }
+
+    #[test]
+    fn a_text_in_another_language_than_the_persons_is_named_in_the_request_line() {
+        let line = Language::Indonesian.request_line_for(Some(Language::English));
+        assert!(
+            line.contains("text the model steps write") && line.contains("in English, not in Indonesian"),
+            "{line}"
+        );
+        assert_eq!(
+            Language::Indonesian.request_line_for(Some(Language::Indonesian)),
+            Language::Indonesian.request_line()
+        );
+        assert_eq!(Language::Indonesian.request_line_for(None), Language::Indonesian.request_line());
     }
 
     #[test]

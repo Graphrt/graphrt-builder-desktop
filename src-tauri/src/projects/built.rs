@@ -524,7 +524,9 @@ pub fn changed_files(db: &Database, agent_id: &str, new_flow_yaml: &str) -> AppR
     for (path, text) in &after.files {
         match before.files.get(path) {
             None => changed.push(ChangedFile { path: path.clone(), change: FileChange::Added }),
-            Some(old) if old != text => changed.push(ChangedFile { path: path.clone(), change: FileChange::Changed }),
+            Some(old) if !same_content(path, old, text) => {
+                changed.push(ChangedFile { path: path.clone(), change: FileChange::Changed });
+            }
             Some(_) => {}
         }
     }
@@ -534,6 +536,31 @@ pub fn changed_files(db: &Database, agent_id: &str, new_flow_yaml: &str) -> AppR
     changed.retain(|file| group_of(&file.path) != FileGroup::Project);
     changed.sort_by(|left, right| (group_of(&left.path), &left.path).cmp(&(group_of(&right.path), &right.path)));
     Ok(Some(changed))
+}
+
+/// Whether two texts of the file at `path` say the same: a revision that only moves line breaks or
+/// spaces (the model writes a query on four lines where it was on one) changed nothing the person
+/// reads as a change. A workflow is compared as the document it holds, SQL by its words, an
+/// instruction file by its lines; any other file is compared exactly.
+fn same_content(path: &str, old: &str, new: &str) -> bool {
+    if old == new {
+        return true;
+    }
+    let extension = path.rsplit('.').next().unwrap_or_default();
+    match extension {
+        "yaml" | "yml" => {
+            match (serde_saphyr::from_str::<serde_json::Value>(old), serde_saphyr::from_str::<serde_json::Value>(new)) {
+                (Ok(old), Ok(new)) => old == new,
+                _ => false,
+            }
+        }
+        "sql" => old.split_whitespace().eq(new.split_whitespace()),
+        "md" => {
+            let lines = |text: &str| text.lines().map(|line| line.trim_end().to_owned()).collect::<Vec<_>>().join("\n");
+            lines(old).trim() == lines(new).trim()
+        }
+        _ => false,
+    }
 }
 
 /// Most bytes of a project's document a chat change sends to the model at once.
@@ -598,6 +625,18 @@ pub fn read_file(db: &Database, agent_id: &str, path: &str) -> AppResult<String>
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+
+    #[test]
+    fn a_change_of_line_breaks_alone_is_not_a_changed_file() {
+        assert!(same_content("metrics/a.sql", "SELECT a,\n  b\nFROM t", "SELECT a, b FROM t"));
+        assert!(!same_content("metrics/a.sql", "SELECT a FROM t", "SELECT b FROM t"));
+        assert!(same_content("rules/a.md", "One.\nTwo.  \n", "One.\nTwo."));
+        assert!(!same_content("rules/a.md", "One.", "Two."));
+        // A workflow is the document it holds, not its layout.
+        assert!(same_content("workflows/a.yaml", "a: 1\nb: [1, 2]\n", "b:\n  - 1\n  - 2\na: 1\n"));
+        assert!(!same_content("workflows/a.yaml", "a: 1\n", "a: 2\n"));
+        assert!(!same_content("data/a.csv", "a,b", "a, b"), "any other file is compared exactly");
+    }
     use std::path::PathBuf;
 
     use super::*;

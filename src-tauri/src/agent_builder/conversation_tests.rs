@@ -479,3 +479,35 @@ type: end\n      outputs:\n        - {{ variable: rows, value_selector: [numbers
     assert!(repair.contains("`numbers`"), "{repair}");
     assert!(agent.flow_yaml.contains("per_country.DF = per_df.DF"), "{}", agent.flow_yaml);
 }
+
+#[tokio::test]
+async fn an_approval_that_was_only_noted_is_asked_for_once_and_then_told_apart_from_what_was_made() {
+    let db = Database::open_in_memory().unwrap();
+    // The retest's turn: the model writes the document as it was and a line for the requirements.
+    let noted = format!(
+        "I will ask for your approval.\n```yaml\n{SIMPLE_ANSWER}```\nBrief changes:\n- other: ask for approval before anything is saved\n"
+    );
+    let (mock, builder) = builder_replaying(vec![build_reply(), noted.clone(), noted]);
+    let agent = built_agent(&db, &builder).await;
+
+    let result = revise_agent_with_model(
+        &db,
+        &builder,
+        &agent.id,
+        "Please ask me to approve the text before anything is saved or emailed",
+        &|_| {},
+    )
+    .await
+    .unwrap();
+
+    // The model was asked once more, for the step itself.
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 3, "the build, the change and one more ask");
+    let again = requests[2].messages.last().unwrap().text();
+    assert!(again.contains("`human-input`") && again.contains("Answer with the whole workflow document"), "{again}");
+    // The reply (in the agent's language) says it only noted the approval, and the agent still has no
+    // approval step; the requirement line stays, after it.
+    assert!(result.explanation.contains("Persetujuan hanya saya catat sebagai persyaratan"), "{}", result.explanation);
+    assert!(!result.explanation.contains("I will ask for your approval"), "{}", result.explanation);
+    assert!(result.explanation.contains("Syarat agent diperbarui"), "{}", result.explanation);
+}
