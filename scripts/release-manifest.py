@@ -4,7 +4,7 @@
 Usage:
   scripts/release-manifest.py --assets-dir <dir> --version 0.2.1 \
       --repository Graphrt/graphrt-builder-desktop --notes-file notes.md \
-      --output-dir <dir> [--macos-signed]
+      --output-dir <dir> [--macos-signed] [--existing latest.json]
 
 <assets-dir> holds every asset of the release (bundles and their .sig files). Written to
 <output-dir>:
@@ -18,6 +18,11 @@ Usage:
 
 The manifest is rebuilt from scratch on every run, so the order in which platforms are
 attached does not matter and a platform that failed can be added later.
+
+--existing is for a release that is already published (macOS added afterwards): the new
+manifest must have exactly the same Linux and Windows entries as the published latest.json
+(only the darwin entries may be new or changed), and it keeps that file's notes and
+pub_date. Anything else is an error and nothing is written.
 Standard library only.
 """
 
@@ -116,6 +121,32 @@ def build_manifest(
     }
 
 
+def merge_with_existing(manifest: dict, existing: dict) -> dict:
+    """The manifest of a published release with its darwin entries added or replaced.
+
+    Every non-darwin entry (and the version) must be the same in both, so adding macOS can
+    never change what a Linux or Windows install is offered.
+    """
+    if existing.get("version") != manifest["version"]:
+        raise ReleaseError(
+            f"the published latest.json is for {existing.get('version')}, not {manifest['version']}"
+        )
+
+    def others(platforms: dict) -> dict:
+        return {k: v for k, v in platforms.items() if not k.startswith("darwin-")}
+
+    old, new = others(existing.get("platforms", {})), others(manifest["platforms"])
+    if old != new:
+        changed = sorted(k for k in set(old) | set(new) if old.get(k) != new.get(k))
+        raise ReleaseError(
+            "the Linux and Windows entries would change: " + ", ".join(changed)
+        )
+    merged = dict(manifest)
+    merged["notes"] = existing.get("notes", manifest["notes"])
+    merged["pub_date"] = existing.get("pub_date", manifest["pub_date"])
+    return merged
+
+
 def _block(name: str, intro: str, checksums: list[tuple[str, str]]) -> str:
     lines = [f"<!-- {name}:start -->", intro]
     if checksums:
@@ -193,6 +224,11 @@ def main() -> int:
         action="store_true",
         help="the macOS bundles in --assets-dir were signed and notarized by this run",
     )
+    parser.add_argument(
+        "--existing",
+        help="latest.json of the already published release: keep its Linux and Windows "
+        "entries (they must not change), notes and pub_date",
+    )
     args = parser.parse_args()
 
     # latest.json and SHA256SUMS are outputs of the release, never inputs.
@@ -225,6 +261,13 @@ def main() -> int:
     if not manifest["platforms"]:
         print("error: the release has no signed bundle at all", file=sys.stderr)
         return 1
+    if args.existing:
+        try:
+            with open(args.existing, encoding="utf-8") as handle:
+                manifest = merge_with_existing(manifest, json.load(handle))
+        except (OSError, ValueError, ReleaseError) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
 
     checksums = {
         name: sha256_of(os.path.join(args.assets_dir, name)) for name in bundle_names

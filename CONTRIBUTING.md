@@ -213,18 +213,22 @@ draft and rebuilds every platform. The `macos_runner` input switches between Int
 (`macos-26-intel`, the default, or the older `macos-15-intel` pool) and Apple silicon
 (`macos-latest`) runners when one of them has no capacity.
 
-macOS left out of a published release can only be added from a Mac with the backup script
-(the workflow never changes a published release):
-```bash
-git checkout v0.2.1
-scripts/changelog-section.sh 0.2.1 > /tmp/notes.md
-scripts/release-macos-local.sh 0.2.1 /tmp/notes.md
-```
-Its header lists what it needs.
+macOS left out of a published release is added by the same workflow, never from a laptop:
+"Re-run failed jobs" of the run (the macOS job and `add macOS to latest.json + SHA256SUMS +
+notes` run again), or start the Release workflow from the Actions tab with the tag
+(`v0.2.1`) and, if a pool has no capacity, `macos_runner`. For a tag that is already
+published it builds only macOS, uploads the `.dmg`, `.app.tar.gz` and `.sig`, and adds the
+`darwin-*` entries to `latest.json` and rewrites `SHA256SUMS`. It stops without uploading
+anything when a Linux or Windows entry of `latest.json`, or the checksum of a non-macOS
+file, would change. Windows and Linux are never rebuilt or replaced. (`latest.json` itself
+is not signed; each bundle carries its own updater signature, made in CI with the same
+secrets as before.) The macOS build tries again, at most three times, when codesign fails
+with Apple's transient "A timestamp was expected but was not found".
+`scripts/release-macos-local.sh` stays as a last resort and is not part of a release.
 
 Other things to know:
 
-- A release that is already published is never changed by the workflow.
+- A release that is already published is changed by the workflow only to add macOS.
 - If the workflow stops before it creates the tag (for example a missing CHANGELOG
   section), fix `main` and start it from the Actions tab with no tag: it releases the
   version on `main` when that version has no tag yet.

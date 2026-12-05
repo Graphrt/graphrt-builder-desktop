@@ -9,7 +9,14 @@
 #
 # Run from a checkout of the tag (CHANGELOG.md is read for the updater notes). Needs gh
 # (GH_TOKEN with contents: write), python3 and sha256sum. GITHUB_REPOSITORY overrides the
-# repository. Refuses to touch a release that is already published.
+# repository.
+#
+# A release that is already published is only touched to ADD macOS, and only with
+# --macos-signed (the macOS job has attached its bundles first): latest.json then keeps the
+# published Linux and Windows entries, notes and pub_date and only gains the darwin entries
+# (the script stops if any other entry would change), SHA256SUMS is rewritten, and only the
+# macOS block of the notes is replaced. The checksums of every non-macOS asset must be
+# the same as in the published SHA256SUMS or nothing is uploaded.
 # Used by .github/workflows/release.yml.
 set -euo pipefail
 
@@ -39,9 +46,14 @@ if [ -z "$release" ]; then
   exit 1
 fi
 read -r release_id is_draft <<<"$release"
+published=false
 if [ "$is_draft" != "true" ]; then
-  echo "error: release $tag is already published; refusing to change it" >&2
-  exit 1
+  if [ ${#macos_signed_flag[@]} -eq 0 ]; then
+    echo "error: release $tag is already published; only macOS can be added to it (--macos-signed)" >&2
+    exit 1
+  fi
+  published=true
+  echo "Release $tag is published: adding macOS only."
 fi
 
 # Every asset except the two files written below.
@@ -56,31 +68,62 @@ while IFS=$'\t' read -r asset_id asset_name; do
     "repos/$repository/releases/assets/$asset_id" > "$work_dir/assets/$asset_name"
 done < "$work_dir/asset-list.tsv"
 
+existing_args=()
+if $published; then
+  for name in latest.json SHA256SUMS; do
+    asset_id="$(awk -F'\t' -v n="$name" '$2 == n { print $1 }' "$work_dir/asset-list.tsv")"
+    if [ -z "$asset_id" ]; then
+      echo "error: published release $tag has no $name" >&2
+      exit 1
+    fi
+    gh api -H "Accept: application/octet-stream" \
+      "repos/$repository/releases/assets/$asset_id" > "$work_dir/published-$name"
+  done
+  existing_args=(--existing "$work_dir/published-latest.json")
+fi
+
 "$repo_root/scripts/changelog-section.sh" "$version" > "$work_dir/changelog.md"
 python3 "$repo_root/scripts/release-manifest.py" --assets-dir "$work_dir/assets" \
   --version "$version" --repository "$repository" --notes-file "$work_dir/changelog.md" \
-  --output-dir "$work_dir/out" ${macos_signed_flag[@]+"${macos_signed_flag[@]}"}
+  --output-dir "$work_dir/out" ${macos_signed_flag[@]+"${macos_signed_flag[@]}"} \
+  ${existing_args[@]+"${existing_args[@]}"}
 
 # SHA256SUMS covers every asset of the release except itself, latest.json included.
 cp "$work_dir/out/latest.json" "$work_dir/assets/latest.json"
 (cd "$work_dir/assets" && sha256sum -- *) > "$work_dir/out/SHA256SUMS"
 
+if $published; then
+  # What Linux and Windows users download must not change: every checksum that is not
+  # macOS or latest.json has to be the one already published.
+  keep_non_macos() { grep -v -e ' latest.json$' -e '_universal\.' "$1" | sort; }
+  if ! diff <(keep_non_macos "$work_dir/published-SHA256SUMS") <(keep_non_macos "$work_dir/out/SHA256SUMS"); then
+    echo "error: the checksums of non-macOS assets differ from the published SHA256SUMS; nothing uploaded" >&2
+    exit 1
+  fi
+fi
+
 gh api "repos/$repository/releases/$release_id" --jq .body > "$work_dir/body.md"
-for platform in linux windows macos; do
+if $published; then
+  note_platforms=(macos)
+else
+  note_platforms=(linux windows macos)
+fi
+for platform in "${note_platforms[@]}"; do
   [ -f "$work_dir/out/$platform.md" ] || continue
   python3 "$repo_root/scripts/merge-release-notes.py" "$work_dir/body.md" \
     "$work_dir/out/$platform.md" > "$work_dir/body.next.md"
   mv "$work_dir/body.next.md" "$work_dir/body.md"
 done
 
-gh release upload "$tag" --repo "$repository" --clobber \
-  "$work_dir/out/latest.json" "$work_dir/out/SHA256SUMS"
+# latest.json first, then SHA256SUMS (which lists latest.json).
+gh release upload "$tag" --repo "$repository" --clobber "$work_dir/out/latest.json"
+gh release upload "$tag" --repo "$repository" --clobber "$work_dir/out/SHA256SUMS"
 # tag_name is sent on purpose: GitHub renames the tag of a draft to "untagged-..." when a
 # draft is updated without it.
 gh api -X PATCH "repos/$repository/releases/$release_id" \
   -f tag_name="$tag" -F body=@"$work_dir/body.md" --silent
 
-echo "Draft release $tag now has:"
+echo "Release $tag now has:"
 cat "$work_dir/out/SHA256SUMS"
 for platform in linux windows macos; do
   if [ -f "$work_dir/out/$platform.md" ] && grep -q "not in this release yet" "$work_dir/out/$platform.md"; then
