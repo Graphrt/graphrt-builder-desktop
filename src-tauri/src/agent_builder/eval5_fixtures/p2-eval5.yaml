@@ -1,0 +1,324 @@
+version: "1"
+name: monthly-crm-report
+description: Turns the campaign Excel, raw transactions, and SKU file into a monthly CRM channel report and fills the deck.
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: month, type: text-input, required: true, label: Month (YYYY-MM) }
+        - { variable: template_file, type: file, required: true, label: template-detail-report.xlsx }
+        - { variable: campaign_file, type: file, required: true, label: monthly-segment-campaign.xlsx }
+        - { variable: transactions_file, type: file, required: true, label: raw-transactions.csv }
+        - { variable: sku_file, type: file, required: true, label: sku-2026-10.parquet }
+        - { variable: deck_file, type: file, required: true, label: aurora-mbr-2026-09.pptx }
+
+    - id: read_template_summary
+      type: excel-csv.extract_blocks
+      title: Read the template summary blocks
+      input: "uploads/{{#start.template_file#}}"
+      sheet: "summary not welcom"
+      name_from: first_value
+      digest: true
+
+    - id: read_segment_summary
+      type: excel-csv.read
+      title: Read the segment summary sheet
+      input: "uploads/{{#start.campaign_file#}}"
+      sheet: "Segment Summary Collab"
+      header_row: 1
+
+    - id: read_uplift_summary
+      type: excel-csv.read
+      title: Read the uplift summary sheet
+      input: "uploads/{{#start.campaign_file#}}"
+      sheet: "Uplift Summary"
+      header_row: 1
+
+    - id: numbers
+      type: duckdb.query
+      title: Compute monthly channel numbers
+      tables:
+        tx:
+          path: "uploads/{{#start.transactions_file#}}"
+          hash_columns:
+            - customer_email
+            - customer_firstname
+            - customer_lastname
+            - increment_id
+            - telephone
+            - increment_id_1
+            - email
+            - coupon_rule_name
+        sku:
+          path: "uploads/{{#start.sku_file#}}"
+          hash_columns:
+            - customer_email
+            - customer_firstname
+            - customer_lastname
+            - increment_id
+            - telephone
+            - increment_id_1
+            - email
+            - coupon_rule_name
+        segment:
+          rows: "{{#read_segment_summary.data.rows#}}"
+        uplift:
+          rows: "{{#read_uplift_summary.data.rows#}}"
+      params:
+        month: "{{#start.month#}}"
+      queries:
+        - name: per_country
+          sql: |-
+            SELECT country AS country,
+                   round(sum(gmv), 2) AS gmv,
+                   round(sum(qty), 0) AS qty,
+                   count(*) AS orders
+            FROM tx
+            WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+            GROUP BY country
+        - name: channel_counts
+          sql: |-
+            SELECT
+              round(sum(CASE WHEN email_delivered THEN 1 ELSE 0 END), 0) AS email_delivered,
+              round(sum(CASE WHEN email_open THEN 1 ELSE 0 END), 0) AS email_open,
+              round(sum(CASE WHEN campaign_delivered THEN 1 ELSE 0 END), 0) AS campaign_delivered,
+              round(sum(CASE WHEN automation_wa THEN 1 ELSE 0 END), 0) AS automation_wa,
+              round(sum(CASE WHEN automation_email THEN 1 ELSE 0 END), 0) AS automation_email,
+              round(sum(CASE WHEN wa_camp_delivered THEN 1 ELSE 0 END), 0) AS wa_campaign_delivered,
+              round(sum(CASE WHEN wa_camp_read THEN 1 ELSE 0 END), 0) AS wa_campaign_read,
+              round(sum(CASE WHEN welcome_email THEN 1 ELSE 0 END), 0) AS welcome_email
+            FROM tx
+            WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+        - name: segment_totals
+          sql: |-
+            SELECT
+              "Campaign" AS campaign,
+              "DF Segment" AS df_segment,
+              "Segment" AS segment,
+              "Unique Recipient" AS unique_recipient,
+              "Unique Open" AS unique_open,
+              "Unique Click" AS unique_click,
+              "TRX Delivery" AS trx_delivery,
+              "New Customers" AS new_customers,
+              "Existing Customers" AS existing_customers
+            FROM segment
+        - name: segment_customers
+          sql: |-
+            SELECT
+              campaign,
+              df,
+              segment,
+              count(DISTINCT customer_email) AS unique_customers,
+              count(*) AS transactions
+            FROM (
+              SELECT
+                campaign,
+                df,
+                CASE
+                  WHEN type_trx IS NOT NULL AND type_trx <> '' THEN type_trx
+                  WHEN type IS NOT NULL AND type <> '' THEN type
+                  WHEN rfm IS NOT NULL AND rfm <> '' THEN rfm
+                  ELSE 'Unknown'
+                END AS segment,
+                customer_email
+              FROM tx
+              WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+            ) t
+            GROUP BY campaign, df, segment
+        - name: uplift_totals
+          sql: |-
+            SELECT
+              "Campaign" AS campaign,
+              "Type" AS type,
+              "Total TRX" AS total_trx,
+              "Total Unique Customer" AS total_unique_customer,
+              "Total GMV" AS total_gmv,
+              "Total QTY" AS total_qty,
+              session,
+              avg_open,
+              avg_ctr,
+              "Total Recipients" AS total_recipients,
+              "total control" AS total_control
+            FROM uplift
+        - name: sku_summary
+          sql: |-
+            SELECT
+              brand_name,
+              category,
+              round(sum(gmv_sku), 2) AS gmv_sku,
+              round(sum(qty_sku), 0) AS qty_sku
+            FROM sku
+            WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+            GROUP BY brand_name, category
+      sql: |-
+        SELECT {
+          'month': $month,
+          'countries': (SELECT list({'country': country, 'gmv': gmv, 'qty': qty, 'orders': orders} ORDER BY gmv DESC) FROM per_country),
+          'channels': {
+            'email_delivered': (SELECT email_delivered FROM channel_counts),
+            'email_open': (SELECT email_open FROM channel_counts),
+            'campaign_delivered': (SELECT campaign_delivered FROM channel_counts),
+            'automation_wa': (SELECT automation_wa FROM channel_counts),
+            'automation_email': (SELECT automation_email FROM channel_counts),
+            'wa_campaign_delivered': (SELECT wa_campaign_delivered FROM channel_counts),
+            'wa_campaign_read': (SELECT wa_campaign_read FROM channel_counts),
+            'welcome_email': (SELECT welcome_email FROM channel_counts)
+          },
+          'segment_rows': (SELECT list({'campaign': campaign, 'df_segment': df_segment, 'segment': segment, 'unique_recipient': unique_recipient, 'unique_open': unique_open, 'unique_click': unique_click, 'trx_delivery': trx_delivery, 'new_customers': new_customers, 'existing_customers': existing_customers} ORDER BY campaign) FROM segment_totals),
+          'segment_customers': (SELECT list({'campaign': campaign, 'df': df, 'segment': segment, 'unique_customers': unique_customers, 'transactions': transactions} ORDER BY campaign, df, segment) FROM segment_customers),
+          'uplift_rows': (SELECT list({'campaign': campaign, 'type': type, 'total_trx': total_trx, 'total_unique_customer': total_unique_customer, 'total_gmv': total_gmv, 'total_qty': total_qty, 'session': session, 'avg_open': avg_open, 'avg_ctr': avg_ctr, 'total_recipients': total_recipients, 'total_control': total_control} ORDER BY campaign) FROM uplift_totals),
+          'sku_rows': (SELECT list({'brand_name': brand_name, 'category': category, 'gmv_sku': gmv_sku, 'qty_sku': qty_sku} ORDER BY gmv_sku DESC) FROM sku_summary)
+        } AS value
+
+    - id: template_block_check
+      type: text-check
+      title: Check the template blocks
+      text: [read_template_summary, data]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: personal_data_check
+      type: text-check
+      title: Check for private data
+      text: [numbers, data, value]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: check_rules
+      type: rule-check
+      title: Check the report facts
+      values:
+        facts: [numbers, data, value]
+      rules:
+        - id: no_countries
+          when: facts.countries | length == 0
+          severity: error
+          message: No country rows were found for {{ facts.month }}.
+        - id: no_uplift_rows
+          when: facts.uplift_rows | length == 0
+          severity: error
+          message: No uplift rows were found for {{ facts.month }}.
+        - id: no_segment_rows
+          when: facts.segment_rows | length == 0
+          severity: error
+          message: No segment rows were found for {{ facts.month }}.
+      on_fail: error
+
+    - id: write_report
+      type: llm
+      title: Write the run report
+      model:
+        provider: azure-openai
+        name: gpt-5.4-mini
+        completion_params:
+          temperature: 0
+          max_tokens: 1200
+      prompt_template:
+        - role: system
+          text: >-
+            You write a monthly CRM channel report in English. Use only the facts below.
+            Before you write the report, the workflow checks the template blocks, the private data, and the report facts.
+            Write one entry for each country in the order of the list, none left out, and include the key numbers.
+            Also summarize the template blocks, channel totals, segment rows, uplift rows, SKU rows, and segment customer counts.
+            Do not invent numbers. Write your reply in English.
+        - role: user
+          text: |-
+            Template blocks: {{#read_template_summary.data#}}
+            Facts: {{#numbers.data.value#}}
+      structured_output_enabled: true
+      structured_output:
+        schema:
+          type: object
+          properties:
+            summary:
+              type: string
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  title:
+                    type: string
+                  status:
+                    type: string
+                required:
+                  - title
+                  - status
+            countries_found:
+              type: number
+            messages_sent:
+              type: number
+            places_found:
+              type: number
+          required:
+            - summary
+            - items
+            - countries_found
+            - messages_sent
+            - places_found
+      grounding:
+        facts:
+          - [read_template_summary, data, facts]
+          - [numbers, data, value]
+        check: numbers
+        on_fail: output
+      revise:
+        max_rounds: 2
+        checks:
+          forbid:
+            - { text: ";", message: use a full stop instead of a semicolon }
+
+    - id: approve_crm_text
+      type: human-input
+      title: Approve CRM text
+      prompt: |-
+        Review this CRM lead text before it is saved or emailed:
+
+        {{#write_report.text#}}
+      actions:
+        - { id: send, title: Approve }
+        - { id: skip, title: Skip }
+
+    - id: fill_deck
+      type: pptx-template.fill
+      title: Fill the deck
+      template: "uploads/{{#start.deck_file#}}"
+      values:
+        month: "{{#start.month#}}"
+        summary: "{{#write_report.structured_output.summary#}}"
+        countries: "{{#numbers.data.value.countries#}}"
+        channels: "{{#numbers.data.value.channels#}}"
+        segment_rows: "{{#numbers.data.value.segment_rows#}}"
+        segment_customers: "{{#numbers.data.value.segment_customers#}}"
+        uplift_rows: "{{#numbers.data.value.uplift_rows#}}"
+        sku_rows: "{{#numbers.data.value.sku_rows#}}"
+        template_blocks: "{{#read_template_summary.data.facts#}}"
+      output_name: "monthly-crm-report-{{#start.month#}}.pptx"
+
+    - id: end
+      type: end
+      outputs:
+        - { variable: summary, value_selector: [write_report, structured_output, summary] }
+        - { variable: items, value_selector: [write_report, structured_output, items] }
+        - { variable: countries_found, value_selector: [write_report, structured_output, countries_found] }
+        - { variable: messages_sent, value_selector: [write_report, structured_output, messages_sent] }
+        - { variable: places_found, value_selector: [write_report, structured_output, places_found] }
+        - { variable: deck, value_selector: [fill_deck, data, deck] }
+
+  edges:
+    - { source: start, target: read_template_summary }
+    - { source: read_template_summary, target: read_segment_summary }
+    - { source: read_segment_summary, target: read_uplift_summary }
+    - { source: read_uplift_summary, target: numbers }
+    - { source: numbers, target: template_block_check }
+    - { source: template_block_check, target: personal_data_check }
+    - { source: personal_data_check, target: check_rules }
+    - { source: check_rules, target: write_report }
+    - { source: write_report, target: approve_crm_text }
+    - { source: approve_crm_text, target: fill_deck, handle: send }
+    - { source: fill_deck, target: end }

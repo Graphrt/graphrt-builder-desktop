@@ -1,0 +1,273 @@
+//! A deck step needs places to fill.
+//!
+//! A fifth retest built `pptx-template.fill` over last month's deck, which has no `{{marks}}`, with
+//! no template map. The run "succeeded" with a deck identical to the template: the plugin fills
+//! what the marks or the map point at and says nothing about values that have no place. The deck's
+//! marks are known when the agent is built (`ExampleFileInfo::deck_marks`), so the build tells the
+//! person when the values have no place in the deck, and the run flags a deck whose table cells
+//! did not change.
+//!
+//! `replaced` in the plugin's result is not a sign of this: it only says that an earlier deck of
+//! the same name was overwritten.
+
+use std::collections::BTreeSet;
+
+use regex::Regex;
+use serde_json::{json, Value as Json};
+
+use super::file_structure::ExampleFileInfo;
+use super::language::Language;
+
+const FILL: &str = "pptx-template.fill";
+
+/// What is wrong with the places of one fill step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Gap {
+    /// The deck has no marks and the step has no template map.
+    NoMarks { step: String, deck: String },
+    /// The deck has marks, and the step gives none of them a value.
+    NoneMatch { step: String, deck: String, marks: Vec<String>, keys: Vec<String> },
+}
+
+fn is_fill(node: &Json) -> bool {
+    node.get("type").and_then(Json::as_str) == Some(FILL)
+}
+
+fn has_map(step: &Json) -> bool {
+    step.get("map").is_some_and(|map| !map.is_null() && map.as_str() != Some(""))
+}
+
+/// The example deck a fill step reads: the one the label of its `start` input names, or the only
+/// deck attached.
+fn deck_of<'a>(step: &Json, nodes: &[Json], files: &'a [ExampleFileInfo]) -> Option<&'a ExampleFileInfo> {
+    let decks: Vec<&ExampleFileInfo> = files.iter().filter(|file| file.deck_marks.is_some()).collect();
+    let template = step.get("template").and_then(Json::as_str).unwrap_or_default();
+    let variable = Regex::new(r"\{\{#start\.(\w+)#\}\}").ok()?.captures(template).map(|found| found[1].to_owned());
+    if let Some(variable) = variable {
+        let label = nodes
+            .iter()
+            .find(|node| node.get("type").and_then(Json::as_str) == Some("start"))
+            .and_then(|start| start.get("variables")?.as_array())
+            .and_then(|variables| {
+                variables.iter().find(|entry| entry.get("variable").and_then(Json::as_str) == Some(variable.as_str()))
+            })
+            .and_then(|entry| entry.get("label")?.as_str())
+            .map(str::to_lowercase);
+        if let Some(label) = label {
+            if let Some(deck) = decks.iter().find(|deck| label.contains(&deck.name.to_lowercase())) {
+                return Some(deck);
+            }
+        }
+    }
+    (decks.len() == 1).then(|| decks[0])
+}
+
+/// The first name of a mark: `{{list:highlights}}` and `{{store.name}}` read `highlights` and `store`.
+fn mark_root(mark: &str) -> String {
+    let inner = mark.trim().trim_start_matches('{').trim_end_matches('}').trim();
+    let inner = inner.split_once(':').map_or(inner, |(_, rest)| rest);
+    inner.split(['.', '[']).next().unwrap_or_default().trim().to_owned()
+}
+
+/// The places the fill steps of `flow_yaml` lack, against the decks in `files`. Decks that are not
+/// attached, or kept before their marks were read, are not judged.
+pub(super) fn gaps(flow_yaml: &str, files: &[ExampleFileInfo]) -> Vec<Gap> {
+    let Ok(document) = serde_saphyr::from_str::<Json>(flow_yaml) else { return Vec::new() };
+    let Some(nodes) = document.pointer("/graph/nodes").and_then(Json::as_array) else { return Vec::new() };
+    let mut found = Vec::new();
+    for step in nodes.iter().filter(|node| is_fill(node)) {
+        if has_map(step) {
+            continue;
+        }
+        let Some(deck) = deck_of(step, nodes, files) else { continue };
+        let Some(marks) = deck.deck_marks.as_ref() else { continue };
+        let id = step.get("id").and_then(Json::as_str).unwrap_or("?").to_owned();
+        if marks.is_empty() {
+            found.push(Gap::NoMarks { step: id, deck: deck.name.clone() });
+            continue;
+        }
+        let Some(values) = step.get("values").and_then(Json::as_object) else { continue };
+        let keys: BTreeSet<&str> = values.keys().map(String::as_str).collect();
+        let roots: BTreeSet<String> = marks.iter().map(|mark| mark_root(mark)).collect();
+        if !roots.iter().any(|root| keys.contains(root.as_str())) {
+            found.push(Gap::NoneMatch {
+                step: id,
+                deck: deck.name.clone(),
+                marks: marks.clone(),
+                keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+            });
+        }
+    }
+    found
+}
+
+/// The problem to send back to the model: values that name none of the deck's marks. A deck
+/// without marks is not sent back (the model cannot write marks into the person's file); it is
+/// asked about, see [`question`].
+pub(super) fn mismatch_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Option<String> {
+    let problems: Vec<String> = gaps(flow_yaml, files)
+        .into_iter()
+        .filter_map(|gap| match gap {
+            Gap::NoneMatch { step, deck, marks, keys } => Some(format!(
+                "step `{step}` fills `{deck}`, whose marks are {}, but its `values` are named {}: none of them is \
+                 a mark of the deck, so the deck would come out as the template. Name the values after the marks \
+                 (`{{{{month}}}}` reads `month`, `{{{{list:highlights}}}}` reads `highlights`)",
+                marks.join(" "),
+                keys.iter().map(|key| format!("`{key}`")).collect::<Vec<_>>().join(", ")
+            )),
+            Gap::NoMarks { .. } => None,
+        })
+        .collect();
+    (!problems.is_empty()).then(|| problems.join("; "))
+}
+
+/// A question for the person, one per deck that cannot be filled as it is.
+pub(super) fn questions(flow_yaml: &str, files: &[ExampleFileInfo], language: Language) -> Vec<String> {
+    let mut decks: Vec<String> = Vec::new();
+    let mut asked = Vec::new();
+    for gap in gaps(flow_yaml, files) {
+        let (deck, text) = match (&gap, language) {
+            (Gap::NoMarks { deck, .. }, Language::Indonesian) => (
+                deck.clone(),
+                format!(
+                    "Dek `{deck}` belum punya tanda {{{{...}}}} dan langkah isi dek tidak punya template map, jadi \
+                     dek hasilnya akan sama dengan template. Bisa kasih template map, atau tambahkan tanda seperti \
+                     {{{{month}}}} di dek?"
+                ),
+            ),
+            (Gap::NoMarks { deck, .. }, _) => (
+                deck.clone(),
+                format!(
+                    "The deck `{deck}` has no {{{{...}}}} marks and the deck step has no template map, so the filled \
+                     deck would come out the same as the template. Can you give a template map, or put marks like \
+                     {{{{month}}}} in the deck?"
+                ),
+            ),
+            (Gap::NoneMatch { deck, marks, .. }, Language::Indonesian) => (
+                deck.clone(),
+                format!(
+                    "Tanda di dek `{deck}` ({}) tidak sama dengan nilai yang diisi agent. Tanda mana yang harus \
+                     diisi dengan apa?",
+                    marks.join(" ")
+                ),
+            ),
+            (Gap::NoneMatch { deck, marks, .. }, _) => (
+                deck.clone(),
+                format!(
+                    "The marks in the deck `{deck}` ({}) do not match the values the agent fills. Which mark should \
+                     get which value?",
+                    marks.join(" ")
+                ),
+            ),
+        };
+        if !decks.contains(&deck) {
+            decks.push(deck);
+            asked.push(text);
+        }
+    }
+    asked
+}
+
+/// `flow_yaml` with a `rule-check` after each fill step that has no template map over a deck known
+/// to have no marks (a deck with another one can still be picked at a run): it flags a result whose
+/// table cells are all as the template has them. (A rule's message is a template: no braces in it.)
+/// A step with a map is left alone: the plugin flags the slides, boxes and rows a map misses.
+pub(super) fn add_deck_guard(flow_yaml: String, files: &[ExampleFileInfo], language: Language) -> String {
+    if !crate::flow::has_rule_check_node() {
+        return flow_yaml;
+    }
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let Some(graph) = document.get_mut("graph").and_then(Json::as_object_mut) else { return flow_yaml };
+    let mut nodes: Vec<Json> = graph.get("nodes").and_then(Json::as_array).cloned().unwrap_or_default();
+    let mut edges: Vec<Json> = graph.get("edges").and_then(Json::as_array).cloned().unwrap_or_default();
+    // Only a deck known to have no marks: with marks, the plugin flags a value that has no place.
+    let fills: Vec<String> = nodes
+        .iter()
+        .filter(|node| is_fill(node) && !has_map(node))
+        .filter(|node| {
+            deck_of(node, &nodes, files).and_then(|deck| deck.deck_marks.as_ref()).is_some_and(Vec::is_empty)
+        })
+        .filter_map(|node| node.get("id").and_then(Json::as_str).map(str::to_owned))
+        .collect();
+    let edge_end = |edge: &Json, end: &str| edge.get(end).and_then(Json::as_str).map(str::to_owned);
+    let mut added = 0;
+    for fill in fills {
+        let guard = format!("{fill}_deck_check");
+        if nodes.iter().any(|node| node.get("id").and_then(Json::as_str) == Some(guard.as_str())) {
+            continue;
+        }
+        // Another step already reads the result of the fill step for its table cells: it is guarded.
+        if nodes.iter().any(|node| {
+            node.get("type").and_then(Json::as_str) == Some("rule-check")
+                && node.to_string().contains(&format!("\"{fill}\""))
+                && node.to_string().contains("table_cells_changed")
+        }) {
+            continue;
+        }
+        let message = match language {
+            Language::Indonesian => {
+                "Tidak ada sel tabel di dek yang berbeda dari template, jadi angka baru kemungkinan tidak masuk. \
+                 Cek tanda di dek atau template map-nya."
+            }
+            _ => {
+                "No table cell of the deck differs from the template, so the new numbers may not have reached it. \
+                 Check the marks in the deck or its template map."
+            }
+        };
+        let title = match language {
+            Language::Indonesian => "Cek isi dek",
+            _ => "Check the deck was filled",
+        };
+        nodes.push(json!({
+            "id": guard,
+            "type": "rule-check",
+            "title": title,
+            "values": { "deck": [fill, "data"] },
+            "rules": [{
+                "id": "deck_not_filled",
+                "when": "deck.table_cells > 0 and deck.table_cells_changed == 0",
+                "severity": "warning",
+                "message": message,
+            }],
+            "on_fail": "output",
+        }));
+        // The guard takes the place of the fill step in front of its followers.
+        let followers: Vec<usize> = edges
+            .iter()
+            .enumerate()
+            .filter(|(_, edge)| edge_end(edge, "source").as_deref() == Some(fill.as_str()))
+            .map(|(index, _)| index)
+            .collect();
+        for index in followers {
+            edges[index]["source"] = json!(guard);
+        }
+        edges.push(json!({ "source": fill, "target": guard }));
+        // What the person reads after the run holds the guard's flags.
+        for node in nodes.iter_mut().filter(|node| node.get("type").and_then(Json::as_str) == Some("end")) {
+            if let Some(outputs) = node.get_mut("outputs").and_then(Json::as_array_mut) {
+                outputs.push(
+                    json!({ "variable": format!("{fill}_deck_check_flags"), "value_selector": [guard, "flags"] }),
+                );
+            }
+        }
+        added += 1;
+    }
+    if added == 0 {
+        return flow_yaml;
+    }
+    graph.insert("nodes".into(), Json::Array(nodes));
+    graph.insert("edges".into(), Json::Array(edges));
+    match serde_saphyr::to_string(&Json::Object(document)) {
+        Ok(yaml) => {
+            log::info!("{added} deck step(s) now have a check that the deck was filled");
+            yaml
+        }
+        Err(error) => {
+            log::warn!("could not write the document back after adding the deck check: {error}");
+            flow_yaml
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

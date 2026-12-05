@@ -59,6 +59,22 @@ pub(super) fn structure(path: &Path) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
+/// Every `{{mark}}` of the deck's slides (each once, in order), `None` when the deck cannot be read.
+pub(super) fn marks(path: &Path) -> Option<Vec<String>> {
+    let file = File::open(path).ok()?;
+    let mut deck = zip::ZipArchive::new(file).ok()?;
+    let mut found: Vec<String> = Vec::new();
+    for part in slide_parts_in_order(&mut deck) {
+        let Some(Ok(slide)) = read_part(&mut deck, &part).map(|xml| parse_slide(&xml)) else { continue };
+        for mark in slide.marks {
+            if !found.contains(&mark) {
+                found.push(mark);
+            }
+        }
+    }
+    Some(found)
+}
+
 fn slide_line(number: usize, slide: &Slide) -> String {
     let mut parts = Vec::new();
     match &slide.title {
