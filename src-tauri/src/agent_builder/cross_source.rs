@@ -269,6 +269,14 @@ impl Lineage {
         self.plain(info, &reference.column, depth)
     }
 
+    /// Tables a column a fact reads comes from: through the subquery the fact is, when it has one.
+    fn fact_column(&self, own: &Query, reference: &Reference) -> BTreeSet<String> {
+        if reference.qualifier.is_some() || own.sources.is_empty() {
+            return self.column(None, reference, 0);
+        }
+        own.sources.iter().flat_map(|source| self.in_source(source, &reference.column, 0)).collect()
+    }
+
     /// A column no expression of the query gives: it comes from the sources the query reads.
     fn plain(&self, info: &Query, column: &str, depth: usize) -> BTreeSet<String> {
         info.sources.iter().flat_map(|source| self.in_source(source, column, depth)).collect()
@@ -367,9 +375,12 @@ pub(super) fn rule_compares_one_source(flow_yaml: &str) -> Option<String> {
                     let Some((_, expression)) = facts.iter().find(|(name, _)| name == key) else {
                         return BTreeSet::new();
                     };
+                    // A fact built from its own subquery (`(SELECT sum(x) FROM country_check)`) reads the
+                    // sources of that subquery, not every source of the closing SQL.
+                    let own = parse_query(expression);
                     references(&tokenize(expression))
                         .iter()
-                        .flat_map(|reference| lineage.column(None, reference, 0))
+                        .flat_map(|reference| lineage.fact_column(&own, reference))
                         .collect()
                 };
                 let (a, b) = (sources_of(key_a), sources_of(key_b));
@@ -380,7 +391,8 @@ pub(super) fn rule_compares_one_source(flow_yaml: &str) -> Option<String> {
                         "rule `{rule_id}` compares `{alias_a}.{key_a}` with `{alias_a}.{key_b}`, and both are \
                          computed from the table `{table}` alone: a check between sources that compares a table \
                          with itself can never fail. Compute the second number from the other source the person \
-                         named (its own table, with its own query) and compare the two. If the message names no \
+                         named (its own table, with its own query: a summary sheet a step reads is a table of \
+                         this step too, `rows: \"{{{{#<read step>.data.rows#}}}}\"`, `.data.facts` for a blocks step) and compare the two. If the message names no \
                          second source and no attached file holds that number, do not invent one: leave the rule \
                          out, say in your opening sentence that the check could not be made, and ask under \
                          Questions which file holds the second number"
@@ -474,5 +486,20 @@ graph:
         let keys: Vec<&str> = found.iter().map(|(key, _)| key.as_str()).collect();
         assert_eq!(keys, ["a", "b", "it's"]);
         assert_eq!(found[1].1, "list({'c': 1, 'd': 2})");
+    }
+
+    /// The draft of the fourth retest (p1): the totals are subqueries of one closing SELECT, and the
+    /// CRM summary the person meant is read by a step but is not a table of the SQL.
+    #[test]
+    fn totals_built_as_subqueries_of_one_table_are_found_out() {
+        let problem = rule_compares_one_source(include_str!("eval4_fixtures/p1-eval4.yaml")).unwrap();
+        assert!(
+            problem.contains("rule `mismatch_total` compares `facts.total_wa` with `facts.total_crm`"),
+            "{problem}"
+        );
+        assert!(
+            problem.contains("the table `raw` alone") && problem.contains("a summary sheet a step reads"),
+            "{problem}"
+        );
     }
 }

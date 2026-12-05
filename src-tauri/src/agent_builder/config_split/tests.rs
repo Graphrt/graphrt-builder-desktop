@@ -861,3 +861,41 @@ fn generated_revisions_keep_the_file_of_every_text_that_stays() {
         assert_eq!(join(&second.document, &second.files).unwrap(), revised, "round {round}");
     }
 }
+
+#[test]
+fn a_shorter_query_follows_the_long_ones_of_its_step_into_a_file() {
+    // The retest's revision: five queries are files, and the new one has five lines.
+    let step = |extra: Json| {
+        let mut queries = vec![
+            json!({"name": "long", "sql": sql_of(SQL_MIN_LINES + 3)}),
+            json!({"name": "added", "sql": sql_of(SIBLING_SQL_MIN_LINES + 1)}),
+            json!({"name": "tiny", "sql": sql_of(SIBLING_SQL_MIN_LINES - 1)}),
+        ];
+        queries.push(extra);
+        workflow(json!([{"id": "facts", "type": "duckdb.query", "queries": queries}]))
+    };
+    let split = split(&step(json!({"name": "blank", "sql": "SELECT 1"})), &PathMap::default()).unwrap();
+    assert_eq!(split.layout, Layout::Project);
+    let paths: Vec<&String> = split.files.keys().collect();
+    assert_eq!(paths.len(), 2, "the long query and the one beside it: {paths:?}");
+    assert!(split.files.values().any(|text| text.lines().count() == SIBLING_SQL_MIN_LINES + 1));
+    // The query under the sibling threshold stays in the workflow.
+    let inline = split.document.pointer("/graph/nodes/0/queries/2/sql").and_then(Json::as_str);
+    assert_eq!(inline, Some(sql_of(SIBLING_SQL_MIN_LINES - 1).as_str()));
+}
+
+#[test]
+fn a_step_with_no_file_query_keeps_its_short_queries_inline() {
+    let document = workflow(json!([{"id": "facts", "type": "duckdb.query", "queries": [
+        {"name": "a", "sql": sql_of(SIBLING_SQL_MIN_LINES + 1)},
+        {"name": "b", "sql": sql_of(SIBLING_SQL_MIN_LINES)}
+    ]}]));
+    assert_eq!(split(&document, &PathMap::default()).unwrap().layout, Layout::Single);
+    // Another step's long query does not pull this one's.
+    let two_steps = workflow(json!([
+        {"id": "one", "type": "duckdb.query", "queries": [{"name": "a", "sql": sql_of(SIBLING_SQL_MIN_LINES + 1)}]},
+        {"id": "two", "type": "duckdb.query", "queries": [{"name": "b", "sql": sql_of(SQL_MIN_LINES + 1)}]}
+    ]));
+    let split = split(&two_steps, &PathMap::default()).unwrap();
+    assert_eq!(split.files.len(), 1);
+}

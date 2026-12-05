@@ -681,15 +681,33 @@ pub(crate) async fn revise_agent_with_model(
             }
             // A name the message asked to add that the document does not hold is asked for once more;
             // what still is missing is said in the reply.
+            // Nothing limits the list when the SQL has no filter on it: the name is counted already,
+            // and the reply says so instead of asking the model to write a filter.
             let missing = reply_claims::names_not_added(instruction, &agent.flow_yaml, &draft.flow_yaml);
-            if draft.answer.is_none() && !missing.is_empty() {
+            if draft.answer.is_none() && !missing.is_empty() && !filter_change::limits_nothing(&agent.flow_yaml) {
                 messages.push(Message::assistant(draft.reply.clone()));
                 messages.push(Message::user(reply_claims::add_request(&missing)));
                 report(on_progress, BuildStage::Repairing, "Adding what was asked");
                 if let Ok(added) =
-                    draft_until_valid(builder, messages, on_progress, "Updating the steps", context).await
+                    draft_until_valid(builder, messages.clone(), on_progress, "Updating the steps", context).await
                 {
                     // Only a draft that still keeps what the person had replaces the first one.
+                    if keep::dropped_without_being_asked(&kept, &added.summary, instruction).is_empty() {
+                        draft = added;
+                    }
+                }
+                messages.truncate(messages.len().saturating_sub(2));
+            }
+            // An approval or a rule the message asked for that the document does not hold is asked
+            // for once more; what still is missing is told apart from what was made.
+            let unmet = reply_claims::unmet::of_change(instruction, &draft.flow_yaml);
+            if draft.answer.is_none() && !unmet.is_empty() {
+                messages.push(Message::assistant(draft.reply.clone()));
+                messages.push(Message::user(reply_claims::unmet::request(&unmet)));
+                report(on_progress, BuildStage::Repairing, "Adding what was asked");
+                if let Ok(added) =
+                    draft_until_valid(builder, messages, on_progress, "Updating the steps", context).await
+                {
                     if keep::dropped_without_being_asked(&kept, &added.summary, instruction).is_empty() {
                         draft = added;
                     }
@@ -943,7 +961,8 @@ async fn draft_until_valid(
         // The check for emails and phone numbers before a model reads the person's cells is always the same.
         let flow_yaml = block_checks::add_personal_data_checks(flow_yaml);
         // A narrative step that reads the blocks of a tab is told to write an entry for each block.
-        let flow_yaml = block_checks::add_block_coverage(flow_yaml, language);
+        // (in the language the person asked the text in, which may not be the one they write in)
+        let flow_yaml = block_checks::add_block_coverage(flow_yaml, language::text_language(job).unwrap_or(language));
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
         let flow_yaml = shape::tidy(flow_yaml);
         // Steps the model left untitled get a title in the job's language, not the app's English one.
@@ -1295,6 +1314,7 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         rule_stop::mixed_error_rules_problem(flow_yaml),
         rule_facts::rule_reads_missing_fact(flow_yaml),
         cross_source::rule_compares_one_source(flow_yaml),
+        leaked_text::context_without_source(flow_yaml),
     ]
     .into_iter()
     .flatten()

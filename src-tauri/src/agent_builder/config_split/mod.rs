@@ -59,6 +59,10 @@ pub const RULES_DIR: &str = "rules";
 
 /// A query of more than this many non-blank lines becomes a file.
 pub const SQL_MIN_LINES: usize = 6;
+/// A query of at least this many non-blank lines becomes a file too when another query of its step
+/// is one: a revision that adds a five-line query beside five file queries leaves it in the
+/// workflow otherwise, and the Source tab shows the step's SQL half in files and half inline.
+pub const SIBLING_SQL_MIN_LINES: usize = 4;
 /// A prompt message of more than this many characters becomes a file...
 pub const PROMPT_MIN_CHARS: usize = 300;
 /// ...and so does one of more than this many non-blank lines.
@@ -222,6 +226,11 @@ impl Slot {
             // graphrt takes `<!-- ... -->` out of a prompt file, so a joined document would differ.
             || (self.kind == FileKind::Rule && self.text.contains("<!--"))
     }
+}
+
+/// The pointer of the step a text belongs to: its owner without the `/queries/<n>` part.
+fn step_of(owner: &str) -> &str {
+    owner.split("/queries/").next().unwrap_or(owner)
 }
 
 fn non_blank_lines(text: &str) -> usize {
@@ -435,9 +444,23 @@ pub fn split(document: &Json, previous: &PathMap) -> Result<Split, SplitError> {
 
 pub(crate) fn split_with_limits(document: &Json, previous: &PathMap, limits: &Limits) -> Result<Split, SplitError> {
     let all = slots(document)?;
+    let is_file =
+        |slot: &Slot| !slot.must_stay_inline() && (slot.over_threshold() || previous.0.contains_key(&slot.key));
+    // The SQL steps that keep a query in a file: their shorter queries follow.
+    let steps_with_files: BTreeSet<&str> = all
+        .iter()
+        .filter(|slot| slot.kind == FileKind::Sql && is_file(slot))
+        .map(|slot| step_of(&slot.owner))
+        .collect();
     let chosen: Vec<&Slot> = all
         .iter()
-        .filter(|slot| !slot.must_stay_inline() && (slot.over_threshold() || previous.0.contains_key(&slot.key)))
+        .filter(|slot| {
+            is_file(slot)
+                || (slot.kind == FileKind::Sql
+                    && !slot.must_stay_inline()
+                    && non_blank_lines(&slot.text) >= SIBLING_SQL_MIN_LINES
+                    && steps_with_files.contains(step_of(&slot.owner)))
+        })
         .collect();
     let has_sql = chosen.iter().any(|slot| slot.kind == FileKind::Sql);
     let reads_data = has_data_step(document);

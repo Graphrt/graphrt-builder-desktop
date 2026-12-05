@@ -188,11 +188,15 @@ fn coverage_line(language: Language, names: &str) -> String {
     match language {
         Language::Indonesian => format!(
             "Tulis satu entri untuk setiap nama ini, sesuai urutan, tidak ada yang terlewat, dengan angka \
-             utamanya seperti tertulis di fakta: {names}"
+             utamanya seperti tertulis di fakta: {names}. Beri tiap entri judul berupa nama yang mudah dibaca (eja \
+             labelnya: merek dan negara, bukan kode mentah). Jangan menyebut jumlah entri sebagai jumlah negara atau \
+             segmen kecuali angkanya ada di fakta."
         ),
         _ => format!(
             "Write one entry for each of these names, in this order, none left out, with its key numbers as \
-             written in the facts: {names}"
+             written in the facts: {names}. Title each entry with a readable name (spell the label out: brand and \
+             country, not the raw code). Never state the number of entries as a number of countries or segments \
+             unless the facts give that number."
         ),
     }
 }

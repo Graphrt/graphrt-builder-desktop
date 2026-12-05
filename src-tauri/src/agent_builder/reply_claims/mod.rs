@@ -12,6 +12,8 @@
 
 use std::collections::BTreeSet;
 
+pub(super) mod unmet;
+
 use super::language::Language;
 use crate::flow::{FlowStep, FlowSummary};
 
@@ -44,6 +46,11 @@ pub(super) struct ChangeFacts {
     steps_removed: usize,
     /// Names the message asked to add that the new document does not hold.
     pub(super) missing_names: Vec<String>,
+    /// Whether nothing limits the agent's data to a list (no `WHERE col IN (...)`): a name the
+    /// change asked to add is then in the report already when the data has it.
+    already_counted: bool,
+    /// What the message asked for that the new document does not do (an approval, no semicolons).
+    pub(super) unmet: Vec<unmet::Unmet>,
     /// Whether the facts describe a change (a build has no before).
     is_change: bool,
     /// The files of the agent's project the change touched; `None` for an agent that is one document.
@@ -72,6 +79,8 @@ impl ChangeFacts {
             steps_added: steps_after.difference(&steps_before).count(),
             steps_removed: steps_before.difference(&steps_after).count(),
             missing_names: names_not_added(instruction, before_yaml, after_yaml),
+            already_counted: super::filter_change::limits_nothing(before_yaml),
+            unmet: unmet::of_change(instruction, after_yaml),
             is_change: true,
             files: None,
         }
@@ -213,7 +222,14 @@ pub(super) fn explanation_matching(explanation: &str, facts: &ChangeFacts, langu
             prose.push(kept.trim_end().to_owned());
         }
     }
-    notes.extend(facts.missing_names.iter().map(|name| not_added_sentence(name, language)));
+    notes.extend(facts.missing_names.iter().map(|name| {
+        if facts.already_counted {
+            already_counted_sentence(name, language)
+        } else {
+            not_added_sentence(name, language)
+        }
+    }));
+    notes.extend(facts.unmet.iter().map(|item| unmet::sentence(*item, language)));
     let mut seen = BTreeSet::new();
     notes.retain(|note| seen.insert(note.clone()));
     if notes.is_empty() && prose.join("\n") == explanation.lines().take(prose.len()).collect::<Vec<_>>().join("\n") {
@@ -335,6 +351,23 @@ fn approval_note(kind: &Approval, language: Language) -> String {
             "Langkah persetujuan sudah ada sebelumnya; tidak ada yang ditambah.".to_owned()
         }
         (Approval::AlreadyThere, false) => "The approval step was already there; none was added.".to_owned(),
+    }
+}
+
+/// Why a name asked to add changed nothing, when no filter limits the report to a list: the
+/// report groups by every value of the file, so the name is in it when the file has it.
+fn already_counted_sentence(name: &str, language: Language) -> String {
+    match language {
+        Language::Indonesian => format!(
+            "Saya tidak mengubah apa pun untuk {name}: tidak ada filter yang membatasi daftarnya, jadi semua nilai di \
+             data Anda sudah terhitung, termasuk {name} bila ada di file. Bila {name} tidak muncul di laporan, \
+             periksa apakah ada di file contoh."
+        ),
+        _ => format!(
+            "I changed nothing for {name}: no filter limits the list, so every value in your data is already \
+             counted, {name} included when the file has it. If {name} does not show in the report, check that the \
+             example file has it."
+        ),
     }
 }
 

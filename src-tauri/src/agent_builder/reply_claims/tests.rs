@@ -146,3 +146,51 @@ fn an_agent_that_is_one_document_has_no_file_claims_to_check() {
     let reply = "I updated metrics/a.sql and the file with the rules.";
     assert_eq!(explanation_matching(reply, &facts, Language::English), reply);
 }
+
+/// Facts of a change between two report documents (their summaries are of a plain fixture: the
+/// summary only counts steps and approvals).
+fn sql_facts(before: &str, after: &str, instruction: &str) -> ChangeFacts {
+    let summary = summarize_flow(WITHOUT_APPROVAL).unwrap();
+    ChangeFacts::of_change(&summary, &summary, before, after, instruction)
+}
+
+const REPORT_SQL: &str = "graph:\n  nodes:\n    - id: n\n      type: duckdb.query\n      sql: SELECT Country, sum(GMV) AS gmv FROM raw GROUP BY Country\n    - id: w\n      type: llm\n      prompt_template:\n        - { role: system, text: Write the report. }\n";
+
+#[test]
+fn a_name_asked_for_when_nothing_limits_the_list_is_said_to_be_counted_already() {
+    let facts = sql_facts(REPORT_SQL, REPORT_SQL, "Add Vietnam to the countries");
+    assert_eq!(facts.missing_names, ["Vietnam"]);
+    let reply = explanation_matching("I could not add Vietnam. Done.", &facts, English);
+    assert!(reply.contains("I changed nothing for Vietnam: no filter limits the list"), "{reply}");
+    assert!(!reply.contains("the steps do not mention it"), "{reply}");
+    let id = explanation_matching("Selesai.", &facts, Indonesian);
+    assert!(id.contains("tidak ada filter yang membatasi daftarnya"), "{id}");
+}
+
+#[test]
+fn a_name_asked_for_when_the_sql_lists_countries_still_asks_the_steps() {
+    let listed = REPORT_SQL.replace("GROUP BY Country", "WHERE Country IN ('ID', 'PH') GROUP BY Country");
+    let facts = sql_facts(&listed, &listed, "Add Vietnam to the countries");
+    let reply = explanation_matching("Done.", &facts, English);
+    assert!(reply.contains("the steps do not mention it"), "{reply}");
+    assert!(!super::super::filter_change::limits_nothing(&listed));
+    let mapped = REPORT_SQL.replace("sum(GMV)", "CASE WHEN Country = 'ID' THEN 1 END");
+    assert!(!super::super::filter_change::limits_nothing(&mapped));
+}
+
+#[test]
+fn something_asked_and_not_made_is_told_apart_from_what_was_done() {
+    let unchanged = sql_facts(
+        REPORT_SQL,
+        REPORT_SQL,
+        "Ask me to approve the text before anything is saved, and write it with no semicolons",
+    );
+    let said = "Agent requirements updated: other = ask for approval before anything is saved.";
+    let reply = explanation_matching(said, &unchanged, English);
+    assert!(reply.contains("I only noted the approval as a requirement and made no approval step"), "{reply}");
+    assert!(reply.contains("I only noted the rule against semicolons"), "{reply}");
+    // A reply about a change that really was made says nothing more.
+    let made = facts(WITHOUT_APPROVAL, WITH_APPROVAL, "ask me to approve the text first");
+    assert!(made.unmet.is_empty());
+    assert_eq!(explanation_matching("I added an approval step.", &made, English), "I added an approval step.");
+}

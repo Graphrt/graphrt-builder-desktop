@@ -336,7 +336,7 @@ pub(super) fn build_request(
     let request = format!(
         "Build this agent.\n\nKind: {}\n\nWhat it should do:\n<<<\n{description}\n>>>\n\n{}",
         kind_guidance(kind),
-        language.request_line()
+        language.request_line_for(super::language::text_language(description))
     );
     let request = with_files_note(request, files_note);
     match kind {
@@ -416,7 +416,7 @@ pub(super) fn revision_request(
     let request = format!(
         "Here is the agent's current workflow document:\n```yaml\n{current_yaml}\n```\n\n\
          Change it as follows:\n<<<\n{instruction}\n>>>\n\n{}",
-        language.request_line()
+        language.request_line_for(super::language::text_language(instruction))
     );
     with_files_note(request, files_note)
 }
