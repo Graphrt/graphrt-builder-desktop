@@ -9,6 +9,34 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-05
+
+The app and Put it online run graphrt 0.12.1 (unchanged).
+
+### Fixed
+
+These come from the fourth retest of the builder. The checks catch the cases we found. They do not promise that every draft is right, and a small model can still vary from run to run, so test an agent before you rely on it. We did not call a model for these changes, so we have not measured how much they change what a real model writes.
+
+- **A run that looked fine but read an empty result**: a draft could save its numbers as a named query and then read them from the place where only the step's own closing `sql` puts them. The run then went through with empty facts, the deck had no country rows and a rule message read "No country data was found for ." The builder now compares every read of a SQL result with what the DuckDB plugin really gives, before you see the draft, and sends a wrong one back to the model with the two ways to fix it. The trial run on your example files does the same with what each SQL step really returned, and says so when a rule that guards empty data fired. The empty `facts.month` in that message came from the same cause. (#321)
+- **A rule over empty data stops the run**: in graphrt only `on_fail: error` stops a run. `on_fail: output` shows the flags and goes on, and the builder's own report example used it, so drafts copied it. When every error rule of a step guards empty data, the app now writes `on_fail: error` itself. When such a rule sits in one step with another error rule (for example a total that does not match), the draft goes back to the model once to split them. Warning rules are left as they are. For the drafts this covers, a run with empty data should stop instead of finishing with flags; other ways to write the rule are not covered. (#321)
+- **An approval or a rule that was only noted is asked for again, then reported honestly**: when you asked for an approval first, or for text without semicolons, the model sometimes left the agent as it was, added a line to the list of requirements and the reply said the requirement was done. The builder now checks the new agent for an approval step (or for the semicolon check) and asks the model once more with the exact shape to write. If it is still missing, the reply says that the requirement was only noted, that the agent still runs without asking you to approve, and asks which step the approval should come before. A request to remove an approval is not treated as an ask. (#322)
+- **New queries stay with their step's files**: when a step already keeps some of its queries in files, a new query of four lines or more now goes to a file too, instead of staying inside the workflow next to the others. Steps with no file query and the six-line limit are as before. (#322)
+- **Moving line breaks is not a change**: the list of changed files compares what a file means: SQL by its words, instruction files by their lines without outer spaces, and workflows as the parsed document. Three SQL files whose line breaks moved are no longer shown as changed. (#322)
+- **A check across two sources is found when the totals are subqueries**: the totals of two sources were taken from one closing SELECT (`(SELECT sum(...) FROM ...)`), so the builder saw "several sources" and said nothing. It now follows each subquery's own FROM, so two numbers from one source are sent back to the model, which is told to use a second source or ask you. (#322)
+- **Block titles and counts in a report**: titles were the sheet's block labels (for example `AuroraRun.id`) and the count of blocks was written as a number of countries. The builder now asks the model for a readable title (brand and country in words) and not to state a count of entries as countries or segments unless the data gives it. This is a line in the request to the model, so how well a real model follows it is not measured. (#322)
+- **Text in the language you ask for**: when you write in one language and ask for the text of the report in another ("Narasinya Bahasa Inggris", "write it in English"), the model's instruction files and the builder's coverage sentence now use the language asked for. A leftover `{{#context#}}` in a report prompt with no `context` setting is sent back to the model. (#322)
+- **An honest answer for "add Vietnam" when nothing filters**: when no filter limits the list of countries, the reply says that nothing was changed because every value in your data is already counted, Vietnam too when the file has it. It no longer says that the steps do not mention it, and the model is not asked to write a filter. When the SQL does list values, the old message and the new ask are as before. (#322)
+
+### Not done yet
+
+- A request such as "show me which checks you do before the text is written" is not handled: the builder cannot tell from the document with enough confidence whether it was made, so it is neither made nor reported.
+- The new ask for an approval depends on the model writing the step. If it does not, the reply is honest but the approval step is not there.
+- We tried these changes on stored drafts and scripted conversations only. The effect on a real model (readable block titles, an approval really made) has not been measured.
+
+### Changed
+
+- **Internal (releases)**: macOS can be added to a release that is already published, from CI, when the macOS runner was not available in time. A failed Apple time-stamp during signing is tried again up to three times. Nothing changes in the app. (#320)
+
 ## [0.4.0] - 2026-12-05
 
 The app and Put it online run graphrt 0.12.1 (unchanged).
