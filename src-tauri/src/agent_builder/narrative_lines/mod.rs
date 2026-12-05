@@ -20,7 +20,6 @@ use super::sql_checks::read_paths;
 
 /// A kind of entry a request can name, in both languages.
 struct Unit {
-    key: &'static str,
     english: &'static str,
     indonesian: &'static str,
     /// Words of the request that name it (singular and plural).
@@ -28,11 +27,11 @@ struct Unit {
 }
 
 const UNITS: &[Unit] = &[
-    Unit { key: "country", english: "country", indonesian: "negara", words: &["country", "countries", "negara"] },
-    Unit { key: "segment", english: "segment", indonesian: "segmen", words: &["segment", "segments", "segmen"] },
-    Unit { key: "brand", english: "brand", indonesian: "merek", words: &["brand", "brands", "merek"] },
-    Unit { key: "storefront", english: "storefront", indonesian: "storefront", words: &["storefront", "storefronts"] },
-    Unit { key: "store", english: "store", indonesian: "toko", words: &["store", "stores", "toko"] },
+    Unit { english: "country", indonesian: "negara", words: &["country", "countries", "negara"] },
+    Unit { english: "segment", indonesian: "segmen", words: &["segment", "segments", "segmen"] },
+    Unit { english: "brand", indonesian: "merek", words: &["brand", "brands", "merek"] },
+    Unit { english: "storefront", indonesian: "storefront", words: &["storefront", "storefronts"] },
+    Unit { english: "store", indonesian: "toko", words: &["store", "stores", "toko"] },
 ];
 
 const DISTRIBUTIVE: &str = r"(?:per|each|every|by|tiap|setiap|masing-masing)";

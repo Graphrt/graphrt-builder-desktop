@@ -24,9 +24,10 @@ fn user_text(flow: &str, step: &str) -> String {
 
 #[test]
 fn the_units_are_read_from_the_request() {
-    let names: Vec<&str> = units_asked(P1_REQUEST).iter().map(|unit| unit.key).collect();
+    let names: Vec<&str> = units_asked(P1_REQUEST).iter().map(|unit| unit.english).collect();
     assert_eq!(names, ["country", "segment"]);
-    let names: Vec<&str> = units_asked("tiap negara dan tiap segmen, per toko").iter().map(|unit| unit.key).collect();
+    let names: Vec<&str> =
+        units_asked("tiap negara dan tiap segmen, per toko").iter().map(|unit| unit.english).collect();
     assert_eq!(names, ["country", "segment", "store"]);
     assert!(units_asked("a report of the countries and the segments").is_empty());
 }
