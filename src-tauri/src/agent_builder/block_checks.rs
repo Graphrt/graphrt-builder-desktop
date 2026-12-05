@@ -201,12 +201,26 @@ fn coverage_line(language: Language, names: &str) -> String {
     }
 }
 
-/// Whether `written` (lowercased) already has the line, in either language or as a model that
-/// copied it from the current document and shortened it wrote it.
+/// Whether `written` (lowercased) already has the line, in either language, as a model that
+/// copied it from the current document and shortened it wrote it, or in the model's own words:
+/// "one section per country and one section per segment" already tells the step what to cover, and
+/// "one entry for each of these names" next to it would narrow the report to the names of the tab.
 fn has_coverage_line(written: &str) -> bool {
     let english = written.contains("one entry for each") && written.contains("none left out");
     let indonesian = written.contains("satu entri untuk setiap") && written.contains("tidak ada yang terlewat");
-    english || indonesian
+    english || indonesian || states_coverage_in_own_words(written)
+}
+
+/// "One entry/section/item/paragraph for each or per ..." (or the Indonesian), or "each/every/per
+/// country/segment/brand/store/market" with "one" before it, in the instruction.
+fn states_coverage_in_own_words(written: &str) -> bool {
+    static OWN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"\bone\s+(?:entry|section|item|paragraph|bullet|block)\s+(?:for|per|each)\b|\b(?:satu|sebuah)\s+(?:entri|bagian|butir|paragraf)\s+(?:untuk|per|tiap|setiap)\b",
+        )
+        .unwrap_or_else(|_| regex::Regex::new("$^").unwrap_or_else(|_| unreachable!()))
+    });
+    OWN.is_match(written)
 }
 
 /// `flow_yaml` with a line added to the last user message of each `llm` step that reads an
@@ -485,6 +499,18 @@ mod tests {
             "Write one entry for each of these names, in this order, none left out, with the key numbers of its block: {{#sum.data#}}",
         );
         assert_eq!(add_block_coverage(old_wording.clone(), Language::English), old_wording);
+    }
+
+    #[test]
+    fn a_step_that_already_says_what_to_cover_in_its_own_words_gets_no_second_line() {
+        let own = READING_MODEL.replace("{{#sum.data.names#}} {{#sum.data.digest#}}", "{{#sum.data#}}");
+        let flow = draft(NEW_READ, &own);
+        let with_own_words =
+            flow.replace("{{#sum.data#}}", "Write one section per country and one section per segment. {{#sum.data#}}");
+        assert_ne!(with_own_words, flow);
+        assert_eq!(add_block_coverage(with_own_words.clone(), Language::English), with_own_words);
+        let indonesian = flow.replace("{{#sum.data#}}", "Tulis satu bagian untuk setiap negara. {{#sum.data#}}");
+        assert_eq!(add_block_coverage(indonesian.clone(), Language::Indonesian), indonesian);
     }
 
     #[test]

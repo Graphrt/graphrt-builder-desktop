@@ -46,6 +46,8 @@ pub(crate) mod diff;
 mod draft_audit;
 mod dry_run;
 pub mod edit_lock;
+#[cfg(test)]
+mod eval5_tests;
 mod example_inputs;
 mod extract;
 mod file_inputs;
@@ -63,6 +65,7 @@ mod live;
 #[cfg(test)]
 mod live_eval;
 pub(crate) mod model_choice;
+mod narrative_lines;
 mod needs;
 mod plugin_steps;
 mod project_note;
@@ -75,6 +78,7 @@ mod prompt;
 mod repair;
 mod reply_claims;
 mod report_job;
+mod report_output;
 #[cfg(test)]
 mod revision_trial_tests;
 mod rule_facts;
@@ -982,8 +986,13 @@ async fn draft_until_valid(
         // A narrative step that reads the blocks of a tab is told to write an entry for each block.
         // (in the language the person asked the text in, which may not be the one they write in)
         let flow_yaml = block_checks::add_block_coverage(flow_yaml, language::text_language(job).unwrap_or(language));
+        // Counters of the guide's example (messages sent, places found) mean nothing in a report.
+        let flow_yaml = report_output::drop_example_counters(flow_yaml);
         // A deck step whose deck has no marks and no map is checked after the run for table cells that did not change.
         let flow_yaml = deck_places::add_deck_guard(flow_yaml, files, language);
+        // The narrative of a report is told what an entry and a title are, from the words of the request.
+        let flow_yaml =
+            narrative_lines::add_entry_lines(flow_yaml, job, language::text_language(job).unwrap_or(language));
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
         let flow_yaml = shape::tidy(flow_yaml);
         // Steps the model left untitled get a title in the job's language, not the app's English one.

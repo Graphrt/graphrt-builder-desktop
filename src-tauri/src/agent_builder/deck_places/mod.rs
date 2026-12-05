@@ -168,8 +168,9 @@ pub(super) fn questions(flow_yaml: &str, files: &[ExampleFileInfo], language: La
     asked
 }
 
-/// `flow_yaml` with a `rule-check` after each fill step that has no template map and whose deck is
-/// not known to have marks: it flags a result whose table cells are all as the template has them.
+/// `flow_yaml` with a `rule-check` after each fill step that has no template map over a deck known
+/// to have no marks (a deck with another one can still be picked at a run): it flags a result whose
+/// table cells are all as the template has them. (A rule's message is a template: no braces in it.)
 /// A step with a map is left alone: the plugin flags the slides, boxes and rows a map misses.
 pub(super) fn add_deck_guard(flow_yaml: String, files: &[ExampleFileInfo], language: Language) -> String {
     if !crate::flow::has_rule_check_node() {
@@ -179,22 +180,20 @@ pub(super) fn add_deck_guard(flow_yaml: String, files: &[ExampleFileInfo], langu
     let Some(graph) = document.get_mut("graph").and_then(Json::as_object_mut) else { return flow_yaml };
     let mut nodes: Vec<Json> = graph.get("nodes").and_then(Json::as_array).cloned().unwrap_or_default();
     let mut edges: Vec<Json> = graph.get("edges").and_then(Json::as_array).cloned().unwrap_or_default();
-    let fills: Vec<(String, bool)> = nodes
+    // Only a deck known to have no marks: with marks, the plugin flags a value that has no place.
+    let fills: Vec<String> = nodes
         .iter()
         .filter(|node| is_fill(node) && !has_map(node))
-        .filter_map(|node| {
-            let id = node.get("id").and_then(Json::as_str)?.to_owned();
-            let with_marks = deck_of(node, &nodes, files)
-                .and_then(|deck| deck.deck_marks.as_ref())
-                .is_some_and(|marks| !marks.is_empty());
-            Some((id, with_marks))
+        .filter(|node| {
+            deck_of(node, &nodes, files).and_then(|deck| deck.deck_marks.as_ref()).is_some_and(Vec::is_empty)
         })
+        .filter_map(|node| node.get("id").and_then(Json::as_str).map(str::to_owned))
         .collect();
     let edge_end = |edge: &Json, end: &str| edge.get(end).and_then(Json::as_str).map(str::to_owned);
     let mut added = 0;
-    for (fill, with_marks) in fills {
+    for fill in fills {
         let guard = format!("{fill}_deck_check");
-        if with_marks || nodes.iter().any(|node| node.get("id").and_then(Json::as_str) == Some(guard.as_str())) {
+        if nodes.iter().any(|node| node.get("id").and_then(Json::as_str) == Some(guard.as_str())) {
             continue;
         }
         // Another step already reads the result of the fill step for its table cells: it is guarded.
@@ -208,11 +207,11 @@ pub(super) fn add_deck_guard(flow_yaml: String, files: &[ExampleFileInfo], langu
         let message = match language {
             Language::Indonesian => {
                 "Tidak ada sel tabel di dek yang berbeda dari template, jadi angka baru kemungkinan tidak masuk. \
-                 Cek tanda {{...}} di dek atau template map-nya."
+                 Cek tanda di dek atau template map-nya."
             }
             _ => {
                 "No table cell of the deck differs from the template, so the new numbers may not have reached it. \
-                 Check the {{...}} marks in the deck or its template map."
+                 Check the marks in the deck or its template map."
             }
         };
         let title = match language {
@@ -246,7 +245,9 @@ pub(super) fn add_deck_guard(flow_yaml: String, files: &[ExampleFileInfo], langu
         // What the person reads after the run holds the guard's flags.
         for node in nodes.iter_mut().filter(|node| node.get("type").and_then(Json::as_str) == Some("end")) {
             if let Some(outputs) = node.get_mut("outputs").and_then(Json::as_array_mut) {
-                outputs.push(json!({ "variable": format!("{fill}_deck_check_flags"), "value_selector": [guard, "flags"] }));
+                outputs.push(
+                    json!({ "variable": format!("{fill}_deck_check_flags"), "value_selector": [guard, "flags"] }),
+                );
             }
         }
         added += 1;

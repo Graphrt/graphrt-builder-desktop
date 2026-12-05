@@ -14,10 +14,7 @@ fn deck(name: &str, marks: &[&str]) -> ExampleFileInfo {
 #[test]
 fn a_deck_without_marks_and_a_step_without_a_map_is_a_gap() {
     let files = [deck("aurora-mbr-2026-09.pptx", &[])];
-    assert_eq!(
-        gaps(P2, &files),
-        [Gap::NoMarks { step: "fill_deck".into(), deck: "aurora-mbr-2026-09.pptx".into() }]
-    );
+    assert_eq!(gaps(P2, &files), [Gap::NoMarks { step: "fill_deck".into(), deck: "aurora-mbr-2026-09.pptx".into() }]);
     // Not the model's to repair: it cannot write marks into the person's deck.
     assert_eq!(mismatch_problem(P2, &files), None);
     let asked = questions(P2, &files, Language::English);
@@ -47,7 +44,10 @@ fn a_deck_with_one_matching_mark_is_not_a_gap() {
 
 #[test]
 fn a_map_or_an_unknown_deck_is_not_judged() {
-    let with_map = P2.replace("      template: \"uploads/{{#start.deck_file#}}\"", "      map: \"uploads/map.yaml\"\n      template: \"uploads/{{#start.deck_file#}}\"");
+    let with_map = P2.replace(
+        "      template: \"uploads/{{#start.deck_file#}}\"",
+        "      map: \"uploads/map.yaml\"\n      template: \"uploads/{{#start.deck_file#}}\"",
+    );
     assert!(with_map.contains("map: \"uploads/map.yaml\""));
     assert!(gaps(&with_map, &[deck("aurora-mbr-2026-09.pptx", &[])]).is_empty());
     assert!(gaps(P2, &[]).is_empty());
@@ -76,7 +76,8 @@ fn a_guard_follows_the_fill_step_and_reaches_the_result() {
     assert_eq!(guard["rules"][0]["severity"], "warning");
     assert_eq!(guard["on_fail"], "output");
     let edges = document.pointer("/graph/edges").unwrap().as_array().unwrap();
-    let has = |source: &str, target: &str| edges.iter().any(|edge| edge["source"] == source && edge["target"] == target);
+    let has =
+        |source: &str, target: &str| edges.iter().any(|edge| edge["source"] == source && edge["target"] == target);
     assert!(has("fill_deck", "fill_deck_deck_check") && has("fill_deck_deck_check", "end"));
     assert!(!has("fill_deck", "end"));
     let end = nodes.iter().find(|node| node["id"] == "end").unwrap();
@@ -95,4 +96,6 @@ fn a_guard_follows_the_fill_step_and_reaches_the_result() {
 fn a_deck_with_marks_or_a_map_gets_no_guard() {
     let marked = [deck("aurora-mbr-2026-09.pptx", &["{{month}}"])];
     assert_eq!(add_deck_guard(P2.to_owned(), &marked, Language::English), P2);
+    // A deck that is not attached is not judged either.
+    assert_eq!(add_deck_guard(P2.to_owned(), &[], Language::English), P2);
 }

@@ -71,6 +71,9 @@
     narrative step returns `summary` (the overview of the report, with its key numbers) and `items` (one object per
     brand, store or storefront: `title` its name, `status` its sentence with its numbers), and the `end` outputs
     point straight at those fields, so the person reads the report itself after the run.
+    `summary` opens with what the report found (the month and its main numbers), never with how many blocks,
+    rows or files were read ("Template blocks found: 7"). The `end` outputs have no counters of a different job
+    (`messages_sent`, `places_found`).
   - The `end` outputs the deck (`[<fill step>, data, deck]`), its `flags`, the `rule-check` `flags` and the
     narrative's `unsupported` numbers, so the person sees what to look at before sending it on.
   - When the request lists "Files the person attached (structure only)", those are the files of this job:
