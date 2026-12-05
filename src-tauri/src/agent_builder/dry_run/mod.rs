@@ -88,14 +88,22 @@ pub(super) async fn check(
         Ok(inputs) => inputs,
         Err(reason) => return Outcome::Skipped(skipped_sentence(&reason, language)),
     };
-    match tokio::time::timeout(TIME_LIMIT, run(samples.db, &subflow, inputs)).await {
+    let mut outputs = StepOutputs::new();
+    let ended = tokio::time::timeout(TIME_LIMIT, run_collecting(samples.db, &subflow, inputs, &mut outputs)).await;
+    // What the steps gave before the run ended is compared with what the later steps read, also
+    // when a step after them failed: a rule that cannot read its facts is how that looks.
+    let read_problem = || outputs_problem(flow_yaml, &outputs).map_or(Outcome::Passed, Outcome::Problem);
+    match ended {
         Err(_) => Outcome::Skipped(skipped_sentence("it took longer than a minute", language)),
-        Ok(Ok(())) => Outcome::Passed,
+        Ok(Ok(())) => read_problem(),
         Ok(Err(Failure::NotRun(reason))) => {
             log::info!("the trial run of the model-free steps could not start: {reason}");
             Outcome::Skipped(skipped_sentence(&short(&reason), language))
         }
-        Ok(Err(Failure::Step { id, error })) => step_failure(&subflow, &id, &error),
+        Ok(Err(Failure::Step { id, error })) => match step_failure(&subflow, &id, &error) {
+            Outcome::Passed => read_problem(),
+            other => other,
+        },
     }
 }
 
@@ -158,7 +166,21 @@ enum Failure {
     Step { id: String, error: String },
 }
 
-async fn run(db: &Database, subflow: &subflow::Subflow, mut inputs: IndexMap<String, Value>) -> Result<(), Failure> {
+/// What each step that ran gave, by step id: `{ "data": ..., ... }` as its output names.
+type StepOutputs = HashMap<String, Json>;
+
+#[cfg(test)]
+async fn run(db: &Database, subflow: &subflow::Subflow, inputs: IndexMap<String, Value>) -> Result<(), Failure> {
+    run_collecting(db, subflow, inputs, &mut StepOutputs::new()).await
+}
+
+/// Runs the trial; `outputs` gets what each step gave as it succeeds.
+async fn run_collecting(
+    db: &Database,
+    subflow: &subflow::Subflow,
+    mut inputs: IndexMap<String, Value>,
+    outputs: &mut StepOutputs,
+) -> Result<(), Failure> {
     // The agent's own folder, as a real run has it: the example files are copied to `uploads/`,
     // which is where the SQL step reads them, and the plugins read and save only below it.
     let workspace =
@@ -206,6 +228,10 @@ async fn run(db: &Database, subflow: &subflow::Subflow, mut inputs: IndexMap<Str
             Event::NodeFailed { node_id, error, handled: false, .. } if failed.is_none() => {
                 failed = Some((node_id.to_string(), error));
             }
+            Event::NodeSucceeded { node_id, outputs: step_outputs, .. } => {
+                let given = step_outputs.iter().map(|(name, value)| (name.to_owned(), value.to_json())).collect();
+                outputs.insert(node_id.to_string(), Json::Object(given));
+            }
             Event::RunSucceeded { .. } => return Ok(()),
             Event::RunFailed { error, .. } => {
                 return Err(match failed {
@@ -219,6 +245,19 @@ async fn run(db: &Database, subflow: &subflow::Subflow, mut inputs: IndexMap<Str
         }
     }
     Err(Failure::NotRun("the run ended without a result".to_owned()))
+}
+
+/// A problem for the model when a step reads something a SQL step did not give on the example
+/// files, or a rule that guards empty facts raised its flag (the facts came out empty).
+fn outputs_problem(flow_yaml: &str, outputs: &StepOutputs) -> Option<String> {
+    let problems: Vec<String> = [
+        crate::agent_builder::step_outputs::reads_missing_in_outputs(flow_yaml, outputs),
+        crate::agent_builder::step_outputs::empty_guard_raised(flow_yaml, outputs),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!problems.is_empty()).then(|| problems.join(". Also: "))
 }
 
 /// A run that could not start, in words for the person.

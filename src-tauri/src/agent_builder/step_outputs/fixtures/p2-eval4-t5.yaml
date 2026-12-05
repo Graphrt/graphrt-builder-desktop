@@ -1,0 +1,304 @@
+version: "1"
+name: monthly-crm-channel-report
+description: Builds a monthly CRM channel performance report in English from the attached files and fills the report deck.
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: month, type: text-input, required: true, label: Month (YYYY-MM) }
+        - { variable: template_detail_report, type: file, required: true, label: template-detail-report.xlsx }
+        - { variable: monthly_segment_campaign, type: file, required: true, label: monthly-segment-campaign.xlsx }
+        - { variable: raw_transactions, type: file, required: true, label: raw-transactions.csv }
+        - { variable: sku_2026_10, type: file, required: true, label: sku-2026-10.parquet }
+        - { variable: aurora_mbr_2026_09, type: file, required: true, label: aurora-mbr-2026-09.pptx }
+
+    - id: read_template_summary
+      type: excel-csv.extract_blocks
+      title: Read the template summary blocks
+      input: "uploads/{{#start.template_detail_report#}}"
+      sheet: "summary not welcom"
+      name_from: first_value
+      digest: true
+
+    - id: read_template_new_existing
+      type: excel-csv.extract_blocks
+      title: Read the template new vs existing blocks
+      input: "uploads/{{#start.template_detail_report#}}"
+      sheet: "New Vs Existing"
+      name_from: first_value
+      digest: true
+
+    - id: read_template_uplift
+      type: excel-csv.read
+      title: Read the template uplift sheet
+      input: "uploads/{{#start.template_detail_report#}}"
+      sheet: "Uplift"
+      header_row: 1
+
+    - id: read_segment_summary
+      type: excel-csv.read
+      title: Read the segment summary sheet
+      input: "uploads/{{#start.monthly_segment_campaign#}}"
+      sheet: "Segment Summary Collab"
+      header_row: 1
+
+    - id: read_uplift_summary
+      type: excel-csv.read
+      title: Read the uplift summary sheet
+      input: "uploads/{{#start.monthly_segment_campaign#}}"
+      sheet: "Uplift Summary"
+      header_row: 1
+
+    - id: check_template_summary
+      type: text-check
+      title: Check the template summary blocks
+      text: [read_template_summary, data]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: check_template_new_existing
+      type: text-check
+      title: Check the template new vs existing blocks
+      text: [read_template_new_existing, data]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: check_template_uplift
+      type: text-check
+      title: Check the template uplift sheet
+      text: [read_template_uplift, data]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: compute_facts
+      type: duckdb.query
+      title: Compute monthly facts
+      tables:
+        template_summary:
+          rows: "{{#read_template_summary.data.facts#}}"
+        template_new_existing:
+          rows: "{{#read_template_new_existing.data.facts#}}"
+        template_uplift:
+          rows: "{{#read_template_uplift.data.rows#}}"
+        segment_summary:
+          rows: "{{#read_segment_summary.data.rows#}}"
+        uplift_summary:
+          rows: "{{#read_uplift_summary.data.rows#}}"
+        transactions:
+          path: "uploads/{{#start.raw_transactions#}}"
+          hash_columns:
+            - customer_email
+            - customer_firstname
+            - customer_lastname
+            - increment_id
+            - telephone
+            - increment_id_1
+            - email
+            - coupon_rule_name
+          drop_columns: []
+        sku_data:
+          path: "uploads/{{#start.sku_2026_10#}}"
+          hash_columns:
+            - customer_email
+            - customer_firstname
+            - customer_lastname
+            - increment_id
+            - telephone
+            - increment_id_1
+            - email
+          drop_columns: []
+      params:
+        month: "{{#start.month#}}"
+      queries:
+        - name: segment_rollup
+          sql: |-
+            SELECT "DF Segment" AS df_segment,
+                   "Segment" AS segment,
+                   sum("Unique Recipient") AS unique_recipients,
+                   sum("Unique Open") AS unique_opens,
+                   sum("Unique Click") AS unique_clicks,
+                   sum("TRX Delivery") AS trx_delivery,
+                   sum("New Customers") AS new_customers,
+                   sum("Existing Customers") AS existing_customers
+            FROM segment_summary
+            GROUP BY 1, 2
+        - name: segment_customers
+          sql: |-
+            SELECT DF AS df_segment,
+                   count(DISTINCT customer_email) AS customers
+            FROM transactions
+            WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+            GROUP BY 1
+        - name: uplift_rollup
+          sql: |-
+            SELECT Type AS type,
+                   sum("Total TRX") AS total_trx,
+                   sum("Total Unique Customer") AS total_unique_customer,
+                   sum("Total GMV") AS total_gmv,
+                   sum("Total QTY") AS total_qty,
+                   avg(session) AS avg_session,
+                   avg(avg_open) AS avg_open,
+                   avg(avg_ctr) AS avg_ctr,
+                   sum("Total Recipients") AS total_recipients,
+                   sum("total control") AS total_control
+            FROM uplift_summary
+            GROUP BY 1
+        - name: country_rollup
+          sql: |-
+            SELECT Country AS country,
+                   sum(GMV) AS gmv,
+                   sum(QTY) AS qty,
+                   count(*) AS orders,
+                   sum(CASE WHEN CRM THEN 1 ELSE 0 END) AS crm_orders,
+                   sum(CASE WHEN Automation_email THEN 1 ELSE 0 END) AS email_orders,
+                   sum(CASE WHEN Automation_wa THEN 1 ELSE 0 END) AS wa_orders,
+                   sum(CASE WHEN campaign_delivered THEN 1 ELSE 0 END) AS campaign_delivered_orders,
+                   sum(CASE WHEN Email_delivered THEN 1 ELSE 0 END) AS email_delivered_orders,
+                   sum(CASE WHEN Email_open THEN 1 ELSE 0 END) AS email_open_orders,
+                   sum(CASE WHEN WA_camp_delivered THEN 1 ELSE 0 END) AS wa_delivered_orders,
+                   sum(CASE WHEN WA_camp_read THEN 1 ELSE 0 END) AS wa_read_orders
+            FROM transactions
+            WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+            GROUP BY 1
+        - name: facts
+          sql: |-
+            SELECT {
+              'month': $month,
+              'template_summary_rows': (SELECT count(*) FROM template_summary),
+              'template_new_existing_rows': (SELECT count(*) FROM template_new_existing),
+              'template_uplift_rows': (SELECT count(*) FROM template_uplift),
+              'segment_rollup': (SELECT list({'df_segment': df_segment, 'segment': segment, 'unique_recipients': unique_recipients, 'unique_opens': unique_opens, 'unique_clicks': unique_clicks, 'trx_delivery': trx_delivery, 'new_customers': new_customers, 'existing_customers': existing_customers} ORDER BY unique_recipients DESC) FROM segment_rollup),
+              'segment_customers': (SELECT list({'df_segment': df_segment, 'customers': customers} ORDER BY customers DESC) FROM segment_customers),
+              'uplift_rollup': (SELECT list({'type': type, 'total_trx': total_trx, 'total_unique_customer': total_unique_customer, 'total_gmv': total_gmv, 'total_qty': total_qty, 'avg_session': avg_session, 'avg_open': avg_open, 'avg_ctr': avg_ctr, 'total_recipients': total_recipients, 'total_control': total_control} ORDER BY total_gmv DESC) FROM uplift_rollup),
+              'country_rollup': (SELECT list({'country': country, 'gmv': gmv, 'qty': qty, 'orders': orders, 'crm_orders': crm_orders, 'email_orders': email_orders, 'wa_orders': wa_orders, 'campaign_delivered_orders': campaign_delivered_orders, 'email_delivered_orders': email_delivered_orders, 'email_open_orders': email_open_orders, 'wa_delivered_orders': wa_delivered_orders, 'wa_read_orders': wa_read_orders} ORDER BY gmv DESC) FROM country_rollup)
+            } AS facts
+
+    - id: facts_check
+      type: text-check
+      title: Check the facts
+      text: [compute_facts, data, value]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: rules_check
+      type: rule-check
+      title: Check report rules
+      values:
+        facts: [compute_facts, data, value]
+      rules:
+        - id: countries_present
+          when: facts.country_rollup | length == 0
+          severity: error
+          message: No country data was found for {{ facts.month }}.
+      on_fail: output
+
+    - id: write_report
+      type: llm
+      title: Write the run report
+      model:
+        provider: azure-openai
+        name: gpt-5.4-mini
+        completion_params:
+          temperature: 0.2
+          max_tokens: 1200
+      prompt_template:
+        - role: system
+          text: >-
+            Write the monthly CRM channel performance report in English. Use only the facts provided here.
+            Read the block facts from the user message too. Write one entry for each country in the facts, in order,
+            none left out, and include its key numbers. Also include segment customer counts from the raw transactions
+            CSV, using only the facts. Keep the summary to one plain sentence and keep each item as a short plain
+            sentence. Do not invent numbers or names.
+        - role: user
+          text: |-
+            Template summary blocks: {{#read_template_summary.data#}}
+            Template new vs existing blocks: {{#read_template_new_existing.data#}}
+            Uplift sheet rows: {{#read_template_uplift.data#}}
+            Facts: {{#compute_facts.data.value#}}
+      structured_output_enabled: true
+      structured_output:
+        schema:
+          type: object
+          properties:
+            summary:
+              type: string
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  title:
+                    type: string
+                  status:
+                    type: string
+                required:
+                  - title
+                  - status
+            places_found:
+              type: number
+            messages_sent:
+              type: number
+          required:
+            - summary
+            - items
+            - places_found
+            - messages_sent
+      grounding:
+        facts:
+          - [read_template_summary, data, facts]
+          - [read_template_new_existing, data, facts]
+          - [compute_facts, data, value]
+        check: numbers
+        on_fail: output
+
+    - id: fill_deck
+      type: pptx-template.fill
+      title: Fill the report deck
+      template: "uploads/{{#start.aurora_mbr_2026_09#}}"
+      values:
+        month: "{{#start.month#}}"
+        summary: "{{#write_report.structured_output.summary#}}"
+        items: "{{#write_report.structured_output.items#}}"
+        country_rollup: "{{#compute_facts.data.value.country_rollup#}}"
+        segment_rollup: "{{#compute_facts.data.value.segment_rollup#}}"
+        segment_customers: "{{#compute_facts.data.value.segment_customers#}}"
+        uplift_rollup: "{{#compute_facts.data.value.uplift_rollup#}}"
+        template_summary: "{{#read_template_summary.data.facts#}}"
+        template_new_existing: "{{#read_template_new_existing.data.facts#}}"
+      output_name: monthly-crm-report-{{#start.month#}}.pptx
+
+    - id: end
+      type: end
+      outputs:
+        - { variable: summary, value_selector: [write_report, structured_output, summary] }
+        - { variable: items, value_selector: [write_report, structured_output, items] }
+        - { variable: places_found, value_selector: [write_report, structured_output, places_found] }
+        - { variable: messages_sent, value_selector: [write_report, structured_output, messages_sent] }
+        - { variable: deck, value_selector: [fill_deck, data, deck] }
+        - { variable: deck_flags, value_selector: [fill_deck, data, flags] }
+        - { variable: qc_flags, value_selector: [rules_check, flags] }
+
+  edges:
+    - { source: start, target: read_template_summary }
+    - { source: read_template_summary, target: read_template_new_existing }
+    - { source: read_template_new_existing, target: read_template_uplift }
+    - { source: read_template_uplift, target: read_segment_summary }
+    - { source: read_segment_summary, target: read_uplift_summary }
+    - { source: read_uplift_summary, target: check_template_summary }
+    - { source: check_template_summary, target: check_template_new_existing }
+    - { source: check_template_new_existing, target: check_template_uplift }
+    - { source: check_template_uplift, target: compute_facts }
+    - { source: compute_facts, target: facts_check }
+    - { source: facts_check, target: rules_check }
+    - { source: rules_check, target: write_report }
+    - { source: write_report, target: fill_deck }
+    - { source: fill_deck, target: end }

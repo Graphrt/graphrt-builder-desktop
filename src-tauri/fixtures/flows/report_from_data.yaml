@@ -97,7 +97,7 @@ graph:
           severity: warning
           section: "{{ item.store }}"
           message: "{{ item.store }} reached only {{ (item.attainment * 100) | round(1) }}% of its target."
-      on_fail: output
+      on_fail: error
 
     - id: fill_deck
       type: pptx-template.fill

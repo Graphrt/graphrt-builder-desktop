@@ -282,3 +282,77 @@ async fn the_real_duckdb_finds_the_binding_errors_the_static_checks_miss() {
     assert!(alias.contains("aliases cannot be used as part of an expression in the GROUP BY"), "{alias}");
     assert_eq!(fine, Outcome::Passed);
 }
+
+/// The retest's draft: the facts are a named query, everything reads `data.value`. With the real DuckDB
+/// plugin the trial finds that the step gave no `value`, and that a good draft passes.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_real_duckdb_result_is_compared_with_what_later_steps_read() {
+    let (Some(folder), true) =
+        (installed_plugin("duckdb"), std::process::Command::new("node").arg("--version").output().is_ok())
+    else {
+        eprintln!("the duckdb plugin or node is not installed here: skipped");
+        return;
+    };
+    let rig = crate::plugins::tests::Fixture::new();
+    rig.service.link_project_plugin(&folder).await.unwrap();
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    rig.service.activate();
+
+    let data = tempfile::tempdir().unwrap();
+    let csv = data.path().join("raw-transactions.csv");
+    std::fs::write(
+        &csv,
+        "Country,DF,rfm,GMV,customer_email,telephone\nID,a,r1,10.5,x@example.test,1\nVN,b,r2,20,y@example.test,2\n",
+    )
+    .unwrap();
+    let paths = vec![csv.display().to_string()];
+    let files = [ExampleFileInfo { name: "raw-transactions.csv".into(), ..Default::default() }];
+    let db = Database::open_in_memory().unwrap();
+
+    let as_a_query = r#"
+version: "1"
+name: real
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: raw_transactions, type: file, required: true, label: Raw transactions CSV }
+    - id: numbers
+      type: duckdb.query
+      tables:
+        raw: { path: "uploads/{{#start.raw_transactions#}}", hash_columns: [customer_email, telephone] }
+      queries:
+        - name: facts
+          sql: "SELECT {'countries': (SELECT list({'country': Country}) FROM raw)} AS facts"
+    - id: qc
+      type: rule-check
+      values: { facts: [numbers, data, value] }
+      rules:
+        - { id: none, when: "facts.countries | length == 0", severity: error, message: "No countries" }
+      on_fail: error
+    - id: tell
+      type: llm
+      prompt: "Facts: {{#numbers.data.value#}}"
+    - id: end
+      type: end
+      outputs: []
+  edges:
+    - { source: start, target: numbers }
+    - { source: numbers, target: qc }
+    - { source: qc, target: tell }
+    - { source: tell, target: end }
+"#;
+    let closing = as_a_query.replace("      queries:\n        - name: facts\n          sql:", "      sql:");
+    let by_result = as_a_query.replace("{{#numbers.data.value#}}", "{{#numbers.data.results.facts.value#}}");
+    let wrong = check(as_a_query, &files, Samples { db: &db, paths: &paths }, English).await;
+    let right_closing = check(&closing, &files, Samples { db: &db, paths: &paths }, English).await;
+    let right_result = check(&by_result, &files, Samples { db: &db, paths: &paths }, English).await;
+    crate::plugins::active::publish(None);
+
+    let Outcome::Problem(wrong) = wrong else { panic!("expected a problem, got {wrong:?}") };
+    assert!(wrong.contains("`numbers.data.value`") && wrong.contains("`tell`"), "{wrong}");
+    assert_eq!(right_closing, Outcome::Passed);
+    // The rule still reads `data.value`, which that draft lacks: the trial says so.
+    assert!(matches!(right_result, Outcome::Problem(ref problem) if problem.contains("`qc`")), "{right_result:?}");
+}
