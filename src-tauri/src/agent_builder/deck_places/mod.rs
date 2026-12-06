@@ -27,6 +27,9 @@ pub(super) enum Gap {
     NoMarks { step: String, deck: String },
     /// The deck has marks, and the step gives none of them a value.
     NoneMatch { step: String, deck: String, marks: Vec<String>, keys: Vec<String> },
+    /// The step has a map object that reaches no table, and the deck has tables: their numbers
+    /// have no place (the app's map writes the narrative of each country and no more).
+    TablesLeft { step: String, deck: String },
 }
 
 fn is_fill(node: &Json) -> bool {
@@ -77,6 +80,17 @@ pub(super) fn gaps(flow_yaml: &str, files: &[ExampleFileInfo]) -> Vec<Gap> {
     let mut found = Vec::new();
     for step in nodes.iter().filter(|node| is_fill(node)) {
         if has_map(step) {
+            let Some(deck) = deck_of(step, nodes, files) else { continue };
+            let reaches_a_table = step
+                .get("map")
+                .and_then(|map| map.get("slides")?.as_array())
+                .is_some_and(|rules| rules.iter().any(|rule| rule.get("tables").is_some()));
+            let has_tables =
+                deck.deck_facts.as_ref().is_some_and(|facts| !super::deck_map::table_layouts(facts).is_empty());
+            if step.get("map").is_some_and(Json::is_object) && !reaches_a_table && has_tables {
+                let id = step.get("id").and_then(Json::as_str).unwrap_or("?").to_owned();
+                found.push(Gap::TablesLeft { step: id, deck: deck.name.clone() });
+            }
             continue;
         }
         let Some(deck) = deck_of(step, nodes, files) else { continue };
@@ -115,7 +129,7 @@ pub(super) fn mismatch_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Op
                 marks.join(" "),
                 keys.iter().map(|key| format!("`{key}`")).collect::<Vec<_>>().join(", ")
             )),
-            Gap::NoMarks { .. } => None,
+            Gap::NoMarks { .. } | Gap::TablesLeft { .. } => None,
         })
         .collect();
     (!problems.is_empty()).then(|| problems.join("; "))
@@ -136,6 +150,16 @@ pub(super) fn questions(flow_yaml: &str, files: &[ExampleFileInfo], language: La
                     .filter(|places| !places.is_empty());
                 let numbers = super::deck_map::numbers_of(flow_yaml);
                 (deck.clone(), no_marks_question(deck, found.as_deref(), &numbers, language))
+            }
+            (Gap::TablesLeft { deck, .. }, _) => {
+                let tables = files
+                    .iter()
+                    .find(|file| file.name == *deck)
+                    .and_then(|file| file.deck_facts.as_ref())
+                    .map(super::deck_map::table_layouts)
+                    .unwrap_or_default();
+                let numbers = super::deck_map::numbers_of(flow_yaml);
+                (deck.clone(), tables_left_question(deck, &tables, &numbers, language))
             }
             (Gap::NoneMatch { deck, marks, .. }, Language::Indonesian) => (
                 deck.clone(),
@@ -160,6 +184,29 @@ pub(super) fn questions(flow_yaml: &str, files: &[ExampleFileInfo], language: La
         }
     }
     asked
+}
+
+/// The question for a deck whose map fills the narrative of each country and no table: which number
+/// goes in which table. Only the tables are asked about; the app has placed the rest.
+fn tables_left_question(deck: &str, tables: &[String], numbers: &[String], language: Language) -> String {
+    let indonesian = language == Language::Indonesian;
+    let list = tables.iter().take(6).cloned().collect::<Vec<_>>().join("; ");
+    let available = match (numbers.is_empty(), indonesian) {
+        (true, _) => String::new(),
+        (false, true) => format!(" Angka yang tersedia: {}.", numbers.join("; ")),
+        (false, false) => format!(" The numbers available: {}.", numbers.join("; ")),
+    };
+    if indonesian {
+        format!(
+            "Paragraf performa tiap negara di dek `{deck}` sudah diisi dari narasi, tetapi tabelnya belum punya angka: \
+             {list}.{available} Angka mana yang masuk ke tabel yang mana?"
+        )
+    } else {
+        format!(
+            "The overall performance paragraph of each country in the deck `{deck}` is filled from the narrative, but its \
+             tables have no numbers yet: {list}.{available} Which number goes in which table?"
+        )
+    }
 }
 
 /// The question for a deck with no marks and no map: what the deck has and which numbers there are,
