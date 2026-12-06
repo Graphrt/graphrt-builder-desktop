@@ -9,6 +9,37 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-06
+
+The app and Put it online run graphrt 0.12.1 (unchanged).
+
+### Added
+
+- **The builder writes the template map of a deck that has no marks**: when your example deck has no `{{...}}` marks, the builder now reads the deck's own labels (the header and row names of each table, and paragraphs that start with a label such as `Overall performance:`) and the model writes a map that says which number goes in which cell. A layout the deck repeats for each country is written once. The map is checked against the deck before it is kept: every slide title, table, row, box and paragraph it names must exist in the deck, every `{{value}}` must be a name from `values` or a field of the rows it goes through, and the map must reach at least one cell, box or paragraph. If the check fails, the draft goes back to the model with what the deck really has. When you run the agent, the map is saved as `deck-maps/<step>.yaml` in the agent's folder, because the plugin reads the map from a file. Emails and phone-like texts in the deck are never quoted to the model. (#328)
+- **A better question when there is still no map**: the question now lists the places found in the deck and the numbers the query gives (for example `countries (code, crm)`), and asks which goes where. Nothing is guessed. (#328)
+
+### Fixed
+
+These come from a comparison run where Claude Sonnet 4.6 built an agent (the sixth retest of the builder). The checks catch the cases we found. They do not promise that every draft is right, and a small model can still vary from run to run, so test an agent before you rely on it.
+
+- **A step the engine refuses is caught before the run**: before a plugin step runs, the engine adds a `_raw` copy next to every text that holds a variable, also inside nested objects, and `ui-render` refuses that unknown field. A variable inside a tile, a card element or a series failed at the first run. The builder now sends such a step back with the cure (use one variable for the whole field from a query, and keep a tile `value` to a number or a text of at most 60 characters). The `ui-render` steps are also part of the trial run that uses no model, so the real plugin checks them on your example files, including steps added by a revision. (#327)
+- **A deck that stays empty now stops the run**: the guard for a deck with no marks and no template map used to end the run as succeeded with a flag. It now stops the run with an error. (#327)
+- **The whole sheet no longer reaches the prompt twice**: when a step read `{{#blocks.data.digest#}}` or `.names`, the app changed it to the whole data, so the sheet came in twice (about 57,000 tokens in the case we saw). These paths are now kept for `excel-csv.extract_blocks`, and old drafts that read the whole data are changed to read names and digest. (#327)
+- **Claims about data in a reply are checked**: when a reply says a prompt reads a data reference written in backticks, the builder checks it against the document and says what is so. (#327)
+- **Segment numbers under the wrong country**: a new check looks at a fact that has no key for the entity (for example the country) when the prompt asks for one entry per country. The draft goes back: split the fact by country, or say it is for the overall summary. (#327)
+- **Customers are not orders**: a new check catches `count(DISTINCT <order number>)` named as customers. The draft goes back with the identity column of your example files (hashed in `hash_columns`, never dropped), or it must call the number "orders" and say so when your files have no such column. (#327)
+- **No internal label in replies**: the label `other = ...` is no longer shown as a field name in a reply. (#327)
+
+### Not done yet
+
+- The deck map shows inline in the agent. It is not split into a separate file in the project folder, because a run reads the stored document and the project folder is only a copy made from it. A map file there would not reach a run.
+- The dry check of the map uses the facts we read from the deck. It does not run the plugin. A check outside the test suite with the real `pptx-template` plugin on a sample deck changed 22 table cells, but that was one deck and a map made by hand in the builder's shape.
+- We did not measure on a real model whether a deck is filled from start to end after these changes, and no model was called for them. How much they change what a real model writes is not known yet.
+- The map only matches the paragraphs of the deck's boxes. Whole-box text, pictures and positions are left to the plugin.
+- A request such as "show me which checks you do" is still not handled.
+- A small model can still vary from run to run, so a draft can differ between two tries.
+- The Sonnet comparison shows that most of what is still wrong sits in the builder, not in the model.
+
 ## [0.4.2] - 2026-12-05
 
 The app and Put it online run graphrt 0.12.1 (unchanged).
