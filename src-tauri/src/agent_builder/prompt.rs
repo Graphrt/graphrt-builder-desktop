@@ -387,6 +387,16 @@ pub(super) fn repair_request(problem: &str, format_help: &[String]) -> String {
     )
 }
 
+/// [`repair_request`] for a problem the last round already named in the same words: the document
+/// that came back still has it, so the request says so and asks for exactly the change it names.
+pub(super) fn repeated_repair_request(problem: &str, format_help: &[String]) -> String {
+    format!(
+        "Your last document still has the same problem, word for word. Do not rewrite other parts: make exactly the \
+         change the problem names.\n\n{}",
+        repair_request(problem, format_help)
+    )
+}
+
 /// The message after a reply that held no workflow document (a question, or only a sentence
 /// about what was fixed). A question to the person goes after the document, under Questions:
 /// the person answers it in the chat, and the build does not wait for it. `previous` is the

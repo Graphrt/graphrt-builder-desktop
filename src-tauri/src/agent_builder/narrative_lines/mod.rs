@@ -64,7 +64,21 @@ impl Unit {
 }
 
 /// Words of a title instruction, in either language, that a rewording keeps.
-const TITLE_MARKERS: &[&str] = &["spelled out", "spell out", "readable name", "nama yang mudah dibaca", "dieja"];
+const TITLE_MARKERS: &[&str] = &[
+    "spelled out",
+    "spell out",
+    "readable name",
+    "title in words",
+    "nama yang mudah dibaca",
+    "dieja",
+    "judul dalam kata",
+];
+
+/// Words of the sentence about a name list that holds blocks of another brand, in either language.
+const OTHER_BRAND_MARKERS: &[&str] = &["another brand", "merek lain"];
+
+/// Words of the sentence that puts a country's segments next to the country, in either language.
+const NESTED_MARKERS: &[&str] = &["right after that country", "tepat setelah negara itu"];
 
 /// The words by which the app's coverage paragraph (`block_checks`) is recognised.
 const COVERAGE_MARKERS: &[&str] = &["one entry for each of these names", "satu entri untuk setiap nama ini"];
@@ -113,6 +127,21 @@ fn sentence(step: &Json, request: &str, language: Language) -> Option<String> {
             (_, false) => format!("Write one entry for each {}, none left out.", join_names(&names, language)),
         });
     }
+    let both = asked.iter().any(|unit| unit.english == "country") && asked.iter().any(|unit| unit.english == "segment");
+    if both && !NESTED_MARKERS.iter().any(|marker| told.contains(marker)) {
+        parts.push(match language {
+            Language::Indonesian => "Taruh entri segmen sebuah negara tepat setelah negara itu, dan sebut negaranya di judul tiap segmen.".to_owned(),
+            _ => "Put the entries for the segments of a country right after that country's entry, and name the country in each segment's title.".to_owned(),
+        });
+    }
+    let reads_names = told.contains(".data.names#") || told.contains(".data.digest#");
+    let asks_country = asked.iter().any(|unit| unit.english == "country");
+    if asks_country && reads_names && !OTHER_BRAND_MARKERS.iter().any(|marker| told.contains(marker)) {
+        parts.push(match language {
+            Language::Indonesian => "Daftar nama bisa memuat blok merek lain: tulis entri hanya untuk nama yang negara di fakta, dan hitung jumlah negara dari fakta, bukan dari daftar nama.".to_owned(),
+            _ => "The list of names can hold the blocks of another brand: write an entry only for a name that is a country of the facts, and count the countries from the facts, not from the list of names.".to_owned(),
+        });
+    }
     if !TITLE_MARKERS.iter().any(|marker| told.contains(marker)) {
         let kinds: Vec<&str> = asked.iter().map(|unit| unit.name(language)).collect();
         parts.push(match language {
@@ -127,6 +156,56 @@ fn sentence(step: &Json, request: &str, language: Language) -> Option<String> {
         });
     }
     (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+/// What a title is told to be, in both languages, as the model's own sentence about it: the block
+/// name of the tab (`AuroraRun.id`), which is the opposite of the title in words the app asks for.
+fn conflicting_title_patterns() -> &'static [(Regex, bool)] {
+    static PATTERNS: std::sync::LazyLock<Vec<(Regex, bool)>> = std::sync::LazyLock::new(|| {
+        // The flag says the match starts a sentence-like clause ("Title each entry ...") and not a noun ("a title ...").
+        [
+            (r"(?i)\ba title (?:that )?(?:matches|matching|equal to|equals|is the same as|same as|identical to|taken from)(?: exactly)? (?:the )?(?:block|tab|sheet|label)(?: name| label| title| heading)?s?", false),
+            (r"(?i)\btitle(?:d)? each entry (?:with|by|using) the (?:raw )?(?:block|tab|sheet|label) (?:name|label|title)s?", true),
+            (r"(?i)\buse the (?:block|tab|sheet) names? as (?:the )?titles?", true),
+            (r"(?i)\bjudul(?: tiap entri)? (?:yang )?(?:sama dengan|sesuai dengan|cocok dengan|mengikuti) nama (?:blok|tab|sheet)", false),
+        ]
+        .iter()
+        .filter_map(|(pattern, clause)| Regex::new(pattern).ok().map(|regex| (regex, *clause)))
+        .collect()
+    });
+    &PATTERNS
+}
+
+/// The model's own wording that makes a title the block name, replaced by the title in words (the
+/// fix of one rule: a sentence for the block name and another for the words made the model follow
+/// the first, and entries came back titled `AuroraRun.id`).
+fn reword_conflicting_titles(text: &str, request: &str, language: Language) -> String {
+    let kinds: Vec<&str> = units_asked(request).iter().map(|unit| unit.name(language)).collect();
+    let kind = if kinds.is_empty() {
+        None
+    } else {
+        Some(kinds.join(match language {
+            Language::Indonesian => " atau ",
+            _ => " or ",
+        }))
+    };
+    let mut text = text.to_owned();
+    for (pattern, clause) in conflicting_title_patterns() {
+        let replacement = match (language, kind.as_deref(), clause) {
+            (Language::Indonesian, Some(kind), _) => {
+                format!("judul dalam kata ({kind} dieja lengkap, bukan nama blok)")
+            }
+            (Language::Indonesian, None, _) => "judul dalam kata (nama dieja lengkap, bukan nama blok)".to_owned(),
+            (_, Some(kind), true) => {
+                format!("Title each entry in words (the {kind} spelled out, never the block name)")
+            }
+            (_, None, true) => "Title each entry in words (the name spelled out, never the block name)".to_owned(),
+            (_, Some(kind), false) => format!("a title in words (the {kind} spelled out, never the block name)"),
+            (_, None, false) => "a title in words (the name spelled out, never the block name)".to_owned(),
+        };
+        text = pattern.replace_all(&text, replacement.as_str()).into_owned();
+    }
+    text
 }
 
 /// `flow_yaml` with the sentence added to the last user message of each `llm` step that writes
@@ -155,6 +234,21 @@ pub(super) fn add_entry_lines(flow_yaml: String, request: &str, language: Langua
         let told = Json::Array(messages.clone());
         if !sources.iter().any(|id| !read_paths(&told, id).is_empty()) {
             continue;
+        }
+        // One rule for titles: the model's "title that matches the block name" goes.
+        let mut reworded = false;
+        if let Some(messages) = step.get_mut("prompt_template").and_then(Json::as_array_mut) {
+            for message in messages.iter_mut() {
+                let Some(text) = message.get("text").and_then(Json::as_str) else { continue };
+                let mended = reword_conflicting_titles(text, request, language);
+                if mended != text {
+                    message["text"] = json!(mended);
+                    reworded = true;
+                }
+            }
+        }
+        if reworded {
+            added += 1;
         }
         let Some(line) = sentence(step, request, language) else { continue };
         let Some(messages) = step.get_mut("prompt_template").and_then(Json::as_array_mut) else { continue };

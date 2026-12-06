@@ -125,7 +125,9 @@ async fn a_changed_instruction_changes_exactly_one_rules_file() {
     })
     .await;
     let result = revise(&setup, "No semicolons in the text").await;
-    assert_eq!(result.changed_files, [changed(&rule.0, FileChange::Changed)], "{result:#?}");
+    // The ban is also a check of the report step (`revise.checks.forbid`), so the workflow changes too.
+    assert_eq!(result.changed_files.len(), 2, "{result:#?}");
+    assert!(result.changed_files.contains(&changed(&rule.0, FileChange::Changed)), "{result:#?}");
     assert!(rule.0.starts_with("rules/"));
     assert!(on_disk(&setup, &rule.0).contains("Never use a semicolon."));
     assert!(result.changed_step_ids.len() <= 2);
