@@ -26,7 +26,7 @@ fn a_deck_without_marks_and_a_step_without_a_map_is_a_gap() {
 fn the_question_is_in_the_language_of_the_person() {
     let files = [deck("aurora-mbr-2026-09.pptx", &[])];
     let asked = questions(P2, &files, Language::Indonesian);
-    assert!(asked[0].contains("tidak punya template map"), "{asked:?}");
+    assert!(asked[0].contains("belum punya template map"), "{asked:?}");
 }
 
 #[test]
@@ -99,4 +99,18 @@ fn a_deck_with_marks_or_a_map_gets_no_guard() {
     assert_eq!(add_deck_guard(P2.to_owned(), &marked, Language::English), P2);
     // A deck that is not attached is not judged either.
     assert_eq!(add_deck_guard(P2.to_owned(), &[], Language::English), P2);
+}
+
+#[test]
+fn the_question_lists_what_the_deck_has_and_the_numbers_there_are() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/example-files/aurora-mbr-2026-09.pptx");
+    let mut aurora = deck("aurora-mbr-2026-09.pptx", &[]);
+    aurora.deck_facts = crate::agent_builder::file_structure::deck_facts_of(&path);
+    let flow = "graph:\n  nodes:\n    - id: start\n      type: start\n    - id: numbers\n      type: duckdb.query\n      sql: \"SELECT { 'countries': (SELECT list({'code': code, 'crm': crm}) FROM t) } AS value\"\n    - id: fill_deck\n      type: pptx-template.fill\n      template: \"uploads/{{#start.deck#}}\"\n";
+    let asked = questions(flow, &[aurora], Language::English);
+
+    assert!(asked[0].contains("In the deck I found: slide titles"), "{asked:?}");
+    assert!(asked[0].contains("the rows Total, Email, WA"), "{asked:?}");
+    assert!(asked[0].contains("countries (code, crm)"), "{asked:?}");
+    assert!(asked[0].ends_with("Which number goes in which part of the deck?"), "{asked:?}");
 }

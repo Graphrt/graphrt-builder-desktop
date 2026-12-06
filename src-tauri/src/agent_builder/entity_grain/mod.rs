@@ -129,7 +129,7 @@ fn meant_for_the_whole(prompt: &str, key: &str) -> bool {
 
 /// The facts a `duckdb.query` step builds: `(key, fields of the objects of its list)`. A fact that
 /// is not a list of objects has no fields.
-fn facts_of(nodes: &[Json], step_id: &str) -> Option<Vec<(String, Vec<String>)>> {
+pub(super) fn facts_of(nodes: &[Json], step_id: &str) -> Option<Vec<(String, Vec<String>)>> {
     let step = nodes.iter().find(|node| node.get("id").and_then(Json::as_str) == Some(step_id))?;
     let sql = step.get("sql").and_then(Json::as_str)?;
     let facts = entries(sql);

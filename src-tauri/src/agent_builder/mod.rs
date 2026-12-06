@@ -42,6 +42,7 @@ mod conversation_tests;
 mod cross_source;
 mod customer_count;
 mod data_source;
+mod deck_map;
 mod deck_places;
 pub(crate) mod diff;
 mod draft_audit;
@@ -52,6 +53,8 @@ mod entity_grain;
 mod eval5_checks_tests;
 #[cfg(test)]
 mod eval5_tests;
+#[cfg(test)]
+mod eval6_deck_tests;
 #[cfg(test)]
 mod eval6_tests;
 mod example_inputs;
@@ -1367,6 +1370,7 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         customer_count::customers_counted_by_order(flow_yaml, trust.files),
         entity_grain::fact_without_the_entry_key(flow_yaml),
         deck_places::mismatch_problem(flow_yaml, trust.files),
+        deck_map::map_problem(flow_yaml, trust.files),
         cross_source::rule_compares_parts_not_their_sum(flow_yaml),
         leaked_text::context_without_source(flow_yaml),
     ]

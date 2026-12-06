@@ -14,6 +14,8 @@ use std::path::Path;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
+use serde::{Deserialize, Serialize};
+
 use super::clean_name;
 
 /// Largest XML part read from a deck.
@@ -25,7 +27,107 @@ const MAX_BOXES: usize = 8;
 /// Most marks listed per slide.
 const MAX_MARKS: usize = 20;
 
+/// Most text boxes paragraphs, tables, rows and columns kept per slide as the deck's facts.
+const FACT_TEXTS: usize = 16;
+const FACT_TABLES: usize = 4;
+const FACT_ROWS: usize = 16;
+const FACT_COLUMNS: usize = 16;
+/// Longest text kept in a deck's facts.
+const FACT_TEXT_CHARS: usize = 200;
+const FACT_CELL_CHARS: usize = 48;
+
 type Deck = zip::ZipArchive<File>;
+
+/// What a template map is written from: the texts of a deck's slides. Kept with the example file,
+/// so a revision reads the same deck the build did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeckFacts {
+    pub slides: Vec<SlideFacts>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlideFacts {
+    pub number: usize,
+    pub title: Option<String>,
+    /// The paragraphs of the text boxes (the title included), in order.
+    pub texts: Vec<String>,
+    pub tables: Vec<TableFacts>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableFacts {
+    /// The text of each cell, row by row.
+    pub cells: Vec<Vec<String>>,
+}
+
+/// An email address or a phone number: never quoted from a deck, whatever column it is in.
+fn looks_personal(text: &str) -> bool {
+    text.contains('@') || text.chars().filter(char::is_ascii_digit).count() >= 7
+}
+
+fn cut(text: &str, chars: usize) -> String {
+    text.chars().take(chars).collect()
+}
+
+impl TableFacts {
+    /// The column whose body cells are the row names (`Total`, `Email`): the first of the first
+    /// three whose cells below the header are mostly words, not numbers.
+    pub fn label_column(&self) -> Option<usize> {
+        (0..3).find(|column| {
+            let body: Vec<&str> = self
+                .cells
+                .iter()
+                .skip(1)
+                .filter_map(|row| row.get(*column))
+                .map(String::as_str)
+                .filter(|cell| !cell.is_empty())
+                .collect();
+            !body.is_empty()
+                && body.iter().filter(|cell| cell.chars().any(char::is_alphabetic)).count() * 2 > body.len()
+        })
+    }
+
+    /// The row names, from the label column down.
+    pub fn row_labels(&self) -> Vec<&str> {
+        let Some(column) = self.label_column() else { return Vec::new() };
+        self.cells
+            .iter()
+            .skip(1)
+            .filter_map(|row| row.get(column))
+            .map(String::as_str)
+            .filter(|cell| !cell.is_empty() && !looks_personal(cell))
+            .collect()
+    }
+}
+
+/// The facts of a deck, `None` when it cannot be read.
+pub(super) fn facts(path: &Path) -> Option<DeckFacts> {
+    let file = File::open(path).ok()?;
+    let mut deck = zip::ZipArchive::new(file).ok()?;
+    let mut slides = Vec::new();
+    for (index, part) in slide_parts_in_order(&mut deck).iter().take(MAX_SLIDES).enumerate() {
+        let Some(Ok(slide)) = read_part(&mut deck, part).map(|xml| parse_slide(&xml)) else { continue };
+        slides.push(SlideFacts {
+            number: index + 1,
+            title: slide.title.as_deref().map(|title| cut(title, FACT_TEXT_CHARS)),
+            texts: slide.texts.iter().take(FACT_TEXTS).map(|text| cut(text, FACT_TEXT_CHARS)).collect(),
+            tables: slide
+                .tables
+                .iter()
+                .take(FACT_TABLES)
+                .map(|table| TableFacts {
+                    cells: table
+                        .cells
+                        .iter()
+                        .take(FACT_ROWS)
+                        .map(|row| row.iter().take(FACT_COLUMNS).map(|cell| cut(cell, FACT_CELL_CHARS)).collect())
+                        .collect(),
+                })
+                .collect(),
+        });
+    }
+    Some(DeckFacts { slides })
+}
 
 /// The structure lines of a deck.
 ///
@@ -40,11 +142,12 @@ pub(super) fn structure(path: &Path) -> Result<String, String> {
     }
     let mut lines = vec![format!("- PowerPoint deck, {} slides", slide_parts.len())];
     let mut any_mark = false;
+    let mut seen_tables: Vec<String> = Vec::new();
     for (index, part) in slide_parts.iter().take(MAX_SLIDES).enumerate() {
         let line = match read_part(&mut deck, part).map(|xml| parse_slide(&xml)) {
             Some(Ok(slide)) => {
                 any_mark |= !slide.marks.is_empty();
-                slide_line(index + 1, &slide)
+                slide_line(index + 1, &slide, &mut seen_tables)
             }
             Some(Err(_)) | None => format!("- Slide {}: could not be read", index + 1),
         };
@@ -75,7 +178,7 @@ pub(super) fn marks(path: &Path) -> Option<Vec<String>> {
     Some(found)
 }
 
-fn slide_line(number: usize, slide: &Slide) -> String {
+fn slide_line(number: usize, slide: &Slide, seen_tables: &mut Vec<String>) -> String {
     let mut parts = Vec::new();
     match &slide.title {
         Some(title) => parts.push(format!("title \"{}\"", clean_name(title))),
@@ -91,7 +194,33 @@ fn slide_line(number: usize, slide: &Slide) -> String {
         parts.push(format!("boxes {}", boxes.join(", ")));
     }
     for table in &slide.tables {
-        parts.push(format!("table \"{}\" {} rows x {} columns", clean_name(&table.name), table.rows, table.columns));
+        let mut text = format!("table \"{}\" {} rows x {} columns", clean_name(&table.name), table.rows, table.columns);
+        let facts = TableFacts { cells: table.cells.clone() };
+        if let Some(header) = facts.cells.first().filter(|row| row.iter().any(|cell| !cell.is_empty())) {
+            let header: Vec<String> = header.iter().take(FACT_COLUMNS).map(|cell| cut(cell, FACT_CELL_CHARS)).collect();
+            let labels: Vec<&str> = facts.row_labels().into_iter().take(FACT_ROWS).collect();
+            let layout = format!("(header: {}; row names: {})", header.join(" | "), labels.join(" | "));
+            // The slides of a deck repeat (one per country): a layout seen before is not written again.
+            match seen_tables.iter().position(|seen| *seen == layout) {
+                Some(_) => text.push_str(" (same header and rows as an earlier table)"),
+                None => {
+                    text.push(' ');
+                    text.push_str(&layout);
+                    seen_tables.push(layout);
+                }
+            }
+        }
+        parts.push(text);
+    }
+    let labels: Vec<String> = slide
+        .texts
+        .iter()
+        .filter(|text| text.ends_with(':') && text.chars().count() <= 40)
+        .take(8)
+        .map(|text| format!("\"{}\"", cut(text, 40)))
+        .collect();
+    if !labels.is_empty() {
+        parts.push(format!("labelled paragraphs {}", labels.join(", ")));
     }
     format!("- Slide {number}: {}", parts.join("; "))
 }
@@ -188,6 +317,8 @@ pub(super) struct Slide {
     pub marks: Vec<String>,
     pub boxes: Vec<String>,
     pub tables: Vec<Table>,
+    /// The paragraphs of the slide's text boxes, in order (what a template map finds a box by).
+    pub texts: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -195,6 +326,8 @@ pub(super) struct Table {
     pub name: String,
     pub rows: usize,
     pub columns: usize,
+    /// The text of each cell, row by row.
+    pub cells: Vec<Vec<String>>,
 }
 
 /// The shape being read: its name, whether it is the title placeholder, its text so far.
@@ -218,17 +351,21 @@ pub(super) fn parse_slide(xml: &str) -> Result<Slide, quick_xml::Error> {
     let mut table: Option<Table> = None;
     let mut paragraph = String::new();
     let mut in_text = false;
+    let mut row: Vec<String> = Vec::new();
+    let mut cell: Option<String> = None;
     loop {
         match reader.read_event()? {
             Event::Start(element) => match element.local_name().as_ref() {
                 "sp" => shape = Some(Shape::default()),
                 "graphicFrame" => frame_name.clear(),
-                "tbl" => table = Some(Table { name: frame_name.clone(), rows: 0, columns: 0 }),
+                "tbl" => table = Some(Table { name: frame_name.clone(), rows: 0, columns: 0, cells: Vec::new() }),
                 "tr" => {
+                    row.clear();
                     if let Some(table) = table.as_mut() {
                         table.rows += 1;
                     }
                 }
+                "tc" if table.is_some() => cell = Some(String::new()),
                 "p" => paragraph.clear(),
                 "t" => in_text = true,
                 "cNvPr" => note_name(&element, &mut shape, &mut frame_name),
@@ -253,8 +390,29 @@ pub(super) fn parse_slide(xml: &str) -> Result<Slide, quick_xml::Error> {
             }
             Event::End(element) => match element.local_name().as_ref() {
                 "t" => in_text = false,
+                "tc" => {
+                    if let Some(text) = cell.take() {
+                        row.push(text.trim().to_owned());
+                    }
+                }
+                "tr" => {
+                    if let Some(table) = table.as_mut() {
+                        table.cells.push(std::mem::take(&mut row));
+                    }
+                }
                 "p" => {
                     collect_marks(&paragraph, &mut slide.marks);
+                    if let Some(text) = cell.as_mut() {
+                        if !paragraph.trim().is_empty() {
+                            if !text.is_empty() {
+                                text.push(' ');
+                            }
+                            text.push_str(paragraph.trim());
+                        }
+                    }
+                    if shape.is_some() && !paragraph.trim().is_empty() {
+                        slide.texts.push(paragraph.trim().to_owned());
+                    }
                     if let Some(shape) = shape.as_mut() {
                         if !paragraph.trim().is_empty() {
                             if !shape.text.is_empty() {

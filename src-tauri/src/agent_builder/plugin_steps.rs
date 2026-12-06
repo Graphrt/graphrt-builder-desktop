@@ -569,4 +569,21 @@ graph:
         assert_eq!(nested_templates_problem(&fixed), None);
         assert_eq!(nested_templates_problem(&other), None, "only ui-render refuses the extra field");
     }
+
+    #[tokio::test]
+    async fn a_template_map_written_as_an_object_is_not_a_wrong_type() {
+        let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+        crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(crate::plugins::tests::report_catalog())));
+        let object = draft(
+            "    - id: numbers\n      type: pptx-template.fill\n      template: \"uploads/{{#start.sales#}}\"\n      map: { version: 1, slides: [] }",
+        );
+        let number = object.replace("{ version: 1, slides: [] }", "7");
+
+        let problems = config_problems(&object);
+        let wrong = config_problems(&number);
+        crate::plugins::active::publish_catalog(None);
+
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(wrong.len(), 1, "a map that is neither a path nor an object is still refused: {wrong:?}");
+    }
 }

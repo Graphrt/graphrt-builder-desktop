@@ -17,6 +17,13 @@
 mod excel;
 mod parquet;
 mod slides;
+pub use slides::{DeckFacts, SlideFacts, TableFacts};
+
+/// The facts of the deck at `path`, for the tests of what is written from them.
+#[cfg(test)]
+pub(super) fn deck_facts_of(path: &Path) -> Option<DeckFacts> {
+    slides::facts(path)
+}
 mod tabular;
 pub(super) use tabular::ColumnValues;
 #[cfg(test)]
@@ -224,6 +231,9 @@ pub(crate) struct ExampleFileInfo {
     /// needs a template map). `None` for any other file, and for a deck kept before this was read.
     #[serde(default)]
     pub deck_marks: Option<Vec<String>>,
+    /// For a PowerPoint deck: the texts of its slides, which a template map is written from.
+    #[serde(default)]
+    pub deck_facts: Option<slides::DeckFacts>,
 }
 
 /// File names of the example files at `paths`, for the job words that pick the guides
@@ -283,6 +293,7 @@ fn file_section(number: usize, file: &ExampleFile, info: &mut ExampleFileInfo) -
         FileFormat::Parquet => parquet::structure(&file.path, &mut found),
         FileFormat::PowerPoint => {
             info.deck_marks = slides::marks(&file.path);
+            info.deck_facts = slides::facts(&file.path);
             slides::structure(&file.path)
         }
     };

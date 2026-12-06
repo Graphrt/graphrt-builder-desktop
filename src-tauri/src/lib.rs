@@ -45,6 +45,7 @@ pub mod commands;
 pub mod conversations;
 pub mod crash_reports;
 pub mod credentials;
+pub mod deck_map;
 pub mod deploy;
 pub mod desktop;
 pub mod engine;

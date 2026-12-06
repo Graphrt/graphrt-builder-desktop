@@ -385,8 +385,13 @@ impl RunManager {
         let tools = self.agent_tools(&agent.id);
         let trusted_hosts = self.db.trusted_lookup_hosts(&agent.id)?;
         let folders = self.run_folders(&agent.id, &agent.flow_yaml, project.as_ref())?;
+        // A template map kept in the document is a file the deck step reads: written to the agent's folder.
+        let flow_to_run = match &folders.agent_folder {
+            Some(folder) => crate::deck_map::materialize(&agent.flow_yaml, folder)?,
+            None => agent.flow_yaml.clone(),
+        };
         let engine =
-            self.engine_for(&agent, &agent.flow_yaml, &trusted_hosts, tools, project.as_ref(), &folders.plugin_env)?;
+            self.engine_for(&agent, &flow_to_run, &trusted_hosts, tools, project.as_ref(), &folders.plugin_env)?;
         let mut run_input = RunInput::new();
         // Like `graphrt run`: plugins read paths relative to the workflow's folder. An agent
         // made in the app has its workspace as its project folder.
@@ -450,8 +455,12 @@ impl RunManager {
         let trusted_hosts = self.db.trusted_lookup_hosts(&agent.id)?;
         let project = crate::projects::run_for_version(&self.db, &agent.id, run.agent_version)?;
         let folders = self.run_folders(&agent.id, &flow_yaml, project.as_ref())?;
+        let flow_to_run = match &folders.agent_folder {
+            Some(folder) => crate::deck_map::materialize(&flow_yaml, folder)?,
+            None => flow_yaml.clone(),
+        };
         let engine =
-            self.engine_for(&agent, &flow_yaml, &trusted_hosts, tools, project.as_ref(), &folders.plugin_env)?;
+            self.engine_for(&agent, &flow_to_run, &trusted_hosts, tools, project.as_ref(), &folders.plugin_env)?;
         let snapshot = Snapshot::from_json(&self.db.get_run_snapshot(run_id)?)?;
         // After a restart the allow-list is empty: the files the run started with are readable again.
         if let Ok(Some(stored_inputs)) = self.db.get_run_inputs(run_id) {

@@ -75,7 +75,15 @@
   - Fill last month's deck with `pptx-template.fill`: `template: "uploads/{{#start.<deck input>#}}"`,
     `values` read by the deck's marks (`{{month}}`, `{{list:highlights}}` for a list, `{{table:rows}}` for
     table rows given as lists of cells), `map` only for a deck without marks, and an `output_name` with the
-    month. The deck is saved in `reports/` and offered as a download.
+    month. A deck without marks needs the map: write it as an object under `map:` of the step, from the
+    deck's structure lines only (a slide `title`, a table's header and `row names`, a labelled paragraph), never a
+    label the lines do not show. One rule per kind of slide, `for_each` a list of `values` (one item per country)
+    with the title written as `Concept Level - Aurora Run {{code}}: CRM Contributions`; a table by
+    `find: { contains: <a header cell> }`, `label_column`, `first_column` and `rows` whose keys are the row names
+    and whose values are lists of cells (`{{crm.total}}`); a box by `find: { starts_with: ... }` with `text`, or
+    `paragraphs: [{ section: "Overall performance:", text: ... }]` under a labelled paragraph. Make the item
+    fields with a `duckdb.query` fact whose rows hold exactly the fields the map reads. When a place has no number
+    to fill it, leave it out and say so; never invent a mapping. The deck is saved in `reports/` and offered as a download.
   - A report has no separate "Write the run report" step (the run outputs rule above does not apply): that step
     wrote "prepared for 7 brands" and the report's own numbers never reached the run's result. The grounded
     narrative step returns `summary` (the overview of the report, with its key numbers) and `items` (one object per

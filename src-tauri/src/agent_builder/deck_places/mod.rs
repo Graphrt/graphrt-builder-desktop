@@ -39,7 +39,7 @@ fn has_map(step: &Json) -> bool {
 
 /// The example deck a fill step reads: the one the label of its `start` input names, or the only
 /// deck attached.
-fn deck_of<'a>(step: &Json, nodes: &[Json], files: &'a [ExampleFileInfo]) -> Option<&'a ExampleFileInfo> {
+pub(super) fn deck_of<'a>(step: &Json, nodes: &[Json], files: &'a [ExampleFileInfo]) -> Option<&'a ExampleFileInfo> {
     let decks: Vec<&ExampleFileInfo> = files.iter().filter(|file| file.deck_marks.is_some()).collect();
     let template = step.get("template").and_then(Json::as_str).unwrap_or_default();
     let variable = Regex::new(r"\{\{#start\.(\w+)#\}\}").ok()?.captures(template).map(|found| found[1].to_owned());
@@ -127,22 +127,16 @@ pub(super) fn questions(flow_yaml: &str, files: &[ExampleFileInfo], language: La
     let mut asked = Vec::new();
     for gap in gaps(flow_yaml, files) {
         let (deck, text) = match (&gap, language) {
-            (Gap::NoMarks { deck, .. }, Language::Indonesian) => (
-                deck.clone(),
-                format!(
-                    "Dek `{deck}` belum punya tanda {{{{...}}}} dan langkah isi dek tidak punya template map, jadi \
-                     dek hasilnya akan sama dengan template. Bisa kasih template map, atau tambahkan tanda seperti \
-                     {{{{month}}}} di dek?"
-                ),
-            ),
-            (Gap::NoMarks { deck, .. }, _) => (
-                deck.clone(),
-                format!(
-                    "The deck `{deck}` has no {{{{...}}}} marks and the deck step has no template map, so the filled \
-                     deck would come out the same as the template. Can you give a template map, or put marks like \
-                     {{{{month}}}} in the deck?"
-                ),
-            ),
+            (Gap::NoMarks { deck, .. }, _) => {
+                let found = files
+                    .iter()
+                    .find(|file| file.name == *deck)
+                    .and_then(|file| file.deck_facts.as_ref())
+                    .map(super::deck_map::places_of)
+                    .filter(|places| !places.is_empty());
+                let numbers = super::deck_map::numbers_of(flow_yaml);
+                (deck.clone(), no_marks_question(deck, found.as_deref(), &numbers, language))
+            }
             (Gap::NoneMatch { deck, marks, .. }, Language::Indonesian) => (
                 deck.clone(),
                 format!(
@@ -166,6 +160,33 @@ pub(super) fn questions(flow_yaml: &str, files: &[ExampleFileInfo], language: La
         }
     }
     asked
+}
+
+/// The question for a deck with no marks and no map: what the deck has and which numbers there are,
+/// so the answer can name which goes where (a template map is written from it).
+fn no_marks_question(deck: &str, places: Option<&str>, numbers: &[String], language: Language) -> String {
+    let indonesian = language == Language::Indonesian;
+    let found = match (places, indonesian) {
+        (Some(places), true) => format!(" Di dek saya menemukan: {places}."),
+        (Some(places), false) => format!(" In the deck I found: {places}."),
+        (None, _) => String::new(),
+    };
+    let available = match (numbers.is_empty(), indonesian) {
+        (true, _) => String::new(),
+        (false, true) => format!(" Angka yang tersedia: {}.", numbers.join("; ")),
+        (false, false) => format!(" The numbers available: {}.", numbers.join("; ")),
+    };
+    if indonesian {
+        format!(
+            "Dek `{deck}` belum punya tanda {{{{...}}}} dan langkah isi dek belum punya template map, jadi dek hasilnya \
+             akan sama dengan template.{found}{available} Angka mana yang masuk ke bagian dek yang mana?"
+        )
+    } else {
+        format!(
+            "The deck `{deck}` has no {{{{...}}}} marks and the deck step has no template map, so the filled deck \
+             would come out the same as the template.{found}{available} Which number goes in which part of the deck?"
+        )
+    }
 }
 
 /// `flow_yaml` with a `rule-check` after each fill step that has no template map over a deck known
