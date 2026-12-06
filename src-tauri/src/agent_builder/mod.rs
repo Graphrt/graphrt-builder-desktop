@@ -40,16 +40,20 @@ pub(crate) mod config_split;
 #[cfg(test)]
 mod conversation_tests;
 mod cross_source;
+mod customer_count;
 mod data_source;
 mod deck_places;
 pub(crate) mod diff;
 mod draft_audit;
 mod dry_run;
 pub mod edit_lock;
+mod entity_grain;
 #[cfg(test)]
 mod eval5_checks_tests;
 #[cfg(test)]
 mod eval5_tests;
+#[cfg(test)]
+mod eval6_tests;
 mod example_inputs;
 mod extract;
 mod file_inputs;
@@ -447,7 +451,7 @@ pub(crate) async fn build_agent_in(
     let draft_explanation = match flow::summarize_flow(&agent.flow_yaml) {
         Ok(summary) => reply_claims::explanation_matching(
             &draft.explanation,
-            &reply_claims::ChangeFacts::of_build(&summary),
+            &reply_claims::ChangeFacts::of_build(&summary).with_document(&agent.flow_yaml),
             language,
         ),
         Err(_) => draft.explanation,
@@ -784,6 +788,7 @@ pub(crate) async fn revise_agent_with_model(
     let changed_files = preview.files.clone();
     let claims =
         reply_claims::ChangeFacts::of_change(&before, &draft.summary, &agent.flow_yaml, &draft.flow_yaml, instruction)
+            .with_document(&draft.flow_yaml)
             .with_files(changed_files.as_deref());
     let draft_explanation = reply_claims::explanation_matching(&draft_explanation, &claims, change_language);
     let explanation = if brief_note.is_empty() {
@@ -996,6 +1001,7 @@ async fn draft_until_valid(
         let flow_yaml = block_checks::add_personal_data_checks(flow_yaml);
         // A narrative step that reads the blocks of a tab is told to write an entry for each block.
         // (in the language the person asked the text in, which may not be the one they write in)
+        let flow_yaml = block_checks::use_the_digest(flow_yaml);
         let flow_yaml = block_checks::add_block_coverage(flow_yaml, language::text_language(job).unwrap_or(language));
         // Counters of the guide's example (messages sent, places found) mean nothing in a report.
         let flow_yaml = report_output::drop_example_counters(flow_yaml);
@@ -1335,6 +1341,9 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
     if let Some(problem) = plugin_steps::personal_columns_problem(flow_yaml, trust.columns) {
         return Err(problem);
     }
+    if let Some(problem) = plugin_steps::nested_templates_problem(flow_yaml) {
+        return Err(problem);
+    }
     // What the draft does with the person's files, in one message so a repair round fixes all of it:
     // a file in a template is only its name (a model step without file tools invents the content),
     // one `file` input per attached example file and each sheet read through its own workbook's
@@ -1355,6 +1364,8 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         rule_stop::mixed_error_rules_problem(flow_yaml),
         rule_facts::rule_reads_missing_fact(flow_yaml),
         cross_source::rule_compares_one_source(flow_yaml),
+        customer_count::customers_counted_by_order(flow_yaml, trust.files),
+        entity_grain::fact_without_the_entry_key(flow_yaml),
         deck_places::mismatch_problem(flow_yaml, trust.files),
         cross_source::rule_compares_parts_not_their_sum(flow_yaml),
         leaked_text::context_without_source(flow_yaml),

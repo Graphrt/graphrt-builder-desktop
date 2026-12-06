@@ -73,8 +73,9 @@ fn a_guard_follows_the_fill_step_and_reaches_the_result() {
     let nodes = document.pointer("/graph/nodes").unwrap().as_array().unwrap();
     let guard = nodes.iter().find(|node| node["id"] == "fill_deck_deck_check").expect("a guard step");
     assert_eq!(guard["values"]["deck"], json!(["fill_deck", "data"]));
-    assert_eq!(guard["rules"][0]["severity"], "warning");
-    assert_eq!(guard["on_fail"], "output");
+    assert_eq!(guard["rules"][0]["severity"], "error");
+    assert_eq!(guard["on_fail"], "error", "a deck that came out as the template stops the run");
+    assert!(guard["rules"][0]["message"].as_str().unwrap().starts_with("The deck was not filled"));
     let edges = document.pointer("/graph/edges").unwrap().as_array().unwrap();
     let has =
         |source: &str, target: &str| edges.iter().any(|edge| edge["source"] == source && edge["target"] == target);

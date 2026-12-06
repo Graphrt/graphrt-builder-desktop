@@ -256,6 +256,10 @@ fn label(key: &str, language: Language) -> &'static str {
 fn describe_change(change: &BriefChange, language: Language) -> String {
     let label = label(&change.key.trim().to_lowercase(), language);
     match (&change.text, language) {
+        // "other" is the app's own bucket, not a word of the person's: the text alone says it.
+        (Some(text), _) if label == "other" || label == "lainnya" => text.clone(),
+        (None, Language::Indonesian) if label == "lainnya" => "satu syarat lain dihapus".to_owned(),
+        (None, _) if label == "other" => "another requirement removed".to_owned(),
         (Some(text), _) => format!("{label} = {text}"),
         (None, Language::Indonesian) => format!("{label} dihapus"),
         (None, _) => format!("{label} removed"),
@@ -464,5 +468,17 @@ mod tests {
         assert!(note.contains("Brief changes:"), "{note}");
         let without_rule = brief.prompt_note("x", false).unwrap();
         assert!(!without_rule.contains("Brief changes:"), "{without_rule}");
+    }
+
+    #[test]
+    fn the_apps_other_bucket_is_not_shown_to_the_person_as_a_field_name() {
+        let mut brief = Brief::default();
+        let change = |key: &str, text: &str| BriefChange { key: key.into(), text: Some(text.into()) };
+        let said =
+            brief.apply(&[change("other", "added an approval step"), change("style", "short")], Language::English);
+        assert_eq!(said, "Agent requirements updated: added an approval step; style = short.");
+        let mut indonesian = Brief::default();
+        let said = indonesian.apply(&[change("other", "ada langkah persetujuan")], Language::Indonesian);
+        assert_eq!(said, "Syarat agent diperbarui: ada langkah persetujuan.");
     }
 }

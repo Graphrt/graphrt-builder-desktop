@@ -55,6 +55,8 @@ pub(super) struct ChangeFacts {
     is_change: bool,
     /// The files of the agent's project the change touched; `None` for an agent that is one document.
     files: Option<Vec<crate::projects::built::ChangedFile>>,
+    /// The new document, to find the data references the reply names; `None` skips that check.
+    document: Option<String>,
 }
 
 impl ChangeFacts {
@@ -83,7 +85,15 @@ impl ChangeFacts {
             unmet: unmet::of_change(instruction, after_yaml),
             is_change: true,
             files: None,
+            document: None,
         }
+    }
+
+    /// The same facts with the document the reply is about, so a data reference it names
+    /// (`read_summary.data.digest`) is looked for there.
+    pub(super) fn with_document(mut self, flow_yaml: &str) -> Self {
+        self.document = Some(flow_yaml.to_owned());
+        self
     }
 
     /// The same facts with the files of the project the change touched (`None`: one document).
@@ -282,6 +292,9 @@ fn verdict(sentence: &str, facts: &ChangeFacts, language: Language) -> Verdict {
     if let Some(note) = file_claim_note(sentence, &words, facts, language) {
         return Verdict::Drop(Some(note));
     }
+    if let Some(note) = reference_claim_note(sentence, facts, language) {
+        return Verdict::Drop(Some(note));
+    }
     // A sentence about a name that was asked and not added: the true sentence is added once.
     if facts.missing_names.iter().any(|name| lowered.contains(&name.to_lowercase())) {
         return Verdict::Drop(None);
@@ -332,6 +345,71 @@ fn file_claim_note(sentence: &str, words: &[&str], facts: &ChangeFacts, language
         (true, true) => "Tidak ada berkas yang diubah.".to_owned(),
         (true, false) => "No file was changed.".to_owned(),
         (false, _) => super::project_note::changed_files_sentence(files, language),
+    })
+}
+
+/// Extensions of the files a reply names; a name with one of them is a file, not a data reference.
+const FILE_EXTENSIONS: &[&str] = &["sql", "md", "yaml", "yml", "json", "csv", "xlsx", "xls", "pptx", "parquet", "txt"];
+
+/// The data references a sentence names in backticks (`read_summary.data.digest`, `.names`,
+/// `{{#read_summary.data.digest#}}`), written without the braces.
+fn named_references(sentence: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (index, part) in sentence.split('`').enumerate() {
+        if index % 2 == 0 {
+            continue;
+        }
+        let name = part.trim().trim_start_matches("{{#").trim_end_matches("#}}").trim();
+        let bare = name.strip_prefix('.').unwrap_or(name);
+        let is_path = !bare.is_empty()
+            && name.contains('.')
+            && bare.split('.').all(|piece| {
+                !piece.is_empty() && piece.chars().all(|character| character.is_alphanumeric() || character == '_')
+            });
+        let is_file = name.rsplit('.').next().is_some_and(|extension| FILE_EXTENSIONS.contains(&extension));
+        if is_path && !is_file {
+            found.push(name.to_owned());
+        }
+    }
+    found
+}
+
+/// Whether `document` holds the data reference `name`: as a template (`{{#a.data.digest#}}`)
+/// or as a selector (`[a, data, digest]`, or the list a YAML writes over lines). A bare
+/// `.field` counts when a reference of the document ends in it.
+fn document_reads(document: &str, name: &str) -> bool {
+    let lowered = document.to_lowercase();
+    let (suffix_only, path) = match name.strip_prefix('.') {
+        Some(rest) => (true, rest.to_lowercase()),
+        None => (false, name.to_lowercase()),
+    };
+    let pieces: Vec<String> = path.split('.').map(regex::escape).collect();
+    let joined = pieces.join("[^a-z0-9_]+");
+    // A bare `.field` is looked for after a dot, comma or dash, not as a word of the prompt's prose.
+    let start = if suffix_only { r"[.,\-]\s*" } else { r"(?:^|[^a-z0-9_])" };
+    regex::Regex::new(&format!(r"{start}{joined}(?:[^a-z0-9_]|$)")).is_ok_and(|pattern| pattern.is_match(&lowered))
+}
+
+/// A sentence that says a step now reads a value (`the message reads `read_summary.data.digest``)
+/// the document does not read: the true sentence says the references were not changed. `None`
+/// for any other sentence, and when the document is not known.
+fn reference_claim_note(sentence: &str, facts: &ChangeFacts, language: Language) -> Option<String> {
+    let document = facts.document.as_deref()?;
+    let missing: Vec<String> =
+        named_references(sentence).into_iter().filter(|name| !document_reads(document, name)).collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let names = missing.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
+    Some(match language {
+        Language::Indonesian => format!(
+            "Saya tidak menemukan {names} di agent ini, jadi rujukan data langkah itu belum diubah; \
+             langkahnya masih membaca nilai seperti sebelumnya."
+        ),
+        _ => format!(
+            "The agent does not read {names}: the data references of that step were not changed, so it \
+             still reads the value it did before."
+        ),
     })
 }
 

@@ -169,8 +169,8 @@ pub(super) fn questions(flow_yaml: &str, files: &[ExampleFileInfo], language: La
 }
 
 /// `flow_yaml` with a `rule-check` after each fill step that has no template map over a deck known
-/// to have no marks (a deck with another one can still be picked at a run): it flags a result whose
-/// table cells are all as the template has them. (A rule's message is a template: no braces in it.)
+/// to have no marks (a deck with another one can still be picked at a run): it stops the run when
+/// the table cells of the result are all as the template has them. (A rule's message is a template: no braces in it.)
 /// A step with a map is left alone: the plugin flags the slides, boxes and rows a map misses.
 pub(super) fn add_deck_guard(flow_yaml: String, files: &[ExampleFileInfo], language: Language) -> String {
     if !crate::flow::has_rule_check_node() {
@@ -206,12 +206,12 @@ pub(super) fn add_deck_guard(flow_yaml: String, files: &[ExampleFileInfo], langu
         }
         let message = match language {
             Language::Indonesian => {
-                "Tidak ada sel tabel di dek yang berbeda dari template, jadi angka baru kemungkinan tidak masuk. \
-                 Cek tanda di dek atau template map-nya."
+                "Dek tidak terisi: tidak ada sel tabel yang berbeda dari template, jadi angka baru tidak masuk. \
+                 Tambahkan template map atau tanda di dek, lalu jalankan lagi."
             }
             _ => {
-                "No table cell of the deck differs from the template, so the new numbers may not have reached it. \
-                 Check the marks in the deck or its template map."
+                "The deck was not filled: no table cell differs from the template, so the new numbers did not reach it. \
+                 Add a template map or marks to the deck, then run again."
             }
         };
         let title = match language {
@@ -226,10 +226,12 @@ pub(super) fn add_deck_guard(flow_yaml: String, files: &[ExampleFileInfo], langu
             "rules": [{
                 "id": "deck_not_filled",
                 "when": "deck.table_cells > 0 and deck.table_cells_changed == 0",
-                "severity": "warning",
+                "severity": "error",
                 "message": message,
             }],
-            "on_fail": "output",
+            // The deck is what the run is for: one that came out as the template is a failed run,
+            // not a finished one with a flag nobody reads.
+            "on_fail": "error",
         }));
         // The guard takes the place of the fill step in front of its followers.
         let followers: Vec<usize> = edges

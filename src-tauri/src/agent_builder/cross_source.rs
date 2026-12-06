@@ -294,7 +294,7 @@ impl Lineage {
 }
 
 /// The `'key': expression` entries of the first object literal of `sql`, at its top level.
-fn entries(sql: &str) -> Vec<(String, String)> {
+pub(super) fn entries(sql: &str) -> Vec<(String, String)> {
     let chars: Vec<char> = sql.chars().collect();
     let mut found = Vec::new();
     let (mut depth, mut at, mut seen) = (0_usize, 0, false);

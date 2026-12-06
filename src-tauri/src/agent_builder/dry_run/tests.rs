@@ -356,3 +356,21 @@ graph:
     // The rule still reads `data.value`, which that draft lacks: the trial says so.
     assert!(matches!(right_result, Outcome::Problem(ref problem) if problem.contains("`qc`")), "{right_result:?}");
 }
+
+#[test]
+fn a_tile_step_is_tried_on_the_example_files_and_a_refusal_goes_back_to_the_model() {
+    let with_tiles = REPORT.replace(
+        "    - id: no_contacts\n",
+        "    - id: tiles\n      type: ui-render.show_stats\n      items: \"{{#numbers.data#}}\"\n    - id: no_contacts\n",
+    );
+    let subflow = subflow::deterministic(&with_tiles).unwrap();
+    assert!(ids(&subflow).contains(&"tiles"), "{:?}", ids(&subflow));
+
+    let refused =
+        "invalid_input: at /items/0/value_raw: unknown field `value_raw` (allowed: label, value, format, currency)";
+    let Outcome::Problem(problem) = step_failure(&subflow, "tiles", refused) else { panic!("a problem") };
+    assert!(problem.contains("`tiles`") && problem.contains("unknown field `value_raw`"), "{problem}");
+    assert!(problem.contains("60 characters"), "{problem}");
+    // A computer's trouble at that step is still not the draft's.
+    assert_eq!(step_failure(&subflow, "tiles", "the plugin ui-render is not trusted"), Outcome::Passed);
+}

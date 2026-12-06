@@ -280,6 +280,62 @@ pub(super) fn literal_upload_paths(flow_yaml: &str) -> Option<String> {
     ))
 }
 
+/// The problem to send back when a `ui-render` step holds a variable inside a nested object
+/// (`items: [{ label: ..., value: "{{#q.data.x#}}" }]`); `None` otherwise.
+///
+/// A retest saw such a tile step compile, pass every check and stop the run at once: before a
+/// plugin step runs, the engine adds `<key>_raw` (the template as written) next to every text
+/// that holds a variable, and `ui-render` refuses a field it does not know inside a tile, a
+/// card element or a series (`unknown field value_raw`). Only the top level of a step is
+/// picked by name, so there the extra field is harmless, and a text that is exactly one
+/// variable at the top (`items: "{{#tiles.data.rows#}}"`) arrives as the value it holds.
+/// A value in a tile must also be a number or text of at most 60 characters, which a
+/// true/false or a list is not.
+pub(super) fn nested_templates_problem(flow_yaml: &str) -> Option<String> {
+    let workflow = Workflow::parse(flow_yaml).ok()?;
+    let mut problems = Vec::new();
+    for node in workflow.graph.nodes.iter().filter(|node| node.kind.starts_with("ui-render.")) {
+        let mut places = Vec::new();
+        for (field, value) in &node.config {
+            if !value.is_string() {
+                templates_in_objects(value, field, &mut places);
+            }
+        }
+        if let Some(place) = places.first() {
+            problems.push(format!("step `{}` (`{}`) has a variable in `{place}`", node.id, node.kind));
+        }
+    }
+    if problems.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{}: before a plugin step runs the engine adds a `<field>_raw` field next to every text with a variable,          and `ui-render` refuses the unknown field inside a tile, a card or a series (`unknown field value_raw`).          Give the whole list from one place instead: a `duckdb.query` that returns one row per tile with `label`          and `value` columns (or a `code` step that builds the list), and write the field as one variable,          `items: \"{{{{#tiles.data.results.tiles.rows#}}}}\"`. A tile `value` is a number or text of at most 60 \
+         characters, so turn a true/false or a list into text there",
+        problems.join("; ")
+    ))
+}
+
+/// The paths of the texts with a variable that sit inside an object below `path`.
+fn templates_in_objects(value: &serde_json::Value, path: &str, found: &mut Vec<String>) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            for (field, inner) in fields {
+                let inner_path = format!("{path}.{field}");
+                match inner {
+                    serde_json::Value::String(text) if text.contains("{{#") => found.push(inner_path),
+                    other => templates_in_objects(other, &inner_path, found),
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                templates_in_objects(item, &format!("{path}[{index}]"), found);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Every string inside `value`, depth first.
 fn strings_in<'a>(value: &'a serde_json::Value, found: &mut Vec<&'a str>) {
     match value {
@@ -487,5 +543,30 @@ graph:
         let unknown = draft("    - id: numbers\n      type: nowhere.query\n      whatever: 1");
         assert!(config_problems(&unknown).is_empty());
         assert!(config_problems("not: [yaml").is_empty());
+    }
+
+    #[test]
+    fn a_variable_inside_a_tile_is_a_problem_and_a_whole_list_is_not() {
+        let nested = draft(
+            "    - id: numbers\n      type: ui-render.show_stats\n      heading: \"Report {{#start.month#}}\"\n      items:\n        - { label: Orders, value: \"{{#start.month#}}\" }",
+        );
+        let whole = draft(
+            "    - id: numbers\n      type: ui-render.show_stats\n      heading: \"Report {{#start.month#}}\"\n      items: \"{{#start.month#}}\"",
+        );
+        let fixed = draft(
+            "    - id: numbers\n      type: ui-render.show_stats\n      items:\n        - { label: Orders, value: 12 }",
+        );
+        let other = draft(
+            "    - id: numbers\n      type: email.send_email\n      headers:\n        - { name: a, value: \"{{#start.month#}}\" }",
+        );
+
+        let problem = nested_templates_problem(&nested).unwrap();
+
+        assert!(problem.contains("`numbers` (`ui-render.show_stats`)"), "{problem}");
+        assert!(problem.contains("items[0].value"), "{problem}");
+        assert!(problem.contains("value_raw"), "{problem}");
+        assert_eq!(nested_templates_problem(&whole), None, "a top-level variable and a whole list are fine");
+        assert_eq!(nested_templates_problem(&fixed), None);
+        assert_eq!(nested_templates_problem(&other), None, "only ui-render refuses the extra field");
     }
 }

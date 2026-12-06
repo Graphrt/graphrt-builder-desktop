@@ -2,7 +2,7 @@
 //!
 //! A model step costs money and a step that sends or saves acts in the world, so a trial run
 //! keeps only the deterministic steps (`excel-csv.*`, `duckdb.query`, `text-check`,
-//! `rule-check`, `template-transform`) and every step whose inputs come from only such steps.
+//! `rule-check`, `template-transform`, `ui-render.*`) and every step whose inputs come from only such steps.
 //! Whatever reads a model step's answer is left out with it.
 
 use std::collections::BTreeSet;
@@ -38,7 +38,9 @@ pub(super) struct Subflow {
 }
 
 fn is_kept_kind(kind: &str) -> bool {
-    KEPT_KINDS.contains(&kind) || kind.starts_with("excel-csv.")
+    // `ui-render` only shapes what the steps before it gave (no network, no file, no model), and
+    // its own checks refuse a tile or card the draft got wrong: only a real run shows that.
+    KEPT_KINDS.contains(&kind) || kind.starts_with("excel-csv.") || kind.starts_with("ui-render.")
 }
 
 /// The trial document of `flow_yaml`, or `None` when it has no `duckdb.query` step to try or

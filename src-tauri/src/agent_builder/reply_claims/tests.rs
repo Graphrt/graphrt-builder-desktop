@@ -194,3 +194,41 @@ fn something_asked_and_not_made_is_told_apart_from_what_was_done() {
     assert!(made.unmet.is_empty());
     assert_eq!(explanation_matching("I added an approval step.", &made, English), "I added an approval step.");
 }
+
+const READS_WHOLE: &str = "graph:\n  nodes:\n    - id: write\n      type: llm\n      prompt_template:\n        - { role: user, text: \"Digest: {{#read_summary.data#}} Names: {{#read_summary.data#}}\" }\n";
+const READS_DIGEST: &str = "graph:\n  nodes:\n    - id: write\n      type: llm\n      prompt_template:\n        - { role: user, text: \"Digest: {{#read_summary.data.digest#}} Names: {{#read_summary.data.names#}}\" }\n";
+
+fn build_facts(document: &str) -> ChangeFacts {
+    ChangeFacts::of_build(&summarize_flow(WITHOUT_APPROVAL).unwrap()).with_document(document)
+}
+
+#[test]
+fn a_reply_that_says_the_prompt_reads_a_field_the_document_does_not_read_says_so() {
+    let said = "I fixed the prompt so the user message now reads `read_summary.data.digest` and `.names`. The report keeps its steps.";
+
+    let wrong = explanation_matching(said, &build_facts(READS_WHOLE), English);
+    let right = explanation_matching(said, &build_facts(READS_DIGEST), English);
+
+    assert!(!wrong.contains("now reads"), "{wrong}");
+    assert!(wrong.contains("`read_summary.data.digest`") && wrong.contains("were not changed"), "{wrong}");
+    assert!(wrong.contains("The report keeps its steps."), "{wrong}");
+    assert_eq!(right, said);
+}
+
+#[test]
+fn a_reference_in_a_selector_list_or_a_file_name_is_not_a_missing_reference() {
+    let selector = "graph:\n  nodes:\n    - id: write\n      type: llm\n      grounding:\n        facts:\n          - - read_summary\n            - data\n            - facts\n";
+    let said = "The check reads `read_summary.data.facts`. I wrote `metrics/numbers.sql` and `numbers.sql`.";
+    assert_eq!(explanation_matching(said, &build_facts(selector), English), said);
+    // Without the document nothing is judged.
+    let without = ChangeFacts::of_build(&summarize_flow(WITHOUT_APPROVAL).unwrap());
+    assert_eq!(explanation_matching(said, &without, English), said);
+}
+
+#[test]
+fn the_note_is_in_the_language_of_the_job() {
+    let said = "Pesan pengguna sekarang membaca `read_summary.data.digest`.";
+    let reply = explanation_matching(said, &build_facts(READS_WHOLE), Indonesian);
+    assert!(reply.contains("belum diubah"), "{reply}");
+    assert!(!reply.contains("sekarang membaca"), "{reply}");
+}

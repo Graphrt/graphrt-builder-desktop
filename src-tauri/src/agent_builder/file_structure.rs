@@ -588,8 +588,9 @@ const STATISTIC_WORDS: &[&str] = &[
     "rate",
     "flag",
 ];
-const ORDER_WORDS: &[&str] = &["order", "orderid", "increment", "invoice", "transaction", "transaksi", "pesanan"];
-const ID_WORDS: &[&str] = &["id", "no", "number", "nomor", "code", "kode", "ref", "reference"];
+pub(super) const ORDER_WORDS: &[&str] =
+    &["order", "orderid", "increment", "invoice", "transaction", "transaksi", "pesanan"];
+pub(super) const ID_WORDS: &[&str] = &["id", "no", "number", "nomor", "code", "kode", "ref", "reference"];
 
 /// Whether a column name suggests personal data: contact details, a person's name or
 /// customer, an order id (`increment_id`, `Order No.`).
@@ -610,6 +611,26 @@ pub(super) fn is_personal_column(name: &str) -> bool {
     }
     // "order_id", "Order No.", "increment_id", or a column named just "order".
     has(ORDER_WORDS) && (has(ID_WORDS) || words.len() == 1)
+}
+
+/// Whether a column holds an order number (`increment_id`, `Order No.`, `invoice`): one value per
+/// order, so counting its distinct values counts orders, not the people who placed them.
+pub(super) fn is_order_number_column(name: &str) -> bool {
+    let words = name_words(name);
+    let has = |list: &[&str]| words.iter().any(|word| list.contains(&word.as_str()));
+    has(ORDER_WORDS) && (has(ID_WORDS) || words.len() == 1)
+}
+
+/// Whether a column names the person who ordered (an email, a customer or member id), not the order.
+pub(super) fn is_customer_identity_column(name: &str) -> bool {
+    let words = name_words(name);
+    let has = |list: &[&str]| words.iter().any(|word| list.contains(&word.as_str()));
+    if is_order_number_column(name) || has(STATISTIC_WORDS) || has(NOT_A_PERSON_WORDS) {
+        return false;
+    }
+    let is_contact = words.iter().any(|word| matches!(word.as_str(), "email" | "mail" | "surel"));
+    let is_person_id = has(&["customer", "pelanggan", "member", "user", "buyer", "shopper", "client"]) && has(ID_WORDS);
+    is_contact || is_person_id
 }
 
 /// Lower-case words of a name, split at separators and camelCase ("customerEmail" →

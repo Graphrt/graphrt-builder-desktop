@@ -29,7 +29,7 @@ fn block_steps(nodes: &[Json]) -> impl Iterator<Item = &Json> {
 }
 
 /// The SQL texts of a `duckdb.query` step: its closing `sql` and each query's.
-fn sql_texts(node: &Json) -> Vec<&str> {
+pub(super) fn sql_texts(node: &Json) -> Vec<&str> {
     let mut texts: Vec<&str> = node.get("sql").and_then(Json::as_str).into_iter().collect();
     if let Some(queries) = node.get("queries").and_then(Json::as_array) {
         texts.extend(queries.iter().filter_map(|query| query.get("sql").and_then(Json::as_str)));
