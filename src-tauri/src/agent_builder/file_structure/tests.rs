@@ -126,7 +126,7 @@ fn text_shape(name: &str, placeholder: Option<&str>, paragraphs: &[&[&str]]) -> 
 fn table_frame(name: &str, rows: usize, columns: usize) -> String {
     let grid: String = (0..columns).map(|_| r#"<a:gridCol w="100"/>"#).collect();
     let cells: String =
-        (0..columns).map(|_| "<a:tc><a:txBody><a:p><a:r><a:t>Teh Pagi</a:t></a:r></a:p></a:txBody></a:tc>").collect();
+        (0..columns).map(|_| "<a:tc><a:txBody><a:p><a:r><a:t>Metric</a:t></a:r></a:p></a:txBody></a:tc>").collect();
     let body: String = (0..rows).map(|_| format!("<a:tr>{cells}</a:tr>")).collect();
     format!(
         r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="5" name="{name}"/></p:nvGraphicFramePr><a:graphic><a:graphicData><a:tbl><a:tblGrid>{grid}</a:tblGrid>{body}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#
@@ -350,7 +350,7 @@ fn a_deck_gives_slides_in_order_with_titles_marks_boxes_and_tables() {
     assert!(
         note.contains(
             "- Slide 2: title \"Sales per brand\"; marks {{list:highlights}} {{month}} {{total}}; boxes \"Title 1\", \
-             \"Highlights\"; table \"Brand table\" 3 rows x 2 columns"
+             \"Highlights\"; table \"Brand table\" 3 rows x 2 columns (header: Metric | Metric; row names: Metric | Metric)"
         ),
         "{note}"
     );
@@ -683,4 +683,32 @@ fn probe_eval_runs() {
             problem.unwrap_or_else(|| "-".into()).chars().take(260).collect::<String>()
         );
     }
+}
+
+fn aurora_deck() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/example-files/aurora-mbr-2026-09.pptx")
+}
+
+#[test]
+fn a_deck_note_names_the_header_and_rows_of_its_tables_and_the_labels_of_its_boxes() {
+    let note = super::slides::structure(&aurora_deck()).unwrap();
+
+    assert!(note.contains("- PowerPoint deck, 19 slides"), "{note}");
+    assert!(note.contains("(header: No | Concept | Total Campaign"), "{note}");
+    assert!(note.contains("row names: Total | Email | WA)"), "{note}");
+    assert!(note.contains("labelled paragraphs \"Overall performance:\", \"Campaign performance:\""), "{note}");
+    // A layout the deck repeats per country is written once.
+    assert_eq!(note.matches("row names: Total | Email | WA").count(), 1, "{note}");
+    assert!(note.contains("(same header and rows as an earlier table)"), "{note}");
+}
+
+#[test]
+fn a_deck_gives_its_facts_for_a_template_map() {
+    let facts = super::slides::facts(&aurora_deck()).unwrap();
+
+    assert_eq!(facts.slides.len(), 19);
+    let table = &facts.slides[1].tables[0];
+    assert_eq!(table.row_labels(), ["Total", "Email", "WA"]);
+    assert!(facts.slides[2].texts.iter().any(|text| text == "Overall performance:"));
+    assert_eq!(super::slides::facts(&aurora_deck().with_file_name("missing.pptx")), None);
 }

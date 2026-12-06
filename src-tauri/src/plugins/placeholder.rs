@@ -53,7 +53,7 @@ pub(crate) fn register_placeholders(registry: &mut graphrt_core::Registry, catal
 }
 
 fn build_placeholder(doc: &NodeDoc, schema: &Json, plugin: &str) -> Result<Arc<dyn Node>, ConfigError> {
-    check_config(schema, &doc.config).map_err(|message| ConfigError::new(doc, message))?;
+    check_node_config(&doc.kind, schema, &doc.config).map_err(|message| ConfigError::new(doc, message))?;
     Ok(Arc::new(PlaceholderNode {
         plugin: plugin.to_owned(),
         selectors: graphrt_plugin::collect_selectors(&doc.config),
@@ -84,7 +84,18 @@ impl Node for PlaceholderNode {
 /// runs); `None` when the config fits or the catalog does not list `kind`.
 pub(crate) fn catalog_config_problem(kind: &str, config: &Map<String, Json>) -> Option<String> {
     let schema = catalog_config_schema(kind)?;
-    check_config(&schema, config).err()
+    check_node_config(kind, &schema, config).err()
+}
+
+/// [`check_config`] for the step `kind`. A deck step's template map is an object in the agent's
+/// document and a file only for the run (see `deck_map`), where the schema says text.
+fn check_node_config(kind: &str, schema: &Json, config: &Map<String, Json>) -> Result<(), String> {
+    if kind.starts_with("pptx-template.") && config.get("map").is_some_and(Json::is_object) {
+        let mut config = config.clone();
+        config.insert("map".to_owned(), Json::String("deck-maps/map.yaml".to_owned()));
+        return check_config(schema, &config);
+    }
+    check_config(schema, config)
 }
 
 /// The catalog's config schema of plugin step `kind`, when the catalog lists it.
