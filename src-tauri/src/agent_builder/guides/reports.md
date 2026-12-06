@@ -42,6 +42,14 @@
     and its text), not one text for the whole. A model that is told "highlights" or "top" picks two or three
     and the rest of the report has no numbers. With more than about five items, use an `iteration` over the
     list with one model step per item.
+  - A number belongs to the grain of the query that made it. When the narrative has one entry per country (store,
+    brand), every fact the model is told for those entries has that column (`'country': country` in its object, grouped
+    by it); a fact with no such column is told only for the overall summary, and the instruction says so. Segments per
+    country are a query grouped by country and segment.
+  - "Customers" are counted from the column of the person (`count(DISTINCT customer_email)`, hashed in
+    `hash_columns`, never dropped), not from an order number (`increment_id`, `order_id`): that counts orders. With only
+    an order number in the files, call the number orders and say in your opening sentences that customers cannot be
+    counted from these files.
   - Facts that come out empty must stop the run, not fill a deck with nothing: the `rule-check` has a rule with
     `severity: error` for each list the report is made of (`when: facts.storefronts | length == 0`, and one that
     compares the length with the number of storefronts or segments the person named).

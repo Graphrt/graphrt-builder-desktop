@@ -23,7 +23,10 @@ use serde_json::Value as Json;
 
 /// Plugin kinds whose `data` has the shape the step itself writes: the SQL of `duckdb.query`
 /// names every field (`data.value`, `data.results.<name>.rows`), so paths into it stay.
-const SHAPED_BY_THE_STEP: &[&str] = &["duckdb.query"];
+/// `excel-csv.extract_blocks` is one too: its `data` holds `facts`, `rows`, `digest` and `names`
+/// side by side, and a model step reads `digest` and `names`. Read whole, the sheet reaches the
+/// prompt several times over (a retest saw 57 thousand tokens in for one narrative call).
+const SHAPED_BY_THE_STEP: &[&str] = &["duckdb.query", "excel-csv.extract_blocks"];
 
 /// Node types whose prompt text a model reads.
 const MODEL_STEP_TYPES: &[&str] = &["llm", "agent", "question-classifier", "parameter-extractor"];

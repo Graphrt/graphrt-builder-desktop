@@ -272,6 +272,17 @@ fn not_run(error: crate::error::AppError) -> Failure {
 
 /// A failed step: a problem for the model when it is the SQL's fault, else a skip.
 fn step_failure(subflow: &subflow::Subflow, id: &str, error: &str) -> Outcome {
+    // A tile or card the plugin refuses is the draft's own fault, with the plugin's words for it.
+    let is_ui = subflow.steps.iter().any(|(step, kind)| step == id && kind.starts_with("ui-render."));
+    if is_ui && error.contains("invalid_input") {
+        return Outcome::Problem(format!(
+            "step `{id}` is refused when it runs on the example files: {}. Give the plugin only the fields it \
+             lists, a tile `value` as a number or text of at most 60 characters (turn a true/false or a list \
+             into text first) and no variable inside a tile, card or series: the whole list comes from one \
+             step as `items: \"{{{{#<step>.data...#}}}}\"`",
+            short(error)
+        ));
+    }
     let is_sql = subflow.steps.iter().any(|(step, kind)| step == id && kind == "duckdb.query");
     if !is_sql || !SQL_ERROR_MARKERS.iter().any(|marker| error.contains(marker)) {
         log::info!("the trial run stopped at step {id}, not a SQL error of the draft: {}", short(error));

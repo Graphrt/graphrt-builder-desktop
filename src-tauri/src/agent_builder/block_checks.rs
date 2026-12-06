@@ -132,6 +132,79 @@ pub(super) fn block_facts_not_in_the_narrative(flow_yaml: &str) -> Option<String
     (!problems.is_empty()).then(|| problems.join("; "))
 }
 
+/// `flow_yaml` with the digest where a model step's message holds the whole `data` of a block
+/// step (`{{#blocks.data#}}`), and `digest: true` on that step. The names stay with it: the
+/// whole `data` held them, and a report covers every block of the tab.
+///
+/// The whole `data` is the sheet in every form it has (facts, rows, digest, names), so a model
+/// step that wrote it took the sheet into its prompt several times over: a retest saw 57
+/// thousand tokens in for one narrative call. The prompt wants `data.digest`; the names line the
+/// app adds next ([`add_block_coverage`]) brings `data.names`, and `grounding.facts` reads the
+/// facts without a prompt. The document is returned as it is when nothing changes.
+pub(super) fn use_the_digest(flow_yaml: String) -> String {
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let Some(nodes) = document.get_mut("graph").and_then(|graph| graph.get_mut("nodes")).and_then(Json::as_array_mut)
+    else {
+        return flow_yaml;
+    };
+    let blocks: Vec<String> = nodes
+        .iter()
+        .filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP))
+        .filter_map(|node| node.get("id").and_then(Json::as_str).map(str::to_owned))
+        .collect();
+    if blocks.is_empty() {
+        return flow_yaml;
+    }
+    let mut mended: Vec<String> = Vec::new();
+    for model in nodes.iter_mut().filter(|node| is_model(node)) {
+        let Some(messages) = model.get_mut("prompt_template").and_then(Json::as_array_mut) else { continue };
+        for message in messages {
+            let Some(text) = message.get("text").and_then(Json::as_str) else { continue };
+            let mut rewritten = text.to_owned();
+            for id in &blocks {
+                let whole = format!("{{{{#{id}.data#}}}}");
+                // The app's own line that lists the names ends in the reference; an earlier round
+                // of the whole-response tidy turned it into the whole `data` (it no longer does).
+                let names_line = |before: &str| {
+                    let line = before.rsplit('\n').next().unwrap_or_default().to_lowercase();
+                    line.contains("these names") || line.contains("nama ini")
+                };
+                while let Some(at) = rewritten.find(&whole) {
+                    let reads = if names_line(&rewritten[..at]) {
+                        format!("{{{{#{id}.data.names#}}}}")
+                    } else {
+                        format!("{{{{#{id}.data.names#}}}} {{{{#{id}.data.digest#}}}}")
+                    };
+                    rewritten.replace_range(at..at + whole.len(), &reads);
+                    mended.push(id.clone());
+                }
+            }
+            if rewritten != text {
+                message["text"] = json!(rewritten);
+            }
+        }
+    }
+    if mended.is_empty() {
+        return flow_yaml;
+    }
+    for node in nodes.iter_mut() {
+        let id = node.get("id").and_then(Json::as_str).unwrap_or_default();
+        if mended.iter().any(|mended| mended == id) {
+            node["digest"] = json!(true);
+        }
+    }
+    match serde_saphyr::to_string(&Json::Object(document)) {
+        Ok(yaml) => {
+            log::info!("{} model step message(s) now read a sheet's digest, not its whole data", mended.len());
+            yaml
+        }
+        Err(error) => {
+            log::warn!("could not write the document back after using the digest: {error}");
+            flow_yaml
+        }
+    }
+}
+
 /// A model step the `end` outputs point at that reads none of the block steps while the draft has
 /// some: the run's result (what the person reads, and the report's `summary` and `items`) then
 /// holds numbers from elsewhere, or a sentence about the run, and the narrative of the tabs only
@@ -546,5 +619,26 @@ mod tests {
         let ungrounded = READING_MODEL.replace("[[sum, data, facts]]", "[[other, data, value]]");
         let problem = block_facts_not_in_the_narrative(&draft(NEW_READ, &ungrounded)).unwrap();
         assert!(problem.contains("`write` reads `sum` but its `grounding.facts` does not list"), "{problem}");
+    }
+
+    #[test]
+    fn a_message_with_the_whole_data_of_a_sheet_reads_its_digest_instead() {
+        let whole =
+            READING_MODEL.replace("{{#sum.data.names#}} {{#sum.data.digest#}}", "A {{#sum.data#}} B {{#sum.data#}}");
+        let read = NEW_READ.replace(", digest: true", "");
+
+        let mended = use_the_digest(draft(&read, &whole));
+
+        assert!(!mended.contains("{{#sum.data#}}"), "{mended}");
+        assert_eq!(mended.matches("{{#sum.data.digest#}}").count(), 2, "{mended}");
+        assert_eq!(mended.matches("{{#sum.data.names#}}").count(), 2, "{mended}");
+        assert!(mended.contains("digest: true"), "the step makes the digest: {mended}");
+        // The line that lists the names follows, so the report still covers every block.
+        let covered = add_block_coverage(mended.clone(), Language::English);
+        assert!(covered.contains("{{#sum.data.names#}}"), "{covered}");
+        // Already reading the digest, or a path below it: untouched.
+        assert_eq!(use_the_digest(draft(NEW_READ, READING_MODEL)), draft(NEW_READ, READING_MODEL));
+        let one_value = READING_MODEL.replace("{{#sum.data.names#}}", "{{#sum.data.facts.0.rows.0#}}");
+        assert_eq!(use_the_digest(draft(NEW_READ, &one_value)), draft(NEW_READ, &one_value));
     }
 }

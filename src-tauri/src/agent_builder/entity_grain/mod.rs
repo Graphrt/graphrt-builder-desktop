@@ -1,0 +1,158 @@
+//! A number that belongs to no one entry must not be told in every entry.
+//!
+//! A retest wrote the narrative per country (`attribution.entities` over `crm_per_country`) and
+//! told the model to use `customers_per_segment` for the segments. That fact has no country
+//! column: its numbers are the same whichever country they are written under, so the Indonesia and
+//! the Philippines entries both held "1,608 unique customers". The number check passed, because
+//! the number is in the data. The grain of each fact the narrative uses is in the SQL (the keys of
+//! the objects the closing `SELECT { ... }` lists), so a fact told to the model next to an entry
+//! per country that has no country key is sent back: split it by country, or tell the model it is
+//! for the overall summary only.
+
+use serde_json::Value as Json;
+
+use super::cross_source::entries;
+
+/// Words in an instruction that say a fact is meant for the report as a whole, not for one entry.
+const WHOLE_REPORT_WORDS: &[&str] = &[
+    "overall",
+    "summary",
+    "all countries",
+    "all markets",
+    "all stores",
+    "all brands",
+    "combined",
+    "in total",
+    "keseluruhan",
+    "ringkasan",
+    "semua negara",
+    "gabungan",
+];
+
+/// Column names that stand for a label of an entity (`country`), by the label the attribution uses.
+fn grain_words(label: &str) -> Vec<String> {
+    let label = label.trim().to_lowercase();
+    let mut words = vec![label.clone()];
+    let more: &[&str] = match label.as_str() {
+        "country" | "negara" | "market" | "df" => &["country", "negara", "market", "df", "country_code", "iso_country"],
+        "store" | "toko" | "outlet" => &["store", "toko", "outlet", "store_name"],
+        "brand" | "merek" => &["brand", "merek", "brand_name"],
+        _ => &[],
+    };
+    words.extend(more.iter().map(|word| (*word).to_owned()));
+    words
+}
+
+/// The problem to send back when a model step writes one entry per entity and is told a fact that
+/// has no key for that entity; `None` otherwise.
+pub(super) fn fact_without_the_entry_key(flow_yaml: &str) -> Option<String> {
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let nodes = document.pointer("/graph/nodes")?.as_array()?;
+    let mut problems = Vec::new();
+    for model in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("llm")) {
+        let Some(entities) = model.pointer("/grounding/attribution/entities").and_then(Json::as_array) else {
+            continue;
+        };
+        let prompt = prompt_text(model);
+        for entity in entities {
+            let Some(label) = entity.get("label").and_then(Json::as_str) else { continue };
+            let Some(from) = entity.get("from").and_then(Json::as_array) else { continue };
+            let path: Vec<&str> = from.iter().filter_map(Json::as_str).collect();
+            // [step, data, value, key]: the step whose SQL builds the facts, and the fact of the entities.
+            let [step_id, "data", "value", entity_fact] = path.as_slice() else { continue };
+            let Some(facts) = facts_of(nodes, step_id) else { continue };
+            let grain = grain_words(label);
+            let Some(entity_fields) = facts.iter().find(|(key, _)| key == entity_fact).map(|(_, fields)| fields) else {
+                continue;
+            };
+            // Only when the entity fact has the key itself: otherwise the grain is not known.
+            if !entity_fields.iter().any(|field| grain.contains(&field.to_lowercase())) {
+                continue;
+            }
+            for (key, fields) in &facts {
+                if key == entity_fact || fields.is_empty() || !is_told(&prompt, key) {
+                    continue;
+                }
+                if fields.iter().any(|field| grain.contains(&field.to_lowercase())) || meant_for_the_whole(&prompt, key)
+                {
+                    continue;
+                }
+                let model_id = model.get("id").and_then(Json::as_str).unwrap_or("?");
+                problems.push(format!(
+                    "the model step `{model_id}` writes one entry per {label} and is told `{key}`, but `{key}` has no \
+                     `{label}` key (its fields: {fields}), so its numbers are the same under every {label}: the entries \
+                     would repeat one number for each. Add the {label} to `{key}` (select it and group by it, and put it \
+                     in the fact's object as `'{label}': ...`), or write in the instruction that `{key}` is for the \
+                     overall summary only",
+                    fields = fields.iter().map(|field| format!("`{field}`")).collect::<Vec<_>>().join(", ")
+                ));
+            }
+        }
+    }
+    problems.dedup();
+    (!problems.is_empty()).then(|| problems.join("; "))
+}
+
+/// The text the model is told: every message of its prompt.
+fn prompt_text(model: &Json) -> String {
+    let mut text = String::new();
+    if let Some(messages) = model.get("prompt_template").and_then(Json::as_array) {
+        for message in messages {
+            if let Some(line) = message.get("text").and_then(Json::as_str) {
+                text.push_str(line);
+                text.push('\n');
+            }
+        }
+    }
+    text.to_lowercase()
+}
+
+/// Whether the prompt names the fact `key` (as a word, not a part of a longer name).
+fn is_told(prompt: &str, key: &str) -> bool {
+    let key = key.to_lowercase();
+    prompt.match_indices(&key).any(|(at, found)| {
+        let word = |character: Option<char>| character.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let before = prompt[..at].chars().next_back();
+        let after = prompt[at + found.len()..].chars().next();
+        !word(before) && !word(after)
+    })
+}
+
+/// Whether the sentence that names the fact says it is for the report as a whole.
+fn meant_for_the_whole(prompt: &str, key: &str) -> bool {
+    let key = key.to_lowercase();
+    prompt
+        .split(['.', '\n'])
+        .filter(|sentence| sentence.contains(&key))
+        .any(|sentence| WHOLE_REPORT_WORDS.iter().any(|word| sentence.contains(word)))
+}
+
+/// The facts a `duckdb.query` step builds: `(key, fields of the objects of its list)`. A fact that
+/// is not a list of objects has no fields.
+fn facts_of(nodes: &[Json], step_id: &str) -> Option<Vec<(String, Vec<String>)>> {
+    let step = nodes.iter().find(|node| node.get("id").and_then(Json::as_str) == Some(step_id))?;
+    let sql = step.get("sql").and_then(Json::as_str)?;
+    let facts = entries(sql);
+    if facts.is_empty() {
+        return None;
+    }
+    Some(
+        facts
+            .into_iter()
+            .map(|(key, expression)| {
+                let fields = if expression.to_lowercase().contains("list(") {
+                    entries(&expression[expression.find('{').unwrap_or(0)..])
+                        .into_iter()
+                        .map(|(field, _)| field)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                (key, fields)
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests;

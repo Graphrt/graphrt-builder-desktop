@@ -6,6 +6,10 @@
   summary or a record, and `ui-render.show_diagram` for a process or a structure (`source` is Mermaid text
   that starts with the diagram type, e.g. `flowchart TD`; plain text only: no HTML, `click`, `style` or
   `classDef` lines, the app colours it). Keep `summary` as well: it is the sentence people read first.
+- Never put a `{{#...#}}` variable inside a tile, a card element or a series (`items: [{ label: Orders, value: "{{#q.data.n#}}" }]`):
+  the engine adds a `value_raw` field next to it and `ui-render` refuses the run. Write the whole field as one
+  variable instead, `items: "{{#tiles.data.results.tiles.rows#}}"`, where a `duckdb.query` returns one row per tile
+  (`label`, `value`). A tile `value` is a number or text of at most 60 characters: turn true/false or a list into text there.
 - For an "ask me first" step that needs more than one or two fields, build the question as an Adaptive Card
   with `ui-render.show_adaptive_card` and pass it to the `human-input` node as `card: "{{#<card step>.data#}}"`.
   The card's `Action.Submit` ids must be the `human-input` action ids; leave `form` empty, so each card

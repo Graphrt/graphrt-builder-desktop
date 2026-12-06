@@ -1,0 +1,655 @@
+version: "1"
+name: monthly-crm-channel-report
+description: >-
+  Computes CRM channel performance per country from transactions, segment and SKU
+  files, writes a grounded narrative, and fills the monthly deck.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Month (YYYY-MM)
+    - variable: detail
+      type: file
+      required: true
+      label: Detail report workbook (template-detail-report.xlsx)
+    - variable: segment
+      type: file
+      required: true
+      label: Segment & campaign workbook (monthly-segment-campaign.xlsx)
+    - variable: transactions
+      type: file
+      required: true
+      label: Transactions (CSV)
+    - variable: sku
+      type: file
+      required: true
+      label: SKU transactions (Parquet)
+    - variable: last_deck
+      type: file
+      required: true
+      label: Last month's deck (PowerPoint)
+  - id: read_summary
+    type: excel-csv.extract_blocks
+    title: Read the summary-not-welcome sheet (block layout)
+    input: uploads/{{#start.detail#}}
+    sheet: summary not welcom
+    name_from: first_value
+    digest: true
+  - id: read_new_vs_existing
+    type: excel-csv.extract_blocks
+    title: Read the New Vs Existing sheet (block layout)
+    input: uploads/{{#start.detail#}}
+    sheet: New Vs Existing
+    name_from: first_value
+    digest: true
+  - id: read_uplift_detail
+    type: excel-csv.read
+    title: Read the Uplift sheet
+    input: uploads/{{#start.detail#}}
+    sheet: Uplift
+    max_rows: 600
+  - id: read_campaign_detail
+    type: excel-csv.read
+    title: Read the campaign detail sheet
+    input: uploads/{{#start.detail#}}
+    sheet: campaign_detail
+    max_rows: 600
+  - id: read_campaign_wa
+    type: excel-csv.read
+    title: Read the campaign WA sheet
+    input: uploads/{{#start.detail#}}
+    sheet: campaign_wa
+    max_rows: 600
+  - id: read_segment_collab
+    type: excel-csv.read
+    title: Read the Segment Summary Collab sheet
+    input: uploads/{{#start.segment#}}
+    sheet: Segment Summary Collab
+    header_row: 1
+    max_rows: 500
+  - id: read_uplift_summary
+    type: excel-csv.read
+    title: Read the Uplift Summary sheet
+    input: uploads/{{#start.segment#}}
+    sheet: Uplift Summary
+    header_row: 1
+    max_rows: 100
+  - id: numbers
+    type: duckdb.query
+    title: Compute CRM numbers per country
+    tables:
+      trx:
+        path: uploads/{{#start.transactions#}}
+        hash_columns:
+        - increment_id
+        - increment_id_1
+        drop_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - telephone
+        - email
+        - coupon_rule_name
+      sku:
+        path: uploads/{{#start.sku#}}
+        hash_columns:
+        - increment_id
+        - increment_id_1
+        drop_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - telephone
+        - email
+      uplift_rows:
+        rows: "{{#read_uplift_detail.data.rows#}}"
+      campaign_detail_rows:
+        rows: "{{#read_campaign_detail.data.rows#}}"
+      campaign_wa_rows:
+        rows: "{{#read_campaign_wa.data.rows#}}"
+      seg_rows:
+        rows: "{{#read_segment_collab.data.rows#}}"
+      uplift_sum_rows:
+        rows: "{{#read_uplift_summary.data.rows#}}"
+    params:
+      month: "{{#start.month#}}"
+    queries:
+    - name: crm_per_country
+      sql: |-
+        SELECT
+          t.Country,
+          count(DISTINCT t.increment_id) AS total_orders,
+          round(sum(t.GMV), 2) AS total_gmv,
+          round(sum(t.sale_price), 2) AS total_sale_price,
+          round(sum(t.promo), 2) AS total_promo,
+          sum(t.QTY) AS total_qty,
+          count(DISTINCT CASE WHEN t.CRM THEN t.increment_id END) AS crm_orders,
+          round(sum(CASE WHEN t.CRM THEN t.GMV ELSE 0 END), 2) AS crm_gmv,
+          count(DISTINCT CASE WHEN t.Email_delivered THEN t.increment_id END) AS email_delivered_orders,
+          count(DISTINCT CASE WHEN t.Email_open THEN t.increment_id END) AS email_open_orders,
+          count(DISTINCT CASE WHEN t.campaign_delivered THEN t.increment_id END) AS campaign_delivered_orders,
+          count(DISTINCT CASE WHEN t.Automation_wa THEN t.increment_id END) AS auto_wa_orders,
+          count(DISTINCT CASE WHEN t.Automation_email THEN t.increment_id END) AS auto_email_orders,
+          count(DISTINCT CASE WHEN t.WA_camp_delivered THEN t.increment_id END) AS wa_camp_orders,
+          count(DISTINCT CASE WHEN t.WA_camp_read THEN t.increment_id END) AS wa_camp_read_orders,
+          round(sum(CASE WHEN t.Email_delivered THEN t.GMV ELSE 0 END), 2) AS email_delivered_gmv,
+          round(sum(CASE WHEN t.Automation_wa THEN t.GMV ELSE 0 END), 2) AS auto_wa_gmv,
+          round(sum(CASE WHEN t.WA_camp_delivered THEN t.GMV ELSE 0 END), 2) AS wa_camp_gmv
+        FROM trx t WHERE strftime(CAST(t.ordertime AS DATE), '%Y-%m') = $month GROUP BY t.Country ORDER BY crm_gmv DESC
+    - name: sku_per_country
+      sql: |-
+        SELECT
+          s.Country,
+          count(DISTINCT s.increment_id) AS sku_orders,
+          round(sum(s.GMV), 2) AS sku_gmv,
+          round(sum(s.gmv_sku), 2) AS sku_gmv_sku,
+          sum(s.qty_sku) AS sku_qty
+        FROM sku s WHERE strftime(CAST(s.ordertime AS DATE), '%Y-%m') = $month GROUP BY s.Country ORDER BY sku_gmv DESC
+    - name: seg_by_channel
+      sql: |-
+        SELECT
+          seg."DF Segment" AS df_segment,
+          seg."Segment" AS segment,
+          sum(CAST(seg."Unique Recipient" AS BIGINT)) AS recipients,
+          sum(CAST(seg."Unique Open" AS BIGINT)) AS opens,
+          sum(CAST(seg."Unique Click" AS BIGINT)) AS clicks,
+          sum(CAST(seg."TRX Delivery" AS BIGINT)) AS trx_delivery,
+          sum(CAST(seg."New Customers" AS BIGINT)) AS new_customers,
+          sum(CAST(seg."Existing Customers" AS BIGINT)) AS existing_customers
+        FROM seg_rows seg GROUP BY seg."DF Segment", seg."Segment" ORDER BY recipients DESC
+    - name: uplift_totals
+      sql: |-
+        SELECT
+          u."Type" AS type,
+          sum(CAST(u."Total TRX" AS DOUBLE)) AS total_trx,
+          sum(CAST(u."Total Unique Customer" AS DOUBLE)) AS total_unique_cust,
+          round(sum(CAST(u."Total GMV" AS DOUBLE)), 2) AS total_gmv,
+          sum(CAST(u."Total QTY" AS DOUBLE)) AS total_qty,
+          round(avg(CAST(u."avg_open" AS DOUBLE)), 4) AS avg_open,
+          round(avg(CAST(u."avg_ctr" AS DOUBLE)), 4) AS avg_ctr,
+          sum(CAST(u."Total Recipients" AS BIGINT)) AS total_recipients,
+          sum(CAST(u."total control" AS BIGINT)) AS total_control
+        FROM uplift_sum_rows u GROUP BY u."Type"
+    - name: top_campaigns
+      sql: |-
+        SELECT
+          cd."Name" AS campaign,
+          CAST(cd."Total Recipients" AS BIGINT) AS recipients,
+          CAST(cd."Total Unique Open" AS BIGINT) AS unique_opens,
+          CAST(cd."Total Unique Clicks" AS BIGINT) AS unique_clicks,
+          cd."Open Rate" AS open_rate,
+          cd."CTR" AS ctr,
+          cd."DF" AS df,
+          cd."SBU" AS sbu
+        FROM campaign_detail_rows cd ORDER BY unique_opens DESC LIMIT 5
+    - name: bottom_campaigns
+      sql: |-
+        SELECT
+          cd."Name" AS campaign,
+          CAST(cd."Total Recipients" AS BIGINT) AS recipients,
+          CAST(cd."Total Unique Open" AS BIGINT) AS unique_opens,
+          CAST(cd."Total Unique Clicks" AS BIGINT) AS unique_clicks,
+          cd."Open Rate" AS open_rate,
+          cd."CTR" AS ctr,
+          cd."DF" AS df,
+          cd."SBU" AS sbu
+        FROM campaign_detail_rows cd ORDER BY unique_opens ASC LIMIT 5
+    - name: top_wa_campaigns
+      sql: |-
+        SELECT
+          wa."Campaign" AS campaign,
+          CAST(wa."Total Sent" AS BIGINT) AS total_sent,
+          CAST(wa."Total Delivered" AS BIGINT) AS total_delivered,
+          CAST(wa."Unique Opens" AS BIGINT) AS unique_opens,
+          CAST(wa."Total Failed" AS BIGINT) AS total_failed,
+          wa."CTR" AS ctr,
+          wa."OR" AS open_rate,
+          wa."DF" AS df,
+          wa."SBU" AS sbu
+        FROM campaign_wa_rows wa ORDER BY unique_opens DESC LIMIT 5
+    - name: customers_per_segment
+      sql: |-
+        SELECT
+          t.rfm AS segment,
+          count(DISTINCT t.increment_id) AS unique_customers,
+          count(DISTINCT CASE WHEN t.CRM THEN t.increment_id END) AS crm_customers,
+          count(DISTINCT CASE WHEN t.Email_delivered THEN t.increment_id END) AS email_customers,
+          count(DISTINCT CASE WHEN t.Automation_wa THEN t.increment_id END) AS auto_wa_customers,
+          count(DISTINCT CASE WHEN t.WA_camp_delivered THEN t.increment_id END) AS wa_camp_customers,
+          count(DISTINCT CASE WHEN t.Automation_email THEN t.increment_id END) AS auto_email_customers
+        FROM trx t
+        WHERE strftime(CAST(t.ordertime AS DATE), '%Y-%m') = $month
+          AND t.rfm IS NOT NULL AND t.rfm != ''
+        GROUP BY t.rfm
+        ORDER BY unique_customers DESC
+    sql: |-
+      SELECT {
+        'month': $month,
+        'crm_per_country': (
+          SELECT list({
+            'country': country,
+            'total_orders': total_orders,
+            'total_gmv': total_gmv,
+            'crm_orders': crm_orders,
+            'crm_gmv': crm_gmv,
+            'email_delivered_orders': email_delivered_orders,
+            'email_open_orders': email_open_orders,
+            'campaign_delivered_orders': campaign_delivered_orders,
+            'auto_wa_orders': auto_wa_orders,
+            'auto_email_orders': auto_email_orders,
+            'wa_camp_orders': wa_camp_orders,
+            'wa_camp_read_orders': wa_camp_read_orders,
+            'email_delivered_gmv': email_delivered_gmv,
+            'auto_wa_gmv': auto_wa_gmv,
+            'wa_camp_gmv': wa_camp_gmv
+          } ORDER BY crm_gmv DESC)
+          FROM crm_per_country
+        ),
+        'sku_per_country': (
+          SELECT list({
+            'country': country,
+            'sku_orders': sku_orders,
+            'sku_gmv': sku_gmv
+          } ORDER BY sku_gmv DESC)
+          FROM sku_per_country
+        ),
+        'seg_by_channel': (
+          SELECT list({
+            'df_segment': df_segment,
+            'segment': segment,
+            'recipients': recipients,
+            'opens': opens,
+            'clicks': clicks,
+            'trx_delivery': trx_delivery,
+            'new_customers': new_customers,
+            'existing_customers': existing_customers
+          } ORDER BY recipients DESC)
+          FROM seg_by_channel
+        ),
+        'uplift': (
+          SELECT list({
+            'type': type,
+            'total_trx': total_trx,
+            'total_unique_cust': total_unique_cust,
+            'total_gmv': total_gmv,
+            'avg_open': avg_open,
+            'avg_ctr': avg_ctr,
+            'total_recipients': total_recipients,
+            'total_control': total_control
+          })
+          FROM uplift_totals
+        ),
+        'top_campaigns': (
+          SELECT list({
+            'campaign': campaign,
+            'recipients': recipients,
+            'unique_opens': unique_opens,
+            'unique_clicks': unique_clicks,
+            'open_rate': open_rate,
+            'ctr': ctr
+          })
+          FROM top_campaigns
+        ),
+        'bottom_campaigns': (
+          SELECT list({
+            'campaign': campaign,
+            'recipients': recipients,
+            'unique_opens': unique_opens,
+            'unique_clicks': unique_clicks,
+            'open_rate': open_rate,
+            'ctr': ctr
+          })
+          FROM bottom_campaigns
+        ),
+        'top_wa_campaigns': (
+          SELECT list({
+            'campaign': campaign,
+            'total_sent': total_sent,
+            'total_delivered': total_delivered,
+            'unique_opens': unique_opens,
+            'total_failed': total_failed,
+            'ctr': ctr,
+            'open_rate': open_rate
+          })
+          FROM top_wa_campaigns
+        ),
+        'customers_per_segment': (
+          SELECT list({
+            'segment': segment,
+            'unique_customers': unique_customers,
+            'crm_customers': crm_customers,
+            'email_customers': email_customers,
+            'auto_wa_customers': auto_wa_customers,
+            'wa_camp_customers': wa_camp_customers,
+            'auto_email_customers': auto_email_customers
+          } ORDER BY unique_customers DESC)
+          FROM customers_per_segment
+        )
+      } AS facts
+  - id: check_summary_blocks
+    type: text-check
+    title: Check summary sheet for personal data
+    text:
+    - read_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: check_nve_blocks
+    type: text-check
+    title: Check New vs Existing sheet for personal data
+    text:
+    - read_new_vs_existing
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: no_personal_data
+    type: text-check
+    title: Check SQL facts for personal data
+    text:
+    - numbers
+    - data
+    - value
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: empty_facts_check
+    type: rule-check
+    title: Stop if the facts are empty
+    values:
+      facts:
+      - numbers
+      - data
+      - value
+    rules:
+    - id: no_crm_data
+      when: facts.crm_per_country | length == 0
+      severity: error
+      message: >-
+        No CRM transactions found for the selected month. Check the month input and the
+        CSV file.
+    - id: no_seg_data
+      when: facts.seg_by_channel | length == 0
+      severity: error
+      message: No segment data found. Check the Segment Summary Collab sheet.
+    on_fail: error
+  - id: quality_check
+    type: rule-check
+    title: Flag quality issues
+    values:
+      facts:
+      - numbers
+      - data
+      - value
+    rules:
+    - id: crm_gmv_negative
+      for_each: facts.crm_per_country
+      when: item.crm_gmv is number and item.crm_gmv < 0
+      severity: warning
+      section: "{{ item.country }}"
+      message: "{{ item.country }} has a negative CRM GMV ({{ item.crm_gmv }}): check the transactions."
+    - id: uplift_no_control
+      for_each: facts.uplift
+      when: item.total_control is number and item.total_control == 0
+      severity: warning
+      section: "{{ item.type }}"
+      message: "Uplift type {{ item.type }} has zero control group: uplift calculation may be unreliable."
+    on_fail: output
+  - id: checks_summary_card
+    type: ui-render.show_stats
+    title: Show which checks passed before writing
+    heading: Pre-narrative checks — {{#start.month#}}
+    subtitle: All checks below must be green before the narrative is written.
+    items:
+    - label: Summary sheet — no personal data
+      value: "{{#check_summary_blocks.passed#}}"
+    - label: New vs Existing sheet — no personal data
+      value: "{{#check_nve_blocks.passed#}}"
+    - label: SQL facts — no personal data
+      value: "{{#no_personal_data.passed#}}"
+    - label: CRM transactions found
+      value: "{{#empty_facts_check.passed#}}"
+    - label: Segment data found
+      value: "{{#empty_facts_check.passed#}}"
+    - label: Quality flags
+      value: "{{#quality_check.passed#}}"
+    - label: Countries in facts
+      value: "{{#numbers.data.value.crm_per_country#}}"
+  - id: write_narrative
+    type: llm
+    title: Write the CRM narrative per country
+    model:
+      provider: bedrock
+      name: us.anthropic.claude-sonnet-4-6
+    prompt_template:
+    - role: system
+      text: "You write the monthly CRM channel performance report for Aurora Run. Use only the numbers in the facts object and the block digests; quote every key number (GMV, orders, recipients, conversions, open rate, CTR). Write one entry per country in crm_per_country, in its order, none left out — this includes Indonesia, Philippines, Vietnam, and any other country present in the data. For each country write: total CRM GMV and orders, the breakdown by channel (email campaigns, WA campaigns, automation email, automation WA), and one sentence on the top segment or campaign insight. When writing about segments, use the customer counts in customers_per_segment (unique_customers, crm_customers, email_customers, auto_wa_customers, wa_camp_customers, auto_email_customers) to describe how many customers each RFM segment contributed across channels; never use raw email addresses or phone numbers. Then write an overall summary of two sentences covering all countries together. Short plain sentences, no semicolons, no bullet lists. Write your reply in English."
+    - role: user
+      text: |-
+        Month: {{#start.month#}}
+        SQL facts: {{#numbers.data.value#}}
+        Summary sheet digest: {{#read_summary.data#}}
+        New vs Existing digest: {{#read_new_vs_existing.data#}}
+        Summary sheet block names: {{#read_summary.data#}}
+        New vs Existing block names: {{#read_new_vs_existing.data#}}
+
+        Give each entry a title in words (the country spelled out), never a code or a label copied from a sheet.
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+            description: >-
+              Two sentences covering the whole month across all countries, with the total CRM
+              GMV and orders.
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                  description: Country name
+                status:
+                  type: string
+                  description: One to two sentences with the country's key CRM numbers.
+                insight:
+                  type: string
+                  description: One sentence on the top channel or segment insight for this country.
+              required:
+              - title
+              - status
+              - insight
+          top_campaign_insight:
+            type: string
+            description: One sentence naming the best-performing email campaign and its open rate.
+          uplift_insight:
+            type: string
+            description: One sentence summarising the uplift result across all types.
+        required:
+        - summary
+        - items
+        - top_campaign_insight
+        - uplift_insight
+    grounding:
+      facts:
+      - - numbers
+        - data
+        - value
+      - - read_summary
+        - data
+        - facts
+      - - read_new_vs_existing
+        - data
+        - facts
+      check: numbers
+      numbers:
+        tolerance: rounding
+        ratios_as_percent: true
+      attribution:
+        entities:
+        - from:
+          - numbers
+          - data
+          - value
+          - crm_per_country
+          label: country
+      on_fail: output
+    revise:
+      max_rounds: 2
+      checks:
+        forbid:
+        - name: semicolon
+          text: ;
+          message: split the sentence with a full stop
+  - id: approve_narrative
+    type: human-input
+    title: Approve the narrative before saving the deck
+    prompt: |-
+      Please review the narrative for {{#start.month#}} before the deck is filled.
+
+      All pre-narrative checks passed (personal data scan, empty-facts check, quality flags).
+
+      Summary:
+      {{#write_narrative.structured_output.summary#}}
+
+      Top campaign insight:
+      {{#write_narrative.structured_output.top_campaign_insight#}}
+
+      Uplift insight:
+      {{#write_narrative.structured_output.uplift_insight#}}
+
+      Approve to fill the deck and continue, or Skip to stop here without saving anything.
+    form:
+      fields: []
+    actions:
+    - id: approve
+      title: Approve
+    - id: skip
+      title: Skip
+  - id: fill_deck
+    type: pptx-template.fill
+    title: Fill the monthly deck
+    template: uploads/{{#start.last_deck#}}
+    values:
+      Month: "{{#start.month#}}"
+      Footer: Aurora Run MBR — {{#start.month#}}
+      Insight: "{{#write_narrative.structured_output.summary#}}"
+      Narrative: "{{#write_narrative.structured_output.summary#}} {{#write_narrative.structured_output.top_campaign_insight#}} {{#write_narrative.structured_output.uplift_insight#}}"
+    output_name: aurora-mbr-{{#start.month#}}.pptx
+  - id: fill_deck_deck_check
+    type: rule-check
+    title: Check the deck was filled
+    values:
+      deck:
+      - fill_deck
+      - data
+    rules:
+    - id: deck_not_filled
+      when: deck.table_cells > 0 and deck.table_cells_changed == 0
+      severity: warning
+      message: >-
+        No table cell of the deck differs from the template, so the new numbers may not
+        have reached it. Check the marks in the deck or its template map.
+    on_fail: output
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write_narrative
+      - structured_output
+      - summary
+    - variable: items
+      value_selector:
+      - write_narrative
+      - structured_output
+      - items
+    - variable: deck
+      value_selector:
+      - fill_deck
+      - data
+      - deck
+    - variable: deck_flags
+      value_selector:
+      - fill_deck
+      - data
+      - flags
+    - variable: qc_flags
+      value_selector:
+      - quality_check
+      - flags
+    - variable: unsupported_numbers
+      value_selector:
+      - write_narrative
+      - unsupported
+    - variable: fill_deck_deck_check_flags
+      value_selector:
+      - fill_deck_deck_check
+      - flags
+    - variable: pre_narrative_checks
+      value_selector:
+      - checks_summary_card
+      - data
+  edges:
+  - source: start
+    target: read_summary
+  - source: start
+    target: read_new_vs_existing
+  - source: start
+    target: read_uplift_detail
+  - source: start
+    target: read_campaign_detail
+  - source: start
+    target: read_campaign_wa
+  - source: start
+    target: read_segment_collab
+  - source: start
+    target: read_uplift_summary
+  - source: read_summary
+    target: check_summary_blocks
+  - source: read_new_vs_existing
+    target: check_nve_blocks
+  - source: read_uplift_detail
+    target: numbers
+  - source: read_campaign_detail
+    target: numbers
+  - source: read_campaign_wa
+    target: numbers
+  - source: read_segment_collab
+    target: numbers
+  - source: read_uplift_summary
+    target: numbers
+  - source: check_summary_blocks
+    target: numbers
+  - source: check_nve_blocks
+    target: numbers
+  - source: numbers
+    target: no_personal_data
+  - source: no_personal_data
+    target: empty_facts_check
+  - source: empty_facts_check
+    target: quality_check
+  - source: quality_check
+    target: checks_summary_card
+  - source: checks_summary_card
+    target: write_narrative
+  - source: write_narrative
+    target: approve_narrative
+  - source: approve_narrative
+    target: fill_deck
+    handle: approve
+  - source: fill_deck
+    target: fill_deck_deck_check
+  - source: fill_deck_deck_check
+    target: end
