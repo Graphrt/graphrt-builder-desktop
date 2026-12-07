@@ -65,10 +65,16 @@ pub(super) fn waivable_in(problem: &str, waived: &[&'static str]) -> Vec<&'stati
     WAIVERS.iter().filter(|(key, mark)| problem.contains(mark) && !waived.contains(key)).map(|(key, _)| *key).collect()
 }
 
-/// The first step the problem names (`step `facts``), for the sentence to the person.
-fn step_in(problem: &str) -> Option<&str> {
-    let after = problem.split("step `").nth(1)?;
-    after.split('`').next().filter(|id| !id.is_empty())
+/// The step the problem names last before the words of the check `key` (`step `facts``), for the
+/// sentence to the person: a message of several problems names a step in each of them.
+fn step_in<'a>(problem: &'a str, key: &str) -> Option<&'a str> {
+    let at = WAIVERS.iter().find(|(name, _)| *name == key).and_then(|(_, mark)| problem.find(mark));
+    let before = at.map_or(problem, |at| &problem[..at]);
+    let named = match before.rfind("step `") {
+        Some(found) => &before[found + "step `".len()..],
+        None => problem.split("step `").nth(1)?,
+    };
+    named.split('`').next().filter(|id| !id.is_empty())
 }
 
 /// The slide numbers a problem lists as `(slides: 1, 3)`.
@@ -79,7 +85,7 @@ fn slides_in(problem: &str) -> Option<&str> {
 
 /// What the person is told about a check that was given up.
 pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
-    let at = step_in(problem).map(|id| format!(" `{id}`")).unwrap_or_default();
+    let at = step_in(problem, key).map(|id| format!(" `{id}`")).unwrap_or_default();
     let (what_id, what_en) = match key {
         TABLE_AS_COLUMN => ("nama tabel dipakai seperti kolom", "a table name is used like a column"),
         OWN_NAME => ("hasil dinamai seperti kolom yang dibacanya", "a result is named like a column it reads"),
@@ -164,6 +170,9 @@ mod tests {
             assert!(id.starts_with("Satu pemeriksaan tidak bisa saya lolosi"), "{id}");
             assert!(en.starts_with("One check did not pass"), "{en}");
         }
+        let two = "step `a`: query `q` reads `t`: no month filter, so every query adds up every month. Also: the map of step `fill_deck` leaves texts that keep last month's text or figures: x (slides: 1)";
+        assert!(note(DECK_STALE, two, Language::English).contains("step `fill_deck`"));
+        assert!(note(PERIOD, two, Language::English).contains("step `a`"));
         let stale = note(DECK_STALE, cases[4].1, Language::English);
         assert!(stale.contains("(slides 1, 3)") && stale.contains("step `fill`"), "{stale}");
     }
