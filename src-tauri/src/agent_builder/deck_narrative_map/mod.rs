@@ -112,6 +112,16 @@ pub(super) fn narrative_items(step: &Json) -> Option<(String, String)> {
     })
 }
 
+/// Whether a slide rule is the one that puts the narrative of each country under the overall paragraph:
+/// it goes through the same items and finds the slides by the same title. A model that rewrote the rule in
+/// its own words (another name, no `required`) wrote the same rule, and the app's replaces it.
+pub(super) fn rule_is_the_narrative_rule(rule: Option<&Json>, family: &Family, items: &str) -> bool {
+    rule.is_some_and(|rule| {
+        rule.get("for_each").and_then(Json::as_str) == Some(items)
+            && rule.pointer("/match/title").and_then(Json::as_str) == Some(family.title.as_str())
+    })
+}
+
 /// Gives the narrative step the `code` of each entry: a field of its items and a sentence.
 fn tell_narrative(nodes: &mut [Json], narrative: &str, family: &Family, language: Language) -> bool {
     let Some(step) = nodes.iter_mut().find(|node| node.get("id").and_then(Json::as_str) == Some(narrative)) else {
@@ -188,7 +198,7 @@ pub(super) fn add_narrative_map(flow_yaml: String, files: &[ExampleFileInfo], la
         // A map the app wrote stays, and its narrative is told the codes again (a revision may drop them);
         // a map the model or the person wrote is theirs.
         // (its first rule is the app's: the tables rule that follows is the app's too)
-        if has_map && step.pointer("/map/slides/0") != map.pointer("/slides/0") {
+        if has_map && !rule_is_the_narrative_rule(step.pointer("/map/slides/0"), &family, &items) {
             continue;
         }
         plans.push((id.to_owned(), map, narrative, family));
@@ -204,7 +214,12 @@ pub(super) fn add_narrative_map(flow_yaml: String, files: &[ExampleFileInfo], la
             != nodes.iter().find(|node| node.get("id").and_then(Json::as_str) == Some(narrative.as_str())).cloned();
         if let Some(step) = nodes.iter_mut().find(|node| node.get("id").and_then(Json::as_str) == Some(id.as_str())) {
             if step.pointer("/map/slides/0") != map.pointer("/slides/0") {
-                step["map"] = map;
+                // The rules after the first (the tables of the deck) are kept.
+                let mut slides = map["slides"].as_array().cloned().unwrap_or_default();
+                if let Some(rest) = step.pointer("/map/slides").and_then(Json::as_array) {
+                    slides.extend(rest.iter().skip(1).cloned());
+                }
+                step["map"] = json!({ "version": 1, "slides": slides });
                 added += 1;
             } else if told {
                 added += 1;

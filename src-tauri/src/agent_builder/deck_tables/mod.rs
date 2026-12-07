@@ -225,7 +225,13 @@ pub(super) fn add_table_fill(flow_yaml: String, files: &[ExampleFileInfo]) -> St
             let deck = deck_of(step, nodes, files)?;
             let family = family_of(deck.deck_facts.as_ref()?)?;
             let found = narrative_items(step)?;
-            (step.pointer("/map/slides/0") == map_of(&family, &found.1).pointer("/slides/0")).then(|| {
+            (step.pointer("/map/slides/0") == map_of(&family, &found.1).pointer("/slides/0")
+                || super::deck_narrative_map::rule_is_the_narrative_rule(
+                    step.pointer("/map/slides/0"),
+                    &family,
+                    &found.1,
+                ))
+            .then(|| {
                 narrative = Some(found);
                 step.get("id")?.as_str().map(str::to_owned)
             })?
