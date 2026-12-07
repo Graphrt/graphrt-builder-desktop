@@ -255,6 +255,25 @@ async fn invalid_draft_is_repaired_with_graphrt_error() {
 }
 
 #[tokio::test]
+async fn the_same_problem_again_replaces_the_last_repair_round_instead_of_stacking_it() {
+    let db = test_database();
+    let mut replies: Vec<String> =
+        (0..=MAX_REPAIR_ATTEMPTS).map(|_| fenced_reply("Broken", INVALID_REFERENCE)).collect();
+    replies.push("I could not connect the search step.".to_owned());
+    let (mock, builder) = mock_builder(&replies);
+
+    let _ = build_agent_with_model(&db, &builder, request("Summarize a topic", None), &|_| {}).await;
+
+    let requests = mock.requests();
+    // The first repair has four messages; the repeated one has the same four, not six.
+    assert_eq!(requests[1].messages.len(), 4);
+    assert_eq!(requests[2].messages.len(), 4, "the repeated problem replaces the last round");
+    let repeated = requests[2].messages[3].text();
+    assert!(repeated.starts_with("Your last document still has the same problem"), "{repeated}");
+    assert!(!requests[1].messages[3].text().starts_with("Your last document still has the same problem"));
+}
+
+#[tokio::test]
 async fn still_invalid_after_max_attempts_fails_and_saves_nothing() {
     let db = test_database();
     let mut replies: Vec<String> =

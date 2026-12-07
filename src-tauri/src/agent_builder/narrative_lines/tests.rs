@@ -43,9 +43,15 @@ fn p2_is_told_to_write_an_entry_for_each_segment_and_to_title_in_words() {
 }
 
 #[test]
-fn p1_as_drafted_has_everything_and_is_left_alone() {
+fn p1_as_drafted_has_its_entries_and_title_and_only_gets_the_two_lines_about_countries_and_segments() {
     // Its user message already carried the coverage line with "Title each entry with a readable name".
-    assert_eq!(add_entry_lines(P1.to_owned(), P1_REQUEST, Language::English), P1);
+    let mended = add_entry_lines(P1.to_owned(), P1_REQUEST, Language::English);
+    let text = user_text(&mended, "write_narrative");
+    assert!(!text.contains("Also write one entry"), "{text}");
+    assert_eq!(text.matches("spell").count(), 1, "{text}");
+    assert!(text.contains("right after that country's entry"), "{text}");
+    assert!(text.contains("blocks of another brand"), "{text}");
+    assert_eq!(add_entry_lines(mended.clone(), P1_REQUEST, Language::English), mended);
 }
 
 #[test]

@@ -189,6 +189,54 @@ fn no_marks_question(deck: &str, places: Option<&str>, numbers: &[String], langu
     }
 }
 
+/// `flow_yaml` with each deck check the app wrote (`<fill step>_deck_check`) as it was in `before`, the
+/// agent's document before a change. A model that rewrites the document for another reason
+/// reworded the check too (retest 7), and the change then listed a step nobody asked to change.
+pub(super) fn keep_guards(flow_yaml: String, before: Option<&str>) -> String {
+    let Some(before) = before else { return flow_yaml };
+    let (Ok(Json::Object(mut document)), Ok(old)) =
+        (serde_saphyr::from_str::<Json>(&flow_yaml), serde_saphyr::from_str::<Json>(before))
+    else {
+        return flow_yaml;
+    };
+    let Some(old_nodes) = old.pointer("/graph/nodes").and_then(Json::as_array) else { return flow_yaml };
+    let Some(nodes) = document.get_mut("graph").and_then(|graph| graph.get_mut("nodes")).and_then(Json::as_array_mut)
+    else {
+        return flow_yaml;
+    };
+    let is_guard = |node: &Json| {
+        node.get("type").and_then(Json::as_str) == Some("rule-check")
+            && node.get("id").and_then(Json::as_str).is_some_and(|id| id.ends_with("_deck_check"))
+            && node.to_string().contains("deck_not_filled")
+    };
+    let mut restored = 0;
+    for node in nodes.iter_mut().filter(|node| is_guard(node)) {
+        let id = node.get("id").cloned();
+        let Some(previous) =
+            old_nodes.iter().find(|candidate| candidate.get("id") == id.as_ref() && is_guard(candidate))
+        else {
+            continue;
+        };
+        if previous != node {
+            *node = previous.clone();
+            restored += 1;
+        }
+    }
+    if restored == 0 {
+        return flow_yaml;
+    }
+    match serde_saphyr::to_string(&Json::Object(document)) {
+        Ok(yaml) => {
+            log::info!("{restored} deck check(s) the model reworded are as they were");
+            yaml
+        }
+        Err(error) => {
+            log::warn!("could not write the document back after keeping the deck checks: {error}");
+            flow_yaml
+        }
+    }
+}
+
 /// `flow_yaml` with a `rule-check` after each fill step that has no template map over a deck known
 /// to have no marks (a deck with another one can still be picked at a run): it stops the run when
 /// the table cells of the result are all as the template has them. (A rule's message is a template: no braces in it.)

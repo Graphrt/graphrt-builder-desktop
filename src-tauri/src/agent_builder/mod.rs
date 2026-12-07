@@ -57,6 +57,8 @@ mod eval5_tests;
 mod eval6_deck_tests;
 #[cfg(test)]
 mod eval6_tests;
+#[cfg(test)]
+mod eval7_tests;
 mod example_inputs;
 mod extract;
 mod file_inputs;
@@ -102,6 +104,7 @@ mod sql_checks;
 mod sql_help;
 mod step_outputs;
 pub mod stop;
+mod style_checks;
 #[cfg(test)]
 mod tests;
 mod unused_env;
@@ -976,6 +979,10 @@ async fn draft_until_valid(
     let mut repair_attempts = 0;
     let mut document_retries = 0;
     let mut last_document: Option<String> = None;
+    // The problem of the last repair round and how long `messages` was after it, so the same
+    // problem coming back replaces that round instead of stacking a whole document and message again
+    // (retest 7: eight rounds of one problem grew the request from 75 to 191 thousand characters).
+    let mut last_repair: Option<(String, usize)> = None;
     loop {
         let check_message = if repair_attempts == 0 { "Checking the steps" } else { "Checking it again" };
         report(on_progress, BuildStage::Checking, check_message);
@@ -997,6 +1004,8 @@ async fn draft_until_valid(
         // A rule that guards empty facts stops the run, whatever the model wrote for `on_fail`.
         let flow_yaml = rule_stop::stop_on_empty_facts(flow_yaml);
         // The query that splits a sheet of blocks is the same for every such sheet: the app writes it.
+        // Two inputs for the sheets of one workbook are one input: the model kept both eight times.
+        let flow_yaml = example_inputs::merge_inputs_of_one_workbook(flow_yaml, files);
         let flow_yaml = input_files::mend_sheet_inputs(flow_yaml, files);
         let flow_yaml = block_queries::set_header_rows(flow_yaml, files);
         let flow_yaml = block_queries::add_block_queries(flow_yaml, files);
@@ -1009,10 +1018,14 @@ async fn draft_until_valid(
         // Counters of the guide's example (messages sent, places found) mean nothing in a report.
         let flow_yaml = report_output::drop_example_counters(flow_yaml);
         // A deck step whose deck has no marks and no map is checked after the run for table cells that did not change.
+        let flow_yaml = deck_places::keep_guards(flow_yaml, unchanged);
         let flow_yaml = deck_places::add_deck_guard(flow_yaml, files, language);
         // The narrative of a report is told what an entry and a title are, from the words of the request.
         let flow_yaml =
             narrative_lines::add_entry_lines(flow_yaml, job, language::text_language(job).unwrap_or(language));
+        // A rule of writing the person gave ("no semicolons") is a check of the report step, not only a sentence.
+        let flow_yaml =
+            style_checks::add_style_checks(flow_yaml, job, language::text_language(job).unwrap_or(language));
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
         let flow_yaml = shape::tidy(flow_yaml);
         // Steps the model left untitled get a title in the job's language, not the app's English one.
@@ -1124,8 +1137,17 @@ async fn draft_until_valid(
         }
         repair_attempts += 1;
         report(on_progress, BuildStage::Repairing, "Fixing a problem in the draft");
+        let help = repair::format_help(&problem, &flow_yaml);
+        let repeated = last_repair.as_ref().is_some_and(|(last, length)| *last == problem && *length == messages.len());
+        let request = if repeated {
+            messages.truncate(messages.len() - 2);
+            prompt::repeated_repair_request(&problem, &help)
+        } else {
+            prompt::repair_request(&problem, &help)
+        };
         messages.push(Message::assistant(reply));
-        messages.push(Message::user(prompt::repair_request(&problem, &repair::format_help(&problem, &flow_yaml))));
+        messages.push(Message::user(request));
+        last_repair = Some((problem, messages.len()));
         reply =
             ask_model(builder, &messages, on_progress, BuildStage::Repairing, "Fixing a problem in the draft").await?;
     }

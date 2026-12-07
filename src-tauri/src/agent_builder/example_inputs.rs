@@ -69,6 +69,10 @@ pub(super) fn start_input_of(text: &str) -> Option<&str> {
     (!name.is_empty() && !name.contains('.')).then_some(name)
 }
 
+fn reads_sheet(node: &&Json) -> bool {
+    matches!(node.get("type").and_then(Json::as_str), Some("excel-csv.read" | "excel-csv.extract_blocks"))
+}
+
 /// `excel-csv.read` and `excel-csv.extract_blocks` steps whose sheet is no sheet of any attached workbook, or whose input
 /// is read for sheets that no single attached workbook has together.
 fn sheet_problems(nodes: &[Json], files: &[ExampleFileInfo]) -> Vec<String> {
@@ -78,9 +82,6 @@ fn sheet_problems(nodes: &[Json], files: &[ExampleFileInfo]) -> Vec<String> {
     }
     let mut problems = Vec::new();
     let mut read_sheets: Vec<(&str, Vec<&str>)> = Vec::new();
-    let reads_sheet = |node: &&Json| {
-        matches!(node.get("type").and_then(Json::as_str), Some("excel-csv.read" | "excel-csv.extract_blocks"))
-    };
     for node in nodes.iter().filter(reads_sheet) {
         let id = node.get("id").and_then(Json::as_str).unwrap_or("?");
         let Some(sheet) = node.get("sheet").and_then(Json::as_str).map(str::trim) else { continue };
@@ -138,11 +139,12 @@ fn sheet_problems(nodes: &[Json], files: &[ExampleFileInfo]) -> Vec<String> {
     problems
 }
 
-/// Two inputs whose sheets are all in the same one workbook: a file input is one file, so
-/// another attached workbook has no input of its own (the model declared two inputs for two
-/// sheets of one workbook and read nothing of the other, and the run stopped at its first
-/// missing sheet).
-fn inputs_of_one_workbook(read_sheets: &[(&str, Vec<&str>)], workbooks: &[&ExampleFileInfo]) -> Vec<String> {
+/// The attached workbook each input reads (when the sheets it reads are all in one workbook and
+/// in no other), with the inputs that read it, in the order the steps read them.
+fn owners_of_inputs<'a>(
+    read_sheets: &[(&'a str, Vec<&str>)],
+    workbooks: &[&'a ExampleFileInfo],
+) -> Vec<(&'a ExampleFileInfo, Vec<&'a str>)> {
     let mut owners: Vec<(&ExampleFileInfo, Vec<&str>)> = Vec::new();
     for (input, sheets) in read_sheets {
         let candidates: Vec<&&ExampleFileInfo> = workbooks
@@ -155,6 +157,15 @@ fn inputs_of_one_workbook(read_sheets: &[(&str, Vec<&str>)], workbooks: &[&Examp
             None => owners.push((book, vec![input])),
         }
     }
+    owners
+}
+
+/// Two inputs whose sheets are all in the same one workbook: a file input is one file, so
+/// another attached workbook has no input of its own (the model declared two inputs for two
+/// sheets of one workbook and read nothing of the other, and the run stopped at its first
+/// missing sheet).
+fn inputs_of_one_workbook(read_sheets: &[(&str, Vec<&str>)], workbooks: &[&ExampleFileInfo]) -> Vec<String> {
+    let owners = owners_of_inputs(read_sheets, workbooks);
     let unclaimed: Vec<String> = workbooks
         .iter()
         .filter(|book| !owners.iter().any(|(owner, _)| owner.name == book.name))
@@ -164,6 +175,8 @@ fn inputs_of_one_workbook(read_sheets: &[(&str, Vec<&str>)], workbooks: &[&Examp
         .into_iter()
         .filter(|(_, inputs)| inputs.len() > 1)
         .map(|(book, inputs)| {
+            let keep = inputs[0];
+            let others: Vec<String> = inputs[1..].iter().map(|input| format!("`{input}`")).collect();
             let inputs: Vec<String> = inputs.iter().map(|input| format!("`{input}`")).collect();
             let missing = if unclaimed.is_empty() {
                 String::new()
@@ -171,13 +184,104 @@ fn inputs_of_one_workbook(read_sheets: &[(&str, Vec<&str>)], workbooks: &[&Examp
                 format!(" (no input reads {} yet)", unclaimed.join(" or "))
             };
             format!(
-                "the inputs {} read sheets of the same workbook `{}`, but a `type: file` input is one file: read \
-                 all of its sheets through one input and give each other attached workbook its own input{missing}",
+                "the inputs {} read sheets of the same workbook `{}`, but a `type: file` input is one file: keep \
+                 `{keep}` for that workbook, delete the input {} from the start step, read every sheet of the \
+                 workbook through `{keep}`, and give each other attached workbook its own input{missing}",
                 inputs.join(" and "),
-                book.name
+                book.name,
+                others.join(" and ")
             )
         })
         .collect()
+}
+
+fn rename_input(value: &mut Json, from: &str, to: &str) {
+    match value {
+        Json::String(text) => {
+            let old = format!("{{{{#start.{from}#}}}}");
+            if text.contains(&old) {
+                *text = text.replace(&old, &format!("{{{{#start.{to}#}}}}"));
+            }
+        }
+        Json::Array(items) => {
+            // A selector `[start, name]` reads the input too.
+            if matches!(items.as_slice(), [Json::String(step), Json::String(name), ..] if step == "start" && name == from)
+            {
+                items[1] = Json::String(to.to_owned());
+            }
+            items.iter_mut().for_each(|item| rename_input(item, from, to));
+        }
+        Json::Object(fields) => fields.values_mut().for_each(|item| rename_input(item, from, to)),
+        _ => {}
+    }
+}
+
+/// `flow_yaml` with the inputs that read sheets of one attached workbook made one: the first one a
+/// step reads stays, the others are deleted from the start step and everything that read them reads the first.
+/// A file input is one file, so two inputs for one workbook can never both be right, and the
+/// draft that kept both was sent back eight times with the same words and no change (retest 7).
+/// Only `type: file` inputs go; the workbook another input should have read (a forgotten file)
+/// is still told to the model by [`example_inputs_problem`].
+pub(super) fn merge_inputs_of_one_workbook(flow_yaml: String, files: &[ExampleFileInfo]) -> String {
+    let workbooks: Vec<&ExampleFileInfo> = files.iter().filter(|file| !file.sheets.is_empty()).collect();
+    if workbooks.is_empty() {
+        return flow_yaml;
+    }
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let Some(nodes) = document.get("graph").and_then(|graph| graph.get("nodes")).and_then(Json::as_array) else {
+        return flow_yaml;
+    };
+    let mut read_sheets: Vec<(&str, Vec<&str>)> = Vec::new();
+    for node in nodes.iter().filter(reads_sheet) {
+        let Some(sheet) = node.get("sheet").and_then(Json::as_str).map(str::trim) else { continue };
+        if sheet.contains("{{") || sheet.parse::<usize>().is_ok() {
+            continue;
+        }
+        let Some(input) = node.get("input").and_then(Json::as_str).and_then(start_input_of) else { continue };
+        match read_sheets.iter_mut().find(|(name, _)| *name == input) {
+            Some((_, sheets)) => sheets.push(sheet),
+            None => read_sheets.push((input, vec![sheet])),
+        }
+    }
+    let file_inputs: Vec<&str> = start_variables(nodes)
+        .filter(|variable| variable.get("type").and_then(Json::as_str) == Some("file"))
+        .filter_map(|variable| variable.get("variable").and_then(Json::as_str))
+        .collect();
+    // (kept, dropped) pairs, each dropped input a declared file input.
+    let mut merges: Vec<(String, String)> = Vec::new();
+    for (_, inputs) in owners_of_inputs(&read_sheets, &workbooks) {
+        let mut declared: Vec<&str> = inputs.iter().copied().filter(|name| file_inputs.contains(name)).collect();
+        if declared.len() < 2 {
+            continue;
+        }
+        let keep = declared.remove(0);
+        merges.extend(declared.into_iter().map(|dropped| (keep.to_owned(), dropped.to_owned())));
+    }
+    if merges.is_empty() {
+        return flow_yaml;
+    }
+    let Some(graph) = document.get_mut("graph") else { return flow_yaml };
+    for (keep, dropped) in &merges {
+        rename_input(graph, dropped, keep);
+        for node in graph.get_mut("nodes").and_then(Json::as_array_mut).into_iter().flatten() {
+            if node.get("type").and_then(Json::as_str) != Some("start") {
+                continue;
+            }
+            if let Some(variables) = node.get_mut("variables").and_then(Json::as_array_mut) {
+                variables.retain(|variable| variable.get("variable").and_then(Json::as_str) != Some(dropped.as_str()));
+            }
+        }
+    }
+    match serde_saphyr::to_string(&Json::Object(document)) {
+        Ok(yaml) => {
+            log::info!("{} input(s) that read a workbook another input reads were merged into it", merges.len());
+            yaml
+        }
+        Err(error) => {
+            log::warn!("could not write the document back after merging inputs of one workbook: {error}");
+            flow_yaml
+        }
+    }
 }
 
 #[cfg(test)]
