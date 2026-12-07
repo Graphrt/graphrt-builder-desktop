@@ -1,6 +1,12 @@
-//! The wallet's balance, read from the router for the Connections card and the low-credit banner.
+//! Checking the token, and the wallet's balance for the Connections card and the low-credit banner.
 //!
-//! `GET <router>/me/wallets` answers `{ "wallets": [ { "owner_kind": "user" | "team",
+//! The router's published API (`docs/router-api.openapi.yaml`) has no wallet call: it serves
+//! `POST /v1/chat/completions` only, and tells the balance in the `x-graphrt-balance` header of an
+//! answer. The billing service has `GET /v1/wallets/{id}/balance`, but for the router's service
+//! token, not for a person's. So [`verify_token`] proves the token without a model call, and
+//! [`fetch`] asks for a wallet list that today's router does not serve (a `404` is "no balance to
+//! show", not an error); the card then says the balance is not available. When the router or an
+//! accounts service offers it, `GET <router>/me/wallets` is expected to answer `{ "wallets": [ { "owner_kind": "user" | "team",
 //! "owner_ref": "...", "balance_micro": 12500000000, "low_balance": false,
 //! "top_up_url": "https://..." } ] }`. 1 credit = Rp 1 = 1.000.000 micro. The wallet shown is
 //! the team's when a team id is configured (Graphrt Studio), else the person's own.
@@ -61,12 +67,40 @@ fn pick(list: WalletList, team_id: Option<&str>) -> Option<CreditBalance> {
     })
 }
 
-/// The balance of the wallet `token` may spend.
+/// Proves the router accepts `token`, without a model call (so without spending credit).
+///
+/// The router checks the token before it reads the body, so a chat request with an empty body is
+/// answered `401` for a wrong token and `400 invalid_body` for a good one, and nothing is charged.
+///
+/// # Errors
+/// `Credentials` when the router rejects the token; `Model` when it cannot be reached or answers
+/// something unexpected.
+pub async fn verify_token(config: &RouterConfig, token: &str) -> AppResult<()> {
+    let client = crate::conversations::channels::channel_http_client()?;
+    let response = client
+        .post(format!("{}/chat/completions", config.base_url))
+        .bearer_auth(token)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body("{}")
+        .timeout(REQUEST_TIMEOUT)
+        .send()
+        .await
+        .map_err(|_| AppError::Model("could not reach Graphrt Credit; check the internet connection".into()))?;
+    match response.status() {
+        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN => {
+            Err(AppError::Credentials("Graphrt Credit did not accept this token".into()))
+        }
+        reqwest::StatusCode::BAD_REQUEST | reqwest::StatusCode::UNPROCESSABLE_ENTITY => Ok(()),
+        status => Err(AppError::Model(format!("Graphrt Credit answered {status}"))),
+    }
+}
+
+/// The balance of the wallet `token` may spend, or `None` when the router has no wallet call.
 ///
 /// # Errors
 /// `Credentials` when the router rejects the token; `Model` when it cannot be reached, answers
 /// something else, or has no wallet for this token (or team).
-pub async fn fetch(config: &RouterConfig, token: &str) -> AppResult<CreditBalance> {
+pub async fn fetch(config: &RouterConfig, token: &str) -> AppResult<Option<CreditBalance>> {
     let client = crate::conversations::channels::channel_http_client()?;
     let response = client
         .get(format!("{}/me/wallets", config.base_url))
@@ -79,6 +113,9 @@ pub async fn fetch(config: &RouterConfig, token: &str) -> AppResult<CreditBalanc
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
         return Err(AppError::Credentials("Graphrt Credit did not accept this token".into()));
     }
+    if matches!(status.as_u16(), 404 | 405 | 501) {
+        return Ok(None);
+    }
     if !status.is_success() {
         return Err(AppError::Model(format!("Graphrt Credit answered {status}")));
     }
@@ -87,6 +124,7 @@ pub async fn fetch(config: &RouterConfig, token: &str) -> AppResult<CreditBalanc
         .await
         .map_err(|_| AppError::Model("Graphrt Credit answered something this app does not understand".into()))?;
     pick(list, config.team_id.as_deref())
+        .map(Some)
         .ok_or_else(|| AppError::Model("Graphrt Credit has no wallet for this account or team".into()))
 }
 

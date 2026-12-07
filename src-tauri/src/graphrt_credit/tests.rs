@@ -61,16 +61,17 @@ fn chat_requests(server: &FakeServer) -> Vec<FakeRequest> {
 fn the_router_address_comes_from_settings_then_the_environment_then_the_public_router() {
     let db = Database::open_in_memory().unwrap();
     let config = RouterConfig::load_with(&db, no_env).unwrap();
-    assert_eq!(config, RouterConfig { base_url: DEFAULT_ROUTER_URL.into(), team_id: None });
+    assert_eq!(config, RouterConfig { base_url: DEFAULT_ROUTER_URL.into(), team_id: None, user_id: None });
 
     let from_env = |name: &str| match name {
         ENV_ROUTER_URL => Some("https://router.staging.test/v1/".to_owned()),
         ENV_TEAM_ID => Some(" ws_core ".to_owned()),
+        ENV_USER_ID => Some("acct-7".to_owned()),
         _ => None,
     };
     let config = RouterConfig::load_with(&db, from_env).unwrap();
     assert_eq!(config.base_url, "https://router.staging.test/v1");
-    assert_eq!(config.team_id.as_deref(), Some("ws_core"));
+    assert_eq!((config.team_id.as_deref(), config.user_id.as_deref()), (Some("ws_core"), Some("acct-7")));
 
     db.set_setting(SETTING_ROUTER_URL, "https://own.test/v1").unwrap();
     db.set_setting(SETTING_TEAM_ID, "ws_other").unwrap();
@@ -84,6 +85,7 @@ fn an_unsafe_address_or_team_id_is_refused() {
         assert!(matches!(RouterConfig::new(url, None), Err(AppError::InvalidInput(_))), "{url:?} accepted");
     }
     assert!(RouterConfig::new("http://127.0.0.1:9/v1", None).is_ok(), "this computer is fine for tests");
+    assert!(RouterConfig::new("https://r.test/v1", None).unwrap().with_user(Some("acct\r\nx: 1")).is_err());
     for team in ["ws core", "ws\r\nx-evil: 1", &"a".repeat(65)] {
         assert!(
             matches!(RouterConfig::new("https://r.test/v1", Some(team)), Err(AppError::InvalidInput(_))),
@@ -163,34 +165,47 @@ async fn requests_carry_the_token_the_team_the_actor_and_the_task_hint() {
     let tools = &requests[0];
     assert_eq!(tools.path, "/v1/chat/completions");
     assert_eq!(tools.header("authorization"), Some(format!("Bearer {TOKEN}").as_str()));
-    assert_eq!(tools.header("x-graphrt-team-id"), Some("ws_core"));
+    assert_eq!(tools.header("x-graphrt-team"), Some("ws_core"));
     assert_eq!(tools.header("x-graphrt-actor"), Some("acct-42"));
-    assert_eq!(tools.header("x-graphrt-task-hint"), Some("tools"));
+    assert_eq!(tools.header("x-graphrt-user"), None, "a team request never also names a user");
+    // The router serves no tool calls and reads no hint for them.
+    assert_eq!(tools.header("x-graphrt-task"), None);
     assert_eq!(tools.header("x-graphrt-confirm"), None);
     assert_eq!(tools.json()["model"], AUTO_MODEL);
 
-    // No actor outside `with_actor`, and a plain question is a `text` task.
+    // No actor outside `with_actor`, and a plain question carries no hint.
     let plain = &requests[1];
     assert_eq!(plain.header("x-graphrt-actor"), None);
-    assert_eq!(plain.header("x-graphrt-task-hint"), Some("text"));
+    assert_eq!(plain.header("x-graphrt-task"), None);
+}
+
+#[tokio::test]
+async fn a_structured_answer_is_an_extract_task() {
+    let server = FakeServer::start(|_| sse("{}")).await;
+    let (db, store) = connect(&server, None);
+    ask(&db, &store, user_request().with_response_format(graphrt_llm::ResponseFormat::JsonObject)).await.unwrap();
+    assert_eq!(chat_requests(&server)[0].header("x-graphrt-task"), Some("extract"));
 }
 
 #[tokio::test]
 async fn without_a_team_the_personal_wallet_is_charged() {
     let server = FakeServer::start(|_| sse("ok")).await;
     let (db, store) = connect(&server, None);
+    db.set_setting(SETTING_USER_ID, "acct-9").unwrap();
     ask(&db, &store, user_request()).await.unwrap();
-    assert_eq!(chat_requests(&server)[0].header("x-graphrt-team-id"), None);
+    let request = &chat_requests(&server)[0];
+    assert_eq!(request.header("x-graphrt-team"), None);
+    assert_eq!(request.header("x-graphrt-user"), Some("acct-9"));
 }
 
 #[tokio::test]
 async fn a_hostile_actor_cannot_add_headers() {
     let server = FakeServer::start(|_| sse("ok")).await;
     let (db, store) = connect(&server, None);
-    with_actor("acct-1\r\nx-graphrt-team-id: ws_victim", ask(&db, &store, user_request())).await.unwrap();
+    with_actor("acct-1\r\nx-graphrt-team: ws_victim", ask(&db, &store, user_request())).await.unwrap();
     let request = &chat_requests(&server)[0];
-    assert_eq!(request.header("x-graphrt-team-id"), None);
-    assert_eq!(request.header("x-graphrt-actor"), Some("acct-1x-graphrt-team-id: ws_victim"));
+    assert_eq!(request.header("x-graphrt-team"), None);
+    assert_eq!(request.header("x-graphrt-actor"), Some("acct-1x-graphrt-team: ws_victim"));
 }
 
 #[tokio::test]
@@ -203,29 +218,49 @@ async fn a_confirmed_step_is_marked_once() {
     ask(&db, &store, user_request()).await.unwrap();
     ask(&db, &store, user_request()).await.unwrap();
     let requests = chat_requests(&server);
-    assert_eq!(requests[0].header("x-graphrt-confirm"), Some("1"));
+    assert_eq!(requests[0].header("x-graphrt-confirm"), Some("true"));
     assert_eq!(requests[1].header("x-graphrt-confirm"), None);
+}
+
+/// A 402 as the router sends it (`docs/router-api.openapi.yaml`, `src/app.rs`): the code word is in
+/// `error.code`, and the message is a fixed sentence that does not repeat it.
+fn router_402(code: &str, message: &str) -> FakeResponse {
+    FakeResponse::json(
+        402,
+        &json!({"error": {"message": message, "type": "billing_error", "code": code, "resumable": code == "insufficient_credit",
+                          "requested_micro": 4_000_000_000_i64, "available_micro": 1_200_000_000_i64}}),
+    )
 }
 
 #[tokio::test]
 async fn the_router_saying_402_is_a_refusal_the_person_decides_on() {
-    let server = FakeServer::start(|request| {
-        let code = if request.header("x-graphrt-task-hint") == Some("tools") { "confirm_required" } else { "insufficient_credit" };
-        FakeResponse::json(
-            402,
-            &json!({"error": {"code": code, "message": format!("{code}: this step needs about Rp 4.000, your balance is Rp 1.200")}}),
-        )
+    let server = FakeServer::start(|request| match request.json()["messages"][0]["content"].as_str() {
+        Some("confirm") => router_402(
+            "confirm_required",
+            "this request could use a large part of your balance; send it again with x-graphrt-confirm: true to go ahead",
+        ),
+        Some("trial") => router_402(
+            "trial_hold_limit_exceeded",
+            "this request is larger than the per request limit of the free credit; shorten the input, pick a smaller model or top up",
+        ),
+        _ => router_402("insufficient_credit", "not enough credit for this request"),
     })
     .await;
     let (db, store) = connect(&server, None);
+    let say = |text: &str| ChatRequest::new(AUTO_MODEL, vec![graphrt_llm::Message::user(text)]);
 
-    let error = ask(&db, &store, user_request()).await.unwrap_err();
+    let error = ask(&db, &store, say("plain")).await.unwrap_err();
+    assert!(matches!(error, LlmError::BadRequest(_)), "a 402 reaches the app as a bad request: {error:?}");
     let refusal = CreditRefusal::from_llm_error(&error).expect("a refusal");
     assert_eq!(refusal.kind, RefusalKind::InsufficientCredit);
-    assert!(refusal.detail.contains("Rp 1.200"), "{}", refusal.detail);
+    assert_eq!(refusal.detail, "not enough credit for this request");
 
-    let error = ask(&db, &store, tool_request()).await.unwrap_err();
+    let error = ask(&db, &store, say("confirm")).await.unwrap_err();
     assert_eq!(CreditRefusal::from_llm_error(&error).unwrap().kind, RefusalKind::ConfirmRequired);
+
+    // The free credit's per request limit is a "not enough" too: top up or use your own key.
+    let error = ask(&db, &store, say("trial")).await.unwrap_err();
+    assert_eq!(CreditRefusal::from_llm_error(&error).unwrap().kind, RefusalKind::InsufficientCredit);
 }
 
 #[test]
@@ -236,6 +271,15 @@ fn only_the_two_router_codes_are_refusals() {
         retry_after_ms: None
     })
     .is_none());
+    // Router errors that are not about credit are not refusals either.
+    for message in ["tool calling is not supported yet", "the model does not exist or is not served by this router"] {
+        assert!(CreditRefusal::from_message(message).is_none(), "{message}");
+    }
+    // A router that starts its message with the code word is understood too.
+    assert_eq!(
+        CreditRefusal::from_message("insufficient_credit: balance Rp 1.200").unwrap().kind,
+        RefusalKind::InsufficientCredit
+    );
     let long = format!("insufficient_credit {}", "x".repeat(2000));
     assert_eq!(CreditRefusal::from_message(&long).unwrap().detail.chars().count(), 500);
 }
@@ -278,8 +322,40 @@ fn the_balance_is_the_teams_in_studio_and_the_persons_otherwise() {
     assert_eq!(balance::parse(&overdrawn, None).unwrap().credits, -1);
 }
 
+/// The router as published: `/v1/chat/completions` and `/healthz` only; the token is checked before
+/// the body, and an empty body is `400 invalid_body`.
+fn router_without_wallets(request: &FakeRequest) -> FakeResponse {
+    if request.header("authorization") != Some(format!("Bearer {TOKEN}").as_str()) {
+        return FakeResponse::json(
+            401,
+            &json!({"error": {"message": "missing or invalid router token", "type": "authentication_error", "code": "invalid_token"}}),
+        );
+    }
+    if request.path.ends_with("/chat/completions") {
+        return FakeResponse::json(
+            400,
+            &json!({"error": {"message": "the request body is not valid", "type": "invalid_request_error", "code": "invalid_body"}}),
+        );
+    }
+    FakeResponse::json(404, &json!({"error": {"message": "not found"}}))
+}
+
 #[tokio::test]
-async fn the_balance_is_read_with_the_token_and_failures_say_what_to_do() {
+async fn the_token_is_checked_without_a_model_call_and_a_missing_wallet_call_is_no_error() {
+    let server = FakeServer::start(router_without_wallets).await;
+    let config = RouterConfig::new(&format!("{}/v1", server.base_url), None).unwrap();
+    balance::verify_token(&config, TOKEN).await.unwrap();
+    assert!(matches!(balance::verify_token(&config, "wrong").await, Err(AppError::Credentials(_))));
+    // The check sends an empty body: the router cannot answer it with a completion.
+    let sent = chat_requests(&server);
+    assert!(sent.iter().all(|request| request.body_text() == "{}"));
+    // No wallet call on this router: "no balance to show", not a failure.
+    assert_eq!(balance::fetch(&config, TOKEN).await.unwrap(), None);
+    assert!(matches!(balance::fetch(&config, "wrong").await, Err(AppError::Credentials(_))));
+}
+
+#[tokio::test]
+async fn the_balance_is_read_with_the_token_when_the_router_offers_a_wallet_list() {
     let server = FakeServer::start(|request| {
         if request.header("authorization") != Some(format!("Bearer {TOKEN}").as_str()) {
             return FakeResponse::json(401, &json!({"error": {"message": "bad token"}}));
@@ -288,7 +364,7 @@ async fn the_balance_is_read_with_the_token_and_failures_say_what_to_do() {
     })
     .await;
     let config = RouterConfig::new(&format!("{}/v1", server.base_url), None).unwrap();
-    assert_eq!(balance::fetch(&config, TOKEN).await.unwrap().credits, 12_500);
+    assert_eq!(balance::fetch(&config, TOKEN).await.unwrap().unwrap().credits, 12_500);
     assert_eq!(server.requests_to("/me/wallets").len(), 1);
     assert!(matches!(balance::fetch(&config, "wrong").await, Err(AppError::Credentials(_))));
 
@@ -296,10 +372,11 @@ async fn the_balance_is_read_with_the_token_and_failures_say_what_to_do() {
     let gone = RouterConfig::new(&format!("http://127.0.0.1:{closed}/v1"), None).unwrap();
     let AppError::Model(message) = balance::fetch(&gone, TOKEN).await.unwrap_err() else { panic!("a model error") };
     assert!(message.contains("could not reach"), "{message}");
+    assert!(matches!(balance::verify_token(&gone, TOKEN).await, Err(AppError::Model(_))));
 }
 
 #[test]
 fn debug_output_never_shows_the_token() {
-    let source = RouterHeaders { token: TOKEN.into(), team_id: Some("ws_core".into()) };
+    let source = RouterHeaders { token: TOKEN.into(), team_id: Some("ws_core".into()), user_id: None };
     assert!(!format!("{source:?}").contains(TOKEN));
 }
