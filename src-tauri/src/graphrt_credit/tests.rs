@@ -303,8 +303,11 @@ fn only_the_credit_code_words_are_refusals() {
     let long = format!("insufficient_credit: {}", "x".repeat(2000));
     assert_eq!(CreditRefusal::from_message(&long).unwrap().detail.chars().count(), 500);
     // A confirm_token in the message is kept for the confirmation.
-    let confirm = CreditRefusal::from_message("confirm_required: go on? confirm_token=cft1.abc-def_9 ok").unwrap();
-    assert_eq!(confirm.confirm_token.as_deref(), Some("cft1.abc-def_9"));
+    let confirm = CreditRefusal::from_message("confirm_required: go on? confirm_token=cft1.abc-def_9=").unwrap();
+    assert_eq!(confirm.confirm_token.as_deref(), Some("cft1.abc-def_9="));
+    assert_eq!(CreditRefusal::from_message("confirm_required: go on?").unwrap().confirm_token, None);
+    // Only a confirmation has one.
+    assert_eq!(CreditRefusal::from_message("insufficient_credit: x confirm_token=abc").unwrap().confirm_token, None);
 }
 
 #[test]
@@ -481,4 +484,28 @@ async fn tool_calls_work_and_a_gemini_call_id_comes_back_whole() {
 fn debug_output_never_shows_the_token() {
     let source = RouterHeaders { token: TOKEN.into(), team_id: Some("ws_core".into()), user_id: None };
     assert!(!format!("{source:?}").contains(TOKEN));
+}
+
+/// The whole confirmation, as the router will do it: the 402 message ends with the token, the app reads
+/// it, the member says yes, and the same request goes again with the token in `x-graphrt-confirm`.
+#[tokio::test]
+async fn a_confirmation_goes_back_with_the_token_the_router_put_at_the_end_of_its_message() {
+    let server = FakeServer::start(|request| match request.header("x-graphrt-confirm") {
+        Some("cft1.mock.sig") => sse("done"),
+        _ => router_402(
+            "confirm_required",
+            "this request could use a large part of your balance; send the same request again with x-graphrt-confirm set to the confirm_token confirm_token=cft1.mock.sig",
+            json!({"confirm_token": "cft1.mock.sig"}),
+        ),
+    })
+    .await;
+    let token = "grt-confirm-flow-token-0123456789";
+    let (db, store) = connect_with(&server, Some("ws_core"), token);
+    let error = with_actor("acct-1", ask(&db, &store, user_request())).await.unwrap_err();
+    let refusal = CreditRefusal::from_llm_error(&error).unwrap();
+    assert_eq!((refusal.kind, refusal.confirm_token.as_deref()), (RefusalKind::ConfirmRequired, Some("cft1.mock.sig")));
+    with_actor("acct-1", async { confirm_next_request(token, refusal.confirm_token.as_deref()) }).await;
+    assert_eq!(with_actor("acct-1", ask(&db, &store, user_request())).await.unwrap(), "done");
+    let sent = chat_requests(&server);
+    assert_eq!(sent[1].header("x-graphrt-confirm"), Some("cft1.mock.sig"));
 }

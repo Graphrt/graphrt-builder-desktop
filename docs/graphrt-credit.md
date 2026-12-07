@@ -71,12 +71,12 @@ message.
 ### Confirming an expensive step
 
 `402 confirm_required` carries a one time `confirm_token`, signed and bound to the wallet, the member and the
-request; the same request goes again with `x-graphrt-confirm: <confirm_token>`. The confirmation is kept per
-token **and per member** (the member of the current `with_actor`), so on a team server one person's "yes"
-never confirms another member's step. **Gap:** graphrt-llm keeps only `error.message`, and the router's message
-does not contain the token, so the app cannot read it. Until the router puts `confirm_token=<token>` in the
-message (read by `refusal.rs`) the app sends the older `x-graphrt-confirm: true`, which the router accepts
-unless it runs with `ROUTER_CONFIRM_REQUIRE_TOKEN=1`.
+request; the same request goes again with `x-graphrt-confirm: <confirm_token>`. The router ends the 402 message
+with ` confirm_token=<token>` (graphrt-llm keeps only `error.message`), the app reads the token from there, and
+sends it back once the person agrees. The confirmation is kept per token **and per member** (the member of the
+current `with_actor`), so on a team server one person's "yes" never confirms another member's step. A message
+without a token (an older router) is confirmed with `x-graphrt-confirm: true`, which the router accepts unless
+it runs with `ROUTER_CONFIRM_REQUIRE_TOKEN=1`.
 
 ### The wallet
 
@@ -93,7 +93,7 @@ person may top up (`can_top_up`).
 ## Not done yet
 
 - Reading the balance from the `x-graphrt-balance` header of an answer (graphrt-llm does not hand out headers).
-- The `confirm_token` itself (see above), and signing in to collab from the card to get a person's token (today
+- Signing in to collab from the card to get a person's token (today
   it is pasted).
 - Pausing a run when the credit ends (`resumable`), a per-run `x-graphrt-run-id`, and Graphrt Credit in agents
   that are put online (needs a token per agent).

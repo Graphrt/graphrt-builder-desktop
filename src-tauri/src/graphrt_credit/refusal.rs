@@ -57,7 +57,7 @@ pub struct CreditRefusal {
     pub kind: RefusalKind,
     pub detail: String,
     /// The router's one time `confirm_token` of a `confirm_required`, when the message carried it
-    /// (`confirm_token=<token>`); sent back in `x-graphrt-confirm` once the person agrees.
+    /// (`confirm_token=<token>` at its end); sent back in `x-graphrt-confirm` once the person agrees.
     pub confirm_token: Option<String>,
 }
 
@@ -81,9 +81,10 @@ impl CreditRefusal {
     }
 }
 
-/// `confirm_token=<token>` in a message: the token's characters are those of a signed token.
+/// The `confirm_token=<token>` the router puts at the end of a `confirm_required` message
+/// (`confirm_required: <sentence> confirm_token=<token>`): the last such word, up to the next space.
 fn confirm_token_in(message: &str) -> Option<String> {
-    let (_, rest) = message.split_once("confirm_token=")?;
-    let token: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || "._-~".contains(*c)).collect();
-    (!token.is_empty()).then_some(token)
+    let (_, rest) = message.rsplit_once("confirm_token=")?;
+    let token = rest.split_whitespace().next()?;
+    (token.len() <= 512 && token.bytes().all(|byte| byte.is_ascii_graphic())).then(|| token.to_owned())
 }
