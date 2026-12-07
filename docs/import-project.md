@@ -253,6 +253,7 @@ its saved version.
 - **Export**: *Export project (zip)* writes the project as a zip (one folder named after the agent) that
   Import reads again. It holds the workflow, the SQL and instruction files, `graphrt.yaml` and a README,
   never example data. The page says in one sentence that the SQL may name clients.
+- **Push to GitHub**: the button next to Export puts the same files in a GitHub repository (new, or an existing one through a pull request) and remembers where; see `docs/push-to-github.md`.
 - **Split an older agent**: for an agent that is one document, "split it into files" (or "pecah jadi
   berkas") in the chat makes the project folder, without a model and without a new version (the document
   does not change). "Put it back in one document" (or "jadikan satu dokumen lagi") takes the folder
@@ -262,7 +263,7 @@ its saved version.
   the one Undo goes to (it is the version before the current one).
 - **Graphrt Studio roles**: `list_agent_files` and `read_agent_file` are for viewers. `save_project_file`
   changes the agent and `export_agent_project` writes a file on the server, so both are for operators
-  and owners (the page hides the buttons from a viewer; the server must refuse them too).
+  and owners (the page hides the buttons from a viewer; the server must refuse them too). `github_push_status`, `github_push_repositories`, `github_push_preview` and `github_push_run` are operator commands as well.
 
 ### Changing such an agent in the chat
 

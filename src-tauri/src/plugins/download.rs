@@ -393,7 +393,7 @@ pub fn describe_error(error: &(dyn std::error::Error + 'static)) -> String {
 
 /// Uses the `ring` rustls backend, like graphrt-http. Installing fails
 /// harmlessly when the process already chose one.
-fn install_crypto_provider() {
+pub(crate) fn install_crypto_provider() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let _already_installed = rustls::crypto::ring::default_provider().install_default();

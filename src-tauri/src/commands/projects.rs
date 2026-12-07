@@ -249,6 +249,77 @@ pub async fn export_agent_project(state: State<'_, AppState>, agent_id: String, 
     .await
 }
 
+/// Push to GitHub, status: whether this computer has a GitHub sign-in to push with, which
+/// accounts may get a new repository, and where this agent was pushed last. Graphrt Studio has
+/// its own command of this name (the team's GitHub connection, see `docs/push-to-github.md`).
+#[crate::host::command(desktop_only)]
+pub async fn github_push_status(
+    state: State<'_, AppState>,
+    agent_id: String,
+) -> AppResult<crate::projects::publish::Status> {
+    use crate::projects::publish;
+    let db = state.db.clone();
+    let remembered = run_blocking({
+        let (db, agent_id) = (db.clone(), agent_id.clone());
+        move || publish::remembered(&db, &agent_id)
+    })
+    .await?;
+    match computer_client().await {
+        Ok(client) => publish::person_status(&client, &db, &agent_id).await,
+        Err(problem) => Ok(publish::Status::unavailable(problem, remembered)),
+    }
+}
+
+/// The GitHub client of this computer's sign-in (see `crate::projects::publish::token`).
+#[cfg(feature = "desktop")]
+async fn computer_client(
+) -> Result<crate::projects::publish::api::GithubClient, crate::projects::publish::PublishFailure> {
+    use crate::projects::publish::{api, token, PublishFailure};
+    let tools =
+        run_blocking(|| Ok(crate::projects::github::GitTools::find())).await.map_err(|_| PublishFailure::Other)?;
+    let secret = token::find_token(tools).await?;
+    api::GithubClient::new(secret, api::Listing::SignedInUser).map_err(|_| PublishFailure::Other)
+}
+
+/// The repositories the signed-in GitHub account can push to, for "an existing repository".
+#[crate::host::command(desktop_only)]
+pub async fn github_push_repositories() -> AppResult<crate::projects::publish::Repositories> {
+    use crate::projects::publish::Repositories;
+    Ok(match computer_client().await {
+        Ok(client) => crate::projects::publish::repositories(&client).await,
+        Err(problem) => Repositories { repositories: Vec::new(), problem: Some(problem) },
+    })
+}
+
+/// What pushing the agent's project would change in the destination (reads GitHub, writes nothing).
+#[crate::host::command(desktop_only)]
+pub async fn github_push_preview(
+    state: State<'_, AppState>,
+    agent_id: String,
+    request: crate::projects::publish::PublishRequest,
+) -> AppResult<crate::projects::publish::Preview> {
+    use crate::projects::publish::Preview;
+    match computer_client().await {
+        Ok(client) => Ok(crate::projects::publish::preview(&client, &state.db, &agent_id, &request).await),
+        Err(reason) => Ok(Preview::Failed { reason, detail: None }),
+    }
+}
+
+/// Pushes the agent's project (the same files Export writes) to GitHub: a new repository, or a
+/// pull request / a confirmed commit on an existing one. Remembers the destination for next time.
+#[crate::host::command(desktop_only)]
+pub async fn github_push_run(
+    state: State<'_, AppState>,
+    agent_id: String,
+    request: crate::projects::publish::PublishRequest,
+) -> AppResult<crate::projects::publish::Outcome> {
+    use crate::projects::publish::Outcome;
+    match computer_client().await {
+        Ok(client) => Ok(crate::projects::publish::run(&client, &state.db, &agent_id, &request).await),
+        Err(reason) => Ok(Outcome::Failed { reason, detail: None }),
+    }
+}
+
 /// The person's tick on an imported agent's page: the builder may (or may not) change the files of
 /// its project folder when a change is asked for in the chat. Returns the project as it is now.
 #[crate::host::command]

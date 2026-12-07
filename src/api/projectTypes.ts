@@ -205,3 +205,116 @@ export interface SavedProjectFile {
   /** Something to tell the person (the project folder was not written because a file in it changed). */
   note: string | null
 }
+
+/** Why Push to GitHub could not go on (backend `PublishFailure`). The page words each one. */
+export type PushFailure =
+  | 'no_project'
+  | 'sign_in_needed'
+  | 'tools_missing'
+  | 'invalid_name'
+  | 'invalid_repository'
+  | 'invalid_folder'
+  | 'not_found'
+  | 'no_write_access'
+  | 'name_taken'
+  | 'cannot_create_repository'
+  | 'needs_confirmation'
+  | 'changed'
+  | 'branch_protected'
+  | 'too_large'
+  | 'rate_limited'
+  | 'network'
+  | 'other'
+
+/** An account a new repository can be made under. */
+export interface PushOwner {
+  login: string
+  /** The person's own account (the others are organizations). */
+  personal: boolean
+  canCreate: boolean
+}
+
+/** Where an agent was pushed last (kept per agent). */
+export interface PushRemembered {
+  /** "owner/repo". */
+  repository: string
+  folder: string | null
+  private: boolean
+  pushedAt: string
+}
+
+/** `github_push_status`: can this host push, with which accounts, and to where last time. */
+export interface PushStatus {
+  available: boolean
+  problem: PushFailure | null
+  account: string | null
+  owners: PushOwner[]
+  remembered: PushRemembered | null
+  /** Studio: where the team connects GitHub or approves the permission to write. */
+  connectUrl: string | null
+  /** The signed-in person may use `connectUrl` (a team owner). */
+  canConnect: boolean
+}
+
+export interface PushRepository {
+  /** "owner/repo". */
+  fullName: string
+  private: boolean
+  defaultBranch: string
+  canPush: boolean
+}
+
+export interface PushRepositories {
+  repositories: PushRepository[]
+  problem: PushFailure | null
+}
+
+export type PushDestination =
+  | { kind: 'new'; owner: string | null; name: string; private: boolean }
+  | { kind: 'existing'; repository: string }
+
+/** `pull_request`: a new branch and a pull request; `default_branch`: a commit on the default branch (needs `confirmedBase`). */
+export type PushMode = 'pull_request' | 'default_branch'
+
+export interface PushRequest {
+  destination: PushDestination
+  /** A folder of the repository to put the project in (empty: the top). */
+  folder: string
+  mode: PushMode
+  /** The default branch's head the person was shown (`PushPreview.base`), sent back to confirm a push to it. */
+  confirmedBase: string | null
+}
+
+export type PushChangeKind = 'added' | 'changed' | 'removed'
+
+export type PushPreview =
+  | {
+      status: 'ready'
+      repository: string
+      /** Nothing there yet: a new repository or an empty one. */
+      fresh: boolean
+      private: boolean
+      defaultBranch: string | null
+      folder: string | null
+      changes: { path: string; change: PushChangeKind }[]
+      unchanged: number
+      /** Files of the repository the push leaves alone. */
+      othersKept: number
+      base: string | null
+    }
+  | { status: 'failed'; reason: PushFailure; detail: string | null }
+
+export type PushOutcome =
+  | {
+      status: 'pushed'
+      repository: string
+      branch: string
+      commitUrl: string
+      pullRequestUrl: string | null
+      /** What Import > From GitHub takes to get the project back. */
+      importAddress: string
+      createdRepository: boolean
+      changed: number
+    }
+  | { status: 'nothing_to_push'; repository: string; importAddress: string }
+  | { status: 'failed'; reason: PushFailure; detail: string | null }

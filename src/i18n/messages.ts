@@ -33,6 +33,7 @@ import { visuals } from './locales/visuals'
 import { phoneAccess } from './locales/phoneAccess'
 import { collab } from './locales/collab'
 import { errorHelp } from './locales/errorHelp'
+import { githubPush } from './locales/githubPush'
 import { projects } from './locales/projects'
 import { studio } from './locales/studio'
 import { admin } from './locales/admin'
@@ -77,6 +78,7 @@ const english = {
   collab: collab.en,
   errorHelp: errorHelp.en,
   projects: projects.en,
+  githubPush: githubPush.en,
   studio: studio.en,
   admin: admin.en,
 }
@@ -119,6 +121,7 @@ const indonesian: Messages = {
   collab: collab.id,
   errorHelp: errorHelp.id,
   projects: projects.id,
+  githubPush: githubPush.id,
   studio: studio.id,
   admin: admin.id,
 }
