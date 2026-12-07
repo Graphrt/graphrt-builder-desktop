@@ -383,6 +383,26 @@ fn comparisons(when: &str) -> Vec<(FactPath, FactPath)> {
         .collect()
 }
 
+/// The sides of a comparison of sums over the entries of a list fact:
+/// `facts.rows | map(attribute='email') | sum + facts.rows | map(attribute='wa') | sum != facts.rows |
+/// map(attribute='crm') | sum` (the ninth retest's "Email + WA equals CRM"). Each term is the fact
+/// (`rows`) with the attribute as its field; `None` unless both sides have a term.
+fn attribute_sums(when: &str) -> Option<(Vec<FactPath>, Vec<FactPath>)> {
+    let (left, right) = when.split_once("!=").or_else(|| when.split_once("=="))?;
+    let term = Regex::new(r#"\b(\w+)\.(\w+)\s*\|\s*map\(\s*attribute\s*=\s*['"](\w+)['"]\s*\)"#).ok()?;
+    let terms = |side: &str| -> Vec<FactPath> {
+        term.captures_iter(side)
+            .map(|capture| FactPath {
+                alias: capture[1].to_owned(),
+                key: capture[2].to_owned(),
+                field: Some(capture[3].to_owned()),
+            })
+            .collect()
+    };
+    let (left, right) = (terms(left), terms(right));
+    (!left.is_empty() && !right.is_empty()).then_some((left, right))
+}
+
 /// The words by which the problem of [`rule_compares_one_source`] is recognised in a repair round.
 pub(super) const ONE_SOURCE_MARK: &str = "a check between sources that compares a table with itself";
 
@@ -409,11 +429,14 @@ pub(super) fn one_source_rules(flow_yaml: &str) -> Vec<OneSourceRule> {
         let Some(values) = rule_check.get("values").and_then(Json::as_object) else { continue };
         for rule in rule_check.get("rules").and_then(Json::as_array).into_iter().flatten() {
             let Some(when) = rule.get("when").and_then(Json::as_str) else { continue };
-            for (left, right) in comparisons(when) {
-                if left.alias != right.alias || !values.contains_key(&left.alias) {
+            let mut sides: Vec<(Vec<FactPath>, Vec<FactPath>)> =
+                comparisons(when).into_iter().map(|(left, right)| (vec![left], vec![right])).collect();
+            sides.extend(attribute_sums(when));
+            for (lefts, rights) in sides {
+                let alias = &lefts[0].alias;
+                if !values.contains_key(alias) || lefts.iter().chain(&rights).any(|fact| fact.alias != *alias) {
                     continue;
                 }
-                let alias = &left.alias;
                 let Some(step_id) = values[alias].as_array().and_then(|path| path.first()).and_then(Json::as_str)
                 else {
                     continue;
@@ -447,16 +470,19 @@ pub(super) fn one_source_rules(flow_yaml: &str) -> Vec<OneSourceRule> {
                         .flat_map(|reference| lineage.fact_column(&own, reference))
                         .collect()
                 };
-                let (a, b) = (sources_of(&left), sources_of(&right));
+                let (a, b): (BTreeSet<String>, BTreeSet<String>) =
+                    (lefts.iter().flat_map(&sources_of).collect(), rights.iter().flat_map(&sources_of).collect());
                 if a.len() == 1 && a == b {
                     let table = a.iter().next().cloned().unwrap_or_default();
                     let other_tables = lineage.tables.iter().filter(|name| **name != table).cloned().collect();
+                    let written =
+                        |facts: &[FactPath]| facts.iter().map(FactPath::written).collect::<Vec<_>>().join(" + ");
                     found.push(OneSourceRule {
                         rule_check: rule_check.get("id").and_then(Json::as_str).unwrap_or("?").to_owned(),
                         rule_id: rule.get("id").and_then(Json::as_str).unwrap_or("?").to_owned(),
                         message: rule.get("message").and_then(Json::as_str).unwrap_or_default().to_owned(),
-                        left: left.written(),
-                        right: right.written(),
+                        left: written(&lefts),
+                        right: written(&rights),
                         table,
                         other_tables,
                     });

@@ -154,7 +154,7 @@ fn tokens(sql: &str) -> Vec<Token> {
 /// Tables and queries of a `duckdb.query` step that its SQL uses as a value (`list(detail)`,
 /// `'rows': detail`) without reading them in a `FROM` or `JOIN`: DuckDB then reports
 /// `Referenced column "detail" not found`. Each is `(step, name)`.
-fn tables_used_without_from(node: &Json, columns: &HashSet<String>) -> Vec<String> {
+fn tables_used_without_from(node: &Json, columns: &HashSet<String>) -> Vec<(String, String)> {
     let mut names: HashSet<String> = HashSet::new();
     if let Some(tables) = node.get("tables").and_then(Json::as_object) {
         names.extend(tables.keys().map(|name| name.to_lowercase()));
@@ -163,8 +163,13 @@ fn tables_used_without_from(node: &Json, columns: &HashSet<String>) -> Vec<Strin
         names.extend(queries.iter().filter_map(|query| query.get("name")?.as_str()).map(str::to_lowercase));
     }
     names.retain(|name| !columns.contains(name));
-    let mut found = Vec::new();
-    for sql in sql_texts(node) {
+    // A table named like a column the step's own queries produce (`count(*) AS transactions`, read
+    // later as `t.transactions` or as `transactions` from the query that has it) is that column
+    // wherever it is read: the ninth retest sent back a draft that read `FROM transactions` and also
+    // listed the `transactions` column of its own result.
+    names.retain(|name| !result_columns(node).contains(name));
+    let mut found: Vec<(String, String)> = Vec::new();
+    for (place, sql) in sql_places(node) {
         let tokens = tokens(sql);
         let mut read: HashSet<&str> = HashSet::new();
         let mut used: Vec<&str> = Vec::new();
@@ -200,12 +205,44 @@ fn tables_used_without_from(node: &Json, columns: &HashSet<String>) -> Vec<Strin
             }
         }
         for name in used {
-            if !read.contains(name) && !found.iter().any(|known: &String| known == name) {
-                found.push(name.to_owned());
+            if !read.contains(name) && !found.iter().any(|(_, known)| known == name) {
+                found.push((place.clone(), name.to_owned()));
             }
         }
     }
     found
+}
+
+/// Where each SQL text of a step is, for a message: "its closing `sql`" or "query `name`".
+fn sql_places(node: &Json) -> Vec<(String, &str)> {
+    let mut texts: Vec<(String, &str)> =
+        node.get("sql").and_then(Json::as_str).map(|sql| ("its closing `sql`".to_owned(), sql)).into_iter().collect();
+    if let Some(queries) = node.get("queries").and_then(Json::as_array) {
+        for query in queries {
+            let Some(sql) = query.get("sql").and_then(Json::as_str) else { continue };
+            let name = query.get("name").and_then(Json::as_str).unwrap_or("?");
+            texts.push((format!("query `{name}`"), sql));
+        }
+    }
+    texts
+}
+
+/// Names the step's SQL gives to columns (`AS name`) or reads as a column of something
+/// (`alias.name`), lowercased.
+fn result_columns(node: &Json) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for sql in sql_texts(node) {
+        let tokens = tokens(sql);
+        for (index, token) in tokens.iter().enumerate() {
+            let Token::Word(word) = token else { continue };
+            let after_as = index > 0 && matches!(&tokens[index - 1], Token::Word(before) if before == "as");
+            let after_dot = index > 0 && tokens[index - 1] == Token::Dot;
+            if after_as || after_dot {
+                names.insert(word.clone());
+            }
+        }
+    }
+    names
 }
 
 /// Words that cannot be a table's alias.
@@ -265,7 +302,13 @@ pub(super) fn rows_table_columns(
 
 /// The problem to send back when a query of a `duckdb.query` step reads a column or table its
 /// tables do not have ([`super::sql_bind`]); `None` otherwise.
+#[cfg(test)]
 pub(super) fn sql_bind_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Option<String> {
+    sql_bind_problem_waiving(flow_yaml, files, &[])
+}
+
+/// [`sql_bind_problem`] without the checks the app gave up on ([`super::waivers`]).
+pub(super) fn sql_bind_problem_waiving(flow_yaml: &str, files: &[ExampleFileInfo], waived: &[&str]) -> Option<String> {
     if files.is_empty() {
         return None;
     }
@@ -279,6 +322,7 @@ pub(super) fn sql_bind_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Op
             Some(columns)
         },
         |spec, nodes, files| Some(file_table_columns(spec, nodes, files)?.1),
+        waived.contains(&super::waivers::OWN_NAME),
     )
 }
 
@@ -613,7 +657,17 @@ fn similar_columns<'a>(name: &str, known: &'a [String]) -> Vec<&'a String> {
 /// The problem to send back when a SQL step names a double-quoted column that none of the
 /// attached files has and the SQL does not make itself; `None` otherwise (also without
 /// example files or columns).
+#[cfg(test)]
 pub(super) fn sql_columns_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Option<String> {
+    sql_columns_problem_waiving(flow_yaml, files, &[])
+}
+
+/// [`sql_columns_problem`] without the checks the app gave up on ([`super::waivers`]).
+pub(super) fn sql_columns_problem_waiving(
+    flow_yaml: &str,
+    files: &[ExampleFileInfo],
+    waived: &[&str],
+) -> Option<String> {
     let known: Vec<String> = files.iter().flat_map(|file| file.columns.iter().cloned()).collect();
     if known.is_empty() {
         return None;
@@ -638,11 +692,17 @@ pub(super) fn sql_columns_problem(flow_yaml: &str, files: &[ExampleFileInfo]) ->
             own.extend(defined.iter().map(|name| name.to_lowercase()));
             quoted.extend(names);
         }
-        for name in tables_used_without_from(node, &known_lower) {
+        let table_checks = if waived.contains(&super::waivers::TABLE_AS_COLUMN) {
+            Vec::new()
+        } else {
+            tables_used_without_from(node, &known_lower)
+        };
+        for (place, name) in table_checks {
             problems.push(format!(
-                "step `{id}` uses `{name}` like a column, but `{name}` is a table or an earlier query and its SQL \
-                 does not read it with FROM or JOIN: read it in a FROM (`FROM {name}`), or put the list in a \
-                 subquery such as `(SELECT list(...) FROM {name})`"
+                "step `{id}`, {place}: `{name}` is read as a column, but `{name}` is a table or an earlier query \
+                 (no query of the step gives a column that name) and this SQL does not read it with FROM or JOIN: \
+                 read it in a FROM (`FROM {name}`), or put the list in a subquery such as `(SELECT list(...) FROM \
+                 {name})`"
             ));
         }
         let sheet_problems = columns_missing_from_sheets(node, nodes, files);
@@ -883,7 +943,7 @@ mod tests {
         let tables = "        sales: { path: \"uploads/x\" }\n        detail: { rows: \"{{#r.data.rows#}}\" }";
         let bad = step(tables, "SELECT {'rows': list(detail), 'n': count(*)} AS facts FROM sales");
         let problem = sql_columns_problem(&bad, &files).unwrap();
-        assert!(problem.contains("uses `detail` like a column"), "{problem}");
+        assert!(problem.contains("`detail` is read as a column"), "{problem}");
         for good in [
             "SELECT {'rows': (SELECT list(d) FROM detail d)} AS facts FROM sales",
             "SELECT s.segment, d.x FROM sales s JOIN detail d ON d.k = s.k",

@@ -159,6 +159,8 @@ struct Binder<'a> {
     /// The step and query being bound, for the messages.
     place: String,
     problems: &'a mut Vec<String>,
+    /// Whether a result named like a column it reads is left alone ([`super::waivers`]).
+    skip_own_names: bool,
 }
 
 fn listed(columns: &[String]) -> String {
@@ -279,7 +281,9 @@ impl Binder<'_> {
         }
         if !opaque && !reads.opaque {
             self.check_reads(&reads, &relations, &aliases, &using);
-            self.check_own_names(select, &relations);
+            if !self.skip_own_names {
+                self.check_own_names(select, &relations);
+            }
         }
         self.outputs(select, &relations)
     }
@@ -469,6 +473,7 @@ pub(super) fn sql_bind_problem(
     files: &[ExampleFileInfo],
     rows: impl Fn(&Json, &[Json], &[ExampleFileInfo]) -> Option<Vec<String>>,
     file_table: impl Fn(&Json, &[Json], &[ExampleFileInfo]) -> Option<Vec<String>>,
+    skip_own_names: bool,
 ) -> Option<String> {
     let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
     let nodes = document.pointer("/graph/nodes")?.as_array()?;
@@ -496,7 +501,7 @@ pub(super) fn sql_bind_problem(
                 format!("step `{id}`, query `{name}`")
             };
             let columns = match parse(&strip_params(sql)) {
-                Some(query) => Binder { place, problems: &mut problems }.query(&query, &catalog),
+                Some(query) => Binder { place, problems: &mut problems, skip_own_names }.query(&query, &catalog),
                 None => None,
             };
             if !name.is_empty() {
@@ -553,6 +558,7 @@ mod tests {
                 "sku" => columns(&["sku_code", "brand_name", "storefront"]),
                 _ => None,
             },
+            false,
         )
     }
 
