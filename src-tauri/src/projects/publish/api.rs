@@ -140,10 +140,21 @@ impl GithubClient {
         Self::build(API_BASE.to_owned(), token, listing, true)
     }
 
+    /// A client for another GitHub API address: GitHub Enterprise, or the local stand-in of
+    /// GitHub the Studio server's tests run. `http://` is accepted only for a loopback address.
+    ///
+    /// # Errors
+    /// `Internal` when the HTTP client cannot be built.
+    pub fn with_base(base: &str, token: String, listing: Listing) -> crate::error::AppResult<Self> {
+        let loopback =
+            ["http://127.0.0.1", "http://localhost", "http://[::1]"].iter().any(|prefix| base.starts_with(prefix));
+        Self::build(base.trim_end_matches('/').to_owned(), token, listing, !loopback)
+    }
+
     /// A client for a local stand-in of GitHub (tests only).
     #[cfg(test)]
     pub fn for_test(base: &str, token: &str) -> Self {
-        Self::build(base.to_owned(), token.to_owned(), Listing::SignedInUser, false).expect("a test client")
+        Self::with_base(base, token.to_owned(), Listing::SignedInUser).expect("a test client")
     }
 
     fn build(base: String, token: String, listing: Listing, https_only: bool) -> crate::error::AppResult<Self> {

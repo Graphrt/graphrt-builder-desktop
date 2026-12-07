@@ -125,6 +125,33 @@ pub enum Change {
     Removed,
 }
 
+impl PublishRequest {
+    /// The account or organization the destination belongs to, for a host that holds one
+    /// connection per account (Graphrt Studio's GitHub App installations). `None` for a
+    /// destination that does not say (a new repository of "the signed-in person").
+    pub fn target_owner(&self) -> Option<String> {
+        match &self.destination {
+            Destination::Existing { repository } => parse_repository(repository).ok().map(|source| source.owner),
+            Destination::New { owner, .. } => {
+                owner.as_deref().map(str::trim).filter(|owner| !owner.is_empty()).map(str::to_owned)
+            }
+        }
+    }
+
+    /// The repository of an existing destination (`name` only), to limit a token to it.
+    pub fn target_repository(&self) -> Option<String> {
+        match &self.destination {
+            Destination::Existing { repository } => parse_repository(repository).ok().map(|source| source.repo),
+            Destination::New { .. } => None,
+        }
+    }
+
+    /// Whether the push makes a repository (the token then needs the permission to).
+    pub fn makes_repository(&self) -> bool {
+        matches!(self.destination, Destination::New { .. })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlannedChange {
     /// Relative to the project (the folder in the repository is not part of it).
