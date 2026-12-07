@@ -195,6 +195,23 @@ fn inputs_of_one_workbook(read_sheets: &[(&str, Vec<&str>)], workbooks: &[&Examp
         .collect()
 }
 
+fn is_start(node: &Json) -> bool {
+    node.get("type").and_then(Json::as_str) == Some("start")
+}
+
+/// Whether anything in `value` reads the start input `name`, as `{{#start.name#}}` or `[start, name]`.
+fn reads_input(value: &Json, name: &str) -> bool {
+    match value {
+        Json::String(text) => text.contains(&format!("{{{{#start.{name}#}}}}")),
+        Json::Array(items) => {
+            matches!(items.as_slice(), [Json::String(step), Json::String(input), ..] if step == "start" && input == name)
+                || items.iter().any(|item| reads_input(item, name))
+        }
+        Json::Object(fields) => fields.values().any(|item| reads_input(item, name)),
+        _ => false,
+    }
+}
+
 fn rename_input(value: &mut Json, from: &str, to: &str) {
     match value {
         Json::String(text) => {
@@ -262,9 +279,23 @@ pub(super) fn merge_inputs_of_one_workbook(flow_yaml: String, files: &[ExampleFi
     }
     let Some(graph) = document.get_mut("graph") else { return flow_yaml };
     for (keep, dropped) in &merges {
+        // Only the steps that read a workbook move: the same input may also feed a step that
+        // needs a different file (the deck template), and that step keeps its input.
+        for node in graph.get_mut("nodes").and_then(Json::as_array_mut).into_iter().flatten() {
+            if reads_sheet(&&*node) {
+                rename_input(node, dropped, keep);
+            }
+        }
+        let still_read = graph
+            .get("nodes")
+            .and_then(Json::as_array)
+            .is_some_and(|nodes| nodes.iter().filter(|node| !is_start(node)).any(|node| reads_input(node, dropped)));
+        if still_read {
+            continue;
+        }
         rename_input(graph, dropped, keep);
         for node in graph.get_mut("nodes").and_then(Json::as_array_mut).into_iter().flatten() {
-            if node.get("type").and_then(Json::as_str) != Some("start") {
+            if !is_start(node) {
                 continue;
             }
             if let Some(variables) = node.get_mut("variables").and_then(Json::as_array_mut) {
