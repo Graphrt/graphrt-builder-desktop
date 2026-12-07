@@ -95,6 +95,28 @@ const READ_CUES: &[&str] = &[
 /// Words in front of a topic word that make it where something goes, not where it is read.
 const DESTINATION_WORDS: &[&str] = &["to", "via", "by", "through", "into", "lewat", "melalui", "ke", "kepada"];
 
+/// Words next to a topic word that make it a field of the data or a channel of a report ("customer emails
+/// and phone numbers", "total Email + WA"), not a mailbox to work through.
+const DATA_NEIGHBOURS: &[&str] = &[
+    "customer",
+    "customers",
+    "pelanggan",
+    "phone",
+    "telepon",
+    "nomor",
+    "hp",
+    "column",
+    "columns",
+    "kolom",
+    "total",
+    "channel",
+    "channels",
+    "kanal",
+    "campaign",
+    "wa",
+    "whatsapp",
+];
+
 /// Words after a topic word that make it a verb ("email me", "email the report").
 const VERB_FOLLOWERS: &[&str] = &["me", "us", "him", "her", "them", "it", "saya", "aku", "kami"];
 
@@ -219,7 +241,10 @@ pub(super) fn reads(job: &str, topic: &Topic) -> bool {
         let after = words.get(index + 1).map(String::as_str);
         let verb = index == 0 || after.is_some_and(|next| VERB_FOLLOWERS.contains(&next));
         let destination = before.iter().any(|earlier| DESTINATION_WORDS.contains(&earlier.as_str()));
-        if !verb && !destination {
+        let near = |words: &[String]| words.iter().any(|word| DATA_NEIGHBOURS.contains(&word.as_str()));
+        let after_words = &words[index + 1..(index + 4).min(words.len())];
+        let data = near(before) || near(after_words);
+        if !verb && !destination && !data {
             source = true;
         }
     }
@@ -579,6 +604,19 @@ mod tests {
         ] {
             assert!(choices_to_ask(job, &mail_plugins(), &[]).is_empty(), "{job}");
         }
+    }
+
+    #[test]
+    fn email_as_a_field_or_a_channel_of_the_data_is_not_a_mailbox() {
+        for job in [
+            "Check the export of transactions that holds customer emails and phone numbers every month",
+            "Cek total Email + WA harus sama dengan total CRM",
+            "Baca export transaksi mentah yang isinya email dan nomor HP pelanggan",
+        ] {
+            assert!(choices_to_ask(job, &mail_plugins(), &[]).is_empty(), "{job}");
+        }
+        // A mailbox to work through still is one.
+        assert_eq!(choices_to_ask("Check my email every morning and summarize it", &mail_plugins(), &[]).len(), 1);
     }
 
     #[test]

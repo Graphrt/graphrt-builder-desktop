@@ -64,3 +64,29 @@ fn a_a_deck_input_that_also_read_a_workbook_tab_stays_the_deck_input() {
     let problem = example_inputs::example_inputs_problem(&merged, &p1_files()).unwrap_or_default();
     assert!(!problem.contains("example files"), "{problem}");
 }
+
+/// p2 of the second round after the merge: two inputs read sheets of one workbook and became one,
+/// and nothing reads the other workbook.
+const P2_MERGED: &str = include_str!("loop1_fixtures/p2-loop2-merged.yaml");
+
+#[test]
+fn a_workbook_no_input_reads_is_named_when_the_attached_files_outnumber_the_inputs() {
+    let problem = example_inputs::example_inputs_problem(P2_MERGED, &p1_files()).unwrap();
+
+    assert!(problem.contains("has 4 `type: file` inputs"), "{problem}");
+    assert!(
+        problem.contains("no step reads a sheet of `template-detail-report.xlsx` through an input of its own yet"),
+        "{problem}"
+    );
+}
+
+/// p1 of the second round: the facts come from a named query of a step with `queries`.
+const P1_ROUND2: &str = include_str!("loop1_fixtures/p1-loop2.yaml");
+
+#[test]
+fn a_check_of_two_totals_of_one_table_is_found_when_the_facts_come_from_a_named_query() {
+    let problem = super::cross_source::rule_compares_one_source(P1_ROUND2).unwrap();
+
+    assert!(problem.contains("`mismatch_email_wa`"), "{problem}");
+    assert!(problem.contains("alone"), "{problem}");
+}

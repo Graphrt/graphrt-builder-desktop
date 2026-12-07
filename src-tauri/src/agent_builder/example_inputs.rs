@@ -52,14 +52,44 @@ fn missing_inputs(nodes: &[Json], files: &[ExampleFileInfo]) -> Option<String> {
     if declared >= files.len() {
         return None;
     }
+    // The workbook no read step reaches is the one to give an input of its own.
+    let workbooks: Vec<&ExampleFileInfo> = files.iter().filter(|file| !file.sheets.is_empty()).collect();
+    let owners = owners_of_inputs(&read_sheets_of(nodes), &workbooks);
+    let forgotten: Vec<String> = workbooks
+        .iter()
+        .filter(|book| !owners.iter().any(|(owner, _)| owner.name == book.name))
+        .map(|book| format!("`{}`", book.name))
+        .collect();
+    let forgotten = if forgotten.is_empty() || owners.is_empty() {
+        String::new()
+    } else {
+        format!(" (no step reads a sheet of {} through an input of its own yet)", forgotten.join(" or "))
+    };
     Some(format!(
         "the person attached {} example files ({}) but the start step has {declared} `type: file` input{}: \
          declare one `type: file` input per attached file, each labelled after its file, and read every file \
-         from its own input (a sheet of one workbook is never read through another file's input)",
+         from its own input (a sheet of one workbook is never read through another file's input){forgotten}",
         files.len(),
         names_list(files),
         if declared == 1 { "" } else { "s" }
     ))
+}
+
+/// The sheets each start input is read for by the steps that read a workbook, in the order read.
+fn read_sheets_of(nodes: &[Json]) -> Vec<(&str, Vec<&str>)> {
+    let mut read_sheets: Vec<(&str, Vec<&str>)> = Vec::new();
+    for node in nodes.iter().filter(reads_sheet) {
+        let Some(sheet) = node.get("sheet").and_then(Json::as_str).map(str::trim) else { continue };
+        if sheet.contains("{{") || sheet.parse::<usize>().is_ok() {
+            continue;
+        }
+        let Some(input) = node.get("input").and_then(Json::as_str).and_then(start_input_of) else { continue };
+        match read_sheets.iter_mut().find(|(name, _)| *name == input) {
+            Some((_, sheets)) => sheets.push(sheet),
+            None => read_sheets.push((input, vec![sheet])),
+        }
+    }
+    read_sheets
 }
 
 /// The start input a step's `input` reads: `uploads/{{#start.detail#}}` gives `detail`.

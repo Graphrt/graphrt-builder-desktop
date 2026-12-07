@@ -129,6 +129,7 @@ mod style_checks;
 pub mod test_run;
 #[cfg(test)]
 mod tests;
+mod text_language_fix;
 mod unused_env;
 mod waivers;
 mod whole_response;
@@ -1150,6 +1151,11 @@ async fn draft_until_valid(
         // The narrative of a report is told what an entry and a title are, from the words of the request.
         let flow_yaml =
             narrative_lines::add_entry_lines(flow_yaml, job, language::text_language(job).unwrap_or(language));
+        // The prompts of the model steps name the language the person asked the text in.
+        let flow_yaml = match language::text_language(job) {
+            Some(wanted) => text_language_fix::name_the_text_language(flow_yaml, wanted),
+            None => flow_yaml,
+        };
         // A rule of writing the person gave ("no semicolons") is a check of the report step, not only a sentence.
         let flow_yaml =
             style_checks::add_style_checks(flow_yaml, job, language::text_language(job).unwrap_or(language));
