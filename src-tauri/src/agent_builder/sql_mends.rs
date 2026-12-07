@@ -1,0 +1,140 @@
+//! Two spellings in the SQL of a draft that DuckDB refuses when the step runs, mended without a round.
+//!
+//! Both were written by the model in the real-model retests and stopped the first run of the agent:
+//!
+//! - `CAST($month AS DATE)` with a month given as `2026-10`: "invalid date field format: 2026-10,
+//!   expected format is (YYYY-MM-DD)". A month is written with its first day before the cast.
+//! - `list(p.*)`: "No function matches the given name and argument types 'list()'". The row of
+//!   a table is the table's name alone (`list(p)`).
+
+use regex::Regex;
+use serde_json::Value as Json;
+
+/// `sql` with the two spellings mended; `None` when it has neither.
+fn mended(sql: &str) -> Option<String> {
+    let month = Regex::new(r"(?i)\bCAST\(\s*(\$\w*month\w*)\s+AS\s+DATE\s*\)").ok()?;
+    let month_colons = Regex::new(r"(?i)(\$\w*month\w*)\s*::\s*DATE\b").ok()?;
+    let star = Regex::new(r"(?i)\b(list|array_agg)\(\s*(\w+)\.\*\s*\)").ok()?;
+    let first_day = |found: &regex::Captures<'_>| {
+        let name = &found[1];
+        format!("CAST(CASE WHEN length({name}) = 7 THEN {name} || '-01' ELSE {name} END AS DATE)")
+    };
+    let step1 = month.replace_all(sql, first_day).into_owned();
+    let step2 = month_colons.replace_all(&step1, first_day).into_owned();
+    let step3 = star.replace_all(&step2, "$1($2)").into_owned();
+    (step3 != sql).then_some(step3)
+}
+
+/// `flow_yaml` with the spellings mended in the SQL of every `duckdb.query` step; returned as it is when
+/// nothing changes or it cannot be read.
+pub(super) fn mend_sql(flow_yaml: String) -> String {
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let Some(nodes) = document.get_mut("graph").and_then(|graph| graph.get_mut("nodes")).and_then(Json::as_array_mut)
+    else {
+        return flow_yaml;
+    };
+    let mut count = 0;
+    for node in nodes.iter_mut().filter(|node| node.get("type").and_then(Json::as_str) == Some("duckdb.query")) {
+        if let Some(sql) = node.get("sql").and_then(Json::as_str).and_then(mended) {
+            node["sql"] = Json::String(sql);
+            count += 1;
+        }
+        for query in node.get_mut("queries").and_then(Json::as_array_mut).into_iter().flatten() {
+            if let Some(sql) = query.get("sql").and_then(Json::as_str).and_then(mended) {
+                query["sql"] = Json::String(sql);
+                count += 1;
+            }
+        }
+    }
+    if count == 0 {
+        return flow_yaml;
+    }
+    match serde_saphyr::to_string(&Json::Object(document)) {
+        Ok(yaml) => {
+            log::info!("{count} query(ies) had a spelling DuckDB refuses mended");
+            yaml
+        }
+        Err(error) => {
+            log::warn!("could not write the document back after mending the SQL: {error}");
+            flow_yaml
+        }
+    }
+}
+
+/// `x is null` in the rules of a `rule-check` is Jinja without that test: it is `x is none`.
+pub(super) fn mend_null_tests(flow_yaml: String) -> String {
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let Some(nodes) = document.get_mut("graph").and_then(|graph| graph.get_mut("nodes")).and_then(Json::as_array_mut)
+    else {
+        return flow_yaml;
+    };
+    let Ok(null_test) = Regex::new(r"(?i)\bis\s+(not\s+)?null\b") else { return flow_yaml };
+    let mut count = 0;
+    for node in nodes.iter_mut().filter(|node| node.get("type").and_then(Json::as_str) == Some("rule-check")) {
+        for rule in node.get_mut("rules").and_then(Json::as_array_mut).into_iter().flatten() {
+            for field in ["when", "for_each"] {
+                let Some(text) = rule.get(field).and_then(Json::as_str) else { continue };
+                let fixed = null_test.replace_all(text, "is ${1}none").into_owned();
+                if fixed != text {
+                    rule[field] = Json::String(fixed);
+                    count += 1;
+                }
+            }
+        }
+    }
+    if count == 0 {
+        return flow_yaml;
+    }
+    match serde_saphyr::to_string(&Json::Object(document)) {
+        Ok(yaml) => {
+            log::info!("{count} rule condition(s) said `is null`, which is `is none`");
+            yaml
+        }
+        Err(_) => flow_yaml,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_null_in_a_rule_is_is_none() {
+        let flow = "graph:\n  nodes:\n    - id: qc\n      type: rule-check\n      rules:\n        - id: a\n          when: item.orders is null or item.gmv is not null\n";
+        let out = mend_null_tests(flow.to_owned());
+        assert!(out.contains("item.orders is none or item.gmv is not none"), "{out}");
+        assert_eq!(mend_null_tests(out.clone()), out);
+    }
+
+    #[test]
+    fn a_month_cast_to_a_date_gets_its_first_day() {
+        let sql = "SELECT * FROM raw WHERE date_trunc('month', CAST(ordertime AS DATE)) = date_trunc('month', CAST($month AS DATE)) AND $report_month::DATE > d";
+        let fixed = mended(sql).unwrap();
+        assert!(
+            fixed.contains("CAST(CASE WHEN length($month) = 7 THEN $month || '-01' ELSE $month END AS DATE)"),
+            "{fixed}"
+        );
+        assert!(fixed.contains("length($report_month) = 7"), "{fixed}");
+        assert!(fixed.contains("CAST(ordertime AS DATE)"), "a column keeps its cast: {fixed}");
+        assert_eq!(mended(&fixed), None);
+    }
+
+    #[test]
+    fn the_row_of_a_table_is_its_name_not_a_star() {
+        assert_eq!(
+            mended("SELECT {'rows': list(p.*)} AS value FROM passthrough p").unwrap(),
+            "SELECT {'rows': list(p)} AS value FROM passthrough p"
+        );
+        assert_eq!(mended("SELECT list(p) FROM t p"), None);
+        assert_eq!(mended("SELECT count(*) FROM t"), None);
+    }
+
+    #[test]
+    fn the_flow_is_mended_in_its_sql_and_its_queries() {
+        let flow = "graph:\n  nodes:\n    - id: q\n      type: duckdb.query\n      queries:\n        - name: a\n          sql: SELECT CAST($month AS DATE) AS d\n      sql: SELECT list(a.*) AS v FROM a\n";
+        let out = mend_sql(flow.to_owned());
+        assert!(out.contains("list(a)") && out.contains("|| '-01'"), "{out}");
+        assert_eq!(mend_sql(out.clone()), out);
+        assert_eq!(mend_sql("not: [yaml".to_owned()), "not: [yaml");
+    }
+}

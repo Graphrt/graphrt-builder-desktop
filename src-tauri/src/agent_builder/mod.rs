@@ -123,6 +123,7 @@ mod sql_bind;
 mod sql_checks;
 mod sql_cross_join;
 mod sql_help;
+mod sql_mends;
 mod step_outputs;
 pub mod stop;
 mod stuck_fixes;
@@ -1131,6 +1132,8 @@ async fn draft_until_valid(
         // A rule that guards empty facts stops the run, whatever the model wrote for `on_fail`.
         let flow_yaml = rule_stop::stop_on_empty_facts(flow_yaml);
         let flow_yaml = rule_facts::mend_results_value_path(flow_yaml);
+        let flow_yaml = sql_mends::mend_sql(flow_yaml);
+        let flow_yaml = sql_mends::mend_null_tests(flow_yaml);
         // The query that splits a sheet of blocks is the same for every such sheet: the app writes it.
         // Two inputs for the sheets of one workbook are one input: the model kept both eight times.
         let flow_yaml = example_inputs::merge_inputs_of_one_workbook(flow_yaml, files);
