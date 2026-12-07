@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Added
+
+- **A "Test run" before you try your own agent**: when a new agent is built, the builder runs it once on example input and shows a card in the chat with what it made, the steps it ran and any error. By default it uses sample data (shaped like the source you named: an API, WhatsApp, email, a file) and a fixture model, so no model is called and it costs nothing. "Run with real data" uses the agent's real model and the reads you trust. Anything that would send (an email, a WhatsApp message, a write to an API) is only previewed, in both modes. The card has "Continue to try it" and "Fix it in chat". When a step fails, the builder fixes it and tests again, at most twice, then shows the result as it is. The card also says how many model calls the test made. (#334)
+
 ## [0.4.3] - 2026-12-06
 
 The app and Put it online run graphrt 0.12.1 (unchanged).

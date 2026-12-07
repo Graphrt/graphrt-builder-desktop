@@ -1,5 +1,6 @@
 import { callBackend, createProgressChannel, hasRealBackend } from './client'
 import { sampleBuilderBackend } from './sampleBackend/builder'
+import type { TestRunMode, TestRunReport } from './testRunTypes'
 import type { Agent, BuilderMessage, BuildProgress, BuildRequest, FlowSummary, RevisionResult } from './types'
 
 /** Drafting agents from plain language and reading their steps. */
@@ -50,4 +51,21 @@ export function getFlowSummary(agentId: string): Promise<FlowSummary> {
 export function listBuilderMessages(agentId: string): Promise<BuilderMessage[]> {
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleBuilderBackend.listBuilderMessages(agentId)
   return callBackend('list_builder_messages', { agentId })
+}
+
+/**
+ * "Test run": runs the agent once on example input and previews what it would send. The default
+ * (`fixture`) calls no model and reads nothing from outside; `real` uses the agent's real reads
+ * and models. Nothing is ever sent. When a step fails the builder fixes it at most twice, so the
+ * agent may be on a new version afterwards (`agentVersion`).
+ *
+ * @param agentId - Agent to test (string)
+ * @param mode - `fixture` (default) or `real` (TestRunMode)
+ * @param onProgress - Gets a stage message while it runs ("Trying the agent on sample data")
+ * @returns What happened, for the preview card (Promise<TestRunReport>)
+ */
+export async function testRunAgent(agentId: string, mode: TestRunMode, onProgress: (progress: BuildProgress) => void): Promise<TestRunReport> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleBuilderBackend.testRunAgent(agentId, mode, onProgress)
+  const onProgressChannel = await createProgressChannel(onProgress)
+  return callBackend('test_run_agent', { agentId, mode, onProgress: onProgressChannel })
 }

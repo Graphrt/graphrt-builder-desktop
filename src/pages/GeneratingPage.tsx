@@ -10,6 +10,7 @@ import { describeError } from '@/lib/agentDisplay'
 import { agentOpenPath, connectionsTabPath, routePaths } from '@/routes'
 import { BuildProgressChecklist, type BuildChecklistItem } from './agent-builder/BuildProgressChecklist'
 import { readBuildRequest } from './agent-builder/buildRequestState'
+import { testRunRequestState } from './agent-builder/testRunRequest'
 import { PanelHeader, UserChatBubble } from './agent-builder/ChatBubbles'
 import { StepNumberBadge } from './agent-builder/StepNumberBadge'
 import { describeDraftActivity } from './agent-builder/draftActivity'
@@ -155,9 +156,9 @@ function useOpenBuiltAgentWhenReady(builtAgent: Agent | null, pluginSetup: Plugi
 
   useEffect(() => {
     if (!opensAtOnce || !openPath) return
-    const timeoutId = window.setTimeout(() => navigate(openPath), openBuilderDelayMs)
+    const timeoutId = window.setTimeout(() => navigate(openPath, { state: builtAgent?.kind === 'chatbot' ? undefined : testRunRequestState }), openBuilderDelayMs)
     return () => window.clearTimeout(timeoutId)
-  }, [opensAtOnce, openPath, navigate])
+  }, [opensAtOnce, openPath, navigate, builtAgent?.kind])
 
   return isHeldForPlugins
 }
@@ -168,7 +169,7 @@ function ContinueButton({ agent, isReady }: { agent: Agent; isReady: boolean }) 
   const continueLabel = agent.kind === 'chatbot' ? messages().newAgent.continueToChatbotSetup : messages().newAgent.continueToSteps
   return (
     <div className="flex">
-      <Button size="sm" variant={isReady ? 'primary' : 'secondary'} onClick={() => navigate(agentOpenPath(agent.id, agent.kind))}>
+      <Button size="sm" variant={isReady ? 'primary' : 'secondary'} onClick={() => navigate(agentOpenPath(agent.id, agent.kind), { state: agent.kind === 'chatbot' ? undefined : testRunRequestState })}>
         {isReady ? continueLabel : messages().newAgent.continueWithoutThem}
       </Button>
     </div>

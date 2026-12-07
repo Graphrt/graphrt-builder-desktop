@@ -242,6 +242,8 @@ interface BuilderChatPanelProps {
   onStopRequest?: () => void
   /** True between Stop and the change ending. */
   isStopping?: boolean
+  /** The "Test run" card, shown under the first reply (and the plugin setup) once the agent is built. */
+  testRunCard?: ReactNode
   /** The plugin setup message, shown at `pluginSetupAnchor`. */
   pluginSetupMessage?: ReactNode
   /** "opening": first builder message · exchange id: under that revision's reply · null: not shown. */
@@ -288,7 +290,7 @@ function ChatRail({ onExpand, onWrite }: { onExpand: () => void; onWrite: () => 
 
 /** Left column of screen 04: the build conversation plus a box to ask for more changes. */
 export function BuilderChatPanel(props: BuilderChatPanelProps) {
-  const { agent, steps, openingExplanation, savedMessages, exchanges, latestRevision, isBusy, undoErrorMessage, onSubmitRequest, onToggleUndo, onStopRequest, isStopping = false, pluginSetupMessage, pluginSetupAnchor, askDraft } = props
+  const { agent, steps, openingExplanation, savedMessages, exchanges, latestRevision, isBusy, undoErrorMessage, onSubmitRequest, onToggleUndo, onStopRequest, isStopping = false, pluginSetupMessage, pluginSetupAnchor, askDraft, testRunCard } = props
   const { layout = 'wide', onToggleCollapsed } = props
   const { canChange, reason: cannotChangeReason } = useCanChange(agent?.id)
   const chatBodyRef = useFollowNewContent()
@@ -326,6 +328,7 @@ export function BuilderChatPanel(props: BuilderChatPanelProps) {
             <UserChatBubble>{agent.description}</UserChatBubble>
             <AgentSummaryReply agentId={agent.id} agentName={agent.name} steps={steps} openingExplanation={openingExplanation} />
             {pluginSetupAnchor === 'opening' && pluginSetupMessage}
+            {testRunCard}
             <SavedChatMessages agentId={agent.id} messages={savedMessages} />
           </>
         )}

@@ -160,6 +160,7 @@ macro_rules! for_each_command {
             commands::builder::revise_agent,
             commands::builder::list_builder_messages,
             commands::builder::stop_agent_revision,
+            commands::builder::test_run_agent,
             commands::builder::get_flow_summary,
             commands::agent_graph::get_agent_graph,
             commands::agent_graph::get_node_kinds,

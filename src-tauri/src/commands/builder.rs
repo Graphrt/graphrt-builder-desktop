@@ -71,3 +71,22 @@ pub fn get_flow_summary(state: State<'_, AppState>, agent_id: String) -> AppResu
     let agent = state.db.get_agent(&agent_id)?;
     flow::summarize_flow(&agent.flow_yaml)
 }
+
+/// "Test run" of a new agent, shown as a card in the builder chat: runs the agent once on example
+/// input (sample data and a fixture model by default, the real reads and models when `mode` is
+/// `real`), previews whatever it would send, and asks the builder to fix a failing step at most
+/// twice. Progress arrives on `on_progress`.
+#[crate::host::command]
+pub async fn test_run_agent(
+    state: State<'_, AppState>,
+    agent_id: String,
+    mode: agent_builder::test_run::Mode,
+    on_progress: Channel<BuildProgress>,
+) -> AppResult<agent_builder::test_run::TestRunReport> {
+    let report = move |progress: BuildProgress| {
+        let _ = on_progress.send(progress);
+    };
+    state.plugins.refresh_catalog_for_builder().await;
+    agent_builder::test_run::test_agent(&state.db, &state.credentials, &agent_id, mode, &report, Some(&state.data_dir))
+        .await
+}

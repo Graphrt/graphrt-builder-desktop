@@ -1,4 +1,5 @@
 import { BackendError } from '../client'
+import type { TestRunMode, TestRunReport } from '../testRunTypes'
 import type { Agent, BuilderMessage, BuildProgress, BuildRequest, DraftPreview, FlowStep, FlowSummary, RevisionResult } from '../types'
 import { isSampleProviderConfigured, readSampleDefaultModel } from './credentials'
 import { listStoredBuilderMessages, readCurrentSteps, readStoredAgent, resetSampleAgentStore, saveNewVersion, summarizeStoredAgent } from './sampleAgentStore'
@@ -174,6 +175,11 @@ export const sampleBuilderBackend = {
   stopAgentRevision: (agentId: string): Promise<boolean> => respondWith(() => stopSampleRevisions(agentId)),
   getFlowSummary: (agentId: string): Promise<FlowSummary> => respondWith(() => summarizeStoredAgent(agentId)),
   listBuilderMessages: (agentId: string): Promise<BuilderMessage[]> => respondWith(() => listStoredBuilderMessages(agentId)),
+  testRunAgent: async (agentId: string, mode: TestRunMode, onProgress: (progress: BuildProgress) => void): Promise<TestRunReport> => {
+    onProgress({ stage: 'checking', message: mode === 'fixture' ? 'Trying the agent on sample data' : 'Trying the agent on real data' })
+    await waitFor(sampleBuildTiming.revisionStageDelayMs)
+    return sampleTestRunReport(readStoredAgent(agentId).currentVersion, mode)
+  },
 }
 
 /** Restores the build timing and the sample agents the builder edits (use in test `beforeEach`). */
@@ -181,4 +187,26 @@ export function resetSampleBuilder(): void {
   sampleBuildTiming.buildStageDelayMs = 900
   sampleBuildTiming.revisionStageDelayMs = 250
   resetSampleAgentStore()
+}
+
+/** The report of a sample test run: the sample agent reads places, writes a message and previews the WhatsApp send. */
+function sampleTestRunReport(agentVersion: number, mode: TestRunMode): TestRunReport {
+  const message = 'Hi Kopi Senja, we help cafes in Bandar Lampung get more regulars. Can we send you a short offer?'
+  return {
+    mode,
+    status: 'passed',
+    inputSource: 'WhatsApp',
+    output: [{ name: 'messages', text: message }],
+    steps: [
+      { id: 'search', title: 'Search Google Maps', state: mode === 'fixture' ? 'fixture' : 'ran' },
+      { id: 'write', title: 'Write a short message', state: mode === 'fixture' ? 'fixture' : 'ran' },
+      { id: 'ask', title: 'Ask me before sending', state: 'approval_skipped' },
+      { id: 'send', title: 'Send WhatsApp', state: 'dry_run' },
+    ],
+    wouldSend: [{ stepId: 'send', title: 'Send WhatsApp', preview: `to: +6281234567890\ntext: ${message}` }],
+    fixAttempts: 0,
+    fixes: [],
+    modelCalls: { agent: mode === 'fixture' ? 0 : 1, builder: 0 },
+    agentVersion,
+  }
 }

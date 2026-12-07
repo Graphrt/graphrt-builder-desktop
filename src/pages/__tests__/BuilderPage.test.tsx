@@ -9,6 +9,7 @@ import { isSampleWorkflowSecretConfigured, resetSampleCredentials, sampleCredent
 import { resetSamplePlugins, samplePluginsBackend, setSampleAgentPluginNeeds, setSampleBrowserRuntimeStatus } from '@/api/sampleBackend/plugins'
 import type { BuildProgress, WorkflowSecretStatus } from '@/api/types'
 import { agentPath, agentRoutePatterns, builderAskParam, routePaths } from '@/routes'
+import { testRunRequestState } from '../agent-builder/testRunRequest'
 import { installReactFlowTestEnvironment } from '@/test/reactFlowTestEnvironment'
 import { LocationProbe } from '@/test/runTestUtils'
 import { BuilderPage } from '../BuilderPage'
@@ -19,6 +20,17 @@ vi.mock('../agent-builder/nodes/flow/layoutEngine', () => import('../agent-build
 function renderBuilderPage(agentId = 'maps-leads', query?: Record<string, string>) {
   return render(
     <MemoryRouter initialEntries={[agentPath('builder', agentId, query)]}>
+      <Routes>
+        <Route path={agentRoutePatterns.builder} element={<BuilderPage />} />
+      </Routes>
+      <LocationProbe />
+    </MemoryRouter>,
+  )
+}
+
+function renderBuilderPageAfterBuild(agentId = 'maps-leads') {
+  return render(
+    <MemoryRouter initialEntries={[{ pathname: agentPath('builder', agentId), state: testRunRequestState }]}>
       <Routes>
         <Route path={agentRoutePatterns.builder} element={<BuilderPage />} />
       </Routes>
@@ -444,5 +456,54 @@ describe('BuilderPage', () => {
     renderBuilderPage()
     await screen.findByText('Write a short message')
     expect(screen.getByLabelText('Describe a change')).toHaveValue('')
+  })
+
+  describe('Test run', () => {
+    it('runs a freshly built agent once on sample data and shows the card in the chat', async () => {
+      const testRun = vi.spyOn(sampleBuilderBackend, 'testRunAgent')
+      renderBuilderPageAfterBuild()
+      const card = await screen.findByRole('region', { name: 'Test run' })
+      expect(await within(card).findByText('It worked')).toBeInTheDocument()
+      expect(testRun).toHaveBeenCalledTimes(1)
+      expect(testRun).toHaveBeenCalledWith('maps-leads', 'fixture', expect.any(Function))
+      expect(within(card).getByText('Send WhatsApp', { selector: 'b' })).toBeInTheDocument()
+      expect(within(card).getByText('Not sent')).toBeInTheDocument()
+    })
+
+    it('does not run when the agent is opened later', async () => {
+      const testRun = vi.spyOn(sampleBuilderBackend, 'testRunAgent')
+      renderBuilderPage()
+      await screen.findByRole('heading', { name: 'Maps leads to WhatsApp' })
+      expect(screen.queryByRole('region', { name: 'Test run' })).not.toBeInTheDocument()
+      expect(testRun).not.toHaveBeenCalled()
+    })
+
+    it('runs on real data only when the person asks, and fixes in the chat box', async () => {
+      const testRun = vi.spyOn(sampleBuilderBackend, 'testRunAgent')
+      renderBuilderPageAfterBuild()
+      const card = await screen.findByRole('region', { name: 'Test run' })
+      await within(card).findByText('It worked')
+      fireEvent.click(within(card).getByRole('button', { name: 'Run with real data' }))
+      expect(await within(card).findByText(/on real data with its real model/)).toBeInTheDocument()
+      expect(testRun).toHaveBeenLastCalledWith('maps-leads', 'real', expect.any(Function))
+      expect(testRun).toHaveBeenCalledTimes(2)
+      fireEvent.click(within(card).getByRole('button', { name: 'Fix it in chat' }))
+      expect(screen.getByLabelText('Describe a change')).toHaveValue('The test run result is not what I wanted: ')
+    })
+
+    it('opens the screen where the person tries the agent', async () => {
+      renderBuilderPageAfterBuild()
+      const card = await screen.findByRole('region', { name: 'Test run' })
+      await within(card).findByText('It worked')
+      fireEvent.click(within(card).getByRole('button', { name: 'Continue to try it' }))
+      expect(screen.getByLabelText('Current location')).toHaveTextContent(agentPath('testRun', 'maps-leads'))
+    })
+
+    it('shows a test that could not be called without breaking the builder', async () => {
+      vi.spyOn(sampleBuilderBackend, 'testRunAgent').mockRejectedValue(new BackendError('internal', 'no connection'))
+      renderBuilderPageAfterBuild()
+      expect(await screen.findByText(/The test could not run: /)).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Maps leads to WhatsApp' })).toBeInTheDocument()
+    })
   })
 })
