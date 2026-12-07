@@ -9,10 +9,24 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-07
+
+The app and Put it online run graphrt 0.12.1 (unchanged).
+
 ### Added
 
 - **Graphrt Credit, next to your own AI keys**: Connections > AI models has a new first card, "Graphrt Credit". Paste your Graphrt token and your agents and the builder pay with Graphrt credit instead of a key of your own. The card shows your balance and a Top up button, and a banner warns you on Connections and on the New agent screen when the credit runs low. With credit connected and no default chosen, new agents use it; a key you chose as the default always wins, and the app never switches between credit and your keys by itself. When a step is refused because the credit is not enough, a dialog explains it in plain words and offers Top up or "Use my own AI key"; for a very expensive step it asks you to confirm first. Nothing is active without a token, Amazon Bedrock and every other key work as before, and an agent that uses credit cannot be put online yet. See `docs/graphrt-credit.md` for what the router is expected to answer.
+- **Drop files anywhere on the New agent page, and the builder decides what each file is for**: you can drop files on the whole page, not only on the prompt box. For each file the builder picks a role: an example of the input or the output, background to read before it builds, or knowledge the agent searches when it runs. The role is shown next to the file. (#339, #342)
+- **The builder asks which account to read from** when several plugins fit a job that reads email or a calendar (Gmail, Microsoft 365, IMAP), and keeps your answer in the brief. A named provider or a single fitting plugin asks nothing. (#332)
+- **The narrative part of a deck's template map is written from the deck's own structure**: for a deck with no marks whose slides repeat per country, the text of each narrative entry goes under the overall paragraph of its country's slide. The tables of such a deck are filled from the blocks of the template workbook. (#331, #340)
+- **A second offline backup catalog key is trusted** for plugin catalogs (A36570A49E8797F7). (#337)
 - **A "Test run" before you try your own agent**: when a new agent is built, the builder runs it once on example input and shows a card in the chat with what it made, the steps it ran and any error. By default it uses sample data (shaped like the source you named: an API, WhatsApp, email, a file) and a fixture model, so no model is called and it costs nothing. "Run with real data" uses the agent's real model and the reads you trust. Anything that would send (an email, a WhatsApp message, a write to an API) is only previewed, in both modes. The card has "Continue to try it" and "Fix it in chat". When a step fails, the builder fixes it and tests again, at most twice, then shows the result as it is. The card also says how many model calls the test made. (#334)
+
+### Fixed
+
+- **A file dropped on the template cards or the margins of New agent now works**: the drop area used to be only the prompt form. (#342)
+- **More checks of a draft before the first run**, from the builder retests: a result named like a column no table has, and two result sets of many rows crossed, are sent back (#333); a table named like a result column is no false alarm, and a check the model keeps failing is given up and said to you (#336); a rule that compares a table with itself is left out and said, a deck's values point at the narrative, and a failure never asks for a file that is already attached (#335); two inputs of one workbook become one, and "no semicolons" style bans become checks (#330); rule values are checked against the data, a per-country fact needs the country key, and a deck input is kept when a template tab is read through it (#338); the language you ask for is kept in prompts, an email next to data is no mailbox, a filter that differs only in case goes back to the model, and a month cast to a date is mended (#340); a warning when a source does not match, and repair replies carry the document (#341).
+- **Security audit**: `serde_json` 1.0.157 for RUSTSEC-2026-0649. (#343)
 
 ## [0.4.3] - 2026-12-06
 
