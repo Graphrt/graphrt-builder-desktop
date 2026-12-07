@@ -43,6 +43,7 @@ mod cross_source;
 mod customer_count;
 mod data_source;
 mod deck_map;
+mod deck_narrative_map;
 mod deck_places;
 pub(crate) mod diff;
 mod draft_audit;
@@ -1019,6 +1020,9 @@ async fn draft_until_valid(
         let flow_yaml = report_output::drop_example_counters(flow_yaml);
         // A deck step whose deck has no marks and no map is checked after the run for table cells that did not change.
         let flow_yaml = deck_places::keep_guards(flow_yaml, unchanged);
+        // The narrative of each country has a place in a deck that repeats a slide per country: the app writes that rule.
+        let flow_yaml =
+            deck_narrative_map::add_narrative_map(flow_yaml, files, language::text_language(job).unwrap_or(language));
         let flow_yaml = deck_places::add_deck_guard(flow_yaml, files, language);
         // The narrative of a report is told what an entry and a title are, from the words of the request.
         let flow_yaml =

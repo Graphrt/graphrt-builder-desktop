@@ -353,6 +353,19 @@ pub(super) fn places_of(deck: &DeckFacts) -> String {
     parts.join("; ")
 }
 
+/// The tables of the deck, one line per layout: its header and its row names.
+pub(super) fn table_layouts(deck: &DeckFacts) -> Vec<String> {
+    let mut layouts: Vec<String> = Vec::new();
+    for table in deck.slides.iter().flat_map(|slide| &slide.tables) {
+        let header = table.cells.first().map(|row| row.join(" | ")).unwrap_or_default();
+        let layout = format!("a table with the header {header} and the rows {}", table.row_labels().join(", "));
+        if !layouts.contains(&layout) {
+            layouts.push(layout);
+        }
+    }
+    layouts
+}
+
 /// The numbers the draft's SQL steps give, as `fact (field, field)`, for asking which goes where.
 pub(super) fn numbers_of(flow_yaml: &str) -> Vec<String> {
     let Ok(document) = serde_saphyr::from_str::<Json>(flow_yaml) else { return Vec::new() };
