@@ -18,14 +18,9 @@ use crate::storage::Database;
 
 const KEY_OPEN_AT_LOGIN: &str = "app.open_at_login";
 const KEY_SHOW_IN_MENU_BAR: &str = "app.show_in_menu_bar";
-const KEY_NOTIFY_ON_APPROVAL: &str = "app.notify_on_approval";
-const KEY_NOTIFY_ON_FAILURE: &str = "app.notify_on_failure";
 const KEY_KEEP_AWAKE: &str = "app.keep_awake_while_running";
 const KEY_KEEP_AWAKE_ONLY_ON_POWER: &str = "app.keep_awake_only_on_power";
 const KEY_MISSED_RUN_POLICY: &str = "app.missed_run_default_policy";
-const KEY_NOTIFY_ON_CHAT_HANDOFF: &str = "app.notify_on_chat_handoff";
-const KEY_NOTIFY_DAILY_SUMMARY: &str = "app.notify_daily_summary";
-const KEY_NOTIFY_ON_UPDATE: &str = "app.notify_on_update";
 const KEY_RUN_HISTORY_RETENTION_DAYS: &str = "app.run_history_retention_days";
 const KEY_AUTO_DOWNLOAD_UPDATES: &str = "app.auto_download_updates";
 const KEY_AUTO_UPDATE_PLUGINS: &str = "app.auto_update_plugins";
@@ -51,22 +46,12 @@ pub struct AppSettings {
     /// Show the menu bar (macOS) / system tray icon. On Windows and Linux closing the window
     /// quits the app when this is off, since nothing would bring it back.
     pub show_in_menu_bar: bool,
-    /// Notify when a run pauses and waits for the user's approval.
-    pub notify_on_approval: bool,
-    /// Notify when a run fails.
-    pub notify_on_failure: bool,
     /// Keep the computer from sleeping while a run is active (see `keep_awake`).
     pub keep_awake_while_running: bool,
     /// Keep awake only while on AC power; on battery the computer sleeps as usual.
     pub keep_awake_only_on_power: bool,
     /// Policy the schedule dialog proposes for new schedules.
     pub missed_run_default_policy: MissedRunPolicy,
-    /// Notify when a chatbot hands a customer conversation over (`waiting_for_you`).
-    pub notify_on_chat_handoff: bool,
-    /// One notification at 18:00 summarizing the runs of the last 24 hours.
-    pub notify_daily_summary: bool,
-    /// Notify when a new graphrt version is found (automatic download off) or is ready to install.
-    pub notify_on_update: bool,
     /// Days the event logs (step-by-step history) of finished runs are kept;
     /// `None` keeps them forever. Applied at start-up and when changed.
     pub run_history_retention_days: Option<u32>,
@@ -95,14 +80,9 @@ impl Default for AppSettings {
         Self {
             open_at_login: false,
             show_in_menu_bar: true,
-            notify_on_approval: true,
-            notify_on_failure: true,
             keep_awake_while_running: true,
             keep_awake_only_on_power: true,
             missed_run_default_policy: MissedRunPolicy::RunOnce,
-            notify_on_chat_handoff: false,
-            notify_daily_summary: false,
-            notify_on_update: true,
             run_history_retention_days: Some(DEFAULT_RUN_HISTORY_RETENTION_DAYS),
             auto_download_updates: true,
             auto_update_plugins: true,
@@ -123,14 +103,9 @@ impl AppSettings {
         Ok(Self {
             open_at_login: read_flag(db, KEY_OPEN_AT_LOGIN, defaults.open_at_login)?,
             show_in_menu_bar: read_flag(db, KEY_SHOW_IN_MENU_BAR, defaults.show_in_menu_bar)?,
-            notify_on_approval: read_flag(db, KEY_NOTIFY_ON_APPROVAL, defaults.notify_on_approval)?,
-            notify_on_failure: read_flag(db, KEY_NOTIFY_ON_FAILURE, defaults.notify_on_failure)?,
             keep_awake_while_running: read_flag(db, KEY_KEEP_AWAKE, defaults.keep_awake_while_running)?,
             keep_awake_only_on_power: read_flag(db, KEY_KEEP_AWAKE_ONLY_ON_POWER, defaults.keep_awake_only_on_power)?,
             missed_run_default_policy: read_policy(db, defaults.missed_run_default_policy)?,
-            notify_on_chat_handoff: read_flag(db, KEY_NOTIFY_ON_CHAT_HANDOFF, defaults.notify_on_chat_handoff)?,
-            notify_daily_summary: read_flag(db, KEY_NOTIFY_DAILY_SUMMARY, defaults.notify_daily_summary)?,
-            notify_on_update: read_flag(db, KEY_NOTIFY_ON_UPDATE, defaults.notify_on_update)?,
             run_history_retention_days: read_retention(db, defaults.run_history_retention_days)?,
             auto_download_updates: read_flag(db, KEY_AUTO_DOWNLOAD_UPDATES, defaults.auto_download_updates)?,
             auto_update_plugins: read_flag(db, KEY_AUTO_UPDATE_PLUGINS, defaults.auto_update_plugins)?,
@@ -163,13 +138,8 @@ impl AppSettings {
         let flags = [
             (KEY_OPEN_AT_LOGIN, self.open_at_login),
             (KEY_SHOW_IN_MENU_BAR, self.show_in_menu_bar),
-            (KEY_NOTIFY_ON_APPROVAL, self.notify_on_approval),
-            (KEY_NOTIFY_ON_FAILURE, self.notify_on_failure),
             (KEY_KEEP_AWAKE, self.keep_awake_while_running),
             (KEY_KEEP_AWAKE_ONLY_ON_POWER, self.keep_awake_only_on_power),
-            (KEY_NOTIFY_ON_CHAT_HANDOFF, self.notify_on_chat_handoff),
-            (KEY_NOTIFY_DAILY_SUMMARY, self.notify_daily_summary),
-            (KEY_NOTIFY_ON_UPDATE, self.notify_on_update),
             (KEY_AUTO_DOWNLOAD_UPDATES, self.auto_download_updates),
             (KEY_AUTO_UPDATE_PLUGINS, self.auto_update_plugins),
             (KEY_DEVELOPER_MODE, self.developer_mode),
@@ -265,7 +235,7 @@ mod tests {
         assert_eq!(settings, AppSettings::default());
         assert!(settings.plugin_search_enabled, "the marketplace search is on until the person turns it off");
         assert!(!settings.open_at_login);
-        assert!(settings.show_in_menu_bar && settings.notify_on_approval && settings.notify_on_failure);
+        assert!(settings.show_in_menu_bar);
         assert_eq!(settings.missed_run_default_policy, MissedRunPolicy::RunOnce);
     }
 
@@ -275,14 +245,9 @@ mod tests {
         let changed = AppSettings {
             open_at_login: true,
             show_in_menu_bar: false,
-            notify_on_approval: false,
-            notify_on_failure: true,
             keep_awake_while_running: false,
             keep_awake_only_on_power: false,
             missed_run_default_policy: MissedRunPolicy::Skip,
-            notify_on_chat_handoff: true,
-            notify_daily_summary: true,
-            notify_on_update: false,
             run_history_retention_days: None,
             auto_download_updates: false,
             auto_update_plugins: false,
@@ -302,7 +267,6 @@ mod tests {
     fn new_fields_have_defaults_and_zero_retention_is_rejected() {
         let database = test_database();
         let settings = AppSettings::load(&database).unwrap();
-        assert!(!settings.notify_on_chat_handoff && !settings.notify_daily_summary);
         assert_eq!(settings.run_history_retention_days, Some(DEFAULT_RUN_HISTORY_RETENTION_DAYS));
         let zero = AppSettings { run_history_retention_days: Some(0), ..AppSettings::default() };
         assert!(matches!(zero.save(&database), Err(crate::error::AppError::InvalidInput(_))));
@@ -313,7 +277,7 @@ mod tests {
     #[test]
     fn an_older_frontend_without_the_new_fields_still_deserializes() {
         let settings: AppSettings = serde_json::from_value(serde_json::json!({
-            "openAtLogin": true, "showInMenuBar": true, "notifyOnApproval": true, "notifyOnFailure": true,
+            "openAtLogin": true, "showInMenuBar": true, "notifyOnApproval": true, "notifyOnFailure": true, // older frontends still send these
             "keepAwakeWhileRunning": true, "keepAwakeOnlyOnPower": true, "missedRunDefaultPolicy": "skip"
         }))
         .unwrap();
@@ -333,7 +297,7 @@ mod tests {
     #[test]
     fn settings_round_trip_again() {
         let database = test_database();
-        let changed = AppSettings { notify_daily_summary: true, ..AppSettings::default() };
+        let changed = AppSettings { auto_update_plugins: false, ..AppSettings::default() };
         changed.save(&database).unwrap();
         assert_eq!(AppSettings::load(&database).unwrap(), changed);
     }
@@ -345,15 +309,6 @@ mod tests {
         let manual = AppSettings { auto_download_updates: false, ..AppSettings::default() };
         manual.save(&database).unwrap();
         assert!(!AppSettings::load(&database).unwrap().auto_download_updates);
-    }
-
-    #[test]
-    fn new_versions_are_notified_until_switched_off() {
-        let database = test_database();
-        assert!(AppSettings::load(&database).unwrap().notify_on_update);
-        let quiet = AppSettings { notify_on_update: false, ..AppSettings::default() };
-        quiet.save(&database).unwrap();
-        assert!(!AppSettings::load(&database).unwrap().notify_on_update);
     }
 
     #[test]
@@ -406,7 +361,6 @@ mod tests {
         assert_eq!(json["openAtLogin"], false);
         assert_eq!(json["missedRunDefaultPolicy"], "run_once");
         assert_eq!(json["runHistoryRetentionDays"], 30);
-        assert_eq!(json["notifyDailySummary"], false);
         assert_eq!(json["autoDownloadUpdates"], true);
     }
 }

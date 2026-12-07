@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Added
+
+- **One notification center, the bell**: a bell next to the logo in the sidebar shows how many notifications you have not read. Click it for the list (newest first), click a row to open what it is about (the run, the agent, Put it online, Connections...), "Mark all as read" and "Clear read" tidy it. It collects what used to be spread over toasts, system notifications and logs: a run finished, failed or waits for your approval, a chatbot hands a customer chat over, a teammate changed an agent you share, a knowledge base is ready or could not be read, Graphrt credit is low or used up (told once per episode, also while no screen shows the balance), an agent went online or could not, a plugin was installed or broke, a new graphrt version, and the daily summary. Settings > Notifications has one row per kind with two switches: "In graphrt" (the bell) and "System notification" (the operating system's), plus "Send a test notification". Defaults: everything is in the bell; approvals, failures, credit, updates, deploys and problems also reach you outside the app. The older switches (approval, failure, chat, daily summary, update) keep what you chose until you change a row. In Graphrt Studio the same bell and settings work in the browser, with "Notifications on this browser" for push (needs the server to have a push key).
+
 ## [0.4.4] - 2026-12-07
 
 The app and Put it online run graphrt 0.12.1 (unchanged).

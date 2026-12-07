@@ -1,4 +1,4 @@
-import type { Host, ProgressChannel } from './types'
+import type { Host, HostPush, ProgressChannel, PushState } from './types'
 import { csrfToken, lastStudioSession, refreshStudioSession, reportStudioSignedOut } from './webSession'
 
 /**
@@ -183,6 +183,75 @@ function lastSegment(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path
 }
 
+// ── Browser push ──
+
+/** The service worker that shows pushes (`public/push-sw.js`). */
+const pushWorkerPath = '/push-sw.js'
+
+/** A push key is sent as URL-safe base64; the browser wants bytes. */
+function keyBytes(base64Url: string): Uint8Array<ArrayBuffer> {
+  const padded = base64Url.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(base64Url.length / 4) * 4, '=')
+  const raw = atob(padded)
+  const bytes = new Uint8Array(new ArrayBuffer(raw.length))
+  for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index)
+  return bytes
+}
+
+async function serverPushKey(): Promise<string | null> {
+  try {
+    const body = await send('/push/key', { method: 'GET', headers: { Accept: 'application/json' } })
+    return isRecord(body) && typeof body.publicKey === 'string' && body.publicKey.length > 0 ? body.publicKey : null
+  } catch {
+    return null
+  }
+}
+
+function isPushSupported(): boolean {
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+}
+
+async function currentSubscription(): Promise<PushSubscription | null> {
+  const registration = await navigator.serviceWorker.getRegistration(pushWorkerPath)
+  return registration ? registration.pushManager.getSubscription() : null
+}
+
+const webPush: HostPush = {
+  async state(): Promise<PushState> {
+    if (!isPushSupported()) return 'unsupported'
+    if (!window.isSecureContext) return 'insecure'
+    if (Notification.permission === 'denied') return 'blocked'
+    if ((await currentSubscription()) !== null) return 'on'
+    return (await serverPushKey()) === null ? 'server_off' : 'off'
+  },
+
+  async enable(): Promise<void> {
+    const publicKey = await serverPushKey()
+    if (publicKey === null) throw new Error('push is not set up on this server')
+    if ((await Notification.requestPermission()) !== 'granted') throw new Error('the browser did not allow notifications')
+    const registration = await navigator.serviceWorker.register(pushWorkerPath)
+    await navigator.serviceWorker.ready
+    const subscription =
+      (await registration.pushManager.getSubscription()) ??
+      (await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) }))
+    await send('/push/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(subscription.toJSON()),
+    })
+  },
+
+  async disable(): Promise<void> {
+    const subscription = await currentSubscription()
+    if (!subscription) return
+    await send('/push/unsubscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ endpoint: subscription.endpoint }),
+    })
+    await subscription.unsubscribe()
+  },
+}
+
 export const webHost: Host = {
   kind: 'web',
   capabilities: {
@@ -287,4 +356,5 @@ export const webHost: Host = {
       window.location.reload()
     },
   },
+  push: webPush,
 }

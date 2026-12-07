@@ -6,6 +6,7 @@ use crate::error::AppResult;
 /// Every table, children before parents so no foreign key blocks a delete.
 /// A test checks that every table in the schema is listed here.
 const DELETE_ALL_DATA_SQL: &str = "
+    DELETE FROM notifications;
     DELETE FROM run_events;
     DELETE FROM run_inputs;
     DELETE FROM runs;

@@ -37,6 +37,7 @@ import { projects } from './locales/projects'
 import { studio } from './locales/studio'
 import { admin } from './locales/admin'
 import { graphrtCredit } from './locales/graphrtCredit'
+import { notifications } from './locales/notifications'
 
 /**
  * Every dictionary of the app, by language. Add an area by importing its `defineMessages` pair
@@ -81,6 +82,7 @@ const english = {
   studio: studio.en,
   admin: admin.en,
   graphrtCredit: graphrtCredit.en,
+  notifications: notifications.en,
 }
 
 export type Messages = Translation<typeof english>
@@ -124,6 +126,7 @@ const indonesian: Messages = {
   studio: studio.id,
   admin: admin.id,
   graphrtCredit: graphrtCredit.id,
+  notifications: notifications.id,
 }
 
 export const dictionaries: Record<Locale, Messages> = { en: english, id: indonesian }

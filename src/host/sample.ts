@@ -70,4 +70,5 @@ export const sampleHost: Host = {
       throw unavailable('Restarting the app')
     },
   },
+  push: null,
 }

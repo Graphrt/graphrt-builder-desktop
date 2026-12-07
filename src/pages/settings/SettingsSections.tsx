@@ -298,46 +298,6 @@ export function GeneralSection({ settingsValues, updateSetting }: SectionProps &
   )
 }
 
-/** Notifications group: which events show a system notification (all stored by the backend). */
-export function NotificationsSection({ appSettings, updateAppSetting }: AppSettingsSectionProps) {
-  const t = useT().settings
-  return (
-    <SettingsGroup headingId="settings-notifications-heading" title={t.notifications}>
-      <ToggleRow
-        title={t.notifyApproval}
-        description={t.notifyApprovalHint}
-        isChecked={appSettings.notifyOnApproval}
-        onToggle={(isChecked) => void updateAppSetting('notifyOnApproval', isChecked)}
-      />
-      <ToggleRow
-        title={t.notifyFailure}
-        description={t.notifyFailureHint}
-        isChecked={appSettings.notifyOnFailure}
-        onToggle={(isChecked) => void updateAppSetting('notifyOnFailure', isChecked)}
-      />
-      <ToggleRow
-        title={t.notifyChat}
-        description={t.notifyChatHint}
-        isChecked={appSettings.notifyOnChatHandoff}
-        onToggle={(isChecked) => void updateAppSetting('notifyOnChatHandoff', isChecked)}
-      />
-      <ToggleRow
-        title={t.notifyDaily}
-        description={t.notifyDailyHint}
-        isChecked={appSettings.notifyDailySummary}
-        onToggle={(isChecked) => void updateAppSetting('notifyDailySummary', isChecked)}
-      />
-      <ToggleRow
-        title={t.notifyUpdate}
-        description={t.notifyUpdateHint}
-        isChecked={appSettings.notifyOnUpdate}
-        onToggle={(isChecked) => void updateAppSetting('notifyOnUpdate', isChecked)}
-        hasDivider={false}
-      />
-    </SettingsGroup>
-  )
-}
-
 /** "Show the tour again", when the app's tour provider is there (hidden otherwise). */
 function TourRow() {
   const t = useT().settings
