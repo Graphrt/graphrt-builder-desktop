@@ -46,6 +46,9 @@ pub(super) fn tidy(flow_yaml: String) -> String {
         if kind == "duckdb.query" {
             mended += keep_hashed_columns_once(fields);
         }
+        if kind == "pptx-template.fill" {
+            mended += report_unchanged_texts(&kind, fields);
+        }
     }
     if mended == 0 {
         return flow_yaml;
@@ -60,6 +63,22 @@ pub(super) fn tidy(flow_yaml: String) -> String {
             flow_yaml
         }
     }
+}
+
+/// A deck fill that does not say whether to flag the texts it leaves as the template has them gets
+/// `report_unchanged: true` when the catalog's plugin has the option (pptx-template 0.4.0): a deck
+/// filled from last month's keeps every text nothing reaches, and the run said nothing about it.
+fn report_unchanged_texts(kind: &str, fields: &mut serde_json::Map<String, serde_json::Value>) -> usize {
+    if fields.contains_key("report_unchanged") {
+        return 0;
+    }
+    let offered = crate::plugins::catalog_config_schema(kind)
+        .is_some_and(|schema| schema.pointer("/properties/report_unchanged").is_some());
+    if !offered {
+        return 0;
+    }
+    fields.insert("report_unchanged".to_owned(), serde_json::Value::Bool(true));
+    1
 }
 
 /// Replaces values that match one of a field's `enum` choices but for case or a plural `s`, and
@@ -496,6 +515,22 @@ graph:
         assert_eq!(personal_columns_problem(&tidied, &[]), None, "{tidied}");
         assert!(tidied.contains("telephone"), "{tidied}");
         assert_eq!(tidied.matches("customer_email").count() + tidied.matches("Customer_Email").count(), 1, "{tidied}");
+    }
+
+    #[tokio::test]
+    async fn a_deck_fill_reports_the_texts_it_leaves_when_the_catalog_has_the_option() {
+        let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+        crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(crate::plugins::tests::report_catalog())));
+        let fill = "graph:\n  nodes:\n    - id: fill\n      type: pptx-template.fill\n      template: uploads/a.pptx\n";
+
+        let tidied = tidy(fill.to_owned());
+        let kept = tidy(format!("{fill}      report_unchanged: false\n"));
+        crate::plugins::active::publish_catalog(None);
+        let without_catalog = tidy(fill.to_owned());
+
+        assert!(tidied.contains("report_unchanged: true"), "{tidied}");
+        assert!(kept.contains("report_unchanged: false") && !kept.contains("report_unchanged: true"), "{kept}");
+        assert!(!without_catalog.contains("report_unchanged"), "{without_catalog}");
     }
 
     #[tokio::test]

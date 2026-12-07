@@ -38,6 +38,12 @@ pub(super) const MONEY_NAME: &str = "money_name";
 /// Texts of a deck the map leaves as the template has them, with last month's period or figures ([`super::deck_stale`]).
 pub(super) const DECK_STALE: &str = "deck_stale";
 
+/// A `file` input read by a step that takes another kind of file ([`super::input_kinds`]).
+pub(super) const INPUT_KIND: &str = "input_kind";
+
+/// A brand filter with a text the column never holds ([`super::period_scope`]).
+pub(super) const BRAND_VALUES: &str = "brand_values";
+
 /// Each waivable check, the words its message always has, and what the person is told.
 const WAIVERS: &[(&str, &str)] = &[
     (TABLE_AS_COLUMN, "is read as a column, but"),
@@ -52,12 +58,14 @@ const WAIVERS: &[(&str, &str)] = &[
     (MONEY_SUM, "the markets of the file use different currencies"),
     (MONEY_NAME, "do not share a currency"),
     (DECK_STALE, "keep last month's text or figures"),
+    (BRAND_VALUES, "which is not a value of that column in the attached file"),
+    (INPUT_KIND, "A step reads a file of another kind than the input is"),
 ];
 
 /// Whether a check is about what the numbers cover and not about a draft that breaks: it is sent back
 /// once and then given up, whatever else the next problem says.
 pub(super) fn is_soft(key: &str) -> bool {
-    matches!(key, PERIOD | BRANDS | MONEY_SUM | MONEY_NAME | DECK_STALE)
+    matches!(key, PERIOD | BRANDS | MONEY_SUM | MONEY_NAME | DECK_STALE | INPUT_KIND | BRAND_VALUES)
 }
 
 /// The checks whose message is in `problem` and that are not waived yet.
@@ -114,6 +122,14 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
         MONEY_NAME => {
             ("angka uang diberi nama tanpa mata uangnya", "amounts of money are named without their currency")
         }
+        BRAND_VALUES => (
+            "filter brand atau toko memakai teks yang tidak ada di kolomnya, jadi angkanya bisa kosong",
+            "a brand or store filter uses a text its column never holds, so its numbers can be empty",
+        ),
+        INPUT_KIND => (
+            "sebuah input file dibaca langkah yang mengambil jenis file lain, jadi run bisa berhenti di awal",
+            "a file input is read by a step that takes another kind of file, so the run can stop at its start",
+        ),
         DECK_STALE => {
             let slides = slides_in(problem);
             return match language {

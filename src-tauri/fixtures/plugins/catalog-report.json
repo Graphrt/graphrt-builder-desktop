@@ -596,6 +596,11 @@
               ],
               "default": "error",
               "description": "When a deck named `output_name` is already there: error (keep it; the default) or overwrite (replace it; workflow nodes only, never the template)"
+            },
+            "report_unchanged": {
+              "type": "boolean",
+              "default": false,
+              "description": "Flag every text of the template that the fill left as it was and that names a month, a year or figures (they are last month's). Off by default"
             }
           },
           "required": [
