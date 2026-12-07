@@ -26,6 +26,7 @@ export function CreditRefusalDialog({ refusal, onClose }: CreditRefusalDialogPro
   const [isConfirmed, setIsConfirmed] = useState(false)
   const [isWorking, setIsWorking] = useState(false)
   const isConfirmation = refusal.reason === 'confirm_required'
+  const isMemberCap = refusal.reason === 'member_cap_exceeded'
 
   async function run(action: () => Promise<void>, failure: (reason: string) => string) {
     setIsWorking(true)
@@ -45,7 +46,7 @@ export function CreditRefusalDialog({ refusal, onClose }: CreditRefusalDialogPro
         {isConfirmed ? t.close : t.cancel}
       </Button>
       {!isConfirmed && (
-        <Button disabled={isWorking} onClick={() => void run(async () => { await confirmGraphrtCreditStep(); setIsConfirmed(true) }, t.couldNotConfirm)}>
+        <Button disabled={isWorking} onClick={() => void run(async () => { await confirmGraphrtCreditStep(refusal.confirmToken ?? null); setIsConfirmed(true) }, t.couldNotConfirm)}>
           {t.confirmContinue}
         </Button>
       )}
@@ -64,16 +65,18 @@ export function CreditRefusalDialog({ refusal, onClose }: CreditRefusalDialogPro
       >
         {t.useOwnKey}
       </Button>
-      <Button disabled={isWorking} onClick={() => void run(openGraphrtTopUpPage, (reason) => reason)}>
-        {t.topUp}
-      </Button>
+      {!isMemberCap && (
+        <Button disabled={isWorking} onClick={() => void run(openGraphrtTopUpPage, (reason) => reason)}>
+          {t.topUp}
+        </Button>
+      )}
     </>
   )
 
   return (
-    <DeployDialog title={isConfirmation ? t.confirmTitle : t.insufficientTitle} onClose={onClose} footer={footer}>
+    <DeployDialog title={isConfirmation ? t.confirmTitle : isMemberCap ? t.memberCapTitle : t.insufficientTitle} onClose={onClose} footer={footer}>
       <div className="flex flex-col gap-3 text-[14px] leading-normal text-body">
-        <p className="m-0">{isConfirmed ? t.confirmDone : isConfirmation ? t.confirmBody : t.insufficientBody}</p>
+        <p className="m-0">{isConfirmed ? t.confirmDone : isConfirmation ? t.confirmBody : isMemberCap ? t.memberCapBody : t.insufficientBody}</p>
         {!isConfirmation && <p className="m-0 text-[13px] text-muted">{t.useOwnKeyHint}</p>}
         {refusal.detail && (
           <p className="m-0 break-words rounded-[10px] bg-canvas px-3 py-2 text-[13px] text-ink-2">

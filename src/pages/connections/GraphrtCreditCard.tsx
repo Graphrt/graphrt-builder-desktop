@@ -33,7 +33,8 @@ export function GraphrtCreditCard({ connection, balance, isBalanceLoading, isMak
     : isBalanceLoading
       ? t.balanceLoading
       : t.balanceUnavailable
-  const shown: ModelConnection = { ...connection, connectedDescription: balanceText, connectedLabel: balance?.low ? t.lowBadge : connection.connectedLabel }
+  const description = balance && !balance.canUse ? `${balanceText}. ${t.viewerCannotUse}` : balanceText
+  const shown: ModelConnection = { ...connection, connectedDescription: description, connectedLabel: balance?.low ? t.lowBadge : connection.connectedLabel }
 
   async function topUp() {
     setTopUpProblem(null)
