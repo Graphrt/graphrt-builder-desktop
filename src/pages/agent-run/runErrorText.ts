@@ -1,4 +1,4 @@
-import { messages } from '@/i18n'
+import { getLocale, messages } from '@/i18n'
 import { localizedRecord } from '@/i18n/localized'
 import { explainErrorKind, type ErrorHelp } from '@/lib/errorHelp'
 /**
@@ -85,6 +85,9 @@ export function humanizeRunError(rawError: string, stepDetail: string | null = n
   const host = extractErrorHost(rawError, stepDetail)
   const help = explainErrorKind(errorType)
   // A known network or HTTP problem names the host, so it beats the kind's general sentence.
-  const summary = describeKnownProblem(rawError, host) ?? help?.headline ?? capitalize(message || messages().agentRun.somethingWentWrong)
+  // The raw text is English (graphrt and plugins write it), so outside English it is not the headline:
+  // a plain sentence in the app's language says it, and the raw text stays in `raw` for the details.
+  const unexplained = getLocale() === 'en' ? capitalize(message || messages().agentRun.somethingWentWrong) : messages().agentRun.somethingWentWrong
+  const summary = describeKnownProblem(rawError, host) ?? help?.headline ?? unexplained
   return { summary, raw: rawError, itemIndex, help }
 }

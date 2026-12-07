@@ -289,6 +289,18 @@ describe('run error text', () => {
     )
     expect(humanizeRunError('something new', null, 'brand_new_kind')).toMatchObject({ summary: 'Something new', help: null })
   })
+
+  it('does not put an English message from the runtime in the headline outside English, but keeps it as the raw text', () => {
+    setLocale('id')
+    try {
+      const unknown = humanizeRunError('Could not reach the sales sheet: the address does not exist')
+      expect(unknown).toMatchObject({ summary: 'Ada yang tidak beres', raw: 'Could not reach the sales sheet: the address does not exist' })
+      // A kind or a known network problem still gets its own translated sentence.
+      expect(humanizeRunError('whatever', null, 'model_quota').summary).toBe('Kredit akun model AI habis')
+    } finally {
+      setLocale('en')
+    }
+  })
 })
 
 describe('run header and value summaries', () => {
