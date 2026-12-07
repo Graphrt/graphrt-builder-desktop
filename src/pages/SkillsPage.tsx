@@ -1,5 +1,5 @@
 import { useSearchParams } from 'react-router-dom'
-import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
+import { AppShell, CapabilitiesTabs, PageFrame, PageTitleBlock } from '@/components/layout'
 import { Icon, LinkButton, PillTabBadge, pillTabClassNames } from '@/components/ui'
 import { useSkillInventory, type SkillInventory } from '@/hooks/useSkills'
 import { describeError } from '@/lib/agentDisplay'
@@ -78,6 +78,7 @@ export function SkillsPage() {
   return (
     <AppShell activeNav="skills">
       <PageFrame>
+        <CapabilitiesTabs active="skills" />
         <PageTitleBlock
           title={t.title}
           subtitle={t.subtitle}

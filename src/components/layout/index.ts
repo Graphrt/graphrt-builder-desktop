@@ -3,3 +3,4 @@ export { Sidebar, type SidebarProps, type SidebarAgentsState, type MainNavKey } 
 export { splitPaneMainClassName, splitPaneColumnClassName, splitPaneScrollClassName } from './splitPane'
 export { PageFrame, PageTitleBlock, pageFramePaddingClassName, pageTitleClassName } from './PageFrame'
 export { ScreenLoading } from './ScreenLoading'
+export { CapabilitiesTabs } from './CapabilitiesTabs'

@@ -10,7 +10,8 @@ import { useWaitingRuns } from '@/hooks/useWaitingApprovals'
 import { usePluginUpdateData } from '@/hooks/usePluginUpdates'
 import { useRunnerStatus, type RunnerStatusFacts } from '@/hooks/useRunnerStatus'
 import { getKindLabel, getProviderName, getStatusDotTone } from '@/lib/agentDisplay'
-import { adminTabPath, agentOpenPath, agentPath, connectionsTabPath, routePaths } from '@/routes'
+import { isCapabilityKey } from '@/lib/capabilities'
+import { adminTabPath, agentOpenPath, agentPath, capabilitiesPath, connectionsTabPath, routePaths } from '@/routes'
 import { useAdminAccess } from '@/hooks/useAdminAccess'
 import { useCanChange } from '@/hooks/useCanChange'
 import { messages, useT } from '@/i18n'
@@ -40,22 +41,19 @@ export interface SidebarProps {
   inboxCount?: number
 }
 
-type PrimaryNavKey = 'home' | 'inbox' | 'runs' | 'schedule' | 'knowledge' | 'skills' | 'plugins'
+type PrimaryNavKey = 'home' | 'inbox' | 'runs' | 'schedule' | 'capabilities'
 
 const primaryNavItems: Array<{ key: PrimaryNavKey; path: string; icon: IconName }> = [
   { key: 'home', path: routePaths.home, icon: 'home' },
   { key: 'inbox', path: routePaths.inbox, icon: 'inbox' },
   { key: 'runs', path: routePaths.runs, icon: 'activity' },
   { key: 'schedule', path: routePaths.scheduler, icon: 'calendar' },
-  { key: 'knowledge', path: routePaths.knowledge, icon: 'book' },
-  { key: 'plugins', path: routePaths.plugins, icon: 'puzzle' },
-  { key: 'skills', path: routePaths.skills, icon: 'lightbulb' },
+  { key: 'capabilities', path: capabilitiesPath, icon: 'puzzle' },
 ]
 
-/** Schedules run on the person's computer and Studio's editor sleeps when idle; knowledge comes to Studio later. */
+/** Schedules run on the person's computer and Studio's editor sleeps when idle. */
 function isPrimaryNavItemShown(key: PrimaryNavKey): boolean {
   if (key === 'schedule') return hostCan('backgroundRunner')
-  if (key === 'knowledge') return hostCan('knowledgeBases')
   return true
 }
 
@@ -240,17 +238,21 @@ export function Sidebar({ activeNav, agents = { kind: 'list' }, runnerStatus, in
         </span>
       )}
       <div className="flex flex-col gap-0.5">
-        {primaryNavItems.filter((item) => isPrimaryNavItemShown(item.key)).map((item) => (
-          <Link key={item.key} to={item.path} aria-current={activeNav === item.key ? 'page' : undefined} className={navLinkClassNames(activeNav === item.key)}>
-            <NavLabel icon={item.icon} label={t[item.key]} isActive={activeNav === item.key} />
-            {item.key === 'plugins' && <PluginUpdateBadge />}
+        {primaryNavItems.filter((item) => isPrimaryNavItemShown(item.key)).map((item) => {
+          // Connections, Plugins, Skills and Knowledge are the tabs of Capabilities.
+          const isActive = item.key === 'capabilities' ? isCapabilityKey(activeNav) : activeNav === item.key
+          return (
+          <Link key={item.key} to={item.path} aria-current={isActive ? 'page' : undefined} className={navLinkClassNames(isActive)}>
+            <NavLabel icon={item.icon} label={t[item.key]} isActive={isActive} />
+            {item.key === 'capabilities' && <PluginUpdateBadge />}
             {item.key === 'inbox' && waitingCount > 0 && (
               <span className="box-border flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-soft px-1.5 text-[11px] font-semibold text-amber-strong">
                 {waitingCount}
               </span>
             )}
           </Link>
-        ))}
+          )
+        })}
       </div>
       <div className="flex flex-col gap-0.5">
         <span className="px-2.5 pb-1 text-[12px] font-medium text-muted">{t.agents}</span>
@@ -264,9 +266,6 @@ export function Sidebar({ activeNav, agents = { kind: 'list' }, runnerStatus, in
           </span>
           {hasRealBackend() ? <DesktopRunnerStatusLine /> : <span className="text-[12px] text-muted">{runnerStatus ?? t.previewRunnerStatus}</span>}
         </div>
-        <Link to={connectionsTabPath('models')} aria-current={activeNav === 'connections' ? 'page' : undefined} className={navLinkClassNames(activeNav === 'connections')}>
-          <NavLabel icon="plug" label={t.connections} isActive={activeNav === 'connections'} />
-        </Link>
         <AdminNavLink isActive={activeNav === 'admin'} />
         <Link to={routePaths.settings} aria-current={activeNav === 'settings' ? 'page' : undefined} className={navLinkClassNames(activeNav === 'settings')}>
           <NavLabel icon="settings" label={t.settings} isActive={activeNav === 'settings'} />

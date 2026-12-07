@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
+import { AppShell, CapabilitiesTabs, PageFrame, PageTitleBlock } from '@/components/layout'
 import { Button, Icon } from '@/components/ui'
 import { addKnowledgeSource, createKnowledgeBase, isWebLink } from '@/api/knowledge'
 import { FileDropZone } from '@/components/fileDrop'
@@ -121,6 +121,7 @@ export function KnowledgePage() {
   return (
     <AppShell activeNav="knowledge" agents={{ kind: 'list' }}>
       <PageFrame>
+        <CapabilitiesTabs active="knowledge" />
         <PageTitleBlock title={t.title} subtitle={t.subtitle} />
 
         {actionError && (
