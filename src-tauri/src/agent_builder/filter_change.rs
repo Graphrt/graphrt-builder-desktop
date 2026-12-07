@@ -272,6 +272,22 @@ fn unknown_values(fresh: &[Restriction], names: &[String], paths: &[String]) -> 
             })
             .find_map(|path| file_structure::column_values(Path::new(path.trim()), &restriction.column));
         let Some(ColumnValues::Few(values)) = found else { continue };
+        // DuckDB compares text exactly: `'id'` matches nothing in a column that holds `ID`.
+        let miscased: Vec<(&String, &String)> = restriction
+            .values
+            .iter()
+            .filter(|value| !values.iter().any(|known| known == value.trim()))
+            .filter_map(|value| {
+                values.iter().find(|known| known.eq_ignore_ascii_case(value.trim())).map(|known| (value, known))
+            })
+            .collect();
+        for (value, known) in &miscased {
+            problems.push(format!(
+                "`'{value}'` is not written like the value `'{known}'` of the column `{}` in the example file, and \
+                 the comparison is case sensitive, so the filter would match nothing for it: compare with `'{known}'`",
+                restriction.column
+            ));
+        }
         let unknown: Vec<&String> = restriction
             .values
             .iter()
@@ -466,8 +482,12 @@ mod tests {
         let unknown = flow("SELECT 1 FROM tx WHERE Country IN ('Vietnam')");
         let problem = check(&unknown, None, None, &files, &paths).await.unwrap();
         assert!(problem.contains("reply `No change:` and ask once"), "{problem}");
-        let known = flow("SELECT 1 FROM tx WHERE country IN ('ph', 'ID')");
+        let known = flow("SELECT 1 FROM tx WHERE country IN ('PH', 'ID')");
         assert_eq!(check(&known, None, None, &files, &paths).await, None);
+        // The same codes written in lower case match nothing: the comparison is exact.
+        let lower = flow("SELECT 1 FROM tx WHERE country IN ('ph', 'ID')");
+        let problem = check(&lower, None, None, &files, &paths).await.unwrap();
+        assert!(problem.contains("case sensitive") && problem.contains("compare with `'PH'`"), "{problem}");
         assert_eq!(check(&unknown, None, None, &files, &[]).await, None, "no file to look at");
     }
 
