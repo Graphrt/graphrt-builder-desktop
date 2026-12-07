@@ -98,3 +98,22 @@ async fn a_request_that_names_a_brand_is_not_asked_which_brands() {
 
     assert!(!reply.contains("has 4 values"), "{reply}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_to_an_agent_that_already_had_the_problem_is_not_sent_back_and_does_not_tell_it_again() {
+    let (_mock, agent, first_reply, db) =
+        build(vec![draft(UNFILTERED); 5], "Monthly orders per country from my CSV").await;
+    assert!(first_reply.contains("One check did not pass in step `numbers`"), "{first_reply}");
+    let _catalog = PublishedCatalog::publish().await;
+    let changed = draft(&UNFILTERED.replace("count(*) AS orders", "count(*) AS orders, sum(QTY) AS units"));
+    let (mock, builder) = builder_replaying(vec![changed]);
+
+    let result = revise_agent_with_model(&db, &builder, &agent.id, "Also count the units", &|_| {}).await.unwrap();
+
+    assert_eq!(mock.requests().len(), 1, "the old problem is not sent back again");
+    assert!(result.agent.flow_yaml.contains("units"), "{}", result.agent.flow_yaml);
+    let replies: Vec<String> =
+        db.list_builder_messages(&agent.id).unwrap().into_iter().filter_map(|message| message.explanation).collect();
+    let told = replies.iter().filter(|reply| reply.contains("One check did not pass")).count();
+    assert_eq!(told, 1, "only the build says it: {replies:?}");
+}

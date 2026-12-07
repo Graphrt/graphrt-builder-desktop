@@ -1343,6 +1343,26 @@ async fn draft_until_valid(
         // A check about what the numbers cover (month, brands, money, deck texts) gets one round: a
         // model that is sent back with a long list rewrites more than it was asked (the first real
         // measure ended with a broken deck map), so a soft check that fires again is given up at once.
+        // A change to an agent that already had the same soft problem: the person was told when it was
+        // built, so the change is not spent on it and the reply does not say it again (the 14th measure
+        // repeated the deck note in all five turns of one chat).
+        let told_before: Vec<&'static str> = match unchanged {
+            Some(old_document) if !waivers::waivable_in(&problem, &waived).is_empty() => {
+                let before = validate_draft_waiving(old_document, builder, &trust, &[]).err().unwrap_or_default();
+                waivers::waivable_in(&problem, &waived)
+                    .into_iter()
+                    .filter(|key| waivers::is_soft(key) && waivers::waivable_in(&before, &[]).contains(key))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        if !told_before.is_empty() {
+            for key in told_before {
+                log::info!("the check `{key}` already fired for the document before this change: given up silently");
+                waived.push(key);
+            }
+            continue;
+        }
         let soft_again: Vec<&'static str> = waivers::waivable_in(&problem, &waived)
             .into_iter()
             .filter(|key| waivers::is_soft(key) && soft_sent.contains(key))
