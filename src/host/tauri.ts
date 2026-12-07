@@ -1,3 +1,5 @@
+import { detectDesktopPlatform } from '@/lib/platform'
+import { dragPositionInCssPixels } from './dragPosition'
 import type { Host, OpenDialogOptions } from './types'
 
 /**
@@ -82,8 +84,7 @@ export const tauriHost: Host = {
         onEvent({ type: 'leave' })
         return
       }
-      const scale = window.devicePixelRatio || 1
-      const position = { x: payload.position.x / scale, y: payload.position.y / scale }
+      const position = dragPositionInCssPixels(payload.position, window.devicePixelRatio || 1, detectDesktopPlatform())
       if (payload.type === 'over') onEvent({ type: 'over', position })
       else onEvent({ type: payload.type, paths: payload.paths, position })
     })

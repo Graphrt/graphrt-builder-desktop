@@ -38,6 +38,7 @@ async fn a_map_naming_a_row_the_deck_lacks_goes_back_and_the_fixed_map_is_kept_i
         description: JOB.into(),
         kind: Some(AgentKind::Task),
         example_files: vec![deck.to_string_lossy().into_owned()],
+        ..Default::default()
     };
 
     let built = build_agent_with_model(&db, &builder, request, &|_| {}).await;

@@ -1,3 +1,4 @@
+export { FileDropTarget, type FileDropTargetProps } from './FileDropTarget'
 export { FileDropZone, type FileDropZoneProps } from './FileDropZone'
 export { FileDropRouterContext, useFileDropRouter } from './FileDropRouterContext'
 export { useFileDropZone, type FileDragState, type UseFileDropZoneOptions } from './useFileDropZone'

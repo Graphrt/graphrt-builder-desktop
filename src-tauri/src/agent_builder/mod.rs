@@ -32,11 +32,14 @@
 
 mod answered_questions;
 mod app_texts;
+#[cfg(test)]
+mod attached_roles_tests;
 mod block_checks;
 mod block_queries;
 mod brief;
 mod channels;
 pub(crate) mod config_split;
+mod context_files;
 #[cfg(test)]
 mod conversation_tests;
 mod cross_source;
@@ -71,6 +74,7 @@ mod eval9_tests;
 mod example_inputs;
 mod extract;
 mod file_inputs;
+pub mod file_roles;
 mod file_structure;
 mod filter_change;
 mod guided;
@@ -79,6 +83,7 @@ mod input_files;
 mod intent;
 mod keep;
 mod kind;
+pub mod knowledge_files;
 mod language;
 mod leaked_text;
 mod live;
@@ -164,6 +169,17 @@ pub struct BuildRequest {
     /// (`file_structure`); they are checked like run inputs and never copied.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub example_files: Vec<String>,
+    /// Files only the builder reads, for background (a CV, a proposal template): a shortened text
+    /// with personal details masked goes to the model (`context_files`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context_files: Vec<String>,
+    /// Files the running agent looks things up in (a price list, a policy PDF). The build command
+    /// indexes them into a knowledge base of their own (`knowledge_files`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub knowledge_files: Vec<String>,
+    /// The knowledge base the command made for `knowledge_files`; never sent by the screen.
+    #[serde(skip)]
+    pub knowledge_base: Option<knowledge_files::KnowledgeBaseRef>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -347,7 +363,15 @@ pub(crate) async fn build_agent_in(
         return Err(AppError::InvalidInput("describe what the agent should do".into()));
     }
     report(on_progress, BuildStage::Understanding, "Understanding the job");
+    file_roles::check_chosen(&file_roles::ChosenFiles {
+        example: &request.example_files,
+        context: &request.context_files,
+        knowledge: &request.knowledge_files,
+    })?;
     let attached = file_structure::attached_files_note(&request.example_files).await?;
+    // Background files: a shortened, masked text. Knowledge files: only their names and the base that holds them.
+    let background_note = context_files::background_note(&request.context_files).await?;
+    let knowledge_note = request.knowledge_base.as_ref().map(knowledge_files::request_note);
     let kind = request.kind.unwrap_or_else(|| kind::infer_kind(description));
     // The builder answers, and the agent speaks, in the language the job is written in.
     let language = language::detect(description);
@@ -378,7 +402,12 @@ pub(crate) async fn build_agent_in(
     // writing step). A local model keeps the plan, and the app asks the question itself.
     let channel_left_open = (!channel_choices.is_empty() || !provider_choices.is_empty())
         && builder.choice.provider != ModelProvider::Ollama;
-    let guided_draft = if attached.is_none() && !channel_left_open && guided::takes_guided_path(&builder.choice, kind) {
+    let guided_draft = if attached.is_none()
+        && background_note.is_none()
+        && knowledge_note.is_none()
+        && !channel_left_open
+        && guided::takes_guided_path(&builder.choice, kind)
+    {
         guided::draft(builder, description, kind, on_progress).await?
     } else {
         None
@@ -413,6 +442,8 @@ pub(crate) async fn build_agent_in(
                         data_source::request_note(source),
                         schedule_change::drafting_note(description, language),
                         plugins.note.clone(),
+                        background_note.clone(),
+                        knowledge_note.clone(),
                     ],
                 )),
             ];
@@ -432,6 +463,7 @@ pub(crate) async fn build_agent_in(
                 unchanged: None,
                 change: None,
                 samples: attached.as_ref().map(|_| dry_run::Samples { db, paths: &request.example_files }),
+                knowledge_base: request.knowledge_base.as_ref(),
             };
             let drafted = draft_until_valid(builder, messages, on_progress, "Drafting the steps", context).await;
             let draft =
@@ -765,6 +797,7 @@ pub(crate) async fn revise_agent_with_model(
                     .as_ref()
                     .filter(|saved| !saved.paths.is_empty())
                     .map(|saved| dry_run::Samples { db, paths: &saved.paths }),
+                knowledge_base: None,
             };
             let drafted =
                 draft_until_valid(builder, messages.clone(), on_progress, "Updating the steps", context).await;
@@ -1053,6 +1086,7 @@ async fn draft_until_valid(
         unchanged,
         change,
         samples,
+        knowledge_base,
     } = context;
     let mut reply = ask_model(builder, &messages, on_progress, BuildStage::Drafting, drafting_message).await?;
     // The first reply says what the agent does, names it and asks the questions; a repair
@@ -1203,6 +1237,14 @@ async fn draft_until_valid(
                 None => Ok(summary),
             }
         });
+        // The files the person chose as knowledge are only used when a step reads their base.
+        let validated = match (validated, knowledge_base) {
+            (Ok(summary), Some(base)) => match knowledge_files::problem(&flow_yaml, base) {
+                Some(problem) => Err(problem),
+                None => Ok(summary),
+            },
+            (other, _) => other,
+        };
         // The steps that need no model are tried on the example files: a SQL error DuckDB finds
         // only when it binds the query goes back like any other problem. After the repair rounds
         // it is told to the person instead of failing the build, and so is a trial that could not run.
@@ -1317,6 +1359,8 @@ struct DraftContext<'a> {
     /// Where the example files are, to try the steps that need no model on them: the build's own
     /// paths, or the ones the agent kept for its revisions.
     samples: Option<dry_run::Samples<'a>>,
+    /// The knowledge base of the person's knowledge files: a draft must read it (a new agent only).
+    knowledge_base: Option<&'a knowledge_files::KnowledgeBaseRef>,
 }
 
 /// `explanation` followed by a "Trust <host> for lookups" line for each of `hosts` it does

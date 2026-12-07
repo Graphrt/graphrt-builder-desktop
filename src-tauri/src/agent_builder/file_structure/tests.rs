@@ -579,6 +579,7 @@ async fn a_build_with_example_files_sends_their_structure_and_the_report_guide()
         description: "Each month a short note per brand".into(),
         kind: Some(AgentKind::Task),
         example_files: vec![csv.to_string_lossy().into_owned()],
+        ..Default::default()
     };
 
     build_agent_with_model(&db, &builder, request, &|_| {}).await.unwrap();
@@ -617,6 +618,7 @@ async fn a_build_refuses_an_example_file_that_fails_the_checks() {
         description: "Report from my files".into(),
         kind: None,
         example_files: vec!["relative/transactions.csv".into()],
+        ..Default::default()
     };
     let error = build_agent_with_model(&db, &builder, request, &|_| {}).await.unwrap_err();
     assert!(matches!(error, AppError::InvalidInput(message) if message.starts_with("transactions.csv: ")));

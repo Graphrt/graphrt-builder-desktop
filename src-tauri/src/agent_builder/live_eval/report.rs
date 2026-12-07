@@ -387,7 +387,8 @@ async fn live_eval_report() {
             } else {
                 Vec::new()
             };
-            let request = BuildRequest { description: BRIEFS[index].into(), kind: None, example_files };
+            let request =
+                BuildRequest { description: BRIEFS[index].into(), kind: None, example_files, ..Default::default() };
             let built = build_agent_with_model(&db, &builder, request, &|_| {}).await;
             let build_seconds = started.elapsed().as_secs();
             let agent = match built {

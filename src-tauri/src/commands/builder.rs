@@ -1,6 +1,8 @@
 use crate::host::Channel;
 use crate::host::State;
 
+use crate::agent_builder::file_roles::{self, FileRoleSuggestion};
+use crate::agent_builder::knowledge_files;
 use crate::agent_builder::{self, BuildProgress, BuildRequest, RevisionResult};
 use crate::error::{AppError, AppResult};
 use crate::flow::{self, FlowSummary};
@@ -11,7 +13,7 @@ use crate::storage::models::{Agent, BuilderMessage};
 #[crate::host::command]
 pub async fn build_agent(
     state: State<'_, AppState>,
-    request: BuildRequest,
+    mut request: BuildRequest,
     on_progress: Channel<BuildProgress>,
 ) -> AppResult<Agent> {
     if request.description.trim().is_empty() {
@@ -23,7 +25,27 @@ pub async fn build_agent(
     };
     // The builder lists catalog plugins too; a slow network only delays this briefly.
     state.plugins.refresh_catalog_for_builder().await;
-    agent_builder::build_agent(&state.db, &state.credentials, request, &report, Some(&state.data_dir)).await
+    // Files the person chose as knowledge get their own knowledge base before the draft, so the
+    // builder can wire a retrieval step to it; indexing starts once the agent exists.
+    request.knowledge_base =
+        knowledge_files::create_for_build(&state.knowledge, &request.description, &request.knowledge_files)?;
+    let knowledge_base = request.knowledge_base.clone();
+    let built =
+        agent_builder::build_agent(&state.db, &state.credentials, request, &report, Some(&state.data_dir)).await;
+    match (&built, &knowledge_base) {
+        (Ok(agent), Some(base)) => knowledge_files::start_indexing(&state.knowledge, base, &agent.name),
+        (Err(_), Some(base)) => knowledge_files::discard(&state.knowledge, base),
+        _ => {}
+    }
+    built
+}
+
+/// What each attached file is for (an example of the input, background for the builder, or knowledge
+/// for the running agent), decided from its type, its name and the job's words. A file whose role the
+/// words do not settle comes back with no role, and the screen asks the person.
+#[crate::host::command]
+pub fn suggest_file_roles(description: String, paths: Vec<String>) -> Vec<FileRoleSuggestion> {
+    file_roles::suggest(&description, &paths)
 }
 
 #[crate::host::command]

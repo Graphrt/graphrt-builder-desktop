@@ -1,7 +1,7 @@
 import { callBackend, createProgressChannel, hasRealBackend } from './client'
 import { sampleBuilderBackend } from './sampleBackend/builder'
 import type { TestRunMode, TestRunReport } from './testRunTypes'
-import type { Agent, BuilderMessage, BuildProgress, BuildRequest, FlowSummary, RevisionResult } from './types'
+import type { Agent, BuilderMessage, BuildProgress, BuildRequest, FileRoleSuggestion, FlowSummary, RevisionResult } from './types'
 
 /** Drafting agents from plain language and reading their steps. */
 
@@ -14,6 +14,20 @@ export async function buildAgent(request: BuildRequest, onProgress: (progress: B
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleBuilderBackend.buildAgent(request, onProgress)
   const onProgressChannel = await createProgressChannel(onProgress)
   return callBackend('build_agent', { request, onProgress: onProgressChannel })
+}
+
+/**
+ * What each attached file is for (an example of the input, background for the builder, or knowledge
+ * for the running agent), from its type, its name and the job's words. No model is called. A file the
+ * words do not settle comes back with `role: null`: the screen asks the person.
+ *
+ * @param description - The job as written so far (string)
+ * @param paths - Absolute paths in the desktop app, names in the browser preview (string[])
+ * @returns One suggestion per path, in order (FileRoleSuggestion[])
+ */
+export function suggestFileRoles(description: string, paths: string[]): Promise<FileRoleSuggestion[]> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleBuilderBackend.suggestFileRoles(description, paths)
+  return callBackend('suggest_file_roles', { description, paths })
 }
 
 /** Applies a chat instruction ("make the message shorter") as a new version. */
