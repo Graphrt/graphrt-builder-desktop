@@ -1,6 +1,6 @@
 //! "Daily summary at 18:00" (Settings > Notifications): once a day, at or after
-//! [`SUMMARY_HOUR`] local time, one notification counting the runs of the last
-//! 24 hours by outcome. Covering a full 24 hours (not only since midnight)
+//! [`SUMMARY_HOUR`] local time, one notification ([`NotificationKind::DailySummary`]) counting
+//! the runs of the last 24 hours by outcome. Covering a full 24 hours (not only since midnight)
 //! means a run started after yesterday's summary is never left out.
 //!
 //! A background loop checks every [`CHECK_INTERVAL`]; the date of the last
@@ -14,9 +14,9 @@ use std::time::Duration;
 
 use chrono::{DateTime, TimeZone, Timelike, Utc};
 
-use super::app_settings::AppSettings;
-use super::notify::PlainNotifier;
-use super::ui_language::{DailyStatus, UiStrings};
+use super::{NotificationCenter, NotificationDraft, NotificationKind, NotificationTarget, Severity};
+use crate::desktop::app_settings::AppSettings;
+use crate::desktop::ui_language::{DailyStatus, UiStrings};
 use crate::error::AppResult;
 use crate::storage::models::{Run, RunStatus, RunTrigger};
 use crate::storage::Database;
@@ -27,32 +27,28 @@ pub const SUMMARY_HOUR: u32 = 18;
 const CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const KEY_LAST_SENT_DATE: &str = "app.daily_summary_last_sent";
 
-/// Starts the daily summary loop on the Tauri async runtime.
-pub fn spawn(db: Arc<Database>, notifier: Arc<dyn PlainNotifier>) {
+/// Starts the daily summary loop on the host's runtime.
+pub fn spawn(db: Arc<Database>, center: Arc<NotificationCenter>) {
     crate::host::spawn(async move {
         let mut ticker = tokio::time::interval(CHECK_INTERVAL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
-            if let Err(error) = send_if_due(&db, notifier.as_ref(), chrono::Local::now()) {
+            if let Err(error) = send_if_due(&db, &center, chrono::Local::now()) {
                 log::warn!("could not send the daily summary: {error}");
             }
         }
     });
 }
 
-/// Sends today's summary when it is enabled, due and not sent yet; returns
-/// whether a notification was shown.
+/// Sends today's summary when it is due and not sent yet (the center applies the person's
+/// choice for this kind); returns whether a summary was made.
 ///
 /// # Errors
 /// `Database` when settings or runs cannot be read or the date cannot be stored.
-pub fn send_if_due<Zone: TimeZone>(
-    db: &Database,
-    notifier: &dyn PlainNotifier,
-    now: DateTime<Zone>,
-) -> AppResult<bool> {
+pub fn send_if_due<Zone: TimeZone>(db: &Database, center: &NotificationCenter, now: DateTime<Zone>) -> AppResult<bool> {
     let settings = AppSettings::load_or_default(db);
-    if !settings.notify_daily_summary || now.hour() < SUMMARY_HOUR {
+    if now.hour() < SUMMARY_HOUR {
         return Ok(false);
     }
     let today = now.date_naive().to_string();
@@ -67,7 +63,10 @@ pub fn send_if_due<Zone: TimeZone>(
     let Some(body) = describe_runs(strings, &runs) else {
         return Ok(false);
     };
-    notifier.notify_plain(strings.daily_summary_title().to_owned(), body);
+    center.publish(
+        NotificationDraft::new(NotificationKind::DailySummary, Severity::Info, strings.daily_summary_title(), body)
+            .with_target(NotificationTarget::None),
+    );
     Ok(true)
 }
 
@@ -93,22 +92,14 @@ fn describe_runs(strings: UiStrings, runs: &[Run]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use chrono::FixedOffset;
 
     use super::*;
+    use crate::host::{BroadcastEvents, EventHandle};
     use crate::storage::models::{AgentKind, NewAgent};
 
-    #[derive(Debug, Default)]
-    struct RecordingNotifier {
-        shown: Mutex<Vec<(String, String)>>,
-    }
-
-    impl PlainNotifier for RecordingNotifier {
-        fn notify_plain(&self, title: String, body: String) {
-            self.shown.lock().unwrap().push((title, body));
-        }
+    fn center(db: &Arc<Database>) -> NotificationCenter {
+        NotificationCenter::new(db.clone(), EventHandle::new(Arc::new(BroadcastEvents::new())))
     }
 
     fn jakarta_time(hour: u32) -> DateTime<FixedOffset> {
@@ -117,8 +108,8 @@ mod tests {
         jakarta.from_local_datetime(&today.and_hms_opt(hour, 30, 0).unwrap()).unwrap()
     }
 
-    fn database_with_runs() -> Database {
-        let db = Database::open_in_memory().unwrap();
+    fn database_with_runs() -> Arc<Database> {
+        let db = Arc::new(Database::open_in_memory().unwrap());
         let agent = db
             .create_agent(NewAgent {
                 name: "Morning email digest".into(),
@@ -136,34 +127,27 @@ mod tests {
         db
     }
 
-    fn enable(db: &Database) {
-        AppSettings { notify_daily_summary: true, ..AppSettings::default() }.save(db).unwrap();
-    }
-
     #[test]
-    fn sends_once_a_day_after_six_pm_when_enabled() {
+    fn sends_once_a_day_after_six_pm() {
         let db = database_with_runs();
-        let notifier = RecordingNotifier::default();
-        assert!(!send_if_due(&db, &notifier, jakarta_time(19)).unwrap(), "off by default");
+        let center = center(&db);
+        assert!(!send_if_due(&db, &center, jakarta_time(17)).unwrap(), "not before 18:00");
+        assert!(send_if_due(&db, &center, jakarta_time(18)).unwrap());
+        assert!(!send_if_due(&db, &center, jakarta_time(21)).unwrap(), "only once a day");
 
-        enable(&db);
-        assert!(!send_if_due(&db, &notifier, jakarta_time(17)).unwrap(), "not before 18:00");
-        assert!(send_if_due(&db, &notifier, jakarta_time(18)).unwrap());
-        assert!(!send_if_due(&db, &notifier, jakarta_time(21)).unwrap(), "only once a day");
-
-        let shown = notifier.shown.lock().unwrap().clone();
+        let shown = center.list(false, 10).unwrap();
         assert_eq!(shown.len(), 1);
-        assert_eq!(shown[0].0, "Your agents today");
-        assert_eq!(shown[0].1, "2 runs in the last 24 hours: 1 succeeded, 1 failed", "test runs are left out");
+        assert_eq!(shown[0].kind, NotificationKind::DailySummary);
+        assert_eq!(shown[0].title, "Your agents today");
+        assert_eq!(shown[0].body, "2 runs in the last 24 hours: 1 succeeded, 1 failed", "test runs are left out");
     }
 
     #[test]
     fn a_day_without_runs_sends_nothing() {
-        let db = Database::open_in_memory().unwrap();
-        enable(&db);
-        let notifier = RecordingNotifier::default();
-        assert!(!send_if_due(&db, &notifier, jakarta_time(18)).unwrap());
-        assert!(notifier.shown.lock().unwrap().is_empty());
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let center = center(&db);
+        assert!(!send_if_due(&db, &center, jakarta_time(18)).unwrap());
+        assert!(center.list(false, 10).unwrap().is_empty());
     }
 
     #[test]

@@ -397,6 +397,23 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE deployments ADD COLUMN runtime_image TEXT;
     ALTER TABLE deployments ADD COLUMN runtime_version TEXT;
     "#,
+    // Notifications: what the bell lists (`crate::notifications`). `read_at` is null while unread;
+    // `dedupe_key` names one thing that is told once while it is unread.
+    r#"
+    CREATE TABLE notifications (
+        id          TEXT PRIMARY KEY,
+        kind        TEXT NOT NULL,
+        severity    TEXT NOT NULL,
+        title       TEXT NOT NULL,
+        body        TEXT NOT NULL,
+        target_json TEXT NOT NULL,
+        dedupe_key  TEXT,
+        created_at  TEXT NOT NULL,
+        read_at     TEXT
+    );
+    CREATE INDEX idx_notifications_created ON notifications (created_at DESC);
+    CREATE INDEX idx_notifications_dedupe ON notifications (dedupe_key) WHERE dedupe_key IS NOT NULL;
+    "#,
 ];
 
 /// Applies every migration newer than the database's `user_version`.
@@ -466,6 +483,7 @@ mod tests {
                 "knowledge_documents",
                 "knowledge_sources",
                 "node_layouts",
+                "notifications",
                 "own_servers",
                 "run_events",
                 "run_inputs",

@@ -67,6 +67,7 @@ pub mod memory;
 pub mod model_catalog;
 pub mod model_fallbacks;
 pub mod node_runtime;
+pub mod notifications;
 pub mod ollama_check;
 #[cfg(feature = "phone-access")]
 pub mod phone_access;
@@ -289,6 +290,14 @@ macro_rules! for_each_command {
             commands::knowledge::list_knowledge_chunks,
             commands::knowledge::preview_knowledge_retrieval,
             commands::app_settings::get_app_settings,
+            commands::notifications::list_notifications,
+            commands::notifications::get_unread_notification_count,
+            commands::notifications::mark_notifications_read,
+            commands::notifications::mark_all_notifications_read,
+            commands::notifications::clear_read_notifications,
+            commands::notifications::get_notification_preferences,
+            commands::notifications::set_notification_preference,
+            commands::notifications::send_test_notification,
             commands::app_update::notify_app_update,
             commands::app_update::get_update_install_blocker,
             commands::app_update::open_release_notes_link,
@@ -521,6 +530,12 @@ pub trait HostHooks {
 
     /// Starts the host's own background work once every service is up.
     fn started(&self, _db: &Arc<Database>) {}
+
+    /// The ways this host reaches people outside the app (the operating system's notification
+    /// in the desktop app, browser push in Studio), added to the notification center.
+    fn notification_channels(&self) -> Vec<Arc<dyn notifications::NotificationChannel>> {
+        Vec::new()
+    }
 }
 
 /// A host without additions (Graphrt Studio, tools).
@@ -563,11 +578,19 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
         Ok(_) => {}
         Err(error) => log::warn!("could not clean up interrupted runs: {error}"),
     }
+    let notifications = Arc::new(notifications::NotificationCenter::new(db.clone(), events.clone()));
+    for channel in hooks.notification_channels() {
+        notifications.add_channel(channel);
+    }
     let live_view_waker = live_view::spawn(
         data_dir.join(live_view::LIVE_VIEW_DIR_NAME),
         Arc::new(live_view::TauriLiveViewSink::new(events.clone())),
     );
-    let ui_sink: Arc<dyn RunEventSink> = Arc::new(TauriRunEventSink::new(events.clone()));
+    let ui_sink: Arc<dyn RunEventSink> = Arc::new(notifications::sinks::RunNotifyingSink::new(
+        Arc::new(TauriRunEventSink::new(events.clone())),
+        notifications.clone(),
+        db.clone(),
+    ));
     let host_sink = hooks.run_sink(ui_sink, &db);
     let chain_runner = Arc::new(ChainRunner::new(db.clone()));
     let chaining_sink = Arc::new(ChainingSink::new(host_sink, chain_runner.clone()));
@@ -586,15 +609,25 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
     let runs = Arc::new(RunManager::new(db.clone(), credentials.clone(), sink).with_agent_files(agent_files.clone()));
     chain_runner.attach(&runs);
     phone_access.attach(runs.clone());
-    let conversation_sink = hooks
-        .conversation_sink(Arc::new(conversations::tauri_sink::TauriConversationEventSink::new(events.clone())), &db);
+    let conversation_sink = hooks.conversation_sink(
+        Arc::new(notifications::sinks::ChatNotifyingSink::new(
+            Arc::new(conversations::tauri_sink::TauriConversationEventSink::new(events.clone())),
+            notifications.clone(),
+            db.clone(),
+        )),
+        &db,
+    );
     let telegram = Arc::new(conversations::channels::telegram::TelegramService::new(db.clone(), credentials.clone())?);
     let slack = Arc::new(conversations::channels::slack::SlackService::new(db.clone(), credentials.clone())?);
     let knowledge = Arc::new(knowledge::KnowledgeService::new(
         db.clone(),
         credentials.clone(),
         data_dir.join(knowledge::KNOWLEDGE_DIR_NAME),
-        Arc::new(knowledge::events::TauriKnowledgeEventSink::new(events.clone())),
+        Arc::new(notifications::producers::NotifyingKnowledgeSink::new(
+            Arc::new(knowledge::events::TauriKnowledgeEventSink::new(events.clone())),
+            notifications.clone(),
+            db.clone(),
+        )),
     ));
     let downloader: Arc<dyn plugins::download::Downloader> = Arc::new(plugins::download::HttpsDownloader::new()?);
     let deploy = Arc::new(deploy::DeployService::new(deploy::DeployServiceConfig {
@@ -603,7 +636,11 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
         credentials: credentials.clone(),
         downloader: Some(downloader),
         http: Arc::new(deploy::http::ReqwestDeployHttp::new()?),
-        events: Arc::new(deploy::TauriDeployEventSink::new(events.clone())),
+        events: Arc::new(notifications::producers::NotifyingDeploySink::new(
+            Arc::new(deploy::TauriDeployEventSink::new(events.clone())),
+            notifications.clone(),
+            db.clone(),
+        )),
         server: deploy_server,
     }));
     let node_runtime = Arc::new(
@@ -625,7 +662,11 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
             credentials: credentials.clone(),
             node_runtime: node_runtime.clone(),
             downloader: catalog_downloader,
-            events: Arc::new(plugins::events::TauriPluginEventSink::new(events.clone())),
+            events: Arc::new(notifications::producers::NotifyingPluginSink::new(
+                Arc::new(plugins::events::TauriPluginEventSink::new(events.clone())),
+                notifications.clone(),
+                db.clone(),
+            )),
         })
         .with_marketplace(plugins::DEFAULT_MARKETPLACE_URL),
     );
@@ -702,6 +743,8 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
     let scheduler = scheduler::spawn(db.clone(), runs.clone());
     knowledge::connector_schedule::spawn(knowledge.clone());
     hooks.started(&db);
+    notifications::daily_summary::spawn(db.clone(), notifications.clone());
+    notifications::producers::spawn_credit_watch(notifications.clone(), db.clone(), credentials.clone());
     plugins::auto_update::spawn(plugins.clone());
     let plugin_triggers =
         Arc::new(plugin_triggers::PluginTriggerService::new(db.clone(), plugins.clone(), runs.clone()));
@@ -710,12 +753,17 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
     let collab = Arc::new(collab::Collab::new(
         db.clone(),
         credentials.clone(),
-        Arc::new(collab::TauriCollabEvents::new(events.clone())),
+        Arc::new(notifications::producers::NotifyingCollabEvents::new(
+            Arc::new(collab::TauriCollabEvents::new(events.clone())),
+            notifications.clone(),
+            db.clone(),
+        )),
     ));
     // Shared agents sync again (only when this computer is signed in to a team server).
     collab.start_shared();
     Ok(AppState {
         collab,
+        notifications,
         db,
         credentials,
         runs,
@@ -747,27 +795,18 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
 #[cfg(feature = "desktop")]
 struct DesktopHooks {
     app_handle: tauri::AppHandle,
-    notifier: Arc<desktop::notify::TauriRunNotifier>,
+    notifier: Arc<desktop::notify::SystemNotifier>,
 }
 
 #[cfg(feature = "desktop")]
 impl HostHooks for DesktopHooks {
-    fn run_sink(&self, ui_sink: Arc<dyn RunEventSink>, db: &Arc<Database>) -> Arc<dyn RunEventSink> {
-        let notifying_sink = Arc::new(desktop::notify::NotifyingSink::new(ui_sink, self.notifier.clone(), db.clone()));
+    fn run_sink(&self, ui_sink: Arc<dyn RunEventSink>, _db: &Arc<Database>) -> Arc<dyn RunEventSink> {
         let status_listener = desktop::desktop_status_listener(self.app_handle.clone());
-        Arc::new(desktop::RunActivitySink::new(notifying_sink, status_listener))
+        Arc::new(desktop::RunActivitySink::new(ui_sink, status_listener))
     }
 
-    fn conversation_sink(
-        &self,
-        ui_sink: Arc<dyn ConversationEventSink>,
-        db: &Arc<Database>,
-    ) -> Arc<dyn ConversationEventSink> {
-        Arc::new(desktop::chat_notify::ChatNotifyingSink::new(ui_sink, self.notifier.clone(), db.clone()))
-    }
-
-    fn started(&self, db: &Arc<Database>) {
-        desktop::daily_summary::spawn(db.clone(), self.notifier.clone());
+    fn notification_channels(&self) -> Vec<Arc<dyn notifications::NotificationChannel>> {
+        vec![self.notifier.clone()]
     }
 }
 
@@ -776,7 +815,7 @@ impl HostHooks for DesktopHooks {
 fn initialize_app_state(app: &tauri::App) -> Result<AppState, Box<dyn std::error::Error>> {
     let hooks = DesktopHooks {
         app_handle: app.handle().clone(),
-        notifier: Arc::new(desktop::notify::TauriRunNotifier::install(app.handle().clone())),
+        notifier: Arc::new(desktop::notify::SystemNotifier::install(app.handle().clone())),
     };
     build_app_state(HostSetup {
         data_dir: app.path().app_data_dir()?,

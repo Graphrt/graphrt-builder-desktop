@@ -23,12 +23,11 @@ export const previewOnlySettingsSections: readonly SettingsSectionKey[] = ['remo
 
 /**
  * What a section needs from the host. Graphrt Studio runs on the team server, so the sections
- * about this computer (the runner kept awake, system notifications, phone access, joining a
+ * about this computer (the runner kept awake, phone access, joining a
  * team server, the local data folder, updates of the app) are not there.
  */
 const settingsSectionNeeds: Partial<Record<SettingsSectionKey, HostCapability>> = {
   runner: 'backgroundRunner',
-  notifications: 'backgroundRunner',
   phone: 'phoneAccess',
   team: 'teamServerSettings',
   privacy: 'localDataFolder',

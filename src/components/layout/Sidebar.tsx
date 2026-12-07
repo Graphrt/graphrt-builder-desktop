@@ -1,4 +1,5 @@
 import { Link, useLocation } from 'react-router-dom'
+import { NotificationBell } from '@/components/notifications/NotificationBell'
 import { Icon, LogoLockup, Skeleton, StatusDot, VisuallyHidden, joinClassNames, type IconName } from '@/components/ui'
 import { hasRealBackend } from '@/api/client'
 import { hostCan } from '@/host'
@@ -218,9 +219,12 @@ export function Sidebar({ activeNav, agents = { kind: 'list' }, runnerStatus, in
   const { canChange, reason: cannotChangeReason } = useCanChange()
   return (
     <nav aria-label={t.main} className="box-border flex max-w-full flex-[1_1_232px] flex-col gap-[18px] px-3.5 py-5 md:sticky md:top-0 md:max-h-screen md:max-w-[232px] md:overflow-y-auto">
-      <Link to={routePaths.home} className="px-1.5 no-underline" aria-label={t.logoHome}>
-        <LogoLockup />
-      </Link>
+      <div className="flex items-center justify-between gap-2">
+        <Link to={routePaths.home} className="px-1.5 no-underline" aria-label={t.logoHome}>
+          <LogoLockup />
+        </Link>
+        <NotificationBell />
+      </div>
       {canChange ? (
         <Link to={routePaths.newAgent} className="flex h-10 items-center justify-center gap-2 rounded-[10px] bg-ink font-medium no-underline !text-inverse hover:bg-ink-2">
           <Icon name="plus" size={16} />

@@ -1,12 +1,11 @@
 import { callBackend, hasRealBackend, listenToBackend } from './client'
 import { sampleAppSettingsBackend } from './sampleBackend/appSettings'
 import { getHost } from '@/host'
-import type { AppSettings, DeletionSummary, ExportSummary, OpenRunRequest } from './appSettingsTypes'
+import type { AppSettings, DeletionSummary, ExportSummary } from './appSettingsTypes'
+import { OPEN_NOTIFICATION_EVENT } from './notifications'
+import type { NotificationTarget } from './notificationTypes'
 
-/** Desktop preferences (Settings screen 22), export and delete-all, and notification clicks. */
-
-/** Tauri event sent when the user clicks a "needs approval" / "failed" notification. */
-export const OPEN_RUN_EVENT = 'open-run'
+/** Desktop preferences (Settings screen 22) and export and delete-all. */
 
 export function getAppSettings(): Promise<AppSettings> {
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleAppSettingsBackend.getAppSettings()
@@ -46,7 +45,7 @@ export async function defaultExportPath(today: Date = new Date()): Promise<strin
   return getHost().paths.inDownloads(fileName)
 }
 
-/** Calls `onOpenRun` when a run notification is clicked. Returns an unsubscribe function. */
-export function subscribeToOpenRunRequests(onOpenRun: (request: OpenRunRequest) => void): Promise<() => void> {
-  return listenToBackend(OPEN_RUN_EVENT, onOpenRun)
+/** Calls `onOpen` with what a clicked system notification is about. Returns an unsubscribe function. */
+export function subscribeToOpenNotificationRequests(onOpen: (target: NotificationTarget) => void): Promise<() => void> {
+  return listenToBackend(OPEN_NOTIFICATION_EVENT, onOpen)
 }

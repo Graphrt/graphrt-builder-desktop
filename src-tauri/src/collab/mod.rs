@@ -59,8 +59,9 @@ pub const COLLAB_AGENT_EVENT: &str = "collab-agent";
 
 /// Where the app reports to the UI.
 pub trait CollabEvents: Send + Sync + std::fmt::Debug {
-    /// `agent_id` was changed by someone else: reload it.
-    fn changed(&self, agent_id: &str);
+    /// `agent_id` was changed by someone else: reload it. `by` names who, when it is a teammate's
+    /// change (`None`: only a reload, e.g. the app undid an edit a viewer is not allowed to make).
+    fn changed(&self, agent_id: &str, by: Option<&str>);
     /// The sharing state of `agent_id` (connection, people) changed.
     fn agent(&self, agent_id: &str);
 }
@@ -78,7 +79,7 @@ impl TauriCollabEvents {
 }
 
 impl CollabEvents for TauriCollabEvents {
-    fn changed(&self, agent_id: &str) {
+    fn changed(&self, agent_id: &str, _by: Option<&str>) {
         if let Err(error) = self.app_handle.emit(COLLAB_CHANGED_EVENT, json!({ "agentId": agent_id })) {
             eprintln!("warning: collab: {error}");
         }

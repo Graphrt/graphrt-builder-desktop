@@ -202,6 +202,147 @@ impl UiStrings {
         )
     }
 
+    // Notification center: runs that finished well, teammates' changes, credit, deploys, plugins
+
+    pub fn finished_title(self, agent_name: &str) -> String {
+        match self.language {
+            UiLanguage::En => format!("{agent_name} finished"),
+            UiLanguage::Id => format!("{agent_name} selesai"),
+        }
+    }
+
+    pub fn see_the_result_body(self) -> &'static str {
+        self.pick("Click to see the result", "Klik untuk melihat hasilnya")
+    }
+
+    pub fn teammate_changed_title(self, person: &str, agent_name: &str) -> String {
+        match self.language {
+            UiLanguage::En => format!("{person} changed {agent_name}"),
+            UiLanguage::Id => format!("{person} mengubah {agent_name}"),
+        }
+    }
+
+    pub fn teammate_changed_body(self) -> &'static str {
+        self.pick("Open it to see what is new.", "Buka untuk melihat yang baru.")
+    }
+
+    pub fn someone(self) -> &'static str {
+        self.pick("Someone on your team", "Seseorang di timmu")
+    }
+
+    pub fn knowledge_ready_title(self, name: &str) -> String {
+        match self.language {
+            UiLanguage::En => format!("{name} is ready to use"),
+            UiLanguage::Id => format!("{name} siap dipakai"),
+        }
+    }
+
+    pub fn knowledge_failed_title(self, name: &str) -> String {
+        match self.language {
+            UiLanguage::En => format!("{name} could not be read completely"),
+            UiLanguage::Id => format!("{name} tidak bisa dibaca sepenuhnya"),
+        }
+    }
+
+    pub fn knowledge_ready_body(self, documents: usize) -> String {
+        match self.language {
+            UiLanguage::En => format!("{documents} documents are indexed."),
+            UiLanguage::Id => format!("{documents} dokumen sudah terindeks."),
+        }
+    }
+
+    pub fn knowledge_failed_body(self) -> &'static str {
+        self.pick("Open it to see which source failed.", "Buka untuk melihat sumber mana yang gagal.")
+    }
+
+    /// "Rp 12,500" / "Rp 12.500": whole credits (1 credit = Rp 1) with the language's grouping.
+    pub fn format_credits(self, credits: i64) -> String {
+        let separator = self.pick(",", ".");
+        let digits = credits.unsigned_abs().to_string();
+        let mut grouped = String::new();
+        for (index, digit) in digits.chars().enumerate() {
+            if index > 0 && (digits.len() - index).is_multiple_of(3) {
+                grouped.push_str(separator);
+            }
+            grouped.push(digit);
+        }
+        let sign = if credits < 0 { "-" } else { "" };
+        format!("Rp {sign}{grouped}")
+    }
+
+    pub fn credit_low_title(self) -> &'static str {
+        self.pick("Graphrt credit is running low", "Kredit Graphrt hampir habis")
+    }
+
+    pub fn credit_low_body(self, credits: &str) -> String {
+        match self.language {
+            UiLanguage::En => format!("{credits} left. Top up so your agents keep running."),
+            UiLanguage::Id => format!("Sisa {credits}. Isi ulang supaya agent kamu tetap jalan."),
+        }
+    }
+
+    pub fn credit_empty_title(self) -> &'static str {
+        self.pick("Graphrt credit is used up", "Kredit Graphrt sudah habis")
+    }
+
+    pub fn credit_empty_body(self) -> &'static str {
+        self.pick(
+            "Agents that use Graphrt credit stop until you top up or pick another model.",
+            "Agent yang memakai kredit Graphrt berhenti sampai kamu isi ulang atau memilih model lain.",
+        )
+    }
+
+    pub fn deploy_ready_title(self, agent_name: &str) -> String {
+        match self.language {
+            UiLanguage::En => format!("{agent_name} is online"),
+            UiLanguage::Id => format!("{agent_name} sudah online"),
+        }
+    }
+
+    pub fn deploy_ready_body(self) -> &'static str {
+        self.pick("It passed its health check and is answering.", "Sudah lolos pengecekan dan sedang menjawab.")
+    }
+
+    pub fn deploy_failed_title(self, agent_name: &str) -> String {
+        match self.language {
+            UiLanguage::En => format!("{agent_name} could not go online"),
+            UiLanguage::Id => format!("{agent_name} gagal online"),
+        }
+    }
+
+    pub fn deploy_failed_body(self) -> &'static str {
+        self.pick("Open Put it online to see what went wrong.", "Buka Taruh online untuk melihat apa yang salah.")
+    }
+
+    pub fn plugin_installed_title(self, plugin: &str) -> String {
+        match self.language {
+            UiLanguage::En => format!("{plugin} is installed"),
+            UiLanguage::Id => format!("{plugin} sudah terpasang"),
+        }
+    }
+
+    pub fn plugin_problem_title(self, plugin: &str) -> String {
+        match self.language {
+            UiLanguage::En => format!("{plugin} has a problem"),
+            UiLanguage::Id => format!("{plugin} bermasalah"),
+        }
+    }
+
+    pub fn plugin_problem_body(self) -> &'static str {
+        self.pick("Open Plugins to see what is wrong.", "Buka Plugin untuk melihat apa yang salah.")
+    }
+
+    pub fn test_notification_title(self) -> &'static str {
+        self.pick("Notifications work", "Notifikasi berfungsi")
+    }
+
+    pub fn test_notification_body(self) -> &'static str {
+        self.pick(
+            "You will hear about runs, approvals and alerts here.",
+            "Kamu akan dikabari soal run, persetujuan, dan peringatan di sini.",
+        )
+    }
+
     fn daily_status_label(self, status: DailyStatus) -> &'static str {
         match status {
             DailyStatus::Succeeded => self.pick("succeeded", "berhasil"),

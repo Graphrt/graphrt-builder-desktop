@@ -4,7 +4,7 @@ import { HashRouter } from 'react-router-dom'
 import { App } from './App'
 import { LocaleRoot } from './i18n/LocaleRoot'
 import { AppErrorBoundary } from './components/errors/AppErrorBoundary'
-import { OpenRunNavigation } from './hooks/useOpenRunNavigation'
+import { OpenNotificationNavigation } from './hooks/useOpenNotificationNavigation'
 import { startAppearance } from './lib/appearance'
 import { installFrontendErrorReporting } from './lib/frontendErrorReporting'
 import { CrashReportNotice } from './pages/crash-reports/CrashReportNotice'
@@ -38,7 +38,7 @@ createRoot(rootElement).render(
       <AppErrorBoundary>
         <StudioSignInGate>
           <HashRouter>
-            <OpenRunNavigation />
+            <OpenNotificationNavigation />
             <AppUpdateProvider>
               <OnboardingTourProvider>
                 <App />

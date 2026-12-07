@@ -107,4 +107,6 @@ export const tauriHost: Host = {
       await relaunch()
     },
   },
+  // The operating system shows the notifications (`SystemNotifier` in the backend).
+  push: null,
 }

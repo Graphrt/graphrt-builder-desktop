@@ -4,6 +4,7 @@ import { BackendError } from '@/api/client'
 import { sampleAppInfoBackend } from '@/api/sampleBackend/appInfo'
 import { resetSampleAppSettings, sampleAppSettingsBackend } from '@/api/sampleBackend/appSettings'
 import { resetSampleCredentials, sampleCredentialsBackend } from '@/api/sampleBackend/credentials'
+import { resetSampleNotifications, sampleNotificationsBackend } from '@/api/sampleBackend/notifications'
 import { SettingsPage } from '@/pages/SettingsPage'
 
 function renderSettingsPage() {
@@ -18,6 +19,7 @@ describe('SettingsPage', () => {
   beforeEach(() => {
     resetSampleAppSettings()
     resetSampleCredentials()
+    resetSampleNotifications()
   })
   afterEach(() => vi.restoreAllMocks())
 
@@ -48,15 +50,23 @@ describe('SettingsPage', () => {
     expect((await sampleAppSettingsBackend.getAppSettings()).showInMenuBar).toBe(false)
   })
 
-  it('saves the missed-run policy and the notification toggles', async () => {
+  it('saves the missed-run policy', async () => {
     renderSettingsPage()
     fireEvent.change(await screen.findByRole('combobox', { name: /If a scheduled run was missed/ }), { target: { value: 'Skip it' } })
     await waitFor(async () => expect((await sampleAppSettingsBackend.getAppSettings()).missedRunDefaultPolicy).toBe('skip'))
+  })
 
+  it('saves the notification choices per kind and keeps the others', async () => {
+    renderSettingsPage()
+    await screen.findByRole('checkbox', { name: /Start graphrt when I log in/ })
     fireEvent.click(screen.getByRole('button', { name: 'Notifications' }))
-    fireEvent.click(screen.getByRole('checkbox', { name: /A run fails/ }))
-    await waitFor(async () => expect((await sampleAppSettingsBackend.getAppSettings()).notifyOnFailure).toBe(false))
-    expect(screen.getByRole('checkbox', { name: /An agent needs my approval/ })).toBeChecked()
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'A run fails: System notification' }))
+    await waitFor(async () => {
+      const saved = await sampleNotificationsBackend.getNotificationPreferences()
+      expect(saved.kinds.find((entry) => entry.kind === 'run_failed')).toEqual({ kind: 'run_failed', inbox: true, system: false })
+    })
+    expect(screen.getByRole('checkbox', { name: 'An agent needs my approval: System notification' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'A run finishes: System notification' })).not.toBeChecked()
   })
 
   it('puts a toggle back and explains when saving fails', async () => {
@@ -109,19 +119,6 @@ describe('SettingsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete everything' }))
     expect(await screen.findByRole('status')).not.toHaveTextContent('keys')
     expect(deleteSpy).toHaveBeenCalledWith(false)
-  })
-
-  it('saves the chat hand-off and daily summary notifications', async () => {
-    renderSettingsPage()
-    await screen.findByRole('checkbox', { name: /Start graphrt when I log in/ })
-    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }))
-    fireEvent.click(screen.getByRole('checkbox', { name: /A chatbot conversation needs me/ }))
-    fireEvent.click(screen.getByRole('checkbox', { name: /Daily summary at 18:00/ }))
-    await waitFor(async () => {
-      const savedSettings = await sampleAppSettingsBackend.getAppSettings()
-      expect(savedSettings.notifyOnChatHandoff).toBe(true)
-      expect(savedSettings.notifyDailySummary).toBe(true)
-    })
   })
 
   it('saves how long run history is kept, including forever', async () => {

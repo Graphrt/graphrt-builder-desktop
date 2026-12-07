@@ -99,7 +99,11 @@ pub async fn connect_graphrt_credit(
 pub async fn get_graphrt_credit_balance(
     state: State<'_, AppState>,
 ) -> AppResult<Option<crate::graphrt_credit::balance::CreditBalance>> {
-    get_graphrt_credit_balance_for(&state).await
+    let balance = get_graphrt_credit_balance_for(&state).await?;
+    if let Some(balance) = &balance {
+        crate::notifications::producers::note_credit_balance(&state.notifications, &state.db, balance);
+    }
+    Ok(balance)
 }
 
 async fn get_graphrt_credit_balance_for(
