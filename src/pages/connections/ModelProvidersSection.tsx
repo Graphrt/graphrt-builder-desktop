@@ -19,6 +19,10 @@ import { ProviderKeyForm } from './ProviderKeyForm'
 import { AzureOpenAiForm } from './AzureOpenAiForm'
 import { BedrockForm } from './BedrockForm'
 import { messages } from '@/i18n'
+import { useGraphrtCreditBalance } from '@/hooks/useGraphrtCreditBalance'
+import { LowCreditBanner } from '@/components/credit/LowCreditBanner'
+import { GraphrtCreditCard } from './GraphrtCreditCard'
+import { GraphrtCreditForm } from './GraphrtCreditForm'
 
 /** Same column rule as the Apps grid, so cards line up across tabs; every row as tall as the tallest card. */
 export const connectionCardGridClassNames = 'grid auto-rows-fr grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3'
@@ -102,6 +106,7 @@ interface ModelProvidersSectionProps {
  */
 export function ModelProvidersSection({ connections, defaultModel, loadError, onKeysChanged }: ModelProvidersSectionProps) {
   const availableModelsState = useAvailableModels()
+  const creditBalanceState = useGraphrtCreditBalance()
   const [editingProvider, setEditingProvider] = useState<ModelProvider | null>(null)
   const [removingProvider, setRemovingProvider] = useState<ModelProvider | null>(null)
   const [removeErrorMessage, setRemoveErrorMessage] = useState<string | null>(null)
@@ -140,6 +145,7 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
     try {
       await deleteApiKey(connection.provider)
       await onKeysChanged()
+      if (connection.provider === 'graphrt') await creditBalanceState.reload()
     } catch (removeError) {
       setRemoveErrorMessage(messages().connections.couldNotRemoveTheNameKey(connection.name, describeError(removeError)))
     } finally {
@@ -148,6 +154,21 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
   }
 
   function renderCard(connection: ModelConnection) {
+    if (connection.provider === 'graphrt') {
+      return (
+        <GraphrtCreditCard
+          key={connection.id}
+          connection={connection}
+          balance={creditBalanceState.data}
+          isBalanceLoading={creditBalanceState.isLoading}
+          isMakingDefault={defaultingProvider === connection.provider}
+          isRemoving={removingProvider === connection.provider}
+          onSetUp={() => setEditingProvider(connection.provider)}
+          onMakeDefault={() => void makeDefault(connection)}
+          onRemove={() => void removeKey(connection)}
+        />
+      )
+    }
     if (connection.provider === 'ollama') return <OllamaCard key={connection.id} connection={connection} defaultModel={defaultModel} onChanged={onKeysChanged} />
     const hasStoredKey = connection.usesApiKey && connection.state !== 'available'
     const hasActions = hasStoredKey || connection.state === 'connected'
@@ -170,6 +191,20 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
     const connection = connections?.find((candidate) => candidate.provider === editingProvider)
     if (!connection) return null
     const close = () => setEditingProvider(null)
+    if (connection.provider === 'graphrt') {
+      return (
+        <GraphrtCreditForm
+          isReplacing={connection.state !== 'available'}
+          onConnected={async () => {
+            await onKeysChanged()
+            await creditBalanceState.reload()
+            await availableModelsState.reload()
+            setEditingProvider(null)
+          }}
+          onCancel={close}
+        />
+      )
+    }
     if (connection.provider === 'azure-openai') return <AzureOpenAiForm saved={connection.azureOpenai} onConnected={finishCheckedConnection} onCancel={close} />
     if (connection.provider === 'bedrock') return <BedrockForm saved={connection.bedrock} onConnected={finishCheckedConnection} onCancel={close} />
     return (
@@ -218,6 +253,10 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
       {loadError && <ConnectionsNotice tone="danger">{messages().connections.couldNotLoadAiModels}{' '}{describeError(loadError)}</ConnectionsNotice>}
       {!loadError && !connections && <ConnectionsNotice>{messages().connections.loadingAiModels}</ConnectionsNotice>}
       {connections && countConnectedModels(connections) === 0 && <NoModelYet hasLocalCli={localCliConnections.some((connection) => connection.localCli?.installed)} />}
+      <LowCreditBanner balance={creditBalanceState.data} />
+      {connections?.some((connection) => connection.provider === 'graphrt' && connection.state !== 'available') && (
+        <p className="m-0 text-[13px] leading-normal text-muted">{messages().graphrtCredit.chooseHint}</p>
+      )}
       {connections && (
         <div id={recommendedTargetIds.keyedCards} className={connectionCardGridClassNames}>
           {keyedConnections.map(renderCard)}

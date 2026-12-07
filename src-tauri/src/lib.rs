@@ -51,6 +51,7 @@ pub mod desktop;
 pub mod engine;
 pub mod error;
 pub mod flow;
+pub mod graphrt_credit;
 pub mod host;
 pub mod knowledge;
 pub mod learning;
@@ -131,6 +132,10 @@ macro_rules! for_each_command {
             commands::credentials::delete_api_key,
             commands::credentials::connect_azure_openai,
             commands::credentials::connect_bedrock,
+            commands::credentials::connect_graphrt_credit,
+            commands::credentials::get_graphrt_credit_balance,
+            commands::credentials::confirm_graphrt_credit_step,
+            commands::credentials::open_graphrt_top_up_page,
             commands::credentials::list_provider_statuses,
             commands::credentials::check_ollama,
             commands::credentials::get_default_model,

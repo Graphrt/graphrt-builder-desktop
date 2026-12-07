@@ -42,8 +42,104 @@ pub fn delete_api_key(state: State<'_, AppState>, provider: ModelProvider) -> Ap
     if provider == ModelProvider::Bedrock {
         crate::bedrock::clear(&state.db)?;
     }
+    // Graphrt Credit: the token goes, and so does a default that pointed at it (the next usable
+    // model takes over, as for any provider that is removed).
+    if provider == ModelProvider::Graphrt {
+        crate::graphrt_credit::forget_settings(&state.db)?;
+    }
     state.model_catalog.forget(provider);
     Ok(())
+}
+
+/// "Connect" on the Graphrt Credit card: asks the router for the wallet with the pasted token,
+/// and saves the token (keychain) and a router address only when it answers. Returns the balance.
+///
+/// # Errors
+/// `InvalidInput` for an empty token or an address that is not https; `Credentials` when the
+/// router does not accept the token; `Model` when it cannot be reached.
+#[crate::host::command]
+pub async fn connect_graphrt_credit(
+    state: State<'_, AppState>,
+    token: String,
+    router_url: Option<String>,
+) -> AppResult<crate::graphrt_credit::balance::CreditBalance> {
+    let token = token.trim().to_owned();
+    if token.is_empty() {
+        return Err(AppError::InvalidInput("Paste your Graphrt token".into()));
+    }
+    let current = crate::graphrt_credit::RouterConfig::load(&state.db)?;
+    let url = router_url.map(|url| url.trim().to_owned()).filter(|url| !url.is_empty());
+    let config = crate::graphrt_credit::RouterConfig::new(
+        url.as_deref().unwrap_or(&current.base_url),
+        current.team_id.as_deref(),
+    )?;
+    let balance = crate::graphrt_credit::balance::fetch(&config, &token).await?;
+    let (credentials, db) = (state.credentials.clone(), state.db.clone());
+    run_blocking(move || {
+        credentials.set_api_key(ModelProvider::Graphrt, &token)?;
+        // Left alone when none was typed: a saved address stays.
+        match url.as_deref() {
+            Some(url) => crate::graphrt_credit::save_router_url(&db, Some(url)),
+            None => Ok(()),
+        }
+    })
+    .await?;
+    state.model_catalog.forget(ModelProvider::Graphrt);
+    Ok(balance)
+}
+
+/// The balance of the wallet Graphrt Credit charges, or `None` while it is not connected.
+///
+/// # Errors
+/// `Credentials` when the router no longer accepts the token; `Model` when it cannot be reached.
+#[crate::host::command]
+pub async fn get_graphrt_credit_balance(
+    state: State<'_, AppState>,
+) -> AppResult<Option<crate::graphrt_credit::balance::CreditBalance>> {
+    get_graphrt_credit_balance_for(&state).await
+}
+
+async fn get_graphrt_credit_balance_for(
+    state: &AppState,
+) -> AppResult<Option<crate::graphrt_credit::balance::CreditBalance>> {
+    let (credentials, db) = (state.credentials.clone(), state.db.clone());
+    let Some((config, token)) = run_blocking(move || {
+        let Some(token) = credentials.read_api_key(ModelProvider::Graphrt)? else { return Ok(None) };
+        Ok(Some((crate::graphrt_credit::RouterConfig::load(&db)?, token)))
+    })
+    .await?
+    else {
+        return Ok(None);
+    };
+    crate::graphrt_credit::balance::fetch(&config, &token).await.map(Some)
+}
+
+/// Opens the page where the wallet is topped up, in the default browser. The address is the one
+/// the router gave with the balance (https only), never one the screen sends.
+///
+/// # Errors
+/// `InvalidInput` when Graphrt Credit is not connected or the router named no top up page.
+#[crate::host::command]
+pub async fn open_graphrt_top_up_page(state: State<'_, AppState>) -> AppResult<()> {
+    let balance = get_graphrt_credit_balance_for(&state).await?;
+    let url = balance
+        .and_then(|balance| balance.top_up_url)
+        .ok_or_else(|| AppError::InvalidInput("Graphrt did not give a page to top up from".into()))?;
+    crate::crash_reports::sharing::open_in_browser(&url)
+}
+
+/// The person agreed to the expensive step Graphrt Credit asked about (`confirm_required`): the
+/// next request says so. Does nothing when Graphrt Credit is not connected.
+#[crate::host::command]
+pub async fn confirm_graphrt_credit_step(state: State<'_, AppState>) -> AppResult<()> {
+    let credentials = state.credentials.clone();
+    run_blocking(move || {
+        if let Some(token) = credentials.read_api_key(ModelProvider::Graphrt)? {
+            crate::graphrt_credit::confirm_next_request(&token);
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// What the Azure OpenAI card sends: the endpoint, the deployment names and, optionally, an

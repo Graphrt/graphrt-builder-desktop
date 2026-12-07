@@ -148,6 +148,7 @@ describe('sample credentials backend', () => {
 
   it('starts with OpenAI and the local Ollama configured', async () => {
     expect(await sampleCredentialsBackend.listProviderStatuses()).toEqual([
+      { provider: 'graphrt', configured: false, baseUrl: null, localCli: null },
       { provider: 'openai', configured: true, baseUrl: null, localCli: null },
       { provider: 'anthropic', configured: false, baseUrl: null, localCli: null },
       { provider: 'gemini', configured: false, baseUrl: null, localCli: null },

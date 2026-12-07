@@ -25,6 +25,23 @@ export function hasRealBackend(): boolean {
   return hostHasRealBackend()
 }
 
+/** Who wants to know that Graphrt Credit refused a call (the dialog host). */
+const creditRefusalListeners = new Set<(details: CreditRequiredDetails) => void>()
+
+/**
+ * Listens for refused Graphrt Credit calls, wherever they came from (the builder, a chat change,
+ * a test run), so one dialog can offer the way out. Returns the unsubscribe function.
+ */
+export function onCreditRefusal(listener: (details: CreditRequiredDetails) => void): () => void {
+  creditRefusalListeners.add(listener)
+  return () => creditRefusalListeners.delete(listener)
+}
+
+function notifyCreditRefusal(details: CreditRequiredDetails | null): void {
+  if (!details) return
+  for (const listener of creditRefusalListeners) listener(details)
+}
+
 /** `version_conflict`: the edit was made on `baseVersion`, the agent is at `latestVersion` now. */
 export interface VersionConflictDetails {
   baseVersion: number
@@ -70,6 +87,15 @@ export interface OnlineSwitchFailedDetails {
   inUseNumber: number | null
 }
 
+/** Why Graphrt Credit refused a model call (the router's 402 codes). */
+export type CreditRequiredReason = 'insufficient_credit' | 'confirm_required'
+
+/** `credit_required`: why, and the router's own words (the estimate and balance, when it gave them). */
+export interface CreditRequiredDetails {
+  reason: CreditRequiredReason
+  detail: string
+}
+
 /** Structured data per error code; codes not listed carry none. */
 export interface BackendErrorDetailsByCode {
   credential_store_unavailable: CredentialStoreUnavailableDetails
@@ -81,6 +107,7 @@ export interface BackendErrorDetailsByCode {
   plugin_step_failed: PluginStepFailedDetails
   online_switch_failed: OnlineSwitchFailedDetails
   deploy_failed: DeployProblem
+  credit_required: CreditRequiredDetails
 }
 
 /** The details a code carries: its entry in {@link BackendErrorDetailsByCode}, else null. */
@@ -150,6 +177,11 @@ export function parseBackendErrorDetails(code: BackendErrorCode, rawDetails: unk
     const { minVersion, appVersion } = rawDetails
     return { minVersion: typeof minVersion === 'string' ? minVersion : null, appVersion: typeof appVersion === 'string' ? appVersion : null }
   }
+  if (code === 'credit_required') {
+    const { reason, detail } = rawDetails
+    if (reason !== 'insufficient_credit' && reason !== 'confirm_required') return null
+    return { reason, detail: typeof detail === 'string' ? detail : '' }
+  }
   if (code === 'deploy_failed') return parseDeployProblem(rawDetails)
   return null
 }
@@ -202,6 +234,12 @@ function localizedBackendMessage(code: BackendErrorCode, backendMessage: string,
     return reason ? describeCredentialStoreProblem(reason) : backendMessage
   }
   if (code === 'draft_not_valid') return messages().newAgent.modelCouldNotWriteAgent
+  if (code === 'credit_required') {
+    const reason = (details as CreditRequiredDetails | null)?.reason
+    if (reason === 'insufficient_credit') return messages().graphrtCredit.refusedInsufficientShort
+    if (reason === 'confirm_required') return messages().graphrtCredit.refusedConfirmShort
+    return backendMessage
+  }
   if (code === 'online_switch_failed') {
     const switchDetails = details as OnlineSwitchFailedDetails | null
     return switchDetails ? messages().quality.release.onlineSwitchFailed(switchDetails.releaseNumber, switchDetails.inUseNumber) : backendMessage
@@ -224,6 +262,7 @@ export function toBackendError(rawError: unknown): BackendError {
   if (isRecord(rawError) && typeof rawError.code === 'string' && typeof rawError.message === 'string') {
     const code = rawError.code as BackendErrorCode
     const details = parseBackendErrorDetails(code, rawError.details)
+    if (code === 'credit_required') notifyCreditRefusal(details as CreditRequiredDetails | null)
     return new BackendError(code, localizedBackendMessage(code, rawError.message, details), details)
   }
   return new BackendError('internal', typeof rawError === 'string' ? rawError : genericErrorMessage)

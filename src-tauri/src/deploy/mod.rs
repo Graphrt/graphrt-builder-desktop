@@ -1296,7 +1296,8 @@ impl DeployService {
         let online = online_support(&cli_abilities);
         let mut connected_api_providers = Vec::new();
         if let Ok(choice) = crate::credentials::default_model(&self.credentials, &self.db) {
-            if choice.provider.uses_api_key() {
+            // Graphrt Credit stays here: its token cannot go online (see `is_local_model_provider`).
+            if choice.provider.uses_api_key() && choice.provider != crate::credentials::ModelProvider::Graphrt {
                 connected_api_providers.push(choice.provider);
             }
         }

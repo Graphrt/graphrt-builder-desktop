@@ -1755,6 +1755,13 @@ pub(super) fn is_dropped_connection(error: &LlmError) -> bool {
 }
 
 fn model_error(error: &LlmError, choice: &ModelChoice) -> AppError {
+    // Graphrt Credit that refused (not enough credit, or a step to confirm) is a choice for the
+    // person, so it keeps its own error: the screens offer top up or their own key.
+    if choice.provider == credentials::ModelProvider::Graphrt {
+        if let Some(refusal) = crate::graphrt_credit::CreditRefusal::from_llm_error(error) {
+            return AppError::CreditRefused(refusal);
+        }
+    }
     AppError::Model(model_choice::failure_text(error, choice))
 }
 
