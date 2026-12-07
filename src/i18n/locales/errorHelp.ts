@@ -48,6 +48,10 @@ export const errorHelp = defineMessages(
         headline: 'The AI model did not accept the key',
         nextStep: 'Check the key of the AI model in Connections, then run it again.',
       },
+      outOfCredit: {
+        headline: 'The AI model account is out of credit',
+        nextStep: 'Add credit with the AI provider or pick another model in Connections, then run it again.',
+      },
       serviceProblem: {
         headline: 'The service reported a problem',
         nextStep: 'This usually comes from the service itself. Read its message below, then try again later.',
@@ -151,6 +155,10 @@ export const errorHelp = defineMessages(
       modelSignInRejected: {
         headline: 'Model AI menolak kuncinya',
         nextStep: 'Cek kunci model AI di Koneksi, lalu jalankan lagi.',
+      },
+      outOfCredit: {
+        headline: 'Kredit akun model AI habis',
+        nextStep: 'Tambah kredit di penyedia AI atau pilih model lain di Koneksi, lalu jalankan lagi.',
       },
       serviceProblem: {
         headline: 'Layanannya melaporkan masalah',

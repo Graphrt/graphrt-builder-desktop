@@ -6,7 +6,7 @@ import { hostCan } from '@/host'
 import type { Agent } from '@/api/types'
 import { useAgents } from '@/hooks/useAgents'
 import { useConversationCounts } from '@/hooks/useConversations'
-import { useRuns } from '@/hooks/useRuns'
+import { useWaitingRuns } from '@/hooks/useWaitingApprovals'
 import { usePluginUpdateData } from '@/hooks/usePluginUpdates'
 import { useRunnerStatus, type RunnerStatusFacts } from '@/hooks/useRunnerStatus'
 import { getKindLabel, getProviderName, getStatusDotTone } from '@/lib/agentDisplay'
@@ -200,27 +200,6 @@ function PluginUpdateBadge() {
   )
 }
 
-/**
- * Runs that wait for someone's approval, next to Runs (amber like the Inbox count). Hidden from
- * the link's accessible name (it stays "Runs") and described by its title instead.
- */
-function RunsApprovalBadge() {
-  const t = useT().shell.nav
-  const { data: pausedRuns } = useRuns({ status: 'paused' })
-  const waitingCount = pausedRuns?.length ?? 0
-  if (waitingCount === 0) return null
-  return (
-    <span
-      aria-hidden="true"
-      title={t.approvalsWaiting(waitingCount)}
-      data-testid="runs-approval-badge"
-      className="box-border flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-soft px-1.5 text-[11px] font-semibold text-amber-strong"
-    >
-      {waitingCount}
-    </span>
-  )
-}
-
 /** Admin, for owners of the team in Graphrt Studio; nobody else (and not the desktop app) gets the link. */
 function AdminNavLink({ isActive }: { isActive: boolean }) {
   const t = useT().shell.nav
@@ -233,11 +212,13 @@ function AdminNavLink({ isActive }: { isActive: boolean }) {
   )
 }
 
-/** Left navigation shared by every in-app screen. The Inbox badge is the live number of chats waiting for you. */
+/** Left navigation shared by every in-app screen. The Inbox badge is the live number of chats and runs waiting for you. */
 export function Sidebar({ activeNav, agents = { kind: 'list' }, runnerStatus, inboxCount = 0 }: SidebarProps) {
   const t = useT().shell.nav
   const { data: conversationCounts } = useConversationCounts()
-  const waitingCount = conversationCounts?.waitingForYou ?? inboxCount
+  const { runs: waitingRuns } = useWaitingRuns()
+  // Inbox is the one place for everything that waits for you: chats and runs to approve.
+  const waitingCount = (conversationCounts?.waitingForYou ?? inboxCount) + (waitingRuns?.length ?? 0)
   const { canChange, reason: cannotChangeReason } = useCanChange()
   return (
     <nav aria-label={t.main} className="box-border flex max-w-full flex-[1_1_232px] flex-col gap-[18px] px-3.5 py-5 md:sticky md:top-0 md:max-h-screen md:max-w-[232px] md:overflow-y-auto">
@@ -263,7 +244,6 @@ export function Sidebar({ activeNav, agents = { kind: 'list' }, runnerStatus, in
           <Link key={item.key} to={item.path} aria-current={activeNav === item.key ? 'page' : undefined} className={navLinkClassNames(activeNav === item.key)}>
             <NavLabel icon={item.icon} label={t[item.key]} isActive={activeNav === item.key} />
             {item.key === 'plugins' && <PluginUpdateBadge />}
-            {item.key === 'runs' && <RunsApprovalBadge />}
             {item.key === 'inbox' && waitingCount > 0 && (
               <span className="box-border flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-soft px-1.5 text-[11px] font-semibold text-amber-strong">
                 {waitingCount}

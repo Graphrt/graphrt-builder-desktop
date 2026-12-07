@@ -72,12 +72,11 @@ describe('Sidebar', () => {
     await screen.findByRole('link', { name: /Maps leads to WhatsApp/ })
   })
 
-  it('counts runs waiting for approval next to Runs and keeps the link name plain', async () => {
+  it('adds the runs waiting for approval to the Inbox count', async () => {
     renderSidebar({})
-    const badge = await screen.findByTestId('runs-approval-badge')
-    expect(badge).toHaveTextContent(/^\d+$/)
-    expect(badge).toHaveAttribute('title', expect.stringMatching(/waiting for your approval/))
-    expect(screen.getByRole('link', { name: 'Runs' })).toBeInTheDocument()
+    // 3 chats wait for you and 1 run waits for approval in the sample data.
+    expect(await screen.findByRole('link', { name: /^Inbox\s*4$/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Runs' })).toHaveTextContent(/^Runs$/)
   })
 
   it('has a Plugins item right after Knowledge, marked current on the Plugins pages', async () => {
