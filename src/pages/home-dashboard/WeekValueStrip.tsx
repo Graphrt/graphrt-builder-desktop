@@ -24,7 +24,7 @@ function ValueTile({ label, value, note }: { label: string; value: ReactNode; no
 /**
  * "Last 7 days": four tiles that show the value of the agents in plain numbers: runs done,
  * how often they worked, time saved (an estimate the user can change) and the main result.
- * Nothing shows before the first run of the week, so no tile ever reads as a fake zero.
+ * Time saved and the main result only show once a run worked, so a bad week is not a wall of zeros.
  */
 export function WeekValueStrip({ runs, loadError }: WeekValueStripProps) {
   const t = useT().home
@@ -42,35 +42,37 @@ export function WeekValueStrip({ runs, loadError }: WeekValueStripProps) {
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-3 @min-[720px]:grid-cols-4">
+        <div className={`grid grid-cols-2 gap-3 ${week.succeededCount > 0 ? '@min-[720px]:grid-cols-4' : ''}`}>
           <ValueTile label={t.weekRunsDone} value={week.succeededCount} note={week.failedCount > 0 ? t.weekFailedNote(week.failedCount) : t.weekNoneFailed} />
           <ValueTile label={t.weekWorked} value={week.successPercent === null ? '-' : `${week.successPercent}%`} />
-          <ValueTile
-            label={t.weekTimeSaved}
-            value={formatSavedTime(week.savedMinutes)}
-            note={
-              <label className="flex items-center gap-1">
-                <span className="truncate">{t.weekMinutesPerRun}</span>
-                <select
-                  aria-label={t.weekMinutesPerRunLabel}
-                  value={minutesPerRun}
-                  onChange={(event) => {
-                    const minutes = Number(event.target.value)
-                    setMinutesPerRun(minutes)
-                    saveMinutesPerRun(minutes)
-                  }}
-                  className="rounded-md border border-line bg-surface px-1 py-0.5 text-[13px] text-ink"
-                >
-                  {minutesPerRunChoices.map((minutes) => (
-                    <option key={minutes} value={minutes}>
-                      {t.weekMinutesChoice(minutes)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            }
-          />
-          {week.topResult ? <ValueTile label={week.topResult.label} value={week.topResult.value} /> : <ValueTile label={t.weekMainResult} value="-" note={t.weekNoCounter} />}
+          {week.succeededCount > 0 && (
+            <ValueTile
+              label={t.weekTimeSaved}
+              value={formatSavedTime(week.savedMinutes)}
+              note={
+                <label className="flex items-center gap-1">
+                  <span className="truncate">{t.weekMinutesPerRun}</span>
+                  <select
+                    aria-label={t.weekMinutesPerRunLabel}
+                    value={minutesPerRun}
+                    onChange={(event) => {
+                      const minutes = Number(event.target.value)
+                      setMinutesPerRun(minutes)
+                      saveMinutesPerRun(minutes)
+                    }}
+                    className="rounded-md border border-line bg-surface px-1 py-0.5 text-[13px] text-ink"
+                  >
+                    {minutesPerRunChoices.map((minutes) => (
+                      <option key={minutes} value={minutes}>
+                        {t.weekMinutesChoice(minutes)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              }
+            />
+          )}
+          {week.topResult && <ValueTile label={week.topResult.label} value={week.topResult.value} />}
         </div>
       )}
     </section>
