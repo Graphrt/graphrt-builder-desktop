@@ -78,23 +78,23 @@ fn pattern_of(text: &str, whole: bool) -> Option<Regex> {
     Regex::new(&format!("(?is){pattern}")).ok()
 }
 
-fn matches_whole(pattern: &str, text: &str) -> bool {
+pub(super) fn matches_whole(pattern: &str, text: &str) -> bool {
     pattern_of(pattern, true).is_some_and(|regex| regex.is_match(text.trim()))
 }
 
-fn matches_inside(pattern: &str, text: &str) -> bool {
+pub(super) fn matches_inside(pattern: &str, text: &str) -> bool {
     pattern_of(pattern, false).is_some_and(|regex| regex.is_match(text))
 }
 
-fn matches_start(pattern: &str, text: &str) -> bool {
+pub(super) fn matches_start(pattern: &str, text: &str) -> bool {
     pattern_of(pattern, false).and_then(|regex| regex.find(text.trim())).is_some_and(|found| found.start() == 0)
 }
 
-fn text_of<'a>(value: &'a Json, key: &str) -> Option<&'a str> {
+pub(super) fn text_of<'a>(value: &'a Json, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Json::as_str)
 }
 
-fn slide_matches(slide: &SlideFacts, rule: &Json) -> bool {
+pub(super) fn slide_matches(slide: &SlideFacts, rule: &Json) -> bool {
     let Some(condition) = rule.get("match") else { return true };
     if let Some(index) = condition.get("index").and_then(Json::as_u64) {
         if usize::try_from(index).ok() != Some(slide.number) {
@@ -123,7 +123,7 @@ fn slide_matches(slide: &SlideFacts, rule: &Json) -> bool {
 }
 
 /// Whether one box of the slide is found by `find` (`text`, `starts_with`, `contains`, `pattern`).
-fn found_box(slide: &SlideFacts, find: &Json) -> bool {
+pub(super) fn found_box(slide: &SlideFacts, find: &Json) -> bool {
     slide.texts.iter().any(|text| {
         text_of(find, "text").is_none_or(|wanted| matches_inside(wanted, text))
             && text_of(find, "starts_with").is_none_or(|wanted| matches_start(wanted, text))
