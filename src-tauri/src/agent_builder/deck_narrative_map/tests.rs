@@ -93,3 +93,19 @@ fn a_step_with_its_own_map_or_a_deck_with_marks_is_left_alone() {
     assert_eq!(add_narrative_map(P2.to_owned(), &with_marks, Language::English), P2);
     assert_eq!(add_narrative_map(P2.to_owned(), &[], Language::English), P2);
 }
+
+#[test]
+fn a_revision_that_drops_the_codes_from_the_prompt_is_told_them_again_and_the_map_stays() {
+    let mended = add_narrative_map(P2.to_owned(), &files(), Language::English);
+    let revised = mended.replace("(ID, PH, MY, SG, VN)", "").replace("the deck's code", "a code for the deck");
+    assert!(!revised.contains("ID, PH, MY, SG, VN"));
+
+    let again = add_narrative_map(revised.clone(), &files(), Language::English);
+
+    let text = step_of(&again, "write_report")["prompt_template"][1]["text"].as_str().unwrap().to_owned();
+    assert!(text.contains("the deck's code for it (ID, PH, MY, SG, VN)"), "{text}");
+    assert!(text.contains("gets an empty `code`"), "{text}");
+    assert_eq!(step_of(&again, "fill_deck")["map"], step_of(&mended, "fill_deck")["map"]);
+    // Told once: a second pass changes nothing.
+    assert_eq!(add_narrative_map(again.clone(), &files(), Language::English), again);
+}
