@@ -80,7 +80,7 @@ async fn a_query_over_every_month_and_brand_goes_back_and_the_person_picks_the_b
 async fn a_draft_the_model_keeps_is_built_and_the_person_is_told_and_asked_which_brands() {
     let (mock, agent, reply, _db) = build(vec![draft(UNFILTERED); 5], "Monthly orders per country from my CSV").await;
 
-    assert!(mock.requests().len() <= 4, "{} calls", mock.requests().len());
+    assert_eq!(mock.requests().len(), 2, "one repair round, then the checks are given up");
     assert!(agent.flow_yaml.contains("per_country"), "{}", agent.flow_yaml);
     assert!(reply.contains("One check did not pass in step `numbers`"), "{reply}");
     assert!(

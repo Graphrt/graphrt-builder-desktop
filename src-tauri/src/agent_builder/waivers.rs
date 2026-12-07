@@ -54,6 +54,12 @@ const WAIVERS: &[(&str, &str)] = &[
     (DECK_STALE, "keep last month's text or figures"),
 ];
 
+/// Whether a check is about what the numbers cover and not about a draft that breaks: it is sent back
+/// once and then given up, whatever else the next problem says.
+pub(super) fn is_soft(key: &str) -> bool {
+    matches!(key, PERIOD | BRANDS | MONEY_SUM | MONEY_NAME | DECK_STALE)
+}
+
 /// The checks whose message is in `problem` and that are not waived yet.
 pub(super) fn waivable_in(problem: &str, waived: &[&'static str]) -> Vec<&'static str> {
     WAIVERS.iter().filter(|(key, mark)| problem.contains(mark) && !waived.contains(key)).map(|(key, _)| *key).collect()

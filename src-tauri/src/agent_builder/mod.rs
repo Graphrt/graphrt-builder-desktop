@@ -1130,6 +1130,8 @@ async fn draft_until_valid(
     let mut stuck_notes: Vec<String> = Vec::new();
     // The checks given up after the model returned the same problem twice ([`waivers`]).
     let mut waived: Vec<&'static str> = Vec::new();
+    // The soft checks ([`waivers::is_soft`]) that were sent back once: they get one repair round.
+    let mut soft_sent: Vec<&'static str> = Vec::new();
     loop {
         let check_message = if repair_attempts == 0 { "Checking the steps" } else { "Checking it again" };
         report(on_progress, BuildStage::Checking, check_message);
@@ -1337,6 +1339,29 @@ async fn draft_until_valid(
         // The same problem twice, or the last round: a check the app can give up is given up and the
         // person told, instead of a model call with a larger request that gets the same document.
         let returned_again = last_repair.as_ref().is_some_and(|(last, _)| *last == problem);
+        // A check about what the numbers cover (month, brands, money, deck texts) gets one round: a
+        // model that is sent back with a long list rewrites more than it was asked (the first real
+        // measure ended with a broken deck map), so a soft check that fires again is given up at once.
+        let soft_again: Vec<&'static str> = waivers::waivable_in(&problem, &waived)
+            .into_iter()
+            .filter(|key| waivers::is_soft(key) && soft_sent.contains(key))
+            .collect();
+        if !soft_again.is_empty() {
+            for key in soft_again {
+                log::info!("the model kept a problem of the check `{key}` after one round: the check is given up");
+                let note = waivers::note(key, &problem, language::text_language(job).unwrap_or(language));
+                if !stuck_notes.contains(&note) {
+                    stuck_notes.push(note);
+                }
+                waived.push(key);
+            }
+            continue;
+        }
+        for key in waivers::waivable_in(&problem, &waived) {
+            if waivers::is_soft(key) && !soft_sent.contains(&key) {
+                soft_sent.push(key);
+            }
+        }
         if returned_again || repair_attempts >= max_repairs {
             let fired = waivers::waivable_in(&problem, &waived);
             if !fired.is_empty() {
