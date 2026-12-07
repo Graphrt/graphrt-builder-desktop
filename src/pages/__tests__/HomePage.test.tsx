@@ -163,13 +163,13 @@ describe('HomePage', () => {
     expect(screen.getByText('Runs screen')).toBeInTheDocument()
   })
 
-  it('shows this month\'s results and AI tokens, without filler', async () => {
+  it('shows this month\'s results without AI tokens or filler', async () => {
     renderHomePage()
     const thisMonth = screen.getByRole('region', { name: 'This month' })
     expect(await within(thisMonth).findByText('Runs succeeded')).toBeInTheDocument()
     expect(within(thisMonth).getByText('Runs failed')).toBeInTheDocument()
-    expect(await within(thisMonth).findByText('412K')).toBeInTheDocument()
-    expect(within(thisMonth).queryByText(/cost|Time saved|Free and open source|own server/)).not.toBeInTheDocument()
+    expect(within(thisMonth).queryByText(/tokens|412K/)).not.toBeInTheDocument()
+    expect(within(thisMonth).queryByText(/Time saved|Free and open source|own server/)).not.toBeInTheDocument()
   })
 
   it('shows quiet messages when agents or runs cannot be loaded', async () => {
@@ -254,5 +254,18 @@ describe('HomePage', () => {
     renderHomePage()
     fireEvent.click(within(screen.getByRole('region', { name: 'Describe a new agent' })).getByRole('link', { name: 'All templates' }))
     expect(screen.getByText(/New agent screen/)).toBeInTheDocument()
+  })
+
+  it('shows the last 7 days as numbers and re-estimates the time saved when the minutes per run change', async () => {
+    window.localStorage.removeItem('graphrt.minutesPerRun')
+    renderHomePage()
+    const week = await screen.findByRole('region', { name: 'Last 7 days' })
+    expect(await within(week).findByText('Time saved (estimate)')).toBeInTheDocument()
+    expect(within(week).getByText('Runs done')).toBeInTheDocument()
+    const before = within(week).getByText('Time saved (estimate)').parentElement?.textContent
+    fireEvent.change(within(week).getByLabelText('Minutes of work one run replaces'), { target: { value: '60' } })
+    expect(within(week).getByText('Time saved (estimate)').parentElement?.textContent).not.toBe(before)
+    expect(window.localStorage.getItem('graphrt.minutesPerRun')).toBe('60')
+    window.localStorage.removeItem('graphrt.minutesPerRun')
   })
 })

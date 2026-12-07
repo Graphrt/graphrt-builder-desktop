@@ -43,8 +43,17 @@ function readRunCounters(run: Run): RunCounter[] {
   )
 }
 
+/** Money outputs (counters named `*_usd`) summed over runs; 0 when no run reported one. */
+function sumRunMoney(runs: Run[]): number {
+  return runs.reduce(
+    (total, run) =>
+      total + Object.entries(run.outputs ?? {}).reduce((runTotal, [name, value]) => (typeof value === 'number' && Number.isFinite(value) && isMoneyCounter(name) ? runTotal + value : runTotal), 0),
+    0,
+  )
+}
+
 /** Counters summed over runs. */
-function sumRunCounters(runs: Run[]): RunCounter[] {
+export function sumRunCounters(runs: Run[]): RunCounter[] {
   const totals = new Map<string, number>()
   runs.flatMap(readRunCounters).forEach((counter) => totals.set(counter.name, (totals.get(counter.name) ?? 0) + counter.value))
   return [...totals].map(([name, value]) => ({ name, value }))
@@ -65,8 +74,8 @@ function pickMonthCounters(counters: RunCounter[]): RunCounter[] {
 
 /**
  * Numbers of the "This month" card: runs that succeeded and failed since `monthStart`, what
- * the agents did (summed run counters such as `messages_sent`) and the AI tokens used. There
- * is no cost row: graphrt does not know each provider's prices, so it would be a guess.
+ * the agents did (summed run counters such as `messages_sent`) and the AI cost when runs report one.
+ * Tokens are not shown (not a business number); there is no cost row without reported money.
  *
  * @param usageSummary - From `getUsageSummary`, or null when unavailable (UsageSummary | null)
  * @param runs - Recent runs (Run[])
@@ -82,6 +91,7 @@ export function buildMonthlyNumbers(usageSummary: UsageSummary | null, runs: Run
   const succeededRuns = monthRuns.filter((run) => run.status === 'succeeded')
   const failedCount = monthRuns.filter((run) => run.status === 'failed').length
   const totalTokens = usageSummary?.usage.totalTokens ?? 0
+  const monthCost = sumRunMoney(monthRuns)
   const t = messages().home
   const rows: MonthlyUsageRow[] = [
     { label: t.runsSucceeded, value: String(succeededRuns.length) },
@@ -90,7 +100,7 @@ export function buildMonthlyNumbers(usageSummary: UsageSummary | null, runs: Run
       label: formatCounterLabel(counter.name),
       value: formatCounterValue(counter.name, Math.round(counter.value)),
     })),
-    ...(usageSummary ? [{ label: t.aiTokens, value: formatTokenCount(totalTokens) }] : []),
+    ...(monthCost > 0 ? [{ label: t.aiCost, value: formatCounterValue('ai_cost_usd', monthCost) }] : []),
   ]
   const hasRuns = monthRuns.length > 0 || (usageSummary?.runCount ?? 0) > 0
   return { rows, isEmpty: !hasRuns && totalTokens === 0 }

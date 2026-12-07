@@ -1,4 +1,5 @@
 import type { RunCounter } from '@/api/runSummaryTypes'
+import { messages } from '@/i18n'
 
 /**
  * Display helpers for run counters (numeric run outputs such as `messages_sent`).
@@ -31,6 +32,8 @@ export function isMoneyCounter(name: string): boolean {
  * formatCounterLabel('aiCostUsd')     // "AI cost"
  */
 export function formatCounterLabel(name: string): string {
+  const known = messages().agentRun.counterNames[splitCounterName(name).join('_')]
+  if (known) return known
   const words = splitCounterName(name)
   const labelWords = isMoneyCounter(name) && words.length > 1 ? words.slice(0, -1) : words
   const sentence = labelWords.map((word) => (upperCaseWords.has(word) ? word.toUpperCase() : word)).join(' ')
