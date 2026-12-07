@@ -347,7 +347,7 @@ describe('This month', () => {
   const monthStart = new Date('2026-11-01T00:00:00')
   const usage: UsageSummary = { from: '', runCount: 4, runsWithUsage: 3, usage: { promptTokens: 40_000, completionTokens: 8_300, totalTokens: 48_300 } }
 
-  it('shows succeeded and failed runs, what agents did and AI tokens', () => {
+  it('shows succeeded and failed runs, what agents did and the AI cost, never tokens', () => {
     const runs = [
       buildRun({ outputs: { summary: 'Sent', messages_sent: 11, places_found: 15, aiCostUsd: 0.05 } }),
       buildRun({ outputs: { messages_sent: 1, places_found: 18 } }),
@@ -360,7 +360,7 @@ describe('This month', () => {
         { label: 'Runs failed', value: '1' },
         { label: 'Messages sent', value: '12' },
         { label: 'Places found', value: '33' },
-        { label: 'AI tokens', value: '48K' },
+        { label: 'AI cost', value: '$0.05' },
       ],
       isEmpty: false,
     })

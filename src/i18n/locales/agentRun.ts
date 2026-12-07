@@ -3,6 +3,16 @@ import { defineMessages } from '../types'
 /** Strings of src/pages/agentRun. */
 export const agentRun = defineMessages(
   {
+    counterNames: {
+      messages_sent: 'Messages sent',
+      emails_sent: 'Emails sent',
+      emails_summarized: 'Emails summarized',
+      places_found: 'Places found',
+      leads_found: 'Leads found',
+      rows_added: 'Rows added',
+      replies_sent: 'Replies sent',
+      orders_confirmed: 'Orders confirmed',
+    } as Record<string, string>,
     toolArguments: 'Tool arguments',
     fillIn: 'Fill in',
     toAnswer: 'to answer',
@@ -321,6 +331,16 @@ export const agentRun = defineMessages(
     // en:end
   },
   {
+    counterNames: {
+      messages_sent: 'Pesan terkirim',
+      emails_sent: 'Email terkirim',
+      emails_summarized: 'Email diringkas',
+      places_found: 'Tempat ditemukan',
+      leads_found: 'Prospek ditemukan',
+      rows_added: 'Baris ditambahkan',
+      replies_sent: 'Balasan terkirim',
+      orders_confirmed: 'Pesanan dikonfirmasi',
+    } as Record<string, string>,
     toolArguments: 'Argumen tool',
     fillIn: 'Isi',
     toAnswer: 'untuk menjawab',

@@ -16,6 +16,7 @@ import { buildMonthlyNumbers, startOfLocalMonth, type MonthlyNumbers } from '@/p
 import { buildNeedsYouItems, isSetupProblem } from '@/pages/home-dashboard/needsYou'
 import { NeedsYouSection } from '@/pages/home-dashboard/NeedsYouSection'
 import { RecentRunsTable } from '@/pages/home-dashboard/RecentRunsTable'
+import { WeekValueStrip } from '@/pages/home-dashboard/WeekValueStrip'
 import { UpdatesNotice } from '@/pages/home-dashboard/UpdatesNotice'
 import { useHomeData, type HomeData } from '@/pages/home-dashboard/useHomeData'
 import { useT } from '@/i18n'
@@ -100,7 +101,8 @@ export function HomePage() {
         ) : (
           <>
             {gettingStarted}
-            <div className="@container">
+            <div className="@container flex flex-col gap-8">
+              <WeekValueStrip runs={runs} loadError={runsError} />
               <div className={dashboardGridClassName}>
                 <section aria-label={t.overview} className="flex min-w-0 flex-col gap-8">
                   <UpdatesNotice />

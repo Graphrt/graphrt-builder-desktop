@@ -72,6 +72,14 @@ describe('Sidebar', () => {
     await screen.findByRole('link', { name: /Maps leads to WhatsApp/ })
   })
 
+  it('counts runs waiting for approval next to Runs and keeps the link name plain', async () => {
+    renderSidebar({})
+    const badge = await screen.findByTestId('runs-approval-badge')
+    expect(badge).toHaveTextContent(/^\d+$/)
+    expect(badge).toHaveAttribute('title', expect.stringMatching(/waiting for your approval/))
+    expect(screen.getByRole('link', { name: 'Runs' })).toBeInTheDocument()
+  })
+
   it('has a Plugins item right after Knowledge, marked current on the Plugins pages', async () => {
     setSampleInstalledPlugin('google-maps-scraper', '1.1.0')
     renderSidebar({ activeNav: 'plugins' })
