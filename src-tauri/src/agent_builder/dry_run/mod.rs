@@ -309,8 +309,9 @@ fn sql_hint(error: &str) -> &'static str {
          (`per_country.DF`), or give one of them another name before the tables are joined. A `CROSS JOIN` of \
          two result sets that share a column name needs this"
     } else if error.contains("aliases cannot be used as part of an expression") {
-        "GROUP BY cannot use a name given in the SELECT list inside an expression. Group by the column itself \
-         (`GROUP BY Segment`) and give the alias only in the SELECT list, or repeat the whole expression"
+        "A name given in the SELECT list is read inside its own expression, and no table has a column with that \
+         name. Read the column the table has (look at its column names) and give the result a name no column \
+         has, or group by the column itself and give the alias only in the SELECT list"
     } else if error.contains("Catalog Error") {
         "A table or function it names does not exist: use the table names the step gives (its inputs) and \
          DuckDB's own function names"

@@ -60,6 +60,8 @@ mod eval6_deck_tests;
 mod eval6_tests;
 #[cfg(test)]
 mod eval7_tests;
+#[cfg(test)]
+mod eval8_sql_tests;
 mod example_inputs;
 mod extract;
 mod file_inputs;
@@ -102,6 +104,7 @@ mod shape;
 mod sql_always_true;
 mod sql_bind;
 mod sql_checks;
+mod sql_cross_join;
 mod sql_help;
 mod step_outputs;
 pub mod stop;
@@ -1383,6 +1386,7 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         example_inputs::example_inputs_problem(flow_yaml, trust.files),
         sql_checks::sql_columns_problem(flow_yaml, trust.files),
         sql_checks::sql_bind_problem(flow_yaml, trust.files),
+        sql_cross_join::cross_joined_groups(flow_yaml),
         sql_always_true::always_true_problem(flow_yaml),
         sql_checks::personal_columns_left_open(flow_yaml, trust.files),
         block_checks::block_sheet_read_as_a_table(flow_yaml, trust.files),

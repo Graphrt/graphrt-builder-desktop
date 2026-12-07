@@ -459,7 +459,7 @@ type: end\n      outputs:\n        - {{ variable: rows, value_selector: [numbers
         )
     };
     let (mock, builder) = builder_replaying(vec![
-        draft("SELECT DF, gmv, n FROM per_country CROSS JOIN per_df"),
+        draft("SELECT DF, gmv, n, list_transform([1], x -> x) AS one FROM per_country JOIN per_df ON per_country.DF = per_df.DF"),
         draft("SELECT per_country.Country, per_country.DF, gmv, n FROM per_country JOIN per_df ON per_country.DF = per_df.DF"),
     ]);
     let db = Database::open_in_memory().unwrap();

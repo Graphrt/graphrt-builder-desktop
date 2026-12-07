@@ -1,0 +1,262 @@
+version: "1"
+name: laporan-crm-aurora-run
+description: Membaca file CRM bulanan Aurora Run, mengecek angka antar sumber, lalu menyiapkan deck PowerPoint dan ringkasan temuan untuk ditinjau dulu.
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: month, type: text-input, required: true, label: "Bulan laporan (YYYY-MM)" }
+        - { variable: crm_summary, type: file, required: true, label: "File Excel ringkasan CRM per negara" }
+        - { variable: segment_campaign, type: file, required: true, label: "File Excel performa segmen dan campaign" }
+        - { variable: raw_transactions, type: file, required: true, label: "Export transaksi mentah (CSV)" }
+        - { variable: sku_export, type: file, required: true, label: "Export SKU (Parquet)" }
+        - { variable: template_deck, type: file, required: true, label: "Deck bulan lalu" }
+
+    - id: read_crm_summary
+      type: excel-csv.extract_blocks
+      title: Baca ringkasan CRM
+      input: "uploads/{{#start.crm_summary#}}"
+      sheet: "summary not welcom"
+      name_from: first_value
+      digest: true
+
+    - id: crm_check
+      type: text-check
+      title: Cek data CRM
+      text: [read_crm_summary, data]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: read_segment_summary
+      type: excel-csv.read
+      title: Baca ringkasan segmen
+      input: "uploads/{{#start.segment_campaign#}}"
+      sheet: "Segment Summary Collab"
+      header_row: 1
+      max_rows: 1000
+
+    - id: read_uplift_summary
+      type: excel-csv.read
+      title: Baca ringkasan uplift
+      input: "uploads/{{#start.segment_campaign#}}"
+      sheet: "Uplift Summary"
+      header_row: 1
+      max_rows: 200
+
+    - id: seg_check
+      type: text-check
+      title: Cek data segmen
+      text: [read_segment_summary, data]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: uplift_check
+      type: text-check
+      title: Cek data uplift
+      text: [read_uplift_summary, data]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: numbers
+      type: duckdb.query
+      title: Hitung angka utama
+      tables:
+        seg: { rows: "{{#read_segment_summary.data.rows#}}" }
+        uplift: { rows: "{{#read_uplift_summary.data.rows#}}" }
+        crm_blocks: { rows: "{{#read_crm_summary.data.facts#}}" }
+        raw: { path: "uploads/{{#start.raw_transactions#}}", hash_columns: [customer_email, customer_firstname, customer_lastname, increment_id, telephone, increment_id_1, email, coupon_rule_name], drop_columns: [customer_email, customer_firstname, customer_lastname, increment_id, telephone, increment_id_1, email, coupon_rule_name] }
+        sku: { path: "uploads/{{#start.sku_export#}}", hash_columns: [customer_email, customer_firstname, customer_lastname, increment_id, telephone, increment_id_1, email], drop_columns: [customer_email, customer_firstname, customer_lastname, increment_id, telephone, increment_id_1, email] }
+      params:
+        month: "{{#start.month#}}"
+      queries:
+        - name: raw_country
+          sql: >-
+            SELECT Country AS country,
+                   SUM(CASE WHEN CRM THEN 1 ELSE 0 END) AS crm_total,
+                   SUM(CASE WHEN Email_delivered THEN 1 ELSE 0 END) AS email_total,
+                   SUM(CASE WHEN Automation_wa THEN 1 ELSE 0 END) AS wa_total,
+                   SUM(CASE WHEN Email_delivered OR Automation_wa THEN 1 ELSE 0 END) AS email_wa_total
+            FROM raw
+            WHERE brand = 'Aurora Run'
+            GROUP BY Country
+        - name: crm_country
+          sql: >-
+            SELECT
+              name AS country,
+              row_count AS row_count
+            FROM crm_blocks
+        - name: seg_country
+          sql: >-
+            SELECT
+              "DF Segment" AS df_segment,
+              Segment AS segment,
+              SUM("Unique Recipient") AS unique_recipient,
+              SUM("Unique Open") AS unique_open,
+              SUM("Unique Click") AS unique_click,
+              SUM("TRX Delivery") AS trx_delivery,
+              SUM("New Customers") AS new_customers,
+              SUM("Existing Customers") AS existing_customers
+            FROM seg
+            GROUP BY "DF Segment", Segment
+        - name: uplift_campaign
+          sql: >-
+            SELECT Campaign AS campaign,
+                   Type AS type,
+                   SUM("Total TRX") AS total_trx,
+                   SUM("Total Unique Customer") AS total_unique_customer,
+                   SUM("Total GMV") AS total_gmv,
+                   SUM("Total QTY") AS total_qty,
+                   SUM(session) AS session,
+                   AVG(avg_open) AS avg_open,
+                   AVG(avg_ctr) AS avg_ctr,
+                   SUM("Total Recipients") AS total_recipients,
+                   SUM("total control") AS total_control
+            FROM uplift
+            GROUP BY Campaign, Type
+      sql: >-
+        SELECT {
+          'month': $month,
+          'countries': list(json_object(
+            'country', r.country,
+            'crm_total', r.crm_total,
+            'email_total', r.email_total,
+            'wa_total', r.wa_total,
+            'email_wa_total', r.email_wa_total
+          ) ORDER BY r.country),
+          'segments': list(json_object(
+            'df_segment', s.df_segment,
+            'segment', s.segment,
+            'unique_recipient', s.unique_recipient,
+            'unique_open', s.unique_open,
+            'unique_click', s.unique_click,
+            'trx_delivery', s.trx_delivery,
+            'new_customers', s.new_customers,
+            'existing_customers', s.existing_customers
+          ) ORDER BY s.df_segment, s.segment),
+          'campaigns': list(json_object(
+            'campaign', u.campaign,
+            'type', u.type,
+            'total_trx', u.total_trx,
+            'total_unique_customer', u.total_unique_customer,
+            'total_gmv', u.total_gmv,
+            'total_qty', u.total_qty,
+            'session', u.session,
+            'avg_open', u.avg_open,
+            'avg_ctr', u.avg_ctr,
+            'total_recipients', u.total_recipients,
+            'total_control', u.total_control
+          ) ORDER BY u.campaign, u.type),
+          'grand': json_object(
+            'crm_total', (SELECT SUM(crm_total) FROM raw_country),
+            'email_wa_total', (SELECT SUM(email_wa_total) FROM raw_country)
+          )
+        } AS facts
+        FROM raw_country r
+        LEFT JOIN seg_country s ON 1 = 1
+        LEFT JOIN uplift_campaign u ON 1 = 1
+
+    - id: raw_check
+      type: text-check
+      title: Cek data mentah
+      text: [numbers, data, value]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: rules
+      type: rule-check
+      title: Cek angka antar sumber
+      values: { facts: [numbers, data, value] }
+      rules:
+        - id: no_countries
+          when: facts.countries | length == 0
+          severity: error
+          message: "Tidak ada data negara yang bisa dibaca. Periksa file sumbernya."
+        - id: missing_country
+          for_each: facts.countries
+          when: item.crm_total is not number or item.crm_total <= 0 or item.email_wa_total is not number or item.email_wa_total < 0
+          severity: error
+          section: "{{ item.country }}"
+          message: "Data {{ item.country }} kosong atau tidak wajar, jadi tidak saya tebak."
+        - id: source_mismatch
+          when: facts.grand.email_wa_total != facts.grand.crm_total
+          severity: error
+          message: "Total Email + WA tidak sama dengan total CRM. Angka sumber perlu diperiksa."
+      on_fail: error
+
+    - id: write_findings
+      type: llm
+      title: Tulis ringkasan temuan
+      model:
+        provider: azure-openai
+        name: gpt-5.4-mini
+      prompt_template:
+        - role: system
+          text: "Write a short factual findings summary in English. Use only the facts and numbers provided. Do not use semicolons. If any country is empty or strange, say so plainly. Mention the source check result and what needs review."
+        - role: user
+          text: "Facts:\n{{#numbers.data.value#}}\nCRM blocks:\n{{#read_crm_summary.data.digest#}}"
+      structured_output_enabled: true
+      structured_output:
+        schema:
+          type: object
+          properties:
+            summary: { type: string }
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  title: { type: string }
+                  status: { type: string }
+                required: [title, status]
+            countries_found: { type: number }
+          required: [summary, items, countries_found]
+      grounding:
+        facts: [[numbers, data, value], [read_crm_summary, data, facts]]
+        check: numbers
+        on_fail: output
+      revise:
+        max_rounds: 2
+        checks:
+          forbid: [{ name: semicolon, text: ";", message: "split the sentence with a full stop" }]
+
+    - id: fill_deck
+      type: pptx-template.fill
+      title: Isi deck bulan lalu
+      template: "uploads/{{#start.template_deck#}}"
+      values:
+        month: "{{#start.month#}}"
+        summary: "{{#write_findings.structured_output.summary#}}"
+        items: "{{#write_findings.structured_output.items#}}"
+      output_name: "aurora-run-mbr-{{#start.month#}}.pptx"
+
+    - id: end
+      type: end
+      outputs:
+        - { variable: summary, value_selector: [write_findings, structured_output, summary] }
+        - { variable: items, value_selector: [write_findings, structured_output, items] }
+        - { variable: countries_found, value_selector: [write_findings, structured_output, countries_found] }
+        - { variable: deck, value_selector: [fill_deck, data, deck] }
+        - { variable: qc_flags, value_selector: [rules, flags] }
+
+  edges:
+    - { source: start, target: read_crm_summary }
+    - { source: read_crm_summary, target: crm_check }
+    - { source: crm_check, target: read_segment_summary }
+    - { source: read_segment_summary, target: seg_check }
+    - { source: seg_check, target: read_uplift_summary }
+    - { source: read_uplift_summary, target: uplift_check }
+    - { source: uplift_check, target: numbers }
+    - { source: numbers, target: raw_check }
+    - { source: raw_check, target: rules }
+    - { source: rules, target: write_findings }
+    - { source: write_findings, target: fill_deck }
+    - { source: fill_deck, target: end }

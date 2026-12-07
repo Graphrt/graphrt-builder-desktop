@@ -1,0 +1,384 @@
+version: "1"
+name: monthly-crm-channel-report
+description: >-
+  Builds a monthly CRM channel performance report from the attached workbook data
+  and fills the attached deck.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Month (YYYY-MM)
+    - variable: detail_report
+      type: file
+      required: true
+      label: Template report workbook (Excel)
+    - variable: campaign_data
+      type: file
+      required: true
+      label: Campaign workbook (Excel)
+    - variable: transactions_csv
+      type: file
+      required: true
+      label: Raw transactions (CSV)
+    - variable: sku_parquet
+      type: file
+      required: true
+      label: SKU data (Parquet)
+    - variable: deck_template
+      type: file
+      required: true
+      label: Last month’s deck (PowerPoint)
+  - id: read_detail_summary
+    type: excel-csv.extract_blocks
+    title: Read the summary blocks
+    input: uploads/{{#start.detail_report#}}
+    sheet: summary not welcom
+    name_from: first_value
+    digest: true
+  - id: read_segment_summary
+    type: excel-csv.read
+    title: Read the segment summary sheet
+    input: uploads/{{#start.campaign_data#}}
+    sheet: Segment Summary Collab
+    header_row: 1
+  - id: read_uplift_summary
+    type: excel-csv.read
+    title: Read the uplift summary sheet
+    input: uploads/{{#start.campaign_data#}}
+    sheet: Uplift Summary
+    header_row: 1
+  - id: detail_check
+    type: text-check
+    title: Check the template summary sheet
+    text:
+    - read_detail_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: segment_check
+    type: text-check
+    title: Check the segment summary sheet
+    text:
+    - read_segment_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: uplift_check
+    type: text-check
+    title: Check the uplift summary sheet
+    text:
+    - read_uplift_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: numbers
+    type: duckdb.query
+    title: Compute campaign facts by country and segment
+    tables:
+      transactions:
+        path: uploads/{{#start.transactions_csv#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+      sku:
+        path: uploads/{{#start.sku_parquet#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+      segment_summary:
+        rows: "{{#read_segment_summary.data.rows#}}"
+      uplift_summary:
+        rows: "{{#read_uplift_summary.data.rows#}}"
+    params:
+      month: "{{#start.month#}}"
+    queries:
+    - name: tx_country
+      sql: |-
+        SELECT
+          country,
+          COUNT(DISTINCT increment_id) AS total_campaign,
+          COUNT(DISTINCT customer_email) AS unique_customers,
+          SUM(CASE WHEN email_open THEN 1 ELSE 0 END) AS email_opens,
+          SUM(CASE WHEN wa_camp_read THEN 1 ELSE 0 END) AS wa_reads,
+          SUM(CASE WHEN crm THEN 1 ELSE 0 END) AS crm_rows,
+          ROUND(SUM(gmv), 2) AS crm_sales,
+          ROUND(SUM(qty), 2) AS total_qty
+        FROM transactions
+        GROUP BY country
+    - name: sku_country
+      sql: |-
+        SELECT
+          country,
+          ROUND(SUM(gmv), 2) AS sku_sales,
+          ROUND(SUM(qty), 2) AS sku_qty
+        FROM sku
+        GROUP BY country
+    - name: segment_customers
+      sql: |-
+        SELECT
+          COALESCE(NULLIF(segment, ''), NULLIF(df, ''), 'Unknown') AS segment,
+          COUNT(DISTINCT customer_email) AS unique_customers
+        FROM transactions
+        GROUP BY 1
+    sql: |-
+      SELECT {
+        'month': $month,
+        'countries': list(
+          {
+            'country': t.country,
+            'total_campaign': t.total_campaign,
+            'unique_customers': t.unique_customers,
+            'email_opens': t.email_opens,
+            'wa_reads': t.wa_reads,
+            'crm_rows': t.crm_rows,
+            'crm_sales': t.crm_sales,
+            'total_qty': t.total_qty,
+            'sku_sales': s.sku_sales,
+            'sku_qty': s.sku_qty
+          }
+          ORDER BY t.country
+        ),
+        'segments': list(
+          {
+            'segment': sgm.segment,
+            'unique_customers': sgm.unique_customers
+          }
+          ORDER BY sgm.segment
+        )
+      } AS value
+      FROM tx_country t
+      LEFT JOIN sku_country s ON s.country = t.country
+      CROSS JOIN segment_customers sgm
+  - id: no_personal_data
+    type: text-check
+    title: Check for personal data
+    text:
+    - numbers
+    - data
+    - value
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: check_facts
+    type: rule-check
+    title: Check the facts
+    values:
+      facts:
+      - numbers
+      - data
+      - value
+    rules:
+    - id: countries_present
+      when: facts.countries | length == 0
+      severity: error
+      message: No country facts were found for {{ facts.month }}.
+    - id: no_negative_sales
+      for_each: facts.countries
+      when: item.crm_sales is number and item.crm_sales < 0
+      severity: error
+      section: "{{ item.country }}"
+      message: "{{ item.country }} has a negative CRM sales value."
+    - id: no_negative_segment_customers
+      for_each: facts.segments
+      when: item.unique_customers is number and item.unique_customers < 0
+      severity: error
+      section: "{{ item.segment }}"
+      message: "{{ item.segment }} has a negative customer count."
+    on_fail: error
+  - id: write_report
+    type: llm
+    title: Write the run report
+    model:
+      provider: azure-openai
+      name: gpt-5.4-mini
+    prompt_template:
+    - role: system
+      text: >-
+        You write a monthly CRM channel performance report in English. Use only the
+        facts given in context. Write one entry for each country in order, none left out.
+        Also write one entry for each segment in the facts, none left out, and state that
+        segment's unique customer count from the facts. Keep it plain and clear, and do
+        not invent numbers.
+    - role: user
+      text: |-
+        Month: {{#start.month#}}
+        Countries: {{#numbers.data.value.countries#}}
+        Segments: {{#numbers.data.value.segments#}}
+        Summary block names: {{#read_detail_summary.data.names#}}
+        Summary blocks: {{#read_detail_summary.data.digest#}}
+        Segment summary rows: {{#read_segment_summary.data#}}
+        Uplift summary rows: {{#read_uplift_summary.data#}}
+
+        The list of names can hold the blocks of another brand: write an entry only for a name that is a country of the facts, and count the countries from the facts, not from the list of names. Give each country entry a title in words, never a code or a label copied from a sheet. Also give each segment entry a readable title and include its unique customer count.
+
+        Put the entries for the segments of a country right after that country's entry, and name the country in each segment's title.
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+              required:
+              - title
+              - status
+          countries_found:
+            type: number
+          segments_found:
+            type: number
+        required:
+        - summary
+        - items
+        - countries_found
+        - segments_found
+    grounding:
+      facts:
+      - - read_detail_summary
+        - data
+        - facts
+      - - numbers
+        - data
+        - value
+      - - read_segment_summary
+        - data
+        - rows
+      - - read_uplift_summary
+        - data
+        - rows
+      check: numbers
+      on_fail: output
+    revise:
+      max_rounds: 2
+      checks:
+        forbid:
+        - name: semicolon
+          text: ;
+          message: Use a full stop instead of a semicolon.
+  - id: approve_report
+    type: human-input
+    title: Approve the report text
+    prompt: |-
+      Please approve this report text before it is saved or emailed to the CRM lead:
+
+      {{#write_report.text#}}
+    actions:
+    - id: send
+      title: Approve and continue
+    - id: skip
+      title: Skip
+  - id: fill_deck
+    type: pptx-template.fill
+    title: Fill the deck
+    template: uploads/{{#start.deck_template#}}
+    values:
+      Month: "{{#start.month#}}"
+      Insight: "{{#write_report.structured_output.summary#}}"
+      Narrative: "{{#write_report.structured_output.summary#}}"
+    output_name: monthly-crm-channel-report-{{#start.month#}}.pptx
+  - id: fill_deck_deck_check
+    type: rule-check
+    title: Check the deck was filled
+    values:
+      deck:
+      - fill_deck
+      - data
+    rules:
+    - id: deck_not_filled
+      when: deck.table_cells > 0 and deck.table_cells_changed == 0
+      severity: error
+      message: "The deck was not filled: no table cell differs from the template, so the new numbers did not reach it. Add a template map or marks to the deck, then run again."
+    on_fail: error
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write_report
+      - structured_output
+      - summary
+    - variable: items
+      value_selector:
+      - write_report
+      - structured_output
+      - items
+    - variable: countries_found
+      value_selector:
+      - write_report
+      - structured_output
+      - countries_found
+    - variable: segments_found
+      value_selector:
+      - write_report
+      - structured_output
+      - segments_found
+    - variable: deck
+      value_selector:
+      - fill_deck
+      - data
+      - deck
+    - variable: fill_deck_deck_check_flags
+      value_selector:
+      - fill_deck_deck_check
+      - flags
+  edges:
+  - source: start
+    target: read_detail_summary
+  - source: read_detail_summary
+    target: read_segment_summary
+  - source: read_segment_summary
+    target: read_uplift_summary
+  - source: read_uplift_summary
+    target: detail_check
+  - source: detail_check
+    target: segment_check
+  - source: segment_check
+    target: uplift_check
+  - source: uplift_check
+    target: numbers
+  - source: numbers
+    target: no_personal_data
+  - source: no_personal_data
+    target: check_facts
+  - source: check_facts
+    target: write_report
+  - source: write_report
+    target: approve_report
+  - source: approve_report
+    target: fill_deck
+    handle: send
+  - source: fill_deck
+    target: fill_deck_deck_check
+  - source: fill_deck_deck_check
+    target: end

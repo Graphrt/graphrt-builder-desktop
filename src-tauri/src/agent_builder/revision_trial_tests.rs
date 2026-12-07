@@ -74,7 +74,7 @@ async fn a_revision_is_tried_on_the_example_file_the_agent_kept_and_a_sql_error_
     let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
     let db = Database::open_in_memory().unwrap();
     let Some((agent, _data, _csv, _rig)) = built_from_csv(&db, None).await else { return };
-    let ambiguous = reply(ALL_COUNTRIES, "SELECT DF, gmv, n FROM per_country CROSS JOIN per_df");
+    let ambiguous = reply(ALL_COUNTRIES, "SELECT DF, gmv, n, list_transform([1], x -> x) AS one FROM per_country JOIN per_df ON per_country.DF = per_df.DF");
     let fixed = reply(ALL_COUNTRIES, &CLOSING.replace("gmv, n", "gmv, n, n AS again"));
     let (mock, builder) = builder_replaying(vec![ambiguous, fixed]);
 

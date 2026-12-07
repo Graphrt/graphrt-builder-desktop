@@ -45,7 +45,9 @@
   - A number belongs to the grain of the query that made it. When the narrative has one entry per country (store,
     brand), every fact the model is told for those entries has that column (`'country': country` in its object, grouped
     by it); a fact with no such column is told only for the overall summary, and the instruction says so. Segments per
-    country are a query grouped by country and segment.
+    country are a query grouped by country and segment. Never put two queries of many rows side by side with a
+    `CROSS JOIN` (each country would come out once per segment): join them on the country, or take the segments of
+    a country from a subquery on that country, or build each list from its own subquery.
   - "Customers" are counted from the column of the person (`count(DISTINCT customer_email)`, hashed in
     `hash_columns`, never dropped), not from an order number (`increment_id`, `order_id`): that counts orders. With only
     an order number in the files, call the number orders and say in your opening sentences that customers cannot be
