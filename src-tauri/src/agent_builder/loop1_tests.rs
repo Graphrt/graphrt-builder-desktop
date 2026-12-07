@@ -90,3 +90,14 @@ fn a_check_of_two_totals_of_one_table_is_found_when_the_facts_come_from_a_named_
     assert!(problem.contains("`mismatch_email_wa`"), "{problem}");
     assert!(problem.contains("alone"), "{problem}");
 }
+
+/// p1 of the third round: segment numbers with no country key, told under each country.
+const P1_ROUND3: &str = include_str!("loop1_fixtures/p1-loop3.yaml");
+
+#[test]
+fn segments_with_no_country_key_told_under_each_country_go_back_even_through_a_named_query() {
+    let problem = super::entity_grain::fact_without_the_entry_key(P1_ROUND3).unwrap();
+
+    assert!(problem.contains("`segments` has no `country` key"), "{problem}");
+    assert!(!problem.contains("`countries` has no"), "{problem}");
+}
