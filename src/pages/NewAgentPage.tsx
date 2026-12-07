@@ -196,9 +196,10 @@ export function NewAgentPage() {
         refusingText={messages().newAgent.attachFiles.cannotDrop}
         label={messages().shell.fileDrop.dropLabel(messages().newAgent.attachFiles.itemDescription)}
         disabled={!takesFiles}
-        className="w-full max-w-[760px]"
+        overlayAlign="top"
+        className="flex w-full flex-1 flex-col items-center gap-12"
       >
-      <form onSubmit={handleSubmit} className="flex w-full flex-col gap-5">
+      <form onSubmit={handleSubmit} className="flex w-full max-w-[760px] flex-col gap-5">
         <h1 className="m-0 text-center text-[36px] font-semibold tracking-[-0.8px]">{messages().newAgent.whatShouldYourAgentDo}</h1>
         <AgentKindPicker selectedKind={selectedKind} onSelect={setSelectedKind} />
         <label htmlFor="task" className="sr-only">
@@ -241,7 +242,6 @@ export function NewAgentPage() {
         )}
         <p className="m-0 text-center text-muted">{messages().newAgent.notSureWhichKindJustDescribe}</p>
       </form>
-      </FileDropTarget>
 
       <section aria-label={messages().newAgent.templates} className="flex w-full max-w-[960px] flex-col gap-3.5">
         <span className="font-semibold">{messages().newAgent.orStartFromATemplate}</span>
@@ -261,6 +261,7 @@ export function NewAgentPage() {
           ))}
         </div>
       </section>
+      </FileDropTarget>
     </AppShell>
   )
 }
