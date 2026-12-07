@@ -1,0 +1,85 @@
+# Home as the control center for business people
+
+Decision: no new page. Home already holds what a business person opens the app for (what needs
+me, my agents, recent runs, this month). We make that one screen answer four questions in this
+order, and fold the pages that repeat it into it over the next stages.
+
+1. **Monitor**: "Last 7 days" tiles, then "Needs you" (approvals, waiting chats, failed runs,
+   agents not ready), then agent cards with their last result.
+2. **Collaborate** (Studio only, hidden on Desktop): who works on what and who approved. Needs
+   data the server does not keep yet (who started a run, who answered an approval, comments).
+3. **Run**: "Run now" on every card, schedule on the card, describe-a-job box on the side.
+4. **Manage**: agent menu on the card, one "Abilities" area instead of Plugins, Skills,
+   Knowledge and Connections as four items.
+
+## What the research said (short)
+
+- Zapier Agents, Relevance AI and Relay keep one list of runs that wait for a human. Relevance
+  has Approvals, Escalated, Errors tabs with bulk approve. Graphrt has this data in four places.
+- Only n8n shows "time saved", and it is an estimate the builder fills in. Nobody shows measured
+  money saved. So ours is a labelled estimate the user sets, never a claim.
+- Linear, Slack and Stripe: one personal queue, a few numbers above it, plain words, details one
+  click deeper. A digest belongs in the same place, opt in, and is skipped when nothing changed.
+- Time to first result matters more than setup done: templates and a described job, as Lindy,
+  Gumloop and Airtable do. Graphrt already has both.
+- Ethics: no fake notifications, no punishing streaks, export always easy.
+
+## Stages
+
+1. (this change) "Last 7 days" tiles on Home, from runs already loaded, same on Desktop and Studio.
+2. One "Needs you" queue: approvals across agents with a sidebar badge, merge Inbox and Review.
+3. Studio team layer: activity feed and "who", after the server stores them (graphrt-studio).
+4. One "Abilities" area, and an opt-in daily summary inside the app.
+
+## Team layer for Studio: the data contract
+
+The UI is built (Home "Team activity", comments in the run review) and shows nothing until the
+Studio server answers these commands. Same transport as every other command: `POST /rpc/{command}`
+with JSON arguments, the session cookie and `X-CSRF-Token`. A server that does not know a command
+may answer `not_found` ("unexpected command ...") or HTTP 404/501: the UI then hides the section,
+it is not an error. The desktop app never calls them (no team on one computer).
+
+Shapes are in `src/api/teamActivityTypes.ts`; the UI drops entries it cannot read.
+
+| Command | Arguments | Answer | Who may call |
+| --- | --- | --- | --- |
+| `list_team_activity` | `{ limit: number }` (1 to 50) | `{ events: Event[] }`, newest first | viewer, operator, owner |
+| `list_comments` | `{ target: { kind: "run" \| "agent", id } }` | `{ comments: Comment[] }`, oldest first | viewer, operator, owner |
+| `add_comment` | `{ target, text }` (1 to 2000 chars) | `null` | operator, owner (viewer: `forbidden`) |
+| `delete_comment` | `{ commentId }` | `null` | the author, or an owner |
+
+`Event` = `{ id, at (RFC 3339), kind, actor: { id, name } | null, agentId | null, agentName | null, runId | null }`.
+`kind` is one of `run_started`, `run_succeeded`, `run_failed`, `approval_answered`, `agent_shared`,
+`agent_edited`, `comment_added`, `member_joined`. `actor` is null for a schedule or the system.
+`Comment` = `{ id, author: { id, name }, text, createdAt, isMine }`; `isMine` is computed for the caller.
+
+Server side, what must be stored (nothing of this exists today, found in the audit):
+- who started a run (`runs.started_by`) and who answered each approval (`answered_by`), so the
+  events above can name a person; a scheduled run has no actor;
+- comments (target, author, text, time), deleted for real when deleted;
+- every event is visible to every member of the team, never to another team (multi tenant).
+
+Permissions by role:
+
+| | viewer | operator | owner |
+| --- | --- | --- | --- |
+| read activity and comments | yes | yes | yes |
+| write a comment | no | yes | yes |
+| delete a comment | no | own | any |
+| Admin (members, audit) | no | no | yes (already built) |
+
+Not in this contract on purpose: notifications to people (separate, opt in) and any per-person
+usage ranking.
+
+## Problem and error texts, and what graphrt could add
+
+Checked in the real Desktop in Indonesian: problem titles, buttons and run errors are already
+translated, by the Rust `ProblemTexts` and by `src/lib/errorHelp.ts`, which maps the stable error
+kind (`error_type`) to a sentence. The English texts seen in the preview ("Gmail sign-in expired",
+"WhatsApp was logged out", "OpenAI ran out of credit") are sample data of `pnpm dev`; the desktop
+never makes connection reminders yet. Text that graphrt or a plugin writes itself is quoted as it is.
+
+Mapped now as a best guess: `model_quota`, `insufficient_quota`, `quota_exceeded` ("the AI account is
+out of credit") and `session_logged_out` (a linked service signed out). To make them real, graphrt
+should send these as `error_type` for: a model provider answering "insufficient quota"/billing, and a
+plugin session that was logged out (WhatsApp Web). Until then such failures show the quoted message.

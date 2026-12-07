@@ -15,9 +15,6 @@
 //!   window is usually hidden (closing it only hides it), and a hidden webview's
 //!   timers are throttled and stand still while the computer sleeps, so the
 //!   frontend's own six-hour timer alone could go days without firing.
-//! - [`update_notice`]: the system notification about a new version ("is
-//!   available" / "is ready"), behind "New graphrt versions" in Settings >
-//!   Notifications.
 //! - [`current_install_blocker`]: on macOS an app started from the mounted disk
 //!   image (`/Volumes/…`, read-only) or from a folder it cannot write to cannot
 //!   be replaced; the updater fails with "Read-only file system (os error 30)"
@@ -33,8 +30,6 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
-
-use super::app_settings::AppSettings;
 
 /// Tauri event (no payload) asking the frontend to check for an update if one is due.
 pub const UPDATE_CHECK_TICK_EVENT: &str = "app-update-check-tick";
@@ -73,21 +68,6 @@ pub enum UpdateNoticeStage {
     Available,
     /// Downloaded and verified: installs on restart.
     Ready,
-}
-
-/// Title and body of the notification about `version`, or `None` when "New graphrt
-/// versions" is off in Settings > Notifications.
-pub fn update_notice(settings: &AppSettings, version: &str, stage: UpdateNoticeStage) -> Option<(String, String)> {
-    if !settings.notify_on_update {
-        return None;
-    }
-    let strings = settings.ui_strings();
-    Some(match stage {
-        UpdateNoticeStage::Available => {
-            (strings.update_available_title(version), strings.update_available_body().to_owned())
-        }
-        UpdateNoticeStage::Ready => (strings.update_ready_title(version), strings.update_ready_body().to_owned()),
-    })
 }
 
 /// Why this copy of graphrt cannot replace itself with an update.
@@ -175,7 +155,6 @@ pub fn is_release_notes_link(link: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::desktop::ui_language::UiLanguage;
 
     #[test]
     fn finds_the_app_bundle_of_the_executable() {
@@ -225,21 +204,6 @@ mod tests {
         );
         assert_eq!(serde_json::to_string(&UpdateInstallBlocker::FolderNotWritable).unwrap(), "\"folderNotWritable\"");
         assert_eq!(serde_json::from_str::<UpdateNoticeStage>("\"ready\"").unwrap(), UpdateNoticeStage::Ready);
-    }
-
-    #[test]
-    fn notices_follow_the_setting_and_the_language() {
-        let english = AppSettings::default();
-        let (title, body) = update_notice(&english, "0.3.1", UpdateNoticeStage::Ready).unwrap();
-        assert_eq!(title, "graphrt 0.3.1 is ready");
-        assert!(body.contains("Restart"));
-        let (title, _) = update_notice(&english, "0.3.1", UpdateNoticeStage::Available).unwrap();
-        assert_eq!(title, "graphrt 0.3.1 is available");
-        let indonesian = AppSettings { language: Some(UiLanguage::Id), ..AppSettings::default() };
-        let (title, _) = update_notice(&indonesian, "0.3.1", UpdateNoticeStage::Ready).unwrap();
-        assert_eq!(title, "Graphrt 0.3.1 siap dipasang");
-        let off = AppSettings { notify_on_update: false, ..AppSettings::default() };
-        assert_eq!(update_notice(&off, "0.3.1", UpdateNoticeStage::Ready), None);
     }
 
     #[test]

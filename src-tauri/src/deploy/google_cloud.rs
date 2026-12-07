@@ -765,7 +765,17 @@ mod tests {
             .expect("cancel ends the wait");
         let error = result.expect_err("cancelled");
         assert!(matches!(&error, AppError::InvalidInput(message) if message == SIGN_IN_CANCELLED), "{error:?}");
-        assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err(), "the callback port is closed");
+        // The listener went with the cancelled wait. Another test of this process may take the same free
+        // port for its own listener a moment later, so a connection that works is retried for a while.
+        let mut closed = false;
+        for _ in 0..40 {
+            if tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err() {
+                closed = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(closed, "the callback port is closed");
     }
 
     #[tokio::test]

@@ -6,25 +6,26 @@
 //!
 //! | Header | What |
 //! | --- | --- |
-//! | `Authorization: Bearer` | the Graphrt token (`graphrt` key in the credential store) |
-//! | `x-graphrt-team-id` | the team wallet to charge (Graphrt Studio); none = the personal wallet |
-//! | `x-graphrt-actor` | who pressed the button (Studio sets it with [`with_actor`]) |
-//! | `x-graphrt-task-hint` | `text`, `tools` or `structured`, so the router picks a cheap or strong model |
-//! | `x-graphrt-confirm` | `1` once the person agreed to a step the router flagged as expensive |
+//! | `Authorization: Bearer` | the Graphrt token (`graphrt` key in the credential store): a person's collab access token (`gca1.`), or a team server's service token |
+//! | `x-graphrt-team` | the team wallet to charge (Graphrt Studio, or a person who picked a team); with a service token it needs `x-graphrt-actor` |
+//! | `x-graphrt-actor` | who pressed the button (Studio sets it with [`with_actor`]); service token only |
+//! | `x-graphrt-user` | the account of the personal wallet, service token only: for a person's own token the router knows the account from collab and the header is not sent |
+//! | `x-graphrt-task` | a routing hint word (`extract` for a structured answer), so the router picks a cheap tier |
+//! | `x-graphrt-confirm` | the `confirm_token` of a `confirm_required` (or `true` while the router has none), once, after the person confirmed |
 //!
 //! Nothing here is active without a token: no token, no `graphrt` provider in the registry and
 //! `is_configured` is false. The app never moves from credit to a key (or back) by itself: a
 //! refused request ([`CreditRefusal`]) is shown to the person, who chooses.
 //!
-//! What the router answers is described in `docs/graphrt-credit.md`; [`balance`] reads the
-//! wallet and [`refusal`] recognizes the two 402 answers.
+//! What the router answers is described in `docs/graphrt-credit.md` (checked against the router's
+//! `docs/router-api.openapi.yaml`); [`balance`] reads the wallet (which also checks the
+//! token), and [`refusal`] recognizes the 402 answers by their code word.
 
 pub mod balance;
 pub mod refusal;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
 use std::fmt;
 use std::future::Future;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -44,10 +45,26 @@ use crate::storage::Database;
 pub const SETTING_ROUTER_URL: &str = "graphrt_router_url";
 /// Setting: the team wallet to charge. Without it the token's own (personal) wallet.
 pub const SETTING_TEAM_ID: &str = "graphrt_router_team_id";
+/// Setting: the account whose personal wallet to charge when no team is set (`x-graphrt-user`).
+pub const SETTING_USER_ID: &str = "graphrt_router_user_id";
 /// Environment variable read when the setting is not set (Graphrt Studio's configuration).
 pub const ENV_ROUTER_URL: &str = "GRAPHRT_ROUTER_URL";
 /// Environment variable read when the setting is not set (Graphrt Studio's configuration).
 pub const ENV_TEAM_ID: &str = "GRAPHRT_ROUTER_TEAM_ID";
+/// Environment variable read when the setting is not set.
+pub const ENV_USER_ID: &str = "GRAPHRT_ROUTER_USER_ID";
+/// Setting: the page where the wallet is topped up (https). The router does not say where.
+pub const SETTING_TOP_UP_URL: &str = "graphrt_top_up_url";
+/// Environment variable read when the setting is not set.
+pub const ENV_TOP_UP_URL: &str = "GRAPHRT_TOP_UP_URL";
+
+/// A person's own token is their collab access token; the router reads the account and the roles
+/// from collab, so owner headers other than the team are not sent with it.
+const ACCOUNT_TOKEN_PREFIX: &str = "gca1.";
+
+fn is_account_token(token: &str) -> bool {
+    token.starts_with(ACCOUNT_TOKEN_PREFIX)
+}
 
 /// The public router. Only used once a token is stored.
 pub const DEFAULT_ROUTER_URL: &str = "https://api.graphrt.com/v1";
@@ -63,8 +80,12 @@ const MAX_ACTOR_LEN: usize = 128;
 pub struct RouterConfig {
     /// The OpenAI-compatible root, without a trailing slash (`https://api.graphrt.com/v1`).
     pub base_url: String,
-    /// The team wallet (Graphrt Studio); `None` charges the token's personal wallet.
+    /// The team wallet (Graphrt Studio); `None` charges a personal wallet.
     pub team_id: Option<String>,
+    /// The account of the personal wallet (`x-graphrt-user`); not used when a team is set.
+    pub user_id: Option<String>,
+    /// Where to top up (https), when configured.
+    pub top_up_url: Option<String>,
 }
 
 impl RouterConfig {
@@ -85,7 +106,9 @@ impl RouterConfig {
         };
         let base_url = setting(SETTING_ROUTER_URL, ENV_ROUTER_URL).unwrap_or_else(|| DEFAULT_ROUTER_URL.to_owned());
         let team_id = setting(SETTING_TEAM_ID, ENV_TEAM_ID);
-        Self::new(&base_url, team_id.as_deref())
+        let user_id = setting(SETTING_USER_ID, ENV_USER_ID);
+        let top_up_url = setting(SETTING_TOP_UP_URL, ENV_TOP_UP_URL);
+        Self::new(&base_url, team_id.as_deref())?.with_user(user_id.as_deref())?.with_top_up_url(top_up_url.as_deref())
     }
 
     /// A checked configuration.
@@ -95,19 +118,53 @@ impl RouterConfig {
             .map_err(|error| AppError::InvalidInput(error.to_string()))?;
         let team_id = team_id.map(str::trim).filter(|team| !team.is_empty());
         if let Some(team) = team_id {
-            let valid = team.len() <= MAX_TEAM_ID_LEN
-                && team.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte));
-            if !valid {
+            if !is_valid_owner_id(team) {
                 return Err(AppError::InvalidInput("the team id can only have letters, digits and - _ : .".into()));
             }
         }
-        Ok(Self { base_url, team_id: team_id.map(str::to_owned) })
+        Ok(Self { base_url, team_id: team_id.map(str::to_owned), user_id: None, top_up_url: None })
     }
+
+    /// The same configuration charging the personal wallet of `user_id` (ignored with a team).
+    ///
+    /// # Errors
+    /// `InvalidInput` for an id with characters a header cannot carry.
+    pub fn with_user(mut self, user_id: Option<&str>) -> AppResult<Self> {
+        let user_id = user_id.map(str::trim).filter(|user| !user.is_empty());
+        if let Some(user) = user_id {
+            if !is_valid_owner_id(user) {
+                return Err(AppError::InvalidInput("the account id can only have letters, digits and - _ : .".into()));
+            }
+        }
+        self.user_id = user_id.map(str::to_owned);
+        Ok(self)
+    }
+}
+
+impl RouterConfig {
+    /// The same configuration with the page to top up from.
+    ///
+    /// # Errors
+    /// `InvalidInput` for an address that is not `https://`.
+    pub fn with_top_up_url(mut self, url: Option<&str>) -> AppResult<Self> {
+        let url = url.map(str::trim).filter(|url| !url.is_empty());
+        if let Some(url) = url {
+            if !url.starts_with("https://") {
+                return Err(AppError::InvalidInput("the top up page must use https://".into()));
+            }
+        }
+        self.top_up_url = url.map(str::to_owned);
+        Ok(self)
+    }
+}
+
+fn is_valid_owner_id(id: &str) -> bool {
+    id.len() <= MAX_TEAM_ID_LEN && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
 }
 
 tokio::task_local! {
     static ACTOR: String;
-    static TASK_HINT: &'static str;
+    static TASK_HINT: Option<&'static str>;
 }
 
 /// Runs `future` so every Graphrt Credit request made inside it names `actor` (the member who
@@ -122,8 +179,11 @@ fn clean_header_value(value: &str, max: usize) -> String {
     value.chars().filter(|character| character.is_ascii_graphic() || *character == ' ').take(max).collect()
 }
 
-/// Tokens whose next request the person confirmed (as hashes: the token itself is not kept here).
-static CONFIRMED: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
+/// Confirmations waiting for the next request, by token and member. Per member, so on a team
+/// server one person's "yes" never confirms what another member's step costs. The value is the
+/// router's `confirm_token` when the refusal carried one.
+type Confirmations = std::collections::HashMap<(u64, String), Option<String>>;
+static CONFIRMED: Mutex<Option<Confirmations>> = Mutex::new(None);
 
 fn token_fingerprint(token: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -131,62 +191,97 @@ fn token_fingerprint(token: &str) -> u64 {
     hasher.finish()
 }
 
-/// The person agreed to the step the router asked to confirm: the next request made with
-/// `token` says so (`x-graphrt-confirm: 1`), once.
-pub fn confirm_next_request(token: &str) {
+/// The member of the current request (`with_actor`), or empty for the desktop app.
+fn current_actor() -> String {
+    ACTOR.try_with(Clone::clone).unwrap_or_default()
+}
+
+/// The person agreed to the step the router asked to confirm: the next request made with `token`
+/// (by the member of the current [`with_actor`] scope) says so in `x-graphrt-confirm`, once, with
+/// `confirm_token` when the router gave one (it is bound to the member and the request) and
+/// `true` otherwise.
+pub fn confirm_next_request(token: &str, confirm_token: Option<&str>) {
+    let confirm_token = confirm_token.map(str::trim).filter(|value| !value.is_empty() && value.len() <= 512);
     if let Ok(mut confirmed) = CONFIRMED.lock() {
-        confirmed.get_or_insert_with(HashSet::new).insert(token_fingerprint(token));
+        confirmed
+            .get_or_insert_with(Confirmations::new)
+            .insert((token_fingerprint(token), current_actor()), confirm_token.map(str::to_owned));
     }
 }
 
-/// Whether the next request with `token` is confirmed; asking uses the confirmation up.
-fn take_confirmation(token: &str) -> bool {
-    CONFIRMED
-        .lock()
-        .ok()
-        .and_then(|mut confirmed| confirmed.as_mut().map(|set| set.remove(&token_fingerprint(token))))
-        .unwrap_or(false)
+/// What to send in `x-graphrt-confirm` for the next request with `token`, if it is confirmed;
+/// asking uses the confirmation up.
+fn take_confirmation(token: &str) -> Option<String> {
+    let mut confirmed = CONFIRMED.lock().ok()?;
+    let waiting = confirmed.as_mut()?.remove(&(token_fingerprint(token), current_actor()))?;
+    Some(waiting.unwrap_or_else(|| "true".to_owned()))
 }
 
-/// What kind of work a request is, said to the router so it can choose a model.
-pub fn task_hint(request: &ChatRequest) -> &'static str {
-    if !request.tools.is_empty() {
-        "tools"
-    } else if request.response_format.is_some() {
-        "structured"
+/// The routing hint word for a request, when it has a fitting one. The router reads
+/// `x-graphrt-task` only for the routed model and knows words such as `extract`, `summarize` and
+/// `analyze`; a structured (JSON) answer is an extraction, a free text one is left to the router's
+/// own scoring (tool calls are served like any other request).
+pub fn task_hint(request: &ChatRequest) -> Option<&'static str> {
+    if request.response_format.is_some() {
+        Some("extract")
     } else {
-        "text"
+        None
     }
+}
+
+/// The headers that say whose credit a request spends. A person's own token (an account token)
+/// names no account and no actor: the router takes them from collab, and only the team can be
+/// chosen. A service token names the team with the member, or the account of a personal wallet.
+fn owner_headers(
+    token: &str,
+    team_id: Option<&str>,
+    user_id: Option<&str>,
+    actor: Option<&str>,
+) -> Vec<(&'static str, String)> {
+    let mut headers = Vec::new();
+    let service = !is_account_token(token);
+    if let Some(team) = team_id {
+        headers.push(("x-graphrt-team", team.to_owned()));
+        if let Some(actor) = actor.filter(|actor| service && !actor.is_empty()) {
+            headers.push(("x-graphrt-actor", actor.to_owned()));
+        }
+    } else if let Some(user) = user_id.filter(|_| service) {
+        headers.push(("x-graphrt-user", user.to_owned()));
+    }
+    headers
 }
 
 /// The token and the headers of every request, asked right before it is sent.
 struct RouterHeaders {
     token: String,
     team_id: Option<String>,
+    user_id: Option<String>,
 }
 
 impl fmt::Debug for RouterHeaders {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("RouterHeaders").field("token", &"<redacted>").field("team_id", &self.team_id).finish()
+        formatter
+            .debug_struct("RouterHeaders")
+            .field("token", &"<redacted>")
+            .field("team_id", &self.team_id)
+            .field("user_id", &self.user_id)
+            .finish()
     }
 }
 
 impl CredentialSource for RouterHeaders {
     fn credential<'a>(&'a self, _provider: &'a str) -> BoxFuture<'a, Result<Credential, LlmError>> {
         let mut credential = Credential::new(self.token.clone());
-        if let Some(team) = &self.team_id {
-            credential = credential.header("x-graphrt-team-id", team.clone());
+        let actor = current_actor();
+        for (name, value) in owner_headers(&self.token, self.team_id.as_deref(), self.user_id.as_deref(), Some(&actor))
+        {
+            credential = credential.header(name, value);
         }
-        if let Ok(actor) = ACTOR.try_with(Clone::clone) {
-            if !actor.is_empty() {
-                credential = credential.header("x-graphrt-actor", actor);
-            }
+        if let Ok(Some(hint)) = TASK_HINT.try_with(|hint| *hint) {
+            credential = credential.header("x-graphrt-task", hint);
         }
-        if let Ok(hint) = TASK_HINT.try_with(|hint| *hint) {
-            credential = credential.header("x-graphrt-task-hint", hint);
-        }
-        if take_confirmation(&self.token) {
-            credential = credential.header("x-graphrt-confirm", "1");
+        if let Some(confirm) = take_confirmation(&self.token) {
+            credential = credential.header("x-graphrt-confirm", confirm);
         }
         Box::pin(futures::future::ready(Ok(credential)))
     }
@@ -211,7 +306,8 @@ impl ChatModel for RouterModel {
 /// `Model` when the HTTP client cannot be set up.
 pub(crate) fn build_model(config: &RouterConfig, token: String) -> AppResult<Arc<dyn ChatModel>> {
     let mut openai = OpenAiConfig::new(config.base_url.clone(), None);
-    openai.credentials = Some(Arc::new(RouterHeaders { token, team_id: config.team_id.clone() }));
+    openai.credentials =
+        Some(Arc::new(RouterHeaders { token, team_id: config.team_id.clone(), user_id: config.user_id.clone() }));
     openai.credential_name = "graphrt".to_owned();
     let inner = OpenAiModel::new(openai)
         .map_err(|error| AppError::Model(format!("could not set up the Graphrt Credit client: {error}")))?;

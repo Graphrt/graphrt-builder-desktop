@@ -72,6 +72,13 @@ describe('Sidebar', () => {
     await screen.findByRole('link', { name: /Maps leads to WhatsApp/ })
   })
 
+  it('adds the runs waiting for approval to the Inbox count', async () => {
+    renderSidebar({})
+    // 3 chats wait for you and 1 run waits for approval in the sample data.
+    expect(await screen.findByRole('link', { name: /^Inbox\s*4$/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Runs' })).toHaveTextContent(/^Runs$/)
+  })
+
   it('has a Plugins item right after Knowledge, marked current on the Plugins pages', async () => {
     setSampleInstalledPlugin('google-maps-scraper', '1.1.0')
     renderSidebar({ activeNav: 'plugins' })

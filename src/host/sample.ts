@@ -31,6 +31,7 @@ export const sampleHost: Host = {
     teamServerSettings: true,
     localDataFolder: true,
     knowledgeBases: true,
+    teamCollaboration: true,
   },
 
   invoke: async (command) => {
@@ -70,4 +71,5 @@ export const sampleHost: Host = {
       throw unavailable('Restarting the app')
     },
   },
+  push: null,
 }

@@ -1,5 +1,6 @@
 import type { RunReview } from '@/api/runReviewTypes'
 import { formatRunDay } from '@/pages/agent-run/runResultSummary'
+import { RunComments } from './RunComments'
 import { describeIterationProgress, summarizeAnswers } from './runReviewModel'
 import { messages } from '@/i18n'
 
@@ -38,6 +39,7 @@ export function RunReviewSidePanel({ review }: { review: RunReview }) {
           ))}
         </dl>
       </section>
+      <RunComments runId={review.runId} />
       <p className="m-0 text-[13px] leading-normal text-body">{messages().agentRun.pausedSafelyYouCanCloseThe2}</p>
     </aside>
   )

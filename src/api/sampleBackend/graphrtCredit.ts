@@ -10,9 +10,9 @@ import { requireText, respondWith } from './sampleResponse'
 let sampleToken: string | null = null
 
 function balanceFor(token: string): CreditBalance {
-  if (token.includes('empty')) return { credits: 0, low: true, topUpUrl: 'https://billing.graphrt.example/top-up', isTeamWallet: false }
-  if (token.includes('low')) return { credits: 850, low: true, topUpUrl: 'https://billing.graphrt.example/top-up', isTeamWallet: false }
-  return { credits: 12_500, low: false, topUpUrl: 'https://billing.graphrt.example/top-up', isTeamWallet: false }
+  if (token.includes('empty')) return { credits: 0, low: true, topUpUrl: 'https://billing.graphrt.example/top-up', isTeamWallet: false, canUse: true, trialStatus: 'used_up' }
+  if (token.includes('low')) return { credits: 850, low: true, topUpUrl: 'https://billing.graphrt.example/top-up', isTeamWallet: false, canUse: true, trialStatus: 'active' }
+  return { credits: 12_500, low: false, topUpUrl: 'https://billing.graphrt.example/top-up', isTeamWallet: false, canUse: true, trialStatus: 'active' }
 }
 
 export const sampleGraphrtCredit = {

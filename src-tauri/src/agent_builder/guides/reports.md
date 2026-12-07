@@ -62,6 +62,11 @@
     A number of orders is `count(DISTINCT <order id>)`, not `count(*)` of the order lines, and is named `orders` only then.
   - Every attached file the step declares as a table is read by a query. A table nothing reads is an error: read it
     for the part of the report it is for (the person gave the file for a reason), or take its table and `file` input out.
+  - A filter on a brand or store column uses the values the file holds (the structure line lists some): `DF IN ('Aurora Run')`
+    over values like `AuroraRun.id` keeps no row. Each `file` input is labelled after the kind of the file it takes
+    (Excel, CSV, Parquet, PowerPoint) and a step reads only an input of its kind: sheets of a workbook are never read
+    through the input labelled as the deck. The app turns on `report_unchanged` of the deck fill when the plugin has it:
+    texts the fill leaves as the template has them that still name a month or figures come back as flags in `flags`.
   - Money: when a file holds the sales of several markets (a `Country` column with more than one value), each market
     has its own currency. Ask under Questions which currency each market uses and whether the report is in one currency
     (for example USD), keep each market's currency and rate in the config (an `env` value or a small table of rates,

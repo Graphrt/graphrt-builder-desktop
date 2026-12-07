@@ -1,21 +1,23 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { getAppInfo } from '@/api/appInfo'
 import { hasRealBackend } from '@/api/client'
 import type { AppInfo } from '@/api/connectionTypes'
 import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
 import { joinClassNames } from '@/components/ui'
-import { canHostShowSettingsSection, listSettingsSections, previewOnlySettingsSections, type SettingsSectionKey } from '@/lib/settings'
+import { canHostShowSettingsSection, listSettingsSections, previewOnlySettingsSections, settingsSectionKeys, type SettingsSectionKey } from '@/lib/settings'
+import { settingsSectionParam } from '@/lib/notificationTarget'
 import { useT } from '@/i18n'
 import { useAsyncData } from '@/hooks/useAsyncData'
 import {
   AboutSection,
   GeneralSection,
-  NotificationsSection,
   PrivacySection,
   RemoteRunnerBanner,
   RemoteRunnerSection,
   RunnerSection,
 } from './settings/SettingsSections'
+import { NotificationsPanel } from './settings/NotificationsPanel'
 import { PhoneAccessSection } from './settings/PhoneAccessSection'
 import { TeamServerSection } from './settings/TeamServerSection'
 import { PluginRuntimeSection } from './settings/PluginRuntimeSection'
@@ -102,8 +104,7 @@ function SettingsSectionContent({ activeSection, onSelectSection, appSettingsSta
     case 'general':
       return <GeneralSection {...sectionProps} appSettings={appSettings} />
     case 'notifications':
-      if (!appSettings) return <AppSettingsPlaceholder appSettingsState={appSettingsState} />
-      return <NotificationsSection {...sectionProps} appSettings={appSettings} updateAppSetting={updateAppSetting} />
+      return <NotificationsPanel />
     case 'phone':
       return <PhoneAccessSection />
     case 'team':
@@ -153,7 +154,9 @@ export function SettingsPage() {
     (section) => canHostShowSettingsSection(section.key) && (showsPreviewOnlySettings || !previewOnlySettingsSections.includes(section.key)),
   )
   // Studio has no Runner section: open on the first one it has instead.
-  const [chosenSection, setActiveSection] = useState<SettingsSectionKey>(sectionToOpen)
+  const [searchParams] = useSearchParams()
+  const requestedSection = settingsSectionKeys.find((key) => key === searchParams.get(settingsSectionParam))
+  const [chosenSection, setActiveSection] = useState<SettingsSectionKey>(requestedSection ?? sectionToOpen())
   const activeSection = visibleSections.some((section) => section.key === chosenSection) ? chosenSection : (visibleSections[0]?.key ?? chosenSection)
   useEffect(forgetSectionAfterLanguageSwitch, [])
   const { settingsValues, updateSetting } = useSettingsState()

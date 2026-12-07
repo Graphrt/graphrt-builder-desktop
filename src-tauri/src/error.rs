@@ -91,6 +91,9 @@ fn credit_refused_message(refusal: &crate::graphrt_credit::CreditRefusal) -> Str
         crate::graphrt_credit::RefusalKind::InsufficientCredit => {
             "Your Graphrt credit is not enough for this. Top up, or use your own AI key in Connections > AI models."
         }
+        crate::graphrt_credit::RefusalKind::MemberCapExceeded => {
+            "Your monthly limit for the team's Graphrt credit is reached. Ask a team owner, or use your own AI key in Connections > AI models."
+        }
         crate::graphrt_credit::RefusalKind::ConfirmRequired => {
             "This step will use a lot of your Graphrt credit. Confirm to go on, or cancel."
         }
@@ -248,9 +251,11 @@ impl AppError {
             Self::OnlineSwitchFailed { release_number, in_use_number } => {
                 Some(serde_json::json!({ "releaseNumber": release_number, "inUseNumber": in_use_number }))
             }
-            Self::CreditRefused(refusal) => {
-                Some(serde_json::json!({ "reason": refusal.kind.code(), "detail": refusal.detail }))
-            }
+            Self::CreditRefused(refusal) => Some(serde_json::json!({
+                "reason": refusal.kind.code(),
+                "detail": refusal.detail,
+                "confirmToken": refusal.confirm_token,
+            })),
             Self::DeployFailed(problem) => serde_json::to_value(problem).ok(),
             _ => None,
         }

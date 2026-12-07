@@ -11,6 +11,7 @@ function renderInbox() {
       <Routes>
         <Route path={routePaths.inbox} element={<InboxPage />} />
         <Route path={routePaths.chatDetail} element={<div>Chat detail screen</div>} />
+        <Route path={routePaths.batchApproval} element={<div>Review screen</div>} />
       </Routes>
     </MemoryRouter>,
   )
@@ -31,6 +32,14 @@ describe('InboxPage', () => {
     expect(screen.getByText('Order to confirm')).toBeInTheDocument()
     expect(screen.getByText('Bot: Siap kak, alamatnya sama seperti kemarin ya?')).toBeInTheDocument()
     expect(await screen.findByText('Catering assistant · answering your customers')).toBeInTheDocument()
+  })
+
+  it('lists the runs waiting for approval above the chats and opens one to review it', async () => {
+    renderInbox()
+    const approvals = await screen.findByRole('region', { name: /Waiting for your approval/ })
+    expect(await within(approvals).findByText('Catering assistant is waiting for you')).toBeInTheDocument()
+    fireEvent.click(within(approvals).getByRole('link', { name: 'Review' }))
+    expect(screen.getByText('Review screen')).toBeInTheDocument()
   })
 
   it('filters to chats waiting for you', async () => {

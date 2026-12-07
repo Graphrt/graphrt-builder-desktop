@@ -72,7 +72,10 @@ pub async fn connect_graphrt_credit(
     let config = crate::graphrt_credit::RouterConfig::new(
         url.as_deref().unwrap_or(&current.base_url),
         current.team_id.as_deref(),
-    )?;
+    )?
+    .with_user(current.user_id.as_deref())?
+    .with_top_up_url(current.top_up_url.as_deref())?;
+    // Asking for the wallet is the check: the router answers 401 for a token it does not accept.
     let balance = crate::graphrt_credit::balance::fetch(&config, &token).await?;
     let (credentials, db) = (state.credentials.clone(), state.db.clone());
     run_blocking(move || {
@@ -96,7 +99,11 @@ pub async fn connect_graphrt_credit(
 pub async fn get_graphrt_credit_balance(
     state: State<'_, AppState>,
 ) -> AppResult<Option<crate::graphrt_credit::balance::CreditBalance>> {
-    get_graphrt_credit_balance_for(&state).await
+    let balance = get_graphrt_credit_balance_for(&state).await?;
+    if let Some(balance) = &balance {
+        crate::notifications::producers::note_credit_balance(&state.notifications, &state.db, balance);
+    }
+    Ok(balance)
 }
 
 async fn get_graphrt_credit_balance_for(
@@ -114,32 +121,32 @@ async fn get_graphrt_credit_balance_for(
     crate::graphrt_credit::balance::fetch(&config, &token).await.map(Some)
 }
 
-/// Opens the page where the wallet is topped up, in the default browser. The address is the one
-/// the router gave with the balance (https only), never one the screen sends.
+/// Opens the page where the wallet is topped up, in the default browser. The address is the configured one
+/// (`GRAPHRT_TOP_UP_URL`, https only), never one the screen sends.
 ///
 /// # Errors
-/// `InvalidInput` when Graphrt Credit is not connected or the router named no top up page.
+/// `InvalidInput` when Graphrt Credit is not connected or no top up page is configured.
 #[crate::host::command]
 pub async fn open_graphrt_top_up_page(state: State<'_, AppState>) -> AppResult<()> {
     let balance = get_graphrt_credit_balance_for(&state).await?;
     let url = balance
         .and_then(|balance| balance.top_up_url)
-        .ok_or_else(|| AppError::InvalidInput("Graphrt did not give a page to top up from".into()))?;
+        .ok_or_else(|| AppError::InvalidInput("No page to top up from is set up for Graphrt Credit".into()))?;
     crate::crash_reports::sharing::open_in_browser(&url)
 }
 
 /// The person agreed to the expensive step Graphrt Credit asked about (`confirm_required`): the
-/// next request says so. Does nothing when Graphrt Credit is not connected.
+/// next request of this person (in Studio, of this member) says so, with the router's
+/// `confirm_token` when the refusal carried one. Does nothing when Graphrt Credit is not connected.
 #[crate::host::command]
-pub async fn confirm_graphrt_credit_step(state: State<'_, AppState>) -> AppResult<()> {
+pub async fn confirm_graphrt_credit_step(state: State<'_, AppState>, confirm_token: Option<String>) -> AppResult<()> {
     let credentials = state.credentials.clone();
-    run_blocking(move || {
-        if let Some(token) = credentials.read_api_key(ModelProvider::Graphrt)? {
-            crate::graphrt_credit::confirm_next_request(&token);
-        }
-        Ok(())
-    })
-    .await
+    let token = run_blocking(move || credentials.read_api_key(ModelProvider::Graphrt)).await?;
+    // Outside the blocking task: the member of the request lives in the async task.
+    if let Some(token) = token {
+        crate::graphrt_credit::confirm_next_request(&token, confirm_token.as_deref());
+    }
+    Ok(())
 }
 
 /// What the Azure OpenAI card sends: the endpoint, the deployment names and, optionally, an

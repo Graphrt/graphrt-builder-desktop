@@ -20,14 +20,9 @@ function createStoredSettings(): AppSettings {
   return {
     openAtLogin: false,
     showInMenuBar: true,
-    notifyOnApproval: true,
-    notifyOnFailure: true,
     keepAwakeWhileRunning: true,
     keepAwakeOnlyOnPower: true,
     missedRunDefaultPolicy: 'run_once',
-    notifyOnChatHandoff: false,
-    notifyDailySummary: false,
-    notifyOnUpdate: true,
     runHistoryRetentionDays: 30,
     autoDownloadUpdates: true,
     autoUpdatePlugins: true,
@@ -56,6 +51,10 @@ function answerBackend(command: string, commandArguments?: Record<string, unknow
     case 'get_default_model':
       if (noModelYet) throw new BackendError('missing_credentials', 'not set up yet: an AI model')
       return { provider: 'openai', name: 'gpt-4o-mini' }
+    case 'get_notification_preferences':
+      return { kinds: [{ kind: 'run_failed', inbox: true, system: true }, { kind: 'daily_summary', inbox: true, system: false }] }
+    case 'set_notification_preference':
+      return { kinds: [{ kind: 'run_failed', inbox: true, system: true }, { kind: 'daily_summary', inbox: true, system: commandArguments?.system === true }] }
     case 'list_crash_reports':
       return []
     case 'get_crash_report_sharing':
@@ -164,13 +163,15 @@ describe('SettingsPage in the desktop app', () => {
     expect(await screen.findByText('Version 0.1.0')).toBeInTheDocument()
   })
 
-  it('stores the retention and notification settings through update_app_settings', async () => {
+  it('stores the retention through update_app_settings and a notification choice through its own command', async () => {
     renderSettingsPage()
     fireEvent.change(await screen.findByRole('combobox', { name: /Keep run history for/ }), { target: { value: '90 days' } })
     await waitFor(() => expect(storedSettings.runHistoryRetentionDays).toBe(90))
     fireEvent.click(screen.getByRole('button', { name: 'Notifications' }))
-    fireEvent.click(screen.getByRole('checkbox', { name: /Daily summary at 18:00/ }))
-    await waitFor(() => expect(storedSettings.notifyDailySummary).toBe(true))
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Daily summary at 18:00: System notification' }))
+    await waitFor(() =>
+      expect(backendCalls).toContainEqual({ command: 'set_notification_preference', commandArguments: { kind: 'daily_summary', inbox: true, system: true } }),
+    )
   })
 
   it('offers only models the app can use as the default', async () => {

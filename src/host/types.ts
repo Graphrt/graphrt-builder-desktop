@@ -50,6 +50,12 @@ export interface HostCapabilities {
   localDataFolder: boolean
   /** Knowledge bases (files, folders and websites agents look things up in). Studio adds them in phase 2. */
   knowledgeBases: boolean
+  /**
+   * Who did what with the team's agents: the team's activity, who started a run, comments on runs.
+   * Studio only; a person alone on this computer has no team. Needs the server to answer the
+   * commands of docs/business-view.md, and shows nothing when it does not.
+   */
+  teamCollaboration: boolean
 }
 
 /** The name of one capability. */
@@ -114,6 +120,21 @@ export interface ProgressChannel<Message> {
 }
 
 /**
+ * Whether this browser gets push notifications from the server (Graphrt Studio):
+ * `unsupported` (no service worker or Notification API), `insecure` (not https), `server_off`
+ * (the server has no push key), `blocked` (the person denied it in the browser), `off`, `on`.
+ */
+export type PushState = 'unsupported' | 'insecure' | 'server_off' | 'blocked' | 'off' | 'on'
+
+/** Browser push notifications for this browser; only the web host has them. */
+export interface HostPush {
+  state(): Promise<PushState>
+  /** Asks for permission, subscribes this browser and tells the server. @throws Error with a reason in words */
+  enable(): Promise<void>
+  disable(): Promise<void>
+}
+
+/**
  * Everything the frontend needs from the window it runs in. `src/api/*` reaches the backend
  * and the operating system only through this interface (see `src/host/index.ts`).
  */
@@ -162,4 +183,6 @@ export interface Host {
     version(): Promise<string>
   }
   updater: HostUpdater
+  /** Browser push (Graphrt Studio); null where the operating system's notifications are used instead. */
+  push: HostPush | null
 }

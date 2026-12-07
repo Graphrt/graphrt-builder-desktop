@@ -23,7 +23,7 @@ afterEach(() => {
 describe('what Graphrt Studio hides (plan §5)', () => {
   it('keeps only the Settings sections that are not about this computer', () => {
     setHostKindForTests('web')
-    expect(settingsSectionKeys.filter(canHostShowSettingsSection)).toEqual(['general', 'remote', 'about'])
+    expect(settingsSectionKeys.filter(canHostShowSettingsSection)).toEqual(['general', 'notifications', 'remote', 'about'])
     setHostKindForTests('tauri')
     expect(settingsSectionKeys.filter(canHostShowSettingsSection)).toEqual(settingsSectionKeys)
     setHostKindForTests('sample')

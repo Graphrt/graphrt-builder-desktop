@@ -31,7 +31,7 @@ struct Recorder {
 }
 
 impl CollabEvents for Recorder {
-    fn changed(&self, agent_id: &str) {
+    fn changed(&self, agent_id: &str, _by: Option<&str>) {
         self.changed.lock().unwrap().push(agent_id.to_owned());
     }
 

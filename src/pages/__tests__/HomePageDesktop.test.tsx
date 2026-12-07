@@ -250,7 +250,8 @@ describe('HomePage in the desktop app', () => {
     expect(within(recentRuns).getByText('5 min ago')).toBeInTheDocument()
 
     const thisMonth = screen.getByRole('region', { name: 'This month' })
-    expect(await within(thisMonth).findByText('568')).toBeInTheDocument()
+    expect(await within(thisMonth).findByText('Runs failed')).toBeInTheDocument()
+    expect(within(thisMonth).queryByText('568')).not.toBeInTheDocument()
     expect(within(thisMonth).getByText('Runs failed').nextElementSibling).toHaveTextContent('2')
     expect(within(thisMonth).getByText('Runs succeeded').nextElementSibling).toHaveTextContent('0')
 

@@ -11,7 +11,7 @@ interface GraphrtCreditFormProps {
   /** True when a token is stored already, so the form replaces it. */
   isReplacing: boolean
   /** The router accepted the token and it is saved. */
-  onConnected: (balance: CreditBalance) => Promise<void> | void
+  onConnected: (balance: CreditBalance | null) => Promise<void> | void
   onCancel: () => void
 }
 

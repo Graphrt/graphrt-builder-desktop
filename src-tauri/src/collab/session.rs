@@ -182,7 +182,7 @@ async fn run(
                         } else if remote != local {
                             apply_remote(&db, agent_id, &remote, "the team")?;
                             agreed = local_project(&db, agent_id)?;
-                            events.changed(agent_id);
+                            events.changed(agent_id, Some(""));
                         } else {
                             agreed = local;
                         }
@@ -203,7 +203,7 @@ async fn run(
                         let merged = live.json();
                         let by = if editors.is_empty() { "the team".to_owned() } else { editors.join(", ") };
                         if apply_remote(&db, agent_id, &merged, &by)? {
-                            events.changed(agent_id);
+                            events.changed(agent_id, Some(if editors.is_empty() { "" } else { by.as_str() }));
                         }
                         agreed = local_project(&db, agent_id)?;
                         db.set_agent_setting(agent_id, AGENT_SYNCED, &agreed)?;
@@ -266,7 +266,7 @@ async fn run(
                 if read_only {
                     apply_remote(&db, agent_id, &agreed, "the team")?;
                     update(snapshot, |s| s.message = Some("you can view this agent, not change it".into()));
-                    events.changed(agent_id);
+                    events.changed(agent_id, None);
                     events.agent(agent_id);
                     continue;
                 }
@@ -275,7 +275,7 @@ async fn run(
                 if merged != local {
                     // Others changed something meanwhile: the local agent gets it too.
                     if apply_remote(&db, agent_id, &merged, "the team")? {
-                        events.changed(agent_id);
+                        events.changed(agent_id, Some(""));
                     }
                 }
                 agreed = local_project(&db, agent_id)?;

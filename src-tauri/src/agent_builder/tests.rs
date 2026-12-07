@@ -963,7 +963,15 @@ async fn a_report_job_is_drafted_in_full_with_the_report_guide_and_its_questions
     crate::plugins::active::publish_catalog(None);
 
     let agent = built.unwrap();
-    assert_eq!(agent.flow_yaml.trim(), REPORT_FROM_DATA.trim(), "the example is accepted as it is");
+    // The app adds `report_unchanged: true` to a deck fill when the catalog has it; nothing else changes.
+    let mut built_document: serde_json::Value = serde_saphyr::from_str(&agent.flow_yaml).unwrap();
+    for node in built_document["graph"]["nodes"].as_array_mut().unwrap() {
+        if let Some(fields) = node.as_object_mut() {
+            fields.remove("report_unchanged");
+        }
+    }
+    let example_document: serde_json::Value = serde_saphyr::from_str(&REPORT_FROM_DATA).unwrap();
+    assert_eq!(built_document, example_document, "the example is accepted as it is");
     let requests = mock.requests();
     assert_eq!(requests.len(), 1, "no plan call and no repair round");
     assert!(requests[0].response_format.is_none());

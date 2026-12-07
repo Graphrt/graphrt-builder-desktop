@@ -4,31 +4,27 @@
 //! - [`tray`]: the menu bar (macOS) / system tray (Windows, Linux) icon and its
 //!   menu (status, open, pause, quit).
 //! - [`window`]: closing the main window hides it; quitting is explicit.
-//! - [`notify`]: [`notify::NotifyingSink`] shows a notification when a run
-//!   waits for approval or fails; a click opens the run.
+//! - [`notify`]: the operating system's notification, a channel of the notification
+//!   center ([`crate::notifications`]); a click opens what it is about.
 //! - [`keep_awake`]: the system's keep-awake assertion while a run is active
 //!   (`caffeinate` on macOS, `SetThreadExecutionState` on Windows, `systemd-inhibit` on Linux).
 //! - [`app_settings`]: the typed preferences behind all of the above.
 //! - [`run_limits`]: the time and work limits every run gets.
 //! - [`data`]: export all agents / delete all data.
 //! - [`data_folder`]: where the data lives, and "Show in Finder / File Explorer".
-//! - [`chat_notify`]: a notification when a chatbot hands a conversation over.
-//! - [`daily_summary`]: one notification a day summarizing the runs.
 //! - [`ui_language`]: the UI language and the tray and notification strings.
 //! - [`onboarding_tour`]: whether the onboarding tour was completed or skipped.
 //! - [`updater`]: auto-update from GitHub Releases (signed bundles) and relaunch.
 //!
-//! Run status changes reach this module through two small sink wrappers that
-//! [`crate::run`] chains around the Tauri sink: [`notify::NotifyingSink`]
-//! and [`RunActivitySink`] (refreshes the tray and the keep-awake assertion).
+//! Run status changes reach this module through a small sink wrapper that
+//! [`crate::run`] chains around the Tauri sink: [`RunActivitySink`] (refreshes the tray
+//! and the keep-awake assertion).
 //! Launch at login uses `tauri-plugin-autostart` ([`apply_settings`]): a
 //! LaunchAgent on macOS, the `Run` registry key on Windows, an XDG autostart
 //! entry on Linux. `tauri-plugin-single-instance` makes a second launch show
 //! the running window instead of starting another runner.
 
 pub mod app_settings;
-pub mod chat_notify;
-pub mod daily_summary;
 pub mod data;
 pub mod data_folder;
 pub mod keep_awake;

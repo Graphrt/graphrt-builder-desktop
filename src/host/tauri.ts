@@ -33,6 +33,7 @@ export const tauriHost: Host = {
     teamServerSettings: true,
     localDataFolder: true,
     knowledgeBases: true,
+    teamCollaboration: false,
   },
 
   async invoke<Result>(command: string, commandArguments?: Record<string, unknown>): Promise<Result> {
@@ -107,4 +108,6 @@ export const tauriHost: Host = {
       await relaunch()
     },
   },
+  // The operating system shows the notifications (`SystemNotifier` in the backend).
+  push: null,
 }

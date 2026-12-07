@@ -170,7 +170,7 @@ export function BatchApprovalPage() {
   )
 
   return (
-    <AppShell mainClassName="flex flex-col">
+    <AppShell activeNav="inbox" mainClassName="flex flex-col">
       {review && answering.pending.length > 0 ? (
         <>
           <RunReviewList
