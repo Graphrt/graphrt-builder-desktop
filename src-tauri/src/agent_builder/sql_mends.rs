@@ -61,6 +61,42 @@ pub(super) fn mend_sql(flow_yaml: String) -> String {
     }
 }
 
+/// A table of a `duckdb.query` step written with `facts:` or `data:` where the step wants `rows:` (a list of
+/// objects): the plugin refuses it with "needs exactly one of `path` and `rows`".
+pub(super) fn mend_table_sources(flow_yaml: String) -> String {
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let Some(nodes) = document.get_mut("graph").and_then(|graph| graph.get_mut("nodes")).and_then(Json::as_array_mut)
+    else {
+        return flow_yaml;
+    };
+    let mut count = 0;
+    for node in nodes.iter_mut().filter(|node| node.get("type").and_then(Json::as_str) == Some("duckdb.query")) {
+        for table in node.get_mut("tables").and_then(Json::as_object_mut).into_iter().flat_map(|t| t.values_mut()) {
+            let Some(spec) = table.as_object_mut() else { continue };
+            if spec.contains_key("path") || spec.contains_key("rows") {
+                continue;
+            }
+            for key in ["facts", "data", "records", "items"] {
+                if let Some(value) = spec.remove(key) {
+                    spec.insert("rows".to_owned(), value);
+                    count += 1;
+                    break;
+                }
+            }
+        }
+    }
+    if count == 0 {
+        return flow_yaml;
+    }
+    match serde_saphyr::to_string(&Json::Object(document)) {
+        Ok(yaml) => {
+            log::info!("{count} table(s) of a query now read `rows`");
+            yaml
+        }
+        Err(_) => flow_yaml,
+    }
+}
+
 /// `x is null` in the rules of a `rule-check` is Jinja without that test: it is `x is none`.
 pub(super) fn mend_null_tests(flow_yaml: String) -> String {
     let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
@@ -97,6 +133,15 @@ pub(super) fn mend_null_tests(flow_yaml: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_table_given_as_facts_reads_rows() {
+        let flow = "graph:\n  nodes:\n    - id: q\n      type: duckdb.query\n      tables:\n        crm:\n          facts: \"{{#read.data.facts#}}\"\n        raw:\n          path: uploads/x.csv\n";
+        let out = mend_table_sources(flow.to_owned());
+        assert!(out.contains("rows:") && !out.contains("facts: "), "{out}");
+        assert!(out.contains("path: uploads/x.csv"));
+        assert_eq!(mend_table_sources(out.clone()), out);
+    }
 
     #[test]
     fn is_null_in_a_rule_is_is_none() {

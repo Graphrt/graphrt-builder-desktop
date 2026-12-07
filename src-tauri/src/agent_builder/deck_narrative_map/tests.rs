@@ -121,3 +121,14 @@ fn a_map_of_the_model_whose_slide_rule_has_no_match_is_replaced_by_the_apps() {
         "Concept Level - Aurora Run {{code}}: CRM Contributions"
     );
 }
+
+#[test]
+fn a_model_that_rewrote_the_narrative_rule_in_its_own_words_gets_the_apps_and_the_codes() {
+    let own = add_narrative_map(P2.to_owned(), &files(), Language::English);
+    let reworded = own
+        .replace("name: overall performance of each country", "name: country overview")
+        .replace("required: false", "required: true");
+    let mended = add_narrative_map(reworded, &files(), Language::English);
+    assert_eq!(step_of(&mended, "fill_deck")["map"]["slides"][0]["name"], "overall performance of each country");
+    assert_eq!(step_of(&mended, "fill_deck")["map"]["slides"][0]["required"], false);
+}

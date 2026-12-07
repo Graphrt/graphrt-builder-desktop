@@ -1131,9 +1131,11 @@ async fn draft_until_valid(
         let flow_yaml = plugin_steps::tidy(flow_yaml);
         // A rule that guards empty facts stops the run, whatever the model wrote for `on_fail`.
         let flow_yaml = rule_stop::stop_on_empty_facts(flow_yaml);
+        let flow_yaml = rule_stop::warn_on_source_mismatch(flow_yaml);
         let flow_yaml = rule_facts::mend_results_value_path(flow_yaml);
         let flow_yaml = sql_mends::mend_sql(flow_yaml);
         let flow_yaml = sql_mends::mend_null_tests(flow_yaml);
+        let flow_yaml = sql_mends::mend_table_sources(flow_yaml);
         // The query that splits a sheet of blocks is the same for every such sheet: the app writes it.
         // Two inputs for the sheets of one workbook are one input: the model kept both eight times.
         let flow_yaml = example_inputs::merge_inputs_of_one_workbook(flow_yaml, files);

@@ -397,9 +397,9 @@ pub(super) fn repair_request(problem: &str, format_help: &[String]) -> String {
     };
     format!(
         "graphrt could not use that document. The problem:\n\n{problem}{help}\n\n\
-         Fix it and reply again in the same format: one short plain sentence saying what you fixed, then the \
-         complete corrected workflow document inside one ```yaml fence (the whole document, not only the steps \
-         you changed)."
+         Fix it and reply again in the same format: one short plain sentence saying what you fixed, then, in the same \
+         reply, the complete corrected workflow document inside one ```yaml fence (the whole document, not only \
+         the steps you changed). A reply that stops after the sentence is lost."
     )
 }
 
@@ -426,8 +426,9 @@ pub(super) fn missing_document_request(previous: Option<&str>) -> String {
     };
     format!(
         "That reply had no workflow document, and the app cannot use a reply without one. Do not ask anything \
-         instead of answering and do not only describe the fix: reply with one short plain sentence, then the \
-         complete workflow document inside one ```yaml fence. If something is unclear, make the best guess in the \
+         instead of answering and do not only describe the fix: reply with one short plain sentence, and in \
+         the same reply, right after it, the complete workflow document inside one ```yaml fence (a reply that \
+         stops after the sentence is lost). If something is unclear, make the best guess in the \
          document and put the question under `Questions:` after the fence, where the person answers it later.{current}"
     )
 }

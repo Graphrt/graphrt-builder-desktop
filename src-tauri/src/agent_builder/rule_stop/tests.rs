@@ -78,3 +78,18 @@ fn what_counts_as_a_rule_over_empty_facts() {
     let each = serde_json::json!({ "when": "item.rows | length == 0", "severity": "error", "for_each": "facts.a" });
     assert!(!is_empty_guard(&each));
 }
+
+#[test]
+fn a_rule_that_compares_two_sources_warns_and_a_guard_of_empty_facts_still_stops() {
+    let flow = "graph:\n  nodes:\n    - id: qc\n      type: rule-check\n      on_fail: error\n      rules:\n        - { id: none, severity: error, when: \"facts.countries | length == 0\" }\n        - { id: five, severity: error, when: \"facts.countries | length != 5\" }\n        - { id: sources, severity: error, when: \"facts.total_email_wa != crm.crm_total\" }\n        - { id: each, severity: error, for_each: facts.countries, when: \"item.a != item.b\" }\n        - { id: sum, severity: error, when: \"facts.t.crm != (facts.t.email + facts.t.wa)\" }\n";
+    let out = warn_on_source_mismatch(flow.to_owned());
+    let document: Json = serde_saphyr::from_str(&out).unwrap();
+    let severities: Vec<&str> = document["graph"]["nodes"][0]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|rule| rule["severity"].as_str().unwrap())
+        .collect();
+    assert_eq!(severities, ["error", "error", "warning", "warning", "warning"]);
+    assert_eq!(warn_on_source_mismatch(out.clone()), out);
+}
