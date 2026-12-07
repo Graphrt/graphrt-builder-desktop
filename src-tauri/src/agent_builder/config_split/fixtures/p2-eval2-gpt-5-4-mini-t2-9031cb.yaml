@@ -195,6 +195,8 @@ graph:
           round(avg(CASE WHEN Email_open THEN 1.0 ELSE 0.0 END), 4) AS email_open_rate,
           round(avg(CASE WHEN WA_camp_read THEN 1.0 ELSE 0.0 END), 4) AS wa_read_rate
         FROM raw WHERE substr(CAST(ordertime AS TEXT), 1, 7) = $month GROUP BY Country
+    - name: sku_lines
+      sql: SELECT count(*) AS lines FROM sku
     - name: country_rank
       sql: |-
         SELECT

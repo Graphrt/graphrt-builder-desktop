@@ -26,6 +26,18 @@ pub(super) const ENTITY_GRAIN: &str = "entity_grain";
 /// A rule that compares a part, not the sum of the parts ([`super::cross_source`]).
 pub(super) const PARTS_SUM: &str = "parts_sum";
 
+/// A query that reads a file with a month and no filter on the month of the report ([`super::period_scope`]).
+pub(super) const PERIOD: &str = "period";
+/// A query that reads a file of several brands or stores and leaves them all in ([`super::period_scope`]).
+pub(super) const BRANDS: &str = "brands";
+/// Money of several markets added up as it is ([`super::currency`]).
+pub(super) const MONEY_SUM: &str = "money_sum";
+/// Money named with no currency ([`super::currency`]).
+pub(super) const MONEY_NAME: &str = "money_name";
+
+/// Texts of a deck the map leaves as the template has them, with last month's period or figures ([`super::deck_stale`]).
+pub(super) const DECK_STALE: &str = "deck_stale";
+
 /// Each waivable check, the words its message always has, and what the person is told.
 const WAIVERS: &[(&str, &str)] = &[
     (TABLE_AS_COLUMN, "is read as a column, but"),
@@ -35,6 +47,11 @@ const WAIVERS: &[(&str, &str)] = &[
     (CUSTOMER_COUNT, "a customer who ordered twice is counted twice"),
     (ENTITY_GRAIN, "its numbers are the same under every"),
     (PARTS_SUM, "not the sum of the two parts"),
+    (PERIOD, "no month filter, so every query adds up every month"),
+    (BRANDS, "the file holds the numbers of several brands or stores"),
+    (MONEY_SUM, "the markets of the file use different currencies"),
+    (MONEY_NAME, "do not share a currency"),
+    (DECK_STALE, "keep last month's text or figures"),
 ];
 
 /// The checks whose message is in `problem` and that are not waived yet.
@@ -46,6 +63,12 @@ pub(super) fn waivable_in(problem: &str, waived: &[&'static str]) -> Vec<&'stati
 fn step_in(problem: &str) -> Option<&str> {
     let after = problem.split("step `").nth(1)?;
     after.split('`').next().filter(|id| !id.is_empty())
+}
+
+/// The slide numbers a problem lists as `(slides: 1, 3)`.
+fn slides_in(problem: &str) -> Option<&str> {
+    let after = problem.split("(slides: ").nth(1)?;
+    Some(after.split(')').next()?).filter(|slides| !slides.is_empty())
 }
 
 /// What the person is told about a check that was given up.
@@ -64,6 +87,37 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
             "satu angka dipakai untuk setiap entri tanpa kuncinya",
             "one number is used for every entry without its key",
         ),
+        PERIOD => (
+            "ada query yang membaca file tanpa menyaring bulan laporan, jadi angkanya bisa memuat bulan lain",
+            "a query reads a file without filtering the month of the report, so its numbers can hold other months",
+        ),
+        BRANDS => (
+            "ada query yang membaca file tanpa menyaring brand atau toko, jadi angkanya memuat semuanya",
+            "a query reads a file without filtering its brands or stores, so its numbers hold all of them",
+        ),
+        MONEY_SUM => (
+            "uang dari beberapa pasar dijumlahkan tanpa konversi mata uang",
+            "money of several markets is added up without a conversion",
+        ),
+        MONEY_NAME => {
+            ("angka uang diberi nama tanpa mata uangnya", "amounts of money are named without their currency")
+        }
+        DECK_STALE => {
+            let slides = slides_in(problem);
+            return match language {
+                Language::Indonesian => format!(
+                    "Satu pemeriksaan tidak bisa saya lolosi di langkah{at}: ada teks di deck yang tidak diisi peta{}. \
+                     Agen tetap saya buat, tetapi teks itu masih berisi bulan atau angka bulan lalu. Cek deck hasilnya \
+                     sebelum dikirim.",
+                    slides.map(|slides| format!(" (slide {slides})")).unwrap_or_default()
+                ),
+                _ => format!(
+                    "One check did not pass in step{at}: the deck has texts the map does not fill{}. I built the agent \
+                     anyway, but those texts still hold last month's period or figures. Look at the deck before it is sent.",
+                    slides.map(|slides| format!(" (slides {slides})")).unwrap_or_default()
+                ),
+            };
+        }
         _ => (
             "sebuah aturan membandingkan satu bagian, bukan jumlah bagian",
             "a rule compares one part, not the sum of the parts",
@@ -84,6 +138,29 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_new_checks_are_found_by_their_words_and_told_in_both_languages() {
+        let cases = [
+            (PERIOD, "step `n`: query `q` reads `t`: no month filter, so every query adds up every month"),
+            (BRANDS, "In the attached file `DF` has 4 values: the file holds the numbers of several brands or stores"),
+            (MONEY_SUM, "adds up `GMV`: the markets of the file use different currencies"),
+            (MONEY_NAME, "step `n` has `gmv`: money from markets that do not share a currency"),
+            (
+                DECK_STALE,
+                "the map of step `fill` leaves texts that keep last month's text or figures: x (slides: 1, 3)",
+            ),
+        ];
+        for (key, problem) in cases {
+            assert_eq!(waivable_in(problem, &[]), vec![key], "{problem}");
+            let id = note(key, problem, Language::Indonesian);
+            let en = note(key, problem, Language::English);
+            assert!(id.starts_with("Satu pemeriksaan tidak bisa saya lolosi"), "{id}");
+            assert!(en.starts_with("One check did not pass"), "{en}");
+        }
+        let stale = note(DECK_STALE, cases[4].1, Language::English);
+        assert!(stale.contains("(slides 1, 3)") && stale.contains("step `fill`"), "{stale}");
+    }
 
     #[test]
     fn a_check_is_found_by_its_words_and_only_once() {

@@ -198,6 +198,50 @@ pub(crate) struct SheetColumns {
     pub columns: Vec<String>,
 }
 
+/// A column of a table that names a brand, a store or a market and holds a few different values
+/// (`DF`: seven storefronts; `Country`: five codes). The values stay on this computer: a check
+/// compares the draft's filters with them and the app's own question lists them, but no model reads
+/// them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ValueColumn {
+    pub column: String,
+    /// What the column names: a brand or store the report may cover only some of, or a market.
+    pub kind: ValueColumnKind,
+    /// Every distinct value (at most 60), in the order of the file.
+    pub values: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum ValueColumnKind {
+    /// A brand, storefront or store: a report covers the ones the person names.
+    #[default]
+    Scope,
+    /// A country or market: its numbers may be in the money of that market.
+    Market,
+}
+
+/// Words of a column that names a brand, a storefront or a store.
+const SCOPE_WORDS: &[&str] = &["brand", "df", "storefront", "store", "merchant", "outlet", "toko", "company", "shop"];
+/// Words of a column that names a country or a market.
+const MARKET_WORDS: &[&str] = &["country", "market", "negara", "pasar", "region"];
+
+/// The kind of value column a name stands for, if any.
+fn value_column_kind(name: &str) -> Option<ValueColumnKind> {
+    let words = name_words(name);
+    let has = |list: &[&str]| words.iter().any(|word| list.contains(&word.as_str()));
+    // "brand_id" or "store code" name a key, not a label to list; "store_count" counts.
+    if has(ID_WORDS) || has(STATISTIC_WORDS) {
+        return None;
+    }
+    if has(SCOPE_WORDS) {
+        Some(ValueColumnKind::Scope)
+    } else if has(MARKET_WORDS) {
+        Some(ValueColumnKind::Market)
+    } else {
+        None
+    }
+}
+
 /// An example file as a draft is checked against it: its name and the sheets it has.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ExampleFileInfo {
@@ -227,6 +271,10 @@ pub(crate) struct ExampleFileInfo {
     /// must hash or drop each of them.
     #[serde(default)]
     pub personal_columns: Vec<String>,
+    /// Columns of a CSV or TSV file that name a brand, a store or a market and hold two or more
+    /// different values (see [`ValueColumn`]).
+    #[serde(default)]
+    pub value_columns: Vec<ValueColumn>,
     /// For a PowerPoint deck: every `{{mark}}` its slides hold (empty: a deck without marks, which
     /// needs a template map). `None` for any other file, and for a deck kept before this was read.
     #[serde(default)]
@@ -298,6 +346,7 @@ fn file_section(number: usize, file: &ExampleFile, info: &mut ExampleFileInfo) -
         }
     };
     info.columns = found.iter().map(|column| column.name.clone()).collect();
+    info.value_columns = value_columns_of(file, &found);
     info.personal_columns = found
         .iter()
         .filter(|column| {
@@ -309,6 +358,24 @@ fn file_section(number: usize, file: &ExampleFile, info: &mut ExampleFileInfo) -
         Ok(body) => format!("File {number}: {name}\n{body}"),
         Err(reason) => format!("File {number}: {name}\n- could not be read ({})", cut_chars(&reason, 120)),
     }
+}
+
+/// The brand, store and market columns of a CSV or TSV file with their distinct values (two or more,
+/// at most 60): a column with one value says nothing to choose, one with more is free text or a key.
+fn value_columns_of(file: &ExampleFile, columns: &[Column]) -> Vec<ValueColumn> {
+    columns
+        .iter()
+        .filter(|column| !matches!(column.kind, Some(ValueKind::Number | ValueKind::Boolean)))
+        .filter_map(|column| {
+            let kind = value_column_kind(&column.name)?;
+            match column_values(&file.path, &column.name)? {
+                ColumnValues::Few(values) if values.len() >= 2 => {
+                    Some(ValueColumn { column: column.name.clone(), kind, values })
+                }
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 /// `text` cut at a line end so it fits in `max_bytes`, with a line saying more was left out.
@@ -646,7 +713,7 @@ pub(super) fn is_customer_identity_column(name: &str) -> bool {
 
 /// Lower-case words of a name, split at separators and camelCase ("customerEmail" →
 /// customer, email).
-fn name_words(name: &str) -> Vec<String> {
+pub(super) fn name_words(name: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut current = String::new();
     let mut previous_lower = false;
