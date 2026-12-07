@@ -161,6 +161,33 @@ struct Binder<'a> {
     problems: &'a mut Vec<String>,
     /// Whether a result named like a column it reads is left alone ([`super::waivers`]).
     skip_own_names: bool,
+    /// The relations of the selects around the query being bound: a subquery may read their columns.
+    outer: Vec<(String, Columns)>,
+}
+
+/// The queries written inside the expressions of a select (a scalar subquery of the projection or the
+/// `WHERE`), not the ones of its `FROM`.
+#[derive(Default)]
+struct NestedQueries {
+    found: Vec<Query>,
+    depth: usize,
+}
+
+impl Visitor for NestedQueries {
+    type Break = ();
+
+    fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<()> {
+        if self.depth == 0 {
+            self.found.push(query.clone());
+        }
+        self.depth += 1;
+        ControlFlow::Continue(())
+    }
+
+    fn post_visit_query(&mut self, _query: &Query) -> ControlFlow<()> {
+        self.depth -= 1;
+        ControlFlow::Continue(())
+    }
 }
 
 fn listed(columns: &[String]) -> String {
@@ -255,6 +282,25 @@ impl Binder<'_> {
             }
         }
         opaque |= relations.iter().any(|relation| relation.columns.is_none());
+        // A subquery in an expression is bound with the relations around it as its outer scope.
+        let mut nested = NestedQueries::default();
+        for item in &select.projection {
+            let _ = match item {
+                SelectItem::UnnamedExpr(expr) | SelectItem::ExprWithAlias { expr, .. } => expr.visit(&mut nested),
+                _ => ControlFlow::Continue(()),
+            };
+        }
+        for expr in select.selection.iter().chain(select.having.iter()) {
+            let _ = expr.visit(&mut nested);
+        }
+        if !nested.found.is_empty() {
+            let depth = self.outer.len();
+            self.outer.extend(relations.iter().map(|relation| (relation.alias.clone(), relation.columns.clone())));
+            for query in &nested.found {
+                self.query(query, scope);
+            }
+            self.outer.truncate(depth);
+        }
         let aliases: Vec<String> = select
             .projection
             .iter()
@@ -342,6 +388,11 @@ impl Binder<'_> {
                 continue;
             }
             let holders = known.iter().filter(|(_, columns)| columns.contains(name)).count();
+            let outer_has =
+                self.outer.iter().any(|(_, columns)| columns.as_ref().is_none_or(|columns| columns.contains(name)));
+            if holders == 0 && outer_has {
+                continue;
+            }
             if holders == 0 {
                 self.problems.push(format!(
                     "{}: the column `{name}` is not in the tables this query reads. They have: {}. Use one of \
@@ -383,6 +434,7 @@ impl Binder<'_> {
                 }
                 Some(_) => {}
                 None if in_scope_column || aliases.contains(first) => {}
+                None if self.outer.iter().any(|(alias, _)| alias == first) => {}
                 None => {
                     let message = format!(
                         "{}: `{first}` is neither a table of this query nor one of its columns: a query reads the \
@@ -501,7 +553,9 @@ pub(super) fn sql_bind_problem(
                 format!("step `{id}`, query `{name}`")
             };
             let columns = match parse(&strip_params(sql)) {
-                Some(query) => Binder { place, problems: &mut problems, skip_own_names }.query(&query, &catalog),
+                Some(query) => {
+                    Binder { place, problems: &mut problems, skip_own_names, outer: Vec::new() }.query(&query, &catalog)
+                }
                 None => None,
             };
             if !name.is_empty() {
@@ -628,6 +682,27 @@ mod tests {
             problem(TABLES, &[], "SELECT upper(s.segment) AS segment FROM (SELECT brand AS segment FROM tx) s"),
             None
         );
+    }
+
+    #[test]
+    fn a_subquery_inside_an_expression_is_bound_too_and_may_read_the_columns_around_it() {
+        // Retest 10: the facts closed with `(SELECT list(...) FROM tx_by_country c CROSS JOIN (SELECT sum("Total TRX")
+        // FROM uplift_by_campaign) u)`, and the query had renamed that column to `total_trx`.
+        let found = problem(
+            TABLES,
+            &[("renamed", "SELECT gmv AS amount FROM tx")],
+            "SELECT {'a': (SELECT list(c.amount) FROM renamed c CROSS JOIN (SELECT sum(gmv) AS g FROM renamed) u)} AS facts",
+        )
+        .unwrap();
+        assert!(found.contains("the column `gmv` is not in the tables this query reads"), "{found}");
+        // The columns of the select around it, qualified or not, are readable inside it.
+        for good in [
+            "SELECT t.brand, (SELECT count(*) FROM tx u WHERE u.brand = t.brand) AS n FROM tx t",
+            "SELECT brand, (SELECT max(gmv) FROM tx u WHERE u.storefront = x.storefront) AS m FROM tx x",
+            "SELECT {'a': (SELECT list(brand ORDER BY brand) FROM tx), 'b': (SELECT sum(gmv) FROM tx)} AS facts",
+        ] {
+            assert_eq!(problem(TABLES, &[], good), None, "{good}");
+        }
     }
 
     #[test]

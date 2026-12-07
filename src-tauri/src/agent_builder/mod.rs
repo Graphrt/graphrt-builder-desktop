@@ -48,6 +48,7 @@ mod data_source;
 mod deck_map;
 mod deck_narrative_map;
 mod deck_places;
+mod deck_tables;
 mod deck_values;
 pub(crate) mod diff;
 mod draft_audit;
@@ -122,6 +123,7 @@ mod sql_bind;
 mod sql_checks;
 mod sql_cross_join;
 mod sql_help;
+mod sql_mends;
 mod step_outputs;
 pub mod stop;
 mod stuck_fixes;
@@ -129,6 +131,7 @@ mod style_checks;
 pub mod test_run;
 #[cfg(test)]
 mod tests;
+mod text_language_fix;
 mod unused_env;
 mod waivers;
 mod whole_response;
@@ -557,7 +560,10 @@ pub(crate) async fn build_agent_in(
         .unwrap_or_default();
     questions.splice(0..0, deck_questions);
     // A file the person asked for that the agent does not make is asked about, not left unsaid.
-    questions.extend(output_file::question(description, &agent.flow_yaml, language));
+    // (once: not again when the builder asked about that file in its own words)
+    if !questions.iter().any(|question| output_file::asks_about_the_file(question)) {
+        questions.extend(output_file::question(description, &agent.flow_yaml, language));
+    }
     questions.truncate(MAX_CHAT_QUESTIONS);
     let explanation = extract::with_questions(&explanation, &questions);
     let explanation = data_source::with_opening_line(&explanation, data_source::opening_line(source, language));
@@ -1125,6 +1131,9 @@ async fn draft_until_valid(
         let flow_yaml = plugin_steps::tidy(flow_yaml);
         // A rule that guards empty facts stops the run, whatever the model wrote for `on_fail`.
         let flow_yaml = rule_stop::stop_on_empty_facts(flow_yaml);
+        let flow_yaml = rule_facts::mend_results_value_path(flow_yaml);
+        let flow_yaml = sql_mends::mend_sql(flow_yaml);
+        let flow_yaml = sql_mends::mend_null_tests(flow_yaml);
         // The query that splits a sheet of blocks is the same for every such sheet: the app writes it.
         // Two inputs for the sheets of one workbook are one input: the model kept both eight times.
         let flow_yaml = example_inputs::merge_inputs_of_one_workbook(flow_yaml, files);
@@ -1146,10 +1155,17 @@ async fn draft_until_valid(
         // The narrative of each country has a place in a deck that repeats a slide per country: the app writes that rule.
         let flow_yaml =
             deck_narrative_map::add_narrative_map(flow_yaml, files, language::text_language(job).unwrap_or(language));
+        // The tables of that deck are filled from the same blocks of the template workbook.
+        let flow_yaml = deck_tables::add_table_fill(flow_yaml, files);
         let flow_yaml = deck_places::add_deck_guard(flow_yaml, files, language);
         // The narrative of a report is told what an entry and a title are, from the words of the request.
         let flow_yaml =
             narrative_lines::add_entry_lines(flow_yaml, job, language::text_language(job).unwrap_or(language));
+        // The prompts of the model steps name the language the person asked the text in.
+        let flow_yaml = match language::text_language(job) {
+            Some(wanted) => text_language_fix::name_the_text_language(flow_yaml, wanted),
+            None => flow_yaml,
+        };
         // A rule of writing the person gave ("no semicolons") is a check of the report step, not only a sentence.
         let flow_yaml =
             style_checks::add_style_checks(flow_yaml, job, language::text_language(job).unwrap_or(language));

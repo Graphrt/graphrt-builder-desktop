@@ -54,6 +54,59 @@ pub(super) fn rule_reads_missing_fact(flow_yaml: &str) -> Option<String> {
     (!problems.is_empty()).then(|| problems.join("; "))
 }
 
+/// A rule check that reads `[step, data, results, <query>]` when that query selects one object of facts
+/// (`SELECT { ... } AS facts`) reads the whole result of the query (its rows), where the facts are
+/// under `value`: every `facts.countries` of its rules was then empty and the run stopped on
+/// "no countries". `value` is added to the selector. Returned as it is when nothing applies.
+pub(super) fn mend_results_value_path(flow_yaml: String) -> String {
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let Some(nodes) = document.get_mut("graph").and_then(|graph| graph.get_mut("nodes")).and_then(Json::as_array_mut)
+    else {
+        return flow_yaml;
+    };
+    let Ok(object_select) = Regex::new(r"(?is)^\s*select\s*\{") else { return flow_yaml };
+    let mut objects: BTreeSet<(String, String)> = BTreeSet::new();
+    for node in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("duckdb.query")) {
+        let id = node.get("id").and_then(Json::as_str).unwrap_or_default();
+        for query in node.get("queries").and_then(Json::as_array).into_iter().flatten() {
+            let (Some(name), Some(sql)) =
+                (query.get("name").and_then(Json::as_str), query.get("sql").and_then(Json::as_str))
+            else {
+                continue;
+            };
+            if object_select.is_match(sql) {
+                objects.insert((id.to_owned(), name.to_owned()));
+            }
+        }
+    }
+    let mut mended = 0;
+    for node in nodes.iter_mut().filter(|node| node.get("type").and_then(Json::as_str) == Some("rule-check")) {
+        let Some(values) = node.get_mut("values").and_then(Json::as_object_mut) else { continue };
+        for selector in values.values_mut().filter_map(Json::as_array_mut) {
+            let parts: Vec<String> = selector.iter().filter_map(|part| part.as_str().map(str::to_owned)).collect();
+            if let [step, data, results, query] = parts.as_slice() {
+                if data == "data" && results == "results" && objects.contains(&(step.clone(), query.clone())) {
+                    selector.push(Json::String("value".to_owned()));
+                    mended += 1;
+                }
+            }
+        }
+    }
+    if mended == 0 {
+        return flow_yaml;
+    }
+    match serde_saphyr::to_string(&Json::Object(document)) {
+        Ok(yaml) => {
+            log::info!("{mended} rule check(s) now read the facts of a query under `value`");
+            yaml
+        }
+        Err(error) => {
+            log::warn!("could not write the document back after mending a rule check path: {error}");
+            flow_yaml
+        }
+    }
+}
+
 /// The first names read after `alias.` in the fields of `rule`, once each, in order.
 fn names_read(rule: &Json, alias: &str) -> Vec<String> {
     let Ok(pattern) = Regex::new(&format!(r"\b{}\.([A-Za-z_][A-Za-z0-9_]*)", regex::escape(alias))) else {
@@ -117,6 +170,17 @@ pub(super) fn object_keys(sql: &str) -> Option<BTreeSet<String>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_rule_check_over_a_query_that_selects_facts_reads_them_under_value() {
+        let flow = "graph:\n  nodes:\n    - id: numbers\n      type: duckdb.query\n      queries:\n        - name: facts\n          sql: |-\n            SELECT {'countries': list(c)} AS facts FROM t\n        - name: rows\n          sql: SELECT 1 AS n\n    - id: qc\n      type: rule-check\n      values:\n        facts: [numbers, data, results, facts]\n        other: [numbers, data, results, rows]\n";
+        let mended = mend_results_value_path(flow.to_owned());
+        let document: Json = serde_saphyr::from_str(&mended).unwrap();
+        let values = &document["graph"]["nodes"][1]["values"];
+        assert_eq!(values["facts"], serde_json::json!(["numbers", "data", "results", "facts", "value"]));
+        assert_eq!(values["other"], serde_json::json!(["numbers", "data", "results", "rows"]));
+        assert_eq!(mend_results_value_path(mended.clone()), mended);
+    }
+
     use super::*;
 
     fn flow(sql: &str, rules: &str) -> String {

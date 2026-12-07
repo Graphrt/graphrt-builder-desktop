@@ -158,6 +158,8 @@ struct Query {
     aliases: BTreeMap<String, String>,
     /// Every source the SQL reads, by name.
     sources: BTreeSet<String>,
+    /// The sources of the query itself: not the ones a subquery or an object of facts reads.
+    top: BTreeSet<String>,
     /// Column name to the expressions that give it (`expr AS name`).
     items: BTreeMap<String, Vec<Vec<Tok>>>,
 }
@@ -165,14 +167,20 @@ struct Query {
 fn parse_query(sql: &str) -> Query {
     let tokens = tokenize(sql);
     let mut query = Query::default();
+    let mut depth = 0_i32;
     for (at, token) in tokens.iter().enumerate() {
         match token {
+            Tok::Punct('(' | '{' | '[') => depth += 1,
+            Tok::Punct(')' | '}' | ']') => depth -= 1,
             Tok::Word(word) if word == "from" || word == "join" => {
                 let Some(Tok::Word(name)) = tokens.get(at + 1) else { continue };
                 if SQL_WORDS.contains(&name.as_str()) {
                     continue;
                 }
                 query.sources.insert(name.clone());
+                if depth == 0 {
+                    query.top.insert(name.clone());
+                }
                 query.aliases.insert(name.clone(), name.clone());
                 let alias_at = if matches!(tokens.get(at + 2), Some(Tok::Word(as_word)) if as_word == "as") {
                     at + 3
@@ -221,7 +229,7 @@ struct Lineage {
 }
 
 impl Lineage {
-    fn of(step: &Json) -> Option<Self> {
+    fn of(step: &Json, closing_sql: &str) -> Option<Self> {
         let tables: BTreeSet<String> =
             step.get("tables")?.as_object()?.keys().map(|name| name.to_lowercase()).collect();
         let mut queries = BTreeMap::new();
@@ -233,7 +241,10 @@ impl Lineage {
             };
             queries.insert(name.to_lowercase(), parse_query(sql));
         }
-        let closing = parse_query(step.get("sql")?.as_str()?);
+        if closing_sql.is_empty() {
+            return None;
+        }
+        let closing = parse_query(closing_sql);
         Some(Lineage { tables, queries, closing })
     }
 
@@ -279,7 +290,8 @@ impl Lineage {
 
     /// A column no expression of the query gives: it comes from the sources the query reads.
     fn plain(&self, info: &Query, column: &str, depth: usize) -> BTreeSet<String> {
-        info.sources.iter().flat_map(|source| self.in_source(source, column, depth)).collect()
+        let sources = if info.top.is_empty() { &info.sources } else { &info.top };
+        sources.iter().flat_map(|source| self.in_source(source, column, depth)).collect()
     }
 
     fn in_source(&self, source: &str, column: &str, depth: usize) -> BTreeSet<String> {
@@ -419,6 +431,21 @@ pub(super) struct OneSourceRule {
     pub other_tables: Vec<String>,
 }
 
+/// The SQL that closes the facts of a step: its `sql`, or for a step of named `queries` the one the
+/// selector names (`[step, data, results, facts, value]`) and else the last.
+fn facts_sql(step: &Json, selector: &[Json]) -> String {
+    if let Some(sql) = step.get("sql").and_then(Json::as_str) {
+        return sql.to_owned();
+    }
+    let queries = step.get("queries").and_then(Json::as_array).map(Vec::as_slice).unwrap_or_default();
+    let named = selector.iter().filter_map(Json::as_str).skip_while(|part| *part != "results").nth(1);
+    let query = queries
+        .iter()
+        .find(|query| named.is_some() && query.get("name").and_then(Json::as_str) == named)
+        .or_else(|| queries.last());
+    query.and_then(|query| query.get("sql")).and_then(Json::as_str).unwrap_or_default().to_owned()
+}
+
 /// The rules of `flow_yaml` that compare two facts that come from one table; empty when the sources
 /// cannot be told.
 pub(super) fn one_source_rules(flow_yaml: &str) -> Vec<OneSourceRule> {
@@ -448,8 +475,9 @@ pub(super) fn one_source_rules(flow_yaml: &str) -> Vec<OneSourceRule> {
                 if step.get("type").and_then(Json::as_str) != Some("duckdb.query") {
                     continue;
                 }
-                let Some(lineage) = Lineage::of(step) else { continue };
-                let facts = entries(step.get("sql").and_then(Json::as_str).unwrap_or_default());
+                let closing_sql = facts_sql(step, values[alias].as_array().map_or(&[][..], Vec::as_slice));
+                let Some(lineage) = Lineage::of(step, &closing_sql) else { continue };
+                let facts = entries(&closing_sql);
                 let sources_of = |fact: &FactPath| -> BTreeSet<String> {
                     let Some((_, expression)) = facts.iter().find(|(name, _)| *name == fact.key) else {
                         return BTreeSet::new();
@@ -584,6 +612,19 @@ pub(super) fn rule_compares_parts_not_their_sum(flow_yaml: &str) -> Option<Strin
                 continue;
             }
             let pairs = comparisons(when);
+            if pairs.is_empty() && attribute_sums(when).is_none() {
+                // A condition on one number (`item.email_wa_total < 0`) checks no sum against anything.
+                let rule_id = rule.get("id").and_then(Json::as_str).unwrap_or("?");
+                problems.push(format!(
+                    "rule `{rule_id}` says it checks the sum \"{message}\" but its condition `{when}` compares no \
+                     two numbers, so it can never tell whether the sum matches. Compute the sum of `{first}` and \
+                     `{second}` as one fact and compare it with the total of the other source the person named \
+                     (`facts.a != facts.b`). If none of the files the person attached holds that total, do not \
+                     invent one: leave the rule out, say in your opening sentence that the check could not be \
+                     made, and ask under Questions which sheet or column holds the total"
+                ));
+                continue;
+            }
             let names_one_part = |fact: &FactPath| {
                 let name = fact.name().to_lowercase();
                 name.contains(&first) != name.contains(&second)
@@ -654,6 +695,18 @@ graph:
         - { id: same_source, when: "facts.raw_total_email_wa != facts.raw_total_crm", severity: error, message: m }
         - { id: two_sources, when: "facts.raw_total_email_wa != facts.summary_total_crm", severity: error, message: m }
 "#;
+
+    #[test]
+    fn a_rule_that_names_a_sum_but_compares_no_two_numbers_is_sent_back() {
+        let flow = ONE_TABLE.replace(
+            "when: \"facts.raw_total_email_wa != facts.raw_total_crm\", severity: error, message: m",
+            "for_each: facts.countries, when: \"item.email_wa_total < 0\", severity: error, message: \"Email + WA looks odd\"",
+        );
+        let problem = rule_compares_parts_not_their_sum(&flow).unwrap();
+        assert!(problem.contains("rule `same_source`") && problem.contains("compares no two numbers"), "{problem}");
+        // A rule that compares the sum with a total is left alone.
+        assert_eq!(rule_compares_parts_not_their_sum(ONE_TABLE), None);
+    }
 
     #[test]
     fn a_rule_comparing_a_table_with_itself_is_sent_back() {

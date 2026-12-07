@@ -15,6 +15,14 @@ use super::language::Language;
 use super::sql_checks::{pii_checked, read_paths};
 
 const READ_STEP: &str = "excel-csv.read";
+/// Written after the block names the app puts in a prompt itself (the blocks the deck has a slide for).
+pub(super) const DECK_NAMES_MARK: &str = "[deck blocks]";
+
+/// The blocks steps the app adds for the tables of a deck ([`super::deck_tables`]): their facts go to the deck, not to a model.
+fn is_deck_blocks(node: &Json) -> bool {
+    node.get("id").and_then(Json::as_str).is_some_and(|id| id.starts_with("deck_blocks_"))
+}
+
 const BLOCKS_STEP: &str = "excel-csv.extract_blocks";
 
 fn is_model(node: &Json) -> bool {
@@ -67,7 +75,10 @@ pub(super) fn block_facts_not_in_the_narrative(flow_yaml: &str) -> Option<String
         return None;
     }
     let mut problems = Vec::new();
-    for step in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP)) {
+    for step in nodes
+        .iter()
+        .filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP) && !is_deck_blocks(node))
+    {
         let Some(id) = step.get("id").and_then(Json::as_str) else { continue };
         let mut readers = Vec::new();
         for model in nodes.iter().filter(|node| is_model(node)) {
@@ -99,7 +110,10 @@ pub(super) fn block_facts_not_in_the_narrative(flow_yaml: &str) -> Option<String
                     .iter()
                     .any(|path| path.len() <= 2 || path.get(2).map(String::as_str) == Some("names"))
             };
-            let names_read = lists_names(id);
+            // The app writes the names itself when the deck has a slide for some of the blocks only.
+            let told_text = told.to_string().to_lowercase();
+            let names_written = told_text.contains(DECK_NAMES_MARK);
+            let names_read = lists_names(id) || names_written;
             let any_names = nodes
                 .iter()
                 .filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP))
@@ -149,7 +163,7 @@ pub(super) fn use_the_digest(flow_yaml: String) -> String {
     };
     let blocks: Vec<String> = nodes
         .iter()
-        .filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP))
+        .filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP) && !is_deck_blocks(node))
         .filter_map(|node| node.get("id").and_then(Json::as_str).map(str::to_owned))
         .collect();
     if blocks.is_empty() {
@@ -212,7 +226,7 @@ pub(super) fn use_the_digest(flow_yaml: String) -> String {
 fn outputs_from_other_numbers(nodes: &[Json]) -> Vec<String> {
     let blocks: Vec<&str> = nodes
         .iter()
-        .filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP))
+        .filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP) && !is_deck_blocks(node))
         .filter_map(|node| node.get("id")?.as_str())
         .collect();
     if blocks.is_empty() {
@@ -311,7 +325,7 @@ pub(super) fn add_block_coverage(flow_yaml: String, language: Language) -> Strin
     };
     let blocks: Vec<String> = nodes
         .iter()
-        .filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP))
+        .filter(|node| node.get("type").and_then(Json::as_str) == Some(BLOCKS_STEP) && !is_deck_blocks(node))
         .filter_map(|node| node.get("id").and_then(Json::as_str).map(str::to_owned))
         .collect();
     let mut added = 0;

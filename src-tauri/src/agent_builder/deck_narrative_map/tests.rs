@@ -109,3 +109,15 @@ fn a_revision_that_drops_the_codes_from_the_prompt_is_told_them_again_and_the_ma
     // Told once: a second pass changes nothing.
     assert_eq!(add_narrative_map(again.clone(), &files(), Language::English), again);
 }
+
+#[test]
+fn a_map_of_the_model_whose_slide_rule_has_no_match_is_replaced_by_the_apps() {
+    let own = add_narrative_map(P2.to_owned(), &files(), Language::English);
+    let broken = own.replace("match:", "matches:");
+    assert_ne!(broken, own);
+    let mended = add_narrative_map(broken, &files(), Language::English);
+    assert_eq!(
+        step_of(&mended, "fill_deck")["map"]["slides"][0]["match"]["title"],
+        "Concept Level - Aurora Run {{code}}: CRM Contributions"
+    );
+}

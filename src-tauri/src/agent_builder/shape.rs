@@ -37,6 +37,7 @@ pub(super) fn tidy(flow_yaml: String) -> String {
     if let Some(nodes) = document.pointer_mut("/graph/nodes").and_then(Json::as_array_mut) {
         for node in nodes.iter_mut() {
             changed |= template_references(node);
+            changed |= template_step_roots(node);
         }
     }
     changed |= body_scopes(&mut document);
@@ -197,6 +198,76 @@ fn template_references(node: &mut Json) -> bool {
         return false;
     }
     let rewritten = rewritten.into_owned();
+    fields.insert("template".into(), Json::String(rewritten));
+    fields.insert("variables".into(), Json::Array(variables));
+    true
+}
+
+/// A `template-transform` whose Jinja reads a variable as the output of the step it is named after:
+/// `write_report.structured_output.items` with `write_report` bound to `[write_report, structured_output,
+/// summary]` (a retest run stopped with "undefined value" at the approval text). Each such path
+/// becomes a variable of its own bound to that path.
+fn template_step_roots(node: &mut Json) -> bool {
+    if node.get("type").and_then(Json::as_str) != Some("template-transform") {
+        return false;
+    }
+    let Some(template) = node.get("template").and_then(Json::as_str).map(str::to_owned) else { return false };
+    let Some(fields) = node.as_object_mut() else { return false };
+    let mut variables: Vec<Json> = fields.get("variables").and_then(Json::as_array).cloned().unwrap_or_default();
+    // (name, selector) of the variables bound to a path inside a step: [step, field, ...].
+    let roots: Vec<(String, Vec<String>)> = variables
+        .iter()
+        .filter_map(|variable| {
+            let name = variable.get("variable")?.as_str()?.to_owned();
+            let selector: Vec<String> = variable
+                .get("value_selector")?
+                .as_array()?
+                .iter()
+                .filter_map(|part| part.as_str().map(str::to_owned))
+                .collect();
+            (selector.len() >= 2 && selector[0] == name).then_some((name, selector))
+        })
+        .collect();
+    let mut taken: BTreeSet<String> =
+        variables.iter().filter_map(|variable| variable.get("variable")?.as_str().map(str::to_owned)).collect();
+    let mut rewritten = template.clone();
+    let mut added: Vec<Json> = Vec::new();
+    for (name, selector) in &roots {
+        let Ok(use_of) = Regex::new(&format!(r"\b{}((?:\.[A-Za-z0-9_]+)+)", regex::escape(name))) else { continue };
+        let current = rewritten.clone();
+        let own = use_of.replace_all(&current, |found: &regex::Captures<'_>| {
+            let rest: Vec<&str> = found[1].trim_start_matches('.').split('.').collect();
+            if rest.first() != Some(&selector[1].as_str()) {
+                return found[0].to_owned();
+            }
+            let mut path = vec![name.as_str()];
+            path.extend(rest);
+            let wanted = Json::Array(path.iter().map(|part| Json::String((*part).to_owned())).collect());
+            let existing =
+                variables.iter().chain(added.iter()).find(|variable| variable.get("value_selector") == Some(&wanted));
+            match existing.and_then(|variable| variable.get("variable")).and_then(Json::as_str) {
+                Some(existing) if existing != name => existing.to_owned(),
+                _ => {
+                    let fresh = unique_name(&path, &taken);
+                    taken.insert(fresh.clone());
+                    added.push(json!({ "variable": fresh, "value_selector": wanted }));
+                    fresh
+                }
+            }
+        });
+        let next = own.into_owned();
+        rewritten = next;
+    }
+    if rewritten == template {
+        return false;
+    }
+    variables.extend(added);
+    // A root variable nothing reads any more goes.
+    variables.retain(|variable| {
+        let Some(name) = variable.get("variable").and_then(Json::as_str) else { return true };
+        !roots.iter().any(|(root, _)| root == name)
+            || Regex::new(&format!(r"\b{}\b", regex::escape(name))).is_ok_and(|read| read.is_match(&rewritten))
+    });
     fields.insert("template".into(), Json::String(rewritten));
     fields.insert("variables".into(), Json::Array(variables));
     true
@@ -702,5 +773,29 @@ graph:
         let written = draft(&body, edges);
         compiles(&written).unwrap();
         assert_eq!(tidy(written.clone()), written);
+    }
+
+    #[test]
+    fn a_template_that_reads_a_variable_as_the_step_it_is_named_after_gets_a_variable_for_each_path() {
+        let node = json!({
+            "id": "review", "type": "template-transform",
+            "template": "Summary: {{ write_report.structured_output.summary }}\n{% for item in write_report.structured_output.items %} - {{ item.title }}{% endfor %}",
+            "variables": [{ "variable": "write_report", "value_selector": ["write_report", "structured_output", "summary"] }]
+        });
+        let mut document = json!({ "graph": { "nodes": [node] } });
+        let changed = template_step_roots(&mut document["graph"]["nodes"][0]);
+
+        assert!(changed);
+        let mended = &document["graph"]["nodes"][0];
+        let template = mended["template"].as_str().unwrap();
+        assert!(template.contains("{{ write_report_structured_output_summary }}"), "{template}");
+        assert!(template.contains("for item in write_report_structured_output_items"), "{template}");
+        let variables = mended["variables"].as_array().unwrap();
+        assert_eq!(variables.len(), 2, "the old root variable nothing reads goes: {variables:?}");
+        assert!(variables.iter().any(|v| v["value_selector"] == json!(["write_report", "structured_output", "items"])));
+        // Told once: a second pass changes nothing, and a template that reads its variables as bound is left alone.
+        assert!(!template_step_roots(&mut document["graph"]["nodes"][0]));
+        let mut plain = json!({ "type": "template-transform", "template": "{{ a }}", "variables": [{ "variable": "a", "value_selector": ["x", "text"] }] });
+        assert!(!template_step_roots(&mut plain));
     }
 }

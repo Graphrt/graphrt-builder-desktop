@@ -78,6 +78,12 @@ const TITLE_MARKERS: &[&str] = &[
 const OTHER_BRAND_MARKERS: &[&str] = &["another brand", "merek lain"];
 
 /// Words of the sentence that puts a country's segments next to the country, in either language.
+/// Words by which the sentence about what a `status` is is recognised, in either language.
+const STATUS_MARKERS: &[&str] = &["plain sentences", "kalimat biasa"];
+
+/// Words of a request that ask for a recommendation at the end of each part.
+const ADVICE_WORDS: &[&str] = &["recommendation", "advice", "suggestion", "saran", "rekomendasi", "usulan"];
+
 const NESTED_MARKERS: &[&str] = &["right after that country", "tepat setelah negara itu"];
 
 /// The words by which the app's coverage paragraph (`block_checks`) is recognised.
@@ -153,6 +159,18 @@ fn sentence(step: &Json, request: &str, language: Language) -> Option<String> {
                 let kind = if kinds.is_empty() { "name".to_owned() } else { kinds.join(" or ") };
                 format!("Give each entry a title in words (the {kind} spelled out), never a code or a label copied from a sheet.")
             }
+        });
+    }
+    if !STATUS_MARKERS.iter().any(|marker| told.contains(marker)) {
+        let advice = {
+            let lowered = request.to_lowercase();
+            ADVICE_WORDS.iter().any(|word| lowered.contains(word))
+        };
+        parts.push(match (language, advice) {
+            (Language::Indonesian, true) => "Tulis `status` tiap entri dalam kalimat biasa yang dibaca manajer, angkanya ditulis dengan angka persis seperti di fakta dan apa yang dihitung disebut dengan kata (bukan nama kolom dengan garis bawah), dan akhiri dengan satu kalimat saran konkret yang hanya bersandar pada fakta. `summary` berisi temuan utama laporan beserta angkanya, bukan daftar pengecekan yang dilakukan.".to_owned(),
+            (Language::Indonesian, false) => "Tulis `status` tiap entri dalam kalimat biasa yang dibaca manajer, angkanya ditulis dengan angka persis seperti di fakta dan apa yang dihitung disebut dengan kata (bukan nama kolom dengan garis bawah). `summary` berisi temuan utama laporan beserta angkanya, bukan daftar pengecekan yang dilakukan.".to_owned(),
+            (_, true) => "Write the `status` of each entry in plain sentences a manager reads, writing each number as digits exactly as in the facts and naming what it counts in words (never a column name with an underscore), and end it with one sentence of concrete advice that rests on the facts only. The `summary` gives the main findings of the report with their numbers, never a list of the checks that were done.".to_owned(),
+            (_, false) => "Write the `status` of each entry in plain sentences a manager reads, writing each number as digits exactly as in the facts and naming what it counts in words (never a column name with an underscore). The `summary` gives the main findings of the report with their numbers, never a list of the checks that were done.".to_owned(),
         });
     }
     (!parts.is_empty()).then(|| parts.join(" "))

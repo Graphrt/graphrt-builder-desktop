@@ -1,0 +1,296 @@
+version: "1"
+name: monthly-crm-report
+description: >-
+  Builds a monthly CRM channel report by country from the attached Excel, CSV,
+  Parquet, and PowerPoint files.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Month to report
+    - variable: template_deck
+      type: file
+      required: true
+      label: Template PowerPoint deck
+    - variable: segment_file
+      type: file
+      required: true
+      label: Segment summary workbook
+    - variable: transactions_file
+      type: file
+      required: true
+      label: Raw transactions CSV
+    - variable: sku_file
+      type: file
+      required: true
+      label: SKU parquet file
+  - id: read_segment
+    type: excel-csv.read
+    title: Read the segment summary sheet
+    input: uploads/{{#start.segment_file#}}
+    sheet: Segment Summary Collab
+    header_row: 1
+    max_rows: 500
+  - id: read_uplift
+    type: excel-csv.read
+    title: Read the uplift summary sheet
+    input: uploads/{{#start.segment_file#}}
+    sheet: Uplift Summary
+    header_row: 1
+    max_rows: 100
+  - id: numbers
+    type: duckdb.query
+    title: Compute the monthly numbers
+    tables:
+      transactions:
+        path: uploads/{{#start.transactions_file#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+        drop_columns: []
+      sku:
+        path: uploads/{{#start.sku_file#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+        drop_columns: []
+      segment:
+        rows: "{{#read_segment.data.rows#}}"
+      uplift:
+        rows: "{{#read_uplift.data.rows#}}"
+    params:
+      month: "{{#start.month#}}"
+    queries:
+    - name: per_country
+      sql: |-
+        SELECT
+          Country AS country,
+          count(*) AS orders,
+          round(sum(GMV), 2) AS gmv,
+          round(sum(CASE WHEN Email_delivered THEN 1 ELSE 0 END), 0) AS email_delivered,
+          round(sum(CASE WHEN Email_open THEN 1 ELSE 0 END), 0) AS email_open,
+          round(sum(CASE WHEN campaign_delivered THEN 1 ELSE 0 END), 0) AS campaign_delivered,
+          round(sum(CASE WHEN Automation_wa THEN 1 ELSE 0 END), 0) AS automation_wa,
+          round(sum(CASE WHEN WA_camp_delivered THEN 1 ELSE 0 END), 0) AS wa_camp_delivered,
+          round(sum(CASE WHEN WA_camp_read THEN 1 ELSE 0 END), 0) AS wa_camp_read,
+          round(sum(CASE WHEN CRM THEN 1 ELSE 0 END), 0) AS crm_trx,
+          round(sum(QTY), 0) AS qty
+        FROM transactions WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month GROUP BY Country
+    - name: segment_country
+      sql: |-
+        SELECT
+          "Segment" AS segment,
+          round(sum("Unique Recipient"), 0) AS unique_recipient,
+          round(sum("Unique Open"), 0) AS unique_open,
+          round(sum("Unique Click"), 0) AS unique_click,
+          round(sum("TRX Delivery"), 0) AS trx_delivery,
+          round(sum("New Customers"), 0) AS new_customers,
+          round(sum("Existing Customers"), 0) AS existing_customers
+        FROM segment GROUP BY "Segment"
+    - name: uplift_metrics
+      sql: |-
+        SELECT
+          "Type" AS type,
+          round(sum("Total TRX"), 0) AS total_trx,
+          round(sum("Total Unique Customer"), 0) AS total_unique_customer,
+          round(sum("Total GMV"), 2) AS total_gmv,
+          round(sum("Total QTY"), 0) AS total_qty,
+          round(sum(session), 0) AS session,
+          round(avg(avg_open), 4) AS avg_open,
+          round(avg(avg_ctr), 4) AS avg_ctr,
+          round(sum("Total Recipients"), 0) AS total_recipients,
+          round(sum("total control"), 0) AS total_control
+        FROM uplift GROUP BY "Type"
+    - name: facts
+      sql: |-
+        SELECT {
+          'month': $month,
+          'countries': (SELECT list({'country': country, 'orders': orders, 'gmv': gmv, 'email_delivered': email_delivered, 'email_open': email_open, 'campaign_delivered': campaign_delivered, 'automation_wa': automation_wa, 'wa_camp_delivered': wa_camp_delivered, 'wa_camp_read': wa_camp_read, 'crm_trx': crm_trx, 'qty': qty} ORDER BY gmv DESC) FROM per_country),
+          'segments': (SELECT list({'segment': segment, 'unique_recipient': unique_recipient, 'unique_open': unique_open, 'unique_click': unique_click, 'trx_delivery': trx_delivery, 'new_customers': new_customers, 'existing_customers': existing_customers} ORDER BY unique_recipient DESC) FROM segment_country),
+          'uplift_types': (SELECT list({'type': type, 'total_trx': total_trx, 'total_unique_customer': total_unique_customer, 'total_gmv': total_gmv, 'total_qty': total_qty, 'session': session, 'avg_open': avg_open, 'avg_ctr': avg_ctr, 'total_recipients': total_recipients, 'total_control': total_control} ORDER BY total_gmv DESC) FROM uplift_metrics),
+          'total_gmv': (SELECT round(sum(gmv), 2) FROM per_country),
+          'total_orders': (SELECT sum(orders) FROM per_country)
+        } AS value
+    sql: "SELECT {'month': $month} AS value"
+  - id: no_personal_data
+    type: text-check
+    title: Check for personal data in facts
+    text:
+    - numbers
+    - data
+    - value
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: check_facts
+    type: rule-check
+    title: Check the figures
+    values:
+      facts:
+      - numbers
+      - data
+      - value
+    rules:
+    - id: no_countries
+      when: facts.countries | length == 0
+      severity: error
+      message: No country data was found for {{ facts.month }}.
+    - id: no_segments
+      when: facts.segments | length == 0
+      severity: error
+      message: No segment data was found in the attached summary sheet.
+    - id: no_uplift
+      when: facts.uplift_types | length == 0
+      severity: error
+      message: No uplift data was found in the attached summary sheet.
+    on_fail: error
+  - id: write_report
+    type: llm
+    title: Write the run report
+    model:
+      provider: azure-openai
+      name: gpt-5.4-mini
+    prompt_template:
+    - role: system
+      text: >-
+        Write the monthly CRM channel report in English. Use only the facts provided.
+        Write one entry for each country in the list, in order, none left out, and quote
+        its key numbers. Also cover the segment summary and uplift summary with their key
+        numbers.
+    - role: user
+      text: |-
+        Month: {{#start.month#}}
+        Country facts: {{#numbers.data.value.countries#}}
+        Segment facts: {{#numbers.data.value.segments#}}
+        Uplift facts: {{#numbers.data.value.uplift_types#}}
+
+        Give each entry a `code`: the deck's code for it (ID, PH, MY, SG, VN). Only the entry of a whole country gets one, exactly as written here; an entry about a segment, a total or a brand the deck has no slide for gets an empty `code`.
+
+        Give each entry a title in words (the country spelled out), never a code or a label copied from a sheet.
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+                code:
+                  type: string
+              required:
+              - title
+              - status
+              - code
+          countries_found:
+            type: number
+        required:
+        - summary
+        - items
+        - countries_found
+    grounding:
+      facts:
+      - - numbers
+        - data
+        - value
+      check: numbers
+      on_fail: output
+  - id: fill_deck
+    type: pptx-template.fill
+    title: Fill the deck
+    template: uploads/{{#start.template_deck#}}
+    values:
+      month: "{{#start.month#}}"
+      summary: "{{#write_report.structured_output.summary#}}"
+      items: "{{#write_report.structured_output.items#}}"
+      countries_found: "{{#write_report.structured_output.countries_found#}}"
+    output_name: monthly-crm-report-{{#start.month#}}.pptx
+    map:
+      version: 1
+      slides:
+      - name: overall performance of each country
+        for_each: items
+        label: "{{title}}"
+        match:
+          title: "Concept Level - Aurora Run {{code}}: CRM Contributions"
+          contains: "Overall performance:"
+        required: false
+        shapes:
+        - find:
+            contains: "Overall performance:"
+          paragraphs:
+          - section: "Overall performance:"
+            text: "{{status}}"
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write_report
+      - structured_output
+      - summary
+    - variable: items
+      value_selector:
+      - write_report
+      - structured_output
+      - items
+    - variable: countries_found
+      value_selector:
+      - write_report
+      - structured_output
+      - countries_found
+    - variable: deck
+      value_selector:
+      - fill_deck
+      - data
+      - deck
+    - variable: deck_flags
+      value_selector:
+      - fill_deck
+      - data
+      - flags
+    - variable: qc_flags
+      value_selector:
+      - check_facts
+      - flags
+  edges:
+  - source: start
+    target: read_segment
+  - source: read_segment
+    target: read_uplift
+  - source: read_uplift
+    target: numbers
+  - source: numbers
+    target: no_personal_data
+  - source: no_personal_data
+    target: check_facts
+  - source: check_facts
+    target: write_report
+  - source: write_report
+    target: fill_deck
+  - source: fill_deck
+    target: end

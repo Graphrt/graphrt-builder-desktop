@@ -52,8 +52,8 @@ pub(super) fn fact_without_the_entry_key(flow_yaml: &str) -> Option<String> {
     let mut problems = Vec::new();
     for model in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("llm")) {
         let prompt = prompt_text(model);
-        for (label, step_id, entity_fact) in entity_facts(model, nodes, &prompt) {
-            let Some(facts) = facts_of(nodes, &step_id) else { continue };
+        for (label, step_id, query, entity_fact) in entity_facts(model, nodes, &prompt) {
+            let Some(facts) = facts_of_query(nodes, &step_id, query.as_deref()) else { continue };
             let grain = grain_words(&label);
             let Some(entity_fields) = facts.iter().find(|(key, _)| *key == entity_fact).map(|(_, fields)| fields)
             else {
@@ -87,19 +87,30 @@ pub(super) fn fact_without_the_entry_key(flow_yaml: &str) -> Option<String> {
     (!problems.is_empty()).then(|| problems.join("; "))
 }
 
-/// The facts a model step writes its entries from: `(label, step, fact)` for each entity of its
-/// attribution; a step with no attribution that is told "one entry for each country" and a list
-/// with a country key is read as an entry per country too (a retest wrote segment counts by
-/// segment only under each country, with no attribution to tell the grain).
-fn entity_facts(model: &Json, nodes: &[Json], prompt: &str) -> Vec<(String, String, String)> {
+/// The facts a model step writes its entries from: `(label, step, query, fact)` for each entity of its
+/// attribution; a step with no attribution that is told "one entry for each country" and reads facts with
+/// a country key is read as an entry per country too (a retest wrote segment counts by segment only under
+/// each country, with no attribution to tell the grain). `query` is the named query of a step of several
+/// `queries` the facts come from.
+fn entity_facts(model: &Json, nodes: &[Json], prompt: &str) -> Vec<(String, String, Option<String>, String)> {
     let mut found = Vec::new();
     for entity in model.pointer("/grounding/attribution/entities").and_then(Json::as_array).into_iter().flatten() {
         let Some(label) = entity.get("label").and_then(Json::as_str) else { continue };
         let Some(from) = entity.get("from").and_then(Json::as_array) else { continue };
         let path: Vec<&str> = from.iter().filter_map(Json::as_str).collect();
-        // [step, data, value, key]: the step whose SQL builds the facts, and the fact of the entities.
-        if let [step_id, "data", "value", entity_fact] = path.as_slice() {
-            found.push((label.to_owned(), (*step_id).to_owned(), (*entity_fact).to_owned()));
+        // [step, data, value, key] or [step, data, results, query, value, key]: the step whose SQL builds
+        // the facts, and the fact of the entities.
+        match path.as_slice() {
+            [step_id, "data", "value", entity_fact] => {
+                found.push((label.to_owned(), (*step_id).to_owned(), None, (*entity_fact).to_owned()));
+            }
+            [step_id, "data", "results", query, "value", entity_fact] => found.push((
+                label.to_owned(),
+                (*step_id).to_owned(),
+                Some((*query).to_owned()),
+                (*entity_fact).to_owned(),
+            )),
+            _ => {}
         }
     }
     if !found.is_empty() {
@@ -111,16 +122,26 @@ fn entity_facts(model: &Json, nodes: &[Json], prompt: &str) -> Vec<(String, Stri
     if !per_entry.is_match(prompt) {
         return found;
     }
-    let Ok(reads) = Regex::new(r"\{\{#(\w+)\.data\.value\.(\w+)#\}\}") else { return found };
+    // `{{#step.data.value.key#}}`, `{{#step.data.value#}}` and the same through `results.<query>`.
+    let Ok(reads) = Regex::new(r"\{\{#(\w+)\.data\.(?:results\.(\w+)\.)?value(?:\.(\w+))?#\}\}") else {
+        return found;
+    };
     let grain = grain_words("country");
     for capture in reads.captures_iter(prompt) {
-        let (step_id, key) = (&capture[1], &capture[2]);
-        let has_key = facts_of(nodes, step_id).is_some_and(|facts| {
+        let (step_id, query) = (&capture[1], capture.get(2).map(|query| query.as_str()));
+        let Some(facts) = facts_of_query(nodes, step_id, query) else { continue };
+        let has_key = |key: &str| {
             facts.iter().any(|(fact, fields)| fact == key && fields.iter().any(|f| grain.contains(&f.to_lowercase())))
-        });
-        let entry = ("country".to_owned(), step_id.to_owned(), key.to_owned());
-        if has_key && !found.contains(&entry) {
-            found.push(entry);
+        };
+        let keys: Vec<String> = match capture.get(3) {
+            Some(key) => vec![key.as_str().to_owned()],
+            None => facts.iter().map(|(fact, _)| fact.clone()).collect(),
+        };
+        for key in keys.into_iter().filter(|key| has_key(key)) {
+            let entry = ("country".to_owned(), step_id.to_owned(), query.map(str::to_owned), key);
+            if !found.contains(&entry) {
+                found.push(entry);
+            }
         }
     }
     found
@@ -163,8 +184,19 @@ fn meant_for_the_whole(prompt: &str, key: &str) -> bool {
 /// The facts a `duckdb.query` step builds: `(key, fields of the objects of its list)`. A fact that
 /// is not a list of objects has no fields.
 pub(super) fn facts_of(nodes: &[Json], step_id: &str) -> Option<Vec<(String, Vec<String>)>> {
+    facts_of_query(nodes, step_id, None)
+}
+
+/// [`facts_of`] for the named query of a step with several `queries` (its closing facts query), the
+/// last one when `query` is `None` and the step has no `sql`.
+pub(super) fn facts_of_query(nodes: &[Json], step_id: &str, query: Option<&str>) -> Option<Vec<(String, Vec<String>)>> {
     let step = nodes.iter().find(|node| node.get("id").and_then(Json::as_str) == Some(step_id))?;
-    let sql = step.get("sql").and_then(Json::as_str)?;
+    let from_query = || {
+        let queries = step.get("queries").and_then(Json::as_array)?;
+        let found = query.and_then(|name| queries.iter().find(|q| q.get("name").and_then(Json::as_str) == Some(name)));
+        found.or_else(|| queries.last())?.get("sql")?.as_str()
+    };
+    let sql = step.get("sql").and_then(Json::as_str).or_else(from_query)?;
     let facts = entries(sql);
     if facts.is_empty() {
         return None;

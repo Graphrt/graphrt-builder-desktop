@@ -70,7 +70,7 @@ pub(super) fn family_of(deck: &DeckFacts) -> Option<Family> {
 /// The map of a fill step: one rule that goes through the items of the narrative and puts the text of
 /// each under the overall paragraph of the slide that has its code. A slide that no item names is
 /// left as it is, and an item whose code no slide has is not an error (`required: false`).
-fn map_of(family: &Family, items: &str) -> Json {
+pub(super) fn map_of(family: &Family, items: &str) -> Json {
     json!({
         "version": 1,
         "slides": [{
@@ -103,7 +103,7 @@ fn code_sentence(codes: &[String], language: Language) -> String {
 
 /// The reference the fill step gives to the items of the narrative: `{{#write.structured_output.items#}}`
 /// gives (`write`, the name of the `values` key).
-fn narrative_items(step: &Json) -> Option<(String, String)> {
+pub(super) fn narrative_items(step: &Json) -> Option<(String, String)> {
     let values = step.get("values")?.as_object()?;
     values.iter().find_map(|(key, value)| {
         let reference = value.as_str()?.trim().strip_prefix("{{#")?.strip_suffix("#}}")?;
@@ -159,6 +159,21 @@ pub(super) fn add_narrative_map(flow_yaml: String, files: &[ExampleFileInfo], la
     else {
         return flow_yaml;
     };
+    // A map whose slide rule says no `match` fills nothing (the plugin refuses it: "slides[0].match must be a
+    // mapping"): it goes, and the app writes its own for a deck it knows.
+    let mut unmatched = 0;
+    for step in nodes.iter_mut().filter(|node| node.get("type").and_then(Json::as_str) == Some(FILL)) {
+        let without_match = step
+            .pointer("/map/slides")
+            .and_then(Json::as_array)
+            .is_some_and(|slides| slides.iter().any(|slide| !slide.get("match").is_some_and(Json::is_object)));
+        if without_match {
+            if let Some(fields) = step.as_object_mut() {
+                fields.remove("map");
+                unmatched += 1;
+            }
+        }
+    }
     let mut plans: Vec<(String, Json, String, Family)> = Vec::new();
     for step in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some(FILL)) {
         let has_map = step.get("map").is_some_and(|map| !map.is_null() && map.as_str() != Some(""));
@@ -172,7 +187,8 @@ pub(super) fn add_narrative_map(flow_yaml: String, files: &[ExampleFileInfo], la
         let map = map_of(&family, &items);
         // A map the app wrote stays, and its narrative is told the codes again (a revision may drop them);
         // a map the model or the person wrote is theirs.
-        if has_map && step.get("map") != Some(&map) {
+        // (its first rule is the app's: the tables rule that follows is the app's too)
+        if has_map && step.pointer("/map/slides/0") != map.pointer("/slides/0") {
             continue;
         }
         plans.push((id.to_owned(), map, narrative, family));
@@ -187,7 +203,7 @@ pub(super) fn add_narrative_map(flow_yaml: String, files: &[ExampleFileInfo], la
         let told = before
             != nodes.iter().find(|node| node.get("id").and_then(Json::as_str) == Some(narrative.as_str())).cloned();
         if let Some(step) = nodes.iter_mut().find(|node| node.get("id").and_then(Json::as_str) == Some(id.as_str())) {
-            if step.get("map") != Some(&map) {
+            if step.pointer("/map/slides/0") != map.pointer("/slides/0") {
                 step["map"] = map;
                 added += 1;
             } else if told {
@@ -195,7 +211,7 @@ pub(super) fn add_narrative_map(flow_yaml: String, files: &[ExampleFileInfo], la
             }
         }
     }
-    if added == 0 {
+    if added == 0 && unmatched == 0 {
         return flow_yaml;
     }
     match serde_saphyr::to_string(&Json::Object(document)) {
