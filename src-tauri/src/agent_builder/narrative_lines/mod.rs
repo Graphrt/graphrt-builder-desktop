@@ -167,10 +167,10 @@ fn sentence(step: &Json, request: &str, language: Language) -> Option<String> {
             ADVICE_WORDS.iter().any(|word| lowered.contains(word))
         };
         parts.push(match (language, advice) {
-            (Language::Indonesian, true) => "Tulis `status` tiap entri dalam kalimat biasa yang dibaca manajer, angkanya disebut dengan kata (bukan nama kolom dengan garis bawah), dan akhiri dengan satu kalimat saran konkret yang hanya bersandar pada fakta.".to_owned(),
-            (Language::Indonesian, false) => "Tulis `status` tiap entri dalam kalimat biasa yang dibaca manajer, angkanya disebut dengan kata (bukan nama kolom dengan garis bawah).".to_owned(),
-            (_, true) => "Write the `status` of each entry in plain sentences a manager reads, naming each number in words (never a column name with an underscore), and end it with one sentence of concrete advice that rests on the facts only.".to_owned(),
-            (_, false) => "Write the `status` of each entry in plain sentences a manager reads, naming each number in words (never a column name with an underscore).".to_owned(),
+            (Language::Indonesian, true) => "Tulis `status` tiap entri dalam kalimat biasa yang dibaca manajer, angkanya disebut dengan kata (bukan nama kolom dengan garis bawah), dan akhiri dengan satu kalimat saran konkret yang hanya bersandar pada fakta. `summary` berisi temuan utama laporan beserta angkanya, bukan daftar pengecekan yang dilakukan.".to_owned(),
+            (Language::Indonesian, false) => "Tulis `status` tiap entri dalam kalimat biasa yang dibaca manajer, angkanya disebut dengan kata (bukan nama kolom dengan garis bawah). `summary` berisi temuan utama laporan beserta angkanya, bukan daftar pengecekan yang dilakukan.".to_owned(),
+            (_, true) => "Write the `status` of each entry in plain sentences a manager reads, naming each number in words (never a column name with an underscore), and end it with one sentence of concrete advice that rests on the facts only. The `summary` gives the main findings of the report with their numbers, never a list of the checks that were done.".to_owned(),
+            (_, false) => "Write the `status` of each entry in plain sentences a manager reads, naming each number in words (never a column name with an underscore). The `summary` gives the main findings of the report with their numbers, never a list of the checks that were done.".to_owned(),
         });
     }
     (!parts.is_empty()).then(|| parts.join(" "))

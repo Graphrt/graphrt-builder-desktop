@@ -69,7 +69,8 @@ fn p1_with_its_own_per_country_and_per_segment_only_gets_a_title_line() {
         "{text}"
     );
     // The status is told once to be plain sentences, with the advice only when the request asks for it.
-    assert!(text.ends_with("(never a column name with an underscore)."), "{text}");
+    assert!(text.contains("(never a column name with an underscore)."), "{text}");
+    assert!(text.ends_with("never a list of the checks that were done."), "{text}");
     let asking =
         add_entry_lines(P1.to_owned(), "per country, and end each part with a recommendation", Language::English);
     assert!(user_text(&asking, "write_narrative").contains("one sentence of concrete advice"));
