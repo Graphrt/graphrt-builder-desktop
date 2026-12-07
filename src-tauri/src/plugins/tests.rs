@@ -340,6 +340,18 @@ pub(crate) fn maps_whatsapp_catalog() -> super::models::CatalogIndex {
     catalog_of_entries(include_str!("../../fixtures/plugins/catalog-maps-whatsapp.json"))
 }
 
+/// A catalog of the mail, calendar and chat plugins the builder chooses between (`email`, `gmail-api`,
+/// `microsoft-graph`, `google-calendar`, `telegram-bot`; titles and descriptions as the marketplace
+/// has them), never installed; only those named in `only` when it is not empty.
+pub(crate) fn mail_catalog(only: &[&str]) -> super::models::CatalogIndex {
+    let mut entries: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../fixtures/plugins/catalog-mail.json")).unwrap();
+    if !only.is_empty() {
+        entries.retain(|entry| entry["name"].as_str().is_some_and(|name| only.contains(&name)));
+    }
+    catalog_of_entries(&serde_json::to_string(&entries).unwrap())
+}
+
 /// A catalog of the real `duckdb`, `excel-csv` and `pptx-template` entries (node kinds,
 /// fields and outputs copied from their manifests in graphrt-plugins), never installed.
 pub(crate) fn report_catalog() -> super::models::CatalogIndex {

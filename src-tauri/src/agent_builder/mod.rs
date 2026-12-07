@@ -88,6 +88,9 @@ mod project_split;
 #[cfg(test)]
 mod project_tests;
 mod prompt;
+mod provider_choice;
+#[cfg(test)]
+mod provider_choice_tests;
 mod repair;
 mod reply_claims;
 mod report_job;
@@ -344,8 +347,16 @@ pub(crate) async fn build_agent_in(
     } else {
         channels::channels_to_choose(description, &channels::available_channels())
     };
-    // Where the input data comes from: asked, confirmed or named in the chat's first line.
-    let source = data_source::detect(description, !request.example_files.is_empty());
+    // Which account a job that reads email (or a calendar) reads from: asked when several plugins fit.
+    let provider_facts = provider_choice::available_facts();
+    let provider_choices = provider_choice::choices_to_ask(description, &provider_facts, &[]);
+    // Where the input data comes from: asked, confirmed or named in the chat's first line. The
+    // account question stands in for it while that is open.
+    let source = if provider_choices.is_empty() {
+        data_source::detect(description, !request.example_files.is_empty())
+    } else {
+        data_source::Source::None
+    };
     log::info!("building a {kind:?} agent with {}/{}", provider_name(builder.choice.provider), builder.choice.name);
     // A local model fills in a small plan and the app writes the document; anything
     // that path does not cover, or does not get a usable plan for, is drafted in full.
@@ -353,7 +364,8 @@ pub(crate) async fn build_agent_in(
     // A plan cannot leave the channel open and ask which: a model that can write the whole
     // document does so (gpt-4o-mini planned "scrape 10 businesses and promote us" as one
     // writing step). A local model keeps the plan, and the app asks the question itself.
-    let channel_left_open = !channel_choices.is_empty() && builder.choice.provider != ModelProvider::Ollama;
+    let channel_left_open = (!channel_choices.is_empty() || !provider_choices.is_empty())
+        && builder.choice.provider != ModelProvider::Ollama;
     let guided_draft = if attached.is_none() && !channel_left_open && guided::takes_guided_path(&builder.choice, kind) {
         guided::draft(builder, description, kind, on_progress).await?
     } else {
@@ -383,6 +395,8 @@ pub(crate) async fn build_agent_in(
                     ),
                     [
                         channels::request_note(&channel_choices),
+                        provider_choice::request_note(&provider_choices),
+                        provider_choice::named_note(description, &provider_facts),
                         no_sending.then(data_source::no_sending_note),
                         data_source::request_note(source),
                         schedule_change::drafting_note(description, language),
@@ -487,6 +501,8 @@ pub(crate) async fn build_agent_in(
         .chain(needs::key_questions(&agent.flow_yaml, &questions, language))
         .collect();
     questions.extend(app_questions);
+    // The account to read from comes first: it decides which plugin the agent needs.
+    questions.splice(0..0, provider_choice::fallback_question(&provider_choices, &questions, language));
     // A deck the agent cannot fill is asked about first: the run would end with the template unchanged.
     let deck_questions = attached
         .as_ref()
@@ -583,6 +599,49 @@ pub(crate) async fn revise_agent_with_model(
         let note = project_note::too_large_note(&folder, agent.flow_yaml.len() / 1024, change_language);
         return Ok(answered(agent, note, change_language));
     }
+    // A change that reads email (or a calendar) without saying which account, when several plugins
+    // could, asks first (once) and changes nothing; the answer is kept in the brief.
+    let provider_facts = provider_choice::available_facts();
+    let mut settled_plugins = prompt::plugin_names_in(&agent.flow_yaml);
+    settled_plugins.extend(
+        brief
+            .items
+            .iter()
+            .filter(|item| item.key == "provider")
+            .flat_map(|item| provider_choice::chosen_plugins(&item.text)),
+    );
+    let earlier_choices = provider_choice::choices_to_ask(&agent.description, &provider_facts, &settled_plugins);
+    let selections =
+        provider_choice::selected_by(instruction, &provider_choice::already_asked(&earlier_choices, &earlier_replies));
+    if selections.is_empty() {
+        if let Some(question) = provider_choice::revision_question(
+            instruction,
+            &provider_facts,
+            &settled_plugins,
+            &earlier_replies,
+            change_language,
+        ) {
+            save_brief_if_changed(db, agent_id, &brief_before, &brief);
+            return Ok(RevisionResult {
+                agent,
+                summary: provider_choice::waiting_summary(change_language).to_owned(),
+                changed_step_ids: Vec::new(),
+                explanation: question,
+                changed_files: Vec::new(),
+            });
+        }
+    } else {
+        let existing = brief.items.iter().find(|item| item.key == "provider").map(|item| item.text.as_str());
+        brief_changes.push(brief::BriefChange {
+            key: "provider".into(),
+            text: Some(provider_choice::merged_brief_text(existing, &selections)),
+        });
+    }
+    let provider_note =
+        [provider_choice::selection_note(&selections), provider_choice::named_note(instruction, &provider_facts)]
+            .into_iter()
+            .flatten()
+            .reduce(|first, second| format!("{first}\n{second}"));
     // A change that names input data without a source asks for it first (once) and changes nothing.
     if let Some(question) =
         data_source::revision_question(instruction, &agent.description, &earlier_replies, change_language)
@@ -615,6 +674,7 @@ pub(crate) async fn revise_agent_with_model(
         kept.prompt_note(),
         recent_chat.clone(),
         schedule_change::drafting_note(instruction, change_language),
+        provider_note.clone(),
     ]
     .into_iter()
     .flatten()
@@ -660,6 +720,7 @@ pub(crate) async fn revise_agent_with_model(
                         kept.prompt_note(),
                         recent_chat.clone(),
                         data_source::answer_note(answered_source),
+                        provider_note.clone(),
                         schedule_change::drafting_note(instruction, change_language),
                         plugins.note.clone(),
                         sql_help::repair_note(
