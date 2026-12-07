@@ -279,8 +279,45 @@ impl Binder<'_> {
         }
         if !opaque && !reads.opaque {
             self.check_reads(&reads, &relations, &aliases, &using);
+            self.check_own_names(select, &relations);
         }
         self.outputs(select, &relations)
+    }
+
+    /// A result named like a column its own expression reads (`COALESCE(NULLIF(segment, ''), df) AS
+    /// segment`) reads that column, not the result: when no table has such a column, DuckDB stops
+    /// with `Alias with name "segment" exists, but aliases cannot be used as part of an expression`.
+    /// The names of the results hide the missing column from [`Self::check_reads`], so they are
+    /// looked at here.
+    fn check_own_names(&mut self, select: &Select, relations: &[Relation]) {
+        let known: Vec<(&String, &Vec<String>)> =
+            relations.iter().filter_map(|relation| Some((&relation.alias, relation.columns.as_ref()?))).collect();
+        let mut reported: Vec<String> = Vec::new();
+        for item in &select.projection {
+            let SelectItem::ExprWithAlias { expr, alias } = item else { continue };
+            let name = lower(&alias.value);
+            let mut reads = Reads::default();
+            let _ = expr.visit(&mut reads);
+            let is_relation = relations.iter().any(|relation| relation.alias == name);
+            let held = known.iter().any(|(_, columns)| columns.contains(&name));
+            if !reads.unqualified.contains(&name) || is_relation || held || reported.contains(&name) {
+                continue;
+            }
+            self.problems.push(format!(
+                "{}: the result `{name}` is computed from a column `{name}`, but no table of this query has a \
+                 column with that name (DuckDB: `Alias with name \"{name}\" exists, but aliases cannot be used as \
+                 part of an expression`). The tables have: {}. Read a column that exists, and give the result a \
+                 name no column of its tables has (for example `{name}_name`), then read that name in the queries \
+                 and the facts that follow",
+                self.place,
+                known
+                    .iter()
+                    .map(|(alias, columns)| format!("`{alias}`: {}", listed(columns)))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ));
+            reported.push(name);
+        }
     }
 
     fn check_reads(&mut self, reads: &Reads, relations: &[Relation], aliases: &[String], using: &[String]) {
@@ -414,7 +451,7 @@ fn step_catalog(
     catalog
 }
 
-fn parse(sql: &str) -> Option<Query> {
+pub(super) fn parse(sql: &str) -> Option<Query> {
     let statements = Parser::parse_sql(&DuckDbDialect {}, sql).ok()?;
     match statements.into_iter().next()? {
         sqlparser::ast::Statement::Query(query) => Some(*query),
@@ -472,7 +509,7 @@ pub(super) fn sql_bind_problem(
 }
 
 /// `sql` with each `$name` parameter replaced by a string literal, which the parser reads as is.
-fn strip_params(sql: &str) -> String {
+pub(super) fn strip_params(sql: &str) -> String {
     let mut plain = String::with_capacity(sql.len());
     let mut chars = sql.chars().peekable();
     let mut in_string = false;
@@ -561,6 +598,33 @@ mod tests {
     }
 
     #[test]
+    fn a_result_named_like_a_column_that_no_table_has_is_found() {
+        // Retest 8: `segment` is the model's name for what the file calls `DF`; the table has no `segment`.
+        let found = problem(
+            TABLES,
+            &[("per_segment", "SELECT COALESCE(NULLIF(segment, ''), NULLIF(brand, ''), 'x') AS segment, count(*) AS n FROM tx GROUP BY 1")],
+            "SELECT * FROM per_segment",
+        )
+        .unwrap();
+        assert!(
+            found.contains("query `per_segment`: the result `segment` is computed from a column `segment`"),
+            "{found}"
+        );
+        assert!(found.contains("`tx`: \"storefront\", \"brand\""), "{found}");
+        assert!(found.contains("`segment_name`"), "{found}");
+        // The same name, spelled with another case, and the bare form.
+        assert!(problem(TABLES, &[], "SELECT Segment AS segment FROM tx").is_some());
+        // Said once for a result that is read twice in its own expression.
+        let twice = problem(TABLES, &[], "SELECT segment || segment AS segment FROM tx").unwrap();
+        assert_eq!(twice.matches("the result `segment`").count(), 1, "{twice}");
+        // A subquery's own columns are its own: the outer result may share the name.
+        assert_eq!(
+            problem(TABLES, &[], "SELECT upper(s.segment) AS segment FROM (SELECT brand AS segment FROM tx) s"),
+            None
+        );
+    }
+
+    #[test]
     fn valid_sql_and_sql_it_cannot_follow_are_left_alone() {
         for good in [
             "SELECT t.brand, sum(t.gmv) AS total, count(*) AS n FROM tx t WHERE t.gmv > 0 GROUP BY t.brand ORDER BY total DESC",
@@ -581,6 +645,8 @@ mod tests {
                 assert!(parse(&strip_params(good)).is_some(), "the parser must read this valid SQL: {good}");
             }
         }
+        // A result named like a real column it reads is fine: DuckDB reads the column.
+        assert_eq!(problem(TABLES, &[], "SELECT lower(brand) AS brand, count(*) AS n FROM tx GROUP BY 1"), None);
         assert_eq!(
             problem(TABLES, &[("a", "SELECT brand AS b FROM tx")], "SELECT b FROM a"),
             None,

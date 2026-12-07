@@ -140,7 +140,7 @@ fn only_the_sql_s_own_errors_go_back_to_the_model() {
 
     let alias = "query `by_segment`: Binder Error: Alias with name \"Segment\" exists, but aliases cannot be used as part of an expression in the GROUP BY";
     let Outcome::Problem(problem) = step_failure(&subflow, "numbers", alias) else { panic!("a problem") };
-    assert!(problem.contains("Group by the column itself"), "{problem}");
+    assert!(problem.contains("Read the column the table has"), "{problem}");
 
     // The computer's or the data's trouble is not the draft's SQL.
     assert_eq!(step_failure(&subflow, "numbers", "the plugin duckdb is not trusted"), Outcome::Passed);
@@ -271,7 +271,7 @@ async fn the_real_duckdb_finds_the_binding_errors_the_static_checks_miss() {
         async move { check(&flow, files, Samples { db, paths }, English).await }
     };
 
-    let ambiguous = try_sql("SELECT DF, n, gmv FROM per_country CROSS JOIN per_segment").await;
+    let ambiguous = try_sql("SELECT DF, n, gmv, list_transform([1], x -> x) AS one FROM per_country JOIN per_segment ON per_country.DF = per_segment.DF").await;
     let alias = try_sql("SELECT Country AS c, count(*) AS n FROM raw GROUP BY lower(c)").await;
     let fine = try_sql("SELECT per_country.Country, per_country.DF, n FROM per_country").await;
     crate::plugins::active::publish(None);
