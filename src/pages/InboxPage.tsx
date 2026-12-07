@@ -7,6 +7,8 @@ import { StatusDot, joinClassNames } from '@/components/ui'
 import { useAgents } from '@/hooks/useAgents'
 import { useAsyncData } from '@/hooks/useAsyncData'
 import { useConversationCounts, useConversationList } from '@/hooks/useConversations'
+import { useWaitingApprovals } from '@/hooks/useWaitingApprovals'
+import { NeedsYouList } from './home-dashboard/NeedsYouSection'
 import { ConversationTable } from './inbox/ConversationTable'
 import { messages, useT } from '@/i18n'
 
@@ -129,6 +131,22 @@ function InboxFilterChips({ activeFilterKey, counts, onSelect }: { activeFilterK
   )
 }
 
+/** Runs waiting for approval, above the chats: Inbox is the one queue of what waits for you. Nothing shows when none wait. */
+function InboxApprovals() {
+  const t = useT().inbox
+  const { items } = useWaitingApprovals()
+  if (!items || items.length === 0) return null
+  return (
+    <section aria-labelledby="inbox-approvals" className="flex flex-col gap-3">
+      <h2 id="inbox-approvals" className="m-0 flex items-center gap-2 text-[16px] font-semibold">
+        {t.approvalsHeading}
+        <span className="rounded-full bg-amber-soft px-2 py-0.5 text-[12px] text-amber-strong">{items.length}</span>
+      </h2>
+      <NeedsYouList items={items} />
+    </section>
+  )
+}
+
 function InboxConversations({ filter }: { filter: ConversationFilter }) {
   const { data: conversations, error } = useConversationList(filter)
   if (error) return <p className="m-0 text-muted">{messages().inbox.couldNotLoadChats(error.message)}</p>
@@ -138,7 +156,7 @@ function InboxConversations({ filter }: { filter: ConversationFilter }) {
 
 /**
  * Screen 15 · Inbox.
- * Every chat the chatbots are handling: counts, filter chips and a table of conversations, all kept
+ * Runs waiting for approval first (the same rows as Home), then every chat the chatbots are handling: counts, filter chips and a table of conversations, all kept
  * live through `conversation-event`s. Chats waiting for a person are tinted amber. Clicking a row
  * opens the chat detail (16). The "Bot is answering" switch pauses or resumes the first chatbot.
  */
@@ -165,6 +183,8 @@ export function InboxPage() {
           <InboxStatTile label={t.waitingForYou} value={counts?.waitingForYou} isHighlighted />
           <InboxStatTile label={t.filters.fromOutreach} value={counts?.fromOutreach} />
         </div>
+
+        <InboxApprovals />
 
         <InboxFilterChips activeFilterKey={activeFilterKey} counts={counts} onSelect={setActiveFilterKey} />
         <InboxConversations filter={activeFilter.filter} />

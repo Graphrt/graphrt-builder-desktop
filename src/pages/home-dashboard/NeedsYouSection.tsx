@@ -26,7 +26,7 @@ function NeedsYouRowText({ item }: { item: AttentionItem }) {
   )
 }
 
-function NeedsYouList({ items }: { items: AttentionItem[] }) {
+export function NeedsYouList({ items }: { items: AttentionItem[] }) {
   return (
     <ul className="m-0 list-none rounded-[14px] border border-amber-line bg-surface p-0">
       {items.map((item) => (
