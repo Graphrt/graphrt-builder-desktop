@@ -1,8 +1,9 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { readBuildRequest } from '@/pages/agent-builder/buildRequestState'
 import { DescribeAgentCard, describeAgentPlaceholder, type DescribeAgentCardVariant } from '@/pages/home-dashboard/DescribeAgentCard'
 import { routePaths } from '@/routes'
+import { dropBrowserFiles } from '@/test/fileDropTestUtils'
 
 /** Stand-in for screen 03 that shows the build request it received. */
 function GeneratingStandIn() {
@@ -43,6 +44,19 @@ describe('DescribeAgentCard', () => {
     fireEvent.change(screen.getByLabelText('What should your agent do?'), { target: { value: `  ${jobDescription}  ` } })
     fireEvent.click(screen.getByRole('button', { name: 'Build agent' }))
     expect(screen.getByText(`Generating screen ${JSON.stringify({ description: jobDescription, kind: 'task' })}`)).toBeInTheDocument()
+  })
+
+  it('takes a file dropped on the box without any click, waits for its role, and sends it with the request', async () => {
+    renderDescribeAgentCard('hero')
+    fireEvent.change(screen.getByLabelText('What should your agent do?'), { target: { value: jobDescription } })
+    dropBrowserFiles(screen.getByRole('group', { name: /Drop files/ }), [new File(['a'], 'policy.pdf')])
+    const role = await screen.findByRole('combobox', { name: 'What is policy.pdf for?' })
+    await waitFor(() => expect(role).toBeEnabled())
+    // A document with nothing in the description about it is asked about, never assumed.
+    expect(screen.getByRole('button', { name: 'Build agent' })).toBeDisabled()
+    fireEvent.change(role, { target: { value: 'knowledge' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Build agent' }))
+    expect(screen.getByText(/^Generating screen/)).toHaveTextContent(JSON.stringify({ description: jobDescription, kind: 'task', knowledgeFiles: ['policy.pdf'] }))
   })
 
   it('starts the build from ⌘+Enter and Ctrl+Enter', () => {

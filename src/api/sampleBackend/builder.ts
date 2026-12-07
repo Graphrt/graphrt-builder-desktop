@@ -1,10 +1,11 @@
 import { BackendError } from '../client'
 import type { TestRunMode, TestRunReport } from '../testRunTypes'
-import type { Agent, BuilderMessage, BuildProgress, BuildRequest, DraftPreview, FlowStep, FlowSummary, RevisionResult } from '../types'
+import type { Agent, BuilderMessage, BuildProgress, BuildRequest, DraftPreview, FileRoleSuggestion, FlowStep, FlowSummary, RevisionResult } from '../types'
 import { isSampleProviderConfigured, readSampleDefaultModel } from './credentials'
 import { listStoredBuilderMessages, readCurrentSteps, readStoredAgent, resetSampleAgentStore, saveNewVersion, summarizeStoredAgent } from './sampleAgentStore'
 import { reviseWithSampleHistory } from './sampleBuilderHistory'
 import { planSampleRevision, type SampleRevisionPlan } from './sampleRevision'
+import { suggestSampleFileRoles } from './sampleFileRoles'
 import { requireText, respondWith, waitFor } from './sampleResponse'
 import { createStoppedError, runStoppableSampleRevision, stopSampleRevisions, type SampleRevisionStopSignal } from './sampleRevisionStop'
 
@@ -173,6 +174,7 @@ export const sampleBuilderBackend = {
   reviseAgent: (agentId: string, instruction: string, onProgress: (progress: BuildProgress) => void): Promise<RevisionResult> =>
     reviseWithSampleHistory(agentId, instruction, () => runStoppableSampleRevision(agentId, (stopSignal) => reviseSampleAgent(agentId, instruction, onProgress, stopSignal))),
   stopAgentRevision: (agentId: string): Promise<boolean> => respondWith(() => stopSampleRevisions(agentId)),
+  suggestFileRoles: (description: string, paths: string[]): Promise<FileRoleSuggestion[]> => respondWith(() => suggestSampleFileRoles(description, paths)),
   getFlowSummary: (agentId: string): Promise<FlowSummary> => respondWith(() => summarizeStoredAgent(agentId)),
   listBuilderMessages: (agentId: string): Promise<BuilderMessage[]> => respondWith(() => listStoredBuilderMessages(agentId)),
   testRunAgent: async (agentId: string, mode: TestRunMode, onProgress: (progress: BuildProgress) => void): Promise<TestRunReport> => {

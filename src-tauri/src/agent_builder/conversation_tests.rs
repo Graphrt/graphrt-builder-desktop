@@ -467,6 +467,7 @@ type: end\n      outputs:\n        - {{ variable: rows, value_selector: [numbers
         description: "Count sales per country from my CSV".into(),
         kind: Some(AgentKind::Task),
         example_files: vec![csv.display().to_string()],
+        ..Default::default()
     };
 
     let agent = build_agent_with_model(&db, &builder, request, &|_| {}).await.unwrap();

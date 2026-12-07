@@ -310,8 +310,37 @@ export interface WorkflowSecretStatus {
 export interface BuildRequest {
   description: string
   kind: AgentKind | null
-  /** Absolute paths of example files picked on the New agent page; only their structure reaches the model. */
+  /** Absolute paths of example files (the role the builder decided or the person chose) from the New agent page; only their structure reaches the model. */
   exampleFiles?: string[]
+  /** Files only the builder reads, for background (a CV, a proposal template); a shortened text with personal details masked reaches the model. */
+  contextFiles?: string[]
+  /** Files the running agent looks things up in; they are indexed into a knowledge base of the agent, never put in a prompt. */
+  knowledgeFiles?: string[]
+}
+
+/** What an attached file is for: the shape of the job's input, background for the builder, or knowledge for the running agent. */
+export type FileRole = 'example' | 'context' | 'knowledge'
+
+/** Why the app picked a role for a file (or why it asks); the screen words it. */
+export type FileRoleReason =
+  | 'only_role'
+  | 'usual_example'
+  | 'job_says_example'
+  | 'job_says_knowledge'
+  | 'job_says_context'
+  | 'name_says_knowledge'
+  | 'name_says_context'
+  | 'conflicting'
+  | 'unclear'
+
+/** The builder's answer for one attached file; `role` is null when the person has to choose. */
+export interface FileRoleSuggestion {
+  path: string
+  name: string
+  role: FileRole | null
+  reason: FileRoleReason
+  /** The roles this file's type may have, the suggested one first. */
+  allowed: FileRole[]
 }
 
 export type BuildStage = 'understanding' | 'drafting' | 'checking' | 'repairing' | 'done'

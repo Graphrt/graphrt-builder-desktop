@@ -9,6 +9,11 @@ describe('readBuildRequest', () => {
     })
   })
 
+  it('keeps background and knowledge file paths of the request', () => {
+    const buildRequest = { description: 'Answer', kind: 'task', contextFiles: ['/a/cv.pdf'], knowledgeFiles: ['/a/prices.xlsx', '/a/faq.md'], exampleFiles: [] }
+    expect(readBuildRequest({ buildRequest })).toEqual({ description: 'Answer', kind: 'task', contextFiles: ['/a/cv.pdf'], knowledgeFiles: ['/a/prices.xlsx', '/a/faq.md'] })
+  })
+
   it('leaves out empty or malformed example files', () => {
     expect(readBuildRequest({ buildRequest: { description: 'Report', kind: null, exampleFiles: [] } })).toEqual({ description: 'Report', kind: null })
     expect(readBuildRequest({ buildRequest: { description: 'Report', kind: 'task', exampleFiles: [3] } })).toEqual({ description: 'Report', kind: 'task' })

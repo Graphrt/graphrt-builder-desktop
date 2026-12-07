@@ -1,7 +1,10 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react'
 import { formatShortcut } from '@/lib/platform'
 import { Link, useNavigate } from 'react-router-dom'
+import { FileDropTarget } from '@/components/fileDrop'
 import { Button, Icon, joinClassNames } from '@/components/ui'
+import { AttachedFilesList, AttachFilesButton } from '@/pages/new-agent/AttachedFilesView'
+import { attachFileDropAccept, fileFieldsOf, filesWaitingForRole, useAttachedFiles } from '@/pages/new-agent/attachedFiles'
 import { agentTemplates, mapsWhatsAppTemplateId, newAgentTemplatePath } from '@/pages/new-agent/agentTemplates'
 import { routePaths } from '@/routes'
 import type { BuildRequestLocationState } from '@/pages/agent-builder/buildRequestState'
@@ -74,13 +77,15 @@ export function DescribeAgentCard({ variant = 'compact' }: { variant?: DescribeA
   const navigate = useNavigate()
   const [jobDescription, setJobDescription] = useState('')
   const trimmedDescription = jobDescription.trim()
-  const canBuild = trimmedDescription.length > 0
+  const attached = useAttachedFiles(jobDescription)
+  const waitingFiles = filesWaitingForRole(attached.files)
+  const canBuild = trimmedDescription.length > 0 && waitingFiles.length === 0
   const styles = variantStyles[variant]
   const isHero = variant === 'hero'
 
   function startBuild() {
     if (!canBuild) return
-    const locationState: BuildRequestLocationState = { buildRequest: { description: trimmedDescription, kind: 'task' } }
+    const locationState: BuildRequestLocationState = { buildRequest: { description: trimmedDescription, kind: 'task', ...fileFieldsOf(attached.files) } }
     navigate(routePaths.generating, { state: locationState })
   }
 
@@ -96,6 +101,13 @@ export function DescribeAgentCard({ variant = 'compact' }: { variant?: DescribeA
   }
 
   return (
+    <FileDropTarget
+      accept={attachFileDropAccept}
+      onDrop={(items) => attached.addPaths(items.map((item) => item.path))}
+      acceptingText={messages().newAgent.attachFiles.dropHere}
+      refusingText={messages().newAgent.attachFiles.cannotDrop}
+      label={messages().shell.fileDrop.dropLabel(messages().newAgent.attachFiles.itemDescription)}
+    >
     <section aria-label={t.describeLabel} className={joinClassNames('rounded-[14px] border border-line bg-surface', styles.section)}>
       <form onSubmit={handleSubmit} className={joinClassNames('flex flex-col', isHero ? 'gap-4' : 'gap-3')}>
         <div className="flex flex-col gap-1">
@@ -116,6 +128,15 @@ export function DescribeAgentCard({ variant = 'compact' }: { variant?: DescribeA
             styles.textarea,
           )}
         />
+        <AttachedFilesList attached={attached} />
+        {waitingFiles.length > 0 && (
+          <p role="status" className="m-0 text-[13px] font-medium text-danger">
+            {messages().newAgent.attachFiles.needsAnswer(waitingFiles.length)}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <AttachFilesButton attached={attached} hasHint={isHero && attached.files.length === 0} />
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <span className={joinClassNames('min-w-0 flex-[1_1_160px] leading-normal text-muted', styles.hint)}>{t.describeFooter(formatShortcut('Enter'))}</span>
           <Button type="submit" size={isHero ? 'lg' : 'md'} disabled={!canBuild}>
@@ -126,5 +147,6 @@ export function DescribeAgentCard({ variant = 'compact' }: { variant?: DescribeA
         {!isHero && <StartFromTemplateLinks />}
       </form>
     </section>
+    </FileDropTarget>
   )
 }

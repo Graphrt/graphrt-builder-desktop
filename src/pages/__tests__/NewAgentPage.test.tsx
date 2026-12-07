@@ -8,6 +8,7 @@ import { resetSamplePlugins, samplePluginsBackend } from '@/api/sampleBackend/pl
 import { setHostKindForTests, webHost } from '@/host'
 import { setLocale } from '@/i18n'
 import { agentPath, agentRoutePatterns, connectionsTabPath, routePaths } from '@/routes'
+import { dropBrowserFiles } from '@/test/fileDropTestUtils'
 import { NewAgentPage } from '../NewAgentPage'
 
 /** Stand-in for screen 03 that shows the router state it received. */
@@ -222,21 +223,50 @@ describe('NewAgentPage', () => {
     expect(screen.getByText(/Generating screen/)).toHaveTextContent(JSON.stringify({ buildRequest: { description: 'Send invoice reminders', kind: 'task' } }))
   })
 
-  it('sends example files with a task agent, and only with a task agent', async () => {
+  it('sends attached files with their roles for a task agent, and only for a task agent', async () => {
     renderNewAgentPage()
-    fireEvent.click(screen.getByRole('button', { name: 'Add example files' }))
-    fireEvent.change(screen.getByLabelText('Choose example files'), {
+    fireEvent.change(screen.getByLabelText('Choose files to attach'), {
       target: { files: [new File(['a'], 'summary.xlsx'), new File(['b'], 'last.pptx')] },
     })
     expect(await screen.findByRole('button', { name: 'Remove last.pptx' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('radio', { name: 'Answer customers' }))
-    expect(screen.queryByRole('list', { name: 'Example files' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Attached files' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('radio', { name: 'Do a task' }))
     fireEvent.change(screen.getByLabelText('Describe the job'), { target: { value: 'Monthly report per brand' } })
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'What is summary.xlsx for?' })).toHaveValue('example'))
     fireEvent.click(screen.getByRole('button', { name: 'Build agent' }))
     expect(screen.getByText(/Generating screen/)).toHaveTextContent(
       JSON.stringify({ buildRequest: { description: 'Monthly report per brand', kind: 'task', exampleFiles: ['summary.xlsx', 'last.pptx'] } }),
     )
+  })
+
+  it('asks what a document is for and builds only after the person chose, then sends it as background or knowledge', async () => {
+    renderNewAgentPage()
+    fireEvent.change(screen.getByLabelText('Describe the job'), { target: { value: 'Write cover letters' } })
+    fireEvent.change(screen.getByLabelText('Choose files to attach'), { target: { files: [new File(['a'], 'cv.pdf'), new File(['b'], 'prices.xlsx')] } })
+    const cvRole = await screen.findByRole('combobox', { name: 'What is cv.pdf for?' })
+    await waitFor(() => expect(cvRole).toBeEnabled())
+    expect(cvRole).toHaveValue('')
+    expect(screen.getByText(/^What should the builder do with cv\.pdf\? Pick one so nothing is assumed\./)).toBeInTheDocument()
+    expect(screen.getByText('Choose what the attached file is for to continue')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Build agent' })).toBeDisabled()
+
+    fireEvent.change(cvRole, { target: { value: 'context' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'What is prices.xlsx for?' }), { target: { value: 'knowledge' } })
+    expect(screen.getByRole('button', { name: 'Build agent' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Build agent' }))
+    expect(screen.getByText(/Generating screen/)).toHaveTextContent(
+      JSON.stringify({ buildRequest: { description: 'Write cover letters', kind: 'task', contextFiles: ['cv.pdf'], knowledgeFiles: ['prices.xlsx'] } }),
+    )
+  })
+
+  it('takes files dropped on the prompt box without clicking anything first', async () => {
+    renderNewAgentPage()
+    const dropArea = screen.getByRole('group', { name: /Drop files/ })
+    dropBrowserFiles(dropArea, [new File(['a'], 'summary.xlsx'), new File(['b'], 'virus.exe')])
+    expect(await screen.findByRole('button', { name: 'Remove summary.xlsx' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Remove virus.exe' })).not.toBeInTheDocument()
+    expect(screen.getByText(/virus\.exe is not/)).toBeInTheDocument()
   })
 
   it('builds a new chatbot from "Answer customers" instead of opening the sample chatbot, and needs a description', () => {

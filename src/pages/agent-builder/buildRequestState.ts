@@ -22,11 +22,20 @@ export function readBuildRequest(locationState: unknown): BuildRequest | null {
   if (!locationState || typeof locationState !== 'object' || !('buildRequest' in locationState)) return null
   const { buildRequest } = locationState as { buildRequest: unknown }
   if (!buildRequest || typeof buildRequest !== 'object') return null
-  const { description, kind, exampleFiles } = buildRequest as { description?: unknown; kind?: unknown; exampleFiles?: unknown }
+  const { description, kind, exampleFiles, contextFiles, knowledgeFiles } = buildRequest as {
+    description?: unknown
+    kind?: unknown
+    exampleFiles?: unknown
+    contextFiles?: unknown
+    knowledgeFiles?: unknown
+  }
   if (typeof description !== 'string' || !isAgentKindOrNull(kind ?? null)) return null
   const request: BuildRequest = { description, kind: (kind ?? null) as AgentKind | null }
-  if (Array.isArray(exampleFiles) && exampleFiles.length > 0 && exampleFiles.every((path) => typeof path === 'string')) {
-    request.exampleFiles = exampleFiles as string[]
-  }
+  const paths = (value: unknown): string[] | null =>
+    Array.isArray(value) && value.length > 0 && value.every((path) => typeof path === 'string') ? (value as string[]) : null
+  const chosen = { exampleFiles: paths(exampleFiles), contextFiles: paths(contextFiles), knowledgeFiles: paths(knowledgeFiles) }
+  if (chosen.exampleFiles) request.exampleFiles = chosen.exampleFiles
+  if (chosen.contextFiles) request.contextFiles = chosen.contextFiles
+  if (chosen.knowledgeFiles) request.knowledgeFiles = chosen.knowledgeFiles
   return request
 }

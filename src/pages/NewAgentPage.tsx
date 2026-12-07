@@ -13,7 +13,9 @@ import {
 } from '@/pages/new-agent/agentTemplates'
 import type { BuildRequestLocationState } from './agent-builder/buildRequestState'
 import { ModelPickerChip } from './new-agent/ModelPickerChip'
-import { ExampleFilesPicker } from './new-agent/ExampleFilesPicker'
+import { FileDropTarget } from '@/components/fileDrop'
+import { AttachedFilesList, AttachFilesButton } from './new-agent/AttachedFilesView'
+import { attachFileDropAccept, fileFieldsOf, filesWaitingForRole, useAttachedFiles } from './new-agent/attachedFiles'
 import { hostCan } from '@/host'
 import { messages, useLocale } from '@/i18n'
 import { createAgentFromPluginTemplate, listenToPluginEvents, listPluginTemplates } from '@/api/plugins'
@@ -118,8 +120,11 @@ function TemplateCardBody({ template, footer }: { template: AgentTemplate; foote
  * pick a kind, describe the job in plain words and press "Build agent",
  * or pick a template below to fill in the description and kind as a starting point
  * (`?template=<id>` opens it with that template already picked, e.g. from Home).
- * The chip under the prompt shows the real default model. A task agent can take example files
- * ("Add example files"): their paths go with the request and the builder reads their structure. "Build agent" hands the request
+ * The chip under the prompt shows the real default model. A task agent can take files (the
+ * "Attach files" button, or a drop anywhere on the form): the builder decides what each is for (an
+ * example of the input, background for building, or knowledge for the agent), shows its decision
+ * with a menu to change it, and asks when it cannot tell; "Build agent" waits for every answer.
+ * Their paths go with the request. "Build agent" hands the request
  * (`{ buildRequest }` router state) to Generating (03), whatever the kind: the backend builds a
  * new agent of that kind, and a chatbot then opens its own setup (14). A "Ready to use" card of an
  * installed plugin skips all of that: the agent is made from the plugin's workflow and its
@@ -139,9 +144,12 @@ export function NewAgentPage() {
   const [selectedKind, setSelectedKind] = useState<AgentKind>(initialTemplate?.kind ?? 'task')
   const [jobDescription, setJobDescription] = useState(initialTemplate ? templatePromptText(initialTemplate) : '')
   const jobDescriptionRef = useRef<HTMLTextAreaElement>(null)
-  /** Example files for a task agent (an Excel summary, a CSV, last month's deck); optional. */
-  const [exampleFiles, setExampleFiles] = useState<string[]>([])
-  const canBuild = jobDescription.trim().length > 0
+  /** Files for a task agent (an Excel summary, a CV, a price list), each with a role the builder decided; optional. */
+  const attached = useAttachedFiles(jobDescription)
+  const takesFiles = selectedKind === 'task'
+  const fileCount = takesFiles ? attached.files.length : 0
+  const waitingFiles = takesFiles ? filesWaitingForRole(attached.files) : []
+  const canBuild = jobDescription.trim().length > 0 && waitingFiles.length === 0
   const locale = useLocale()
   /** Title of the ready-made agent being made; every card waits meanwhile. */
   const [makingTitle, setMakingTitle] = useState<string | null>(null)
@@ -173,15 +181,24 @@ export function NewAgentPage() {
     event.preventDefault()
     if (!canBuild) return
     const buildRequest: BuildRequestLocationState['buildRequest'] = { description: jobDescription.trim(), kind: selectedKind }
-    // Only a task agent takes example files; switching kind keeps them for switching back.
-    if (selectedKind === 'task' && exampleFiles.length > 0) buildRequest.exampleFiles = exampleFiles
+    // Only a task agent takes files; switching kind keeps them for switching back.
+    if (takesFiles) Object.assign(buildRequest, fileFieldsOf(attached.files))
     const locationState: BuildRequestLocationState = { buildRequest }
     navigate(routePaths.generating, { state: locationState })
   }
 
   return (
     <AppShell agents={{ kind: 'list' }} runnerStatus={messages().newAgent.onlineOpenaiConnected} mainClassName="flex flex-col items-center gap-12 px-8 pt-[72px] pb-12">
-      <form onSubmit={handleSubmit} className="flex w-full max-w-[760px] flex-col gap-5">
+      <FileDropTarget
+        accept={attachFileDropAccept}
+        onDrop={(items) => attached.addPaths(items.map((item) => item.path))}
+        acceptingText={messages().newAgent.attachFiles.dropHere}
+        refusingText={messages().newAgent.attachFiles.cannotDrop}
+        label={messages().shell.fileDrop.dropLabel(messages().newAgent.attachFiles.itemDescription)}
+        disabled={!takesFiles}
+        className="w-full max-w-[760px]"
+      >
+      <form onSubmit={handleSubmit} className="flex w-full flex-col gap-5">
         <h1 className="m-0 text-center text-[36px] font-semibold tracking-[-0.8px]">{messages().newAgent.whatShouldYourAgentDo}</h1>
         <AgentKindPicker selectedKind={selectedKind} onSelect={setSelectedKind} />
         <label htmlFor="task" className="sr-only">
@@ -197,8 +214,10 @@ export function NewAgentPage() {
             onChange={(event) => setJobDescription(event.target.value)}
             className="resize-none border-0 bg-transparent text-[16px] leading-[1.6] text-ink outline-none placeholder:text-muted"
           />
+          {takesFiles && <AttachedFilesList attached={attached} />}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {takesFiles && <AttachFilesButton attached={attached} hasHint={fileCount === 0} />}
               <PromptChip>
                 <Icon name="monitor" size={14} />
                 {hostCan('backgroundRunner') ? messages().newAgent.runsOnThisComputer : messages().newAgent.runsOnTeamServer}
@@ -215,9 +234,14 @@ export function NewAgentPage() {
             </button>
           </div>
         </div>
-        {selectedKind === 'task' && <ExampleFilesPicker paths={exampleFiles} onChange={setExampleFiles} />}
+        {waitingFiles.length > 0 && (
+          <p role="status" className="m-0 text-center text-[13px] font-medium text-danger">
+            {messages().newAgent.attachFiles.needsAnswer(waitingFiles.length)}
+          </p>
+        )}
         <p className="m-0 text-center text-muted">{messages().newAgent.notSureWhichKindJustDescribe}</p>
       </form>
+      </FileDropTarget>
 
       <section aria-label={messages().newAgent.templates} className="flex w-full max-w-[960px] flex-col gap-3.5">
         <span className="font-semibold">{messages().newAgent.orStartFromATemplate}</span>

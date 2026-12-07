@@ -159,6 +159,7 @@ mod tests {
             description: "Each month a short note per store".into(),
             kind: Some(AgentKind::Task),
             example_files: vec![csv.to_string_lossy().into_owned()],
+            ..Default::default()
         };
 
         let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
