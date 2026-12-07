@@ -84,6 +84,7 @@ mod filter_change;
 mod guided;
 pub mod history;
 mod input_files;
+mod input_kinds;
 mod intent;
 mod keep;
 mod kind;
@@ -1667,6 +1668,8 @@ fn validate_draft_waiving(
         deck_places::mismatch_problem(flow_yaml, trust.files),
         deck_map::map_problem(flow_yaml, trust.files),
         gate(waivers::PARTS_SUM, cross_source::rule_compares_parts_not_their_sum(flow_yaml)),
+        gate(waivers::BRAND_VALUES, period_scope::scope_values_problem(flow_yaml, trust.files)),
+        gate(waivers::INPUT_KIND, input_kinds::input_kind_problem(flow_yaml, trust.files)),
         gate(waivers::DECK_STALE, deck_stale::stale_problem(flow_yaml, trust.files)),
         unused_tables::unused_tables_problem(flow_yaml),
         gate(waivers::PERIOD, period_scope::period_problem(flow_yaml, trust.files)),

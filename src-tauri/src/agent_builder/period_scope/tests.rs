@@ -131,3 +131,19 @@ fn the_question_is_asked_in_the_language_of_the_person() {
 
     assert!(asked[0].starts_with("Kolom `DF` di `transactions.csv` berisi 4 nilai"), "{asked:?}");
 }
+
+#[test]
+fn a_brand_filter_with_a_text_the_column_never_holds_goes_back_with_some_of_its_values() {
+    let wrong = "SELECT Country, count(*) AS orders FROM transactions WHERE DF IN ('Aurora Run') GROUP BY Country";
+    let problem = scope_values_problem(&flow(wrong), &[transactions()]).unwrap();
+
+    assert!(problem.contains("compares `DF` with 'Aurora Run', which is not a value of that column"), "{problem}");
+    assert!(problem.contains("it has AuroraRun.id, Pinewood.id"), "{problem}");
+    let right =
+        "SELECT Country, count(*) FROM transactions WHERE DF IN ('auroraRun.id', 'AuroraRun.ph') GROUP BY Country";
+    let param = "SELECT Country, count(*) FROM transactions WHERE DF = $brand GROUP BY Country";
+    let single = "SELECT Country, count(*) FROM transactions WHERE DF = 'Nowhere' GROUP BY Country";
+    assert_eq!(scope_values_problem(&flow(right), &[transactions()]), None);
+    assert_eq!(scope_values_problem(&flow(param), &[transactions()]), None);
+    assert!(scope_values_problem(&flow(single), &[transactions()]).unwrap().contains("'Nowhere'"));
+}

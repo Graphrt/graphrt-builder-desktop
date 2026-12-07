@@ -185,6 +185,67 @@ pub(super) fn scope_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Optio
     ))
 }
 
+/// The text literals a query compares `column` with in its `WHERE`/`ON`: `= 'a'`, `IN ('a', 'b')`.
+fn literals_of(sql: &str, column: &str) -> Vec<String> {
+    let escaped = regex::escape(column.trim().trim_matches('"'));
+    let pattern =
+        format!(r#"(?is)(?:^|[^\w."])(?:\w+\.)?"?{escaped}"?\s*\)?\s*(?:=|in\b)\s*(?:\(([^)]*)\)|('(?:[^']|'')*'))"#);
+    let Ok(pattern) = regex::Regex::new(&pattern) else { return Vec::new() };
+    let Ok(text) = regex::Regex::new(r"'((?:[^']|'')*)'") else { return Vec::new() };
+    let mut found: Vec<String> = Vec::new();
+    for caught in pattern.captures_iter(sql) {
+        let list = caught.get(1).or_else(|| caught.get(2)).map_or("", |matched| matched.as_str());
+        for literal in text.captures_iter(list) {
+            let value = literal[1].replace("''", "'");
+            if !found.contains(&value) {
+                found.push(value);
+            }
+        }
+    }
+    found
+}
+
+/// The problem to send back when a query filters a brand or store column with a text the file does not
+/// hold in that column (`DF IN ('Aurora Run')` over `AuroraRun.id`): such a filter keeps no row, so the
+/// report comes out empty. The values of a brand or store column are labels, not personal data: a few of
+/// them are named so the model can choose.
+pub(super) fn scope_values_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Option<String> {
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let nodes = document.pointer("/graph/nodes")?.as_array()?;
+    let mut found: Vec<String> = Vec::new();
+    for read in file_reads::file_reads(nodes, files) {
+        for column in read.file.value_columns.iter().filter(|column| column.kind == ValueColumnKind::Scope) {
+            let unknown: Vec<String> = literals_of(read.sql, &column.column)
+                .into_iter()
+                .filter(|literal| !column.values.iter().any(|value| value.eq_ignore_ascii_case(literal.trim())))
+                .collect();
+            if unknown.is_empty() {
+                continue;
+            }
+            let shown: Vec<&str> = column.values.iter().take(LISTED_VALUES).map(String::as_str).collect();
+            let entry = format!(
+                "{} of step `{}` compares `{}` with {}, which {} not a value of that column in the attached file (it has {})",
+                read.place,
+                read.step,
+                column.column,
+                unknown.iter().map(|value| format!("'{value}'")).collect::<Vec<_>>().join(", "),
+                if unknown.len() == 1 { "is" } else { "are" },
+                shown.join(", ")
+            );
+            if !found.contains(&entry) {
+                found.push(entry);
+            }
+        }
+    }
+    (!found.is_empty()).then(|| {
+        format!(
+            "{}. A filter with a text the column never holds keeps no row, so every number of the report is empty. \
+             Use the values the file holds (a `LIKE`, or the exact values), or read the brands from a start input",
+            found.join("; ")
+        )
+    })
+}
+
 /// Whether any query of the flow compares `column` with something, in any step that reads a file.
 fn filtered_somewhere(flow_yaml: &str, files: &[ExampleFileInfo], column: &str) -> bool {
     let Ok(document) = serde_saphyr::from_str::<Json>(flow_yaml) else { return false };
