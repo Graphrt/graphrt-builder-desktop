@@ -52,7 +52,7 @@ pub fn delete_api_key(state: State<'_, AppState>, provider: ModelProvider) -> Ap
 }
 
 /// "Connect" on the Graphrt Credit card: asks the router for the wallet with the pasted token,
-/// and saves the token (keychain) and a router address only when it answers. Returns the balance.
+/// and saves the token (keychain) and a router address only when it answers. Returns the balance when the router tells it.
 ///
 /// # Errors
 /// `InvalidInput` for an empty token or an address that is not https; `Credentials` when the
@@ -62,7 +62,7 @@ pub async fn connect_graphrt_credit(
     state: State<'_, AppState>,
     token: String,
     router_url: Option<String>,
-) -> AppResult<crate::graphrt_credit::balance::CreditBalance> {
+) -> AppResult<Option<crate::graphrt_credit::balance::CreditBalance>> {
     let token = token.trim().to_owned();
     if token.is_empty() {
         return Err(AppError::InvalidInput("Paste your Graphrt token".into()));
@@ -72,8 +72,12 @@ pub async fn connect_graphrt_credit(
     let config = crate::graphrt_credit::RouterConfig::new(
         url.as_deref().unwrap_or(&current.base_url),
         current.team_id.as_deref(),
-    )?;
-    let balance = crate::graphrt_credit::balance::fetch(&config, &token).await?;
+    )?
+    .with_user(current.user_id.as_deref())?;
+    crate::graphrt_credit::balance::verify_token(&config, &token).await?;
+    // The balance is a courtesy: the router may have no wallet call, and a failure here must not
+    // stop a token the router just accepted from being saved.
+    let balance = crate::graphrt_credit::balance::fetch(&config, &token).await.ok().flatten();
     let (credentials, db) = (state.credentials.clone(), state.db.clone());
     run_blocking(move || {
         credentials.set_api_key(ModelProvider::Graphrt, &token)?;
@@ -111,7 +115,7 @@ async fn get_graphrt_credit_balance_for(
     else {
         return Ok(None);
     };
-    crate::graphrt_credit::balance::fetch(&config, &token).await.map(Some)
+    crate::graphrt_credit::balance::fetch(&config, &token).await
 }
 
 /// Opens the page where the wallet is topped up, in the default browser. The address is the one

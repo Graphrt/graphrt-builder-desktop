@@ -1,16 +1,27 @@
-//! The two ways the router can say "not now" with HTTP 402, and what the person is told.
+//! The ways the router can say "not now" with HTTP 402, and what the person is told.
 //!
-//! `insufficient_credit`: the wallet cannot pay for the step. `confirm_required`: the step is
-//! expensive compared with the balance, and the router wants a yes first (the person confirms,
-//! the next request carries `x-graphrt-confirm`). graphrt-llm turns a 402 into a plain
-//! `BadRequest` with the router's message, so the code word is read from that message: the
-//! router puts it first (`insufficient_credit: your balance is Rp 1.200 ...`).
+//! `insufficient_credit` (and `trial_hold_limit_exceeded`, the per request limit of the free
+//! credit): the wallet cannot pay for the step. `confirm_required`: the step is expensive compared
+//! with the balance, and the router wants a yes first (the person confirms, the next request
+//! carries `x-graphrt-confirm: true`).
+//!
+//! The router puts the code word in `error.code`, but graphrt-llm turns a 402 into a plain
+//! `BadRequest` that keeps only `error.message`. So the refusal is read from the message: the code
+//! word when it is there, else the router's own fixed sentences (`ROUTER_PHRASES`, copied from the
+//! router source). A router that starts its messages with the code word keeps working.
 
 use graphrt_llm::LlmError;
 use serde::Serialize;
 
 /// Longest router message kept for the "details" line.
 const MAX_DETAIL_CHARS: usize = 500;
+
+/// What the router says (or its code word) when it wants a yes first.
+const CONFIRM_PHRASES: [&str; 2] = ["confirm_required", "send it again with x-graphrt-confirm"];
+/// What the router says (or its code words) when the balance, or the free credit's per request
+/// limit, does not cover the step.
+const INSUFFICIENT_PHRASES: [&str; 3] =
+    ["insufficient_credit", "not enough credit for this request", "per request limit of the free credit"];
 
 /// Why the router refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -51,9 +62,10 @@ impl CreditRefusal {
     /// The refusal a router message says, if it names one of the two codes.
     pub fn from_message(message: &str) -> Option<Self> {
         let lowered = message.to_ascii_lowercase();
-        let kind = if lowered.contains("confirm_required") {
+        let says = |words: &[&str]| words.iter().any(|word| lowered.contains(word));
+        let kind = if says(&CONFIRM_PHRASES) {
             RefusalKind::ConfirmRequired
-        } else if lowered.contains("insufficient_credit") {
+        } else if says(&INSUFFICIENT_PHRASES) {
             RefusalKind::InsufficientCredit
         } else {
             return None;

@@ -16,7 +16,7 @@ function balanceFor(token: string): CreditBalance {
 }
 
 export const sampleGraphrtCredit = {
-  async connect(token: string, routerUrl: string | null): Promise<CreditBalance> {
+  async connect(token: string, routerUrl: string | null): Promise<CreditBalance | null> {
     const pasted = requireText(token, 'Paste your Graphrt token')
     if (routerUrl && !/^https:\/\//i.test(routerUrl.trim())) throw new BackendError('invalid_input', 'the Graphrt router address must use https://')
     if (pasted.includes('wrong')) throw new BackendError('credentials', 'Graphrt Credit did not accept this token')

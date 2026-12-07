@@ -14,15 +14,15 @@ export interface CreditBalance {
 }
 
 /**
- * "Connect" on the Graphrt Credit card: the backend asks the router for the wallet with the token and
- * saves the token (OS credential store) only when the router accepts it.
+ * "Connect" on the Graphrt Credit card: the backend checks the token with the router (no model call, no
+ * credit spent) and saves it (OS credential store) only when the router accepts it.
  *
  * @param token - The Graphrt token (string)
  * @param routerUrl - Another router's https address, or null for the public one (string | null)
- * @returns The balance of the wallet (Promise<CreditBalance>)
+ * @returns The balance of the wallet, or null when the router has no wallet call to ask (Promise<CreditBalance | null>)
  * @throws BackendError - `invalid_input` for an empty token or an address that is not https, `credentials` when the router does not accept the token, `model` when it cannot be reached
  */
-export function connectGraphrtCredit(token: string, routerUrl: string | null): Promise<CreditBalance> {
+export function connectGraphrtCredit(token: string, routerUrl: string | null): Promise<CreditBalance | null> {
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleGraphrtCredit.connect(token, routerUrl)
   return callBackend('connect_graphrt_credit', { token, routerUrl })
 }
