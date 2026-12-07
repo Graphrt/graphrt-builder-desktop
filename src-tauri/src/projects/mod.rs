@@ -30,6 +30,7 @@ pub mod env_file;
 pub mod github;
 pub mod github_cleanup;
 pub mod needs;
+pub mod publish;
 pub mod store;
 pub mod workflows;
 pub mod write_back;

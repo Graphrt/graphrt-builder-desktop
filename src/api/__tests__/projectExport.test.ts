@@ -65,3 +65,26 @@ describe('exportAgentProject', () => {
     expect(host.download).toHaveBeenCalledWith('/session/downloads/my-report.zip')
   })
 })
+
+describe('Push to GitHub commands', () => {
+  it('asks the host for the status, the list, the preview and the push by the same names in both hosts', async () => {
+    backend.callBackend.mockResolvedValue(null)
+    const { githubPushStatus, githubPushRepositories, previewGithubPush, runGithubPush } = await import('../projects')
+    const request = {
+      destination: { kind: 'existing' as const, repository: 'acme/ops' },
+      folder: '',
+      mode: 'pull_request' as const,
+      confirmedBase: null,
+    }
+    await githubPushStatus('a1')
+    await githubPushRepositories()
+    await previewGithubPush('a1', request)
+    await runGithubPush('a1', request)
+    expect(backend.callBackend.mock.calls).toEqual([
+      ['github_push_status', { agentId: 'a1' }],
+      ['github_push_repositories'],
+      ['github_push_preview', { agentId: 'a1', request }],
+      ['github_push_run', { agentId: 'a1', request }],
+    ])
+  })
+})

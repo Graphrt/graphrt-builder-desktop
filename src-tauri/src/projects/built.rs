@@ -448,6 +448,28 @@ pub fn save_file(
     Ok(SavedFile { agent: updated, note })
 }
 
+/// The files of an agent's project as Export and Push to GitHub hand them out: every file of the
+/// folder by path, without example data (see [`export_zip`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportedProject {
+    /// The folder the zip puts the files under, from the agent's name.
+    pub folder_name: String,
+    /// Path (relative to the project folder, `/`-separated) to text.
+    pub files: BTreeMap<String, String>,
+}
+
+/// The project of the current version of an agent the builder made. The one place that decides
+/// what leaves the app, so the zip and the GitHub push can never differ.
+///
+/// # Errors
+/// `InvalidInput` for an agent that is one document; storage errors.
+pub fn export_files(db: &Database, agent_id: &str) -> AppResult<ExportedProject> {
+    let rendered = current_rendering(db, agent_id)?
+        .ok_or_else(|| AppError::InvalidInput("this agent is one document, it has no project to export".into()))?;
+    let agent = db.get_agent(agent_id)?;
+    Ok(ExportedProject { folder_name: paths::slug(&agent.name), files: rendered.files })
+}
+
 /// Writes the project of a built agent as a zip at `destination` (a `.zip` is added when the name
 /// has none): everything in the folder, under one folder named after the agent, so Import reads
 /// it again. The zip holds no example data, only the workflow, SQL and instruction files.
@@ -456,9 +478,7 @@ pub fn save_file(
 /// `InvalidInput` for an agent that is one document or a destination that cannot be written.
 pub fn export_zip(db: &Database, agent_id: &str, destination: &Path) -> AppResult<std::path::PathBuf> {
     use std::io::Write as _;
-    let rendered = current_rendering(db, agent_id)?
-        .ok_or_else(|| AppError::InvalidInput("this agent is one document, it has no project to export".into()))?;
-    let agent = db.get_agent(agent_id)?;
+    let ExportedProject { folder_name: top, files } = export_files(db, agent_id)?;
     if destination.is_dir() {
         return Err(AppError::InvalidInput("choose a file name for the zip, not a folder".into()));
     }
@@ -469,13 +489,12 @@ pub fn export_zip(db: &Database, agent_id: &str, destination: &Path) -> AppResul
     if target.is_dir() {
         return Err(AppError::InvalidInput("choose a file name for the zip, not a folder".into()));
     }
-    let top = paths::slug(&agent.name);
     let staged = target.with_extension("zip.part");
     let written = (|| -> std::io::Result<()> {
         let file = std::fs::File::create(&staged)?;
         let mut zip = zip::ZipWriter::new(file);
         let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        for (path, text) in &rendered.files {
+        for (path, text) in &files {
             zip.start_file(format!("{top}/{path}"), options).map_err(std::io::Error::other)?;
             zip.write_all(text.as_bytes())?;
         }

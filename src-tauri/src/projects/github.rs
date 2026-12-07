@@ -615,13 +615,13 @@ async fn remove_copy(target: &Path) {
 
 /// No console window flashing up on Windows for the clone.
 #[cfg(windows)]
-fn hide_console_window(command: &mut tokio::process::Command) {
+pub(crate) fn hide_console_window(command: &mut tokio::process::Command) {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     command.creation_flags(CREATE_NO_WINDOW);
 }
 
 #[cfg(not(windows))]
-fn hide_console_window(_command: &mut tokio::process::Command) {}
+pub(crate) fn hide_console_window(_command: &mut tokio::process::Command) {}
 
 #[cfg(test)]
 #[path = "github_tests.rs"]

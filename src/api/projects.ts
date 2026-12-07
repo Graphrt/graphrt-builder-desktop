@@ -10,6 +10,11 @@ import type {
   PreparedEnvironment,
   ProjectFile,
   ProjectSummary,
+  PushOutcome,
+  PushPreview,
+  PushRepositories,
+  PushRequest,
+  PushStatus,
   SavedProjectFile,
 } from './projectTypes'
 import type { Agent } from './types'
@@ -249,4 +254,31 @@ export async function exportAgentProject(agentId: string, agentName: string, dia
   const path = await host.dialogs.save({ title: dialogTitle, defaultPath, filters: [{ name: 'Zip', extensions: ['zip'] }] })
   if (!path) return null
   return callBackend('export_agent_project', { agentId, path })
+}
+
+/**
+ * The state of "Push to GitHub" for an agent: whether this host can push (the computer's GitHub
+ * sign-in on the desktop, the team's GitHub connection in Studio), the accounts a new repository
+ * may be made under, and where the agent was pushed last. Nobody types a password or a token.
+ */
+export function githubPushStatus(agentId: string): Promise<PushStatus> {
+  return callBackend('github_push_status', { agentId })
+}
+
+/** The repositories the connection can push to, for "an existing repository". */
+export function githubPushRepositories(): Promise<PushRepositories> {
+  return callBackend('github_push_repositories')
+}
+
+/** What pushing would change in the destination. Reads GitHub, writes nothing. */
+export function previewGithubPush(agentId: string, request: PushRequest): Promise<PushPreview> {
+  return callBackend('github_push_preview', { agentId, request })
+}
+
+/**
+ * Pushes the project (exactly what Export writes) to GitHub. A repository with content gets a
+ * pull request unless the person confirmed a push to its default branch.
+ */
+export function runGithubPush(agentId: string, request: PushRequest): Promise<PushOutcome> {
+  return callBackend('github_push_run', { agentId, request })
 }

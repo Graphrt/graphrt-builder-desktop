@@ -3,6 +3,7 @@ import { exportAgentProject, listAgentFiles, readAgentFile, saveProjectFile } fr
 import type { ProjectFile, ProjectFileGroup } from '@/api/projectTypes'
 import { Button, joinClassNames } from '@/components/ui'
 import { useCanChange } from '@/hooks/useCanChange'
+import { GithubPushPanel } from './GithubPushPanel'
 import { messages } from '@/i18n'
 import { describeError } from '@/lib/agentDisplay'
 
@@ -87,6 +88,7 @@ function SourceFiles({
   onSaved?: () => void
 }) {
   const t = messages().builder.sourceFiles
+  const [pushing, setPushing] = useState(false)
   const [text, setText] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   // The text being edited, or null when the file is only shown.
@@ -213,9 +215,13 @@ function SourceFiles({
           <Button variant="secondary" size="sm" disabled={busy !== false} onClick={() => void exportProject()}>
             {busy === 'export' ? t.exporting : t.export}
           </Button>
+          <Button variant="secondary" size="sm" disabled={busy !== false || pushing} onClick={() => setPushing(true)}>
+            {messages().githubPush.button}
+          </Button>
           <span className="text-[12px] text-muted">{t.exportWarning}</span>
         </div>
       )}
+      {canChange && pushing && <GithubPushPanel agentId={agentId} agentName={agentName} onClose={() => setPushing(false)} />}
     </div>
   )
 }

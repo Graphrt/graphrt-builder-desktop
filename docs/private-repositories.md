@@ -98,6 +98,10 @@ own App, **Graphrt Studio**:
 
 ## What the owner has to do by hand
 
+> **Push to GitHub** (`push-to-github.md`) uses the same App and needs it to be allowed to write: when you create it,
+> take the permissions listed there (Contents, Pull requests and Administration: read and write). Import still
+> asks GitHub for read-only tokens, so it never writes.
+
 1. On GitHub (organization *Graphrt* > Settings > Developer settings > GitHub Apps > New): create
    **Graphrt Studio** with the permissions and settings above (Contents: read-only; request user
    authorization during installation: on; Setup URL as above; callback URL the same; webhook off;
