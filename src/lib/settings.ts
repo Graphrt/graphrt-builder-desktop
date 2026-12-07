@@ -54,6 +54,7 @@ export type AppearanceKey = (typeof appearanceKeys)[number]
 
 /** Display names of the model providers. */
 export const modelProviderNames: Record<ModelProvider, string> = {
+  graphrt: 'Graphrt Credit',
   openai: 'OpenAI',
   anthropic: 'Anthropic',
   gemini: 'Google Gemini',
@@ -162,6 +163,7 @@ export function describeLocalCliUsageNote(provider: LocalCliProvider): string {
  * `src-tauri/src/credentials.rs`). Ollama has none: its models depend on what is pulled locally.
  */
 export const recommendedModels: ModelChoice[] = [
+  { provider: 'graphrt', name: 'graphrt-auto' },
   { provider: 'openai', name: 'gpt-4o-mini' },
   { provider: 'anthropic', name: 'claude-haiku-5-5' },
   { provider: 'gemini', name: 'gemini-3.8-flash' },

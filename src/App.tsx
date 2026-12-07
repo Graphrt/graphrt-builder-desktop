@@ -5,6 +5,7 @@ import { prefetchWhenIdle, type ChunkLoader } from './lib/prefetchWhenIdle'
 import { adminPath, adminTabPattern, agentRoutePatterns, connectionsTabPattern, importProjectPath, knowledgeDetailPattern, pluginDetailPattern,
   publisherPattern, routePaths, skillAddPattern, skillDetailPattern, skillEditPattern } from './routes'
 import { ScreenLoading } from './components/layout/ScreenLoading'
+import { CreditRefusalHost } from './components/credit/CreditRefusalDialog'
 
 /**
  * A screen loaded on first visit. Each page (and what only it uses: the Nodes canvas,
@@ -149,6 +150,7 @@ export function App() {
   useEffect(() => (__IDLE_PREFETCH__ ? prefetchWhenIdle(idlePrefetchedScreens) : undefined), [])
   return (
     <Suspense fallback={<ScreenLoading />}>
+      <CreditRefusalHost />
       <Routes>
         <Route path="/" element={<StartRedirect />} />
         {screenRoutes.map((screenRoute) => (

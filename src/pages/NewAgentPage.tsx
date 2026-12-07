@@ -25,6 +25,7 @@ import { agentPath, routePaths } from '@/routes'
 import { useAsyncData } from '@/hooks/useAsyncData'
 import { pluginTemplateCards } from './new-agent/pluginTemplates'
 import { MissingPluginInstall } from './new-agent/MissingPluginInstall'
+import { CreditBannerFromBalance } from '@/components/credit/CreditBannerFromBalance'
 
 /** Pill radio group for choosing what kind of agent to make. */
 function AgentKindPicker({ selectedKind, onSelect }: { selectedKind: AgentKind; onSelect: (kind: AgentKind) => void }) {
@@ -200,6 +201,7 @@ export function NewAgentPage() {
       >
       <form onSubmit={handleSubmit} className="flex w-full flex-col gap-5">
         <h1 className="m-0 text-center text-[36px] font-semibold tracking-[-0.8px]">{messages().newAgent.whatShouldYourAgentDo}</h1>
+        <CreditBannerFromBalance />
         <AgentKindPicker selectedKind={selectedKind} onSelect={setSelectedKind} />
         <label htmlFor="task" className="sr-only">
           {messages().newAgent.describeTheJob}

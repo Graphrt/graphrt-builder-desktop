@@ -221,15 +221,20 @@ pub fn api_provider_display_name(provider: ModelProvider) -> &'static str {
     }
 }
 
-/// A model provider that only exists on this computer: Ollama or an AI CLI.
+/// A model provider that only works on this computer: Ollama, an AI CLI, or Graphrt Credit (its
+/// token belongs to the person or team, and an online copy would need a token of its own).
 pub fn is_local_model_provider(provider_name: &str) -> bool {
     provider_name == ModelProvider::Ollama.registry_name()
+        || provider_name == ModelProvider::Graphrt.registry_name()
         || crate::local_cli::LocalCli::from_provider_name(provider_name).is_some()
 }
 
 fn local_provider_display_name(provider_name: &str) -> String {
     if provider_name == ModelProvider::Ollama.registry_name() {
         return "Ollama".into();
+    }
+    if provider_name == ModelProvider::Graphrt.registry_name() {
+        return "Graphrt Credit".into();
     }
     crate::local_cli::LocalCli::from_provider_name(provider_name)
         .map_or_else(|| provider_name.to_owned(), |cli| cli.display_name().to_owned())
@@ -245,9 +250,11 @@ fn model_item(provider_name: &str, connected: &[ModelProvider]) -> Compatibility
                 id,
                 level: CompatibilityLevel::Blocker,
                 title: format!("{local_name} only works on this computer — use {target_name} instead"),
-                detail: format!(
-                    "Your agent writes with {local_name}, which is installed here. Online, it needs an AI service you've connected."
-                ),
+                detail: if provider_name == ModelProvider::Graphrt.registry_name() {
+                    "Your agent writes with Graphrt Credit, which only works here for now. Online, it needs an AI service with your own key.".to_owned()
+                } else {
+                    format!("Your agent writes with {local_name}, which is installed here. Online, it needs an AI service you've connected.")
+                },
                 fix: Some(CompatibilityFix::SwitchModel {
                     from_provider: provider_name.to_owned(),
                     to_provider: target,

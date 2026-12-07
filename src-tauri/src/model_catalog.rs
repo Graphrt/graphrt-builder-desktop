@@ -44,7 +44,8 @@ const GEMINI_MODELS_URL: &str = "https://generativelanguage.googleapis.com/v1bet
 const DEEPSEEK_MODELS_URL: &str = "https://api.deepseek.com/v1/models";
 
 /// Providers in the order the picker lists them.
-const LISTED_PROVIDERS: [ModelProvider; 14] = [
+const LISTED_PROVIDERS: [ModelProvider; 15] = [
+    ModelProvider::Graphrt,
     ModelProvider::Openai,
     ModelProvider::Anthropic,
     ModelProvider::Gemini,
@@ -132,6 +133,16 @@ impl ModelCatalog {
             }
             if let Some(cli) = provider.local_cli() {
                 requests.push(Box::pin(local_cli_models(provider, cli)) as BoxFuture<'_, ProviderModels>);
+                continue;
+            }
+            // Graphrt Credit has one model: the router picks the real one for each step.
+            if provider == ModelProvider::Graphrt {
+                let model = AvailableModel {
+                    display_name: Some("Graphrt Credit (the router picks the model)".to_owned()),
+                    ..plain_model(crate::graphrt_credit::AUTO_MODEL)
+                };
+                let list = ProviderModels { provider, models: vec![model], error: None };
+                requests.push(Box::pin(futures::future::ready(list)) as BoxFuture<'_, ProviderModels>);
                 continue;
             }
             // Azure lists its deployments, which only the person knows (the v1 API lists base

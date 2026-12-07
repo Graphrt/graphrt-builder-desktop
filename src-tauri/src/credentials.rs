@@ -39,7 +39,8 @@ pub const SETTING_WELCOME_CHOICE: &str = "welcome_choice";
 const DEFAULT_OLLAMA_BASE_URL: &str = "http://localhost:11434";
 
 /// Every provider, in the order the UI lists them.
-const ALL_PROVIDERS: [ModelProvider; 14] = [
+const ALL_PROVIDERS: [ModelProvider; 15] = [
+    ModelProvider::Graphrt,
     ModelProvider::Openai,
     ModelProvider::Anthropic,
     ModelProvider::Gemini,
@@ -73,6 +74,8 @@ const DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelProvider {
+    /// Graphrt Credit: models paid with credit through the Graphrt router (see `graphrt_credit`).
+    Graphrt,
     Openai,
     Anthropic,
     Gemini,
@@ -112,6 +115,7 @@ impl ModelProvider {
     /// The graphrt provider name, identical to the serde name.
     pub fn registry_name(self) -> &'static str {
         match self {
+            Self::Graphrt => "graphrt",
             Self::Openai => "openai",
             Self::Anthropic => "anthropic",
             Self::Gemini => "gemini",
@@ -135,7 +139,7 @@ impl ModelProvider {
     }
 
     /// Every provider the app knows.
-    pub(crate) fn all() -> [ModelProvider; 14] {
+    pub(crate) fn all() -> [ModelProvider; 15] {
         ALL_PROVIDERS
     }
 
@@ -965,6 +969,9 @@ fn build_keyed_model(provider: ModelProvider, api_key: String) -> AppResult<Arc<
             let config = OpenAiConfig::new(DEEPSEEK_BASE_URL, Some(api_key));
             Arc::new(OpenAiModel::new(config).map_err(|error| model_error(provider, &error))?)
         }
+        ModelProvider::Graphrt => {
+            return Err(AppError::Internal("Graphrt Credit is built from its router settings (graphrt_credit)".into()))
+        }
         ModelProvider::AzureOpenai => {
             return Err(AppError::Internal("Azure OpenAI is built from its connection (azure_openai)".into()))
         }
@@ -997,6 +1004,16 @@ fn build_ollama_model(base_url: &str) -> AppResult<Arc<dyn ChatModel>> {
 /// plus Ollama (base URL from settings, default `http://localhost:11434`).
 pub fn build_model_registry(store: &CredentialStore, db: &Database) -> AppResult<graphrt_llm::ModelRegistry> {
     let mut registry = ModelRegistry::new();
+    if let Some(token) = store.read_api_key(ModelProvider::Graphrt)? {
+        // A router address that cannot be used leaves Graphrt Credit out instead of every model.
+        match crate::graphrt_credit::RouterConfig::load(db) {
+            Ok(config) => {
+                registry
+                    .add(ModelProvider::Graphrt.registry_name(), crate::graphrt_credit::build_model(&config, token)?);
+            }
+            Err(error) => log::warn!("Graphrt Credit is not available: {error}"),
+        }
+    }
     for (provider, _) in RECOMMENDED_MODELS {
         if let Some(api_key) = store.read_api_key(provider)? {
             registry.add(provider.registry_name(), build_keyed_model(provider, api_key)?);
@@ -1043,6 +1060,9 @@ pub(crate) fn bedrock_connection(
 /// Azure OpenAI the first deployment people connected. `None` for providers without one
 /// (Ollama, the local CLIs) or an Azure OpenAI that is not connected.
 pub fn recommended_model(db: &Database, provider: ModelProvider) -> Option<String> {
+    if provider == ModelProvider::Graphrt {
+        return Some(crate::graphrt_credit::AUTO_MODEL.to_owned());
+    }
     if provider == ModelProvider::AzureOpenai {
         return crate::azure_openai::load(db).and_then(|settings| settings.first_deployment().map(str::to_owned));
     }
@@ -1097,6 +1117,14 @@ pub fn default_model(store: &CredentialStore, db: &Database) -> AppResult<ModelC
         if still_listed && store.is_configured(choice.provider, db)? {
             return Ok(choice);
         }
+    }
+    // No default was chosen: Graphrt Credit, when it is connected, comes before the person's own
+    // keys. A default chosen in settings (any own key) was returned above, so it wins.
+    if store.is_configured(ModelProvider::Graphrt, db)? {
+        return Ok(ModelChoice {
+            provider: ModelProvider::Graphrt,
+            name: crate::graphrt_credit::AUTO_MODEL.to_owned(),
+        });
     }
     for (provider, model_name) in RECOMMENDED_MODELS {
         if store.is_configured(provider, db)? {
@@ -1235,15 +1263,15 @@ mod tests {
         let configured: Vec<bool> = statuses.iter().map(|status| status.configured).collect();
         assert_eq!(
             configured,
-            vec![false, true, false, false, false, false, true, false, false, false, false, false, false, false]
+            vec![false, false, true, false, false, false, false, true, false, false, false, false, false, false, false]
         );
-        assert!(statuses[7..].iter().all(|status| status.local_cli.is_some()), "every local CLI reports its detection");
-        assert_eq!(statuses[6].base_url.as_deref(), Some(DEFAULT_OLLAMA_BASE_URL));
-        assert!(statuses[..6].iter().all(|status| status.base_url.is_none()));
-        assert!(statuses[..7].iter().all(|status| status.local_cli.is_none()));
+        assert!(statuses[8..].iter().all(|status| status.local_cli.is_some()), "every local CLI reports its detection");
+        assert_eq!(statuses[7].base_url.as_deref(), Some(DEFAULT_OLLAMA_BASE_URL));
+        assert!(statuses[..7].iter().all(|status| status.base_url.is_none()));
+        assert!(statuses[..8].iter().all(|status| status.local_cli.is_none()));
         assert!(statuses.iter().all(|status| status.azure_openai.is_none()), "Azure OpenAI is not connected");
         assert!(statuses.iter().all(|status| status.bedrock.is_none()), "Amazon Bedrock is not connected");
-        let claude_code = statuses[7].local_cli.as_ref().expect("local CLI providers report their detection");
+        let claude_code = statuses[8].local_cli.as_ref().expect("local CLI providers report their detection");
         assert!(!claude_code.enabled);
         assert_eq!(claude_code.install_url, "https://docs.claude.com/en/docs/claude-code/setup");
     }
