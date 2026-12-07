@@ -76,6 +76,8 @@ graph:
       params:
         month: "{{#start.month#}}"
       queries:
+        - name: sku_lines
+          sql: SELECT count(*) AS lines FROM sku
         - name: raw_country
           sql: >-
             SELECT Country AS country,

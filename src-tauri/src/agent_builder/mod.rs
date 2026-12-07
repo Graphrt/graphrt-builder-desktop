@@ -43,11 +43,13 @@ mod context_files;
 #[cfg(test)]
 mod conversation_tests;
 mod cross_source;
+mod currency;
 mod customer_count;
 mod data_source;
 mod deck_map;
 mod deck_narrative_map;
 mod deck_places;
+mod deck_stale;
 mod deck_tables;
 mod deck_values;
 pub(crate) mod diff;
@@ -75,6 +77,7 @@ mod eval9_tests;
 mod example_inputs;
 mod extract;
 mod file_inputs;
+mod file_reads;
 pub mod file_roles;
 mod file_structure;
 mod filter_change;
@@ -96,6 +99,7 @@ pub(crate) mod model_choice;
 mod narrative_lines;
 mod needs;
 mod output_file;
+mod period_scope;
 mod plugin_steps;
 mod project_note;
 #[cfg(test)]
@@ -117,6 +121,8 @@ mod rule_facts;
 mod rule_stop;
 mod saved_files;
 mod schedule_change;
+#[cfg(test)]
+mod scope_tests;
 mod shape;
 mod sql_always_true;
 mod sql_bind;
@@ -133,6 +139,7 @@ pub mod test_run;
 mod tests;
 mod text_language_fix;
 mod unused_env;
+mod unused_tables;
 mod waivers;
 mod whole_response;
 
@@ -559,6 +566,18 @@ pub(crate) async fn build_agent_in(
         .map(|files| deck_places::questions(&agent.flow_yaml, &files.files, language))
         .unwrap_or_default();
     questions.splice(0..0, deck_questions);
+    // The brands a file holds and the money of its markets: what the numbers cover and which currency
+    // they are in is the person's to say, with the values listed from their own file.
+    let data_questions = attached
+        .as_ref()
+        .map(|files| {
+            let mut asked = period_scope::questions(&agent.flow_yaml, &files.files, description, language);
+            asked.extend(currency::question(&agent.flow_yaml, &files.files, language));
+            asked.extend(deck_stale::question(&agent.flow_yaml, &files.files, language));
+            asked
+        })
+        .unwrap_or_default();
+    questions.splice(0..0, data_questions);
     // A file the person asked for that the agent does not make is asked about, not left unsaid.
     // (once: not again when the builder asked about that file in its own words)
     if !questions.iter().any(|question| output_file::asks_about_the_file(question)) {
@@ -1111,6 +1130,8 @@ async fn draft_until_valid(
     let mut stuck_notes: Vec<String> = Vec::new();
     // The checks given up after the model returned the same problem twice ([`waivers`]).
     let mut waived: Vec<&'static str> = Vec::new();
+    // The soft checks ([`waivers::is_soft`]) that were sent back once: they get one repair round.
+    let mut soft_sent: Vec<&'static str> = Vec::new();
     loop {
         let check_message = if repair_attempts == 0 { "Checking the steps" } else { "Checking it again" };
         report(on_progress, BuildStage::Checking, check_message);
@@ -1318,6 +1339,29 @@ async fn draft_until_valid(
         // The same problem twice, or the last round: a check the app can give up is given up and the
         // person told, instead of a model call with a larger request that gets the same document.
         let returned_again = last_repair.as_ref().is_some_and(|(last, _)| *last == problem);
+        // A check about what the numbers cover (month, brands, money, deck texts) gets one round: a
+        // model that is sent back with a long list rewrites more than it was asked (the first real
+        // measure ended with a broken deck map), so a soft check that fires again is given up at once.
+        let soft_again: Vec<&'static str> = waivers::waivable_in(&problem, &waived)
+            .into_iter()
+            .filter(|key| waivers::is_soft(key) && soft_sent.contains(key))
+            .collect();
+        if !soft_again.is_empty() {
+            for key in soft_again {
+                log::info!("the model kept a problem of the check `{key}` after one round: the check is given up");
+                let note = waivers::note(key, &problem, language::text_language(job).unwrap_or(language));
+                if !stuck_notes.contains(&note) {
+                    stuck_notes.push(note);
+                }
+                waived.push(key);
+            }
+            continue;
+        }
+        for key in waivers::waivable_in(&problem, &waived) {
+            if waivers::is_soft(key) && !soft_sent.contains(&key) {
+                soft_sent.push(key);
+            }
+        }
         if returned_again || repair_attempts >= max_repairs {
             let fired = waivers::waivable_in(&problem, &waived);
             if !fired.is_empty() {
@@ -1623,6 +1667,12 @@ fn validate_draft_waiving(
         deck_places::mismatch_problem(flow_yaml, trust.files),
         deck_map::map_problem(flow_yaml, trust.files),
         gate(waivers::PARTS_SUM, cross_source::rule_compares_parts_not_their_sum(flow_yaml)),
+        gate(waivers::DECK_STALE, deck_stale::stale_problem(flow_yaml, trust.files)),
+        unused_tables::unused_tables_problem(flow_yaml),
+        gate(waivers::PERIOD, period_scope::period_problem(flow_yaml, trust.files)),
+        gate(waivers::BRANDS, period_scope::scope_problem(flow_yaml, trust.files)),
+        gate(waivers::MONEY_SUM, currency::summed_across_markets_problem(flow_yaml, trust.files)),
+        gate(waivers::MONEY_NAME, currency::unlabelled_money_problem(flow_yaml, trust.files)),
         leaked_text::context_without_source(flow_yaml),
     ]
     .into_iter()

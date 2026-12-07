@@ -35,9 +35,9 @@ type: end\n      outputs:\n        - {{ variable: rows, value_selector: [numbers
     )
 }
 
-const ALL_COUNTRIES: &str = "SELECT Country, DF, sum(GMV) AS gmv FROM sales GROUP BY Country, DF";
+const ALL_COUNTRIES: &str = "SELECT Country, DF, sum(GMV) AS gmv_local FROM sales GROUP BY Country, DF";
 const CLOSING: &str =
-    "SELECT per_country.Country, per_country.DF, gmv, n FROM per_country JOIN per_df ON per_country.DF = per_df.DF";
+    "SELECT per_country.Country, per_country.DF, gmv_local, n FROM per_country JOIN per_df ON per_country.DF = per_df.DF";
 
 /// Builds the agent from a CSV of `Country,DF,GMV` rows with country codes, returns it with the
 /// folder of the file (kept alive) and the path of the file.
@@ -75,8 +75,8 @@ async fn a_revision_is_tried_on_the_example_file_the_agent_kept_and_a_sql_error_
     let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
     let db = Database::open_in_memory().unwrap();
     let Some((agent, _data, _csv, _rig)) = built_from_csv(&db, None).await else { return };
-    let ambiguous = reply(ALL_COUNTRIES, "SELECT DF, gmv, n, list_transform([1], x -> x) AS one FROM per_country JOIN per_df ON per_country.DF = per_df.DF");
-    let fixed = reply(ALL_COUNTRIES, &CLOSING.replace("gmv, n", "gmv, n, n AS again"));
+    let ambiguous = reply(ALL_COUNTRIES, "SELECT DF, gmv_local, n, list_transform([1], x -> x) AS one FROM per_country JOIN per_df ON per_country.DF = per_df.DF");
+    let fixed = reply(ALL_COUNTRIES, &CLOSING.replace("gmv_local, n", "gmv_local, n, n AS again"));
     let (mock, builder) = builder_replaying(vec![ambiguous, fixed]);
 
     let result = revise_agent_with_model(&db, &builder, &agent.id, "Also show n twice", &|_| {}).await.unwrap();
@@ -95,7 +95,7 @@ async fn a_revision_whose_example_file_moved_says_it_did_not_try_the_steps() {
     let db = Database::open_in_memory().unwrap();
     let Some((agent, _data, csv, _rig)) = built_from_csv(&db, None).await else { return };
     std::fs::remove_file(&csv).unwrap();
-    let fixed = reply(ALL_COUNTRIES, &CLOSING.replace("gmv, n", "gmv, n, n AS again"));
+    let fixed = reply(ALL_COUNTRIES, &CLOSING.replace("gmv_local, n", "gmv_local, n, n AS again"));
     let (_mock, builder) = builder_replaying(vec![fixed]);
 
     let result = revise_agent_with_model(&db, &builder, &agent.id, "Also show n twice", &|_| {}).await.unwrap();
@@ -111,7 +111,7 @@ async fn adding_a_country_where_nothing_was_filtered_does_not_narrow_the_report(
     let db = Database::open_in_memory().unwrap();
     let Some((agent, _data, _csv, _rig)) = built_from_csv(&db, None).await else { return };
     let narrowed = reply(
-        "SELECT Country, DF, sum(GMV) AS gmv FROM sales WHERE Country IN ('Vietnam') GROUP BY Country, DF",
+        "SELECT Country, DF, sum(GMV) AS gmv_local FROM sales WHERE Country IN ('Vietnam') GROUP BY Country, DF",
         CLOSING,
     );
     let asks = "No change: Vietnam is already in the numbers, because the report counts every country in the file. Do you want it limited to some countries?".to_owned();
@@ -135,7 +135,9 @@ async fn adding_a_country_keeps_the_ones_it_had_and_uses_the_codes_the_file_hold
     // The agent already limits the countries (set up by an earlier message).
     let filtered = |values: &str| {
         reply(
-            &format!("SELECT Country, DF, sum(GMV) AS gmv FROM sales WHERE Country IN ({values}) GROUP BY Country, DF"),
+            &format!(
+                "SELECT Country, DF, sum(GMV) AS gmv_local FROM sales WHERE Country IN ({values}) GROUP BY Country, DF"
+            ),
             CLOSING,
         )
     };

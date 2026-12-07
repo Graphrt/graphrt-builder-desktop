@@ -52,6 +52,23 @@
     `hash_columns`, never dropped), not from an order number (`increment_id`, `order_id`): that counts orders. With only
     an order number in the files, call the number orders and say in your opening sentences that customers cannot be
     counted from these files.
+  - Every query that reads a data file says which month and which brands it counts: a file often holds more than one
+    month and more than one brand or store (`DF`, `brand`), and a count over all of them is a number nobody asked for
+    that the number check cannot see (it is in the data). Compare the date column with the month input in the `WHERE`
+    of each query (`strftime(CAST(<date> AS DATE), '%Y-%m') = $month`, with the `month` param on the step), segments and
+    channels included, and filter or group by the brand or store column (`WHERE DF IN (...)` with the values the person
+    named; when the request names none, a `text-input` start input read as a param and a question under Questions asking
+    which values the report covers: the structure line says how many values the column has, never guess which ones).
+    A number of orders is `count(DISTINCT <order id>)`, not `count(*)` of the order lines, and is named `orders` only then.
+  - Every attached file the step declares as a table is read by a query. A table nothing reads is an error: read it
+    for the part of the report it is for (the person gave the file for a reason), or take its table and `file` input out.
+  - Money: when a file holds the sales of several markets (a `Country` column with more than one value), each market
+    has its own currency. Ask under Questions which currency each market uses and whether the report is in one currency
+    (for example USD), keep each market's currency and rate in the config (an `env` value or a small table of rates,
+    never a number typed into the SQL), name every amount with its currency (`gmv_local`, `gmv_usd`, `sales_idr`, never a
+    bare `gmv` or `sales`), and never add amounts of different markets before converting them. The money a workbook
+    already holds in USD keeps its own name (`crm_sales_usd`). In the narrative every amount is followed by its
+    currency code.
   - Facts that come out empty must stop the run, not fill a deck with nothing: the `rule-check` has a rule with
     `severity: error` for each list the report is made of (`when: facts.storefronts | length == 0`, and one that
     compares the length with the number of storefronts or segments the person named).
@@ -86,6 +103,12 @@
     `paragraphs: [{ section: "Overall performance:", text: ... }]` under a labelled paragraph. Make the item
     fields with a `duckdb.query` fact whose rows hold exactly the fields the map reads. When a place has no number
     to fill it, leave it out and say so; never invent a mapping. The deck is saved in `reports/` and offered as a download.
+  - A map for a deck without marks covers every kind of place the deck has, not only the table and the first
+    paragraph: the title with the month, the headline of each slide, each labelled section of the narrative, the campaign
+    slides and the summary slide. Every text the map does not fill stays as last month's, and the deck then says two
+    periods at once (a title of September over the numbers of October). When a slide has no number to fill it, leave it
+    out and say in your opening sentences which slides the deck keeps as they were; the app lists the slides the map does
+    not reach and asks which numbers belong there.
   - A report has no separate "Write the run report" step (the run outputs rule above does not apply): that step
     wrote "prepared for 7 brands" and the report's own numbers never reached the run's result. The grounded
     narrative step returns `summary` (the overview of the report, with its key numbers) and `items` (one object per

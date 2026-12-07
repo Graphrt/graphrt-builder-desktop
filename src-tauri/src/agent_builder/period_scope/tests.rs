@@ -1,0 +1,133 @@
+use super::*;
+
+fn transactions() -> ExampleFileInfo {
+    ExampleFileInfo {
+        name: "transactions.csv".into(),
+        columns: ["increment_id", "DF", "Country", "created_at", "GMV"].map(String::from).to_vec(),
+        value_columns: vec![
+            ValueColumn {
+                column: "DF".into(),
+                kind: ValueColumnKind::Scope,
+                values: ["AuroraRun.id", "Pinewood.id", "AuroraRun.ph", "Tidewater.ph"].map(String::from).to_vec(),
+            },
+            ValueColumn {
+                column: "Country".into(),
+                kind: ValueColumnKind::Market,
+                values: ["ID", "PH"].map(String::from).to_vec(),
+            },
+        ],
+        ..ExampleFileInfo::default()
+    }
+}
+
+fn flow(sql: &str) -> String {
+    format!(
+        r#"graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - {{ variable: transactions, type: file, label: Transactions (CSV) }}
+        - {{ variable: month, type: text-input, label: Month }}
+    - id: numbers
+      type: duckdb.query
+      params: {{ month: '{{{{#start.month#}}}}' }}
+      tables:
+        transactions: {{ path: 'uploads/{{{{#start.transactions#}}}}' }}
+      queries:
+        - name: per_country
+          sql: |
+            {sql}
+"#
+    )
+}
+
+const UNFILTERED: &str = "SELECT Country, count(*) AS orders FROM transactions GROUP BY Country";
+
+#[test]
+fn a_query_without_the_month_of_the_report_goes_back() {
+    let problem = period_problem(&flow(UNFILTERED), &[transactions()]).unwrap();
+
+    assert!(problem.contains("query `per_country` of step `numbers` reads `transactions`"), "{problem}");
+    assert!(problem.contains("`created_at`") && problem.contains("`$month`"), "{problem}");
+    assert!(problem.contains("no month filter, so every query adds up every month"), "{problem}");
+}
+
+#[test]
+fn the_param_in_a_where_passes_and_so_does_a_comparison_of_the_date_column() {
+    let by_param = "SELECT Country, count(*) AS orders FROM transactions WHERE strftime(created_at, '%Y-%m') = $month GROUP BY Country";
+    let by_range =
+        "SELECT Country, count(*) AS orders FROM transactions WHERE created_at >= DATE '2026-10-01' GROUP BY Country";
+
+    assert_eq!(period_problem(&flow(by_param), &[transactions()]), None);
+    assert_eq!(period_problem(&flow(by_range), &[transactions()]), None);
+}
+
+#[test]
+fn the_month_in_the_select_list_or_a_string_is_no_filter() {
+    let in_select = "SELECT $month AS month, Country, count(*) FROM transactions GROUP BY Country";
+    let in_literal = "SELECT Country, '$month' AS note, count(*) FROM transactions GROUP BY Country";
+
+    assert!(period_problem(&flow(in_select), &[transactions()]).is_some());
+    assert!(period_problem(&flow(in_literal), &[transactions()]).is_some());
+}
+
+#[test]
+fn a_flow_with_no_month_or_a_file_with_no_date_is_left_alone() {
+    let no_month = flow(UNFILTERED).replace("variable: month", "variable: brand").replace("month: '", "x: '");
+    let mut undated = transactions();
+    undated.columns.retain(|column| column != "created_at");
+
+    assert_eq!(period_problem(&no_month, &[transactions()]), None);
+    assert_eq!(period_problem(&flow(UNFILTERED), &[undated]), None);
+    assert_eq!(period_problem("not: [yaml", &[transactions()]), None);
+}
+
+#[test]
+fn a_query_that_reads_no_attached_file_is_not_a_file_read() {
+    let other = flow(UNFILTERED).replace("uploads/{{#start.transactions#}}", "uploads/other.csv");
+
+    assert_eq!(period_problem(&other, &[transactions()]), None);
+}
+
+#[test]
+fn brands_left_out_of_a_query_go_back_with_how_many_there_are() {
+    let problem = scope_problem(&flow(UNFILTERED), &[transactions()]).unwrap();
+
+    assert!(problem.contains("reads `transactions` and leaves out `DF`"), "{problem}");
+    assert!(problem.contains("`DF` has 4 values"), "{problem}");
+    assert!(!problem.contains("Pinewood"), "the model never reads the values: {problem}");
+    assert!(problem.contains("the file holds the numbers of several brands or stores"), "{problem}");
+}
+
+#[test]
+fn a_filter_or_a_group_by_the_brand_column_passes() {
+    let filtered =
+        "SELECT Country, count(*) FROM transactions WHERE DF IN ('AuroraRun.id', 'AuroraRun.ph') GROUP BY Country";
+    let by_param = "SELECT Country, count(*) FROM transactions WHERE DF = $brand GROUP BY Country";
+    let grouped = "SELECT DF, Country, count(*) FROM transactions GROUP BY DF, Country";
+    let word_in_a_literal = "SELECT Country, count(*) FROM transactions WHERE Country = 'DF' GROUP BY Country";
+
+    for sql in [filtered, by_param, grouped] {
+        assert_eq!(scope_problem(&flow(sql), &[transactions()]), None, "{sql}");
+    }
+    assert!(scope_problem(&flow(word_in_a_literal), &[transactions()]).is_some());
+}
+
+#[test]
+fn the_question_lists_the_values_from_the_file_unless_the_request_names_one() {
+    let asked = questions(&flow(UNFILTERED), &[transactions()], "monthly CRM report", Language::English);
+
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].contains("`DF` in `transactions.csv` has 4 values (AuroraRun.id, Pinewood.id"), "{asked:?}");
+    assert!(questions(&flow(UNFILTERED), &[transactions()], "report for Pinewood.id", Language::English).is_empty());
+    let filtered = UNFILTERED.replace("FROM transactions", "FROM transactions WHERE DF = $brand");
+    assert!(questions(&flow(&filtered), &[transactions()], "report", Language::English).is_empty());
+}
+
+#[test]
+fn the_question_is_asked_in_the_language_of_the_person() {
+    let asked = questions(&flow(UNFILTERED), &[transactions()], "laporan bulanan", Language::Indonesian);
+
+    assert!(asked[0].starts_with("Kolom `DF` di `transactions.csv` berisi 4 nilai"), "{asked:?}");
+}

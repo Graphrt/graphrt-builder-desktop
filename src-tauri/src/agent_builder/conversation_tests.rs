@@ -452,15 +452,15 @@ async fn a_sql_error_only_duckdb_finds_goes_back_to_the_model_before_the_agent_i
 version: \"1\"\nname: country-sales\ngraph:\n  nodes:\n    - id: start\n      type: start\n      variables:\n        \
 - {{ variable: sales_by_country, type: file, required: true, label: Sales by country CSV }}\n    - id: numbers\n      \
 type: duckdb.query\n      title: Count sales\n      tables:\n        sales: {{ path: \"uploads/{{{{#start.sales_by_country#}}}}\" }}\n      \
-queries:\n        - {{ name: per_country, sql: \"SELECT Country, DF, sum(GMV) AS gmv FROM sales GROUP BY Country, DF\" }}\n        \
+queries:\n        - {{ name: per_country, sql: \"SELECT Country, DF, sum(GMV) AS gmv_local FROM sales GROUP BY Country, DF\" }}\n        \
 - {{ name: per_df, sql: \"SELECT DF, count(*) AS n FROM sales GROUP BY DF\" }}\n      sql: \"{sql}\"\n    - id: end\n      \
 type: end\n      outputs:\n        - {{ variable: rows, value_selector: [numbers, data] }}\n  edges:\n    - {{ source: start, target: numbers }}\n    \
 - {{ source: numbers, target: end }}\n```\n"
         )
     };
     let (mock, builder) = builder_replaying(vec![
-        draft("SELECT DF, gmv, n, list_transform([1], x -> x) AS one FROM per_country JOIN per_df ON per_country.DF = per_df.DF"),
-        draft("SELECT per_country.Country, per_country.DF, gmv, n FROM per_country JOIN per_df ON per_country.DF = per_df.DF"),
+        draft("SELECT DF, gmv_local, n, list_transform([1], x -> x) AS one FROM per_country JOIN per_df ON per_country.DF = per_df.DF"),
+        draft("SELECT per_country.Country, per_country.DF, gmv_local, n FROM per_country JOIN per_df ON per_country.DF = per_df.DF"),
     ]);
     let db = Database::open_in_memory().unwrap();
     let request = BuildRequest {

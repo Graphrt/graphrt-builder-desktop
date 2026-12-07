@@ -49,6 +49,8 @@ graph:
       params:
         month: "{{#start.month#}}"
       queries:
+        - name: sku_lines
+          sql: SELECT count(*) AS lines FROM sku
         - name: trx_by_country
           sql: >-
             SELECT
