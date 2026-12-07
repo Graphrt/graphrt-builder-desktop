@@ -67,7 +67,7 @@ fn is_account_token(token: &str) -> bool {
 }
 
 /// The public router. Only used once a token is stored.
-pub const DEFAULT_ROUTER_URL: &str = "https://api.graphrt.com/v1";
+pub const DEFAULT_ROUTER_URL: &str = "https://router.graphrt.com/v1";
 
 /// The one model name people see: the router picks the real model from the task hint.
 pub const AUTO_MODEL: &str = "graphrt-auto";
@@ -78,7 +78,7 @@ const MAX_ACTOR_LEN: usize = 128;
 /// Where the router is and which wallet to charge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RouterConfig {
-    /// The OpenAI-compatible root, without a trailing slash (`https://api.graphrt.com/v1`).
+    /// The OpenAI-compatible root, without a trailing slash (`https://router.graphrt.com/v1`).
     pub base_url: String,
     /// The team wallet (Graphrt Studio); `None` charges a personal wallet.
     pub team_id: Option<String>,
