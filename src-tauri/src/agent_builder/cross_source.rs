@@ -383,12 +383,28 @@ fn comparisons(when: &str) -> Vec<(FactPath, FactPath)> {
         .collect()
 }
 
-/// The problem to send back when a rule compares two facts that come from one table; `None`
-/// otherwise, also when the sources cannot be told.
-pub(super) fn rule_compares_one_source(flow_yaml: &str) -> Option<String> {
-    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
-    let nodes = document.pointer("/graph/nodes")?.as_array()?;
-    let mut problems = Vec::new();
+/// The words by which the problem of [`rule_compares_one_source`] is recognised in a repair round.
+pub(super) const ONE_SOURCE_MARK: &str = "a check between sources that compares a table with itself";
+
+/// A rule that compares two facts computed from one table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct OneSourceRule {
+    pub rule_check: String,
+    pub rule_id: String,
+    pub message: String,
+    pub left: String,
+    pub right: String,
+    pub table: String,
+    /// The other tables of the step: where the second number may be.
+    pub other_tables: Vec<String>,
+}
+
+/// The rules of `flow_yaml` that compare two facts that come from one table; empty when the sources
+/// cannot be told.
+pub(super) fn one_source_rules(flow_yaml: &str) -> Vec<OneSourceRule> {
+    let Ok(document) = serde_saphyr::from_str::<Json>(flow_yaml) else { return Vec::new() };
+    let Some(nodes) = document.pointer("/graph/nodes").and_then(Json::as_array) else { return Vec::new() };
+    let mut found = Vec::new();
     for rule_check in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("rule-check")) {
         let Some(values) = rule_check.get("values").and_then(Json::as_object) else { continue };
         for rule in rule_check.get("rules").and_then(Json::as_array).into_iter().flatten() {
@@ -434,25 +450,86 @@ pub(super) fn rule_compares_one_source(flow_yaml: &str) -> Option<String> {
                 let (a, b) = (sources_of(&left), sources_of(&right));
                 if a.len() == 1 && a == b {
                     let table = a.iter().next().cloned().unwrap_or_default();
-                    let rule_id = rule.get("id").and_then(Json::as_str).unwrap_or("?");
-                    problems.push(format!(
-                        "rule `{rule_id}` compares `{}` with `{}`, and both are \
-                         computed from the table `{table}` alone: a check between sources that compares a table \
-                         with itself can never fail. Compute the second number from the other source the person \
-                         named (its own table, with its own query: a summary sheet a step reads is a table of \
-                         this step too, `rows: \"{{{{#<read step>.data.rows#}}}}\"`, `.data.facts` for a blocks step) and compare the two. If the message names no \
-                         second source and no attached file holds that number, do not invent one: leave the rule \
-                         out, say in your opening sentence that the check could not be made, and ask under \
-                         Questions which file holds the second number",
-                        left.written(),
-                        right.written()
-                    ));
+                    let other_tables = lineage.tables.iter().filter(|name| **name != table).cloned().collect();
+                    found.push(OneSourceRule {
+                        rule_check: rule_check.get("id").and_then(Json::as_str).unwrap_or("?").to_owned(),
+                        rule_id: rule.get("id").and_then(Json::as_str).unwrap_or("?").to_owned(),
+                        message: rule.get("message").and_then(Json::as_str).unwrap_or_default().to_owned(),
+                        left: left.written(),
+                        right: right.written(),
+                        table,
+                        other_tables,
+                    });
                 }
             }
         }
     }
-    problems.dedup();
+    found.dedup();
+    found
+}
+
+/// The problem to send back when a rule compares two facts that come from one table; `None`
+/// otherwise, also when the sources cannot be told.
+pub(super) fn rule_compares_one_source(flow_yaml: &str) -> Option<String> {
+    let problems: Vec<String> = one_source_rules(flow_yaml)
+        .into_iter()
+        .map(|found| {
+            let others = if found.other_tables.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " The other tables of this step are {}: if one of them holds the second number, compute it from there.",
+                    found.other_tables.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ")
+                )
+            };
+            format!(
+                "rule `{}` compares `{}` with `{}`, and both are computed from the table `{}` alone: {ONE_SOURCE_MARK} \
+                 can never fail. Compute the second number from the other source the person named (its own table, \
+                 with its own query: a summary sheet a step reads is a table of this step too, `rows: \"{{{{#<read \
+                 step>.data.rows#}}}}\"`, `.data.facts` for a blocks step) and compare the two.{others} A file the \
+                 person attached counts as named: look for the number in its sheets first. If none of them holds \
+                 that number, do not invent one: leave the rule out, say in your opening sentence that the check \
+                 could not be made, and ask under Questions which sheet or column holds the second number",
+                found.rule_id, found.left, found.right, found.table
+            )
+        })
+        .collect();
     (!problems.is_empty()).then(|| problems.join("; "))
+}
+
+/// `flow_yaml` without the rules that compare a table with itself, and what was left out. A rule
+/// check left with no rule keeps its rules (nothing is dropped from it), and `None` when nothing
+/// could be dropped. The draft cannot fail such a rule, so leaving it out loses no check; the
+/// person is told what was not compared.
+pub(super) fn drop_one_source_rules(flow_yaml: &str) -> Option<(String, Vec<OneSourceRule>)> {
+    let offending = one_source_rules(flow_yaml);
+    if offending.is_empty() {
+        return None;
+    }
+    let mut document = serde_saphyr::from_str::<Json>(flow_yaml).ok()?;
+    let nodes = document.pointer_mut("/graph/nodes")?.as_array_mut()?;
+    let mut dropped = Vec::new();
+    for found in offending {
+        let Some(rules) = nodes
+            .iter_mut()
+            .find(|node| node.get("id").and_then(Json::as_str) == Some(found.rule_check.as_str()))
+            .and_then(|node| node.get_mut("rules"))
+            .and_then(Json::as_array_mut)
+        else {
+            continue;
+        };
+        let wanted = |rule: &Json| rule.get("id").and_then(Json::as_str) == Some(found.rule_id.as_str());
+        if rules.len() < 2 || !rules.iter().any(wanted) {
+            continue;
+        }
+        rules.retain(|rule| !wanted(rule));
+        dropped.push(found);
+    }
+    if dropped.is_empty() {
+        return None;
+    }
+    let yaml = serde_saphyr::to_string(&document).ok()?;
+    Some((yaml, dropped))
 }
 
 /// The parts of a sum a rule's message states: "Total Email + WA does not equal the CRM total" gives
@@ -495,9 +572,9 @@ pub(super) fn rule_compares_parts_not_their_sum(flow_yaml: &str) -> Option<Strin
                  against a part or against the total, not the sum of the two parts against the total of the \
                  other source. Compute the sum of `{first}` and `{second}` (in the SQL as one fact, or `a + b` \
                  in the condition) and compare it with the total of the other source the person named. If \
-                 the message names no second source and no attached file holds that total, do not invent one: \
+                 none of the files the person attached holds that total, do not invent one: \
                  leave the rule out, say in your opening sentence that the check could not be made, and ask \
-                 under Questions which file holds the total",
+                 under Questions which sheet or column holds the total",
                 left.written(),
                 right.written()
             ));
@@ -621,12 +698,65 @@ graph:
         assert!(problem.contains("the table `raw` alone"), "{problem}");
     }
 
+    /// The p1 draft of the eighth retest: `source_mismatch` compares two totals of the transactions,
+    /// and the model sent it back unchanged seven times.
+    const P1_EVAL8: &str = include_str!("eval8_fixtures/p1-eval8.yaml");
+
+    #[test]
+    fn the_rule_of_the_eighth_retest_is_found_with_the_other_tables_of_the_step() {
+        let found = one_source_rules(P1_EVAL8);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!((found[0].rule_check.as_str(), found[0].rule_id.as_str()), ("rules", "source_mismatch"));
+        assert_eq!(found[0].table, "raw");
+        assert_eq!(found[0].other_tables, ["crm_blocks", "seg", "sku", "uplift"]);
+        let problem = rule_compares_one_source(P1_EVAL8).unwrap();
+        assert!(problem.contains(ONE_SOURCE_MARK), "{problem}");
+        assert!(problem.contains("`crm_blocks`, `seg`, `sku`, `uplift`"), "{problem}");
+        // The attached files are not asked for again: the sheet or column is.
+        assert!(problem.contains("which sheet or column holds the second number"), "{problem}");
+        assert!(!problem.contains("which file"), "{problem}");
+    }
+
+    #[test]
+    fn the_rule_that_compares_a_table_with_itself_is_dropped_and_the_others_stay() {
+        let (mended, dropped) = drop_one_source_rules(P1_EVAL8).unwrap();
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].message, "Total Email + WA tidak sama dengan total CRM. Angka sumber perlu diperiksa.");
+        assert!(!mended.contains("source_mismatch"), "{mended}");
+        assert!(mended.contains("no_countries") && mended.contains("missing_country"), "{mended}");
+        assert_eq!(rule_compares_one_source(&mended), None);
+        // The rest of the document is as it was.
+        let before: Json = serde_saphyr::from_str(P1_EVAL8).unwrap();
+        let after: Json = serde_saphyr::from_str(&mended).unwrap();
+        assert_eq!(before["graph"]["edges"], after["graph"]["edges"]);
+        assert_eq!(
+            before["graph"]["nodes"].as_array().unwrap().len(),
+            after["graph"]["nodes"].as_array().unwrap().len()
+        );
+        // Nothing to drop in what is already right.
+        assert_eq!(drop_one_source_rules(&mended), None);
+    }
+
+    #[test]
+    fn a_rule_check_that_would_be_left_with_no_rule_keeps_its_rule() {
+        let only = ONE_TABLE.replace(
+            "        - { id: two_sources, when: \"facts.raw_total_email_wa != facts.summary_total_crm\", severity: error, message: m }\n",
+            "",
+        );
+        assert_ne!(only, ONE_TABLE);
+        assert!(rule_compares_one_source(&only).is_some());
+        assert_eq!(drop_one_source_rules(&only), None);
+    }
+
     #[test]
     fn a_rule_that_compares_a_part_with_a_part_is_sent_back_for_its_shape() {
         let problem = rule_compares_parts_not_their_sum(P1_EVAL5).unwrap();
         assert!(problem.contains("rule `mismatch_email_wa` says it checks the sum"), "{problem}");
         assert!(problem.contains("Total Email + WA tidak sama dengan total CRM"), "{problem}");
-        assert!(problem.contains("ask") && problem.contains("under Questions which file holds the total"), "{problem}");
+        assert!(
+            problem.contains("ask") && problem.contains("under Questions which sheet or column holds the total"),
+            "{problem}"
+        );
     }
 
     #[test]

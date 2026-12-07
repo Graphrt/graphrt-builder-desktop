@@ -45,6 +45,7 @@ mod data_source;
 mod deck_map;
 mod deck_narrative_map;
 mod deck_places;
+mod deck_values;
 pub(crate) mod diff;
 mod draft_audit;
 mod dry_run;
@@ -62,6 +63,8 @@ mod eval6_tests;
 mod eval7_tests;
 #[cfg(test)]
 mod eval8_sql_tests;
+#[cfg(test)]
+mod eval8_stuck_tests;
 mod example_inputs;
 mod extract;
 mod file_inputs;
@@ -111,6 +114,7 @@ mod sql_cross_join;
 mod sql_help;
 mod step_outputs;
 pub mod stop;
+mod stuck_fixes;
 mod style_checks;
 pub mod test_run;
 #[cfg(test)]
@@ -426,7 +430,8 @@ pub(crate) async fn build_agent_in(
                 samples: attached.as_ref().map(|_| dry_run::Samples { db, paths: &request.example_files }),
             };
             let drafted = draft_until_valid(builder, messages, on_progress, "Drafting the steps", context).await;
-            let draft = explained_failure(drafted, builder, description, language).await?;
+            let draft =
+                explained_failure(drafted, builder, description, language, &attached_names(example_files)).await?;
             // A workflow document has no schedule; the job's own words can still ask for one.
             (draft, guided::schedule_in_words(description))
         }
@@ -759,7 +764,14 @@ pub(crate) async fn revise_agent_with_model(
             };
             let drafted =
                 draft_until_valid(builder, messages.clone(), on_progress, "Updating the steps", context).await;
-            let mut draft = explained_failure(drafted, builder, instruction, change_language).await?;
+            let mut draft = explained_failure(
+                drafted,
+                builder,
+                instruction,
+                change_language,
+                &attached_names(files.as_ref().map(|saved| saved.files.as_slice()).unwrap_or_default()),
+            )
+            .await?;
             // An approval or an input the message did not ask to remove is put back, once.
             let dropped = keep::dropped_without_being_asked(&kept, &draft.summary, instruction);
             if draft.answer.is_none() && !dropped.is_empty() {
@@ -1049,6 +1061,8 @@ async fn draft_until_valid(
     // problem coming back replaces that round instead of stacking a whole document and message again
     // (retest 7: eight rounds of one problem grew the request from 75 to 191 thousand characters).
     let mut last_repair: Option<(String, usize)> = None;
+    // What the app changed itself after the model returned the same problem twice, said to the person.
+    let mut stuck_notes: Vec<String> = Vec::new();
     loop {
         let check_message = if repair_attempts == 0 { "Checking the steps" } else { "Checking it again" };
         report(on_progress, BuildStage::Checking, check_message);
@@ -1085,6 +1099,8 @@ async fn draft_until_valid(
         let flow_yaml = report_output::drop_example_counters(flow_yaml);
         // A deck step whose deck has no marks and no map is checked after the run for table cells that did not change.
         let flow_yaml = deck_places::keep_guards(flow_yaml, unchanged);
+        // Values the deck has no place for (marks it never had) are the narrative's items when it writes them.
+        let flow_yaml = deck_values::point_values_at_the_narrative(flow_yaml, files);
         // The narrative of each country has a place in a deck that repeats a slide per country: the app writes that rule.
         let flow_yaml =
             deck_narrative_map::add_narrative_map(flow_yaml, files, language::text_language(job).unwrap_or(language));
@@ -1104,6 +1120,17 @@ async fn draft_until_valid(
         // A lookup on a well-known public API is proposed for trust rather than sent back:
         // the repair round made models add a question nobody asked for.
         lookup_hosts.extend(needs::well_known_lookup_hosts(&flow_yaml, trusted_hosts));
+        // A problem the model was told and did not mend is mended by the app when it can.
+        let (flow_yaml, notes) = stuck_fixes::mend_stuck(
+            flow_yaml,
+            last_repair.as_ref().map(|(problem, _)| problem.as_str()),
+            language::text_language(job).unwrap_or(language),
+        );
+        for note in notes {
+            if !stuck_notes.contains(&note) {
+                stuck_notes.push(note);
+            }
+        }
         let explanation = with_trust_proposals(live::opening_text(&reply), &lookup_hosts);
         let proposed_hosts = extract::proposed_trusted_hosts(&explanation);
         let trust = DraftTrust { trusted_hosts, proposed_hosts: &proposed_hosts, agents, columns, files };
@@ -1194,6 +1221,7 @@ async fn draft_until_valid(
             }
             Ok(summary) => {
                 let explanation = explanation_after_repairs(&live::opening_text(&first_reply), &explanation);
+                let explanation = with_app_notes(explanation, &stuck_notes);
                 let first_reply = Some(first_reply);
                 return Ok(ValidDraft { reply, first_reply, flow_yaml, summary, explanation, answer: None });
             }
@@ -1266,6 +1294,19 @@ fn with_trust_proposals(explanation: String, hosts: &[String]) -> String {
 /// Most tokens of the builder's plain-words account of a draft that stayed invalid.
 const MAX_FAILURE_EXPLANATION_TOKENS: u32 = 300;
 
+/// The names of the files the person attached, for what the builder says when it fails.
+fn attached_names(files: &[file_structure::ExampleFileInfo]) -> Vec<String> {
+    files.iter().map(|file| file.name.clone()).collect()
+}
+
+/// `explanation` followed by what the app changed itself, one sentence each.
+fn with_app_notes(explanation: String, notes: &[String]) -> String {
+    if notes.is_empty() {
+        return explanation;
+    }
+    format!("{} {}", as_sentence(&explanation), notes.join(" ")).trim().to_owned()
+}
+
 /// `drafted`, with the builder's own account added when the draft stayed invalid: what
 /// could not be done, in plain words and in the person's `language`, and a question or a
 /// suggestion that would let it work. So the chat does not end at "could not write a working
@@ -1275,11 +1316,12 @@ async fn explained_failure(
     builder: &BuilderModel,
     request: &str,
     language: language::Language,
+    attached: &[String],
 ) -> AppResult<ValidDraft> {
     let Err(AppError::DraftNotValid { problem, explanation: None }) = drafted else { return drafted };
     let messages = vec![
         Message::system(prompt::FAILURE_EXPLANATION_ROLE),
-        Message::user(prompt::failure_explanation_request(request, &problem, language)),
+        Message::user(prompt::failure_explanation_request(request, &problem, language, attached)),
     ];
     let request =
         ChatRequest::new(builder.choice.name.clone(), messages).with_max_tokens(MAX_FAILURE_EXPLANATION_TOKENS);
