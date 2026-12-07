@@ -91,9 +91,13 @@ fn code_sentence(codes: &[String], language: Language) -> String {
     let list = codes.join(", ");
     match language {
         Language::Indonesian => {
-            format!("Beri tiap entri `code`: kode dek untuk entri itu ({list}), kosongkan bila tidak ada yang cocok.")
+            format!(
+                "Beri tiap entri `code`: kode dek untuk entri itu ({list}). Hanya entri satu negara utuh yang memakai kode, persis seperti tertulis di sini; entri segmen, total, atau merek yang tidak punya slide di dek diberi `code` kosong."
+            )
         }
-        _ => format!("Give each entry a `code`: the deck's code for it ({list}), left empty when none of them fits."),
+        _ => format!(
+            "Give each entry a `code`: the deck's code for it ({list}). Only the entry of a whole country gets one, exactly as written here; an entry about a segment, a total or a brand the deck has no slide for gets an empty `code`."
+        ),
     }
 }
 
@@ -129,7 +133,10 @@ fn tell_narrative(nodes: &mut [Json], narrative: &str, family: &Family, language
         }
     }
     let told = step.get("prompt_template").map(Json::to_string).unwrap_or_default().to_lowercase();
-    if !CODE_MARKERS.iter().any(|marker| told.contains(marker)) {
+    // A model that rewrites the prompt in a revision keeps the idea and drops the list of codes: told
+    // only when the codes themselves are in the prompt.
+    let listed = told.contains(&family.codes.join(", ").to_lowercase());
+    if !listed || !CODE_MARKERS.iter().any(|marker| told.contains(marker)) {
         let line = code_sentence(&family.codes, language);
         if let Some(messages) = step.get_mut("prompt_template").and_then(Json::as_array_mut) {
             match messages.iter_mut().rev().find(|message| message.get("role").and_then(Json::as_str) == Some("user")) {
@@ -156,25 +163,36 @@ pub(super) fn add_narrative_map(flow_yaml: String, files: &[ExampleFileInfo], la
     for step in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some(FILL)) {
         let has_map = step.get("map").is_some_and(|map| !map.is_null() && map.as_str() != Some(""));
         let Some(id) = step.get("id").and_then(Json::as_str) else { continue };
-        if has_map {
-            continue;
-        }
         let Some(deck) = deck_of(step, nodes, files) else { continue };
         if !deck.deck_marks.as_ref().is_some_and(Vec::is_empty) {
             continue;
         }
         let Some(family) = deck.deck_facts.as_ref().and_then(family_of) else { continue };
         let Some((narrative, items)) = narrative_items(step) else { continue };
-        plans.push((id.to_owned(), map_of(&family, &items), narrative, family));
+        let map = map_of(&family, &items);
+        // A map the app wrote stays, and its narrative is told the codes again (a revision may drop them);
+        // a map the model or the person wrote is theirs.
+        if has_map && step.get("map") != Some(&map) {
+            continue;
+        }
+        plans.push((id.to_owned(), map, narrative, family));
     }
     let mut added = 0;
     for (id, map, narrative, family) in plans {
+        let before =
+            nodes.iter().find(|node| node.get("id").and_then(Json::as_str) == Some(narrative.as_str())).cloned();
         if !tell_narrative(nodes, &narrative, &family, language) {
             continue;
         }
+        let told = before
+            != nodes.iter().find(|node| node.get("id").and_then(Json::as_str) == Some(narrative.as_str())).cloned();
         if let Some(step) = nodes.iter_mut().find(|node| node.get("id").and_then(Json::as_str) == Some(id.as_str())) {
-            step["map"] = map;
-            added += 1;
+            if step.get("map") != Some(&map) {
+                step["map"] = map;
+                added += 1;
+            } else if told {
+                added += 1;
+            }
         }
     }
     if added == 0 {

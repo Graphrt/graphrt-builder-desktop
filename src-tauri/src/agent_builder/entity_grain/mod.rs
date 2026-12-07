@@ -9,6 +9,7 @@
 //! per country that has no country key is sent back: split it by country, or tell the model it is
 //! for the overall summary only.
 
+use regex::Regex;
 use serde_json::Value as Json;
 
 use super::cross_source::entries;
@@ -50,19 +51,12 @@ pub(super) fn fact_without_the_entry_key(flow_yaml: &str) -> Option<String> {
     let nodes = document.pointer("/graph/nodes")?.as_array()?;
     let mut problems = Vec::new();
     for model in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("llm")) {
-        let Some(entities) = model.pointer("/grounding/attribution/entities").and_then(Json::as_array) else {
-            continue;
-        };
         let prompt = prompt_text(model);
-        for entity in entities {
-            let Some(label) = entity.get("label").and_then(Json::as_str) else { continue };
-            let Some(from) = entity.get("from").and_then(Json::as_array) else { continue };
-            let path: Vec<&str> = from.iter().filter_map(Json::as_str).collect();
-            // [step, data, value, key]: the step whose SQL builds the facts, and the fact of the entities.
-            let [step_id, "data", "value", entity_fact] = path.as_slice() else { continue };
-            let Some(facts) = facts_of(nodes, step_id) else { continue };
-            let grain = grain_words(label);
-            let Some(entity_fields) = facts.iter().find(|(key, _)| key == entity_fact).map(|(_, fields)| fields) else {
+        for (label, step_id, entity_fact) in entity_facts(model, nodes, &prompt) {
+            let Some(facts) = facts_of(nodes, &step_id) else { continue };
+            let grain = grain_words(&label);
+            let Some(entity_fields) = facts.iter().find(|(key, _)| *key == entity_fact).map(|(_, fields)| fields)
+            else {
                 continue;
             };
             // Only when the entity fact has the key itself: otherwise the grain is not known.
@@ -70,7 +64,7 @@ pub(super) fn fact_without_the_entry_key(flow_yaml: &str) -> Option<String> {
                 continue;
             }
             for (key, fields) in &facts {
-                if key == entity_fact || fields.is_empty() || !is_told(&prompt, key) {
+                if *key == entity_fact || fields.is_empty() || !is_told(&prompt, key) {
                     continue;
                 }
                 if fields.iter().any(|field| grain.contains(&field.to_lowercase())) || meant_for_the_whole(&prompt, key)
@@ -91,6 +85,45 @@ pub(super) fn fact_without_the_entry_key(flow_yaml: &str) -> Option<String> {
     }
     problems.dedup();
     (!problems.is_empty()).then(|| problems.join("; "))
+}
+
+/// The facts a model step writes its entries from: `(label, step, fact)` for each entity of its
+/// attribution; a step with no attribution that is told "one entry for each country" and a list
+/// with a country key is read as an entry per country too (a retest wrote segment counts by
+/// segment only under each country, with no attribution to tell the grain).
+fn entity_facts(model: &Json, nodes: &[Json], prompt: &str) -> Vec<(String, String, String)> {
+    let mut found = Vec::new();
+    for entity in model.pointer("/grounding/attribution/entities").and_then(Json::as_array).into_iter().flatten() {
+        let Some(label) = entity.get("label").and_then(Json::as_str) else { continue };
+        let Some(from) = entity.get("from").and_then(Json::as_array) else { continue };
+        let path: Vec<&str> = from.iter().filter_map(Json::as_str).collect();
+        // [step, data, value, key]: the step whose SQL builds the facts, and the fact of the entities.
+        if let [step_id, "data", "value", entity_fact] = path.as_slice() {
+            found.push((label.to_owned(), (*step_id).to_owned(), (*entity_fact).to_owned()));
+        }
+    }
+    if !found.is_empty() {
+        return found;
+    }
+    let Ok(per_entry) = Regex::new(r"\b(?:each|every|per|tiap|setiap)\s+(?:country|negara|market)\b") else {
+        return found;
+    };
+    if !per_entry.is_match(prompt) {
+        return found;
+    }
+    let Ok(reads) = Regex::new(r"\{\{#(\w+)\.data\.value\.(\w+)#\}\}") else { return found };
+    let grain = grain_words("country");
+    for capture in reads.captures_iter(prompt) {
+        let (step_id, key) = (&capture[1], &capture[2]);
+        let has_key = facts_of(nodes, step_id).is_some_and(|facts| {
+            facts.iter().any(|(fact, fields)| fact == key && fields.iter().any(|f| grain.contains(&f.to_lowercase())))
+        });
+        let entry = ("country".to_owned(), step_id.to_owned(), key.to_owned());
+        if has_key && !found.contains(&entry) {
+            found.push(entry);
+        }
+    }
+    found
 }
 
 /// The text the model is told: every message of its prompt.

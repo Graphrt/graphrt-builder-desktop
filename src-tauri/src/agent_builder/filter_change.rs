@@ -69,6 +69,9 @@ pub(super) async fn check(
             return Some(problem);
         }
     }
+    // A rule that tests a value of the facts (`country == 'Vietnam'`) must name a value the data has too.
+    let old = merged(old, before.map(rule_literals).unwrap_or_default());
+    let new = merged(new, rule_literals(after));
     let fresh: Vec<Restriction> = new
         .iter()
         .filter_map(|restriction| {
@@ -88,6 +91,71 @@ pub(super) async fn check(
     let names: Vec<String> = files.iter().map(|file| file.name.clone()).collect();
     let paths = paths.to_vec();
     tokio::task::spawn_blocking(move || unknown_values(&fresh, &names, &paths)).await.ok().flatten()
+}
+
+/// The restrictions of `first` and `second` in one list, per column (any case).
+fn merged(first: Vec<Restriction>, second: Vec<Restriction>) -> Vec<Restriction> {
+    let mut all = first;
+    for restriction in second {
+        match all.iter_mut().find(|known| known.column.eq_ignore_ascii_case(&restriction.column)) {
+            Some(known) => {
+                for value in restriction.values {
+                    if !known.values.contains(&value) {
+                        known.values.push(value);
+                    }
+                }
+            }
+            None => all.push(restriction),
+        }
+    }
+    all
+}
+
+/// The values the rules of every `rule-check` step compare a field of the facts with:
+/// `selectattr('country', 'equalto', 'Vietnam')`, `country == 'Vietnam'` and `['country'] == 'Vietnam'`.
+/// A model wrote the name of a country in a rule where the data holds codes, and the run stopped on
+/// a rule that could never be true.
+fn rule_literals(flow_yaml: &str) -> Vec<Restriction> {
+    let Ok(document) = serde_saphyr::from_str::<Json>(flow_yaml) else { return Vec::new() };
+    let Some(nodes) = document.pointer("/graph/nodes").and_then(Json::as_array) else { return Vec::new() };
+    let Ok(pattern) = Regex::new(
+        r#"selectattr\(\s*['"](\w+)['"]\s*,\s*['"](?:equalto|eq|==)['"]\s*,\s*['"]([^'"]+)['"]\s*\)|(?:\.|\[\s*['"])(\w+)(?:['"]\s*\])?\s*==\s*['"]([^'"]+)['"]"#,
+    ) else {
+        return Vec::new();
+    };
+    let mut found: Vec<Restriction> = Vec::new();
+    for node in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("rule-check")) {
+        let Some(rules) = node.get("rules").and_then(Json::as_array) else { continue };
+        for rule in rules {
+            for field in ["when", "for_each"] {
+                let Some(text) = rule.get(field).and_then(Json::as_str) else { continue };
+                for capture in pattern.captures_iter(text) {
+                    let (column, value) = match (capture.get(1), capture.get(3)) {
+                        (Some(column), _) => (column.as_str(), &capture[2]),
+                        (None, Some(column)) => (column.as_str(), &capture[4]),
+                        (None, None) => continue,
+                    };
+                    found.push(Restriction { column: column.to_owned(), values: vec![value.to_owned()] });
+                }
+            }
+        }
+    }
+    // A name the SQL itself writes as a literal (`CASE WHEN Country = 'VN' THEN 'Vietnam'`) is a value of the facts.
+    let sql: String = nodes
+        .iter()
+        .filter(|node| node.get("type").and_then(Json::as_str) == Some("duckdb.query"))
+        .flat_map(|node| {
+            let queries = node.get("queries").and_then(Json::as_array).into_iter().flatten();
+            node.get("sql").and_then(Json::as_str).into_iter().chain(queries.filter_map(|q| q.get("sql")?.as_str()))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .to_lowercase();
+    for restriction in &mut found {
+        restriction.values.retain(|value| !sql.contains(&format!("'{}'", value.to_lowercase())));
+    }
+    found.retain(|restriction| !restriction.values.is_empty());
+    merged(Vec::new(), found)
 }
 
 /// Whether no `duckdb.query` step of `flow_yaml` limits a column to a list of values: everything
@@ -336,6 +404,41 @@ mod tests {
         assert_eq!(narrowing(&old, &new, "Make it for Vietnam"), None, "not an addition");
         let replaced = restrictions(&flow("SELECT 1 FROM tx WHERE Country IN ('ID')"));
         assert_eq!(narrowing(&replaced, &new, "Replace Indonesia with Vietnam"), None);
+    }
+
+    fn rule_flow(when: &str, sql: &str) -> String {
+        format!(
+            "graph:\n  nodes:\n    - id: numbers\n      type: duckdb.query\n      sql: |-\n        {sql}\n    - id: gate\n      type: rule-check\n      rules:\n        - id: r\n          severity: error\n          when: >-\n            {when}\n"
+        )
+    }
+
+    #[test]
+    fn rule_literals_are_read_in_the_three_spellings_and_a_value_the_sql_writes_is_not_one() {
+        let when = "facts.countries | selectattr('country', 'equalto', 'Vietnam') | list | length == 0";
+        let read = |flow: &str| rule_literals(flow).into_iter().map(|r| (r.column, r.values)).collect::<Vec<_>>();
+        assert_eq!(read(&rule_flow(when, "SELECT 1")), vec![("country".to_owned(), vec!["Vietnam".to_owned()])]);
+        assert_eq!(
+            read(&rule_flow("facts.country == 'Vietnam'", "SELECT 1")),
+            vec![("country".to_owned(), vec!["Vietnam".to_owned()])]
+        );
+        assert_eq!(
+            read(&rule_flow("facts['country'] == \"Vietnam\"", "SELECT 1")),
+            vec![("country".to_owned(), vec!["Vietnam".to_owned()])]
+        );
+        let named = "SELECT CASE WHEN Country = 'VN' THEN 'Vietnam' END AS country FROM tx";
+        assert!(read(&rule_flow(when, named)).is_empty(), "the SQL writes the name itself");
+    }
+
+    #[tokio::test]
+    async fn a_rule_that_looks_for_a_country_name_where_the_column_has_codes_is_sent_back() {
+        let (_dir, paths, files) = csv_dir("PH,1\nVN,3");
+        let when = "facts.countries | selectattr('country', 'equalto', 'Vietnam') | list | length == 0";
+        let after = rule_flow(when, "SELECT Country AS country FROM tx GROUP BY Country");
+        let problem = check(&after, None, None, &files, &paths).await.unwrap();
+        assert!(problem.contains("`Vietnam` is not a value of the column `country`"), "{problem}");
+        assert!(problem.contains("compare with `'VN'`"), "{problem}");
+        let right = after.replace("'Vietnam'", "'VN'");
+        assert_eq!(check(&right, None, None, &files, &paths).await, None);
     }
 
     fn csv_dir(country: &str) -> (tempfile::TempDir, Vec<String>, Vec<ExampleFileInfo>) {

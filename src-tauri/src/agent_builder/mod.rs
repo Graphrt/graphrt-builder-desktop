@@ -89,6 +89,8 @@ mod leaked_text;
 mod live;
 #[cfg(test)]
 mod live_eval;
+#[cfg(test)]
+mod loop1_tests;
 pub(crate) mod model_choice;
 mod narrative_lines;
 mod needs;
