@@ -269,6 +269,7 @@ export const webHost: Host = {
     teamServerSettings: false,
     localDataFolder: false,
     knowledgeBases: false,
+    teamCollaboration: true,
   },
 
   async invoke<Result>(command: string, commandArguments?: Record<string, unknown>): Promise<Result> {

@@ -50,6 +50,12 @@ export interface HostCapabilities {
   localDataFolder: boolean
   /** Knowledge bases (files, folders and websites agents look things up in). Studio adds them in phase 2. */
   knowledgeBases: boolean
+  /**
+   * Who did what with the team's agents: the team's activity, who started a run, comments on runs.
+   * Studio only; a person alone on this computer has no team. Needs the server to answer the
+   * commands of docs/business-view.md, and shows nothing when it does not.
+   */
+  teamCollaboration: boolean
 }
 
 /** The name of one capability. */
