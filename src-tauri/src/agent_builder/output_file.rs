@@ -56,6 +56,13 @@ fn makes_a_file(flow_yaml: &str) -> bool {
     })
 }
 
+/// Whether a question already asks about the file the person wanted (its format or where it goes).
+pub(super) fn asks_about_the_file(question: &str) -> bool {
+    let lowered = question.to_lowercase();
+    let names_file = ["file", "berkas", "dokumen", "document"].iter().any(|word| lowered.contains(word));
+    names_file && ["excel", "pdf", "csv", "format", "folder"].iter().any(|word| lowered.contains(word))
+}
+
 /// The question to add to the reply: the request asks for a file and nothing in the draft makes one.
 pub(super) fn question(request: &str, flow_yaml: &str, language: Language) -> Option<String> {
     if !asks_for_a_file(request) || makes_a_file(flow_yaml) {
@@ -73,6 +80,15 @@ pub(super) fn question(request: &str, flow_yaml: &str, language: Language) -> Op
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_question_the_builder_asked_about_the_file_is_not_asked_again() {
+        assert!(super::asks_about_the_file(
+            "Apakah Anda juga ingin file temuan pengecekan angka terpisah sebagai Excel/PDF?"
+        ));
+        assert!(super::asks_about_the_file("Which format should the file have?"));
+        assert!(!super::asks_about_the_file("Which channel should send the deck: email or WhatsApp?"));
+    }
+
     use super::*;
 
     const P1_REQUEST: &str = "Hasil akhirnya deck PowerPoint dengan layout sama kayak deck bulan lalu, plus file \

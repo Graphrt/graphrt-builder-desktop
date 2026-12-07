@@ -159,6 +159,21 @@ pub(super) fn add_narrative_map(flow_yaml: String, files: &[ExampleFileInfo], la
     else {
         return flow_yaml;
     };
+    // A map whose slide rule says no `match` fills nothing (the plugin refuses it: "slides[0].match must be a
+    // mapping"): it goes, and the app writes its own for a deck it knows.
+    let mut unmatched = 0;
+    for step in nodes.iter_mut().filter(|node| node.get("type").and_then(Json::as_str) == Some(FILL)) {
+        let without_match = step
+            .pointer("/map/slides")
+            .and_then(Json::as_array)
+            .is_some_and(|slides| slides.iter().any(|slide| !slide.get("match").is_some_and(Json::is_object)));
+        if without_match {
+            if let Some(fields) = step.as_object_mut() {
+                fields.remove("map");
+                unmatched += 1;
+            }
+        }
+    }
     let mut plans: Vec<(String, Json, String, Family)> = Vec::new();
     for step in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some(FILL)) {
         let has_map = step.get("map").is_some_and(|map| !map.is_null() && map.as_str() != Some(""));
@@ -196,7 +211,7 @@ pub(super) fn add_narrative_map(flow_yaml: String, files: &[ExampleFileInfo], la
             }
         }
     }
-    if added == 0 {
+    if added == 0 && unmatched == 0 {
         return flow_yaml;
     }
     match serde_saphyr::to_string(&Json::Object(document)) {

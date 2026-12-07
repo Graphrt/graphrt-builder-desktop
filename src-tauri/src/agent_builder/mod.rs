@@ -559,7 +559,10 @@ pub(crate) async fn build_agent_in(
         .unwrap_or_default();
     questions.splice(0..0, deck_questions);
     // A file the person asked for that the agent does not make is asked about, not left unsaid.
-    questions.extend(output_file::question(description, &agent.flow_yaml, language));
+    // (once: not again when the builder asked about that file in its own words)
+    if !questions.iter().any(|question| output_file::asks_about_the_file(question)) {
+        questions.extend(output_file::question(description, &agent.flow_yaml, language));
+    }
     questions.truncate(MAX_CHAT_QUESTIONS);
     let explanation = extract::with_questions(&explanation, &questions);
     let explanation = data_source::with_opening_line(&explanation, data_source::opening_line(source, language));
