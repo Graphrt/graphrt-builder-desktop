@@ -1,27 +1,22 @@
 //! The ways the router can say "not now" with HTTP 402, and what the person is told.
 //!
-//! `insufficient_credit` (and `trial_hold_limit_exceeded`, the per request limit of the free
-//! credit): the wallet cannot pay for the step. `confirm_required`: the step is expensive compared
-//! with the balance, and the router wants a yes first (the person confirms, the next request
-//! carries `x-graphrt-confirm: true`).
+//! The router starts every error message with its code word and `": "`
+//! (`insufficient_credit: not enough credit for this request`, see the router's `docs/errors.md`),
+//! because graphrt-llm turns a 402 into a plain `BadRequest` that keeps only `error.message`.
+//! The refusal is read from that word, not from the sentence after it, so the sentence can change.
 //!
-//! The router puts the code word in `error.code`, but graphrt-llm turns a 402 into a plain
-//! `BadRequest` that keeps only `error.message`. So the refusal is read from the message: the code
-//! word when it is there, else the router's own fixed sentences (`ROUTER_PHRASES`, copied from the
-//! router source). A router that starts its messages with the code word keeps working.
+//! - `insufficient_credit`, `trial_hold_limit_exceeded`: the wallet (or the free credit's per
+//!   request limit) cannot pay for the step: top up, or use your own key.
+//! - `member_cap_exceeded`: the team owner's monthly limit for this member is reached: topping up
+//!   does not help, the owner decides.
+//! - `confirm_required`: the step is expensive compared with the balance, and the router wants a
+//!   yes first. The person confirms and the next request carries `x-graphrt-confirm`.
 
 use graphrt_llm::LlmError;
 use serde::Serialize;
 
 /// Longest router message kept for the "details" line.
 const MAX_DETAIL_CHARS: usize = 500;
-
-/// What the router says (or its code word) when it wants a yes first.
-const CONFIRM_PHRASES: [&str; 2] = ["confirm_required", "send it again with x-graphrt-confirm"];
-/// What the router says (or its code words) when the balance, or the free credit's per request
-/// limit, does not cover the step.
-const INSUFFICIENT_PHRASES: [&str; 3] =
-    ["insufficient_credit", "not enough credit for this request", "per request limit of the free credit"];
 
 /// Why the router refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -31,14 +26,27 @@ pub enum RefusalKind {
     InsufficientCredit,
     /// The step is expensive for this balance: ask first.
     ConfirmRequired,
+    /// The team owner's monthly limit for this member is reached.
+    MemberCapExceeded,
 }
 
 impl RefusalKind {
-    /// The router's code word, also sent to the frontend as `details.reason`.
+    /// The code word sent to the frontend as `details.reason`.
     pub fn code(self) -> &'static str {
         match self {
             Self::InsufficientCredit => "insufficient_credit",
             Self::ConfirmRequired => "confirm_required",
+            Self::MemberCapExceeded => "member_cap_exceeded",
+        }
+    }
+
+    /// The kind a router code word means, if it is a credit refusal.
+    fn from_code_word(word: &str) -> Option<Self> {
+        match word {
+            "insufficient_credit" | "trial_hold_limit_exceeded" => Some(Self::InsufficientCredit),
+            "confirm_required" => Some(Self::ConfirmRequired),
+            "member_cap_exceeded" => Some(Self::MemberCapExceeded),
+            _ => None,
         }
     }
 }
@@ -48,6 +56,9 @@ impl RefusalKind {
 pub struct CreditRefusal {
     pub kind: RefusalKind,
     pub detail: String,
+    /// The router's one time `confirm_token` of a `confirm_required`, when the message carried it
+    /// (`confirm_token=<token>` at its end); sent back in `x-graphrt-confirm` once the person agrees.
+    pub confirm_token: Option<String>,
 }
 
 impl CreditRefusal {
@@ -59,18 +70,21 @@ impl CreditRefusal {
         }
     }
 
-    /// The refusal a router message says, if it names one of the two codes.
+    /// The refusal a router message says, if it starts with one of the credit code words.
     pub fn from_message(message: &str) -> Option<Self> {
-        let lowered = message.to_ascii_lowercase();
-        let says = |words: &[&str]| words.iter().any(|word| lowered.contains(word));
-        let kind = if says(&CONFIRM_PHRASES) {
-            RefusalKind::ConfirmRequired
-        } else if says(&INSUFFICIENT_PHRASES) {
-            RefusalKind::InsufficientCredit
-        } else {
-            return None;
-        };
-        let detail: String = message.trim().chars().take(MAX_DETAIL_CHARS).collect();
-        Some(Self { kind, detail })
+        let message = message.trim();
+        let word = message.split(':').next().unwrap_or_default().trim();
+        let kind = RefusalKind::from_code_word(word)?;
+        let detail: String = message.chars().take(MAX_DETAIL_CHARS).collect();
+        let confirm_token = (kind == RefusalKind::ConfirmRequired).then(|| confirm_token_in(message)).flatten();
+        Some(Self { kind, detail, confirm_token })
     }
+}
+
+/// The `confirm_token=<token>` the router puts at the end of a `confirm_required` message
+/// (`confirm_required: <sentence> confirm_token=<token>`): the last such word, up to the next space.
+fn confirm_token_in(message: &str) -> Option<String> {
+    let (_, rest) = message.rsplit_once("confirm_token=")?;
+    let token = rest.split_whitespace().next()?;
+    (token.len() <= 512 && token.bytes().all(|byte| byte.is_ascii_graphic())).then(|| token.to_owned())
 }

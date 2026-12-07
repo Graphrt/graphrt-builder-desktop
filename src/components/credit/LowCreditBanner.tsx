@@ -5,9 +5,9 @@ import { describeError } from '@/lib/agentDisplay'
 import { formatCredits } from '@/lib/credit'
 import { messages } from '@/i18n'
 
-/** Whether the banner is due: the router says the balance is low, or nothing is left. */
+/** Whether the banner is due: the balance is low, or nothing is left, for someone who can spend it. */
 export function isCreditLow(balance: CreditBalance | null): balance is CreditBalance {
-  return balance !== null && (balance.low || balance.credits <= 0)
+  return balance !== null && balance.canUse && (balance.low || balance.credits <= 0)
 }
 
 /**

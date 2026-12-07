@@ -11,18 +11,22 @@ export interface CreditBalance {
   topUpUrl: string | null
   /** The wallet is the team's (Graphrt Studio) rather than the person's own. */
   isTeamWallet: boolean
+  /** The person may spend this wallet. False for a viewer of a team, who only sees the balance. */
+  canUse: boolean
+  /** The free credit of a personal wallet: unclaimed, active, used_up or expired. */
+  trialStatus: string | null
 }
 
 /**
- * "Connect" on the Graphrt Credit card: the backend checks the token with the router (no model call, no
- * credit spent) and saves it (OS credential store) only when the router accepts it.
+ * "Connect" on the Graphrt Credit card: the backend asks the router for the wallet with the token (no model call, no
+ * credit spent) and saves the token (OS credential store) only when the router accepts it.
  *
  * @param token - The Graphrt token (string)
  * @param routerUrl - Another router's https address, or null for the public one (string | null)
- * @returns The balance of the wallet, or null when the router has no wallet call to ask (Promise<CreditBalance | null>)
+ * @returns The balance of the wallet (Promise<CreditBalance>)
  * @throws BackendError - `invalid_input` for an empty token or an address that is not https, `credentials` when the router does not accept the token, `model` when it cannot be reached
  */
-export function connectGraphrtCredit(token: string, routerUrl: string | null): Promise<CreditBalance | null> {
+export function connectGraphrtCredit(token: string, routerUrl: string | null): Promise<CreditBalance> {
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleGraphrtCredit.connect(token, routerUrl)
   return callBackend('connect_graphrt_credit', { token, routerUrl })
 }
@@ -38,10 +42,13 @@ export function getGraphrtCreditBalance(): Promise<CreditBalance | null> {
   return callBackend('get_graphrt_credit_balance')
 }
 
-/** The person agreed to the expensive step the router asked about: the next request says so. */
-export function confirmGraphrtCreditStep(): Promise<void> {
+/**
+ * The person agreed to the expensive step the router asked about: the next request of this person says
+ * so, with the router's one time confirm token when the refusal carried one.
+ */
+export function confirmGraphrtCreditStep(confirmToken: string | null = null): Promise<void> {
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleGraphrtCredit.confirm()
-  return callBackend('confirm_graphrt_credit_step')
+  return callBackend('confirm_graphrt_credit_step', { confirmToken })
 }
 
 /**

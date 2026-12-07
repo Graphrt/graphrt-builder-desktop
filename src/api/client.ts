@@ -88,12 +88,14 @@ export interface OnlineSwitchFailedDetails {
 }
 
 /** Why Graphrt Credit refused a model call (the router's 402 codes). */
-export type CreditRequiredReason = 'insufficient_credit' | 'confirm_required'
+export type CreditRequiredReason = 'insufficient_credit' | 'confirm_required' | 'member_cap_exceeded'
 
 /** `credit_required`: why, and the router's own words (the estimate and balance, when it gave them). */
 export interface CreditRequiredDetails {
   reason: CreditRequiredReason
   detail: string
+  /** The router's one time token for a `confirm_required`, when it gave one. */
+  confirmToken?: string | null
 }
 
 /** Structured data per error code; codes not listed carry none. */

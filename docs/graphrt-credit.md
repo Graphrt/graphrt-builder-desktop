@@ -24,53 +24,76 @@ they are and never go through the router.
 
 ## What the router does (checked against its published API)
 
-Checked on 2026-12-07 against `docs/router-api.openapi.yaml` and the source of Graphrt/graphrt-router
-`main` (phases 3 and 4), and the billing HTTP layer in Graphrt/graphrt-billing.
+Checked on 2026-12-07 against `docs/router-api.openapi.yaml`, `docs/errors.md` and `docs/tools.md` of
+Graphrt/graphrt-router `main` (router #6 and #7) and the billing contract. Router and billing were not deployed
+yet: the tests run against a fake router that answers in the documented shapes. No real model is called.
 
 Base URL: `GRAPHRT_ROUTER_URL` env / the `graphrt_router_url` setting / `https://api.graphrt.com/v1`.
 `https://` only (plain `http://` to this computer for tests). Nothing is active without a token: the
 `graphrt` key in the credential store (set with the card, or `set_api_key` in Studio).
 
-`POST {base}/chat/completions` (OpenAI format, streaming), model name `graphrt-auto`. Headers:
+### Who pays
 
-| Header | Value |
+The token decides, and the router checks it (`GET /v1/me` of collab for a person's token):
+
+- A person's own token is their collab access token (`gca1....`). The router takes the account and the roles
+  from collab, so the app sends no account and no actor. A team wallet is chosen with `x-graphrt-team`
+  (`GRAPHRT_ROUTER_TEAM_ID` / `graphrt_router_team_id`); the router refuses a non member (404 `team_not_found`)
+  and a viewer (403 `viewer_cannot_call_models`).
+- A service token is for a team server (Studio). The server names whose credit: `x-graphrt-team` with
+  `x-graphrt-actor` (the member who pressed the button, set with `graphrt_credit::with_actor`), or
+  `x-graphrt-user` (`GRAPHRT_ROUTER_USER_ID` / `graphrt_router_user_id`) for a personal wallet.
+
+### Model requests
+
+`POST {base}/chat/completions` (OpenAI format, streaming), model name `graphrt-auto`. Other headers:
+`x-graphrt-task: extract` for a structured (JSON) answer, none otherwise, and `x-graphrt-confirm` (below).
+Tool calls are served in full (tools, `tool_choice`, `parallel_tool_calls`, `role: tool`, streamed calls), so
+agents and the builder can run on credit. A Gemini call id `gm_<uuid>.<signature>` carries the signature the
+next turn needs: it is returned unchanged (graphrt-llm does). Images are still refused (400
+`unsupported_content`).
+
+### Errors
+
+`error.message` starts with the code word and `": "` (`insufficient_credit: not enough credit for this
+request`), and graphrt-llm keeps only the message, so the refusals are recognized by that word
+(`graphrt_credit/refusal.rs`), never by the sentence:
+
+| Code word | The person sees |
 | --- | --- |
-| `Authorization` | `Bearer <token>` |
-| `x-graphrt-team` | the team wallet (`GRAPHRT_ROUTER_TEAM_ID` / `graphrt_router_team_id`). Needs `x-graphrt-actor`, else `400 actor_required` |
-| `x-graphrt-actor` | the member who pressed the button (Studio wraps the request in `graphrt_credit::with_actor`) |
-| `x-graphrt-user` | the account of the personal wallet (`GRAPHRT_ROUTER_USER_ID` / `graphrt_router_user_id`), sent only when no team is set. The router refuses a request with neither a team nor a user (`400`) |
-| `x-graphrt-task` | `extract` for a structured (JSON) answer; none otherwise. The router reads it only for `graphrt-auto` |
-| `x-graphrt-confirm` | `true`, once, after the person confirmed a `confirm_required` |
+| `insufficient_credit`, `trial_hold_limit_exceeded` | "not enough credit": Top up, or use my own key |
+| `member_cap_exceeded` | the team owner's monthly limit for this member is reached: ask an owner (no top up) |
+| `confirm_required` | "this step will use a lot of credit": Yes / Cancel |
 
-A refusal is `402` with `{"error": {"message", "type": "billing_error", "code", ...}}`, `code` being
-`insufficient_credit` (also `resumable`, `requested_micro`, `available_micro`), `trial_hold_limit_exceeded`
-(the per request limit of the free credit) or `confirm_required` (`estimate_micro`, `balance_micro`,
-`threshold_pct`). graphrt-llm keeps only `error.message`, and the router's message does not repeat the code
-(`not enough credit for this request`, `... send it again with x-graphrt-confirm: true to go ahead`), so the
-client recognizes the router's fixed sentences as well as the code words (`graphrt_credit/refusal.rs`).
-The message is shown to the person under the dialog.
+Every other code word (`billing_unavailable`, `viewer_cannot_call_models`, ...) is shown as the router's own
+message.
 
-A successful answer carries `x-graphrt-balance` (micro credits) when a meter charges. graphrt-llm does not
-hand response headers to the app, so the app does not read it yet.
+### Confirming an expensive step
 
-**There is no wallet call.** The router serves `POST /v1/chat/completions` and `GET /healthz` only; the
-billing service has `GET /v1/wallets/{id}/balance`, but for the router's service token. So:
+`402 confirm_required` carries a one time `confirm_token`, signed and bound to the wallet, the member and the
+request; the same request goes again with `x-graphrt-confirm: <confirm_token>`. The router ends the 402 message
+with ` confirm_token=<token>` (graphrt-llm keeps only `error.message`), the app reads the token from there, and
+sends it back once the person agrees. The confirmation is kept per token **and per member** (the member of the
+current `with_actor`), so on a team server one person's "yes" never confirms another member's step. A message
+without a token (an older router) is confirmed with `x-graphrt-confirm: true`, which the router accepts unless
+it runs with `ROUTER_CONFIRM_REQUIRE_TOKEN=1`.
 
-- Connecting checks the token with an empty chat request (`401` = wrong token, `400 invalid_body` = good
-  token; no model call, nothing charged), then saves it.
-- The balance is read from `GET {base}/me/wallets` (`{ "wallets": [ { "owner_kind", "owner_ref",
-  "balance_micro", "low_balance", "top_up_url" } ] }`, 1 credit = Rp 1 = 1.000.000 micro) **when a router or
-  accounts service serves it**. A `404` means "no balance to show": the card says the balance is not
-  available, there is no low-credit banner and no Top up button (the page comes with the wallet answer).
+### The wallet
+
+`GET {base}/wallet` with the token (and the team header for a team): `{ account_id, personal: Wallet | null,
+team: { team_id, role, can_use, can_top_up, wallet: Wallet } | null }`, `Wallet = { available_micro, paid_micro,
+trial_micro, held_micro, trial: { status } (personal), low_balance (team) }`. 1 credit = Rp 1 = 1.000.000 micro.
+Connecting asks for it (a `401` is a wrong token) before it saves the token. The card shows the team's wallet
+when a team id is set, else the person's; a viewer sees the balance but `can_use` is false (no warning, a note
+that only operators and owners spend it); the free credit state is passed on. A personal wallet has no low
+level of its own: under 2.000 credits counts as low. The router says nowhere to top up: the page is
+configured (`GRAPHRT_TOP_UP_URL` / `graphrt_top_up_url`, https) and the button shows when it is set and the
+person may top up (`can_top_up`).
 
 ## Not done yet
 
-- **Tool calls.** The router answers `400 unsupported_feature` ("tool calling is not supported yet") to a
-  request with tools, and images and `tool` messages too. Agents and the builder use tools, so with credit
-  as the default model they fail on this router until it serves tools.
-- A balance, a low-credit warning and a top up page from the real router (needs a wallet call or reading
-  `x-graphrt-balance`).
-- A personal wallet needs an account id (`x-graphrt-user`): the router trusts the owner headers of its
-  service token, so a person's own Desktop token awaits accounts (router/billing phase 8).
-- Pausing a run when the credit ends (`resumable`), a per-run `x-graphrt-run-id`, and Graphrt Credit in
-  agents that are put online (needs a token per agent).
+- Reading the balance from the `x-graphrt-balance` header of an answer (graphrt-llm does not hand out headers).
+- Signing in to collab from the card to get a person's token (today
+  it is pasted).
+- Pausing a run when the credit ends (`resumable`), a per-run `x-graphrt-run-id`, and Graphrt Credit in agents
+  that are put online (needs a token per agent).
