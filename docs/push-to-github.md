@@ -62,8 +62,7 @@ The rule of both hosts: **nobody types a GitHub password or a personal access to
   `pull_requests: write` for the pull request). Asking for fewer permissions than the App has is
   allowed, so import stays read-only in practice, and the team connects GitHub once. The price is that
   the consent screen on GitHub now says "read and write", so the App page and the Studio screen say
-  why. A separate second App would keep the import consent read-only but make every team connect twice;
-  it is a single-sentence change on the server if the owner prefers it (see *Decision for the owner*).
+  why. The owner decided on one App for both (2026-12-07).
 
 ### Option left out: OAuth device flow on the desktop
 
@@ -90,12 +89,6 @@ sign-in the computer has (Desktop).
    the `STUDIO_GITHUB_APP_*` settings). No new secret.
 4. After the App is installed: push one agent to a test organization, then import the repository
    back with *From GitHub* once, as the end-to-end check.
-
-## Decision for the owner
-
-Whether Studio uses one App for import and push (this change) or a read-only App for import plus a
-second write App for push. One App is simpler for teams; two Apps keep the "read-only" consent screen
-for people who only import. Nothing in the desktop app changes either way.
 
 ## Tests
 
