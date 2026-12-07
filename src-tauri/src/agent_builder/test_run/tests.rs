@@ -1,0 +1,396 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use serde_json::json;
+
+use super::fixture::{sample_of_schema, source_sample};
+use super::language::Language;
+use super::rewrite::{plan, Mode, Role};
+use super::runner::{execute, Ended, Setup};
+use super::*;
+use crate::flow::TrustedHosts;
+
+/// Reads orders from an API, writes a reminder with a model, asks first, then posts it.
+const REMINDERS: &str = r#"
+version: "1"
+name: reminders
+env:
+  - { name: API_TOKEN, type: secret }
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: month, type: text-input, required: true, label: Month }
+    - id: fetch
+      type: http-request
+      title: Read the orders
+      method: get
+      url: "https://api.example.invalid/orders?month={{#start.month#}}"
+      headers: "Authorization: Bearer {{#env.API_TOKEN#}}"
+    - id: write
+      type: llm
+      title: Write the reminder
+      model: { provider: anthropic, name: claude-sonnet-4-5 }
+      prompt_template:
+        - { role: user, text: "Remind {{#fetch.json.items.0.name#}} about {{#fetch.json.items.0.amount#}}" }
+    - id: ask
+      type: human-input
+      title: Ask before sending
+      prompt: "Send this?\n\n{{#write.text#}}"
+      actions:
+        - { id: send, title: Send }
+        - { id: cancel, title: Cancel }
+    - id: post
+      type: http-request
+      title: Post the reminder
+      method: post
+      url: "https://api.example.invalid/reminders"
+      headers: "Authorization: Bearer {{#env.API_TOKEN#}}"
+      body: { type: json, data: '{"text": "{{#write.text#}}", "to": "{{#fetch.json.items.0.name#}}"}' }
+    - id: end
+      type: end
+      outputs:
+        - { variable: reminder, value_selector: [write, text] }
+  edges:
+    - { source: start, target: fetch }
+    - { source: fetch, target: write }
+    - { source: write, target: ask }
+    - { source: ask, target: post, handle: send }
+    - { source: post, target: end }
+"#;
+
+fn no_hosts() -> TrustedHosts {
+    TrustedHosts::none()
+}
+
+fn nodes_of(yaml: &str) -> Vec<Json> {
+    let document: Json = serde_saphyr::from_str(yaml).unwrap();
+    document["graph"]["nodes"].as_array().unwrap().clone()
+}
+
+fn edges_of(yaml: &str) -> Vec<(String, String, Option<String>)> {
+    let document: Json = serde_saphyr::from_str(yaml).unwrap();
+    document["graph"]["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|edge| {
+            (
+                edge["source"].as_str().unwrap().to_owned(),
+                edge["target"].as_str().unwrap().to_owned(),
+                edge.get("handle").and_then(Json::as_str).map(str::to_owned),
+            )
+        })
+        .collect()
+}
+
+fn node<'a>(nodes: &'a [Json], id: &str) -> &'a Json {
+    nodes.iter().find(|node| node["id"] == id).unwrap_or_else(|| panic!("no step {id}"))
+}
+
+fn role(plan: &rewrite::Plan, id: &str) -> Role {
+    plan.steps.iter().find(|step| step.id == id).unwrap().role
+}
+
+#[test]
+fn a_step_that_sends_is_replaced_by_its_preview_in_both_modes() {
+    for mode in [Mode::Fixture, Mode::Real] {
+        let plan = plan(REMINDERS, mode, &no_hosts(), None).unwrap();
+        assert_eq!(role(&plan, "post"), Role::DryRun, "{mode:?}");
+        let nodes = nodes_of(&plan.yaml);
+        let post = node(&nodes, "post");
+        assert_eq!(post["type"], "template-transform", "{mode:?}: nothing is sent");
+        let template = post["template"].as_str().unwrap();
+        assert!(template.contains("https://api.example.invalid/reminders"), "{template}");
+        // The secret in the headers never reaches the preview.
+        assert!(!template.contains("API_TOKEN") && !post.to_string().contains("env.API_TOKEN"), "{post}");
+    }
+}
+
+#[test]
+fn an_approval_goes_on_along_the_branch_that_sends() {
+    let plan = plan(REMINDERS, Mode::Fixture, &no_hosts(), None).unwrap();
+    assert_eq!(role(&plan, "ask"), Role::Approval);
+    let edges = edges_of(&plan.yaml);
+    assert!(edges.contains(&("ask".into(), "post".into(), None)), "{edges:?}");
+    assert!(edges.iter().all(|(_, _, handle)| handle.is_none()), "no branch is left: {edges:?}");
+}
+
+#[test]
+fn fixture_mode_replaces_reads_and_models_and_real_mode_keeps_them() {
+    let fixture = plan(REMINDERS, Mode::Fixture, &no_hosts(), Some(Kind::Api)).unwrap();
+    assert_eq!(role(&fixture, "fetch"), Role::Fixture);
+    assert_eq!(role(&fixture, "write"), Role::Fixture);
+    let nodes = nodes_of(&fixture.yaml);
+    assert!(nodes.iter().all(|node| node["id"] != "fetch"), "the read is taken out");
+    assert_eq!(node(&nodes, "write")["model"]["provider"], rewrite::FIXTURE_PROVIDER);
+    // The steps after the read now read the sample, built from what they read of it.
+    let prompt = node(&nodes, "write")["prompt_template"][0]["text"].as_str().unwrap();
+    assert!(prompt.contains("{{#start.fixture_fetch.items.0.name#}}"), "{prompt}");
+    let (_, sample) = fixture.inputs.iter().find(|(name, _)| name == "fixture_fetch").unwrap();
+    assert_eq!(sample["items"][0]["name"], "Contoh Nama");
+    assert_eq!(sample["items"][0]["amount"], 100);
+    let edges = edges_of(&fixture.yaml);
+    assert!(edges.contains(&("start".into(), "write".into(), None)), "{edges:?}");
+    // The secret only the read used is no longer asked for.
+    assert!(!fixture.yaml.contains("API_TOKEN"), "{}", fixture.yaml);
+
+    // Real: the model is the agent's own; a lookup carrying values to a host not trusted stays on its sample.
+    let real = plan(REMINDERS, Mode::Real, &no_hosts(), None).unwrap();
+    assert_eq!(role(&real, "fetch"), Role::Fixture);
+    assert_eq!(role(&real, "write"), Role::Real);
+    let trusted = TrustedHosts::from_entries(["api.example.invalid"]);
+    let real = plan(REMINDERS, Mode::Real, &trusted, None).unwrap();
+    assert_eq!(role(&real, "fetch"), Role::Real, "a lookup on a trusted host is made for real");
+    let nodes = nodes_of(&real.yaml);
+    assert_eq!(node(&nodes, "write")["model"]["provider"], "anthropic");
+    assert_eq!(node(&nodes, "fetch")["type"], "http-request");
+    assert_eq!(role(&real, "post"), Role::DryRun, "nothing is sent for real either");
+}
+
+#[test]
+fn the_sample_of_a_source_follows_what_is_read_or_the_source_named() {
+    let reads = vec![vec!["rows".to_owned(), "0".to_owned(), "email".to_owned()], vec!["total".to_owned()]];
+    let sample = source_sample(&reads, None);
+    assert_eq!(sample["rows"][0]["email"], "pelanggan@contoh.id");
+    assert_eq!(sample["total"], 100);
+    let whole = source_sample(&[], Some(Kind::Whatsapp));
+    assert!(whole["items"][0]["text"].is_string() && whole["items"][0]["from"].is_string(), "{whole}");
+    let email = source_sample(&[], Some(Kind::Email));
+    assert!(email["items"][0]["subject"].is_string(), "{email}");
+}
+
+#[test]
+fn a_sample_has_the_shape_of_its_schema() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "score": { "type": "number" },
+            "tags": { "type": "array", "items": { "type": "string" } },
+            "kind": { "enum": ["a", "b"] },
+            "ok": { "type": "boolean" }
+        }
+    });
+    let sample = sample_of_schema(&schema);
+    assert_eq!(sample["score"], 1);
+    assert_eq!(sample["tags"].as_array().unwrap().len(), 1);
+    assert_eq!(sample["kind"], "a");
+    assert_eq!(sample["ok"], true);
+}
+
+fn database() -> Database {
+    Database::open_in_memory().unwrap()
+}
+
+/// A test on fixtures goes to the end with no network, no key and no model call, and says what it would send.
+#[tokio::test]
+async fn a_fixture_test_runs_the_agent_and_previews_what_it_would_send() {
+    let db = database();
+    let trusted = no_hosts();
+    let plan = plan(REMINDERS, Mode::Fixture, &trusted, Some(Kind::Api)).unwrap();
+    let credentials = CredentialStore::in_memory();
+    let setup = Setup {
+        db: &db,
+        credentials: &credentials,
+        mode: Mode::Fixture,
+        trusted_hosts: &trusted,
+        example_paths: &[],
+        language: Language::English,
+    };
+    let execution = execute(&plan, &setup).await;
+    assert_eq!(execution.ended, Ended::Succeeded, "{execution:?}");
+    assert_eq!(execution.model_calls, 0, "the fixture model costs nothing");
+    let report = report_of(&plan, &execution, Mode::Fixture, Some(Kind::Api), Language::English);
+    assert_eq!(report.status, Status::Passed);
+    assert_eq!(report.input_source.as_deref(), Some("API"));
+    assert_eq!(report.output.len(), 1, "{report:?}");
+    assert!(report.output[0].text.contains("Sample answer"), "{:?}", report.output);
+    assert_eq!(report.would_send.len(), 1, "{report:?}");
+    let preview = &report.would_send[0].preview;
+    assert!(preview.contains("https://api.example.invalid/reminders"), "{preview}");
+    assert!(preview.contains("Sample answer"), "the message it would send is shown: {preview}");
+    assert!(preview.contains("Contoh Nama"), "{preview}");
+    let states: Vec<(&str, StepState)> = report.steps.iter().map(|step| (step.id.as_str(), step.state)).collect();
+    assert_eq!(
+        states,
+        [
+            ("fetch", StepState::Fixture),
+            ("write", StepState::Fixture),
+            ("ask", StepState::ApprovalSkipped),
+            ("post", StepState::DryRun)
+        ]
+    );
+}
+
+/// A step that fails is reported with its error, and the steps after it as not reached.
+const BROKEN: &str = r#"
+version: "1"
+name: broken
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: name, type: text-input, required: true, label: Name }
+    - id: shape
+      type: template-transform
+      title: Shape the greeting
+      template: "{{ not_a_function() }}"
+      variables: []
+    - id: write
+      type: llm
+      title: Write the greeting
+      model: { provider: openai, name: gpt-4o-mini }
+      prompt_template:
+        - { role: user, text: "Greet {{#shape.output#}}" }
+    - id: end
+      type: end
+      outputs: [ { variable: greeting, value_selector: [write, text] } ]
+  edges:
+    - { source: start, target: shape }
+    - { source: shape, target: write }
+    - { source: write, target: end }
+"#;
+
+#[tokio::test]
+async fn a_failing_step_is_reported_with_the_steps_not_reached() {
+    let db = database();
+    let trusted = no_hosts();
+    let credentials = CredentialStore::in_memory();
+    let setup = Setup {
+        db: &db,
+        credentials: &credentials,
+        mode: Mode::Fixture,
+        trusted_hosts: &trusted,
+        example_paths: &[],
+        language: Language::Indonesian,
+    };
+    let plan = plan(BROKEN, Mode::Fixture, &trusted, None).unwrap();
+    let execution = execute(&plan, &setup).await;
+    assert!(matches!(&execution.ended, Ended::Failed { id, .. } if id == "shape"), "{execution:?}");
+    let report = report_of(&plan, &execution, Mode::Fixture, None, Language::Indonesian);
+    assert_eq!(report.status, Status::Failed);
+    assert!(report.error.as_deref().unwrap().starts_with("Langkah \"Shape the greeting\" gagal"), "{report:?}");
+    let states: Vec<StepState> = report.steps.iter().map(|step| step.state).collect();
+    assert_eq!(states, [StepState::Failed, StepState::NotReached]);
+    assert!(report.steps[0].note.is_some());
+    assert!(is_fixable(&plan, &execution, Mode::Fixture));
+}
+
+fn report(status: Status, error: Option<&str>) -> TestRunReport {
+    TestRunReport {
+        mode: Mode::Fixture,
+        status,
+        input_source: None,
+        output: Vec::new(),
+        steps: Vec::new(),
+        would_send: Vec::new(),
+        error: error.map(str::to_owned),
+        fix_attempts: 0,
+        fixes: Vec::new(),
+        model_calls: ModelCalls::default(),
+        agent_version: 0,
+    }
+}
+
+#[tokio::test]
+async fn a_passing_test_asks_the_builder_for_nothing() {
+    let fixes = AtomicUsize::new(0);
+    let result = run_with_fixes(
+        || async { (report(Status::Passed, None), false) },
+        |_| async {
+            fixes.fetch_add(1, Ordering::SeqCst);
+            Some("changed".to_owned())
+        },
+        Language::English,
+    )
+    .await;
+    assert_eq!((result.status, result.fix_attempts, fixes.load(Ordering::SeqCst)), (Status::Passed, 0, 0));
+    assert_eq!(result.model_calls.builder, 0);
+}
+
+#[tokio::test]
+async fn the_builder_fixes_a_failing_test_and_the_second_run_passes() {
+    let runs = AtomicUsize::new(0);
+    let requests = std::sync::Mutex::new(Vec::new());
+    let result = run_with_fixes(
+        || async {
+            if runs.fetch_add(1, Ordering::SeqCst) == 0 {
+                (report(Status::Failed, Some("The step \"Write\" failed: boom")), true)
+            } else {
+                (report(Status::Passed, None), true)
+            }
+        },
+        |request| {
+            requests.lock().unwrap().push(request);
+            async { Some("Changed 1 step".to_owned()) }
+        },
+        Language::English,
+    )
+    .await;
+    assert_eq!(result.status, Status::Passed);
+    assert_eq!((result.fix_attempts, result.fixes.clone()), (1, vec!["Changed 1 step".to_owned()]));
+    assert_eq!(result.model_calls.builder, 1);
+    assert!(requests.lock().unwrap()[0].contains("boom"), "the builder is told what failed");
+}
+
+#[tokio::test]
+async fn the_builder_fixes_at_most_twice_and_the_last_result_is_shown_as_it_is() {
+    let runs = AtomicUsize::new(0);
+    let result = run_with_fixes(
+        || async {
+            let attempt = runs.fetch_add(1, Ordering::SeqCst);
+            (report(Status::Failed, Some(&format!("failure {attempt}"))), true)
+        },
+        |_| async { Some("tried".to_owned()) },
+        Language::Indonesian,
+    )
+    .await;
+    assert_eq!(runs.load(Ordering::SeqCst), 3, "one test and one after each fix");
+    assert_eq!((result.status, result.fix_attempts), (Status::Failed, MAX_FIXES));
+    assert_eq!(result.error.as_deref(), Some("failure 2"));
+    assert_eq!(result.model_calls.builder, 2);
+}
+
+#[tokio::test]
+async fn nothing_is_fixed_when_the_builder_changed_nothing_or_no_change_can_help() {
+    let runs = AtomicUsize::new(0);
+    let unchanged = run_with_fixes(
+        || async {
+            runs.fetch_add(1, Ordering::SeqCst);
+            (report(Status::Failed, Some("x")), true)
+        },
+        |_| async { None },
+        Language::English,
+    )
+    .await;
+    assert_eq!((runs.load(Ordering::SeqCst), unchanged.fix_attempts, unchanged.status), (1, 0, Status::Failed));
+
+    let not_fixable = run_with_fixes(
+        || async { (report(Status::Failed, Some("401 from the API")), false) },
+        |_| async { Some("never".to_owned()) },
+        Language::English,
+    )
+    .await;
+    assert_eq!((not_fixable.fix_attempts, not_fixable.model_calls.builder), (0, 0));
+}
+
+#[test]
+fn a_real_run_does_not_ask_the_builder_to_fix_a_read_that_failed() {
+    let trusted = TrustedHosts::from_entries(["api.example.invalid"]);
+    let plan = plan(REMINDERS, Mode::Real, &trusted, None).unwrap();
+    let failed = |id: &str| Execution {
+        ended: Ended::Failed { id: id.to_owned(), error: "boom".to_owned() },
+        succeeded: Vec::new(),
+        outputs: Default::default(),
+        model_calls: 0,
+    };
+    assert!(
+        !is_fixable(&plan, &failed("fetch"), Mode::Real),
+        "a wrong key or a closed service is not the agent's fault"
+    );
+    assert!(is_fixable(&plan, &failed("write"), Mode::Real));
+    let fixture_plan = self::plan(REMINDERS, Mode::Fixture, &no_hosts(), None).unwrap();
+    assert!(is_fixable(&fixture_plan, &failed("write"), Mode::Fixture));
+    assert!(!is_fixable(&plan, &Execution { ended: Ended::Succeeded, ..failed("x") }, Mode::Real));
+}

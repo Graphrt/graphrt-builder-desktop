@@ -106,6 +106,7 @@ mod sql_help;
 mod step_outputs;
 pub mod stop;
 mod style_checks;
+pub mod test_run;
 #[cfg(test)]
 mod tests;
 mod unused_env;

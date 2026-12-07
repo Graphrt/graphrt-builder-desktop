@@ -1,6 +1,6 @@
 import { getHost } from '@/host'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useParams, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { Agent } from '@/api/types'
 import { AppShell, splitPaneMainClassName, type SidebarProps } from '@/components/layout'
 import { useAgent } from '@/hooks/useAgent'
@@ -10,11 +10,14 @@ import { setAgentSetting, setWorkflowSecret } from '@/api/credentials'
 import { useProviderStatuses } from '@/hooks/useProviderStatuses'
 import { useWorkflowSecrets } from '@/hooks/useWorkflowSecrets'
 import { describeError } from '@/lib/agentDisplay'
-import { builderTabParam, sampleAgentId } from '@/routes'
+import { agentPath, builderTabParam, sampleAgentId } from '@/routes'
 import { BuilderAgentPanel, type BuilderTabKey } from './agent-builder/BuilderAgentPanel'
 import { BuilderChatPanel } from './agent-builder/BuilderChatPanel'
 import { listBuilderRequirements, listPluginSetupRequirements } from './agent-builder/builderRequirements'
 import { focusPluginSetupMessage, PluginRequirementsMessage } from './agent-builder/PluginRequirementsMessage'
+import { TestRunCard } from './agent-builder/TestRunCard'
+import { isTestRunRequested } from './agent-builder/testRunRequest'
+import { useTestRun } from './agent-builder/useTestRun'
 import { useAgentRevisions } from './agent-builder/useAgentRevisions'
 import { useBuilderAskDraft, type BuilderAskDraft } from './agent-builder/useBuilderAskDraft'
 import { useBuilderHistory } from './agent-builder/useBuilderHistory'
@@ -127,6 +130,21 @@ export function BuilderPage() {
     [agentId, reloadAgentAndSteps],
   )
   const builderHistory = useBuilderHistory(agentId)
+  // "Test run": a freshly built agent is run once on sample data before the person tries it.
+  const testRun = useTestRun({ agentId, onAgentFixed: useCallback(() => reloadAgentAndSteps(null), [reloadAgentAndSteps]) })
+  const navigate = useNavigate()
+  const location = useLocation()
+  const startTestRun = testRun.start
+  const wasTestRunRequested = isTestRunRequested(location.state)
+  const hasStartedTestRef = useRef(false)
+  const isAgentLoaded = agentState.data !== null
+  useEffect(() => {
+    if (!wasTestRunRequested || !isAgentLoaded || hasStartedTestRef.current) return
+    hasStartedTestRef.current = true
+    // The request is spent: coming back to this agent later does not run it again.
+    navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null })
+    void startTestRun('fixture')
+  }, [wasTestRunRequested, isAgentLoaded, navigate, location.pathname, location.search, startTestRun])
   const revisions = useAgentRevisions({ agentId, currentVersion: agentState.data?.currentVersion ?? null, onAgentChanged: reloadAgentAndSteps })
 
   const agent = agentState.data
@@ -152,6 +170,7 @@ export function BuilderPage() {
         onStopRequest={() => void revisions.stopChangeRequest()}
         isStopping={revisions.isStopping}
         pluginSetupAnchor={pluginSetupPlacement.anchor}
+        testRunCard={<TestRunCard state={testRun.state} onContinue={() => navigate(agentPath('testRun', agentId))} onFixInChat={prefillChat} onRun={(mode) => void startTestRun(mode)} />}
         askDraft={askDraft}
         pluginSetupMessage={<PluginRequirementsMessage ref={pluginSetupMessageRef} setup={pluginSetup} />}
         layout={chatLayout}

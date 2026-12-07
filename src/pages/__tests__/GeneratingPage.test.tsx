@@ -7,6 +7,7 @@ import { resetSampleBuilder, sampleBuildDrafts, sampleBuilderBackend, sampleBuil
 import { setSampleDelayScale } from '@/api/sampleBackend/sampleResponse'
 import { resetSampleCredentials, sampleCredentialsBackend } from '@/api/sampleBackend/credentials'
 import { resetSamplePlugins, samplePluginsBackend, setSampleAgentPluginNeeds } from '@/api/sampleBackend/plugins'
+import { isTestRunRequested } from '@/pages/agent-builder/testRunRequest'
 import { openBuilderDelayMs } from '@/pages/agent-builder/useAgentBuild'
 import { agentPath, connectionsTabPath, routePaths } from '@/routes'
 import { GeneratingPage } from '../GeneratingPage'
@@ -19,12 +20,18 @@ function ChatbotSetupStandIn() {
   return <p>Chatbot setup of {new URLSearchParams(search).get('agentId') ?? 'no agent'}</p>
 }
 
+/** Stand-in for the builder (04) that shows whether it was opened to run the test. */
+function BuilderStandIn() {
+  const { state } = useLocation()
+  return <p>Builder screen{isTestRunRequested(state) ? ' with a test run' : ''}</p>
+}
+
 function renderGeneratingPage(locationState: unknown = buildRequestState) {
   return render(
     <MemoryRouter initialEntries={[{ pathname: routePaths.generating, state: locationState }]}>
       <Routes>
         <Route path={routePaths.generating} element={<GeneratingPage />} />
-        <Route path={agentPath('builder', 'maps-leads')} element={<p>Builder screen</p>} />
+        <Route path={agentPath('builder', 'maps-leads')} element={<BuilderStandIn />} />
         <Route path={routePaths.chatbotSetup} element={<ChatbotSetupStandIn />} />
         <Route path={connectionsTabPath('models')} element={<p>Connections screen</p>} />
         <Route path={routePaths.newAgent} element={<p>New agent screen</p>} />
@@ -135,7 +142,8 @@ describe('GeneratingPage', () => {
     expect(screen.getByRole('heading', { name: 'Maps leads to WhatsApp' })).toBeInTheDocument()
     expect(screen.getByText('Send WhatsApp')).toBeInTheDocument()
     await advanceBy(openBuilderDelayMs)
-    expect(screen.getByText('Builder screen')).toBeInTheDocument()
+    // A new agent opens its builder asking for the "Test run".
+    expect(screen.getByText('Builder screen with a test run')).toBeInTheDocument()
   })
 
   it('builds a new chatbot and opens its own setup, not the builder or the sample chatbot', async () => {
@@ -174,7 +182,7 @@ describe('GeneratingPage', () => {
     expect(screen.getByText('All steps ready. Set up its plugins in the chat')).toBeInTheDocument()
 
     fireEvent.click(within(setupMessage).getByRole('button', { name: 'Continue without them' }))
-    expect(screen.getByText('Builder screen')).toBeInTheDocument()
+    expect(screen.getByText('Builder screen with a test run')).toBeInTheDocument()
   })
 
   it('says "Continue to steps" once the plugins are set up, and still waits for the click', async () => {
@@ -188,7 +196,7 @@ describe('GeneratingPage', () => {
     await advanceBy(openBuilderDelayMs * 2)
     expect(screen.queryByText('Builder screen')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Continue to steps' }))
-    expect(screen.getByText('Builder screen')).toBeInTheDocument()
+    expect(screen.getByText('Builder screen with a test run')).toBeInTheDocument()
   })
 
   it('builds nothing when opened without a request and links back to New agent', async () => {

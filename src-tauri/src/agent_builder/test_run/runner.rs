@@ -1,0 +1,230 @@
+//! Runs the document of a test run and gathers what each step gave.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::StreamExt;
+use graphrt_core::{Event, IndexMap, RunInput, Value};
+use serde_json::Value as Json;
+
+use super::fixture::FixtureModel;
+use super::rewrite::{Mode, Plan, FIXTURE_PROVIDER};
+use crate::credentials::{CredentialStore, ModelProvider};
+use crate::engine::{prepare_engine_and_env, KeychainModelRegistrySource, ModelRegistrySource, RunScope};
+use crate::error::AppResult;
+use crate::flow::TrustedHosts;
+use crate::plugins::run_env::RunPluginEnv;
+use crate::storage::Database;
+
+use super::super::language::Language;
+
+/// Longest a test run may take, in all.
+const TIME_LIMIT: Duration = Duration::from_secs(180);
+
+/// Most characters of an error the person is shown.
+const MAX_ERROR_CHARS: usize = 400;
+
+/// How the run ended.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Ended {
+    Succeeded,
+    /// A step failed.
+    Failed {
+        id: String,
+        error: String,
+    },
+    /// An agent step asked to use a tool that needs approval; nothing was done.
+    Paused(String),
+    /// The run could not start (a plugin is missing, a key is not set, no example file).
+    NotRun(String),
+}
+
+/// What a run gave.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Execution {
+    pub ended: Ended,
+    /// Step ids in the order they finished well.
+    pub succeeded: Vec<String>,
+    /// What each step that finished well gave, by id.
+    pub outputs: IndexMap<String, Json>,
+    /// Model calls that were really made (steps that report tokens).
+    pub model_calls: u32,
+}
+
+impl Execution {
+    fn not_run(reason: impl Into<String>) -> Self {
+        Self { ended: Ended::NotRun(reason.into()), succeeded: Vec::new(), outputs: IndexMap::new(), model_calls: 0 }
+    }
+}
+
+/// The registry of a fixture run: one fixture model under the provider the model steps were given.
+#[derive(Debug)]
+struct FixtureModels {
+    language: Language,
+}
+
+impl ModelRegistrySource for FixtureModels {
+    fn build_registry(&self, _credentials: &CredentialStore, _db: &Database) -> AppResult<graphrt_llm::ModelRegistry> {
+        let mut registry = graphrt_llm::ModelRegistry::new();
+        registry.add(FIXTURE_PROVIDER, Arc::new(FixtureModel::new(self.language)));
+        Ok(registry)
+    }
+}
+
+/// Everything a run of `plan` needs from the app.
+pub(super) struct Setup<'a> {
+    pub db: &'a Database,
+    /// The person's own keys and secrets (used in [`Mode::Real`] only).
+    pub credentials: &'a CredentialStore,
+    pub mode: Mode,
+    pub trusted_hosts: &'a TrustedHosts,
+    /// Example files the agent was built from, given to its `file` inputs in order.
+    pub example_paths: &'a [String],
+    pub language: Language,
+}
+
+/// Runs `plan`. Never panics and never returns an error: what went wrong is in the result.
+pub(super) async fn execute(plan: &Plan, setup: &Setup<'_>) -> Execution {
+    match tokio::time::timeout(TIME_LIMIT, run(plan, setup)).await {
+        Ok(execution) => execution,
+        Err(_) => Execution::not_run("the test took longer than three minutes"),
+    }
+}
+
+async fn run(plan: &Plan, setup: &Setup<'_>) -> Execution {
+    let mut inputs: IndexMap<String, Value> =
+        plan.inputs.iter().map(|(name, value)| (name.clone(), Value::from_json(value.clone()))).collect();
+    if plan.file_inputs.len() > setup.example_paths.len() {
+        return Execution::not_run(match setup.language {
+            Language::Indonesian => {
+                "agent ini membaca file, tetapi file contoh yang dipakai saat membangunnya tidak tersedia"
+            }
+            _ => "this agent reads files, but the example files it was built from are not available",
+        });
+    }
+    // The agent's own folder, as a real run has it: the example files are copied to `uploads/`
+    // and the plugins read and save only below it.
+    let workspace = match tempfile::tempdir() {
+        Ok(workspace) => workspace,
+        Err(error) => return Execution::not_run(format!("no room for a work folder ({error})")),
+    };
+    let root = workspace.path().to_path_buf();
+    let output = root.join(crate::agent_files::REPORTS_DIR);
+    if let Err(error) = std::fs::create_dir_all(root.join("uploads")).and_then(|()| std::fs::create_dir_all(&output)) {
+        return Execution::not_run(format!("could not set up a work folder ({error})"));
+    }
+    for (name, path) in plan.file_inputs.iter().zip(setup.example_paths) {
+        let source = Path::new(path.trim());
+        let Some(file_name) = source.file_name() else { continue };
+        if let Err(error) = std::fs::copy(source, root.join("uploads").join(file_name)) {
+            return Execution::not_run(format!("could not copy an example file ({error})"));
+        }
+        inputs.insert(name.clone(), Value::from(path.trim().to_owned()));
+    }
+
+    let plugins = crate::agent_files::abilities::local_file_plugins(&plan.yaml);
+    let plugin_env = RunPluginEnv {
+        project: Default::default(),
+        defaults: crate::plugins::run_env::folder_defaults(&plugins, &root, &output),
+    };
+    let scope =
+        RunScope { agent_id: None, trusted_hosts: setup.trusted_hosts, files: None, plugin_env: Some(&plugin_env) };
+    let fixture_credentials;
+    let fixture_models;
+    let (credentials, models): (&CredentialStore, &dyn ModelRegistrySource) = match setup.mode {
+        Mode::Real => (setup.credentials, &KeychainModelRegistrySource),
+        Mode::Fixture => {
+            fixture_credentials = match fixture_credentials_for(&plan.yaml) {
+                Ok(credentials) => credentials,
+                Err(error) => return Execution::not_run(error.to_string()),
+            };
+            fixture_models = FixtureModels { language: setup.language };
+            (&fixture_credentials, &fixture_models)
+        }
+    };
+    let (engine, env) = match prepare_engine_and_env(
+        &plan.yaml,
+        &scope,
+        credentials,
+        setup.db,
+        models,
+        graphrt_core::tool::ToolRegistry::new(),
+    ) {
+        Ok(prepared) => prepared,
+        Err(error) => return Execution::not_run(not_run_reason(error)),
+    };
+    if let Err(error) = crate::engine::attach_chosen_files(&plan.yaml, &mut inputs) {
+        return Execution::not_run(error.to_string());
+    }
+    let mut run_input = RunInput::new()
+        .sys(crate::engine::PROJECT_WORKFLOW_DIR, root.to_string_lossy().as_ref())
+        .sys(crate::engine::PROJECT_RUN_DIR, root.to_string_lossy().as_ref());
+    run_input.inputs = inputs;
+    run_input.env = env;
+    collect(engine.run(run_input)).await
+}
+
+/// Keys and secrets that exist only for this run: a model key for the fixture provider and a
+/// placeholder for every secret the document declares, so nothing real is asked for or used.
+fn fixture_credentials_for(flow_yaml: &str) -> AppResult<CredentialStore> {
+    let credentials = CredentialStore::in_memory();
+    credentials.set_api_key(ModelProvider::Openai, "fixture-key")?;
+    for variable in crate::flow::summarize_flow(flow_yaml)?.env {
+        credentials.set_workflow_secret(&variable.name, "fixture-secret")?;
+    }
+    Ok(credentials)
+}
+
+fn not_run_reason(error: crate::error::AppError) -> String {
+    match error {
+        crate::error::AppError::MissingPlugins(names) => {
+            format!("{} {} not installed yet", names.join(", "), if names.len() == 1 { "is" } else { "are" })
+        }
+        crate::error::AppError::MissingCredentials(names) => {
+            format!("{names} {} not set up yet", if names.contains(',') { "are" } else { "is" })
+        }
+        other => other.to_string(),
+    }
+}
+
+async fn collect(mut stream: impl futures::Stream<Item = Event> + Unpin) -> Execution {
+    let mut so_far =
+        Execution { ended: Ended::Succeeded, succeeded: Vec::new(), outputs: IndexMap::new(), model_calls: 0 };
+    let mut failed: Option<(String, String)> = None;
+    let ended = loop {
+        let Some(event) = stream.next().await else {
+            break Ended::NotRun("the run ended without a result".to_owned());
+        };
+        match event {
+            Event::NodeFailed { node_id, error, handled: false, .. } if failed.is_none() => {
+                failed = Some((node_id.to_string(), error));
+            }
+            Event::NodeSucceeded { node_id, outputs: step_outputs, usage, .. } => {
+                let given: serde_json::Map<String, Json> =
+                    step_outputs.iter().map(|(name, value)| (name.to_owned(), value.to_json())).collect();
+                if usage.is_some_and(|usage| usage.total_tokens > 0) {
+                    so_far.model_calls += 1;
+                }
+                so_far.outputs.insert(node_id.to_string(), Json::Object(given));
+                so_far.succeeded.push(node_id.to_string());
+            }
+            Event::RunSucceeded { .. } => break Ended::Succeeded,
+            Event::RunFailed { error, .. } => {
+                break match failed {
+                    Some((id, error)) => Ended::Failed { id, error: short(&error) },
+                    None => Ended::NotRun(short(&error)),
+                };
+            }
+            Event::RunAborted { reason, .. } => break Ended::NotRun(short(&reason.to_string())),
+            Event::RunPaused { .. } => break Ended::Paused("a step asked for approval".to_owned()),
+            _ => {}
+        }
+    };
+    Execution { ended, ..so_far }
+}
+
+/// The error on one line, cut to a short length.
+pub(super) fn short(error: &str) -> String {
+    error.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_ERROR_CHARS).collect()
+}
