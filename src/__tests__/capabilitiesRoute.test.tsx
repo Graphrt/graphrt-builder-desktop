@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { App } from '@/App'
 import { resetSampleAppSettings } from '@/api/sampleBackend/appSettings'
@@ -7,7 +7,7 @@ import { setLocale } from '@/i18n/locale'
 import { lastCapabilityStorageKey } from '@/lib/capabilities'
 import { capabilitiesPath, connectionsTabPath } from '@/routes'
 
-/** A page loads its code on first visit (a lazy chunk), which takes longer while the whole suite runs. */
+/** A page loads its code on first visit (a lazy chunk): the wait is for that load, however long the suite makes it. */
 const slowPageMilliseconds = 5000
 
 function renderApp(path: string) {
@@ -45,7 +45,8 @@ describe('Capabilities', () => {
     expect(within(tabs).getByRole('link', { name: 'Plugins' })).toHaveAttribute('aria-current', 'page')
     fireEvent.click(within(tabs).getByRole('link', { name: 'Knowledge' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Knowledge' }, { timeout: slowPageMilliseconds })).toBeInTheDocument()
-    expect(window.localStorage.getItem(lastCapabilityStorageKey)).toBe('knowledge')
+    // The tab is remembered by an effect after the page shows, so wait for it instead of reading it at once.
+    await waitFor(() => expect(window.localStorage.getItem(lastCapabilityStorageKey)).toBe('knowledge'))
   })
 
   it('keeps the old deep links, such as a Connections tab', async () => {
