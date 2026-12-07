@@ -201,6 +201,8 @@ async fn jobs_out_of_a_plans_reach_and_teams_are_drafted_in_full() {
 
 #[tokio::test]
 async fn a_report_from_data_files_is_drafted_in_full_without_a_plan_call() {
+    // The report example follows the published catalog, which another test may be changing.
+    let _catalog = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
     for description in [
         "Every month I make a report per brand from an Excel summary and a transactions CSV",
         "Tiap bulan isi deck PowerPoint bulan lalu dengan angka baru",

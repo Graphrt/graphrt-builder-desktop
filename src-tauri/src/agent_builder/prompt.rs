@@ -316,10 +316,25 @@ The app could not make a working agent from their request. You explain why in pl
 
 /// The request to explain `problem` (graphrt's or the builder's technical sentence) to the
 /// person who asked for `request`, in `language`.
-pub(super) fn failure_explanation_request(request: &str, problem: &str, language: Language) -> String {
+pub(super) fn failure_explanation_request(
+    request: &str,
+    problem: &str,
+    language: Language,
+    attached: &[String],
+) -> String {
     let language = language.name().unwrap_or("the language of the request");
+    // A file the person attached is not asked for again: what is missing is which sheet or column to use.
+    let files = if attached.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\nThe person already attached these files: {}. Never ask for a file, a file name or an upload; if \
+             a number is missing, ask which sheet, column or value of these files holds it.",
+            attached.join(", ")
+        )
+    };
     format!(
-        "The request:\n<<<\n{request}\n>>>\n\nAfter several tries the agent still had this problem (technical, \
+        "The request:\n<<<\n{request}\n>>>{files}\n\nAfter several tries the agent still had this problem (technical, \
          for you only):\n{problem}\n\nWrite to the person in {language}, in 2 or 3 short sentences without \
          markdown, code or technical names: what could not be done yet, read from the problem above (do not guess \
          other reasons), and one concrete question or suggestion that would let it work (for example a simpler \

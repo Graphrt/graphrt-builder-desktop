@@ -550,6 +550,8 @@ fn paths_are_checked_like_run_inputs() {
 
 #[tokio::test]
 async fn a_build_with_example_files_sends_their_structure_and_the_report_guide() {
+    // The report guide follows the published catalog, which another test may be changing.
+    let _catalog = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let csv = dir.path().join("transactions.csv");
     std::fs::write(&csv, sales_csv(3)).unwrap();
