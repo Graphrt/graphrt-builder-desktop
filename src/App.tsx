@@ -1,8 +1,9 @@
 import { Suspense, lazy, useEffect, useState, type ComponentType, type LazyExoticComponent } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { hasFinishedWelcome } from './lib/firstLaunch'
+import { capabilityLandingPath } from './lib/capabilities'
 import { prefetchWhenIdle, type ChunkLoader } from './lib/prefetchWhenIdle'
-import { adminPath, adminTabPattern, agentRoutePatterns, connectionsTabPattern, importProjectPath, knowledgeDetailPattern, pluginDetailPattern,
+import { adminPath, adminTabPattern, agentRoutePatterns, capabilitiesPath, connectionsTabPattern, importProjectPath, knowledgeDetailPattern, pluginDetailPattern,
   publisherPattern, routePaths, skillAddPattern, skillDetailPattern, skillEditPattern } from './routes'
 import { ScreenLoading } from './components/layout/ScreenLoading'
 import { CreditRefusalHost } from './components/credit/CreditRefusalDialog'
@@ -83,6 +84,11 @@ const idlePrefetchedScreens: readonly ChunkLoader[] = [
   () => import('./pages/PluginsPage'),
 ]
 
+/** "Capabilities" in the sidebar: opens the tab used last (or the first), read when the person clicks. */
+function CapabilitiesRedirect() {
+  return <Navigate to={capabilityLandingPath()} replace />
+}
+
 /** Screen components keyed by route, in canvas order. */
 const screenRoutes = [
   { path: routePaths.welcome, element: <WelcomePage /> },
@@ -107,6 +113,7 @@ const screenRoutes = [
   { path: knowledgeDetailPattern, element: <KnowledgeDetailPage /> },
   { path: routePaths.batchApproval, element: <BatchApprovalPage /> },
   { path: routePaths.runs, element: <RunsPage /> },
+  { path: capabilitiesPath, element: <CapabilitiesRedirect /> },
   { path: routePaths.connections, element: <ConnectionsPage /> },
   { path: connectionsTabPattern, element: <ConnectionsTabPage /> },
   { path: adminPath, element: <AdminPage /> },

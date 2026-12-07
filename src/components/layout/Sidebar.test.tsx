@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { BackendError } from '@/api/client'
 import { resetSampleAgents, sampleAgentsBackend } from '@/api/sampleBackend/agents'
 import { resetSamplePlugins, setSampleInstalledPlugin } from '@/api/sampleBackend/plugins'
-import { agentPath, chatbotSetupPath, routePaths } from '@/routes'
+import { agentPath, capabilitiesPath, chatbotSetupPath } from '@/routes'
 import { Sidebar } from './Sidebar'
 
 function renderSidebar(props: Parameters<typeof Sidebar>[0]) {
@@ -79,33 +79,30 @@ describe('Sidebar', () => {
     expect(screen.getByRole('link', { name: 'Runs' })).toHaveTextContent(/^Runs$/)
   })
 
-  it('has a Plugins item right after Knowledge, marked current on the Plugins pages', async () => {
-    setSampleInstalledPlugin('google-maps-scraper', '1.1.0')
-    renderSidebar({ activeNav: 'plugins' })
-    const pluginsLink = screen.getByRole('link', { name: 'Plugins' })
-    expect(pluginsLink).toHaveAttribute('href', routePaths.plugins)
-    expect(pluginsLink).toHaveAttribute('aria-current', 'page')
-    const mainLinkNames = screen.getAllByRole('link').map((link) => link.textContent)
-    expect(mainLinkNames.indexOf('Plugins')).toBe(mainLinkNames.indexOf('Knowledge') + 1)
+  it('has one Capabilities item over Connections, Plugins, Skills and Knowledge, marked current on each of their pages', async () => {
+    for (const activeNav of ['plugins', 'skills', 'knowledge', 'connections'] as const) {
+      const { unmount } = renderSidebar({ activeNav })
+      const capabilities = screen.getByRole('link', { name: 'Capabilities' })
+      expect(capabilities).toHaveAttribute('href', capabilitiesPath)
+      expect(capabilities).toHaveAttribute('aria-current', 'page')
+      for (const gone of ['Plugins', 'Skills', 'Knowledge', 'Connections']) expect(screen.queryByRole('link', { name: gone })).not.toBeInTheDocument()
+      await screen.findByRole('link', { name: /Maps leads to WhatsApp/ })
+      unmount()
+    }
+  })
+
+  it('is not current on the other pages', async () => {
+    renderSidebar({ activeNav: 'home' })
+    expect(screen.getByRole('link', { name: 'Capabilities' })).not.toHaveAttribute('aria-current')
     await screen.findByRole('link', { name: /Maps leads to WhatsApp/ })
   })
 
-  it('has a Skills item right after Plugins, marked current on the Skills pages', async () => {
-    renderSidebar({ activeNav: 'skills' })
-    const skillsLink = screen.getByRole('link', { name: 'Skills' })
-    expect(skillsLink).toHaveAttribute('href', routePaths.skills)
-    expect(skillsLink).toHaveAttribute('aria-current', 'page')
-    const mainLinkNames = screen.getAllByRole('link').map((link) => link.textContent)
-    expect(mainLinkNames.indexOf('Skills')).toBe(mainLinkNames.indexOf('Plugins') + 1)
-    await screen.findByRole('link', { name: /Maps leads to WhatsApp/ })
-  })
-
-  it('counts plugin updates next to Plugins without changing the link name', async () => {
+  it('counts plugin updates on Capabilities without changing the link name', async () => {
     renderSidebar({ activeNav: 'home' })
     const badge = await screen.findByTestId('plugin-update-badge')
     expect(badge).toHaveTextContent('1')
     expect(badge).toHaveAttribute('title', '1 plugin update available')
-    expect(screen.getByRole('link', { name: 'Plugins' })).toContainElement(badge)
+    expect(screen.getByRole('link', { name: 'Capabilities' })).toContainElement(badge)
   })
 
   it('shows no plugin badge when every plugin is up to date', async () => {

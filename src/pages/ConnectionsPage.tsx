@@ -5,7 +5,7 @@ import { listAppConnections } from '@/api/appConnections'
 import { listAllWorkflowSecrets } from '@/api/credentials'
 import { listDeployAccounts } from '@/api/deploy'
 import { listMcpServers } from '@/api/mcpServers'
-import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
+import { AppShell, CapabilitiesTabs, PageFrame, PageTitleBlock } from '@/components/layout'
 import { Button, Icon } from '@/components/ui'
 import type { Connection } from '@/api/appConnectionTypes'
 import { useAsyncData } from '@/hooks/useAsyncData'
@@ -87,6 +87,7 @@ function ConnectionsScreen({ activeTab }: { activeTab: ConnectionsTab }) {
   return (
     <AppShell activeNav="connections">
       <PageFrame className="gap-6">
+        <CapabilitiesTabs active="connections" />
         <PageTitleBlock title={messages().connections.connections} subtitle={messages().connections.aiModelsSecretsToolsAndThe(getCredentialStoreName())} />
         {signedOutConnections.map((connection) => (
           <SignedOutBanner key={connection.id} connection={connection} onReconnect={markConnected} />

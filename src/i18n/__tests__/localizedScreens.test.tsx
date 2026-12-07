@@ -49,7 +49,7 @@ describe.each<Locale>(['en', 'id'])('screens in %s', (locale) => {
     expect(await screen.findByRole('heading', { level: 1, name: heading[locale] })).toBeInTheDocument()
     if (path !== '/welcome' && path !== '/new' && path !== '/new/describe') {
       const sidebar = screen.getByRole('navigation', { name: locale === 'en' ? 'Main' : 'Utama' })
-      expect(sidebar).toHaveTextContent(locale === 'en' ? 'Connections' : 'Koneksi')
+      expect(sidebar).toHaveTextContent(locale === 'en' ? 'Capabilities' : 'Kemampuan')
       expect(sidebar).toHaveTextContent(locale === 'en' ? 'New agent' : 'Agent baru')
     }
   })

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { hostCan } from '@/host'
 import { searchPluginCatalog } from '@/api/plugins'
-import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
+import { AppShell, CapabilitiesTabs, PageFrame, PageTitleBlock } from '@/components/layout'
 import { useBrowserRuntime } from '@/hooks/useBrowserRuntime'
 import { usePluginRuntime } from '@/hooks/usePluginRuntime'
 import { usePluginCatalogRefresh, type PluginCatalogRefreshState } from '@/hooks/usePluginCatalogRefresh'
@@ -235,6 +235,7 @@ export function PluginsPage() {
   return (
     <AppShell activeNav="plugins">
       <PageFrame>
+        <CapabilitiesTabs active="plugins" />
         <PluginsHeader />
         {plugins.error && (
           <p role="alert" className="m-0 text-[13px] text-danger">

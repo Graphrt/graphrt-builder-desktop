@@ -78,6 +78,13 @@ export function connectionsTabPath(tab: ConnectionsTab, { opensAddForm = false }
   return opensAddForm ? `${path}?${connectionsAddFormParam}=1` : path
 }
 
+/**
+ * Capabilities: what the agents can reach and use. One sidebar item over Connections, Plugins,
+ * Skills and Knowledge, each still at its own address. This one only sends the person to the
+ * tab they used last (see `src/lib/capabilities.ts`).
+ */
+export const capabilitiesPath = '/capabilities'
+
 /** The Admin page of Graphrt Studio (owners only); it opens the overview. */
 export const adminPath = '/admin'
 

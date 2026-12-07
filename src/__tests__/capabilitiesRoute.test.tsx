@@ -1,0 +1,53 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { App } from '@/App'
+import { resetSampleAppSettings } from '@/api/sampleBackend/appSettings'
+import { LocaleRoot } from '@/i18n/LocaleRoot'
+import { setLocale } from '@/i18n/locale'
+import { lastCapabilityStorageKey } from '@/lib/capabilities'
+import { capabilitiesPath, connectionsTabPath } from '@/routes'
+
+function renderApp(path: string) {
+  return render(
+    <LocaleRoot>
+      <MemoryRouter initialEntries={[path]}>
+        <App />
+      </MemoryRouter>
+    </LocaleRoot>,
+  )
+}
+
+beforeEach(() => {
+  resetSampleAppSettings()
+  setLocale('en')
+  window.localStorage.setItem('graphrt.sample.onboardingTourStatus', 'skipped')
+  window.localStorage.removeItem(lastCapabilityStorageKey)
+})
+
+describe('Capabilities', () => {
+  it('opens Plugins first, and the tab used last after that', async () => {
+    const { unmount } = renderApp(capabilitiesPath)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Plugins' })).toBeInTheDocument()
+    unmount()
+    window.localStorage.setItem(lastCapabilityStorageKey, 'skills')
+    renderApp(capabilitiesPath)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Skills' })).toBeInTheDocument()
+  })
+
+  it('moves between the four pages with the tabs, and each page keeps its own address', async () => {
+    renderApp('/plugins')
+    await screen.findByRole('heading', { level: 1, name: 'Plugins' })
+    const tabs = screen.getAllByRole('navigation', { name: 'Capabilities' })[0]
+    expect(within(tabs).getAllByRole('link').map((link) => link.textContent)).toEqual(['Plugins', 'Skills', 'Knowledge', 'Connections'])
+    expect(within(tabs).getByRole('link', { name: 'Plugins' })).toHaveAttribute('aria-current', 'page')
+    fireEvent.click(within(tabs).getByRole('link', { name: 'Knowledge' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Knowledge' })).toBeInTheDocument()
+    expect(window.localStorage.getItem(lastCapabilityStorageKey)).toBe('knowledge')
+  })
+
+  it('keeps the old deep links, such as a Connections tab', async () => {
+    renderApp(connectionsTabPath('secrets'))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Connections' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Capabilities' })).toHaveAttribute('aria-current', 'page')
+  })
+})
