@@ -32,7 +32,7 @@ const BRIEF_PREFIX: &str = "Brief:";
 const CHANGES_PREFIX: &str = "Brief changes:";
 
 /// The parts a brief holds, in the order they are listed.
-const KEYS: [&str; 5] = ["schedule", "amount", "style", "source", "channel"];
+const KEYS: [&str; 6] = ["schedule", "amount", "style", "source", "channel", "provider"];
 
 /// The key for anything else the person asked that must stay true.
 const OTHER_KEY: &str = "other";
@@ -246,6 +246,8 @@ fn label(key: &str, language: Language) -> &'static str {
         ("source", _) => "data source",
         ("channel", Language::Indonesian) => "kanal kirim",
         ("channel", _) => "send channel",
+        ("provider", Language::Indonesian) => "akun yang dibaca",
+        ("provider", _) => "account read from",
         ("language", Language::Indonesian) => "bahasa",
         ("language", _) => "language",
         (_, Language::Indonesian) => "lainnya",

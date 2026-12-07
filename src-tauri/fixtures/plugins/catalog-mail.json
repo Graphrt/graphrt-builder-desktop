@@ -1,0 +1,401 @@
+[
+ {
+  "name": "email",
+  "display_name": "Email (SMTP & IMAP)",
+  "version": "0.1.0",
+  "description": "Send email over SMTP and read, flag and move messages over IMAP (Gmail, Outlook or any provider) with an app password",
+  "tarball_url": "https://plugins.example.test/email-0.1.0.tar.gz",
+  "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "size_bytes": 4096,
+  "permissions": {
+   "network": true,
+   "secrets": true
+  },
+  "node": ">=20",
+  "nodes": [
+   {
+    "kind": "email.list_messages",
+    "title": "List email messages",
+    "description": "List email messages for a test",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "limit": {
+       "type": "integer"
+      }
+     },
+     "required": []
+    },
+    "outputs": [
+     {
+      "name": "result",
+      "type": "object",
+      "description": "Result"
+     }
+    ]
+   },
+   {
+    "kind": "email.read_message",
+    "title": "Read email message",
+    "description": "Read email message for a test",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "uid": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "uid"
+     ]
+    },
+    "outputs": [
+     {
+      "name": "result",
+      "type": "object",
+      "description": "Result"
+     }
+    ]
+   },
+   {
+    "kind": "email.send_email",
+    "title": "Send email",
+    "description": "Send email for a test",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "to": {
+       "type": "string"
+      },
+      "subject": {
+       "type": "string"
+      },
+      "text": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "to",
+      "subject"
+     ]
+    },
+    "outputs": [
+     {
+      "name": "result",
+      "type": "object",
+      "description": "Result"
+     }
+    ]
+   }
+  ],
+  "tools": []
+ },
+ {
+  "name": "gmail-api",
+  "display_name": "Gmail",
+  "version": "0.1.0",
+  "description": "Gmail API: search and read messages and threads, labels, drafts, attachments, and send mail (agent sends need an opt-in and an optional recipient allowlist)",
+  "tarball_url": "https://plugins.example.test/gmail-api-0.1.0.tar.gz",
+  "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "size_bytes": 4096,
+  "permissions": {
+   "network": true,
+   "secrets": true
+  },
+  "node": ">=20",
+  "nodes": [
+   {
+    "kind": "gmail-api.list_messages",
+    "title": "List messages",
+    "description": "List messages for a test",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "query": {
+       "type": "string"
+      }
+     },
+     "required": []
+    },
+    "outputs": [
+     {
+      "name": "result",
+      "type": "object",
+      "description": "Result"
+     }
+    ]
+   },
+   {
+    "kind": "gmail-api.get_message",
+    "title": "Get message",
+    "description": "Get message for a test",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id"
+     ]
+    },
+    "outputs": [
+     {
+      "name": "result",
+      "type": "object",
+      "description": "Result"
+     }
+    ]
+   },
+   {
+    "kind": "gmail-api.send_message",
+    "title": "Send email",
+    "description": "Send email for a test",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "to": {
+       "type": "string"
+      },
+      "subject": {
+       "type": "string"
+      },
+      "body": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "to",
+      "subject"
+     ]
+    },
+    "outputs": [
+     {
+      "name": "result",
+      "type": "object",
+      "description": "Result"
+     }
+    ]
+   }
+  ],
+  "tools": []
+ },
+ {
+  "name": "microsoft-graph",
+  "display_name": "Microsoft 365 (Graph)",
+  "version": "0.1.0",
+  "description": "Microsoft Graph: Outlook mail (list, read, send, drafts, replies), calendar events and users; agent sends need an opt-in and an optional recipient allowlist",
+  "tarball_url": "https://plugins.example.test/microsoft-graph-0.1.0.tar.gz",
+  "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "size_bytes": 4096,
+  "permissions": {
+   "network": true,
+   "secrets": true
+  },
+  "node": ">=20",
+  "nodes": [
+   {
+    "kind": "microsoft-graph.list_messages",
+    "title": "List messages",
+    "description": "List messages for a test",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "top": {
+       "type": "integer"
+      }
+     },
+     "required": []
+    },
+    "outputs": [
+     {
+      "name": "result",
+      "type": "object",
+      "description": "Result"
+     }
+    ]
+   },
+   {
+    "kind": "microsoft-graph.get_message",
+    "title": "Get message",
+    "description": "Get message for a test",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id"
+     ]
+    },
+    "outputs": [
+     {
+      "name": "result",
+      "type": "object",
+      "description": "Result"
+     }
+    ]
+   },
+   {
+    "kind": "microsoft-graph.send_mail",
+    "title": "Send mail",
+    "description": "Send mail for a test",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "to": {
+       "type": "string"
+      },
+      "subject": {
+       "type": "string"
+      },
+      "body": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "to",
+      "subject"
+     ]
+    },
+    "outputs": [
+     {
+      "name": "result",
+      "type": "object",
+      "description": "Result"
+     }
+    ]
+   },
+   {
+    "kind": "microsoft-graph.list_events",
+    "title": "List events",
+    "description": "List events for a test",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "top": {
+       "type": "integer"
+      }
+     },
+     "required": []
+    },
+    "outputs": [
+     {
+      "name": "result",
+      "type": "object",
+      "description": "Result"
+     }
+    ]
+   }
+  ],
+  "tools": []
+ },
+ {
+  "name": "google-calendar",
+  "display_name": "Google Calendar",
+  "version": "0.1.0",
+  "description": "Google Calendar via the official Calendar API v3: calendars, free/busy, free-slot search and events with Google Meet",
+  "tarball_url": "https://plugins.example.test/google-calendar-0.1.0.tar.gz",
+  "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "size_bytes": 4096,
+  "permissions": {
+   "network": true,
+   "secrets": true
+  },
+  "node": ">=20",
+  "nodes": [
+   {
+    "kind": "google-calendar.list_events",
+    "title": "List Google Calendar events",
+    "description": "List Google Calendar events for a test",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "calendar_id": {
+       "type": "string"
+      }
+     },
+     "required": []
+    },
+    "outputs": [
+     {
+      "name": "result",
+      "type": "object",
+      "description": "Result"
+     }
+    ]
+   },
+   {
+    "kind": "google-calendar.create_event",
+    "title": "Create Google Calendar event",
+    "description": "Create Google Calendar event for a test",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "summary": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "summary"
+     ]
+    },
+    "outputs": [
+     {
+      "name": "result",
+      "type": "object",
+      "description": "Result"
+     }
+    ]
+   }
+  ],
+  "tools": []
+ },
+ {
+  "name": "telegram-bot",
+  "display_name": "Telegram Bot",
+  "version": "0.1.0",
+  "description": "Telegram Bot API: read updates, send messages, photos and documents, edit and delete messages, answer button presses, manage the webhook",
+  "tarball_url": "https://plugins.example.test/telegram-bot-0.1.0.tar.gz",
+  "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "size_bytes": 4096,
+  "permissions": {
+   "network": true,
+   "secrets": true
+  },
+  "node": ">=20",
+  "nodes": [
+   {
+    "kind": "telegram-bot.send_message",
+    "title": "Send message",
+    "description": "Send message for a test",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "chat_id": {
+       "type": "string"
+      },
+      "text": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "chat_id",
+      "text"
+     ]
+    },
+    "outputs": [
+     {
+      "name": "result",
+      "type": "object",
+      "description": "Result"
+     }
+    ]
+   }
+  ],
+  "tools": []
+ }
+]
