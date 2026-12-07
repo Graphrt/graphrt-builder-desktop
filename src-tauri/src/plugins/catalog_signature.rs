@@ -24,6 +24,9 @@ pub(super) const TRUSTED_CATALOG_PUBLIC_KEYS: &[&str] = &[
     // 2379D7AFFD403D09: offline backup key, used only to rotate after a compromise of the
     // catalog key (marketplace plan, D5).
     "RWQJPUD9r9d5I0fJ4OPxXeRysuSDTA6M8oyTrWyRBTIUdRBLZ5a3tkVN",
+    // A36570A49E8797F7: second offline backup key, so a later rotation does not need a client
+    // release first.
+    "RWT3l4eepHBlo95AbFjdOBeN+ibdOP0W5GJJZEjPF2kEsrD5PzmzrSxj",
 ];
 
 /// Whether an index without a valid signature is refused. `true`: there is no grace mode.
@@ -125,6 +128,39 @@ mod tests {
             base64::Engine::decode(&base64::engine::general_purpose::STANDARD, TRUSTED_CATALOG_PUBLIC_KEYS[0]).unwrap();
         let key_id: Vec<u8> = raw[2..10].iter().rev().copied().collect();
         assert_eq!(key_id, [0xCB, 0x1A, 0xEE, 0x33, 0x9F, 0x05, 0xC2, 0xBD]);
+    }
+
+    #[test]
+    fn all_built_in_keys_parse_and_the_second_backup_key_is_trusted() {
+        assert_eq!(TRUSTED_CATALOG_PUBLIC_KEYS.len(), 3);
+        for encoded in TRUSTED_CATALOG_PUBLIC_KEYS {
+            assert!(minisign_verify::PublicKey::from_base64(encoded).is_ok(), "{encoded}");
+        }
+        assert_eq!(CatalogKeys::built_in().keys.len(), 3);
+        // The existing keys keep their order; the new one is appended.
+        let key_id = |index: usize| -> Vec<u8> {
+            let raw =
+                base64::Engine::decode(&base64::engine::general_purpose::STANDARD, TRUSTED_CATALOG_PUBLIC_KEYS[index])
+                    .unwrap();
+            raw[2..10].iter().rev().copied().collect()
+        };
+        assert_eq!(key_id(1), [0x23, 0x79, 0xD7, 0xAF, 0xFD, 0x40, 0x3D, 0x09]);
+        assert_eq!(key_id(2), [0xA3, 0x65, 0x70, 0xA4, 0x9E, 0x87, 0x97, 0xF7]);
+    }
+
+    #[test]
+    fn a_signature_verifies_with_a_trusted_key_and_not_with_an_untrusted_one() {
+        let trusted = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let stranger = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let bytes = b"{\"schema\":2}";
+        let sign = |pair: &minisign::KeyPair| {
+            minisign::sign(Some(&pair.pk), &pair.sk, &bytes[..], None, None).unwrap().into_string()
+        };
+        let keys = CatalogKeys::from_base64(&[&trusted.pk.to_base64()]);
+
+        assert!(keys.verify(bytes, &sign(&trusted)).is_ok());
+        let error = keys.verify(bytes, &sign(&stranger)).unwrap_err();
+        assert!(error.to_string().contains("signature is not valid"), "{error}");
     }
 
     #[test]
