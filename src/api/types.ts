@@ -118,7 +118,7 @@ export interface NewTrigger {
   inputs: Record<string, unknown>
 }
 
-export type ModelProvider = 'openai' | 'anthropic' | 'gemini' | 'deepseek' | 'azure-openai' | 'bedrock' | 'ollama' | LocalCliProvider
+export type ModelProvider = 'graphrt' | 'openai' | 'anthropic' | 'gemini' | 'deepseek' | 'azure-openai' | 'bedrock' | 'ollama' | LocalCliProvider
 
 /** A connected Azure OpenAI resource (mirrors the backend's `AzureOpenAiSettings`; the key is never sent). */
 export interface AzureOpenAiSettings {
@@ -433,3 +433,5 @@ export type BackendErrorCode =
   | 'online_switch_failed'
   /** deploy / manage on Google Cloud: the provider refused; `details` explains it with a fix (`DeployProblem`). */
   | 'deploy_failed'
+  /** A model call through Graphrt Credit was refused: not enough credit, or a step to confirm (`details.reason`). */
+  | 'credit_required'

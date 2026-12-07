@@ -17,6 +17,8 @@ export interface FileDropTargetProps {
   /** The drop label read by assistive technology, e.g. "Drop files (Excel, CSV, PDF)". */
   label: string
   disabled?: boolean
+  /** Where the overlay's message sits: the middle (default), or near the top for an area taller than the window. */
+  overlayAlign?: 'center' | 'top'
   className?: string
   children: ReactNode
 }
@@ -28,7 +30,7 @@ export interface FileDropTargetProps {
  * keyboard can do the same. Desktop drops arrive with real paths through the window router,
  * browser and Studio drops through HTML drag and drop (see `useFileDropZone`).
  */
-export function FileDropTarget({ accept, onDrop, acceptingText, refusingText, label, disabled = false, className, children }: FileDropTargetProps) {
+export function FileDropTarget({ accept, onDrop, acceptingText, refusingText, label, disabled = false, overlayAlign = 'center', className, children }: FileDropTargetProps) {
   const { zoneRef, dragState, rejection, browserDropHandlers } = useFileDropZone({ accept, multiple: true, onDrop, disabled })
   const t = useT().shell.fileDrop
   const isDragging = dragState !== 'idle'
@@ -41,7 +43,8 @@ export function FileDropTarget({ accept, onDrop, acceptingText, refusingText, la
         <div
           aria-hidden="true"
           className={joinClassNames(
-            'pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-1.5 rounded-[18px] border-2 border-dashed text-center backdrop-blur-[1px]',
+            'pointer-events-none absolute inset-0 z-10 flex flex-col items-center gap-1.5 rounded-[18px] border-2 border-dashed text-center backdrop-blur-[1px]',
+            overlayAlign === 'top' ? 'justify-start pt-40' : 'justify-center',
             dragState === 'refusing' ? 'border-danger-line bg-danger-tint/90 text-danger' : 'border-brand bg-brand-tint/90 text-brand',
           )}
         >

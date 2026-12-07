@@ -13,6 +13,16 @@ import type { Connection, ConnectionCategory } from '@/api/appConnectionTypes'
 export function listModelCardTemplates(): Connection[] {
   return [
   {
+    id: 'graphrt',
+    name: 'Graphrt Credit',
+    category: 'models',
+    state: 'available',
+    connectedLabel: messages().connections.connected,
+    connectedDescription: messages().graphrtCredit.cardAvailable,
+    availableDescription: messages().graphrtCredit.cardAvailable,
+    setupActionLabel: messages().connections.connect,
+  },
+  {
     id: 'openai',
     name: 'OpenAI',
     category: 'models',

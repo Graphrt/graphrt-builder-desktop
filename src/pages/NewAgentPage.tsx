@@ -25,6 +25,7 @@ import { agentPath, routePaths } from '@/routes'
 import { useAsyncData } from '@/hooks/useAsyncData'
 import { pluginTemplateCards } from './new-agent/pluginTemplates'
 import { MissingPluginInstall } from './new-agent/MissingPluginInstall'
+import { CreditBannerFromBalance } from '@/components/credit/CreditBannerFromBalance'
 
 /** Pill radio group for choosing what kind of agent to make. */
 function AgentKindPicker({ selectedKind, onSelect }: { selectedKind: AgentKind; onSelect: (kind: AgentKind) => void }) {
@@ -196,10 +197,12 @@ export function NewAgentPage() {
         refusingText={messages().newAgent.attachFiles.cannotDrop}
         label={messages().shell.fileDrop.dropLabel(messages().newAgent.attachFiles.itemDescription)}
         disabled={!takesFiles}
-        className="w-full max-w-[760px]"
+        overlayAlign="top"
+        className="flex w-full flex-1 flex-col items-center gap-12"
       >
-      <form onSubmit={handleSubmit} className="flex w-full flex-col gap-5">
+      <form onSubmit={handleSubmit} className="flex w-full max-w-[760px] flex-col gap-5">
         <h1 className="m-0 text-center text-[36px] font-semibold tracking-[-0.8px]">{messages().newAgent.whatShouldYourAgentDo}</h1>
+        <CreditBannerFromBalance />
         <AgentKindPicker selectedKind={selectedKind} onSelect={setSelectedKind} />
         <label htmlFor="task" className="sr-only">
           {messages().newAgent.describeTheJob}
@@ -241,7 +244,6 @@ export function NewAgentPage() {
         )}
         <p className="m-0 text-center text-muted">{messages().newAgent.notSureWhichKindJustDescribe}</p>
       </form>
-      </FileDropTarget>
 
       <section aria-label={messages().newAgent.templates} className="flex w-full max-w-[960px] flex-col gap-3.5">
         <span className="font-semibold">{messages().newAgent.orStartFromATemplate}</span>
@@ -261,6 +263,7 @@ export function NewAgentPage() {
           ))}
         </div>
       </section>
+      </FileDropTarget>
     </AppShell>
   )
 }

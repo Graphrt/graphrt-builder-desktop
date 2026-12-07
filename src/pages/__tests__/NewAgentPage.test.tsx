@@ -269,6 +269,16 @@ describe('NewAgentPage', () => {
     expect(screen.getByText(/virus\.exe is not/)).toBeInTheDocument()
   })
 
+  it('takes files dropped anywhere on the page, the template cards included, not only on the prompt form', async () => {
+    renderNewAgentPage()
+    const dropArea = screen.getByRole('group', { name: /Drop files/ })
+    // The whole page content is the drop area: the form and the templates below it.
+    expect(dropArea).toContainElement(screen.getByLabelText('Describe the job'))
+    expect(dropArea).toContainElement(screen.getByRole('region', { name: 'Templates' }))
+    dropBrowserFiles(screen.getByRole('region', { name: 'Templates' }), [new File(['a'], 'summary.xlsx')])
+    expect(await screen.findByRole('button', { name: 'Remove summary.xlsx' })).toBeInTheDocument()
+  })
+
   it('builds a new chatbot from "Answer customers" instead of opening the sample chatbot, and needs a description', () => {
     renderNewAgentPage()
     fireEvent.click(screen.getByRole('radio', { name: 'Answer customers' }))

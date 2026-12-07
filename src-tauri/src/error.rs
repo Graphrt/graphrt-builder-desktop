@@ -78,8 +78,24 @@ pub enum AppError {
     /// The online provider refused a deploy or a change, explained: plain words, the CLI's own
     /// message and what to do (a console page, or signing in again). The screens word the
     /// known kinds themselves from `details`.
+    #[error("{}", credit_refused_message(.0))]
+    CreditRefused(crate::graphrt_credit::CreditRefusal),
     #[error("{}", .0.message)]
     DeployFailed(Box<crate::deploy::google_cloud::DeployProblem>),
+}
+
+/// What a refused Graphrt Credit request says in plain words, for people who are not technical;
+/// the screens show their own translated text from `details.reason`.
+fn credit_refused_message(refusal: &crate::graphrt_credit::CreditRefusal) -> String {
+    match refusal.kind {
+        crate::graphrt_credit::RefusalKind::InsufficientCredit => {
+            "Your Graphrt credit is not enough for this. Top up, or use your own AI key in Connections > AI models."
+        }
+        crate::graphrt_credit::RefusalKind::ConfirmRequired => {
+            "This step will use a lot of your Graphrt credit. Confirm to go on, or cancel."
+        }
+    }
+    .to_owned()
 }
 
 /// "The online copy could not go back to release 1, so nothing changed: ..." in plain words; the
@@ -207,6 +223,7 @@ impl AppError {
             Self::PluginStepFailed { .. } => "plugin_step_failed",
             Self::NeedsRelease => "needs_release",
             Self::OnlineSwitchFailed { .. } => "online_switch_failed",
+            Self::CreditRefused(_) => "credit_required",
             Self::DeployFailed(_) => "deploy_failed",
         }
     }
@@ -230,6 +247,9 @@ impl AppError {
             Self::PluginStepFailed { kind, .. } => Some(serde_json::json!({ "kind": kind })),
             Self::OnlineSwitchFailed { release_number, in_use_number } => {
                 Some(serde_json::json!({ "releaseNumber": release_number, "inUseNumber": in_use_number }))
+            }
+            Self::CreditRefused(refusal) => {
+                Some(serde_json::json!({ "reason": refusal.kind.code(), "detail": refusal.detail }))
             }
             Self::DeployFailed(problem) => serde_json::to_value(problem).ok(),
             _ => None,
