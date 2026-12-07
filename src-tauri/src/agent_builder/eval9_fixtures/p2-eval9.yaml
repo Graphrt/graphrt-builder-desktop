@@ -1,0 +1,208 @@
+version: "1"
+name: monthly-crm-channel-report
+description: Builds a monthly CRM channel report by country from the attached files and fills the provided deck template.
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: month, type: text-input, required: true, label: Month (YYYY-MM) }
+        - { variable: template_detail_report, type: file, required: true, label: template-detail-report.xlsx }
+        - { variable: monthly_segment_campaign, type: file, required: true, label: monthly-segment-campaign.xlsx }
+        - { variable: raw_transactions, type: file, required: true, label: raw-transactions.csv }
+        - { variable: sku_2026_10, type: file, required: true, label: sku-2026-10.parquet }
+        - { variable: aurora_mbr_2026_09, type: file, required: true, label: aurora-mbr-2026-09.pptx }
+
+    - id: read_summary_blocks
+      type: excel-csv.extract_blocks
+      title: Read the summary tab blocks
+      input: "uploads/{{#start.template_detail_report#}}"
+      sheet: "summary not welcom"
+      name_from: first_value
+      digest: true
+
+    - id: read_segment_summary
+      type: excel-csv.read
+      title: Read segment summary
+      input: "uploads/{{#start.monthly_segment_campaign#}}"
+      sheet: "Segment Summary Collab"
+      header_row: 1
+      max_rows: 600
+
+    - id: read_uplift_summary
+      type: excel-csv.read
+      title: Read uplift summary
+      input: "uploads/{{#start.monthly_segment_campaign#}}"
+      sheet: "Uplift Summary"
+      header_row: 1
+      max_rows: 100
+
+    - id: facts
+      type: duckdb.query
+      title: Compute the monthly facts
+      tables:
+        segment_summary: { rows: "{{#read_segment_summary.data.rows#}}" }
+        uplift_summary: { rows: "{{#read_uplift_summary.data.rows#}}" }
+        summary_blocks: { rows: "{{#read_summary_blocks.data.facts#}}" }
+        transactions: { path: "uploads/{{#start.raw_transactions#}}", hash_columns: [customer_email, customer_firstname, customer_lastname, increment_id, telephone, increment_id_1, email, coupon_rule_name], drop_columns: [customer_email, customer_firstname, customer_lastname, increment_id, telephone, increment_id_1, email, coupon_rule_name] }
+        sku: { path: "uploads/{{#start.sku_2026_10#}}", hash_columns: [customer_email, customer_firstname, customer_lastname, increment_id, telephone, increment_id_1, email], drop_columns: [customer_email, customer_firstname, customer_lastname, increment_id, telephone, increment_id_1, email] }
+      params:
+        month: "{{#start.month#}}"
+      queries:
+        - name: trx_by_country
+          sql: >-
+            SELECT
+              Country AS country,
+              count(*) AS transactions,
+              round(sum(GMV), 2) AS gmv,
+              round(sum(QTY), 2) AS qty
+            FROM transactions
+            WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+            GROUP BY Country
+        - name: channel_by_country
+          sql: >-
+            SELECT
+              Country AS country,
+              sum(CASE WHEN Email_delivered THEN 1 ELSE 0 END) AS email_delivered,
+              sum(CASE WHEN Email_open THEN 1 ELSE 0 END) AS email_open,
+              sum(CASE WHEN WA_camp_delivered THEN 1 ELSE 0 END) AS wa_delivered,
+              sum(CASE WHEN WA_camp_read THEN 1 ELSE 0 END) AS wa_read,
+              sum(CASE WHEN CRM THEN 1 ELSE 0 END) AS crm_trx
+            FROM transactions
+            WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+            GROUP BY Country
+        - name: country_facts
+          sql: >-
+            SELECT
+              t.country,
+              t.transactions,
+              t.gmv,
+              t.qty,
+              c.email_delivered,
+              c.email_open,
+              c.wa_delivered,
+              c.wa_read,
+              c.crm_trx
+            FROM trx_by_country t
+            LEFT JOIN channel_by_country c ON c.country = t.country
+      sql: >-
+        SELECT {
+          'month': $month,
+          'countries': (SELECT list({
+            'country': country,
+            'transactions': transactions,
+            'gmv': gmv,
+            'qty': qty,
+            'email_delivered': email_delivered,
+            'email_open': email_open,
+            'wa_delivered': wa_delivered,
+            'wa_read': wa_read,
+            'crm_trx': crm_trx
+          } ORDER BY country) FROM country_facts),
+          'summary_blocks': (SELECT list({'name': name, 'title': title, 'range': range, 'columns': columns, 'rows': rows, 'row_count': row_count}) FROM summary_blocks)
+        } AS value
+
+    - id: facts_check
+      type: text-check
+      title: Check for personal data in facts
+      text: [facts, data, value]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: blocks_check
+      type: text-check
+      title: Check the template blocks
+      text: [read_summary_blocks, data]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: rule_check
+      type: rule-check
+      title: Check the report facts
+      values: { facts: [facts, data, value] }
+      rules:
+        - id: no_countries
+          when: facts.countries | length == 0
+          severity: error
+          message: "No country facts were found for {{ facts.month }}."
+        - id: no_blocks
+          when: facts.summary_blocks | length == 0
+          severity: error
+          message: "No summary blocks were found in the template workbook."
+      on_fail: error
+
+    - id: write_report
+      type: llm
+      title: Write the report
+      model:
+        provider: azure-openai
+        name: gpt-5.4-mini
+      prompt_template:
+        - role: system
+          text: >-
+            Write the monthly CRM channel report in English. Use only the facts provided and do not invent numbers.
+            Read the block names and write one entry for each name in the tab, none left out, with that block's key
+            numbers. Also write one entry for each country in order, none left out. Keep the summary to one sentence.
+            Return summary and items only. The summary must describe the report results, not the run.
+        - role: user
+          text: >-
+            Block names: {{#read_summary_blocks.data.names#}}
+
+            Block digest:
+            {{#read_summary_blocks.data.digest#}}
+
+            Facts:
+            {{#facts.data.value#}}
+      structured_output_enabled: true
+      structured_output:
+        schema:
+          type: object
+          properties:
+            summary: { type: string }
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  title: { type: string }
+                  status: { type: string }
+                required: [title, status]
+          required: [summary, items]
+      grounding:
+        facts: [[read_summary_blocks, data, facts], [facts, data, value]]
+        check: numbers
+        on_fail: output
+
+    - id: fill_deck
+      type: pptx-template.fill
+      title: Fill the deck
+      template: "uploads/{{#start.aurora_mbr_2026_09#}}"
+      values:
+        month: "{{#start.month#}}"
+        summary: "{{#write_report.structured_output.summary#}}"
+        items: "{{#write_report.structured_output.items#}}"
+        country_rows: "{{#facts.data.value.countries#}}"
+      output_name: "crm-channel-report-{{#start.month#}}.pptx"
+
+    - id: end
+      type: end
+      outputs:
+        - { variable: summary, value_selector: [write_report, structured_output, summary] }
+        - { variable: items, value_selector: [write_report, structured_output, items] }
+        - { variable: deck, value_selector: [fill_deck, data, deck] }
+
+  edges:
+    - { source: start, target: read_summary_blocks }
+    - { source: read_summary_blocks, target: read_segment_summary }
+    - { source: read_segment_summary, target: read_uplift_summary }
+    - { source: read_uplift_summary, target: facts }
+    - { source: facts, target: facts_check }
+    - { source: facts_check, target: blocks_check }
+    - { source: blocks_check, target: rule_check }
+    - { source: rule_check, target: write_report }
+    - { source: write_report, target: fill_deck }
+    - { source: fill_deck, target: end }

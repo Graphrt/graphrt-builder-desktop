@@ -1,0 +1,265 @@
+version: "1"
+name: report-crm-aurora-run
+description: Membuat report CRM bulanan Aurora Run per negara dan per segmen, memeriksa angka dulu, lalu menyiapkan deck PowerPoint dan ringkasan temuan.
+env:
+  - { name: EMAIL_PASSWORD, type: secret }
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: month, type: text-input, required: true, label: "Bulan laporan (YYYY-MM)" }
+        - { variable: crm_summary_file, type: file, required: true, label: "File Excel ringkasan CRM per negara" }
+        - { variable: segment_campaign_file, type: file, required: true, label: "File Excel performa segmen dan campaign" }
+        - { variable: raw_transactions_file, type: file, required: true, label: "Export transaksi mentah (CSV)" }
+        - { variable: sku_file, type: file, required: true, label: "File SKU pendukung (Parquet)" }
+        - { variable: last_month_deck, type: file, required: true, label: "Deck PowerPoint bulan lalu" }
+
+    - id: read_segment_summary
+      type: excel-csv.read
+      title: Baca ringkasan segmen
+      input: "uploads/{{#start.segment_campaign_file#}}"
+      sheet: "Segment Summary Collab"
+      header_row: 1
+
+    - id: read_uplift_summary
+      type: excel-csv.read
+      title: Baca ringkasan uplift
+      input: "uploads/{{#start.segment_campaign_file#}}"
+      sheet: "Uplift Summary"
+      header_row: 1
+
+    - id: read_crm_summary
+      type: excel-csv.extract_blocks
+      title: Baca ringkasan CRM negara
+      input: "uploads/{{#start.crm_summary_file#}}"
+      sheet: "summary not welcom"
+      name_from: first_value
+      digest: true
+
+    - id: crm_check_text
+      type: text-check
+      title: Cek data CRM
+      text: [read_crm_summary, data]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: segment_check_text
+      type: text-check
+      title: Cek data segmen
+      text: [read_segment_summary, data]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: uplift_check_text
+      type: text-check
+      title: Cek data uplift
+      text: [read_uplift_summary, data]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: compute_numbers
+      type: duckdb.query
+      title: Hitung angka utama
+      tables:
+        raw:
+          path: "uploads/{{#start.raw_transactions_file#}}"
+          hash_columns:
+            - customer_email
+            - customer_firstname
+            - customer_lastname
+            - increment_id
+            - telephone
+            - increment_id_1
+            - email
+            - coupon_rule_name
+          drop_columns:
+            - customer_email
+            - customer_firstname
+            - customer_lastname
+            - increment_id
+            - telephone
+            - increment_id_1
+            - email
+            - coupon_rule_name
+        sku:
+          path: "uploads/{{#start.sku_file#}}"
+          hash_columns:
+            - customer_email
+            - customer_firstname
+            - customer_lastname
+            - increment_id
+            - telephone
+            - increment_id_1
+            - email
+            - coupon_rule_name
+          drop_columns:
+            - customer_email
+            - customer_firstname
+            - customer_lastname
+            - increment_id
+            - telephone
+            - increment_id_1
+            - email
+            - coupon_rule_name
+      params:
+        month: "{{#start.month#}}"
+      queries:
+        - name: country_totals
+          sql: >-
+            SELECT
+              Country AS country,
+              count(*) AS orders,
+              round(sum(CASE WHEN Email_delivered OR campaign_delivered OR Automation_email OR welcome_email OR WA_camp_delivered OR Automation_wa THEN 1 ELSE 0 END), 0) AS total_crm,
+              round(sum(CASE WHEN Email_delivered THEN 1 ELSE 0 END), 0) AS email_total,
+              round(sum(CASE WHEN Automation_wa OR WA_camp_delivered THEN 1 ELSE 0 END), 0) AS wa_total
+            FROM raw
+            WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+            GROUP BY Country
+      sql: >-
+        SELECT
+          {
+            'month': $month,
+            'countries': list(country ORDER BY country),
+            'country_totals': list({'country': country, 'orders': orders, 'total_crm': total_crm, 'email_total': email_total, 'wa_total': wa_total} ORDER BY country)
+          } AS value
+        FROM country_totals
+
+    - id: compute_numbers_check
+      type: text-check
+      title: Cek fakta angka
+      text: [compute_numbers, data]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: compute_facts_check
+      type: rule-check
+      title: Cek fakta kosong dan aneh
+      values: { facts: [compute_numbers, data, value] }
+      rules:
+        - id: no_country_data
+          when: facts.countries | length == 0
+          severity: error
+          message: "Tidak ada data negara untuk {{ facts.month }}."
+        - id: missing_country
+          when: facts.countries | length != 5
+          severity: error
+          message: "Data negara tidak lengkap untuk {{ facts.month }}."
+        - id: check_email_wa_total
+          when: facts.country_totals | length > 0 and (facts.country_totals | map(attribute='email_total') | sum + facts.country_totals | map(attribute='wa_total') | sum) != (facts.country_totals | map(attribute='total_crm') | sum)
+          severity: error
+          message: "Total Email + WA tidak sama dengan total CRM."
+      on_fail: error
+
+    - id: write_report
+      type: llm
+      title: Tulis laporan
+      model: { provider: azure-openai, name: gpt-5.4-mini }
+      prompt_template:
+        - { role: system, text: "Write the monthly CRM report in English. Use only the facts provided. Be short and confident. Write one section per country and one section per segment. Every claim must include the exact numbers from the facts. Do not use semicolons. End each section with one concrete recommendation sentence. If a country is missing or looks odd, say so clearly and do not guess. Use the country names from the list below and write one entry for each name, none left out. Return summary and items. Write your reply in the same language as the customer's message: English if they write English, Indonesian if they write Indonesian, and so on." }
+        - { role: user, text: "Month: {{#start.month#}}\nCRM blocks:\n{{#read_crm_summary.data.digest#}}\nCRM block names: {{#read_crm_summary.data.names#}}\nSegment rows:\n{{#read_segment_summary.data.rows#}}\nUplift rows:\n{{#read_uplift_summary.data.rows#}}\nComputed facts:\n{{#compute_numbers.data.value#}}" }
+      structured_output_enabled: true
+      structured_output:
+        schema:
+          type: object
+          properties:
+            summary: { type: string }
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  title: { type: string }
+                  status: { type: string }
+                required: [title, status]
+            countries_found: { type: number }
+          required: [summary, items, countries_found]
+      grounding:
+        facts:
+          - [compute_numbers, data, value]
+          - [read_crm_summary, data, facts]
+          - [read_segment_summary, data, rows]
+          - [read_uplift_summary, data, rows]
+        check: numbers
+        on_fail: output
+      revise:
+        max_rounds: 2
+        checks:
+          forbid:
+            - { text: ";", message: "Use a full stop instead of a semicolon." }
+
+    - id: findings_report
+      type: llm
+      title: Tulis ringkasan pengecekan
+      model: { provider: azure-openai, name: gpt-5.4-mini }
+      prompt_template:
+        - { role: system, text: "Write a short findings summary in English for the number checks. Mention only what was checked and any mismatches or empty data. Do not invent numbers." }
+        - { role: user, text: "Computed facts:\n{{#compute_numbers.data.value#}}\nRule flags:\n{{#compute_facts_check.flags#}}" }
+      structured_output_enabled: true
+      structured_output:
+        schema:
+          type: object
+          properties:
+            summary: { type: string }
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  title: { type: string }
+                  status: { type: string }
+                required: [title, status]
+            findings_count: { type: number }
+          required: [summary, items, findings_count]
+
+    - id: approve_deck
+      type: human-input
+      title: Setujui deck
+      prompt: "Ini isi deck dan ringkasan temuan. Mau saya lanjutkan simpan file ini?\n\nRingkasan: {{#write_report.structured_output.summary#}}\n\nTemuan: {{#findings_report.structured_output.summary#}}"
+      actions:
+        - { id: send, title: Setujui dan simpan }
+        - { id: skip, title: Lewati }
+
+    - id: fill_deck
+      type: pptx-template.fill
+      title: Isi deck bulan lalu
+      template: "uploads/{{#start.last_month_deck#}}"
+      values:
+        month: "{{#start.month#}}"
+        summary: "{{#write_report.structured_output.summary#}}"
+        items: "{{#write_report.structured_output.items#}}"
+        findings_summary: "{{#findings_report.structured_output.summary#}}"
+      output_name: "aurora-run-mbr-{{#start.month#}}.pptx"
+
+    - id: end
+      type: end
+      outputs:
+        - { variable: summary, value_selector: [write_report, structured_output, summary] }
+        - { variable: items, value_selector: [write_report, structured_output, items] }
+        - { variable: countries_found, value_selector: [write_report, structured_output, countries_found] }
+        - { variable: deck, value_selector: [fill_deck, data, deck] }
+        - { variable: findings_summary, value_selector: [findings_report, structured_output, summary] }
+
+  edges:
+    - { source: start, target: read_segment_summary }
+    - { source: read_segment_summary, target: read_uplift_summary }
+    - { source: read_uplift_summary, target: read_crm_summary }
+    - { source: read_crm_summary, target: crm_check_text }
+    - { source: crm_check_text, target: segment_check_text }
+    - { source: segment_check_text, target: uplift_check_text }
+    - { source: uplift_check_text, target: compute_numbers }
+    - { source: compute_numbers, target: compute_numbers_check }
+    - { source: compute_numbers_check, target: compute_facts_check }
+    - { source: compute_facts_check, target: write_report }
+    - { source: write_report, target: findings_report }
+    - { source: findings_report, target: approve_deck }
+    - { source: approve_deck, target: fill_deck, handle: send }
+    - { source: fill_deck, target: end }

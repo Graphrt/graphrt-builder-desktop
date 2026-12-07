@@ -337,7 +337,8 @@ pub(super) fn failure_explanation_request(
         "The request:\n<<<\n{request}\n>>>{files}\n\nAfter several tries the agent still had this problem (technical, \
          for you only):\n{problem}\n\nWrite to the person in {language}, in 2 or 3 short sentences without \
          markdown, code or technical names: what could not be done yet, read from the problem above (do not guess \
-         other reasons), and one concrete question or suggestion that would let it work (for example a simpler \
+         other reasons: when it names a step, an output or a check, say that one in plain words, and never blame \
+         data, files or settings it does not mention), and one concrete question or suggestion that would let it work (for example a simpler \
          change, which channel or account to use, a key they need)."
     )
 }

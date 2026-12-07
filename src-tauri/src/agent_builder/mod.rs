@@ -50,6 +50,7 @@ pub(crate) mod diff;
 mod draft_audit;
 mod dry_run;
 pub mod edit_lock;
+mod end_outputs;
 mod entity_grain;
 #[cfg(test)]
 mod eval5_checks_tests;
@@ -65,6 +66,8 @@ mod eval7_tests;
 mod eval8_sql_tests;
 #[cfg(test)]
 mod eval8_stuck_tests;
+#[cfg(test)]
+mod eval9_tests;
 mod example_inputs;
 mod extract;
 mod file_inputs;
@@ -120,6 +123,7 @@ pub mod test_run;
 #[cfg(test)]
 mod tests;
 mod unused_env;
+mod waivers;
 mod whole_response;
 
 use std::sync::Arc;
@@ -1063,6 +1067,8 @@ async fn draft_until_valid(
     let mut last_repair: Option<(String, usize)> = None;
     // What the app changed itself after the model returned the same problem twice, said to the person.
     let mut stuck_notes: Vec<String> = Vec::new();
+    // The checks given up after the model returned the same problem twice ([`waivers`]).
+    let mut waived: Vec<&'static str> = Vec::new();
     loop {
         let check_message = if repair_attempts == 0 { "Checking the steps" } else { "Checking it again" };
         report(on_progress, BuildStage::Checking, check_message);
@@ -1131,6 +1137,24 @@ async fn draft_until_valid(
                 stuck_notes.push(note);
             }
         }
+        // The result of a report comes from its narrative: another model step's output is taken out of `end`.
+        let flow_yaml = match end_outputs::drop_outputs_of_other_steps(&flow_yaml) {
+            Some((mended, dropped)) => {
+                for output in &dropped {
+                    log::info!(
+                        "the output `{}` of step `{}` is out of `end`: no tab is read there",
+                        output.variable,
+                        output.step
+                    );
+                    let note = end_outputs::note(output, language::text_language(job).unwrap_or(language));
+                    if !stuck_notes.contains(&note) {
+                        stuck_notes.push(note);
+                    }
+                }
+                mended
+            }
+            None => flow_yaml,
+        };
         let explanation = with_trust_proposals(live::opening_text(&reply), &lookup_hosts);
         let proposed_hosts = extract::proposed_trusted_hosts(&explanation);
         let trust = DraftTrust { trusted_hosts, proposed_hosts: &proposed_hosts, agents, columns, files };
@@ -1173,7 +1197,7 @@ async fn draft_until_valid(
         }
         last_document = Some(flow_yaml.clone());
         // A step that only works out a value nobody reads does nothing for the job.
-        let validated = validate_draft(&flow_yaml, builder, &trust).and_then(|summary| {
+        let validated = validate_draft_waiving(&flow_yaml, builder, &trust, &waived).and_then(|summary| {
             match draft_audit::unused_result_problem(&flow_yaml, unchanged) {
                 Some(problem) => Err(problem),
                 None => Ok(summary),
@@ -1229,6 +1253,23 @@ async fn draft_until_valid(
         };
         log::info!("drafted workflow is invalid (attempt {}): {problem}", repair_attempts + 1);
         log::debug!(target: "graphrt_lib::agent_builder::invalid_drafts", "the invalid draft:\n{flow_yaml}");
+        // The same problem twice, or the last round: a check the app can give up is given up and the
+        // person told, instead of a model call with a larger request that gets the same document.
+        let returned_again = last_repair.as_ref().is_some_and(|(last, _)| *last == problem);
+        if returned_again || repair_attempts >= max_repairs {
+            let fired = waivers::waivable_in(&problem, &waived);
+            if !fired.is_empty() {
+                for key in fired {
+                    log::info!("the model kept a problem of the check `{key}`: the check is given up");
+                    let note = waivers::note(key, &problem, language::text_language(job).unwrap_or(language));
+                    if !stuck_notes.contains(&note) {
+                        stuck_notes.push(note);
+                    }
+                    waived.push(key);
+                }
+                continue;
+            }
+        }
         if repair_attempts >= max_repairs {
             return Err(AppError::DraftNotValid { problem, explanation: None });
         }
@@ -1411,6 +1452,18 @@ pub(crate) struct DraftTrust<'a> {
 /// Compiles the document and checks its model nodes use configured providers.
 /// `Err` holds a message meant for the model to fix.
 fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_>) -> Result<FlowSummary, String> {
+    validate_draft_waiving(flow_yaml, builder, trust, &[])
+}
+
+/// [`validate_draft`] without the checks in `waived` ([`waivers`]): the ones the model returned the
+/// same problem for twice, which the person is told were not passed.
+fn validate_draft_waiving(
+    flow_yaml: &str,
+    builder: &BuilderModel,
+    trust: &DraftTrust<'_>,
+    waived: &[&'static str],
+) -> Result<FlowSummary, String> {
+    let gate = |key: &str, problem: Option<String>| if waived.contains(&key) { None } else { problem };
     let summary = flow::summarize_flow(flow_yaml).map_err(|error| match error {
         AppError::InvalidInput(_) => "the reply did not contain a workflow document".to_owned(),
         other => other.to_string(),
@@ -1488,10 +1541,10 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
     let file_problems: Vec<String> = [
         file_inputs::file_inputs_unread_with(flow_yaml, !trust.files.is_empty()),
         example_inputs::example_inputs_problem(flow_yaml, trust.files),
-        sql_checks::sql_columns_problem(flow_yaml, trust.files),
-        sql_checks::sql_bind_problem(flow_yaml, trust.files),
-        sql_cross_join::cross_joined_groups(flow_yaml),
-        sql_always_true::always_true_problem(flow_yaml),
+        sql_checks::sql_columns_problem_waiving(flow_yaml, trust.files, waived),
+        sql_checks::sql_bind_problem_waiving(flow_yaml, trust.files, waived),
+        gate(waivers::CROSS_JOIN, sql_cross_join::cross_joined_groups(flow_yaml)),
+        gate(waivers::ALWAYS_TRUE, sql_always_true::always_true_problem(flow_yaml)),
         sql_checks::personal_columns_left_open(flow_yaml, trust.files),
         block_checks::block_sheet_read_as_a_table(flow_yaml, trust.files),
         block_checks::block_facts_not_in_the_narrative(flow_yaml),
@@ -1501,11 +1554,11 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
         rule_stop::mixed_error_rules_problem(flow_yaml),
         rule_facts::rule_reads_missing_fact(flow_yaml),
         cross_source::rule_compares_one_source(flow_yaml),
-        customer_count::customers_counted_by_order(flow_yaml, trust.files),
-        entity_grain::fact_without_the_entry_key(flow_yaml),
+        gate(waivers::CUSTOMER_COUNT, customer_count::customers_counted_by_order(flow_yaml, trust.files)),
+        gate(waivers::ENTITY_GRAIN, entity_grain::fact_without_the_entry_key(flow_yaml)),
         deck_places::mismatch_problem(flow_yaml, trust.files),
         deck_map::map_problem(flow_yaml, trust.files),
-        cross_source::rule_compares_parts_not_their_sum(flow_yaml),
+        gate(waivers::PARTS_SUM, cross_source::rule_compares_parts_not_their_sum(flow_yaml)),
         leaked_text::context_without_source(flow_yaml),
     ]
     .into_iter()
