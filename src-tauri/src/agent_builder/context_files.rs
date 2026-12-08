@@ -66,7 +66,7 @@ fn shortened(text: &str, limit: usize) -> String {
     format!("{cut} [...]")
 }
 
-async fn read_text(path: &str) -> AppResult<(String, String)> {
+pub(super) async fn read_text(path: &str) -> AppResult<(String, String)> {
     let (real_path, _) = check_chosen_path("A background file", path, MAX_CHOSEN_FILE_BYTES)?;
     let name = real_path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let bytes = tokio::fs::read(&real_path)

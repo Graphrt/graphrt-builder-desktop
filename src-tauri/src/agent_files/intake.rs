@@ -106,9 +106,9 @@ pub struct AttachedFile {
 }
 
 /// A file read from this computer, not yet checked.
-struct HostFile {
-    name: String,
-    bytes: Vec<u8>,
+pub(crate) struct HostFile {
+    pub(crate) name: String,
+    pub(crate) bytes: Vec<u8>,
 }
 
 impl AgentFiles {
@@ -284,7 +284,7 @@ async fn read_check_and_store(
 }
 
 /// Reads a regular file of at most [`MAX_ATTACHMENT_BYTES`] from one open handle.
-fn read_host_file(path: &Path) -> Result<HostFile, AttachProblem> {
+pub(crate) fn read_host_file(path: &Path) -> Result<HostFile, AttachProblem> {
     if !path.is_absolute() {
         return Err(AttachProblem::NotChosen);
     }
@@ -356,7 +356,7 @@ fn is_phone_photo_container(bytes: &[u8]) -> bool {
 
 /// The picture without metadata, upright. Refuses formats the decoder does not read and
 /// canvases above the limits (read from the header, before any decoding).
-fn clean_picture(bytes: &[u8]) -> Result<Vec<u8>, AttachProblem> {
+pub(crate) fn clean_picture(bytes: &[u8]) -> Result<Vec<u8>, AttachProblem> {
     let limits = ImageLimits::default();
     let info = graphrt_image::probe(bytes).map_err(|_| AttachProblem::UnsupportedPicture)?;
     if !PREVIEWABLE_PICTURE_TYPES.contains(&info.format.mime()) {

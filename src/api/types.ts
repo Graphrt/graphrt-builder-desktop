@@ -392,7 +392,57 @@ export interface BuilderMessage {
   versionBefore: number | null
   versionAfter: number | null
   changedStepIds: string[]
+  /** The files and pictures that came with the request (names only; absent on old messages). */
+  attachments?: ChatAttachmentNote[]
   createdAt: string
+}
+
+/** What kind of file came with a builder chat request. */
+export type ChatAttachmentKind = 'picture' | 'document'
+
+/** A file or picture that came with a builder chat request (mirrors `storage::models::ChatAttachmentNote`). */
+export interface ChatAttachmentNote {
+  name: string
+  kind: ChatAttachmentKind
+}
+
+/** A picture pasted from the clipboard, sent with its bytes (it has no path). */
+export interface PastedPicture {
+  /** The name the chip shows, e.g. "Pasted picture.png". */
+  name: string
+  dataBase64: string
+}
+
+/** Files chosen for one builder chat message: paths from the dialog or a drop, and pasted pictures. */
+export interface ChatAttachments {
+  paths: string[]
+  pastedPictures: PastedPicture[]
+}
+
+/** Why a file cannot go with a builder chat message (mirrors `agent_builder::chat_files::ChatFileProblem`). */
+export type ChatFileProblem =
+  | 'not_a_file'
+  | 'unreadable'
+  | 'empty'
+  | 'too_large'
+  | 'unsupported_kind'
+  | 'unsupported_picture'
+  | 'picture_too_large'
+  | 'no_readable_text'
+  | 'model_sees_no_pictures'
+  | 'too_many'
+  | 'too_many_pictures'
+
+/** What happened to one file when it was attached (mirrors `agent_builder::chat_files::ChatFileOutcome`). */
+export interface ChatFileOutcome {
+  name: string
+  kind: ChatAttachmentKind | null
+  sizeBytes: number
+  /** A small copy of a picture, as a data URL. */
+  thumbnail: string | null
+  problem: ChatFileProblem | null
+  /** The builder's model, when it cannot look at pictures. */
+  model: string | null
 }
 
 /** Error returned by every command: `{ code, message }`. */

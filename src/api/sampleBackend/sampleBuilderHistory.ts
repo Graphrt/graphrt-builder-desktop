@@ -1,5 +1,6 @@
 import { BackendError } from '../client'
-import { stoppedReplyText, type Agent, type RevisionResult } from '../types'
+import { stoppedReplyText, type Agent, type ChatAttachments, type RevisionResult } from '../types'
+import { sampleAttachmentNotes } from './sampleChatFiles'
 import { appendStoredBuilderMessages, readStoredAgent, type NewSampleBuilderMessage } from './sampleAgentStore'
 
 /**
@@ -41,10 +42,10 @@ function saveSampleMessages(agentId: string, messages: NewSampleBuilderMessage[]
  *
  * @returns The revision's result; rejects with its error (Promise<RevisionResult>)
  */
-export async function reviseWithSampleHistory(agentId: string, instruction: string, revise: () => Promise<RevisionResult>): Promise<RevisionResult> {
+export async function reviseWithSampleHistory(agentId: string, instruction: string, revise: () => Promise<RevisionResult>, attachments?: ChatAttachments): Promise<RevisionResult> {
   const versionBefore = readCurrentVersion(agentId)
   const request = instruction.trim()
-  const userMessage: NewSampleBuilderMessage = { role: 'user', text: request, explanation: null, status: 'done', versionBefore, versionAfter: null, changedStepIds: [] }
+  const userMessage: NewSampleBuilderMessage = { role: 'user', text: request, explanation: null, status: 'done', versionBefore, versionAfter: null, changedStepIds: [], attachments: sampleAttachmentNotes(attachments) }
   try {
     const revision = await revise()
     if (request) saveSampleMessages(agentId, [userMessage, describeReply({ revision }, versionBefore)])

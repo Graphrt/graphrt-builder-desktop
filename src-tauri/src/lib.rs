@@ -166,6 +166,7 @@ macro_rules! for_each_command {
             commands::mcp::set_mcp_tool_approval,
             commands::builder::build_agent,
             commands::builder::suggest_file_roles,
+            commands::builder::inspect_builder_attachments,
             commands::builder::revise_agent,
             commands::builder::list_builder_messages,
             commands::builder::stop_agent_revision,

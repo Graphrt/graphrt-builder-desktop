@@ -6,7 +6,7 @@
 use std::future::Future;
 
 use crate::error::{AppError, AppResult};
-use crate::storage::models::{Agent, NewBuilderMessage};
+use crate::storage::models::{Agent, ChatAttachmentNote, NewBuilderMessage};
 use crate::storage::Database;
 
 use super::RevisionResult;
@@ -22,6 +22,18 @@ pub(crate) async fn revise_with_chat_history(
     db: &Database,
     agent_id: &str,
     instruction: &str,
+    revision: impl Future<Output = AppResult<RevisionResult>>,
+) -> AppResult<RevisionResult> {
+    revise_with_chat_history_and_files(db, agent_id, instruction, &[], revision).await
+}
+
+/// [`revise_with_chat_history`] for a request that came with files: their names are saved with
+/// the request, so the chat shows them after the screen is left.
+pub(crate) async fn revise_with_chat_history_and_files(
+    db: &Database,
+    agent_id: &str,
+    instruction: &str,
+    attachments: &[ChatAttachmentNote],
     revision: impl Future<Output = AppResult<RevisionResult>>,
 ) -> AppResult<RevisionResult> {
     let version_before = db.get_agent(agent_id).ok().map(|agent| agent.current_version);
@@ -42,7 +54,11 @@ pub(crate) async fn revise_with_chat_history(
         Err(AppError::Stopped) => NewBuilderMessage::builder_stopped(version_before),
         Err(error) => NewBuilderMessage::builder_failure(&error.to_string(), version_before),
     };
-    save_messages(db, agent_id, &[NewBuilderMessage::user_request(instruction, version_before), reply]);
+    save_messages(
+        db,
+        agent_id,
+        &[NewBuilderMessage::user_request(instruction, version_before).with_attachments(attachments.to_vec()), reply],
+    );
     outcome
 }
 

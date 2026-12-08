@@ -165,7 +165,7 @@ export function BuilderPage() {
         latestRevision={revisions.latestRevision}
         isBusy={revisions.isBusy}
         undoErrorMessage={revisions.undoErrorMessage}
-        onSubmitRequest={(request) => void revisions.sendChangeRequest(request)}
+        onSubmitRequest={(request, sentFiles) => void revisions.sendChangeRequest(request, sentFiles)}
         onToggleUndo={() => void revisions.toggleUndo()}
         onStopRequest={() => void revisions.stopChangeRequest()}
         isStopping={revisions.isStopping}

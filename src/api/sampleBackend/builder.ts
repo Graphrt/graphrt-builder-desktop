@@ -1,10 +1,11 @@
 import { BackendError } from '../client'
 import type { TestRunMode, TestRunReport } from '../testRunTypes'
-import type { Agent, BuilderMessage, BuildProgress, BuildRequest, DraftPreview, FileRoleSuggestion, FlowStep, FlowSummary, RevisionResult } from '../types'
+import type { Agent, BuilderMessage, BuildProgress, BuildRequest, ChatAttachments, ChatFileOutcome, DraftPreview, FileRoleSuggestion, FlowStep, FlowSummary, RevisionResult } from '../types'
 import { isSampleProviderConfigured, readSampleDefaultModel } from './credentials'
 import { listStoredBuilderMessages, readCurrentSteps, readStoredAgent, resetSampleAgentStore, saveNewVersion, summarizeStoredAgent } from './sampleAgentStore'
 import { reviseWithSampleHistory } from './sampleBuilderHistory'
 import { planSampleRevision, type SampleRevisionPlan } from './sampleRevision'
+import { inspectSampleAttachments } from './sampleChatFiles'
 import { suggestSampleFileRoles } from './sampleFileRoles'
 import { requireText, respondWith, waitFor } from './sampleResponse'
 import { createStoppedError, runStoppableSampleRevision, stopSampleRevisions, type SampleRevisionStopSignal } from './sampleRevisionStop'
@@ -171,8 +172,9 @@ async function reviseSampleAgent(agentId: string, instruction: string, onProgres
 
 export const sampleBuilderBackend = {
   buildAgent: buildSampleAgent,
-  reviseAgent: (agentId: string, instruction: string, onProgress: (progress: BuildProgress) => void): Promise<RevisionResult> =>
-    reviseWithSampleHistory(agentId, instruction, () => runStoppableSampleRevision(agentId, (stopSignal) => reviseSampleAgent(agentId, instruction, onProgress, stopSignal))),
+  reviseAgent: (agentId: string, instruction: string, onProgress: (progress: BuildProgress) => void, attachments?: ChatAttachments): Promise<RevisionResult> =>
+    reviseWithSampleHistory(agentId, instruction, () => runStoppableSampleRevision(agentId, (stopSignal) => reviseSampleAgent(agentId, instruction, onProgress, stopSignal)), attachments),
+  inspectBuilderAttachments: (attachments: ChatAttachments, alreadyAttached: number): Promise<ChatFileOutcome[]> => respondWith(() => inspectSampleAttachments(attachments, alreadyAttached)),
   stopAgentRevision: (agentId: string): Promise<boolean> => respondWith(() => stopSampleRevisions(agentId)),
   suggestFileRoles: (description: string, paths: string[]): Promise<FileRoleSuggestion[]> => respondWith(() => suggestSampleFileRoles(description, paths)),
   getFlowSummary: (agentId: string): Promise<FlowSummary> => respondWith(() => summarizeStoredAgent(agentId)),

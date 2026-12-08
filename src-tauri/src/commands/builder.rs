@@ -1,6 +1,7 @@
 use crate::host::Channel;
 use crate::host::State;
 
+use crate::agent_builder::chat_files::{self, ChatAttachments, ChatFileOutcome};
 use crate::agent_builder::file_roles::{self, FileRoleSuggestion};
 use crate::agent_builder::knowledge_files;
 use crate::agent_builder::{self, BuildProgress, BuildRequest, RevisionResult};
@@ -48,11 +49,14 @@ pub fn suggest_file_roles(description: String, paths: Vec<String>) -> Vec<FileRo
     file_roles::suggest(&description, &paths)
 }
 
+/// A change typed in the builder chat, with the files and pictures dropped, chosen or pasted next to it
+/// (`attachments`, none for a plain message).
 #[crate::host::command]
 pub async fn revise_agent(
     state: State<'_, AppState>,
     agent_id: String,
     instruction: String,
+    attachments: Option<ChatAttachments>,
     on_progress: Channel<BuildProgress>,
 ) -> AppResult<RevisionResult> {
     if instruction.trim().is_empty() {
@@ -62,15 +66,26 @@ pub async fn revise_agent(
         let _ = on_progress.send(progress);
     };
     state.plugins.refresh_catalog_for_builder().await;
-    agent_builder::revise_agent_from_chat(
-        &state.db,
-        &state.credentials,
-        &agent_id,
-        &instruction,
-        &report,
-        Some(&state.data_dir),
-    )
-    .await
+    let services = chat_files::ChatServices {
+        db: &state.db,
+        credentials: &state.credentials,
+        knowledge: &state.knowledge,
+        data_dir: Some(&state.data_dir),
+    };
+    chat_files::revise_from_chat(&services, &agent_id, &instruction, &attachments.unwrap_or_default(), &report).await
+}
+
+/// Checks files as they are attached to a builder chat message, so a refusal shows at once: one
+/// outcome per file (paths first, then pasted pictures) with its kind, a small copy of a picture,
+/// or why it cannot be sent (too large, not supported, the builder's model does not look at pictures).
+#[crate::host::command]
+pub async fn inspect_builder_attachments(
+    state: State<'_, AppState>,
+    attachments: ChatAttachments,
+    already_attached: usize,
+) -> AppResult<Vec<ChatFileOutcome>> {
+    let choice = crate::credentials::default_model(&state.credentials, &state.db)?;
+    Ok(chat_files::inspect(&attachments, already_attached, &choice).await)
 }
 
 /// "Stop the builder": cancels the running chat change of `agent_id` (its model call is
