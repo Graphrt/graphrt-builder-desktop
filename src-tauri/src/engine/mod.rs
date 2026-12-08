@@ -262,7 +262,8 @@ impl RunManager {
         project: Option<&crate::projects::ProjectRun>,
     ) -> AppResult<RunFolders> {
         if let Some(project) = project {
-            let plugin_env = RunPluginEnv { project: project.plugin_env.clone(), defaults: Default::default() };
+            let mut plugin_env = RunPluginEnv { project: project.plugin_env.clone(), defaults: Default::default() };
+            plugin_env.defaults = self.project_folder_defaults(agent_id, flow_yaml, project)?;
             return Ok(RunFolders { plugin_env, agent_folder: None });
         }
         let plugins = crate::agent_files::abilities::local_file_plugins(flow_yaml);
@@ -278,6 +279,47 @@ impl RunManager {
                 .map_err(|error| AppError::Internal(format!("could not create the agent's reports folder: {error}")))?;
         }
         Ok(RunFolders { plugin_env: RunPluginEnv { project: Default::default(), defaults }, agent_folder: Some(root) })
+    }
+
+    /// The folder settings of the local-file plugins of an imported project that its `plugin_env`
+    /// and the person's plugin settings leave empty (Graphrt Studio drops `plugin_env`): the
+    /// project folder for reading, its `reports/` for saving. Only for a project the app
+    /// unpacked from a zip or a GitHub link: its workspace is then the project folder
+    /// ([`AgentFiles::use_project_folder`]), so a file a person gives the run (`uploads/<name>`)
+    /// and a file a plugin saves are next to the project's own files and are files of the run.
+    ///
+    /// # Errors
+    /// `Internal` when the workspace cannot be linked or its `reports/` folder made.
+    fn project_folder_defaults(
+        &self,
+        agent_id: &str,
+        flow_yaml: &str,
+        project: &crate::projects::ProjectRun,
+    ) -> AppResult<crate::plugins::run_env::PluginEnv> {
+        let mut plugins = crate::agent_files::abilities::local_file_plugins(flow_yaml);
+        for (_, linked) in &project.linked {
+            for plugin in crate::agent_files::abilities::local_file_plugins(linked) {
+                if !plugins.contains(&plugin) {
+                    plugins.push(plugin);
+                }
+            }
+        }
+        let Some(files) = self.agent_files.as_ref().filter(|_| !plugins.is_empty()) else {
+            return Ok(Default::default());
+        };
+        if !files.use_project_folder(agent_id, &project.run_dir)? {
+            return Ok(Default::default());
+        }
+        let root = files.agent_folder(agent_id)?;
+        let output = root.join(crate::agent_files::REPORTS_DIR);
+        let defaults = crate::plugins::run_env::folder_defaults(&plugins, &root, &output);
+        let output_text = output.to_string_lossy();
+        if defaults.values().flat_map(|values| values.values()).any(|value| *value == output_text) {
+            std::fs::create_dir_all(&output).map_err(|error| {
+                AppError::Internal(format!("could not create the project's reports folder: {error}"))
+            })?;
+        }
+        Ok(defaults)
     }
 
     /// The engine of a top-level run of `agent` on `flow_yaml`, its helper agents linked, and

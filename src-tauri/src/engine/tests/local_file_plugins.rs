@@ -155,3 +155,58 @@ async fn an_agent_without_local_file_plugins_gets_no_folder() {
     assert!(folders.agent_folder.is_none());
     assert!(!home.path().join("app-data").join(crate::agent_files::AGENT_FILES_DIR_NAME).exists());
 }
+
+/// A project unpacked from a zip (Graphrt Studio imports no other kind) whose `plugin_env` Studio
+/// dropped: the project folder is the agent's workspace, so the picked file is `uploads/<name>`
+/// beside `templates/`, the plugin reads and saves there, and the deck is a file of the run.
+#[tokio::test]
+async fn an_imported_project_uses_its_folder_for_uploads_and_files_made() {
+    if python_is_missing() {
+        return;
+    }
+    let rig = rig().await;
+    let project = rig.home.path().join("app-data").join("projects/uploaded/deck-project");
+    std::fs::create_dir_all(project.join("workflows")).unwrap();
+    std::fs::write(project.join("workflows/monthly.yaml"), MONTHLY_DECK_FLOW).unwrap();
+    let project = std::fs::canonicalize(&project).unwrap();
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    rig.plugins.service.activate();
+    let agent = crate::projects::import(
+        &project.to_string_lossy(),
+        "workflows/monthly.yaml",
+        &rig.plugins.service,
+        &rig.harness.credentials,
+        &rig.harness.db,
+    )
+    .unwrap();
+
+    let (run, outputs) = rig.run(&agent).await;
+    crate::plugins::active::publish(None);
+
+    assert_eq!(rig.files.agent_folder(&agent.id).unwrap(), project);
+    assert_eq!(outputs["given"]["input_dirs"], json!([project.display().to_string()]));
+    let deck = project.join("reports").join("report-2026-11.pptx");
+    assert_eq!(outputs["deck"], json!(deck.display().to_string()));
+    assert_eq!(std::fs::read_to_string(&deck).unwrap(), "SALES OF {{MONTH}}");
+    assert!(project.join("uploads").join("October deck.pptx").is_file());
+    let events: Vec<serde_json::Value> =
+        rig.harness.db.list_run_events(&run.id).unwrap().into_iter().map(|record| record.event).collect();
+    let cards = rig.files.run_file_cards(&agent.id, &events).await.unwrap();
+    let shown: Vec<&str> = cards.iter().map(|card| card.reference.as_str()).collect();
+    assert_eq!(shown, ["workspace:reports/report-2026-11.pptx"]);
+
+    // Deleting the agent removes the link, never the project.
+    rig.files.forget_agent(&agent.id).unwrap();
+    assert!(project.join("workflows/monthly.yaml").is_file());
+}
+
+/// A project folder the person pointed at (not unpacked by the app) is never used as a workspace.
+#[tokio::test]
+async fn a_folder_the_app_did_not_unpack_is_not_a_workspace() {
+    let home = tempfile::tempdir().unwrap();
+    let files = crate::agent_files::AgentFiles::new(&home.path().join("app-data"));
+    let mine = home.path().join("my-project");
+    std::fs::create_dir_all(&mine).unwrap();
+    assert!(!files.use_project_folder("agent-1", &mine).unwrap());
+    assert!(!home.path().join("app-data").join(crate::agent_files::AGENT_FILES_DIR_NAME).exists());
+}
