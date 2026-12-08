@@ -192,7 +192,25 @@ pub struct BuilderMessage {
     pub version_after: Option<i64>,
     /// Steps the change added or edited.
     pub changed_step_ids: Vec<String>,
+    /// The files and pictures that came with a request (names only; the files are not kept).
+    #[serde(default)]
+    pub attachments: Vec<ChatAttachmentNote>,
     pub created_at: String,
+}
+
+/// What kind of file came with a builder chat request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatAttachmentKind {
+    Picture,
+    Document,
+}
+
+/// A file or picture that came with a request in the builder chat, as the chat shows it afterwards.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatAttachmentNote {
+    pub name: String,
+    pub kind: ChatAttachmentKind,
 }
 
 /// Text of the builder's reply to a change the user stopped.
@@ -208,6 +226,7 @@ pub struct NewBuilderMessage {
     pub version_before: Option<i64>,
     pub version_after: Option<i64>,
     pub changed_step_ids: Vec<String>,
+    pub attachments: Vec<ChatAttachmentNote>,
 }
 
 impl NewBuilderMessage {
@@ -221,7 +240,13 @@ impl NewBuilderMessage {
             version_before,
             version_after: None,
             changed_step_ids: Vec::new(),
+            attachments: Vec::new(),
         }
+    }
+
+    /// This message with the files and pictures that came with it.
+    pub fn with_attachments(self, attachments: Vec<ChatAttachmentNote>) -> Self {
+        Self { attachments, ..self }
     }
 
     /// A builder reply about a saved change from `version_before` to `version_after`.
@@ -234,6 +259,7 @@ impl NewBuilderMessage {
             version_before: versions.0,
             version_after: Some(versions.1),
             changed_step_ids: Vec::new(),
+            attachments: Vec::new(),
         }
     }
 
@@ -247,6 +273,7 @@ impl NewBuilderMessage {
             version_before,
             version_after: None,
             changed_step_ids: Vec::new(),
+            attachments: Vec::new(),
         }
     }
 
@@ -260,6 +287,7 @@ impl NewBuilderMessage {
             version_before,
             version_after: None,
             changed_step_ids: Vec::new(),
+            attachments: Vec::new(),
         }
     }
 }

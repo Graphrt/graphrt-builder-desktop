@@ -57,6 +57,7 @@ use graphrt_files::{Workspace, WorkspaceLimits};
 pub use self::abilities::FileAbilities;
 pub use self::cards::FileCard;
 pub use self::delivery::FilePreview;
+pub(crate) use self::intake::{clean_picture, read_host_file};
 pub use self::intake::{AttachOutcome, AttachProblem, AttachedFile, PathOrigin};
 pub(crate) use self::wiring::{built_in_tool_names, image_gate, FileAccess, FileWiring};
 use crate::error::{AppError, AppResult};

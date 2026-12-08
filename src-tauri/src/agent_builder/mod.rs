@@ -38,6 +38,7 @@ mod block_checks;
 mod block_queries;
 mod brief;
 mod channels;
+pub mod chat_files;
 pub(crate) mod config_split;
 mod context_files;
 #[cfg(test)]
@@ -629,6 +630,19 @@ pub(crate) async fn revise_agent_with_model(
     instruction: &str,
     on_progress: ProgressSink<'_>,
 ) -> AppResult<RevisionResult> {
+    revise_agent_with_extras(db, builder, agent_id, instruction, &chat_files::ChatExtras::default(), on_progress).await
+}
+
+/// [`revise_agent_with_model`] for a chat message that came with files (`chat_files`): their
+/// background note, pictures and knowledge base go to the model with the request.
+pub(crate) async fn revise_agent_with_extras(
+    db: &Database,
+    builder: &BuilderModel,
+    agent_id: &str,
+    instruction: &str,
+    extras: &chat_files::ChatExtras,
+    on_progress: ProgressSink<'_>,
+) -> AppResult<RevisionResult> {
     let instruction = instruction.trim();
     if instruction.is_empty() {
         return Err(AppError::InvalidInput("describe the change".into()));
@@ -671,7 +685,8 @@ pub(crate) async fn revise_agent_with_model(
             recent_chat.as_deref(),
             change_language,
         );
-        let answer_messages = vec![Message::system(intent::ANSWER_ROLE), Message::user(request)];
+        let answer_messages =
+            vec![Message::system(intent::ANSWER_ROLE), extras.user_message(with_notes(request, [extras.note()]))];
         let reply =
             ask_model(builder, &answer_messages, on_progress, BuildStage::Drafting, "Reading your message").await?;
         save_brief_if_changed(db, agent_id, &brief_before, &brief);
@@ -763,7 +778,8 @@ pub(crate) async fn revise_agent_with_model(
     .into_iter()
     .flatten()
     .collect();
-    let guided_draft = if files.is_none() && guided::takes_guided_path(&builder.choice, agent.kind) {
+    let guided_draft = if files.is_none() && extras.is_empty() && guided::takes_guided_path(&builder.choice, agent.kind)
+    {
         guided::revise(builder, &agent, instruction, &trusted_hosts, change_language, &standing_notes, on_progress)
             .await?
     } else {
@@ -792,7 +808,7 @@ pub(crate) async fn revise_agent_with_model(
                     &agent.flow_yaml,
                     &plugins.guide,
                 )),
-                Message::user(with_notes(
+                extras.user_message(with_notes(
                     prompt::revision_request(
                         &agent.flow_yaml,
                         instruction,
@@ -800,6 +816,7 @@ pub(crate) async fn revise_agent_with_model(
                         change_language,
                     ),
                     [
+                        extras.note(),
                         brief.prompt_note(&agent.description, true),
                         kept.prompt_note(),
                         recent_chat.clone(),
@@ -836,7 +853,7 @@ pub(crate) async fn revise_agent_with_model(
                     .as_ref()
                     .filter(|saved| !saved.paths.is_empty())
                     .map(|saved| dry_run::Samples { db, paths: &saved.paths }),
-                knowledge_base: None,
+                knowledge_base: extras.knowledge_base.as_ref(),
             };
             let drafted =
                 draft_until_valid(builder, messages.clone(), on_progress, "Updating the steps", context).await;

@@ -6,12 +6,12 @@
 use rusqlite::{params, Row};
 
 use super::agents::ensure_agent_exists;
-use super::models::{BuilderMessage, NewBuilderMessage};
+use super::models::{BuilderMessage, ChatAttachmentNote, NewBuilderMessage};
 use super::{now_rfc3339, Database};
 use crate::error::AppResult;
 
-const MESSAGE_COLUMNS: &str =
-    "id, agent_id, role, text, explanation, status, version_before, version_after, changed_step_ids, created_at";
+const MESSAGE_COLUMNS: &str = "id, agent_id, role, text, explanation, status, version_before, version_after, \
+     changed_step_ids, created_at, attachments_json";
 
 impl Database {
     /// Saves `messages` for the agent in one transaction, in the given order.
@@ -31,7 +31,7 @@ impl Database {
             let message = to_saved_message(agent_id, new_message);
             transaction.execute(
                 &format!(
-                    "INSERT INTO builder_messages ({MESSAGE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+                    "INSERT INTO builder_messages ({MESSAGE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
                 ),
                 params![
                     message.id,
@@ -44,6 +44,7 @@ impl Database {
                     message.version_after,
                     serde_json::to_string(&message.changed_step_ids)?,
                     message.created_at,
+                    attachments_to_json(&message.attachments)?,
                 ],
             )?;
             saved_messages.push(message);
@@ -79,6 +80,7 @@ fn to_saved_message(agent_id: &str, new_message: &NewBuilderMessage) -> BuilderM
         version_before: new_message.version_before,
         version_after: new_message.version_after,
         changed_step_ids: new_message.changed_step_ids.clone(),
+        attachments: new_message.attachments.clone(),
         created_at: now_rfc3339(),
     }
 }
@@ -89,6 +91,14 @@ fn map_message_row(row: &Row<'_>) -> rusqlite::Result<BuilderMessage> {
         let column_index = row.as_ref().column_index("changed_step_ids").unwrap_or(0);
         rusqlite::Error::FromSqlConversionFailure(column_index, rusqlite::types::Type::Text, Box::new(parse_error))
     })?;
+    let attachments_text: Option<String> = row.get("attachments_json")?;
+    let attachments = match attachments_text {
+        Some(text) => serde_json::from_str(&text).map_err(|parse_error| {
+            let column_index = row.as_ref().column_index("attachments_json").unwrap_or(0);
+            rusqlite::Error::FromSqlConversionFailure(column_index, rusqlite::types::Type::Text, Box::new(parse_error))
+        })?,
+        None => Vec::new(),
+    };
     Ok(BuilderMessage {
         id: row.get("id")?,
         agent_id: row.get("agent_id")?,
@@ -99,8 +109,17 @@ fn map_message_row(row: &Row<'_>) -> rusqlite::Result<BuilderMessage> {
         version_before: row.get("version_before")?,
         version_after: row.get("version_after")?,
         changed_step_ids,
+        attachments,
         created_at: row.get("created_at")?,
     })
+}
+
+/// The attachments as stored: NULL when there are none, so a plain message looks as it did before.
+fn attachments_to_json(attachments: &[ChatAttachmentNote]) -> AppResult<Option<String>> {
+    if attachments.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::to_string(attachments)?))
 }
 
 #[cfg(test)]
@@ -147,6 +166,34 @@ mod tests {
         assert_eq!((messages[1].version_before, messages[1].version_after), (Some(1), Some(2)));
         assert_eq!(messages[3].status, BuilderMessageStatus::Failed);
         assert_eq!(messages[3].version_after, None);
+    }
+
+    #[test]
+    fn a_request_keeps_the_names_of_its_files_and_a_plain_one_has_none() {
+        use crate::storage::models::ChatAttachmentKind;
+        let database = test_database();
+        let agent = create_test_agent(&database, "Inbox");
+        let files = vec![
+            ChatAttachmentNote { name: "price list.pdf".into(), kind: ChatAttachmentKind::Document },
+            ChatAttachmentNote { name: "screenshot.png".into(), kind: ChatAttachmentKind::Picture },
+        ];
+        database
+            .add_builder_messages(
+                &agent.id,
+                &[
+                    NewBuilderMessage::user_request("Answer from this", Some(1)).with_attachments(files.clone()),
+                    change_reply(),
+                ],
+            )
+            .unwrap();
+        let messages = database.list_builder_messages(&agent.id).unwrap();
+        assert_eq!(messages[0].attachments, files);
+        assert!(messages[1].attachments.is_empty());
+        let connection = database.lock().unwrap();
+        let plain: Option<String> = connection
+            .query_row("SELECT attachments_json FROM builder_messages WHERE role = 'builder'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(plain, None, "a message without files stores NULL, as before the column existed");
     }
 
     #[test]

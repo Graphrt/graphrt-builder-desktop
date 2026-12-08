@@ -1,5 +1,5 @@
-import { Icon } from '@/components/ui'
 import { messages } from '@/i18n'
+import { FileChip } from './FileChip'
 import { fileKindIcon, formatFileSize } from './fileDisplay'
 import type { ChatAttachments } from './useChatAttachments'
 
@@ -28,24 +28,14 @@ export function AttachmentTray({ attachments }: { attachments: ChatAttachments }
       {pending.length > 0 && (
         <ul aria-label={messages().files.attached} className="m-0 flex min-w-0 list-none flex-wrap gap-1.5 p-0">
           {pending.map((card) => (
-            <li
+            <FileChip
               key={card.reference}
-              className="flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-lg border border-line-strong bg-surface pr-1 pl-2 text-[12px] text-ink"
-            >
-              <Icon name={fileKindIcon(card.kind)} size={14} className="flex-none text-muted" />
-              <span title={card.name} className="max-w-[11rem] truncate font-medium">
-                {card.name}
-              </span>
-              <span className="flex-none whitespace-nowrap text-muted">{formatFileSize(card.sizeBytes)}</span>
-              <button
-                type="button"
-                onClick={() => remove(card)}
-                aria-label={messages().files.remove(card.name)}
-                className="flex size-6 flex-none cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted hover:bg-chip hover:text-ink"
-              >
-                <Icon name="close" size={12} />
-              </button>
-            </li>
+              name={card.name}
+              sizeText={formatFileSize(card.sizeBytes)}
+              icon={fileKindIcon(card.kind)}
+              removeLabel={messages().files.remove(card.name)}
+              onRemove={() => remove(card)}
+            />
           ))}
         </ul>
       )}

@@ -22,6 +22,10 @@ function SavedBuilderReply({ message, agentId }: { message: BuilderMessage; agen
  */
 export function SavedChatMessages({ agentId, messages }: { agentId: string; messages: BuilderMessage[] }) {
   return messages.map((message) =>
-    message.role === 'user' ? <UserChatBubble key={message.id}>{message.text}</UserChatBubble> : <SavedBuilderReply key={message.id} message={message} agentId={agentId} />,
+    message.role === 'user' ? (
+      <UserChatBubble key={message.id} files={message.attachments}>
+        {message.text}
+      </UserChatBubble>
+    ) : <SavedBuilderReply key={message.id} message={message} agentId={agentId} />,
   )
 }

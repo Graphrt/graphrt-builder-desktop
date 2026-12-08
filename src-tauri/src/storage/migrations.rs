@@ -414,6 +414,11 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX idx_notifications_created ON notifications (created_at DESC);
     CREATE INDEX idx_notifications_dedupe ON notifications (dedupe_key) WHERE dedupe_key IS NOT NULL;
     "#,
+    // The names of the files and pictures that came with a builder chat request (JSON list; NULL: none).
+    // The files themselves are not kept.
+    r#"
+    ALTER TABLE builder_messages ADD COLUMN attachments_json TEXT;
+    "#,
 ];
 
 /// Applies every migration newer than the database's `user_version`.

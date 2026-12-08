@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { restoreAgentVersion } from '@/api/agents'
 import { reviseAgent, stopAgentRevision } from '@/api/builder'
 import { isBackendErrorWithCode } from '@/api/client'
-import { type BuildProgress, type BuildStage, type DraftPreview } from '@/api/types'
+import { type BuildProgress, type BuildStage, type ChatAttachments, type DraftPreview } from '@/api/types'
 import { useIsMountedRef } from '@/hooks/useIsMountedRef'
 import { describeError } from '@/lib/agentDisplay'
+import type { FileChipData } from './builderAttachments'
 import { describeFailedChange } from './ChatBubbles'
 import { messages } from '@/i18n'
 
@@ -12,6 +13,8 @@ import { messages } from '@/i18n'
 export interface ChatExchange {
   id: number
   request: string
+  /** The files and pictures that went with the request (a thumbnail is kept for a picture). */
+  files?: FileChipData[]
   /** `stopped`: the user stopped it ("Stopped by you"), nothing was saved. */
   status: 'pending' | 'done' | 'failed' | 'stopped'
   /** Latest stage message while pending ("Updating the steps…"), the backend summary once done, or the error message when it failed. */
@@ -27,6 +30,12 @@ export interface ChatExchange {
   source?: 'chat' | 'nodes'
   /** Version the change created (Nodes saves). */
   versionAfter?: number
+}
+
+/** The files that go with one chat message: what the backend takes, and what the chat shows of them. */
+export interface SentFiles {
+  attachments: ChatAttachments
+  chips: FileChipData[]
 }
 
 /** What a Nodes view save reports to the chat. */
@@ -88,14 +97,14 @@ export function useAgentRevisions({ agentId, currentVersion, onAgentChanged }: U
     updateExchange(exchangeId, { reply, draft: progress.draft, explanation: progress.draft.explanation, writingStage: progress.stage })
   }
 
-  async function sendChangeRequest(request: string) {
+  async function sendChangeRequest(request: string, sentFiles?: SentFiles) {
     if (isBusy || currentVersion === null) return
     const exchangeId = exchanges.length + 1
-    const pendingExchange: ChatExchange = { id: exchangeId, request, status: 'pending', reply: messages().builder.workingOnIt, changedStepIds: [], explanation: '', draft: null, writingStage: null }
+    const pendingExchange: ChatExchange = { id: exchangeId, request, files: sentFiles?.chips, status: 'pending', reply: messages().builder.workingOnIt, changedStepIds: [], explanation: '', draft: null, writingStage: null }
     setExchanges((previousExchanges) => [...previousExchanges, pendingExchange])
     setIsBusy(true)
     try {
-      const revision = await reviseAgent(agentId, request, (progress) => applyRevisionProgress(exchangeId, progress))
+      const revision = await reviseAgent(agentId, request, (progress) => applyRevisionProgress(exchangeId, progress), ...(sentFiles ? [sentFiles.attachments] : []))
       await onAgentChanged(exchangeId)
       if (!isMountedRef.current) return
       updateExchange(exchangeId, {

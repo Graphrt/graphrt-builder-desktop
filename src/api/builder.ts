@@ -1,7 +1,7 @@
 import { callBackend, createProgressChannel, hasRealBackend } from './client'
 import { sampleBuilderBackend } from './sampleBackend/builder'
 import type { TestRunMode, TestRunReport } from './testRunTypes'
-import type { Agent, BuilderMessage, BuildProgress, BuildRequest, FileRoleSuggestion, FlowSummary, RevisionResult } from './types'
+import type { Agent, BuilderMessage, BuildProgress, BuildRequest, ChatAttachments, ChatFileOutcome, FileRoleSuggestion, FlowSummary, RevisionResult } from './types'
 
 /** Drafting agents from plain language and reading their steps. */
 
@@ -30,11 +30,33 @@ export function suggestFileRoles(description: string, paths: string[]): Promise<
   return callBackend('suggest_file_roles', { description, paths })
 }
 
-/** Applies a chat instruction ("make the message shorter") as a new version. */
-export async function reviseAgent(agentId: string, instruction: string, onProgress: (progress: BuildProgress) => void): Promise<RevisionResult> {
-  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleBuilderBackend.reviseAgent(agentId, instruction, onProgress)
+/**
+ * Applies a chat instruction ("make the message shorter") as a new version. Files and pictures
+ * that came with it (`attachments`) go to the builder: a picture as image input, a document as
+ * background for this conversation or as knowledge for the agent, which the builder decides and
+ * says in its reply. A picture for a model that cannot look at pictures is refused, never dropped.
+ *
+ * @param attachments - What the message carries; none for a plain request (ChatAttachments)
+ * @throws BackendError - `invalid_input` naming the file that cannot be used
+ */
+export async function reviseAgent(agentId: string, instruction: string, onProgress: (progress: BuildProgress) => void, attachments?: ChatAttachments): Promise<RevisionResult> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleBuilderBackend.reviseAgent(agentId, instruction, onProgress, ...(attachments ? [attachments] : []))
   const onProgressChannel = await createProgressChannel(onProgress)
-  return callBackend('revise_agent', { agentId, instruction, onProgress: onProgressChannel })
+  return callBackend('revise_agent', { agentId, instruction, attachments: attachments ?? null, onProgress: onProgressChannel })
+}
+
+/**
+ * Checks files as they are attached to a chat message, so a refusal shows at once: one outcome
+ * per file (paths first, then pasted pictures) with its kind, a small copy of a picture, or why
+ * it cannot be sent (too large, not supported, the builder's model does not look at pictures).
+ *
+ * @param attachments - The files just added (ChatAttachments)
+ * @param alreadyAttached - How many files the message holds already (number)
+ * @returns One outcome per file, in order (ChatFileOutcome[])
+ */
+export function inspectBuilderAttachments(attachments: ChatAttachments, alreadyAttached: number): Promise<ChatFileOutcome[]> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleBuilderBackend.inspectBuilderAttachments(attachments, alreadyAttached)
+  return callBackend('inspect_builder_attachments', { attachments, alreadyAttached })
 }
 
 /**

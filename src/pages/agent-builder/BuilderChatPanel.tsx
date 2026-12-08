@@ -5,6 +5,9 @@ import { splitPaneColumnClassName, splitPaneScrollClassName } from '@/components
 import { useFollowNewContent } from '@/hooks/useFollowNewContent'
 import type { Agent, BuilderMessage, FlowStep } from '@/api/types'
 import { joinClassNames, StrokeIcon, VisuallyHidden } from '@/components/ui'
+import { FileDropTarget } from '@/components/fileDrop'
+import { AttachButton, ComposerAttachments } from './BuilderAttachmentViews'
+import { attachmentsRequest, builderChatDropAccept, chipsOf, useBuilderAttachments, type BuilderAttachments } from './builderAttachments'
 import { BuilderExplanation } from './BuilderExplanation'
 import { assistantBlockClassNames, PanelHeader, UserChatBubble } from './ChatBubbles'
 import { describeDraftActivity } from './draftActivity'
@@ -12,7 +15,7 @@ import type { BuilderAskDraft } from './useBuilderAskDraft'
 import { CompactDraftStepList } from './DraftPreviewParts'
 import { NodesEditNotice } from './nodes/sync/NodesEditNotice'
 import { SavedChatMessages } from './SavedChatMessages'
-import type { ChatExchange, LatestRevision } from './useAgentRevisions'
+import type { ChatExchange, LatestRevision, SentFiles } from './useAgentRevisions'
 import type { PluginSetupAnchor } from './usePluginSetupPlacement'
 import { messages } from '@/i18n'
 
@@ -154,7 +157,9 @@ function ChangeReply({ agentId, exchange, steps, undoableRevision, isBusy, onTog
 
 interface ChangeRequestFormProps {
   isBusy: boolean
-  onSubmitRequest: (request: string) => void
+  onSubmitRequest: (request: string, sentFiles?: SentFiles) => void
+  /** The files and pictures waiting to go with the next request. */
+  attachments: BuilderAttachments
   /** Request to put in the box for the user to review and send (never sent by itself). */
   askDraft?: BuilderAskDraft | null
   /** False for a viewer: the box stays visible but off, with the reason. */
@@ -163,7 +168,7 @@ interface ChangeRequestFormProps {
 }
 
 /** Prompt box at the bottom of the chat column. */
-function ChangeRequestForm({ isBusy, onSubmitRequest, askDraft, canChange = true, cannotChangeReason = null }: ChangeRequestFormProps) {
+function ChangeRequestForm({ isBusy, onSubmitRequest, attachments, askDraft, canChange = true, cannotChangeReason = null }: ChangeRequestFormProps) {
   const [draftRequest, setDraftRequest] = useState('')
   const promptRef = useRef<HTMLTextAreaElement>(null)
 
@@ -175,8 +180,9 @@ function ChangeRequestForm({ isBusy, onSubmitRequest, askDraft, canChange = true
 
   function sendRequest() {
     const trimmedRequest = draftRequest.trim()
-    if (!trimmedRequest || isBusy || !canChange) return
-    onSubmitRequest(trimmedRequest)
+    if (!trimmedRequest || isBusy || !canChange || attachments.isChecking) return
+    const files = attachments.takeForSending()
+    onSubmitRequest(trimmedRequest, files.length > 0 ? { attachments: attachmentsRequest(files), chips: chipsOf(files) } : undefined)
     setDraftRequest('')
   }
 
@@ -197,29 +203,34 @@ function ChangeRequestForm({ isBusy, onSubmitRequest, askDraft, canChange = true
       <label htmlFor="prompt" className="sr-only">
         {messages().builder.describeAChange}
       </label>
-      <div className="flex items-end gap-3 rounded-[14px] border border-line-strong py-3 pr-3 pl-4">
-        <textarea
-          ref={promptRef}
-          id="prompt"
-          rows={2}
-          value={draftRequest}
-          onChange={(event) => setDraftRequest(event.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder={canChange ? messages().builder.describeAChangeLikeSkipPlaces : (cannotChangeReason ?? undefined)}
-          disabled={!canChange}
-          title={canChange ? undefined : (cannotChangeReason ?? undefined)}
-          className="flex-auto resize-none border-0 bg-transparent text-[14px] text-ink outline-none"
-        />
-        <button
-          type="submit"
-          aria-label={messages().builder.send}
-          disabled={!canChange || !draftRequest.trim() || isBusy}
-          className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-[9px] border-0 bg-ink text-inverse hover:bg-ink-2 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <StrokeIcon size={18}>
-            <path d="M12 19V5M5 12l7-7 7 7" />
-          </StrokeIcon>
-        </button>
+      <div className="flex flex-col gap-2 rounded-[14px] border border-line-strong py-3 pr-3 pl-4">
+        <ComposerAttachments attachments={attachments} />
+        <div className="flex items-end gap-2">
+          <textarea
+            ref={promptRef}
+            id="prompt"
+            rows={2}
+            value={draftRequest}
+            onChange={(event) => setDraftRequest(event.target.value)}
+            onKeyDown={handleKeyDown}
+            onPaste={attachments.handlePaste}
+            placeholder={canChange ? messages().builder.describeAChangeLikeSkipPlaces : (cannotChangeReason ?? undefined)}
+            disabled={!canChange}
+            title={canChange ? undefined : (cannotChangeReason ?? undefined)}
+            className="flex-auto resize-none border-0 bg-transparent text-[14px] text-ink outline-none"
+          />
+          <AttachButton attachments={attachments} disabled={!canChange || isBusy} />
+          <button
+            type="submit"
+            aria-label={messages().builder.send}
+            disabled={!canChange || !draftRequest.trim() || isBusy || attachments.isChecking}
+            className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-[9px] border-0 bg-ink text-inverse hover:bg-ink-2 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <StrokeIcon size={18}>
+              <path d="M12 19V5M5 12l7-7 7 7" />
+            </StrokeIcon>
+          </button>
+        </div>
       </div>
     </form>
   )
@@ -236,7 +247,7 @@ interface BuilderChatPanelProps {
   latestRevision: LatestRevision | null
   isBusy: boolean
   undoErrorMessage: string | null
-  onSubmitRequest: (request: string) => void
+  onSubmitRequest: (request: string, sentFiles?: SentFiles) => void
   onToggleUndo: () => void
   /** "Stop" next to "Working on it…": cancels the change in progress. */
   onStopRequest?: () => void
@@ -296,6 +307,8 @@ export function BuilderChatPanel(props: BuilderChatPanelProps) {
   const chatBodyRef = useFollowNewContent()
   const sectionRef = useRef<HTMLElement>(null)
   const isRail = layout === 'rail'
+  const attachments = useBuilderAttachments(agent?.id ?? null)
+  const t = messages().builder.attachments
   // Folded, the conversation stays mounted (hidden) so a half-written request survives.
   function expandAndFocusPrompt() {
     onToggleCollapsed?.()
@@ -308,62 +321,72 @@ export function BuilderChatPanel(props: BuilderChatPanelProps) {
       data-layout={layout}
       className={joinClassNames('box-border flex min-w-0 flex-col border-r border-line bg-surface transition-[flex-basis] duration-200 motion-reduce:transition-none', chatColumnWidthClassNames[layout], splitPaneColumnClassName)}
     >
-      {isRail && onToggleCollapsed && <ChatRail onExpand={onToggleCollapsed} onWrite={expandAndFocusPrompt} />}
-      <PanelHeader className={joinClassNames('justify-between gap-2', layout === 'narrow' && 'px-5', isRail && 'hidden')}>
-        <span className="flex min-w-0 items-center gap-1.5">
-          {onToggleCollapsed && (
-            <button type="button" aria-label={messages().builder.hideTheChat} title={messages().builder.hideTheChat} aria-expanded="true" onClick={onToggleCollapsed} className={joinClassNames(railButtonClassNames, '-ml-2 size-8')}>
-              <StrokeIcon size={16}>
-                <path d="M15 6l-6 6 6 6" />
-              </StrokeIcon>
-            </button>
-          )}
-          <span className="truncate font-semibold">{messages().builder.buildWithChat}</span>
-        </span>
-        <ModelPickerChip label={messages().builder.modelTheBuilderUses} />
-      </PanelHeader>
-      <div ref={chatBodyRef} aria-live="polite" className={joinClassNames('flex flex-auto flex-col gap-5', layout === 'narrow' ? 'p-5' : 'p-6', splitPaneScrollClassName, isRail && 'hidden')}>
-        {agent && (
-          <>
-            <UserChatBubble>{agent.description}</UserChatBubble>
-            <AgentSummaryReply agentId={agent.id} agentName={agent.name} steps={steps} openingExplanation={openingExplanation} />
-            {pluginSetupAnchor === 'opening' && pluginSetupMessage}
-            {testRunCard}
-            <SavedChatMessages agentId={agent.id} messages={savedMessages} />
-          </>
-        )}
-        {exchanges.map((exchange) => {
-          const undoableRevision = latestRevision?.exchangeId === exchange.id ? latestRevision : null
-          if (exchange.source === 'nodes') {
-            return (
-              <NodesEditNotice
-                key={exchange.id}
-                summary={exchange.reply}
-                versionAfter={exchange.versionAfter ?? 0}
-                versionBefore={undoableRevision?.versionBefore ?? 0}
-                isUndone={undoableRevision ? undoableRevision.isUndone : null}
-                isBusy={isBusy || !canChange}
-                onToggleUndo={onToggleUndo}
-              />
-            )
-          }
-          return (
-            <div key={exchange.id} className="flex flex-col gap-5">
-              <UserChatBubble>{exchange.request}</UserChatBubble>
-              <ChangeReply agentId={agent?.id ?? null} exchange={exchange} steps={steps} undoableRevision={undoableRevision} isBusy={isBusy || !canChange} onToggleUndo={onToggleUndo} onStop={onStopRequest} isStopping={isStopping} />
-              {pluginSetupAnchor === exchange.id && exchange.status !== 'pending' && pluginSetupMessage}
-            </div>
-          )
-        })}
-        {undoErrorMessage && (
-          <p role="alert" className="m-0 text-danger">
-            {undoErrorMessage}
-          </p>
-        )}
-      </div>
-      <div className={isRail ? 'hidden' : undefined}>
-        <ChangeRequestForm isBusy={isBusy || !agent} onSubmitRequest={onSubmitRequest} askDraft={askDraft} canChange={canChange} cannotChangeReason={cannotChangeReason} />
-      </div>
+      <FileDropTarget
+        accept={builderChatDropAccept}
+        onDrop={(items) => attachments.addPaths(items.map((item) => item.path))}
+        acceptingText={t.dropHere}
+        refusingText={t.cannotDrop}
+        label={messages().shell.fileDrop.dropLabel(t.itemDescription)}
+        disabled={isRail || !canChange || isBusy || !agent}
+        className={joinClassNames('flex min-h-0 flex-auto flex-col', splitPaneColumnClassName)}
+      >
+          {isRail && onToggleCollapsed && <ChatRail onExpand={onToggleCollapsed} onWrite={expandAndFocusPrompt} />}
+          <PanelHeader className={joinClassNames('justify-between gap-2', layout === 'narrow' && 'px-5', isRail && 'hidden')}>
+            <span className="flex min-w-0 items-center gap-1.5">
+              {onToggleCollapsed && (
+                <button type="button" aria-label={messages().builder.hideTheChat} title={messages().builder.hideTheChat} aria-expanded="true" onClick={onToggleCollapsed} className={joinClassNames(railButtonClassNames, '-ml-2 size-8')}>
+                  <StrokeIcon size={16}>
+                    <path d="M15 6l-6 6 6 6" />
+                  </StrokeIcon>
+                </button>
+              )}
+              <span className="truncate font-semibold">{messages().builder.buildWithChat}</span>
+            </span>
+            <ModelPickerChip label={messages().builder.modelTheBuilderUses} />
+          </PanelHeader>
+          <div ref={chatBodyRef} aria-live="polite" className={joinClassNames('flex flex-auto flex-col gap-5', layout === 'narrow' ? 'p-5' : 'p-6', splitPaneScrollClassName, isRail && 'hidden')}>
+            {agent && (
+              <>
+                <UserChatBubble>{agent.description}</UserChatBubble>
+                <AgentSummaryReply agentId={agent.id} agentName={agent.name} steps={steps} openingExplanation={openingExplanation} />
+                {pluginSetupAnchor === 'opening' && pluginSetupMessage}
+                {testRunCard}
+                <SavedChatMessages agentId={agent.id} messages={savedMessages} />
+              </>
+            )}
+            {exchanges.map((exchange) => {
+              const undoableRevision = latestRevision?.exchangeId === exchange.id ? latestRevision : null
+              if (exchange.source === 'nodes') {
+                return (
+                  <NodesEditNotice
+                    key={exchange.id}
+                    summary={exchange.reply}
+                    versionAfter={exchange.versionAfter ?? 0}
+                    versionBefore={undoableRevision?.versionBefore ?? 0}
+                    isUndone={undoableRevision ? undoableRevision.isUndone : null}
+                    isBusy={isBusy || !canChange}
+                    onToggleUndo={onToggleUndo}
+                  />
+                )
+              }
+              return (
+                <div key={exchange.id} className="flex flex-col gap-5">
+                  <UserChatBubble files={exchange.files}>{exchange.request}</UserChatBubble>
+                  <ChangeReply agentId={agent?.id ?? null} exchange={exchange} steps={steps} undoableRevision={undoableRevision} isBusy={isBusy || !canChange} onToggleUndo={onToggleUndo} onStop={onStopRequest} isStopping={isStopping} />
+                  {pluginSetupAnchor === exchange.id && exchange.status !== 'pending' && pluginSetupMessage}
+                </div>
+              )
+            })}
+            {undoErrorMessage && (
+              <p role="alert" className="m-0 text-danger">
+                {undoErrorMessage}
+              </p>
+            )}
+          </div>
+          <div className={isRail ? 'hidden' : undefined}>
+            <ChangeRequestForm isBusy={isBusy || !agent} onSubmitRequest={onSubmitRequest} attachments={attachments} askDraft={askDraft} canChange={canChange} cannotChangeReason={cannotChangeReason} />
+          </div>
+      </FileDropTarget>
     </section>
   )
 }
