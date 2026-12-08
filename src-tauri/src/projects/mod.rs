@@ -27,6 +27,7 @@ pub mod archive;
 pub mod built;
 pub mod config;
 pub mod env_file;
+pub(crate) mod extras;
 pub mod github;
 pub mod github_cleanup;
 pub mod needs;

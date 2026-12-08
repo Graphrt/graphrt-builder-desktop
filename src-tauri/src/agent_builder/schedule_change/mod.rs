@@ -28,13 +28,22 @@ const REPEAT_WORDS: &[&str] = &[
     "mingguan", "bulanan", "hari", "minggu", "bulan", "day", "week", "month", "hour", "senin", "monday",
 ];
 
+/// What the person can say instead of a schedule cron cannot hold: the nearest fixed date, as words the
+/// next message can repeat, and whether that date can fall on a weekend (a working day was asked for).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Suggestion {
+    pub day: u8,
+    pub hour: u8,
+    pub weekend_possible: bool,
+}
+
 /// A schedule read from the person's words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Requested {
     /// A schedule cron holds.
     Cron { cron: String, words: String },
     /// A schedule cron cannot hold (the 2nd working day, the 31st); nothing is saved for it.
-    Unsupported { words: String },
+    Unsupported { words: String, suggestion: Suggestion },
     /// Only a time of day, for the schedule the agent already has.
     HourOnly(u8),
     /// The schedule is to change but the words name no time or how often ("move the schedule
@@ -52,7 +61,7 @@ pub(super) enum Applied {
     /// Already what was asked.
     Unchanged,
     /// Asked for a schedule that cannot be saved; `saved` is what stays.
-    Unsupported { words: String, saved: Option<String> },
+    Unsupported { words: String, saved: Option<String>, suggestion: Suggestion },
     /// The change moves the schedule but names no time; `saved` is what stays.
     Unclear { saved: Option<String> },
 }
@@ -71,7 +80,8 @@ pub(super) fn requested(text: &str, language: Language) -> Option<Requested> {
             Language::Indonesian => format!("hari kerja ke-{number} setiap bulan pukul {hour:02}:00"),
             _ => format!("on working day {number} of every month at {hour:02}:00"),
         };
-        return Some(Requested::Unsupported { words });
+        let suggestion = Suggestion { day: number.min(LAST_SAFE_DAY), hour, weekend_possible: true };
+        return Some(Requested::Unsupported { words, suggestion });
     }
     // "every working day" / "setiap hari kerja": the weekday schedule a build knows as "weekdays".
     let each_working_day = words.windows(3).any(|triple| {
@@ -92,7 +102,8 @@ pub(super) fn requested(text: &str, language: Language) -> Option<Requested> {
                 Language::Indonesian => format!("setiap tanggal {day} pukul {hour:02}:00"),
                 _ => format!("on day {day} of every month at {hour:02}:00"),
             };
-            return Some(Requested::Unsupported { words });
+            let suggestion = Suggestion { day: LAST_SAFE_DAY, hour, weekend_possible: false };
+            return Some(Requested::Unsupported { words, suggestion });
         }
         let words = match language {
             Language::Indonesian => format!("setiap tanggal {day} pukul {hour:02}:00"),
@@ -245,8 +256,12 @@ pub(super) fn apply(db: &Database, agent_id: &str, instruction: &str, language: 
     };
     let existing = triggers.first();
     let (cron, words) = match requested {
-        Requested::Unsupported { words } => {
-            return Applied::Unsupported { words, saved: existing.map(|trigger| trigger.cron_expression.clone()) };
+        Requested::Unsupported { words, suggestion } => {
+            return Applied::Unsupported {
+                words,
+                saved: existing.map(|trigger| trigger.cron_expression.clone()),
+                suggestion,
+            };
         }
         Requested::Unclear => {
             return Applied::Unclear { saved: existing.map(|trigger| trigger.cron_expression.clone()) }
@@ -357,24 +372,23 @@ pub(super) fn sentence(applied: &Applied, language: Language) -> Option<String> 
                 format!("I could not tell which time you want for the schedule. {kept} Name the time, for example \"9 in the morning\".")
             })
         }
-        Applied::Unsupported { words, saved } => {
+        Applied::Unsupported { words, saved, suggestion } => {
             let kept = match (saved, indonesian) {
                 (Some(cron), true) => format!("Jadwal tersimpan tidak berubah (`{cron}`)."),
                 (Some(cron), false) => format!("The saved schedule is unchanged (`{cron}`)."),
                 (None, true) => "Belum ada jadwal yang tersimpan.".to_owned(),
                 (None, false) => "No schedule is saved.".to_owned(),
             };
+            let next = suggestion_text(suggestion, indonesian);
             Some(if indonesian {
                 format!(
                     "Saya belum bisa menyimpan jadwal \"{words}\": jadwal hanya bisa harian, mingguan, hari kerja, \
-                     atau tanggal tetap 1 sampai 28 setiap bulan. {kept} Sebut tanggal tetap, atau atur sendiri di \
-                     halaman Jadwal."
+                     atau tanggal tetap 1 sampai 28 setiap bulan. {kept} {next}"
                 )
             } else {
                 format!(
                     "I cannot save the schedule \"{words}\": a schedule can be daily, weekly, on weekdays, or on a \
-                     fixed date from 1 to 28 of each month. {kept} Name a fixed date, or set it yourself on the \
-                     Schedule page."
+                     fixed date from 1 to 28 of each month. {kept} {next}"
                 )
             })
         }
@@ -422,15 +436,39 @@ pub(super) fn for_new_agent(db: &Database, agent_id: &str, job: &str, language: 
                 log::warn!("could not remove the schedule of agent {agent_id}: {error}");
             }
         }
-        return sentence(&Applied::Unsupported { words: unsupported_words(&applied), saved: None }, language);
+        let (words, suggestion) = unsupported_parts(&applied);
+        return sentence(&Applied::Unsupported { words, saved: None, suggestion }, language);
     }
     sentence(&applied, language)
 }
 
-fn unsupported_words(applied: &Applied) -> String {
+fn unsupported_parts(applied: &Applied) -> (String, Suggestion) {
     match applied {
-        Applied::Unsupported { words, .. } => words.clone(),
-        _ => String::new(),
+        Applied::Unsupported { words, suggestion, .. } => (words.clone(), suggestion.clone()),
+        _ => (String::new(), Suggestion { day: LAST_SAFE_DAY, hour: guided::DEFAULT_HOUR, weekend_possible: false }),
+    }
+}
+
+/// The sentence that says what to write to get the nearest schedule the app can save.
+fn suggestion_text(suggestion: &Suggestion, indonesian: bool) -> String {
+    let Suggestion { day, hour, weekend_possible } = suggestion;
+    match (indonesian, weekend_possible) {
+        (true, true) => format!(
+            "Yang bisa saya simpan: tanggal tetap. Balas \"tanggal {day} jam {hour}\" untuk menyimpannya. Tanggal itu bisa \
+             jatuh di akhir pekan pada beberapa bulan, dan jadwal tetap jalan di hari itu. Atau atur sendiri di halaman Jadwal."
+        ),
+        (true, false) => format!(
+            "Yang bisa saya simpan: tanggal terakhir yang aman. Balas \"tanggal {day} jam {hour}\" untuk menyimpannya, \
+             atau atur sendiri di halaman Jadwal."
+        ),
+        (false, true) => format!(
+            "What I can save is a fixed date. Reply \"day {day} at {hour}:00\" to save it. That date falls on a weekend in \
+             some months, and the schedule still runs that day. Or set it yourself on the Schedule page."
+        ),
+        (false, false) => format!(
+            "What I can save is the last safe date. Reply \"day {day} at {hour}:00\" to save it, or set it yourself on the \
+             Schedule page."
+        ),
     }
 }
 

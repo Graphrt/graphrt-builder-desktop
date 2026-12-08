@@ -56,6 +56,9 @@ pub(super) const TEXT_CELLS: &str = "text_cells";
 /// A report with a list of entities and no rule of its checks that runs for each of them ([`super::qc_pack`]).
 pub(super) const ENTITY_QC: &str = "entity_qc";
 
+/// A request for approval before saving and a step that saves with none before it ([`super::approval_order`]).
+pub(super) const APPROVAL: &str = "approval";
+
 /// Each waivable check, the words its message always has, and what the person is told.
 const WAIVERS: &[(&str, &str)] = &[
     (TABLE_AS_COLUMN, "is read as a column, but"),
@@ -76,6 +79,7 @@ const WAIVERS: &[(&str, &str)] = &[
     (PARTS, "The request asks for"),
     (TEXT_CELLS, "write numbers as text for a deck table"),
     (ENTITY_QC, "no rule of the report's `rule-check` runs for each of them"),
+    (APPROVAL, "The request asks for approval before the result is saved"),
 ];
 
 /// Whether a check is about what the numbers cover and not about a draft that breaks: it is sent back
@@ -156,6 +160,10 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
         ENTITY_QC => (
             "cek kualitas tidak berjalan per negara, toko, atau segmen, jadi satu yang datanya kosong atau ekstrem bisa lolos",
             "the quality checks do not run for each country, store or segment, so one with empty or extreme data can pass",
+        ),
+        APPROVAL => (
+            "Anda minta persetujuan sebelum hasil disimpan, tetapi belum ada langkah persetujuan sebelum langkah yang menyimpan",
+            "you asked for your approval before the result is saved, but no approval step comes before the step that saves",
         ),
         BRAND_VALUES => (
             "filter brand atau toko memakai teks yang tidak ada di kolomnya, jadi angkanya bisa kosong",
