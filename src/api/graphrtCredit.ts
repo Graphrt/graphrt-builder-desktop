@@ -55,12 +55,12 @@ export function confirmGraphrtCreditStep(confirmToken: string | null = null): Pr
 export const MIN_TOP_UP_IDR = 50_000
 
 /**
- * What asking for a top up led to. `opened`: the payment page is open in the browser. The rest are reasons for
+ * What asking for a top up led to. `opened`: the payment page is open in the browser (in Studio the page opens `paymentUrl` itself). The rest are reasons for
  * the screen to word, not errors: the router has no top up yet (`unavailable`), only a team owner may
  * (`not_owner`), the amount is under the minimum, the sign in ended, or the service is busy.
  */
 export type TopUpOutcome =
-  | { status: 'opened'; topupId: string | null; amountIdr: number; feeIdr: number | null; totalIdr: number | null }
+  | { status: 'opened'; topupId: string | null; amountIdr: number; feeIdr: number | null; totalIdr: number | null; paymentUrl: string }
   | { status: 'unavailable' }
   | { status: 'not_owner' }
   | { status: 'amount_too_low'; minimumIdr: number }

@@ -51,7 +51,7 @@ describe('Graphrt Credit refusal dialog', () => {
   })
 
   it('moves to the top up dialog, which asks the router for the payment page', async () => {
-    const startTopUp = vi.spyOn(graphrtCreditApi, 'startGraphrtTopUp').mockResolvedValue({ status: 'opened', topupId: 't1', amountIdr: 100000, feeIdr: 0, totalIdr: 100000 })
+    const startTopUp = vi.spyOn(graphrtCreditApi, 'startGraphrtTopUp').mockResolvedValue({ status: 'opened', topupId: 't1', amountIdr: 100000, feeIdr: 0, totalIdr: 100000, paymentUrl: 'https://pay.test/p' })
     vi.spyOn(graphrtCreditApi, 'getGraphrtCreditBalance').mockResolvedValue(null)
     renderHost()
     act(() => void refuse('insufficient_credit'))

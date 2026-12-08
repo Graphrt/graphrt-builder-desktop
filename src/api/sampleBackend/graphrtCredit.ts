@@ -60,7 +60,7 @@ export const sampleGraphrtCredit = {
       if (topUpAnswer === 'busy') return { status: 'busy', retryAfterSecs: 42 }
       if (topUpAnswer !== 'opened') return { status: topUpAnswer }
       pendingCredits = amountIdr
-      return { status: 'opened', topupId: 'sample-topup', amountIdr, feeIdr: 0, totalIdr: amountIdr }
+      return { status: 'opened', topupId: 'sample-topup', amountIdr, feeIdr: 0, totalIdr: amountIdr, paymentUrl: 'https://billing.graphrt.example/pay/sample' }
     }),
   /** Test helpers: what the router answers to the next top ups, the payment arriving, and a failing sign in. */
   setTopUpAnswer(answer: 'opened' | TopUpOutcome['status']): void {
