@@ -38,6 +38,7 @@ describe('StudioSignInGate', () => {
     expect(signIn).toHaveAttribute('href', '/auth/login?return_to=/')
     expect(screen.getByRole('heading', { name: 'Sign in to Graphrt Studio' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'What Studio is for' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Example: answering customer email' })).toBeInTheDocument()
     expect(screen.getAllByRole('listitem')).toHaveLength(3)
     expect(screen.queryByText('app')).not.toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith('/session', expect.objectContaining({ credentials: 'same-origin' }))
