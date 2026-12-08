@@ -4,7 +4,8 @@ import { setDefaultModel } from '@/api/credentials'
 import { useAvailableModels } from '@/hooks/useAvailableModels'
 import { useProviderStatuses } from '@/hooks/useProviderStatuses'
 import { describeError } from '@/lib/agentDisplay'
-import { buildModelOptionGroups, describeModelChoice } from '@/lib/modelChoices'
+import { toModelSelectGroups } from '@/components/modelSelectGroups'
+import { buildModelOptionGroups, modelChoiceKey } from '@/lib/modelChoices'
 import { connectionsTabPath } from '@/routes'
 import { ActionRow, SelectRow, settingsButtonClassNames } from './SettingRows'
 import { useT } from '@/i18n'
@@ -42,13 +43,11 @@ export function DefaultModelRow() {
   }
   const defaultModel = providerSetup.defaultModel
 
-  const choices = buildModelOptionGroups(defaultModel, providerSetup.statuses, availableModelsState.data).flatMap(
-    (group) => group.choices,
-  )
-  const labels = choices.map(describeModelChoice)
+  const modelGroups = buildModelOptionGroups(defaultModel, providerSetup.statuses, availableModelsState.data)
+  const choices = modelGroups.flatMap((group) => group.choices)
 
-  async function selectModel(label: string) {
-    const choice = choices.find((candidate) => describeModelChoice(candidate) === label)
+  async function selectModel(key: string) {
+    const choice = choices.find((candidate) => modelChoiceKey(candidate) === key)
     if (!choice) return
     setSaveErrorMessage(null)
     try {
@@ -64,9 +63,10 @@ export function DefaultModelRow() {
       <SelectRow
         title={title}
         description={t.defaultModelHint}
-        value={describeModelChoice(defaultModel)}
-        options={labels}
-        onSelect={(label) => void selectModel(label)}
+        value={modelChoiceKey(defaultModel)}
+        options={choices.map(modelChoiceKey)}
+        groups={toModelSelectGroups(modelGroups)}
+        onSelect={(key) => void selectModel(key)}
       />
       {saveErrorMessage && (
         <p role="alert" className="m-0 text-[13px] text-danger">

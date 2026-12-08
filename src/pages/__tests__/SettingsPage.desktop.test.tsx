@@ -178,7 +178,7 @@ describe('SettingsPage in the desktop app', () => {
   it('offers only models the app can use as the default', async () => {
     renderSettingsPage()
     const modelSelect = await screen.findByRole('combobox', { name: /Default AI model for new agents/ })
-    expect(await optionValues(modelSelect)).toEqual(['OpenAI gpt-4o-mini'])
+    expect(await optionValues(modelSelect)).toEqual(['openai:gpt-4o-mini'])
   })
 
   it('points to Connections instead of an error while no model is connected', async () => {

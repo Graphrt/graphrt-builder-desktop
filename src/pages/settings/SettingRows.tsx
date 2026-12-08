@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { joinClassNames, Select } from '@/components/ui'
+import { joinClassNames, Select, type SelectGroup } from '@/components/ui'
 
 const rowClassNames = 'flex items-center justify-between gap-4 py-3.5'
 const rowDividerClassNames = 'border-b border-chip'
@@ -51,16 +51,19 @@ interface SelectRowProps<OptionValue extends string> {
   description?: string
   value: OptionValue
   options: readonly OptionValue[]
+  /** Grouped choices with logos instead of the plain `options` (the value is then each option's own value). */
+  groups?: SelectGroup[]
   onSelect: (value: OptionValue) => void
   hasDivider?: boolean
 }
 
-/** A label row with a native select on the right. */
+/** A label row with a `Select` on the right. */
 export function SelectRow<OptionValue extends string>({
   title,
   description,
   value,
   options,
+  groups,
   onSelect,
   hasDivider = true,
 }: SelectRowProps<OptionValue>) {
@@ -70,7 +73,8 @@ export function SelectRow<OptionValue extends string>({
       <Select
         value={value}
         onChange={(chosen) => onSelect(options.find((option) => option === chosen) ?? value)}
-        options={options.map((option) => ({ value: option, label: option }))}
+        options={groups ? undefined : options.map((option) => ({ value: option, label: option }))}
+        groups={groups}
         className={settingsSelectClassNames}
       />
     </label>

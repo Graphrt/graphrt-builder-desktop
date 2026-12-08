@@ -137,15 +137,15 @@ describe('SettingsPage', () => {
     await sampleCredentialsBackend.setApiKey('anthropic', 'sk-ant')
     renderSettingsPage()
     const modelSelect = await screen.findByRole('combobox', { name: /Default AI model for new agents/ })
-    expect(modelSelect).toHaveAttribute('data-value', 'OpenAI gpt-4o-mini')
+    expect(modelSelect).toHaveAttribute('data-value', 'openai:gpt-4o-mini')
     // Every model each connected provider reports, the default's provider first.
-    await waitFor(async () => expect(await optionValues(modelSelect)).toContain('Anthropic claude-opus-5-5'))
+    await waitFor(async () => expect(await optionValues(modelSelect)).toContain('anthropic:claude-opus-5-5'))
     const values = await optionValues(modelSelect)
-    expect(values.slice(0, 2)).toEqual(['OpenAI gpt-4.1', 'OpenAI gpt-4.1-mini'])
-    expect(values).toContain('OpenAI gpt-4o-mini')
-    await chooseOption(modelSelect, 'Anthropic claude-opus-5-5')
+    expect(values.slice(0, 2)).toEqual(['openai:gpt-4.1', 'openai:gpt-4.1-mini'])
+    expect(values).toContain('openai:gpt-4o-mini')
+    await chooseOption(modelSelect, 'anthropic:claude-opus-5-5')
     await waitFor(() => expect(setDefaultSpy).toHaveBeenCalledWith({ provider: 'anthropic', name: 'claude-opus-5-5' }))
-    await waitFor(() => expect(screen.getByRole('combobox', { name: /Default AI model for new agents/ })).toHaveAttribute('data-value', 'Anthropic claude-opus-5-5'))
+    await waitFor(() => expect(screen.getByRole('combobox', { name: /Default AI model for new agents/ })).toHaveAttribute('data-value', 'anthropic:claude-opus-5-5'))
   })
 
   it('opens the data folder and explains when it cannot', async () => {
