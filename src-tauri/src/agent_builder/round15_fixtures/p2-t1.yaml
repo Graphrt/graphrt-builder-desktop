@@ -1,0 +1,687 @@
+version: "1"
+name: monthly-crm-channels-report
+description: >-
+  Computes CRM channel performance from transaction data and campaign summaries,
+  then fills the monthly deck template.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Month (YYYY-MM)
+    - variable: brands
+      type: text-input
+      required: false
+      label: Brands to include (comma-separated, or leave blank for all)
+    - variable: detail_file
+      type: file
+      required: true
+      label: Template detail report (Excel)
+    - variable: segment_file
+      type: file
+      required: true
+      label: Monthly segment campaign (Excel)
+    - variable: transactions_file
+      type: file
+      required: true
+      label: Raw transactions (CSV)
+    - variable: sku_file
+      type: file
+      required: true
+      label: SKU transactions (Parquet)
+    - variable: template_deck
+      type: file
+      required: true
+      label: Last month's deck (PowerPoint)
+  - id: read_detail_blocks
+    type: excel-csv.extract_blocks
+    title: Read detail summary blocks
+    input: uploads/{{#start.detail_file#}}
+    sheet: summary not welcom
+    name_from: first_value
+    digest: true
+  - id: read_segment_summary
+    type: excel-csv.read
+    title: Read segment summary sheet
+    input: uploads/{{#start.segment_file#}}
+    sheet: Segment Summary Collab
+    header_row: 1
+    max_rows: 500
+  - id: read_uplift_summary
+    type: excel-csv.read
+    title: Read uplift summary sheet
+    input: uploads/{{#start.segment_file#}}
+    sheet: Uplift Summary
+    header_row: 1
+    max_rows: 100
+  - id: compute_crm_metrics
+    type: duckdb.query
+    title: Compute CRM channel metrics per brand
+    tables:
+      transactions:
+        path: uploads/{{#start.transactions_file#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+        drop_columns: []
+      sku_data:
+        path: uploads/{{#start.sku_file#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        drop_columns: []
+      segment_summary:
+        rows: "{{#read_segment_summary.data.rows#}}"
+      uplift_summary:
+        rows: "{{#read_uplift_summary.data.rows#}}"
+    params:
+      month: "{{#start.month#}}"
+    queries:
+    - name: crm_by_channel
+      sql: |-
+        SELECT Country, brand, DF, 'Email' AS channel,  COUNT(DISTINCT CASE WHEN Email_delivered THEN customer_email END) AS recipients, COUNT(DISTINCT CASE WHEN Email_open THEN customer_email END) AS unique_open, ROUND(COUNT(DISTINCT CASE WHEN Email_open THEN customer_email END)::FLOAT / 
+              NULLIF(COUNT(DISTINCT CASE WHEN Email_delivered THEN customer_email END), 0), 4) AS open_rate,
+        COUNT(DISTINCT CASE WHEN campaign_1 AND Email_delivered THEN customer_email END) AS converted, SUM(CASE WHEN campaign_1 THEN sale_price ELSE 0 END) AS crm_sales_local, ROUND(COUNT(DISTINCT CASE WHEN campaign_1 THEN customer_email END)::FLOAT / 
+              NULLIF(COUNT(DISTINCT CASE WHEN Email_delivered THEN customer_email END), 0), 4) AS conversion_rate
+        FROM transactions  WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month AND Email_delivered GROUP BY Country, brand, DF UNION ALL SELECT Country, brand, DF, 'WA' AS channel, COUNT(DISTINCT CASE WHEN WA_camp_delivered THEN customer_email END) AS recipients, COUNT(DISTINCT CASE WHEN WA_camp_read THEN customer_email END) AS unique_open, ROUND(COUNT(DISTINCT CASE WHEN WA_camp_read THEN customer_email END)::FLOAT / 
+              NULLIF(COUNT(DISTINCT CASE WHEN WA_camp_delivered THEN customer_email END), 0), 4) AS open_rate,
+        COUNT(DISTINCT CASE WHEN campaign_1 AND WA_camp_delivered THEN customer_email END) AS converted, SUM(CASE WHEN campaign_1 AND WA_camp_delivered THEN sale_price ELSE 0 END) AS crm_sales_local, ROUND(COUNT(DISTINCT CASE WHEN campaign_1 AND WA_camp_delivered THEN customer_email END)::FLOAT / 
+              NULLIF(COUNT(DISTINCT CASE WHEN WA_camp_delivered THEN customer_email END), 0), 4) AS conversion_rate
+        FROM transactions WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month AND WA_camp_delivered GROUP BY Country, brand, DF
+    - name: channel_contribution
+      sql: >-
+        SELECT Country, brand,  COUNT(DISTINCT CASE WHEN Email_delivered THEN
+        customer_email END) AS email_recipients, COUNT(DISTINCT CASE WHEN WA_camp_delivered THEN
+        customer_email END) AS wa_recipients, COUNT(DISTINCT CASE WHEN campaign_delivered
+        THEN customer_email END) AS campaign_recipients, COUNT(DISTINCT CASE WHEN
+        Automation_wa THEN customer_email END) AS automation_wa_recipients, COUNT(DISTINCT CASE
+        WHEN Automation_email THEN customer_email END) AS automation_email_recipients,
+        COUNT(DISTINCT customer_email) AS total_customers, SUM(CASE WHEN Email_delivered
+        THEN sale_price ELSE 0 END) AS email_sales_local, SUM(CASE WHEN WA_camp_delivered
+        THEN sale_price ELSE 0 END) AS wa_sales_local, SUM(sale_price) AS
+        total_sales_local, ROUND(SUM(CASE WHEN Email_delivered THEN sale_price ELSE 0 END)::FLOAT /
+        NULLIF(SUM(sale_price), 0), 4) AS email_sales_share, ROUND(SUM(CASE WHEN
+        WA_camp_delivered THEN sale_price ELSE 0 END)::FLOAT / NULLIF(SUM(sale_price), 0), 4) AS
+        wa_sales_share FROM transactions WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') =
+        $month GROUP BY Country, brand
+    - name: segment_metrics
+      sql: >-
+        SELECT Campaign, "DF Segment" AS segment_df, Segment,  "Unique Recipient" AS
+        recipients, "Unique Open" AS unique_open, "Unique Click" AS unique_click, "New
+        Customers" AS new_customers, "Existing Customers" AS existing_customers FROM
+        segment_summary
+    - name: uplift_metrics
+      sql: >-
+        SELECT Campaign, Type, "Total TRX" AS total_trx, "Total Unique Customer" AS
+        unique_customers, "Total GMV" AS total_gmv_local, "Total QTY" AS total_qty,
+        "avg_open" AS avg_open_rate, "avg_ctr" AS avg_ctr, "Total Recipients" AS total_recipients
+        FROM uplift_summary
+    - name: sku_ranked
+      sql: >-
+        SELECT Country, brand, campaign, sku_name, category, COUNT(DISTINCT
+        customer_email) AS customers, SUM(qty_sku) AS units_sold, ROUND(SUM(gmv_sku), 2) AS
+        sku_sales_local FROM sku_data WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+        GROUP BY Country, brand, campaign, sku_name, category ORDER BY sku_sales_local DESC
+    sql: |-
+      SELECT {
+        'month': $month,
+        'crm_channels': (SELECT list(c ORDER BY country, brand, channel) FROM crm_by_channel c),
+        'channel_contribution': (SELECT list(ch ORDER BY country, brand) FROM channel_contribution ch),
+        'segments': (SELECT list(s ORDER BY campaign, segment_df) FROM segment_metrics s),
+        'uplift': (SELECT list(u ORDER BY campaign, type) FROM uplift_metrics u),
+        'top_skus': (SELECT list(sk) FROM (SELECT * FROM sku_ranked LIMIT 20) sk)
+      } AS facts
+  - id: check_detail_blocks_pii
+    type: text-check
+    title: Verify no personal data in detail blocks
+    text:
+    - read_detail_blocks
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: check_no_pii
+    type: text-check
+    title: Verify no personal data in computed metrics
+    text:
+    - compute_crm_metrics
+    - data
+    - value
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: check_data_quality
+    type: rule-check
+    title: Check data completeness and quality
+    values:
+      facts:
+      - compute_crm_metrics
+      - data
+      - value
+    rules:
+    - id: has_channels
+      when: facts.crm_channels | length == 0
+      severity: error
+      message: >-
+        No CRM channel data found for {{facts.month}}. Check the month and transaction
+        files.
+    - id: has_contribution
+      when: facts.channel_contribution | length == 0
+      severity: error
+      message: >-
+        No channel contribution data found. Check the transaction file for
+        Email_delivered, WA_camp_delivered, campaign_delivered columns.
+    - id: has_segments
+      when: facts.segments | length == 0
+      severity: warning
+      message: >-
+        No segment summary data found. Check the segment file sheet 'Segment Summary
+        Collab'.
+    - id: has_uplift
+      when: facts.uplift | length == 0
+      severity: warning
+      message: No uplift data found. Check the segment file sheet 'Uplift Summary'.
+    - id: has_skus
+      when: facts.top_skus | length == 0
+      severity: warning
+      message: No SKU data found. Check the SKU file for gmv_sku and qty_sku columns.
+    - id: channel_no_recipients
+      for_each: facts.crm_channels
+      when: item.recipients is number and item.recipients == 0
+      severity: warning
+      section: "{{ item.country }} - {{ item.brand }} - {{ item.channel }}"
+      message: >-
+        Channel {{ item.channel }} in {{ item.country }} / {{ item.brand }} has no
+        recipients. Check if campaign delivery data is complete.
+    - id: channel_no_conversions
+      for_each: facts.crm_channels
+      when: >-
+        item.converted is number and item.recipients is number and item.recipients > 0
+        and item.converted == 0
+      severity: warning
+      section: "{{ item.country }} - {{ item.brand }} - {{ item.channel }}"
+      message: >-
+        Channel {{ item.channel }} in {{ item.country }} / {{ item.brand }} has no
+        conversions despite {{ item.recipients }} recipients.
+    - id: segment_no_recipients
+      for_each: facts.segments
+      when: item.recipients is number and item.recipients == 0
+      severity: warning
+      section: "{{ item.campaign }} - {{ item.segment_df }}"
+      message: >-
+        Segment {{ item.segment_df }} / Campaign {{ item.campaign }} has no recipients.
+        Check the segment file.
+    - id: uplift_no_outcome
+      for_each: facts.uplift
+      when: item.total_trx is number and item.total_trx == 0
+      severity: warning
+      section: "{{ item.campaign }} - {{ item.type }}"
+      message: >-
+        Campaign {{ item.campaign }} type {{ item.type }} has no transactions. Check if
+        campaign ran successfully.
+    - id: sku_no_sales
+      for_each: facts.top_skus
+      when: item.sku_sales_local is number and item.sku_sales_local == 0
+      severity: warning
+      section: "{{ item.sku_name }} - {{ item.campaign }}"
+      message: >-
+        SKU {{ item.sku_name }} has no sales in campaign {{ item.campaign }}. Verify
+        campaign assignment.
+    on_fail: error
+  - id: write_overall_performance
+    type: llm
+    title: Write overall CRM performance insight
+    model:
+      provider: anthropic
+      name: claude-haiku-4-5
+      completion_params:
+        temperature: 0.2
+        max_tokens: 400
+    prompt_template:
+    - role: system
+      text: >-
+        You write a brief, clear business insight about CRM channel performance for a
+        monthly report. Use only the numbers and blocks provided. Write in English. Keep
+        it to two or three sentences.
+    - role: user
+      text: |-
+        Detail summary blocks:
+        {{#read_detail_blocks.data.digest#}}
+
+        CRM channel performance for {{#compute_crm_metrics.data.value.month#}}: {{#compute_crm_metrics.data.value.crm_channels#}}
+
+        Write one entry for each of these names, in this order, none left out, with its key numbers as written in the facts: {{#read_detail_blocks.data.names#}}. Title each entry with a readable name (spell the label out: brand and country, not the raw code). Never state the number of entries as a number of countries or segments unless the facts give that number.
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+          insight:
+            type: string
+        required:
+        - summary
+        - insight
+    grounding:
+      facts:
+      - - read_detail_blocks
+        - data
+        - facts
+      - - compute_crm_metrics
+        - data
+        - value
+      check: numbers
+      attribution:
+        entities:
+        - from:
+          - compute_crm_metrics
+          - data
+          - value
+          - crm_channels
+          label: channel
+        - from:
+          - compute_crm_metrics
+          - data
+          - value
+          - channel_contribution
+          label: brand
+      on_fail: output
+  - id: write_channel_contribution
+    type: llm
+    title: Write channel contribution insights
+    model:
+      provider: anthropic
+      name: claude-haiku-4-5
+      completion_params:
+        temperature: 0.2
+        max_tokens: 500
+    prompt_template:
+    - role: system
+      text: >-
+        You write a brief insight about how each CRM channel (Email, WA, Campaign,
+        Automation) contributed to customer reach and sales. Use only the numbers provided.
+        Write in English. One entry per brand, noting each channel's share of reach and
+        sales.
+    - role: user
+      text: |-
+        Channel contribution data for {{#compute_crm_metrics.data.value.month#}}: {{#compute_crm_metrics.data.value.channel_contribution#}}
+
+        Write one entry for each country, none left out. Give each entry a title in words (the country spelled out), never a code or a label copied from a sheet. Write the `status` of each entry in plain sentences a manager reads, writing each number as digits exactly as in the facts and naming what it counts in words (never a column name with an underscore). The `summary` gives the main findings of the report with their numbers, never a list of the checks that were done.
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+              required:
+              - title
+              - status
+        required:
+        - items
+    grounding:
+      facts:
+      - - compute_crm_metrics
+        - data
+        - value
+      check: numbers
+      attribution:
+        entities:
+        - from:
+          - compute_crm_metrics
+          - data
+          - value
+          - channel_contribution
+          label: brand
+      on_fail: output
+  - id: write_channel_contribution_not_empty
+    type: rule-check
+    title: Make sure the report text is not empty
+    values:
+      narrative:
+      - write_channel_contribution
+      - structured_output
+    rules:
+    - id: no_entries
+      when: narrative.items | length == 0
+      severity: error
+      message: "The report text has no entries: the model was not given the facts, or could not write from them. Nothing is saved."
+    on_fail: error
+  - id: write_campaign_performance
+    type: llm
+    title: Write campaign performance insights
+    model:
+      provider: anthropic
+      name: claude-haiku-4-5
+      completion_params:
+        temperature: 0.2
+        max_tokens: 500
+    prompt_template:
+    - role: system
+      text: >-
+        You write performance insights for each campaign in the uplift data. Use only
+        the numbers provided. Write in English. One entry per campaign, focusing on
+        transaction volume, customer count, and GMV.
+    - role: user
+      text: |-
+        Uplift and campaign data for {{#compute_crm_metrics.data.value.month#}}: {{#compute_crm_metrics.data.value.uplift#}}
+
+        Write one entry for each country, none left out. Give each entry a title in words (the country spelled out), never a code or a label copied from a sheet. Write the `status` of each entry in plain sentences a manager reads, writing each number as digits exactly as in the facts and naming what it counts in words (never a column name with an underscore). The `summary` gives the main findings of the report with their numbers, never a list of the checks that were done.
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+              required:
+              - title
+              - status
+        required:
+        - items
+    grounding:
+      facts:
+      - - compute_crm_metrics
+        - data
+        - value
+      check: numbers
+      attribution:
+        entities:
+        - from:
+          - compute_crm_metrics
+          - data
+          - value
+          - uplift
+          label: campaign
+      on_fail: output
+  - id: write_campaign_performance_not_empty
+    type: rule-check
+    title: Make sure the report text is not empty
+    values:
+      narrative:
+      - write_campaign_performance
+      - structured_output
+    rules:
+    - id: no_entries
+      when: narrative.items | length == 0
+      severity: error
+      message: "The report text has no entries: the model was not given the facts, or could not write from them. Nothing is saved."
+    on_fail: error
+  - id: write_segment_performance
+    type: llm
+    title: Write segment performance insights
+    model:
+      provider: anthropic
+      name: claude-haiku-4-5
+      completion_params:
+        temperature: 0.2
+        max_tokens: 500
+    prompt_template:
+    - role: system
+      text: >-
+        You write performance insights for key customer segments. Use only the numbers
+        provided. Write in English. One entry per segment, noting new vs. existing
+        customer performance and engagement rates.
+    - role: user
+      text: |-
+        Segment performance for {{#compute_crm_metrics.data.value.month#}}: {{#compute_crm_metrics.data.value.segments#}}
+
+        Write one entry for each country, none left out. Give each entry a title in words (the country spelled out), never a code or a label copied from a sheet. Write the `status` of each entry in plain sentences a manager reads, writing each number as digits exactly as in the facts and naming what it counts in words (never a column name with an underscore). The `summary` gives the main findings of the report with their numbers, never a list of the checks that were done.
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+              required:
+              - title
+              - status
+        required:
+        - items
+    grounding:
+      facts:
+      - - compute_crm_metrics
+        - data
+        - value
+      check: numbers
+      attribution:
+        entities:
+        - from:
+          - compute_crm_metrics
+          - data
+          - value
+          - segments
+          label: segment_df
+      on_fail: output
+  - id: write_segment_performance_not_empty
+    type: rule-check
+    title: Make sure the report text is not empty
+    values:
+      narrative:
+      - write_segment_performance
+      - structured_output
+    rules:
+    - id: no_entries
+      when: narrative.items | length == 0
+      severity: error
+      message: "The report text has no entries: the model was not given the facts, or could not write from them. Nothing is saved."
+    on_fail: error
+  - id: write_sku_performance
+    type: llm
+    title: Write top SKU insights
+    model:
+      provider: anthropic
+      name: claude-haiku-4-5
+      completion_params:
+        temperature: 0.2
+        max_tokens: 400
+    prompt_template:
+    - role: system
+      text: >-
+        You write a brief insight about top-performing SKUs and product categories from
+        CRM campaigns. Use only the numbers provided. Write in English. Keep to two or
+        three sentences highlighting top products by sales, with their currency.
+    - role: user
+      text: |-
+        Top SKUs for {{#compute_crm_metrics.data.value.month#}}: {{#compute_crm_metrics.data.value.top_skus#}}
+
+        Write one entry for each country, none left out. Give each entry a title in words (the country spelled out), never a code or a label copied from a sheet. Write the `status` of each entry in plain sentences a manager reads, writing each number as digits exactly as in the facts and naming what it counts in words (never a column name with an underscore). The `summary` gives the main findings of the report with their numbers, never a list of the checks that were done.
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+              required:
+              - title
+              - status
+        required:
+        - items
+    grounding:
+      facts:
+      - - compute_crm_metrics
+        - data
+        - value
+      check: numbers
+      attribution:
+        entities:
+        - from:
+          - compute_crm_metrics
+          - data
+          - value
+          - top_skus
+          label: sku_name
+      on_fail: output
+  - id: write_sku_performance_not_empty
+    type: rule-check
+    title: Make sure the report text is not empty
+    values:
+      narrative:
+      - write_sku_performance
+      - structured_output
+    rules:
+    - id: no_entries
+      when: narrative.items | length == 0
+      severity: error
+      message: "The report text has no entries: the model was not given the facts, or could not write from them. Nothing is saved."
+    on_fail: error
+  - id: fill_template
+    type: pptx-template.fill
+    title: Fill monthly report deck
+    template: uploads/{{#start.template_deck#}}
+    map: |
+      {
+        "for_each": [
+          {
+            "slide": "Concept Level - Aurora Run ID: CRM Contributions",
+            "rules": [
+              {
+                "find": { "contains": "Month" },
+                "text": "{{#start.month#}}"
+              },
+              {
+                "find": { "contains": "Heading" },
+                "text": "CRM Contributions for {{#start.month#}}"
+              },
+              {
+                "find": { "starts_with": "Overall performance:" },
+                "text": "{{#write_overall_performance.structured_output.insight#}}"
+              },
+              {
+                "find": { "starts_with": "Campaign performance:" },
+                "text": "{{#write_campaign_performance.structured_output.items.0.status#}}"
+              },
+              {
+                "find": { "starts_with": "Segment performance:" },
+                "text": "{{#write_segment_performance.structured_output.items.0.status#}}"
+              },
+              {
+                "find": { "starts_with": "SKU performance:" },
+                "text": "{{#write_sku_performance.structured_output.items.0.status#}}"
+              }
+            ]
+          },
+          {
+            "slide": "Title",
+            "rules": [
+              {
+                "find": { "contains": "Month" },
+                "text": "{{#start.month#}}"
+              }
+            ]
+          }
+        ]
+      }
+    output_name: CRM-Report-{{#start.month#}}.pptx
+    report_unchanged: true
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write_overall_performance
+      - structured_output
+      - summary
+    - variable: overall_performance
+      value_selector:
+      - write_overall_performance
+      - structured_output
+      - insight
+    - variable: report_deck
+      value_selector:
+      - fill_template
+      - data
+      - deck
+    - variable: deck_flags
+      value_selector:
+      - fill_template
+      - data
+      - flags
+    - variable: data_quality_flags
+      value_selector:
+      - check_data_quality
+      - flags
+  edges:
+  - source: start
+    target: read_detail_blocks
+  - source: read_detail_blocks
+    target: check_detail_blocks_pii
+  - source: check_detail_blocks_pii
+    target: read_segment_summary
+  - source: read_segment_summary
+    target: read_uplift_summary
+  - source: read_uplift_summary
+    target: compute_crm_metrics
+  - source: compute_crm_metrics
+    target: check_no_pii
+  - source: check_no_pii
+    target: check_data_quality
+  - source: check_data_quality
+    target: write_overall_performance
+  - source: write_overall_performance
+    target: write_channel_contribution
+  - source: write_channel_contribution_not_empty
+    target: write_campaign_performance
+  - source: write_campaign_performance_not_empty
+    target: write_segment_performance
+  - source: write_segment_performance_not_empty
+    target: write_sku_performance
+  - source: write_sku_performance_not_empty
+    target: fill_template
+  - source: fill_template
+    target: end
+  - source: write_channel_contribution
+    target: write_channel_contribution_not_empty
+  - source: write_campaign_performance
+    target: write_campaign_performance_not_empty
+  - source: write_segment_performance
+    target: write_segment_performance_not_empty
+  - source: write_sku_performance
+    target: write_sku_performance_not_empty

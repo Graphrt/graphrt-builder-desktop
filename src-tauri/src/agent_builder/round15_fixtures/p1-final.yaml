@@ -1,0 +1,573 @@
+version: "1"
+name: aurora-crm-monthly-report
+description: >-
+  Monthly CRM report for Aurora Run across five countries with data validation,
+  narrative per country and segment, and PowerPoint deck fill.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Bulan laporan (YYYY-MM)
+    - variable: brand_df
+      type: text-input
+      required: true
+      label: "Brand/DF untuk dilaporkan (contoh: AuroraRun)"
+    - variable: crm_summary
+      type: file
+      required: true
+      label: Ringkasan CRM per negara (Excel)
+    - variable: segment_campaign
+      type: file
+      required: true
+      label: Performa segmen dan campaign (Excel)
+    - variable: raw_transactions
+      type: file
+      required: true
+      label: Transaksi mentah (CSV)
+    - variable: sku_data
+      type: file
+      required: false
+      label: Data SKU (Parquet)
+    - variable: last_deck
+      type: file
+      required: true
+      label: Template deck bulan lalu (PowerPoint)
+  - id: read_crm_summary
+    type: excel-csv.extract_blocks
+    title: Baca ringkasan CRM per negara dari blok
+    input: uploads/{{#start.crm_summary#}}
+    sheet: summary not welcom
+    name_from: first_value
+    digest: true
+  - id: read_segment_campaign
+    type: excel-csv.read
+    title: Baca performa segmen dan campaign
+    input: uploads/{{#start.segment_campaign#}}
+    sheet: Segment Summary Collab
+    header_row: 1
+  - id: read_uplift
+    type: excel-csv.read
+    title: Baca uplift summary
+    input: uploads/{{#start.segment_campaign#}}
+    sheet: Uplift Summary
+    header_row: 1
+  - id: read_sku_data
+    type: duckdb.query
+    title: Baca data SKU
+    tables:
+      sku:
+        path: uploads/{{#start.sku_data#}}
+        keep_columns:
+        - ordertime
+        - brand
+        - gmv_sku
+        - qty_sku
+        - category
+        - brand_name
+        - sku_code
+        - sku_name
+    params:
+      month: "{{#start.month#}}"
+    queries:
+    - name: sku_summary
+      sql: |-
+        SELECT category, brand_name, sku_name, sku_code,
+          SUM(gmv_sku) AS sku_gmv_usd,
+          SUM(qty_sku) AS sku_qty
+        FROM sku WHERE brand = 'Aurora Run'
+          AND strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+        GROUP BY category, brand_name, sku_name, sku_code ORDER BY sku_gmv_usd DESC
+  - id: check_crm_pii
+    type: text-check
+    title: Pastikan tidak ada data pribadi di ringkasan CRM
+    text:
+    - read_crm_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: compute_metrics
+    type: duckdb.query
+    title: Hitung metrik per negara dan segmen
+    tables:
+      raw_trans:
+        path: uploads/{{#start.raw_transactions#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+        drop_columns: []
+        keep_columns:
+        - ordertime
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - GMV
+        - campaign
+        - DF
+        - Country
+        - Email_delivered
+        - Automation_wa
+        - Automation_email
+        - WA_camp_delivered
+        - brand
+        - CRM
+        - increment_id_1
+        - email
+        - coupon_rule_name
+      segment_camp:
+        rows: "{{#read_segment_campaign.data.rows#}}"
+      uplift_data:
+        rows: "{{#read_uplift.data.rows#}}"
+    params:
+      month: "{{#start.month#}}"
+      brand_df: "{{#start.brand_df#}}"
+    queries:
+    - name: email_wa_per_country
+      sql: |-
+        SELECT Country,
+          COUNT(DISTINCT CASE WHEN Email_delivered = true OR Automation_email = true THEN increment_id END) AS email_count,
+          COUNT(DISTINCT CASE WHEN Automation_wa = true OR WA_camp_delivered = true THEN increment_id END) AS wa_count
+        FROM raw_trans WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+          AND brand = 'Aurora Run'
+          AND DF = $brand_df
+        GROUP BY Country
+    - name: crm_per_country
+      sql: |-
+        SELECT Country,
+          COUNT(DISTINCT CASE WHEN CRM = true THEN increment_id END) AS crm_count,
+          ROUND(SUM(CASE WHEN CRM = true THEN GMV ELSE 0 END), 2) AS crm_gmv_usd
+        FROM raw_trans WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+          AND brand = 'Aurora Run'
+          AND DF = $brand_df
+        GROUP BY Country
+    - name: segment_metrics
+      sql: |-
+        SELECT Campaign, "DF Segment", Segment,
+          "Unique Recipient" AS recipients,
+          "Unique Open" AS opens,
+          "Unique Click" AS clicks,
+          "New Customers" AS new_customers,
+          "Existing Customers" AS existing_customers
+        FROM segment_camp
+    sql: |-
+      SELECT {
+        'month': $month,
+        'email_wa_summary': (
+          SELECT list({
+            'Country': e.Country,
+            'email_count': e.email_count,
+            'wa_count': e.wa_count,
+            'email_wa_total': e.email_count + e.wa_count,
+            'crm_count': c.crm_count,
+            'crm_gmv_usd': c.crm_gmv_usd
+          } ORDER BY e.Country) FROM email_wa_per_country e LEFT JOIN crm_per_country c ON e.Country = c.Country
+        ),
+        'segment_data': (
+          SELECT list(s ORDER BY s.Campaign) FROM segment_metrics s
+        )
+      } AS facts
+  - id: check_data_quality
+    type: rule-check
+    title: Periksa kualitas data
+    values:
+      facts:
+      - compute_metrics
+      - data
+      - value
+    rules:
+    - id: validation_mismatch
+      for_each: facts.email_wa_summary
+      when: item.email_wa_total != item.crm_count
+      severity: warning
+      section: "{{ item.Country }}"
+      message: "Country {{ item.Country }}: Email+WA total ({{ item.email_wa_total }}) differs from CRM count ({{ item.crm_count }}). Difference: {{ item.crm_count - item.email_wa_total }}. Please verify data consistency."
+    - id: missing_country_data
+      for_each: facts.email_wa_summary
+      when: item.crm_count == 0
+      severity: warning
+      section: "{{ item.Country }}"
+      message: "Country {{ item.Country }}: No CRM data found. Please check the data export."
+    on_fail: output
+  - id: check_no_pii_transactions
+    type: text-check
+    title: Pastikan tidak ada data pribadi di metrik
+    text:
+    - compute_metrics
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: write_narrative
+    type: llm
+    title: Tulis narasi laporan per negara dan segmen
+    model:
+      provider: anthropic
+      name: claude-haiku-4-5
+    prompt_template:
+    - role: system
+      text: |-
+        You write the monthly CRM report for Aurora Run across five countries (ID, PH, MY, SG, VN). Write in English. For each country, provide: - Overall performance: total customers via Email and WA, conversions, GMV, and key metrics. - Campaign performance: top campaigns by conversion and GMV. - Segment performance: breakdown by segment with customer and conversion data. - SKU performance: if available, top SKUs by sales.
+        Style: Short, confident sentences. Every claim must be backed by a number from the data. No semicolons. Close each section with one concrete, actionable recommendation. Use only numbers from the facts provided. Do not make up or estimate any figures. Quote percentages as decimals converted to percent (0.182 becomes 18.2%).
+    - role: user
+      text: |-
+        CRM Summary by Country (from blocks): {{#read_crm_summary.data.digest#}}
+        Validation Status: {{#check_data_quality.flags#}}
+        Detailed Metrics: {{#compute_metrics.data.value#}}
+
+        Write one entry for each of these names, in this order, none left out, with its key numbers as written in the facts: AuroraRun.id, AuroraRun.ph, AuroraRun.my, AuroraRun.sg, AuroraRun.vn [deck blocks]. Title each entry with a readable name (spell the label out: brand and country, not the raw code). Never state the number of entries as a number of countries or segments unless the facts give that number.
+
+        Give each entry a `code`: the deck's code for it (ID, PH, MY, SG, VN). Only the entry of a whole country gets one, exactly as written here; an entry about a segment, a total or a brand the deck has no slide for gets an empty `code`.
+
+        Put the entries for the segments of a country right after that country's entry, and name the country in each segment's title. The list of names can hold the blocks of another brand: write an entry only for a name that is a country of the facts, and count the countries from the facts, not from the list of names. Write the `status` of each entry in plain sentences a manager reads, writing each number as digits exactly as in the facts and naming what it counts in words (never a column name with an underscore), and end it with one sentence of concrete advice that rests on the facts only. The `summary` gives the main findings of the report with their numbers, never a list of the checks that were done.
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+            description: Two sentences covering all five countries, main numbers
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                  description: Country code (ID, PH, MY, SG, VN)
+                status:
+                  type: string
+                  description: Narrative text for this country with per-segment breakdown
+                code:
+                  type: string
+              required:
+              - title
+              - status
+              - code
+        required:
+        - summary
+        - items
+    grounding:
+      facts:
+      - - read_crm_summary
+        - data
+        - facts
+      - - compute_metrics
+        - data
+        - value
+      check: numbers
+      numbers:
+        tolerance: rounding
+        ratios_as_percent: true
+      attribution:
+        entities:
+        - from:
+          - compute_metrics
+          - data
+          - value
+          - email_wa_summary
+          label: Country
+      on_fail: output
+    revise:
+      max_rounds: 2
+      checks:
+        forbid:
+        - name: semicolon
+          text: ;
+          message: Use a full stop instead of a semicolon
+        - name: minus_sign
+          pattern: by -
+          message: Write declined by 5%, not by -5%
+  - id: write_narrative_not_empty
+    type: rule-check
+    title: Make sure the report text is not empty
+    values:
+      narrative:
+      - write_narrative
+      - structured_output
+    rules:
+    - id: no_entries
+      when: narrative.items | length == 0
+      severity: error
+      message: "The report text has no entries: the model was not given the facts, or could not write from them. Nothing is saved."
+    - id: summary_too_short
+      when: narrative.summary | length < 40
+      severity: error
+      message: >-
+        The summary of the report text is empty or too short to say anything. Nothing
+        is saved.
+    on_fail: error
+  - id: prepare_approval
+    type: template-transform
+    title: Siapkan teks untuk persetujuan
+    template: |-
+      RINGKASAN LAPORAN BULANAN AURORA RUN - {{ month }}
+      Status Validasi Data: {% for flag in validation_flags %} - {{ flag }} {% endfor %}
+      Narasi Ringkas: {{ narrative_summary }}
+      Per Negara: {% for item in items %} {{ item.title }}: {{ item.status[:100] }}... {% endfor %}
+    variables:
+    - variable: month
+      value_selector:
+      - start
+      - month
+    - variable: validation_flags
+      value_selector:
+      - check_data_quality
+      - flags
+    - variable: narrative_summary
+      value_selector:
+      - write_narrative
+      - structured_output
+      - summary
+    - variable: items
+      value_selector:
+      - write_narrative
+      - structured_output
+      - items
+  - id: approve_report
+    type: human-input
+    title: Setujui laporan sebelum disimpan
+    prompt: |-
+      Mohon periksa laporan berikut sebelum disimpan dan dikirim ke tim:
+
+      {{#prepare_approval.output#}}
+    actions:
+    - id: approve
+      title: Setujui dan Lanjutkan
+    - id: revise
+      title: Revisi
+  - id: write_qc_findings
+    type: llm
+    title: Tulis ringkasan temuan QC
+    model:
+      provider: anthropic
+      name: claude-haiku-4-5
+    prompt_template:
+    - role: system
+      text: "Create a brief QC report (Markdown format) listing: 1. Data validation results (Email+WA vs CRM matching per country) 2. Any warnings or mismatches found with specific numbers 3. Data completeness per country Format as a checklist with checkmarks for OK and X for issues."
+    - role: user
+      text: |-
+        Validation results:
+        {{#check_data_quality.flags#}}
+
+        Metrics:
+        {{#compute_metrics.data.value#}}
+  - id: save_qc_report
+    type: local-files.write_file
+    title: Simpan laporan QC
+    path: reports/qc-{{#start.month#}}.md
+    content: "{{#write_qc_findings.text#}}"
+  - id: fill_deck
+    type: pptx-template.fill
+    title: Isi template PowerPoint dengan data bulan ini
+    template: uploads/{{#start.last_deck#}}
+    values:
+      items: "{{#write_narrative.structured_output.items#}}"
+      deck_tables: "{{#deck_tables.data.value.deck_tables#}}"
+    output_name: aurora-crm-report-{{#start.month#}}.pptx
+    report_unchanged: true
+    map:
+      version: 1
+      slides:
+      - name: overall performance of each country
+        for_each: items
+        label: "{{title}}"
+        match:
+          title: "Concept Level - Aurora Run {{code}}: CRM Contributions"
+          contains: "Overall performance:"
+        required: false
+        shapes:
+        - find:
+            contains: "Overall performance:"
+          paragraphs:
+          - section: "Overall performance:"
+            text: "{{status}}"
+      - name: tables of each country
+        for_each: deck_tables
+        label: "{{code}}"
+        match:
+          title: "Concept Level - Aurora Run {{code}}: CRM Contributions"
+          has_table: true
+        required: false
+        tables:
+        - find:
+            contains: Total Campaign
+          label_column: 2
+          first_column: 3
+          rows:
+            Total:
+              values: "{{t1.r0}}"
+              required: false
+            Email:
+              values: "{{t1.r1}}"
+              required: false
+            WA:
+              values: "{{t1.r2}}"
+              required: false
+          required: false
+        - find:
+            contains: Type
+          label_column: 1
+          first_column: 2
+          rows:
+            AuroraRun.id:
+              values: "{{t2.r0}}"
+              required: false
+          required: false
+        - find:
+            contains: Control Group
+          label_column: 2
+          first_column: 3
+          rows:
+            Unique Database:
+              values: "{{t3.r0}}"
+              required: false
+            Total Sales:
+              values: "{{t3.r1}}"
+              required: false
+            Conversion:
+              values: "{{t3.r2}}"
+              required: false
+            ATV:
+              values: "{{t3.r3}}"
+              required: false
+            UPT:
+              values: "{{t3.r4}}"
+              required: false
+            ATF:
+              values: "{{t3.r5}}"
+              required: false
+            AUR:
+              values: "{{t3.r6}}"
+              required: false
+          required: false
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write_narrative
+      - structured_output
+      - summary
+    - variable: items
+      value_selector:
+      - write_narrative
+      - structured_output
+      - items
+    - variable: validation_flags
+      value_selector:
+      - check_data_quality
+      - flags
+    - variable: deck
+      value_selector:
+      - fill_deck
+      - data
+      - deck
+  - id: deck_blocks_1
+    type: excel-csv.extract_blocks
+    title: Read the blocks of New Vs Existing
+    input: uploads/{{#start.crm_summary#}}
+    sheet: New Vs Existing
+    name_from: first_value
+  - id: deck_tables
+    type: duckdb.query
+    title: Find the numbers of the deck tables
+    tables:
+      blocks_1:
+        rows: "{{#read_crm_summary.data.facts#}}"
+      blocks_2:
+        rows: "{{#deck_blocks_1.data.facts#}}"
+    sql: |-
+      WITH blk AS (
+          SELECT name, from_json(columns, '["VARCHAR"]') AS columns, i, json_extract(rows, '$[' || (i - 1) || ']') AS j FROM (SELECT name, columns, rows FROM blocks_1) AS b, unnest(range(1, CAST(json_array_length(rows) AS BIGINT) + 1)) AS u(i)
+          UNION ALL
+          SELECT name, from_json(columns, '["VARCHAR"]') AS columns, i, json_extract(rows, '$[' || (i - 1) || ']') AS j FROM (SELECT name, columns, rows FROM blocks_2) AS b, unnest(range(1, CAST(json_array_length(rows) AS BIGINT) + 1)) AS u(i)
+        ),
+        t1 AS (
+          SELECT name, i,
+            lower(trim(coalesce(list_filter(list_reverse(list_transform(columns[1:list_position(columns, 'Total Campaign') - 1], c -> json_extract_string(j, '$."' || c || '"'))), v -> v IS NOT NULL AND try_cast(v AS DOUBLE) IS NULL)[1], ''))) AS label,
+            list_transform(['Total Campaign', 'Unique Recipient', 'Open Rate', 'CTR', 'Total Converted', 'CRM Sales (USD)', 'Conversion Rate', 'ROAS', '% CRM of All Customers', '% CRM of All Sales', '% CRM of All Traffic'], c -> try_cast(json_extract_string(j, '$."' || c || '"') AS DOUBLE)) AS cells
+          FROM blk WHERE list_contains(columns, 'Total Campaign')
+        ),
+        t2 AS (
+          SELECT name, i,
+            lower(trim(coalesce(list_filter(list_reverse(list_transform(columns[1:list_position(columns, 'Type') - 1], c -> json_extract_string(j, '$."' || c || '"'))), v -> v IS NOT NULL AND try_cast(v AS DOUBLE) IS NULL)[1], ''))) AS label,
+            list_transform(['Type', 'Total customer', 'Total Converted', '%Converted Proportion'], c -> try_cast(json_extract_string(j, '$."' || c || '"') AS DOUBLE)) AS cells
+          FROM blk WHERE list_contains(columns, 'Type')
+        ),
+        t3 AS (
+          SELECT name, i,
+            lower(trim(coalesce(list_filter(list_reverse(list_transform(columns[1:list_position(columns, 'Control Group') - 1], c -> json_extract_string(j, '$."' || c || '"'))), v -> v IS NOT NULL AND try_cast(v AS DOUBLE) IS NULL)[1], ''))) AS label,
+            list_transform(['Control Group', 'Exposed Group', 'Uplift'], c -> try_cast(json_extract_string(j, '$."' || c || '"') AS DOUBLE)) AS cells
+          FROM blk WHERE list_contains(columns, 'Control Group')
+        ),
+      cc AS (
+          SELECT c.code, c.df,
+            coalesce((SELECT cells FROM t1 WHERE t1.name = c.df AND (label = 'total' OR label LIKE 'total %') ORDER BY i LIMIT 1), (SELECT cells FROM t1 WHERE t1.name = c.df AND i = 1)) AS t1_r0,
+            (SELECT cells FROM t1 WHERE t1.name = c.df AND (label = 'email' OR label LIKE 'email %') ORDER BY i LIMIT 1) AS t1_r1,
+            (SELECT cells FROM t1 WHERE t1.name = c.df AND (label = 'wa' OR label LIKE 'wa %') ORDER BY i LIMIT 1) AS t1_r2,
+            coalesce((SELECT cells FROM t2 WHERE t2.name = c.df AND (label = 'aurorarun.id' OR label LIKE 'aurorarun.id %') ORDER BY i LIMIT 1), (SELECT cells FROM t2 WHERE t2.name = c.df AND i = 1)) AS t2_r0,
+            coalesce((SELECT cells FROM t3 WHERE t3.name = c.df AND (label = 'unique database' OR label LIKE 'unique database %') ORDER BY i LIMIT 1), (SELECT cells FROM t3 WHERE t3.name = c.df AND i = 1)) AS t3_r0,
+            (SELECT cells FROM t3 WHERE t3.name = c.df AND (label = 'total sales' OR label LIKE 'total sales %') ORDER BY i LIMIT 1) AS t3_r1,
+            (SELECT cells FROM t3 WHERE t3.name = c.df AND (label = 'conversion' OR label LIKE 'conversion %') ORDER BY i LIMIT 1) AS t3_r2,
+            (SELECT cells FROM t3 WHERE t3.name = c.df AND (label = 'atv' OR label LIKE 'atv %') ORDER BY i LIMIT 1) AS t3_r3,
+            (SELECT cells FROM t3 WHERE t3.name = c.df AND (label = 'upt' OR label LIKE 'upt %') ORDER BY i LIMIT 1) AS t3_r4,
+            (SELECT cells FROM t3 WHERE t3.name = c.df AND (label = 'atf' OR label LIKE 'atf %') ORDER BY i LIMIT 1) AS t3_r5,
+            (SELECT cells FROM t3 WHERE t3.name = c.df AND (label = 'aur' OR label LIKE 'aur %') ORDER BY i LIMIT 1) AS t3_r6
+          FROM (VALUES ('ID', 'AuroraRun.id'), ('PH', 'AuroraRun.ph'), ('MY', 'AuroraRun.my'), ('SG', 'AuroraRun.sg'), ('VN', 'AuroraRun.vn')) AS c(code, df)
+        )
+      SELECT {
+        'deck_tables': (SELECT list({'code': code, 't1': {'r0': t1_r0, 'r1': t1_r1, 'r2': t1_r2}, 't2': {'r0': t2_r0}, 't3': {'r0': t3_r0, 'r1': t3_r1, 'r2': t3_r2, 'r3': t3_r3, 'r4': t3_r4, 'r5': t3_r5, 'r6': t3_r6}}) FROM cc)
+      } AS value
+  edges:
+  - source: start
+    target: read_crm_summary
+  - source: read_crm_summary
+    target: check_crm_pii
+  - source: check_crm_pii
+    target: read_segment_campaign
+  - source: read_segment_campaign
+    target: read_uplift
+  - source: read_uplift
+    target: read_sku_data
+  - source: read_sku_data
+    target: compute_metrics
+  - source: compute_metrics
+    target: check_data_quality
+  - source: check_data_quality
+    target: check_no_pii_transactions
+  - source: check_no_pii_transactions
+    target: write_narrative
+  - source: write_narrative_not_empty
+    target: prepare_approval
+  - source: prepare_approval
+    target: approve_report
+  - source: approve_report
+    target: write_qc_findings
+    handle: approve
+  - source: write_qc_findings
+    target: save_qc_report
+  - source: save_qc_report
+    target: deck_blocks_1
+  - source: fill_deck
+    target: end
+  - source: deck_blocks_1
+    target: deck_tables
+  - source: deck_tables
+    target: fill_deck
+  - source: write_narrative
+    target: write_narrative_not_empty
