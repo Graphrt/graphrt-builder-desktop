@@ -49,11 +49,17 @@ pub(super) fn limit_after_a_cut(choice: &ModelChoice) -> u32 {
     raised.unwrap_or(0).max(limit(choice))
 }
 
-/// Whether a call of `stage` asks Graphrt Credit to fit its output limit to the balance (`x-graphrt-fit-output:
-/// balance`): the repair rounds only. A repair is small and its reply a document the model has already written
-/// once, so a router that holds back less than the whole limit lets a small balance through; the first draft is
-/// the whole workflow and is never sent that way (a reply cut by the balance would be a half workflow).
-pub(super) fn fits_output(stage: super::BuildStage, choice: &ModelChoice) -> bool {
+/// The tier the repair rounds are pinned to on Graphrt Credit (`x-graphrt-pin-tier`).
+pub(super) const REPAIR_TIER: &str = "standard";
+
+/// Whether a call of `stage` is a repair round of the builder on Graphrt Credit (a first draft, a question and the
+/// checks are not). Repairs are small and the model has already written the document once, so two things are asked
+/// of the router for them only: the tier is pinned to [`REPAIR_TIER`] (`x-graphrt-pin-tier`; short messages full of
+/// error text are scored unsure and raised a tier), and the output limit is fitted to the balance
+/// (`x-graphrt-fit-output: balance`, so a small balance is not refused for the hold of the whole limit). The first
+/// draft gets neither: its tier is the router's to pick, and a first draft cut by the balance would be half a
+/// workflow.
+pub(super) fn is_repair(stage: super::BuildStage, choice: &ModelChoice) -> bool {
     stage == super::BuildStage::Repairing && choice.provider == crate::credentials::ModelProvider::Graphrt
 }
 

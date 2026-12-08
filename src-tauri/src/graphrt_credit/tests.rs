@@ -598,6 +598,25 @@ async fn the_output_is_fitted_to_the_balance_only_inside_with_fit_output() {
     assert!(sent.iter().all(|request| request.header("x-graphrt-pin-tier").is_none()));
 }
 
+/// `x-graphrt-pin-tier` goes only with the calls made inside `with_pinned_tier` (a repair), and not with the
+/// calls before or after them (the first draft stays free).
+#[tokio::test]
+async fn the_tier_is_pinned_only_inside_with_pinned_tier() {
+    let server = FakeServer::start(|_| sse("done")).await;
+    let (db, store) = connect_with(&server, None, "grt-pin-token-0123456789abcdef");
+    let model =
+        credentials::build_model_registry(&store, &db).unwrap().get("graphrt").expect("graphrt is in the registry");
+    let chat = |model: Arc<dyn ChatModel>| async move {
+        graphrt_llm::collect(model.chat(user_request()).await.unwrap(), |_| {}).await.unwrap();
+    };
+    chat(model.clone()).await;
+    with_pinned_tier("standard", chat(model.clone())).await;
+    chat(model.clone()).await;
+    let sent = chat_requests(&server);
+    let pin = |index: usize| sent[index].header("x-graphrt-pin-tier").map(str::to_owned);
+    assert_eq!((pin(0), pin(1), pin(2)), (None, Some("standard".to_owned()), None));
+}
+
 // ---- Signing in with the Graphrt account ----
 
 /// Hands out a new access token each time, like collab does after a refresh; can be made to fail.

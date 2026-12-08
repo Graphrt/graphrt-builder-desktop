@@ -2019,9 +2019,10 @@ async fn ask_model(
         );
         let mut watcher = live::DraftWatcher::new();
         let asked = request.max_tokens.unwrap_or(0);
-        let fitted = reply_limits::fits_output(stage, &builder.choice);
+        let fitted = reply_limits::is_repair(stage, &builder.choice);
         let started = if fitted {
-            crate::graphrt_credit::with_fit_output(builder.model.chat(request)).await
+            let call = crate::graphrt_credit::with_fit_output(builder.model.chat(request));
+            crate::graphrt_credit::with_pinned_tier(reply_limits::REPAIR_TIER, call).await
         } else {
             builder.model.chat(request).await
         };

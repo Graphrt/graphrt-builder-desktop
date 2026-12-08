@@ -104,14 +104,14 @@ fn stopped_after(text: &str, tokens: u64) -> Vec<ChatDelta> {
 }
 
 #[test]
-fn only_a_repair_on_graphrt_credit_fits_its_output_to_the_balance() {
+fn only_a_repair_on_graphrt_credit_is_pinned_and_fitted() {
     use super::super::BuildStage::{Checking, Drafting, Repairing, Understanding};
     let credit = choice(ModelProvider::Graphrt);
-    assert!(fits_output(Repairing, &credit));
+    assert!(is_repair(Repairing, &credit));
     for stage in [Understanding, Drafting, Checking] {
-        assert!(!fits_output(stage, &credit), "{stage:?} is a first draft or a question: never fitted");
+        assert!(!is_repair(stage, &credit), "{stage:?} is a first draft or a question: never fitted");
     }
-    assert!(!fits_output(Repairing, &choice(ModelProvider::Openai)), "only the router knows the header");
+    assert!(!is_repair(Repairing, &choice(ModelProvider::Openai)), "only the router knows the headers");
 }
 
 #[test]
@@ -182,4 +182,47 @@ async fn a_first_draft_that_stops_short_is_continued_as_before_and_never_fitted(
     .unwrap();
 
     assert_eq!(reply, "ab");
+}
+
+/// What the router really receives from the builder: a first draft names no tier and asks no fitting, a repair pins
+/// `standard` and asks to fit the output to the balance, and the question the router answers is the same session.
+#[tokio::test]
+async fn the_router_gets_the_pin_and_the_fitting_on_a_repair_and_neither_on_the_first_draft() {
+    use crate::conversations::channels::fake_http::{FakeResponse, FakeServer};
+    let server = FakeServer::start(|_| {
+        FakeResponse::bytes(
+            200,
+            "text/event-stream",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+                .as_bytes()
+                .to_vec(),
+        )
+    })
+    .await;
+    let db = crate::storage::Database::open_in_memory().unwrap();
+    db.set_setting(crate::graphrt_credit::SETTING_ROUTER_URL, &format!("{}/v1", server.base_url)).unwrap();
+    let store = crate::credentials::CredentialStore::in_memory();
+    store.set_api_key(ModelProvider::Graphrt, "grt-builder-headers-0123456789").unwrap();
+    let model = crate::credentials::build_model_registry(&store, &db).unwrap().get("graphrt").unwrap();
+    let builder = super::super::BuilderModel {
+        model: crate::graphrt_credit::SessionModel::new_conversation(model),
+        choice: choice(ModelProvider::Graphrt),
+        available_providers: vec!["graphrt".into()],
+    };
+    for stage in
+        [super::super::BuildStage::Drafting, super::super::BuildStage::Repairing, super::super::BuildStage::Drafting]
+    {
+        super::super::ask_model(&builder, &[Message::user("x")], &|_| {}, stage, "m").await.unwrap();
+    }
+
+    let sent = server.requests_to("/chat/completions");
+    let headers = |index: usize| {
+        (
+            sent[index].header("x-graphrt-pin-tier").map(str::to_owned),
+            sent[index].header("x-graphrt-fit-output").map(str::to_owned),
+        )
+    };
+    assert_eq!(headers(0), (None, None), "the first draft: the router picks the tier, nothing is fitted");
+    assert_eq!(headers(1), (Some("standard".into()), Some("balance".into())), "a repair");
+    assert_eq!(headers(2), (None, None), "the next first draft is free again");
 }
