@@ -133,9 +133,9 @@ mod report_parts;
 #[cfg(test)]
 mod revision_trial_tests;
 #[cfg(test)]
-mod round14_tests;
-#[cfg(test)]
 mod round14_questions_tests;
+#[cfg(test)]
+mod round14_tests;
 mod rule_facts;
 mod rule_stop;
 mod saved_files;
