@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Added
+
+- **A Plugins page that is easier to filter**: the search is now wide, above the filters, because with a long catalog it is the main tool. The status (All, Installed, Updates, Needs attention) is a segmented control, apart from the category chips, which are lighter outline chips under a "Category" label on one row that scrolls sideways on a phone. Updates and Needs attention show only while they have something to show. "Update automatically" is a setting, not a filter, so it moved next to "Check for updates" as a switch.
+
 ## [0.4.5] - 2026-12-09
 
 The app and Put it online run graphrt 0.12.1 (unchanged).
