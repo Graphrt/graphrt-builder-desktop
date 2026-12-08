@@ -9,7 +9,7 @@ import { setHostKindForTests, webHost } from '@/host'
 import { agentRoutePatterns, routePaths, sampleAgentId } from '@/routes'
 import { PutOnlinePage } from '@/pages/PutOnlinePage'
 import { AgentOnlinePanel } from '@/pages/deploy/AgentOnlinePanel'
-import { curlExampleOf, exampleInputsOf } from './StudioPublishPage'
+import { curlExampleOf, exampleInputsOf, runsEndpointOf, studioApiAddressOf } from './StudioPublishPage'
 
 const publishInfo: StudioPublishInfo = {
   team: 'insignia',
@@ -185,5 +185,25 @@ describe('studio_publish_info and the curl example', () => {
   it('puts the key in the curl only when it is shown', () => {
     expect(curlExampleOf('https://x/v1/workflows/agent/runs', 'grk_1')).toContain('Authorization: Bearer grk_1')
     expect(curlExampleOf('https://x/v1/workflows/agent/runs', null)).toContain('Authorization: Bearer $GRAPHRT_API_KEY')
+  })
+})
+
+describe('the tidy address of a published agent', () => {
+  it('is the team address with /api/<name>, the name without the team', () => {
+    expect(studioApiAddressOf('https://insignia.studio.graphrt.com', 'insignia', 'insignia-menu-bot')).toBe('https://insignia.studio.graphrt.com/api/menu-bot')
+    expect(studioApiAddressOf('https://acme.studio.graphrt.com', 'acme', 'acme-maps-leads-1a2b3c')).toBe('https://acme.studio.graphrt.com/api/maps-leads-1a2b3c')
+  })
+
+  it('is left out where the page is not on the team address, so the Function URL stays the address', () => {
+    expect(studioApiAddressOf('http://localhost:5173', 'insignia', 'insignia-menu-bot')).toBeNull()
+    expect(studioApiAddressOf('https://other.studio.graphrt.com', 'insignia', 'insignia-menu-bot')).toBeNull()
+    expect(studioApiAddressOf('https://insignia.studio.graphrt.com', 'insignia', 'other-menu-bot')).toBeNull()
+    expect(studioApiAddressOf('https://insignia.studio.graphrt.com', 'insignia', 'insignia-')).toBeNull()
+  })
+
+  it('goes in front of /v1/workflows/<workflow>/runs, the Function URL as before otherwise', () => {
+    const outcome = { workflow: 'agent', view: { deployment: { url: 'https://abc123.lambda-url.ap-southeast-1.on.aws/' } } } as Parameters<typeof runsEndpointOf>[0]
+    expect(runsEndpointOf(outcome, 'https://insignia.studio.graphrt.com/api/menu-bot')).toBe('https://insignia.studio.graphrt.com/api/menu-bot/v1/workflows/agent/runs')
+    expect(runsEndpointOf(outcome)).toBe('https://abc123.lambda-url.ap-southeast-1.on.aws/v1/workflows/agent/runs')
   })
 })
