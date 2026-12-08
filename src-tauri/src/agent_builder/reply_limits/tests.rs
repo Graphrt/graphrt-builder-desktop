@@ -86,3 +86,143 @@ async fn a_reply_that_keeps_stopping_at_the_limit_ends_after_two_continuations()
     assert_eq!(reply, "abc");
     assert_eq!(mock.requests().len(), 3);
 }
+
+fn graphrt_builder(mock: Arc<MockModel>) -> super::super::BuilderModel {
+    super::super::BuilderModel {
+        model: mock,
+        choice: choice(ModelProvider::Graphrt),
+        available_providers: vec!["graphrt".into()],
+    }
+}
+
+fn stopped_after(text: &str, tokens: u64) -> Vec<ChatDelta> {
+    vec![
+        ChatDelta::Text(text.to_owned()),
+        ChatDelta::Usage(graphrt_core::event::Usage { completion_tokens: tokens, ..Default::default() }),
+        ChatDelta::Finish(FinishReason::Length),
+    ]
+}
+
+#[test]
+fn only_a_repair_on_graphrt_credit_is_pinned_and_fitted() {
+    use super::super::BuildStage::{Checking, Drafting, Repairing, Understanding};
+    let credit = choice(ModelProvider::Graphrt);
+    assert!(is_repair(Repairing, &credit));
+    for stage in [Understanding, Drafting, Checking] {
+        assert!(!is_repair(stage, &credit), "{stage:?} is a first draft or a question: never fitted");
+    }
+    assert!(!is_repair(Repairing, &choice(ModelProvider::Openai)), "only the router knows the headers");
+}
+
+#[test]
+fn a_reply_that_wrote_less_than_it_asked_to_write_was_cut_by_the_balance() {
+    assert!(cut_by_balance(16000, 5200));
+    assert!(cut_by_balance(16000, 0), "no token count: the safe reading is a cut by the balance");
+    assert!(!cut_by_balance(16000, 16000), "it wrote all it asked for: the model had more to say");
+    assert!(!cut_by_balance(16000, 16213));
+}
+
+#[tokio::test]
+async fn a_repair_cut_short_by_the_balance_ends_with_a_credit_refusal_and_is_not_continued() {
+    let mock = Arc::new(MockModel::new(vec![stopped_after(CUT, 5200), MockModel::text("never asked")]));
+    let builder = graphrt_builder(mock.clone());
+
+    let error = super::super::ask_model(
+        &builder,
+        &[Message::user("Fix this.")],
+        &|_| {},
+        super::super::BuildStage::Repairing,
+        "Fixing",
+    )
+    .await
+    .unwrap_err();
+
+    match error {
+        crate::error::AppError::CreditRefused(refusal) => {
+            assert_eq!(refusal.kind, crate::graphrt_credit::RefusalKind::InsufficientCredit);
+            assert!(refusal.detail.contains("5200 tokens") && refusal.detail.contains("not saved"));
+        }
+        other => panic!("expected a credit refusal, got {other:?}"),
+    }
+    assert_eq!(mock.requests().len(), 1, "no second call: the same balance would hold the same limit");
+}
+
+#[tokio::test]
+async fn a_repair_that_wrote_all_it_asked_for_is_still_continued() {
+    let rest = "end\n```\n";
+    let mock = Arc::new(MockModel::new(vec![stopped_after("a", 16000), MockModel::text(rest)]));
+    let builder = graphrt_builder(mock.clone());
+
+    let reply = super::super::ask_model(
+        &builder,
+        &[Message::user("Fix this.")],
+        &|_| {},
+        super::super::BuildStage::Repairing,
+        "Fixing",
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(reply, format!("a{rest}"));
+}
+
+#[tokio::test]
+async fn a_first_draft_that_stops_short_is_continued_as_before_and_never_fitted() {
+    let mock = Arc::new(MockModel::new(vec![stopped_after("a", 5200), MockModel::text("b")]));
+    let builder = graphrt_builder(mock.clone());
+
+    let reply = super::super::ask_model(
+        &builder,
+        &[Message::user("Build this.")],
+        &|_| {},
+        super::super::BuildStage::Drafting,
+        "Drafting",
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(reply, "ab");
+}
+
+/// What the router really receives from the builder: a first draft names no tier and asks no fitting, a repair pins
+/// `standard` and asks to fit the output to the balance, and the question the router answers is the same session.
+#[tokio::test]
+async fn the_router_gets_the_pin_and_the_fitting_on_a_repair_and_neither_on_the_first_draft() {
+    use crate::conversations::channels::fake_http::{FakeResponse, FakeServer};
+    let server = FakeServer::start(|_| {
+        FakeResponse::bytes(
+            200,
+            "text/event-stream",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+                .as_bytes()
+                .to_vec(),
+        )
+    })
+    .await;
+    let db = crate::storage::Database::open_in_memory().unwrap();
+    db.set_setting(crate::graphrt_credit::SETTING_ROUTER_URL, &format!("{}/v1", server.base_url)).unwrap();
+    let store = crate::credentials::CredentialStore::in_memory();
+    store.set_api_key(ModelProvider::Graphrt, "grt-builder-headers-0123456789").unwrap();
+    let model = crate::credentials::build_model_registry(&store, &db).unwrap().get("graphrt").unwrap();
+    let builder = super::super::BuilderModel {
+        model: crate::graphrt_credit::SessionModel::new_conversation(model),
+        choice: choice(ModelProvider::Graphrt),
+        available_providers: vec!["graphrt".into()],
+    };
+    for stage in
+        [super::super::BuildStage::Drafting, super::super::BuildStage::Repairing, super::super::BuildStage::Drafting]
+    {
+        super::super::ask_model(&builder, &[Message::user("x")], &|_| {}, stage, "m").await.unwrap();
+    }
+
+    let sent = server.requests_to("/chat/completions");
+    let headers = |index: usize| {
+        (
+            sent[index].header("x-graphrt-pin-tier").map(str::to_owned),
+            sent[index].header("x-graphrt-fit-output").map(str::to_owned),
+        )
+    };
+    assert_eq!(headers(0), (None, None), "the first draft: the router picks the tier, nothing is fitted");
+    assert_eq!(headers(1), (Some("standard".into()), Some("balance".into())), "a repair");
+    assert_eq!(headers(2), (None, None), "the next first draft is free again");
+}

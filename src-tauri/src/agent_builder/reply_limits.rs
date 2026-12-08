@@ -49,5 +49,35 @@ pub(super) fn limit_after_a_cut(choice: &ModelChoice) -> u32 {
     raised.unwrap_or(0).max(limit(choice))
 }
 
+/// The tier the repair rounds are pinned to on Graphrt Credit (`x-graphrt-pin-tier`).
+pub(super) const REPAIR_TIER: &str = "standard";
+
+/// Whether a call of `stage` is a repair round of the builder on Graphrt Credit (a first draft, a question and the
+/// checks are not). Repairs are small and the model has already written the document once, so two things are asked
+/// of the router for them only: the tier is pinned to [`REPAIR_TIER`] (`x-graphrt-pin-tier`; short messages full of
+/// error text are scored unsure and raised a tier), and the output limit is fitted to the balance
+/// (`x-graphrt-fit-output: balance`, so a small balance is not refused for the hold of the whole limit). The first
+/// draft gets neither: its tier is the router's to pick, and a first draft cut by the balance would be half a
+/// workflow.
+pub(super) fn is_repair(stage: super::BuildStage, choice: &ModelChoice) -> bool {
+    stage == super::BuildStage::Repairing && choice.provider == crate::credentials::ModelProvider::Graphrt
+}
+
+/// A reply of a fitted call that stopped at the limit ended short because the balance held less than `asked`, not
+/// because the model had more to say within the limit it asked for: it wrote fewer tokens than it asked to be
+/// allowed. The router says so in `x-graphrt-max-tokens-limited-by` (and `x_graphrt.max_tokens`), which the model
+/// client does not pass on; the token count tells the same thing.
+pub(super) fn cut_by_balance(asked: u32, completion_tokens: u64) -> bool {
+    completion_tokens < u64::from(asked)
+}
+
+/// What the person is told when a repair stopped short for want of credit: nothing of it is kept as the result.
+pub(super) fn cut_by_balance_detail(written_tokens: u64, asked: u32) -> String {
+    format!(
+        "insufficient_credit: the balance of Graphrt Credit was not enough to finish this fix (the reply stopped at \
+         {written_tokens} tokens of the {asked} it needed room for), so it was not saved; top up and try again"
+    )
+}
+
 #[cfg(test)]
 mod tests;
