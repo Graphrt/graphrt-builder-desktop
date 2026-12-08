@@ -712,3 +712,49 @@ graph:
         assert_eq!(find_template_problems(fixture).unwrap(), Vec::<String>::new());
     }
 }
+
+#[test]
+fn the_builders_guide_and_example_write_the_outcome_of_yes_and_no_buttons() {
+    let guide = workflow_format_guide();
+    assert!(guide.contains("outcome: approve") && guide.contains("outcome: reject"), "the guide teaches the key");
+    assert!(guide.contains("none on a plain choice"), "and when not to write it");
+    let graph = compile_flow(APPROVAL_LOOP).unwrap();
+    let mut buttons = Vec::new();
+    for node in graph.nodes().iter().filter(|node| &*node.kind == "human-input") {
+        let outcomes = read_button_outcomes(&node.doc.config);
+        for action in ["search", "cancel", "send", "skip"] {
+            if let Some(outcome) = outcomes.get(action) {
+                buttons.push((action.to_owned(), *outcome));
+            }
+        }
+    }
+    buttons.sort_by(|left, right| left.0.cmp(&right.0));
+    use ApprovalOutcome::{Approve, Reject};
+    assert_eq!(
+        buttons,
+        [
+            ("cancel".to_owned(), Reject),
+            ("search".to_owned(), Approve),
+            ("send".to_owned(), Approve),
+            ("skip".to_owned(), Reject)
+        ]
+    );
+    assert!(find_invalid_outcomes(APPROVAL_LOOP).unwrap().is_empty());
+}
+
+#[test]
+fn an_outcome_other_than_approve_or_reject_is_refused_with_a_clear_message() {
+    let flow = APPROVAL_LOOP.replacen("outcome: approve", "outcome: yes", 1).replacen("outcome: reject", "outcome:", 1);
+    let messages = find_invalid_outcomes(&flow).unwrap();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(
+        messages[0].contains("`search`")
+            && messages[0].contains("`yes`")
+            && messages[0].contains("`approve` or `reject`"),
+        "{messages:?}"
+    );
+    assert!(messages[1].contains("`cancel`") && messages[1].contains("null"), "{messages:?}");
+    // A button that is only a choice has no outcome and is fine.
+    let choice = APPROVAL_LOOP.replacen(", outcome: reject", "", 1);
+    assert!(find_invalid_outcomes(&choice).unwrap().is_empty());
+}

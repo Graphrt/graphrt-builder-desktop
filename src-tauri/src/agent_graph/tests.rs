@@ -89,6 +89,23 @@ fn an_approval_answering_into_a_send_on_timeout_explains_how_to_fix_it() {
     assert!(!problem_codes_of(&repaired).contains(&problem_codes::SEND_WITHOUT_APPROVAL));
 }
 
+#[test]
+fn a_button_outcome_that_is_not_approve_or_reject_is_a_problem_on_its_step() {
+    let registry = flow::builtin_node_registry();
+    let approval_loop = include_str!("../../fixtures/flows/approval_loop.yaml");
+    assert!(!problem_codes_of(&graph_of(approval_loop, &registry)).contains(&problem_codes::INVALID_OUTCOME));
+
+    let graph = graph_of(&approval_loop.replacen("outcome: approve", "outcome: yes", 1), &registry);
+    let problem = graph.problems.iter().find(|problem| problem.code == problem_codes::INVALID_OUTCOME).unwrap();
+    assert_eq!(problem.severity, ProblemSeverity::Error);
+    assert_eq!(problem.node_id.as_deref(), Some("confirm_search"));
+    assert!(
+        problem.message.contains("`yes`") && problem.message.contains("`approve` or `reject`"),
+        "{}",
+        problem.message
+    );
+}
+
 fn create_agent(db: &Database, flow_yaml: &str) -> String {
     let new_agent = NewAgent {
         name: "Nodes".into(),

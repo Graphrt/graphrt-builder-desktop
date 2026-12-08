@@ -22,8 +22,8 @@ graph:
       title: Ask before searching
       prompt: "Search Google Maps for cafes in {{#start.area#}}? Your Maps key goes to Google with the search."
       actions:
-        - { id: search, title: Search }
-        - { id: cancel, title: Cancel }
+        - { id: search, title: Search, outcome: approve }
+        - { id: cancel, title: Cancel, outcome: reject }
 
     - id: find_cafes
       type: http-request
@@ -71,8 +71,8 @@ graph:
         fields:
           - { name: note, label: Note, type: text, required: false }
       actions:
-        - { id: send, title: Send }
-        - { id: skip, title: Skip }
+        - { id: send, title: Send, outcome: approve }
+        - { id: skip, title: Skip, outcome: reject }
 
     - id: send_message
       type: http-request

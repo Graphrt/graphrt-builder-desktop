@@ -18,7 +18,7 @@ function renderNodeSpecificLines(flowStep: FlowStep, inputs: FlowInput[]): strin
     case 'llm':
       return sampleModelLines
     case 'human-input':
-      return ['      actions:', '        - { id: approve, title: Approve }', '        - { id: skip, title: Skip }']
+      return ['      actions:', '        - { id: approve, title: Approve, outcome: approve }', '        - { id: skip, title: Skip, outcome: reject }']
     case 'http-request':
       return ['      method: POST', '      url: "https://example.invalid/sample"']
     default:

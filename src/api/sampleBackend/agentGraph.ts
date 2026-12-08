@@ -57,7 +57,7 @@ const mapsLeadsDetails: Record<string, { kind?: string; config: NodeConfig }> = 
     },
   },
   approve_message: {
-    config: { prompt: 'Send this message to {{#for_each_place.item.name#}}?\n\n{{#write_message.text#}}', actions: [{ id: 'send', title: 'Send' }, { id: 'skip', title: 'Skip' }] },
+    config: { prompt: 'Send this message to {{#for_each_place.item.name#}}?\n\n{{#write_message.text#}}', actions: [{ id: 'send', title: 'Send', outcome: 'approve' }, { id: 'skip', title: 'Skip', outcome: 'reject' }] },
   },
   send_whatsapp: { kind: 'whatsapp-web.send_message', config: { phone: '{{#for_each_place.item.phone#}}', text: '{{#write_message.text#}}' } },
 }

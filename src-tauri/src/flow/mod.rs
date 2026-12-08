@@ -20,7 +20,9 @@ pub mod trusted_hosts;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
-pub(crate) use approval::{read_button_outcomes, read_timeout_choice, TimeoutChoice, TimeoutSend};
+pub(crate) use approval::{
+    invalid_outcomes, read_button_outcomes, read_timeout_choice, InvalidOutcome, TimeoutChoice, TimeoutSend,
+};
 pub use approval::{ApprovalOutcome, UnapprovedStep};
 pub use known_tools::KnownAgent;
 pub use references::UnrunReference;
@@ -336,6 +338,25 @@ pub(crate) fn timeout_send_message(timeout: &TimeoutSend) -> String {
          set its `on_expire` to `stop` or to a button that does not lead to a send",
         timeout.approval_label, timeout.action, timeout.sending_step_label
     )
+}
+
+/// "Ask before sending: the button `send` has the outcome `yes`: write `approve` or `reject`...", one
+/// per button of a compiled graph (see [`invalid_outcomes`]).
+pub(crate) fn invalid_outcome_message(invalid: &InvalidOutcome) -> String {
+    format!(
+        "{}: the button `{}` has the outcome `{}`, but an outcome is `approve` or `reject`. Write one of those on a \
+         button that means yes or no, and leave `outcome` out of a button that is only a choice",
+        invalid.approval_label, invalid.action, invalid.value
+    )
+}
+
+/// Messages for the approval buttons of `flow_yaml` that write a wrong `outcome`.
+///
+/// # Errors
+/// Same as [`compile_draft`]: the document is compiled first, plugin steps not installed yet allowed.
+pub fn find_invalid_outcomes(flow_yaml: &str) -> AppResult<Vec<String>> {
+    let graph = compile_draft(flow_yaml)?;
+    Ok(invalid_outcomes(&graph).iter().map(invalid_outcome_message).collect())
 }
 
 /// HTTP steps whose URL points at a placeholder address such as `api.example.com`,

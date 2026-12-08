@@ -19,8 +19,8 @@ const ASK_BEFORE_SEARCH: &str = "    - id: confirm_search
       title: Ask before searching
       prompt: \"Search Google Maps for cafes in {{#start.area#}}? Your Maps key goes to Google with the search.\"
       actions:
-        - { id: search, title: Search }
-        - { id: cancel, title: Cancel }
+        - { id: search, title: Search, outcome: approve }
+        - { id: cancel, title: Cancel, outcome: reject }
 
 ";
 const EDGES_THROUGH_THE_QUESTION: &str = "    - { source: start, target: confirm_search }

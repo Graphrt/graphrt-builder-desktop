@@ -1901,6 +1901,11 @@ fn validate_draft_waiving(
     if !timeouts.is_empty() {
         return Err(format!("{}. An approval must never send by itself", timeouts.join("; ")));
     }
+    // A button's `outcome` is what the team's activity says the person decided: only the two words count.
+    let invalid_outcomes = flow::find_invalid_outcomes(flow_yaml).map_err(|error| error.to_string())?;
+    if !invalid_outcomes.is_empty() {
+        return Err(invalid_outcomes.join("; "));
+    }
     Ok(summary)
 }
 

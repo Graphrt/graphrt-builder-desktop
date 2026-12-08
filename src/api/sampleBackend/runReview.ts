@@ -66,8 +66,8 @@ function buildSamplePending(): PendingApproval[] {
       prompt: null,
       fields: [{ name: 'message', label: 'Message', fieldType: 'paragraph', required: true, defaultValue: draftMessage(placeName, placeSpec.kind) }],
       actions: [
-        { id: 'send', title: 'Send' },
-        { id: 'skip', title: 'Skip' },
+        { id: 'send', title: 'Send', outcome: 'approve' },
+        { id: 'skip', title: 'Skip', outcome: 'reject' },
       ],
       timeoutMs: null,
       expiresAt: null,

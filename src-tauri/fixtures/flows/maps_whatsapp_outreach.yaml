@@ -54,8 +54,8 @@ graph:
       parent: each_place
       prompt: "Send this message to {{#each_place.item.name#}} ({{#each_place.item.phone#}})?\n\n{{#draft_message.text#}}"
       actions:
-        - { id: send, title: Send }
-        - { id: skip, title: Skip }
+        - { id: send, title: Send, outcome: approve }
+        - { id: skip, title: Skip, outcome: reject }
 
     - id: send_message
       type: whatsapp-web.send_message

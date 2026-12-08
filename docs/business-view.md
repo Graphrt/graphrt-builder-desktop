@@ -73,6 +73,8 @@ actions:
 { "runId": "...", "nodeInputs": { "<resume key>": { "action": "send", "values": {}, "outcome": "approve" } } }
 ```
 
+- The builder writes it on the buttons of an approval question that mean yes or no, and leaves it off a choice (its guide says so,
+  `src-tauri/src/flow/format_guide.md`). A word other than `approve` or `reject` is refused when a workflow is checked.
 - `outcome` is `"approve"` or `"reject"` and sits next to `action` and `values` in the answer of a
   `human-input` step. It is **absent** when the step does not declare one for that button (a free choice, a
   form, a workflow written before this): the server then keeps `decision: "unknown"` as it does today. Any

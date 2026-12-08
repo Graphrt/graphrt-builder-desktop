@@ -61,8 +61,8 @@ describe('sample runs backend', () => {
         data: expect.objectContaining({
           fields: [expect.objectContaining({ name: 'message', default: sampleDraftMessage })],
           actions: [
-            { id: 'approve', title: 'Approve and send' },
-            { id: 'skip', title: 'Skip this place' },
+            { id: 'approve', title: 'Approve and send', outcome: 'approve' },
+            { id: 'skip', title: 'Skip this place', outcome: 'reject' },
           ],
         }),
       },

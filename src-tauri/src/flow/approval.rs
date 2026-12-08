@@ -163,6 +163,40 @@ pub(crate) fn read_button_outcomes(config: &serde_json::Map<String, Json>) -> Ha
         .collect()
 }
 
+/// A button whose `outcome` is neither `approve` nor `reject`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InvalidOutcome {
+    pub approval_node_id: String,
+    pub approval_label: String,
+    pub action: String,
+    /// What was written, as text (`null` for an empty value).
+    pub value: String,
+}
+
+/// Buttons of approval steps that write an `outcome` other than `approve` or `reject`. A button
+/// without `outcome` is fine: it is a choice, not a yes or a no.
+pub(crate) fn invalid_outcomes(graph: &Graph) -> Vec<InvalidOutcome> {
+    (0..graph.nodes().len())
+        .filter_map(|node_index| graph.node(node_index))
+        .filter(|node| &*node.kind == APPROVAL_KIND)
+        .flat_map(|node| {
+            let actions = node.doc.config.get("actions").and_then(Json::as_array).cloned().unwrap_or_default();
+            actions.into_iter().filter_map(move |action| {
+                let written = action.get("outcome")?;
+                if written.as_str().and_then(ApprovalOutcome::parse).is_some() {
+                    return None;
+                }
+                Some(InvalidOutcome {
+                    approval_node_id: node.id.to_string(),
+                    approval_label: step_label(node),
+                    action: action.get("id").and_then(Json::as_str).unwrap_or_default().to_owned(),
+                    value: written.as_str().map_or_else(|| written.to_string(), str::to_owned),
+                })
+            })
+        })
+        .collect()
+}
+
 /// Button ids of a `human-input` step; graphrt adds `submit` when none are set.
 fn read_action_ids(config: &serde_json::Map<String, Json>) -> Vec<String> {
     let action_ids: Vec<String> = config
