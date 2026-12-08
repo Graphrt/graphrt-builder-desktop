@@ -2018,7 +2018,14 @@ async fn ask_model(
             },
         );
         let mut watcher = live::DraftWatcher::new();
-        let answer = match builder.model.chat(request).await {
+        let asked = request.max_tokens.unwrap_or(0);
+        let fitted = reply_limits::fits_output(stage, &builder.choice);
+        let started = if fitted {
+            crate::graphrt_credit::with_fit_output(builder.model.chat(request)).await
+        } else {
+            builder.model.chat(request).await
+        };
+        let answer = match started {
             Ok(stream) => {
                 graphrt_llm::collect(stream, |delta| {
                     if let Some(preview) = watcher.push(&delta, Instant::now()) {
@@ -2034,6 +2041,18 @@ async fn ask_model(
                 send_preview(watcher.preview());
                 log::debug!("builder model reply ({} chars):\n{}", response.text.len(), response.text);
                 log::info!("{}", served_log::line(&response));
+                // A repair the balance could not hold the whole limit for ends short: it is not the fix, and
+                // asking for the rest would hold the same balance again. The build stops with the credit
+                // refusal (the screens offer a top up, and the last draft stays as it was).
+                if fitted
+                    && response.finish_reason == Some(graphrt_llm::FinishReason::Length)
+                    && reply_limits::cut_by_balance(asked, response.usage.completion_tokens)
+                {
+                    let detail = reply_limits::cut_by_balance_detail(response.usage.completion_tokens, asked);
+                    log::warn!("{detail}");
+                    let refusal = crate::graphrt_credit::CreditRefusal::from_message(&detail);
+                    return Err(refusal.map_or_else(|| AppError::Model(detail), AppError::CreditRefused));
+                }
                 written.push_str(&response.text);
                 // Stopped at the output limit, not at the end of what it had to say: ask for the rest only (the
                 // document is not written again; the repair rounds would pay for all of it a second time).

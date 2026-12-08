@@ -49,5 +49,29 @@ pub(super) fn limit_after_a_cut(choice: &ModelChoice) -> u32 {
     raised.unwrap_or(0).max(limit(choice))
 }
 
+/// Whether a call of `stage` asks Graphrt Credit to fit its output limit to the balance (`x-graphrt-fit-output:
+/// balance`): the repair rounds only. A repair is small and its reply a document the model has already written
+/// once, so a router that holds back less than the whole limit lets a small balance through; the first draft is
+/// the whole workflow and is never sent that way (a reply cut by the balance would be a half workflow).
+pub(super) fn fits_output(stage: super::BuildStage, choice: &ModelChoice) -> bool {
+    stage == super::BuildStage::Repairing && choice.provider == crate::credentials::ModelProvider::Graphrt
+}
+
+/// A reply of a fitted call that stopped at the limit ended short because the balance held less than `asked`, not
+/// because the model had more to say within the limit it asked for: it wrote fewer tokens than it asked to be
+/// allowed. The router says so in `x-graphrt-max-tokens-limited-by` (and `x_graphrt.max_tokens`), which the model
+/// client does not pass on; the token count tells the same thing.
+pub(super) fn cut_by_balance(asked: u32, completion_tokens: u64) -> bool {
+    completion_tokens < u64::from(asked)
+}
+
+/// What the person is told when a repair stopped short for want of credit: nothing of it is kept as the result.
+pub(super) fn cut_by_balance_detail(written_tokens: u64, asked: u32) -> String {
+    format!(
+        "insufficient_credit: the balance of Graphrt Credit was not enough to finish this fix (the reply stopped at \
+         {written_tokens} tokens of the {asked} it needed room for), so it was not saved; top up and try again"
+    )
+}
+
 #[cfg(test)]
 mod tests;

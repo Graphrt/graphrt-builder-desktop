@@ -13,6 +13,7 @@
 //! | `x-graphrt-task` | a routing hint word (`extract` for a structured answer), so the router picks a cheap tier |
 //! | `x-graphrt-session` | one conversation: all calls of one build or revision carry the same id ([`with_new_session`]), so the router keeps one tier for them; the tier is never pinned from here |
 //! | `x-graphrt-run-id` | the same id as the session: one build is one run, so the router asks the person to confirm an expensive step **once** for the build (the token flow below is unchanged; the router remembers the confirmation for this wallet, member and run, for a limited time and total) |
+//! | `x-graphrt-fit-output` | `balance`, only inside [`with_fit_output`] (a small repair of a draft): when the balance cannot hold the whole output limit the router holds less and the reply may stop short; a first draft never sends it |
 //! | `x-graphrt-confirm` | the `confirm_token` of a `confirm_required` (or `true` while the router has none), once, after the person confirmed |
 //!
 //! Nothing here is active without a token: no token, no `graphrt` provider in the registry and
@@ -147,6 +148,7 @@ tokio::task_local! {
     static ACTOR: String;
     static TASK_HINT: Option<&'static str>;
     static SESSION: String;
+    static FIT_OUTPUT: ();
 }
 
 /// Runs `future` so every Graphrt Credit request made inside it names one conversation
@@ -154,6 +156,14 @@ tokio::task_local! {
 /// build to the last repair. A task spawned inside does not inherit it.
 pub async fn with_session<F: Future>(session: &str, future: F) -> F::Output {
     SESSION.scope(clean_header_value(session, MAX_ACTOR_LEN), future).await
+}
+
+/// Runs `future` so every Graphrt Credit request made inside it asks the router to fit the output limit to the
+/// balance (`x-graphrt-fit-output: balance`): a call that would be refused because the balance cannot hold the
+/// whole limit is let through with a smaller one, and its reply may stop short (`finish_reason` length). The
+/// builder asks for it on small repairs only; a first draft that stops short would be a half workflow.
+pub async fn with_fit_output<F: Future>(future: F) -> F::Output {
+    FIT_OUTPUT.scope((), future).await
 }
 
 /// The conversation of the current call (`with_session`), if it is inside one.
@@ -332,6 +342,9 @@ impl CredentialSource for RouterHeaders {
                     credential = credential.header("x-graphrt-run-id", session.clone());
                     credential = credential.header("x-graphrt-session", session);
                 }
+            }
+            if FIT_OUTPUT.try_with(|()| ()).is_ok() {
+                credential = credential.header("x-graphrt-fit-output", "balance");
             }
             if let Ok(Some(hint)) = TASK_HINT.try_with(|hint| *hint) {
                 credential = credential.header("x-graphrt-task", hint);
