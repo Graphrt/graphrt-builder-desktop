@@ -1,7 +1,7 @@
-import { useState } from 'react'
-import { openGraphrtTopUpPage, type CreditBalance } from '@/api/graphrtCredit'
+import { BackendError } from '@/api/client'
+import type { CreditBalance } from '@/api/graphrtCredit'
+import { TopUpButton } from '@/components/credit/TopUpDialog'
 import { Button } from '@/components/ui'
-import { describeError } from '@/lib/agentDisplay'
 import { formatCredits } from '@/lib/credit'
 import { messages } from '@/i18n'
 import { ConnectionCard } from './ConnectionCard'
@@ -12,38 +12,38 @@ interface GraphrtCreditCardProps {
   /** The wallet, null while it loads or when it could not be read. */
   balance: CreditBalance | null
   isBalanceLoading: boolean
+  /** Why the balance could not be read, when it could not. */
+  balanceError: Error | null
+  /** Signed in with the Graphrt account (rather than a pasted token). */
+  usesAccount: boolean
   isMakingDefault: boolean
   isRemoving: boolean
   onSetUp: () => void
   onMakeDefault: () => void
   onRemove: () => void
+  /** The balance changed (a payment arrived): read it again. */
+  onBalanceChanged: () => void
 }
 
 /**
  * The Graphrt Credit card, first among the AI models: pay with credit instead of a key of your
- * own. Connected, it shows the balance and a Top up button; "Use by default" and "Remove" work
- * like on the key cards. Credit and own keys are separate choices: nothing here moves between them.
+ * own. Connected, it shows the balance and a Top up button (which asks the router for a payment page);
+ * "Use by default" works like on the key cards, and a person signed in with their account has "Sign out"
+ * where a token has "Replace" and "Remove". When the sign in ended the card says so and offers "Sign in again".
+ * Credit and own keys are separate choices: nothing here moves between them.
  */
-export function GraphrtCreditCard({ connection, balance, isBalanceLoading, isMakingDefault, isRemoving, onSetUp, onMakeDefault, onRemove }: GraphrtCreditCardProps) {
+export function GraphrtCreditCard({ connection, balance, isBalanceLoading, balanceError, usesAccount, isMakingDefault, isRemoving, onSetUp, onMakeDefault, onRemove, onBalanceChanged }: GraphrtCreditCardProps) {
   const t = messages().graphrtCredit
-  const [topUpProblem, setTopUpProblem] = useState<string | null>(null)
   const isConnected = connection.state !== 'available'
   const balanceText = balance
     ? (balance.isTeamWallet ? t.cardConnectedTeam : t.cardConnectedPersonal)(formatCredits(balance.credits))
     : isBalanceLoading
       ? t.balanceLoading
       : t.balanceUnavailable
-  const description = balance && !balance.canUse ? `${balanceText}. ${t.viewerCannotUse}` : balanceText
+  // The router no longer accepts the account: say so plainly, with the way to fix it.
+  const needsSignIn = !balance && usesAccount && balanceError instanceof BackendError && balanceError.code === 'credentials'
+  const description = needsSignIn ? t.signInEnded : balance && !balance.canUse ? `${balanceText}. ${t.viewerCannotUse}` : balanceText
   const shown: ModelConnection = { ...connection, connectedDescription: description, connectedLabel: balance?.low ? t.lowBadge : connection.connectedLabel }
-
-  async function topUp() {
-    setTopUpProblem(null)
-    try {
-      await openGraphrtTopUpPage()
-    } catch (error) {
-      setTopUpProblem(describeError(error))
-    }
-  }
 
   const footer = isConnected ? (
     <>
@@ -52,20 +52,23 @@ export function GraphrtCreditCard({ connection, balance, isBalanceLoading, isMak
           {isMakingDefault ? messages().connections.saving : messages().connections.useByDefault}
         </Button>
       )}
-      {balance?.topUpUrl && (
-        <Button size="sm" variant="secondary" onClick={() => void topUp()}>
-          {t.topUp}
-        </Button>
-      )}
+      {balance?.canTopUp && <TopUpButton isTeamWallet={balance.isTeamWallet} onBalanceChanged={onBalanceChanged} />}
       <span className="ml-auto flex items-center gap-1">
-        <Button size="sm" variant="ghost" aria-label={messages().connections.replaceKeyName(connection.name)} onClick={onSetUp}>
-          {messages().connections.replaceKey}
-        </Button>
-        <Button size="sm" variant="ghost" aria-label={messages().connections.removeKeyName(connection.name)} onClick={onRemove} disabled={isRemoving} className="!text-danger hover:!bg-danger-tint">
-          {isRemoving ? messages().connections.removing : messages().connections.remove}
+        {needsSignIn ? (
+          <Button size="sm" variant="secondary" onClick={onSetUp}>
+            {t.signInAgain}
+          </Button>
+        ) : (
+          !usesAccount && (
+            <Button size="sm" variant="ghost" aria-label={messages().connections.replaceKeyName(connection.name)} onClick={onSetUp}>
+              {messages().connections.replaceKey}
+            </Button>
+          )
+        )}
+        <Button size="sm" variant="ghost" aria-label={usesAccount ? t.signOutLabel : messages().connections.removeKeyName(connection.name)} onClick={onRemove} disabled={isRemoving} className="!text-danger hover:!bg-danger-tint">
+          {isRemoving ? messages().connections.removing : usesAccount ? t.signOut : messages().connections.remove}
         </Button>
       </span>
-      {topUpProblem && <span className="basis-full text-[12px] text-danger">{topUpProblem}</span>}
     </>
   ) : undefined
   return <ConnectionCard connection={shown} onSetUp={onSetUp} footer={footer} />

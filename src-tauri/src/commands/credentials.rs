@@ -73,8 +73,7 @@ pub async fn connect_graphrt_credit(
         url.as_deref().unwrap_or(&current.base_url),
         current.team_id.as_deref(),
     )?
-    .with_user(current.user_id.as_deref())?
-    .with_top_up_url(current.top_up_url.as_deref())?;
+    .with_user(current.user_id.as_deref())?;
     // Asking for the wallet is the check: the router answers 401 for a token it does not accept.
     let balance = crate::graphrt_credit::balance::fetch(&config, &token).await?;
     let (credentials, db) = (state.credentials.clone(), state.db.clone());
@@ -121,18 +120,66 @@ async fn get_graphrt_credit_balance_for(
     crate::graphrt_credit::balance::fetch(&config, &token).await.map(Some)
 }
 
-/// Opens the page where the wallet is topped up, in the default browser. The address is the configured one
-/// (`GRAPHRT_TOP_UP_URL`, https only), never one the screen sends.
+/// "Sign in" on the Graphrt Credit card: signs in to the Graphrt account in the browser (the collab sign
+/// in of Team server; nothing is asked again when it is signed in already), asks the router for the
+/// wallet with the account's token, and only then marks Graphrt Credit as using the account. No token is
+/// typed or stored here: the access token is renewed per request from the account's refresh token.
 ///
 /// # Errors
-/// `InvalidInput` when Graphrt Credit is not connected or no top up page is configured.
+/// `Credentials` when the sign in does not finish or the router does not accept the account; `Model`
+/// when the router or the sign in server cannot be reached.
 #[crate::host::command]
-pub async fn open_graphrt_top_up_page(state: State<'_, AppState>) -> AppResult<()> {
-    let balance = get_graphrt_credit_balance_for(&state).await?;
-    let url = balance
-        .and_then(|balance| balance.top_up_url)
-        .ok_or_else(|| AppError::InvalidInput("No page to top up from is set up for Graphrt Credit".into()))?;
-    crate::crash_reports::sharing::open_in_browser(&url)
+pub async fn sign_in_graphrt_credit(
+    state: State<'_, AppState>,
+) -> AppResult<crate::graphrt_credit::balance::CreditBalance> {
+    if !state.collab.status().await?.signed_in {
+        state.collab.sign_in(None).await?;
+    }
+    let config = crate::graphrt_credit::RouterConfig::load(&state.db)?;
+    let marker = crate::graphrt_credit::account::SIGNED_IN_MARKER;
+    let balance = crate::graphrt_credit::balance::fetch(&config, marker).await?;
+    let credentials = state.credentials.clone();
+    run_blocking(move || credentials.set_api_key(ModelProvider::Graphrt, marker)).await?;
+    state.model_catalog.forget(ModelProvider::Graphrt);
+    Ok(balance)
+}
+
+/// Whether Graphrt Credit is signed in with the account (rather than a pasted token), for the card.
+#[crate::host::command]
+pub async fn graphrt_credit_uses_account(state: State<'_, AppState>) -> AppResult<bool> {
+    let credentials = state.credentials.clone();
+    let stored = run_blocking(move || credentials.read_api_key(ModelProvider::Graphrt)).await?;
+    Ok(stored.is_some_and(|stored| crate::graphrt_credit::account::is_signed_in_marker(&stored)))
+}
+
+/// "Top up": asks the router for a payment session for the wallet Graphrt Credit charges and opens the
+/// payment page it returns in the default browser. The page is the router's, never one the screen sends.
+/// What cannot be done (no top up on the router yet, not the team owner, an amount under the minimum)
+/// comes back as a `status` for the screen to word, not as an error.
+///
+/// # Errors
+/// `InvalidInput` when Graphrt Credit is not connected; `Credentials` when the sign in ended; `Model` when
+/// the router cannot be reached.
+#[crate::host::command]
+pub async fn start_graphrt_top_up(
+    state: State<'_, AppState>,
+    amount_idr: i64,
+) -> AppResult<crate::graphrt_credit::topup::TopUpOutcome> {
+    let (credentials, db) = (state.credentials.clone(), state.db.clone());
+    let (config, token) = run_blocking(move || {
+        let token = credentials
+            .read_api_key(ModelProvider::Graphrt)?
+            .ok_or_else(|| AppError::InvalidInput("Graphrt Credit is not connected".into()))?;
+        Ok((crate::graphrt_credit::RouterConfig::load(&db)?, token))
+    })
+    .await?;
+    match crate::graphrt_credit::topup::create(&config, &token, amount_idr).await? {
+        crate::graphrt_credit::topup::Created::Refused(outcome) => Ok(outcome),
+        crate::graphrt_credit::topup::Created::Session(session) => {
+            crate::crash_reports::sharing::open_in_browser(&session.payment_url)?;
+            Ok(session.into_opened())
+        }
+    }
 }
 
 /// The person agreed to the expensive step Graphrt Credit asked about (`confirm_required`): the

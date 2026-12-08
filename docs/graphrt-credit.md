@@ -6,9 +6,12 @@ they are and never go through the router.
 
 ## What a person sees
 
-- **Connections > AI models**: a "Graphrt Credit" card, first in the list. Paste the Graphrt token and the
-  app asks the router for the wallet before it saves anything. The card then shows the balance, a
-  **Top up** button and "Use by default".
+- **Connections > AI models**: a "Graphrt Credit" card, first in the list. **Sign in with Graphrt** opens the
+  browser (the same sign in as Settings > Team server, asked again only when not signed in), the app asks the
+  router for the wallet, and only then turns credit on. The card shows the balance, **Top up**, "Use by
+  default" and **Sign out**. Pasting a token (and a router address) is still possible under "Advanced".
+- **Sign in ended** (the refresh token was revoked or expired): the card says so in plain words and offers
+  **Sign in again**; nothing is sent to the router without a token.
 - **Default model**: with Graphrt Credit connected and no default chosen, new agents and the builder use it.
   If the person (the team owner in Studio) chose one of their own keys as the default, that key wins.
   The app never moves from credit to a key, or back, by itself.
@@ -86,14 +89,47 @@ trial_micro, held_micro, trial: { status } (personal), low_balance (team) }`. 1 
 Connecting asks for it (a `401` is a wrong token) before it saves the token. The card shows the team's wallet
 when a team id is set, else the person's; a viewer sees the balance but `can_use` is false (no warning, a note
 that only operators and owners spend it); the free credit state is passed on. A personal wallet has no low
-level of its own: under 2.000 credits counts as low. The router says nowhere to top up: the page is
-configured (`GRAPHRT_TOP_UP_URL` / `graphrt_top_up_url`, https) and the button shows when it is set and the
-person may top up (`can_top_up`).
+level of its own: under 2.000 credits counts as low. The Top up button shows when the person may top
+up (`can_top_up`: their own wallet always, a team's only for its owner).
+
+### Signing in (the account token)
+
+A person signs in with their Graphrt (collab) account; the card reuses `crate::collab` (loopback sign in in the
+browser, refresh token in the OS keychain under `collab:<server>`, refreshed one request at a time because a
+refresh token works once). The router wants the access token (`gca1.`, about 10 minutes), so the `graphrt`
+credential entry holds only a marker (`graphrt-account:collab`, not a secret) and `graphrt_credit::account::resolve_token`
+asks the account for a fresh token before every model request, balance check and top up. A pasted token is used as
+it is. If the sign in ended, `credentials` errors read "Your Graphrt sign in ended. Sign in again…" (never the
+team-server wording) and the card offers **Sign in again**. **Sign out** removes the marker (credit off); the
+team sign in of Settings stays. The router has to accept tokens of the collab server the app is signed in to
+(`collab.graphrt.com` by default); another team server's token is refused with 401.
+
+### Top up
+
+The app keeps no payment address (the old `GRAPHRT_TOP_UP_URL` / `graphrt_top_up_url` are gone). **Top up** asks
+the router for a payment session of the wallet in use and opens the page it returns in the browser; while the
+page is open the balance is read every 5 seconds (and when the person comes back to the app) until it goes up.
+The minimum is Rp 50.000 (the router enforces it too). Contract the app speaks (billing's `POST /v1/topups`,
+proxied by the router with the same account token, **not in the router's public API yet**):
+
+```text
+POST {base}/topups   Authorization: Bearer <account token>   Idempotency-Key: <uuid per attempt>
+{ "wallet": "personal" | "team", "team_id": "ws_..." (team only), "amount_idr": 50000 }   (channel_code optional)
+201 { "topup_id", "status": "pending", "amount_idr", "fee_idr", "total_idr", "expires_at",
+      "payment_url": "https://..." }     (or actions: [{ "descriptor": "WEB_URL", "value": "https://..." }])
+400 invalid_request (under the minimum)     401 invalid_token     403 owner_required, or 404 team_not_found (not the owner)
+429 rate_limited     502/503 (payment service busy)     503 payments_not_configured     404/405/501 (no such path)
+```
+
+What the person reads for each: no top up on the router yet or payments not on ("not available in the app yet,
+nothing was charged"), not the team owner, under the minimum, sign in ended, busy. The app opens only an `https://`
+page without credentials in it. Today billing's `/v1/topups` needs a `channel_code` and answers per channel (QR
+string, account number or `WEB_URL`), with no single hosted page: the router (or billing) should return one
+`payment_url` for the person to pick the channel on. Until then QR or account number answers count as "not
+available".
 
 ## Not done yet
 
 - Reading the balance from the `x-graphrt-balance` header of an answer (graphrt-llm does not hand out headers).
-- Signing in to collab from the card to get a person's token (today
-  it is pasted).
 - Pausing a run when the credit ends (`resumable`), a per-run `x-graphrt-run-id`, and Graphrt Credit in agents
   that are put online (needs a token per agent).

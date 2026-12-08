@@ -578,7 +578,7 @@ mod tests {
     }
 
     fn balance(credits: i64, low: bool) -> CreditBalance {
-        CreditBalance { credits, low, top_up_url: None, is_team_wallet: false, can_use: true, trial_status: None }
+        CreditBalance { credits, low, can_top_up: true, is_team_wallet: false, can_use: true, trial_status: None }
     }
 
     #[test]

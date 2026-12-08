@@ -21,10 +21,12 @@
 //! `docs/router-api.openapi.yaml`); [`balance`] reads the wallet (which also checks the
 //! token), and [`refusal`] recognizes the 402 answers by their code word.
 
+pub mod account;
 pub mod balance;
 pub mod refusal;
 #[cfg(test)]
 mod tests;
+pub mod topup;
 
 use std::fmt;
 use std::future::Future;
@@ -53,10 +55,6 @@ pub const ENV_ROUTER_URL: &str = "GRAPHRT_ROUTER_URL";
 pub const ENV_TEAM_ID: &str = "GRAPHRT_ROUTER_TEAM_ID";
 /// Environment variable read when the setting is not set.
 pub const ENV_USER_ID: &str = "GRAPHRT_ROUTER_USER_ID";
-/// Setting: the page where the wallet is topped up (https). The router does not say where.
-pub const SETTING_TOP_UP_URL: &str = "graphrt_top_up_url";
-/// Environment variable read when the setting is not set.
-pub const ENV_TOP_UP_URL: &str = "GRAPHRT_TOP_UP_URL";
 
 /// A person's own token is their collab access token; the router reads the account and the roles
 /// from collab, so owner headers other than the team are not sent with it.
@@ -84,8 +82,6 @@ pub struct RouterConfig {
     pub team_id: Option<String>,
     /// The account of the personal wallet (`x-graphrt-user`); not used when a team is set.
     pub user_id: Option<String>,
-    /// Where to top up (https), when configured.
-    pub top_up_url: Option<String>,
 }
 
 impl RouterConfig {
@@ -107,8 +103,7 @@ impl RouterConfig {
         let base_url = setting(SETTING_ROUTER_URL, ENV_ROUTER_URL).unwrap_or_else(|| DEFAULT_ROUTER_URL.to_owned());
         let team_id = setting(SETTING_TEAM_ID, ENV_TEAM_ID);
         let user_id = setting(SETTING_USER_ID, ENV_USER_ID);
-        let top_up_url = setting(SETTING_TOP_UP_URL, ENV_TOP_UP_URL);
-        Self::new(&base_url, team_id.as_deref())?.with_user(user_id.as_deref())?.with_top_up_url(top_up_url.as_deref())
+        Self::new(&base_url, team_id.as_deref())?.with_user(user_id.as_deref())
     }
 
     /// A checked configuration.
@@ -122,7 +117,7 @@ impl RouterConfig {
                 return Err(AppError::InvalidInput("the team id can only have letters, digits and - _ : .".into()));
             }
         }
-        Ok(Self { base_url, team_id: team_id.map(str::to_owned), user_id: None, top_up_url: None })
+        Ok(Self { base_url, team_id: team_id.map(str::to_owned), user_id: None })
     }
 
     /// The same configuration charging the personal wallet of `user_id` (ignored with a team).
@@ -137,23 +132,6 @@ impl RouterConfig {
             }
         }
         self.user_id = user_id.map(str::to_owned);
-        Ok(self)
-    }
-}
-
-impl RouterConfig {
-    /// The same configuration with the page to top up from.
-    ///
-    /// # Errors
-    /// `InvalidInput` for an address that is not `https://`.
-    pub fn with_top_up_url(mut self, url: Option<&str>) -> AppResult<Self> {
-        let url = url.map(str::trim).filter(|url| !url.is_empty());
-        if let Some(url) = url {
-            if !url.starts_with("https://") {
-                return Err(AppError::InvalidInput("the top up page must use https://".into()));
-            }
-        }
-        self.top_up_url = url.map(str::to_owned);
         Ok(self)
     }
 }
@@ -271,19 +249,26 @@ impl fmt::Debug for RouterHeaders {
 
 impl CredentialSource for RouterHeaders {
     fn credential<'a>(&'a self, _provider: &'a str) -> BoxFuture<'a, Result<Credential, LlmError>> {
-        let mut credential = Credential::new(self.token.clone());
-        let actor = current_actor();
-        for (name, value) in owner_headers(&self.token, self.team_id.as_deref(), self.user_id.as_deref(), Some(&actor))
-        {
-            credential = credential.header(name, value);
-        }
-        if let Ok(Some(hint)) = TASK_HINT.try_with(|hint| *hint) {
-            credential = credential.header("x-graphrt-task", hint);
-        }
-        if let Some(confirm) = take_confirmation(&self.token) {
-            credential = credential.header("x-graphrt-confirm", confirm);
-        }
-        Box::pin(futures::future::ready(Ok(credential)))
+        Box::pin(async move {
+            // A signed in account has a new access token every few minutes: asked per request.
+            let token = account::resolve_token(&self.token).await.map_err(|error| match error {
+                AppError::Credentials(message) => LlmError::Auth(message),
+                other => LlmError::Network(other.to_string()),
+            })?;
+            let mut credential = Credential::new(token.clone());
+            let actor = current_actor();
+            for (name, value) in owner_headers(&token, self.team_id.as_deref(), self.user_id.as_deref(), Some(&actor)) {
+                credential = credential.header(name, value);
+            }
+            if let Ok(Some(hint)) = TASK_HINT.try_with(|hint| *hint) {
+                credential = credential.header("x-graphrt-task", hint);
+            }
+            // Keyed by what is stored (the marker stays the same as the access token changes).
+            if let Some(confirm) = take_confirmation(&self.token) {
+                credential = credential.header("x-graphrt-confirm", confirm);
+            }
+            Ok(credential)
+        })
     }
 }
 
