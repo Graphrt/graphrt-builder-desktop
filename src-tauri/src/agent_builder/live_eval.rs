@@ -27,6 +27,7 @@ use super::*;
 
 mod config_split;
 mod data_source;
+mod figures;
 mod language;
 mod report;
 use crate::engine::{RunEventPayload, RunEventSink, RunManager};

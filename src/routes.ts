@@ -246,6 +246,15 @@ export const builderAskParam = 'ask'
  */
 export const builderTabParam = 'tab'
 
+/**
+ * Search param of the builder (04) naming a step to show first: the Nodes tab selects it and
+ * brings it into view. Used by "Open the step on the canvas" in the source card of a figure.
+ *
+ * @example
+ * agentPath('builder', agent.id, { [builderTabParam]: 'nodes', [builderNodeParam]: 'totals' })
+ */
+export const builderNodeParam = 'node'
+
 /** Agent id used by the sample data when no real agent exists (browser preview, tests). */
 export const sampleAgentId = 'maps-leads'
 

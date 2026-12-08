@@ -196,6 +196,8 @@ function useAskBuilder(): (text: string) => void {
 
 interface BuilderAgentPanelProps {
   agent: Agent
+  /** A step of the Nodes tab to select and bring into view when it opens (from a figure's source card). */
+  openNodeId?: string | null
   flowSummary: FlowSummary | null
   flowSummaryError: Error | null
   highlightedStepIds: Set<string>
@@ -231,6 +233,7 @@ interface BuilderAgentPanelProps {
  */
 export function BuilderAgentPanel({
   agent,
+  openNodeId = null,
   flowSummary,
   flowSummaryError,
   highlightedStepIds,
@@ -272,7 +275,7 @@ export function BuilderAgentPanel({
       {activeTab === 'nodes' ? (
         <div role="tabpanel" id="builder-panel-nodes" aria-labelledby="builder-tab-nodes" className="flex min-h-0 flex-1 flex-col">
           <Suspense fallback={<ScreenLoading label={messages().builder.loadingTheNodes} className="min-h-0" />}>
-            <NodesView agent={agent} onGraphSaved={onGraphSaved} pluginRequirements={requirements} onAskBuilder={onAskBuilder ?? askBuilder} arePluginsReady={arePluginsReady !== false} onShowPluginSetup={onShowPluginSetup} onFoldChat={onFoldChat} />
+            <NodesView agent={agent} openNodeId={openNodeId} onGraphSaved={onGraphSaved} pluginRequirements={requirements} onAskBuilder={onAskBuilder ?? askBuilder} arePluginsReady={arePluginsReady !== false} onShowPluginSetup={onShowPluginSetup} onFoldChat={onFoldChat} />
           </Suspense>
         </div>
       ) : (

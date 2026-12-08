@@ -1,0 +1,88 @@
+# A short summary of figures where every figure names the fact it comes from (fictional sales team).
+version: "1"
+name: weekly-sales-summary
+description: A two sentence summary of the week's deals, with a source for every figure.
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: deals, type: "array[object]", required: true, label: Deals of the week }
+        - { variable: week, type: text-input, required: true, label: "Week (for example 2026-W49)" }
+
+    - id: totals
+      type: code
+      title: Count the deals
+      code_language: javascript
+      code: |
+        function main({ deals }) {
+          const won = deals.filter((deal) => deal.stage === "won");
+          const wonValue = won.reduce((sum, deal) => sum + deal.value, 0);
+          return { won_count: won.length, won_value: wonValue, win_rate: deals.length ? won.length / deals.length : 0 };
+        }
+      variables: [{ variable: deals, value_selector: [start, deals] }]
+      outputs:
+        won_count: { type: number }
+        won_value: { type: number }
+        win_rate: { type: number }
+
+    - id: facts
+      type: fact-set
+      title: List the figures with their sources
+      facts:
+        - id: won_count
+          label: Deals won
+          value: [totals, won_count]
+          source: { query: "deals where stage is won", file: "{{#start.week#}} deals", column: stage }
+        - id: won_value
+          label: Value of the deals won
+          value: [totals, won_value]
+          unit: USD
+          source: { query: "sum of value where stage is won", file: "{{#start.week#}} deals", column: value }
+        - id: win_rate
+          label: Share of the deals that were won
+          value: [totals, win_rate]
+          source: { query: "deals won divided by all deals", file: "{{#start.week#}} deals" }
+
+    - id: write
+      type: llm
+      title: Write the summary
+      model: { provider: openai, name: gpt-4o-mini, completion_params: { temperature: 0 } }
+      prompt_template:
+        - role: system
+          text: |
+            Write a two sentence summary of the week for the sales manager. State a figure only from the
+            facts below and put the id of its fact right after it as [[id]], for example "3 deals [[won_count]]".
+
+            {{#facts.listing#}}
+        - { role: user, text: "Week: {{#start.week#}}" }
+      grounding:
+        check: numbers
+        numbers: { ratios_as_percent: true }
+        cite: { facts: [facts, facts], allow: ["2026"] }
+        on_fail: output
+
+    - id: report
+      type: template-transform
+      title: Put the sources under the summary
+      template: |
+        {{ text }}
+
+        Sources:
+        {{ sources }}
+      variables:
+        - { variable: text, value_selector: [write, text] }
+        - { variable: sources, value_selector: [write, sources] }
+
+    - id: end
+      type: end
+      outputs:
+        - { variable: summary, value_selector: [report, output] }
+        - { variable: sourced, value_selector: [write, grounded] }
+
+  edges:
+    - { source: start, target: totals }
+    - { source: totals, target: facts }
+    - { source: facts, target: write }
+    - { source: write, target: report }
+    - { source: report, target: end }

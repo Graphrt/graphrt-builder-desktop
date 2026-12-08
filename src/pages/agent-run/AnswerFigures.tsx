@@ -1,8 +1,10 @@
 import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { Link } from 'react-router-dom'
 import type { ProvenanceFact, RunProvenance } from '@/api/runProvenanceTypes'
 import { joinClassNames } from '@/components/ui'
 import { formatDateTime, formatNumber, useT } from '@/i18n'
+import { agentPath, builderNodeParam, builderTabParam } from '@/routes'
 import { splitAnswer, type AnswerSegment } from './figureSegments'
 
 const CARD_WIDTH = 320
@@ -42,8 +44,11 @@ function SourceRow({ label, children }: { label: string; children: string }) {
   )
 }
 
-/** One fact in plain words: from what data, which column and row, which query, and when. */
-function FactSourceView({ fact }: { fact: ProvenanceFact }) {
+/**
+ * One fact in plain words: from what data, which column and row, which query, and when. With the
+ * agent's id, the step it was read in opens on the canvas.
+ */
+function FactSourceView({ fact, agentId }: { fact: ProvenanceFact; agentId: string | null }) {
   const t = useT().agentRun.figureSource
   const { source } = fact
   return (
@@ -57,6 +62,11 @@ function FactSourceView({ fact }: { fact: ProvenanceFact }) {
         {source.row && <SourceRow label={t.row}>{source.row}</SourceRow>}
         {source.at && <SourceRow label={t.taken}>{formatFactTime(source.at)}</SourceRow>}
       </dl>
+      {agentId && source.node && (
+        <Link to={agentPath('builder', agentId, { [builderTabParam]: 'nodes', [builderNodeParam]: source.node })} className="self-start text-[13px] font-medium">
+          {t.openOnCanvas}
+        </Link>
+      )}
       {source.query && (
         <details className="text-[12px]">
           <summary className="cursor-pointer text-brand-strong">{t.showTheQuery}</summary>
@@ -70,10 +80,12 @@ function FactSourceView({ fact }: { fact: ProvenanceFact }) {
 interface FigureProps {
   segment: Exclude<AnswerSegment, { kind: 'text' }>
   facts: ProvenanceFact[]
+  /** The agent whose canvas the source card links to; null shows no link. */
+  agentId: string | null
 }
 
 /** A figure of the answer: underlined, and its source opens on hover, focus or click. */
-function Figure({ segment, facts }: FigureProps) {
+function Figure({ segment, facts, agentId }: FigureProps) {
   const t = useT().agentRun.figureSource
   const isSourced = segment.kind === 'sourced'
   const [isHovered, setIsHovered] = useState(false)
@@ -169,7 +181,7 @@ function Figure({ segment, facts }: FigureProps) {
               {isSourced ? t.whereItComesFrom : t.noSource}
             </span>
             {segment.kind === 'sourced' ? (
-              sourceFacts.map((fact) => <FactSourceView key={fact.id} fact={fact} />)
+              sourceFacts.map((fact) => <FactSourceView key={fact.id} fact={fact} agentId={agentId} />)
             ) : (
               <p className="m-0 text-[13px] leading-snug text-body">{segment.reason === 'mismatch' ? t.mismatchHint : t.unsourcedHint}</p>
             )}
@@ -183,14 +195,15 @@ function Figure({ segment, facts }: FigureProps) {
 /**
  * The text of an answer with the figures that have a source underlined in teal, and the ones that
  * have none underlined in amber. Hover, focus or click a figure to read where it comes from. A
- * text without provenance is shown as it was.
+ * text without provenance is shown as it was. With `agentId`, a source card links to the step it
+ * was read in on the agent's canvas.
  */
-export function AnswerWithFigures({ text, provenance }: { text: string; provenance: RunProvenance | null }) {
+export function AnswerWithFigures({ text, provenance, agentId = null }: { text: string; provenance: RunProvenance | null; agentId?: string | null }) {
   const segments = splitAnswer(text, provenance)
   return (
     <>
       {segments.map((segment, index) => (
-        <Fragment key={index}>{segment.kind === 'text' || !provenance ? segment.text : <Figure segment={segment} facts={provenance.facts} />}</Fragment>
+        <Fragment key={index}>{segment.kind === 'text' || !provenance ? segment.text : <Figure segment={segment} facts={provenance.facts} agentId={agentId} />}</Fragment>
       ))}
     </>
   )

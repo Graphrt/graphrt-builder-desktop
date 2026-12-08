@@ -4,11 +4,15 @@ import { ApprovalFieldInput } from '@/pages/agent-run/ApprovalFieldInput'
 import { approvalActionTitle, describeDeadline, formatToolArguments, summarizeToolArguments, toolCallImpact } from '@/pages/agent-run/approvalDisplay'
 import type { ApprovalValues } from '@/pages/agent-run/approvalForm'
 import { readablePrompt } from '@/pages/agent-run/readablePrompt'
+import { ApprovalFigures, useApprovalProvenance } from './approvalFigures'
 import { buildRowMeta, buildRowTitle } from './runReviewModel'
 import { messages } from '@/i18n'
 
 interface PendingApprovalRowProps {
   approval: PendingApproval
+  /** The run and its agent: where the figures of the question's text come from, and the link from a source to its step. */
+  runId: string
+  agentId: string
   values: ApprovalValues
   chosenActionId: string
   /** When every question shares a yes/no pair, a checkbox picks between them; otherwise a select lists every action. */
@@ -63,6 +67,7 @@ function ActionChoice({ approval, rowTitle, chosenActionId, actionPair, onChoose
  */
 export function PendingApprovalRow(props: PendingApprovalRowProps) {
   const { approval, values, chosenActionId, actionPair, isEditing, isLast } = props
+  const provenance = useApprovalProvenance(props.runId, approval)
   const rowTitle = buildRowTitle(approval)
   const impact = approval.toolCall ? toolCallImpact(approval.toolCall) : null
   const impactLabel = impact === 'pays' ? messages().agentRun.toolMovesMoney : impact === 'sends' ? messages().agentRun.toolSendsToPeople : null
@@ -80,6 +85,7 @@ export function PendingApprovalRow(props: PendingApprovalRowProps) {
           {rowMeta && <span className="text-[12px] text-muted">{rowMeta}</span>}
           {isEditing && approval.fields.length > 0 && <span className="text-[12px] font-medium text-brand-strong">{messages().agentRun.editing}</span>}
         </span>
+        <ApprovalFigures approval={approval} provenance={provenance} agentId={props.agentId} />
         {isEditing && approval.prompt && rowTitle !== approval.prompt && <span className="whitespace-pre-wrap text-[13px] text-body">{readablePrompt(approval.prompt)}</span>}
         {isEditing && approval.toolCall?.reason && <span className="text-[13px] text-body">{approval.toolCall.reason}</span>}
         {isEditing && approval.toolCall && (

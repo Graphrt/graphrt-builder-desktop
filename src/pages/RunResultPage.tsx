@@ -216,7 +216,7 @@ export function RunResultPage() {
         <BuildChatPanel>
           {resultRun && <UserChatBubble>{inputsSummary ? messages().agentRun.testWith(inputsSummary) : messages().agentRun.testThisAgent}</UserChatBubble>}
           {view && <BuilderReply>{view.builderReply}</BuilderReply>}
-          {resultRun?.answer && <RunAnswerCard answer={resultRun.answer} provenance={resultRun.provenance} />}
+          {resultRun?.answer && <RunAnswerCard answer={resultRun.answer} provenance={resultRun.provenance} agentId={resultRun.summary.agentId} />}
           {resultRun && finishedStatuses.has(resultRun.summary.status) && <RunFeedbackCard key={resultRun.summary.runId} agentId={agentId} runId={resultRun.summary.runId} />}
           {resultRun && <WhatNextCard agentId={agentId} runInputs={resultRun.inputs} />}
         </BuildChatPanel>
