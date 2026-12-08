@@ -81,6 +81,14 @@ current `with_actor`), so on a team server one person's "yes" never confirms ano
 without a token (an older router) is confirmed with `x-graphrt-confirm: true`, which the router accepts unless
 it runs with `ROUTER_CONFIRM_REQUIRE_TOKEN=1`.
 
+**Once per build.** Every call of a build also carries `x-graphrt-run-id` (the same id as `x-graphrt-session`:
+one build is one run). The router then remembers a confirmation made with a real token for that wallet, member
+and run: the later expensive steps of the same build are not asked again while it lasts (30 minutes and half of
+the balance at the confirmation, by default; `docs/errors.md`, "Confirming once per run", in the router). The
+answer's `x-graphrt-run-confirmed` header says so; the app does not read it (graphrt-llm hands out no headers) and
+needs nothing new: a step that no longer fits gets a `confirm_required` again and the same dialog. Nothing
+changes for the bare `true` of an older router, which confirms one step only.
+
 ### The wallet
 
 `GET {base}/wallet` with the token (and the team header for a team): `{ account_id, personal: Wallet | null,
@@ -143,5 +151,5 @@ without credentials in it.
 ## Not done yet
 
 - Reading the balance from the `x-graphrt-balance` header of an answer (graphrt-llm does not hand out headers).
-- Pausing a run when the credit ends (`resumable`), a per-run `x-graphrt-run-id`, and Graphrt Credit in agents
+- Pausing a run when the credit ends (`resumable`), and Graphrt Credit in agents
   that are put online (needs a token per agent).

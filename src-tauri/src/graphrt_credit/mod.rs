@@ -12,6 +12,7 @@
 //! | `x-graphrt-user` | the account of the personal wallet, service token only: for a person's own token the router knows the account from collab and the header is not sent |
 //! | `x-graphrt-task` | a routing hint word (`extract` for a structured answer), so the router picks a cheap tier |
 //! | `x-graphrt-session` | one conversation: all calls of one build or revision carry the same id ([`with_new_session`]), so the router keeps one tier for them; the tier is never pinned from here |
+//! | `x-graphrt-run-id` | the same id as the session: one build is one run, so the router asks the person to confirm an expensive step **once** for the build (the token flow below is unchanged; the router remembers the confirmation for this wallet, member and run, for a limited time and total) |
 //! | `x-graphrt-confirm` | the `confirm_token` of a `confirm_required` (or `true` while the router has none), once, after the person confirmed |
 //!
 //! Nothing here is active without a token: no token, no `graphrt` provider in the registry and
@@ -328,6 +329,7 @@ impl CredentialSource for RouterHeaders {
             }
             if let Ok(session) = SESSION.try_with(Clone::clone) {
                 if !session.is_empty() {
+                    credential = credential.header("x-graphrt-run-id", session.clone());
                     credential = credential.header("x-graphrt-session", session);
                 }
             }
