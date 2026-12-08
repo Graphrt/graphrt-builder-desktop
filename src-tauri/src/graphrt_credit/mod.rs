@@ -155,9 +155,27 @@ pub async fn with_session<F: Future>(session: &str, future: F) -> F::Output {
     SESSION.scope(clean_header_value(session, MAX_ACTOR_LEN), future).await
 }
 
-/// [`with_session`] with a fresh id.
-pub async fn with_new_session<F: Future>(future: F) -> F::Output {
-    with_session(&uuid::Uuid::new_v4().to_string(), future).await
+/// A model whose every call names one conversation: the builder wraps its model once per build or
+/// revision, so the draft, the repair rounds and the continuations are one conversation for the
+/// router. Only the call itself is scoped, so the build's own future gets no deeper.
+#[derive(Debug)]
+pub struct SessionModel {
+    inner: Arc<dyn ChatModel>,
+    session: String,
+}
+
+impl SessionModel {
+    /// `inner` with a fresh conversation id.
+    #[must_use]
+    pub fn new_conversation(inner: Arc<dyn ChatModel>) -> Arc<dyn ChatModel> {
+        Arc::new(Self { inner, session: uuid::Uuid::new_v4().to_string() })
+    }
+}
+
+impl ChatModel for SessionModel {
+    fn chat(&self, request: ChatRequest) -> BoxFuture<'_, Result<ChatStream, LlmError>> {
+        Box::pin(with_session(&self.session, self.inner.chat(request)))
+    }
 }
 
 /// Runs `future` so every Graphrt Credit request made inside it names `actor` (the member who
