@@ -206,6 +206,82 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
     }
 }
 
+/// One short phrase for each check, for the reminder of what is still open.
+fn label(key: &str, language: Language) -> &'static str {
+    let indonesian = language == Language::Indonesian;
+    match (key, indonesian) {
+        (PERIOD, false) => "the month filter",
+        (PERIOD, true) => "filter bulan",
+        (BRANDS | BRAND_VALUES, false) => "the brand or store filter",
+        (BRANDS | BRAND_VALUES, true) => "filter brand atau toko",
+        (MONEY_SUM | MONEY_NAME, false) => "the currency of the amounts",
+        (MONEY_SUM | MONEY_NAME, true) => "mata uang angka",
+        (DECK_STALE, false) => "the texts of the deck the map does not fill",
+        (DECK_STALE, true) => "teks deck yang tidak diisi peta",
+        (ATTRIBUTION, false) => "the owner of each number in the text",
+        (ATTRIBUTION, true) => "pemilik tiap angka di teks",
+        (_, false) => "another check",
+        (_, true) => "pemeriksaan lain",
+    }
+}
+
+/// `step `x`: what`: the part of [`note`] that says where and what, for a sentence that lists several.
+fn fragment(key: &str, problem: &str, language: Language) -> String {
+    let text = note(key, problem, language);
+    let (start, end) = match language {
+        Language::Indonesian => ("Satu pemeriksaan tidak bisa saya lolosi di ", ". Agen tetap saya buat"),
+        _ => ("One check did not pass in ", ". I built the agent anyway"),
+    };
+    let body = text.strip_prefix(start).unwrap_or(&text);
+    body.split(end).next().unwrap_or(body).to_owned()
+}
+
+/// One sentence for every check given up in this build, and one short reminder for those that were given up
+/// in an earlier turn and still fire: nothing about what the numbers cover is dropped without a word, and a
+/// reply that gave up three checks has one sentence about them, not three.
+pub(super) fn combined_note(
+    given_up: &[(&'static str, String)],
+    still_open: &[&'static str],
+    language: Language,
+) -> Option<String> {
+    let indonesian = language == Language::Indonesian;
+    let mut parts: Vec<String> = Vec::new();
+    if !given_up.is_empty() {
+        let fragments: Vec<String> = given_up.iter().map(|(key, problem)| fragment(key, problem, language)).collect();
+        let listed = fragments.join("; ");
+        let one = given_up.len() == 1;
+        parts.push(if indonesian {
+            let (head, there) =
+                if one { ("Satu pemeriksaan", "bagian itu") } else { ("Beberapa pemeriksaan", "bagian-bagian itu") };
+            format!(
+                "{head} tidak bisa saya lolosi ({listed}). Agen tetap saya buat. Lihat angka dari {there} lebih dulu \
+                 saat dijalankan pertama kali."
+            )
+        } else {
+            let (head, there) = if one { ("One check", "that part") } else { ("Some checks", "those parts") };
+            format!(
+                "{head} did not pass ({listed}). I built the agent anyway. Look at the numbers from {there} first \
+                 when it runs for the first time."
+            )
+        });
+    }
+    let mut open: Vec<&str> = still_open
+        .iter()
+        .filter(|key| !given_up.iter().any(|(given, _)| given == *key))
+        .map(|key| label(key, language))
+        .collect();
+    open.dedup();
+    if !open.is_empty() {
+        let listed = open.join(", ");
+        parts.push(if indonesian {
+            format!("Masih terbuka dari sebelumnya: {listed}.")
+        } else {
+            format!("Still open from before: {listed}.")
+        });
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,5 +328,25 @@ mod tests {
         let en = note(TABLE_AS_COLUMN, problem, Language::English);
         assert!(en.starts_with("One check did not pass in step `facts`:"), "{en}");
         assert!(!id.contains('→') && !en.contains('→'));
+    }
+
+    #[test]
+    fn several_checks_given_up_make_one_sentence_and_the_open_ones_one_reminder() {
+        let brands = "step `numbers`: a query ...: the file holds the numbers of several brands or stores";
+        let deck = "the map of step `fill` leaves texts that keep last month's text or figures: x (slides: 1, 3)";
+        let given = [(BRANDS, brands.to_owned()), (DECK_STALE, deck.to_owned())];
+        let en = combined_note(&given, &[PERIOD, BRANDS], Language::English).unwrap();
+        assert!(
+            en.starts_with(
+                "Some checks did not pass (step `numbers`: a query reads a file without filtering its brands"
+            ),
+            "{en}"
+        );
+        assert!(en.contains("step `fill`: the deck has texts the map does not fill (slides 1, 3)"), "{en}");
+        assert_eq!(en.matches("I built the agent anyway").count(), 1, "{en}");
+        assert!(en.ends_with("Still open from before: the month filter."), "{en}");
+        let id = combined_note(&[], &[DECK_STALE, MONEY_NAME], Language::Indonesian).unwrap();
+        assert_eq!(id, "Masih terbuka dari sebelumnya: teks deck yang tidak diisi peta, mata uang angka.");
+        assert_eq!(combined_note(&[], &[], Language::English), None);
     }
 }

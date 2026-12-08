@@ -189,7 +189,7 @@ async fn c_a_check_the_model_keeps_failing_is_given_up_and_the_person_is_told() 
     assert!(agent.flow_yaml.contains("CROSS JOIN"));
     let reply = db.list_builder_messages(&agent.id).unwrap().into_iter().find_map(|message| message.explanation);
     let reply = reply.unwrap_or_default();
-    assert!(reply.contains("Satu pemeriksaan tidak bisa saya lolosi di langkah `facts`"), "{reply}");
+    assert!(reply.contains("Satu pemeriksaan tidak bisa saya lolosi (langkah `facts`"), "{reply}");
 }
 
 #[test]
