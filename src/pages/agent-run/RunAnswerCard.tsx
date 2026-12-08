@@ -14,7 +14,7 @@ const foldedAnswerChars = 900
  * When the run kept the provenance of its figures, each one is underlined and shows where it
  * comes from (or that it has no source) when pointed at.
  */
-export function RunAnswerCard({ answer, provenance = null }: { answer: string; provenance?: RunProvenance | null }) {
+export function RunAnswerCard({ answer, provenance = null, agentId = null }: { answer: string; provenance?: RunProvenance | null; agentId?: string | null }) {
   const t = useT().agentRun
   const isLong = answer.length > foldedAnswerChars
   const [isUnfolded, setIsUnfolded] = useState(false)
@@ -22,7 +22,7 @@ export function RunAnswerCard({ answer, provenance = null }: { answer: string; p
   return (
     <section aria-label={t.whatTheAgentAnswered} className="box-content flex max-w-[92%] flex-col gap-2 rounded-[14px] border border-line bg-brand-soft p-4">
       <span className="text-[12px] font-semibold tracking-wide text-brand-strong uppercase">{t.whatTheAgentAnswered}</span>
-      <p className="m-0 leading-[1.6] break-words whitespace-pre-line text-ink"><AnswerWithFigures text={shown} provenance={provenance} />
+      <p className="m-0 leading-[1.6] break-words whitespace-pre-line text-ink"><AnswerWithFigures text={shown} provenance={provenance} agentId={agentId} />
       </p>
       {provenance && <AnswerFiguresNote provenance={provenance} />}
       {isLong && (

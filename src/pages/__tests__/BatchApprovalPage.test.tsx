@@ -100,6 +100,35 @@ describe('BatchApprovalPage', () => {
     expect(screen.queryByText(/Daily limit/)).not.toBeInTheDocument()
   })
 
+  it('underlines the figures of a question the way the run result does, and opens where they come from', async () => {
+    const summary = 'We won 245.5 million from 3 deals. 17 leads came in.'
+    vi.spyOn(sampleRunReviewBackend, 'getRunReview').mockResolvedValue(
+      buildReview({ pending: [buildPending(0, { stepTitle: 'Send the summary', prompt: 'Send this summary?', fields: [{ name: 'note', label: 'Note', fieldType: 'paragraph', required: true, defaultValue: summary }] })] }),
+    )
+    renderBatchApprovalPage(runReviewPath('run-seq'))
+
+    fireEvent.click(await screen.findByRole('button', { name: /245\.5 million, has a source/ }))
+    expect(screen.getByRole('dialog', { name: 'Where it comes from' })).toHaveTextContent('sum(value) where stage = won')
+    expect(screen.getByRole('link', { name: 'Open the step on the canvas' })).toHaveAttribute('href', '/agents/orders/steps?tab=nodes&node=totals')
+    expect(screen.getByRole('button', { name: /17, has no source/ })).toBeInTheDocument()
+  })
+
+  it('underlines figures only in the question whose text the run has sources for', async () => {
+    const other = buildPending(1, { prompt: 'Confirm order 3 of 3?', fields: [{ name: 'note', label: 'Note', fieldType: 'text', required: true, defaultValue: 'Order 3 is for 245 people' }] })
+    const withFigures = buildPending(0, { fields: [{ name: 'note', label: 'Note', fieldType: 'paragraph', required: true, defaultValue: 'We won 245.5 million from 3 deals.' }] })
+    vi.spyOn(sampleRunReviewBackend, 'getRunReview').mockResolvedValue(buildReview({ pending: [withFigures, other] }))
+    renderBatchApprovalPage(runReviewPath('run-seq'))
+
+    expect(await screen.findByRole('button', { name: /245\.5 million, has a source/ })).toBeInTheDocument()
+    expect(screen.getAllByRole('region', { name: /Figures in this question/ })).toHaveLength(1)
+  })
+
+  it('shows a question without underlines when the run kept no sources', async () => {
+    renderBatchApprovalPage()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Review 12 items' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /Figures in this question/ })).not.toBeInTheDocument()
+  })
+
   it('updates the send count when a question is unticked', async () => {
     renderBatchApprovalPage()
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Send: [PLACE NAME 2]' }))

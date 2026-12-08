@@ -122,6 +122,7 @@ mod project_split;
 #[cfg(test)]
 mod project_tests;
 mod prompt;
+mod provenance_job;
 mod provider_choice;
 #[cfg(test)]
 mod provider_choice_tests;

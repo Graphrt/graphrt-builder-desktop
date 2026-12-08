@@ -10,7 +10,7 @@ import { setAgentSetting, setWorkflowSecret } from '@/api/credentials'
 import { useProviderStatuses } from '@/hooks/useProviderStatuses'
 import { useWorkflowSecrets } from '@/hooks/useWorkflowSecrets'
 import { describeError } from '@/lib/agentDisplay'
-import { agentPath, builderTabParam, sampleAgentId } from '@/routes'
+import { agentPath, builderNodeParam, builderTabParam, sampleAgentId } from '@/routes'
 import { BuilderAgentPanel, type BuilderTabKey } from './agent-builder/BuilderAgentPanel'
 import { BuilderChatPanel } from './agent-builder/BuilderChatPanel'
 import { listBuilderRequirements, listPluginSetupRequirements } from './agent-builder/builderRequirements'
@@ -84,6 +84,8 @@ export function BuilderPage() {
   // viewer can drag its edge to another width.
   const [searchParams] = useSearchParams()
   const [activeTab, setActiveTab] = useState<BuilderTabKey>(() => firstBuilderTab(searchParams.get(builderTabParam)))
+  // Read once: the step stays selected while the person works, and a refresh opens the same view.
+  const [openNodeId] = useState<string | null>(() => searchParams.get(builderNodeParam))
   const chatRail = useChatRailPreference(activeTab === 'nodes')
   const chatWidth = useChatPanelWidth()
   const { setCollapsed: setChatCollapsed, toggle: toggleChat } = chatRail
@@ -213,6 +215,7 @@ export function BuilderPage() {
           }}
           onAbilitiesSaved={() => void reloadAgentAndSteps(null)}
           onAskBuilder={prefillChat}
+          openNodeId={openNodeId}
           onFoldChat={activeTab === 'nodes' && !chatRail.isCollapsed ? () => setChatCollapsed(true) : undefined}
           activeTab={activeTab}
           onActiveTabChange={setActiveTab}

@@ -131,16 +131,29 @@ const RULE_CHECK_MARKER: &str = "<!-- rule-check -->\n";
 /// 0.10 has none, and a guide must not offer a step the app cannot run.
 const RULE_CHECK_ENTRY: &str = include_str!("format_guide_rule_check.md");
 
-/// The format guide for this app's graphrt (see [`RULE_CHECK_ENTRY`]).
+/// Where the `fact-set` entry goes in [`WORKFLOW_FORMAT_GUIDE_TEXT`].
+const FACT_SET_MARKER: &str = "<!-- fact-set -->\n";
+
+/// The `fact-set` entry with the `cite` check of the model step, shown only when this app's graphrt has the node.
+const FACT_SET_ENTRY: &str = include_str!("format_guide_fact_set.md");
+
+/// The format guide for this app's graphrt (see [`RULE_CHECK_ENTRY`] and [`FACT_SET_ENTRY`]).
 static WORKFLOW_FORMAT_GUIDE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     // The entry and a blank line after it, or nothing at all (not even the marker's line).
     let entry = if has_rule_check_node() { format!("{}\n\n", RULE_CHECK_ENTRY.trim_end()) } else { String::new() };
-    WORKFLOW_FORMAT_GUIDE_TEXT.replace(RULE_CHECK_MARKER, &entry)
+    let fact_set = if has_fact_set_node() { format!("{}\n\n", FACT_SET_ENTRY.trim_end()) } else { String::new() };
+    WORKFLOW_FORMAT_GUIDE_TEXT.replace(RULE_CHECK_MARKER, &entry).replace(FACT_SET_MARKER, &fact_set)
 });
 
 /// Whether this app's graphrt has the `rule-check` node (graphrt 0.10 with its `rule-check` feature).
 pub fn has_rule_check_node() -> bool {
     builtin_node_registry().contains("rule-check")
+}
+
+/// Whether this app's graphrt has the `fact-set` node (graphrt-core with its `fact-set` feature) and its
+/// `llm` node the `cite` check: only then the builder offers figures with sources.
+pub fn has_fact_set_node() -> bool {
+    builtin_node_registry().contains("fact-set")
 }
 
 /// Node kinds enabled in the desktop: graphrt builtins + `graphrt-llm` + `graphrt-http`,

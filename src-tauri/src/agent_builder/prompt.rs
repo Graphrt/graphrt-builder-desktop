@@ -62,6 +62,12 @@ const NARRATIVE_GUIDE: &str = include_str!("guides/narrative.md");
 const REPORT_METRICS_GUIDE: &str = include_str!("guides/report_metrics.md");
 const REPORT_QC_GUIDE: &str = include_str!("guides/report_qc.md");
 
+/// A text that states figures names the fact behind each one (`fact-set` and `cite`), added after the
+/// report guides for jobs that report figures ([`super::provenance_job::reports_figures`]) when graphrt has the nodes.
+const PROVENANCE_GUIDE: &str = include_str!("guides/provenance.md");
+/// The worked example of [`PROVENANCE_GUIDE`], shown with it.
+pub(super) const EXAMPLE_FIGURES_WITH_SOURCES: &str = include_str!("../../fixtures/flows/figures_with_sources.yaml");
+
 /// Extra guidance per feature area (run outputs, knowledge, chatbots, agents as
 /// tools...), each in its own Markdown file under `guides/` so features can be
 /// added without editing the shared rules. Rendered in this order.
@@ -228,6 +234,8 @@ fn system_prompt(
     } else {
         rules
     };
+    let with_sources = super::provenance_job::reports_figures(job) && super::provenance_job::sources_available();
+    let rules = if with_sources { format!("{rules}\n{}", PROVENANCE_GUIDE.trim()) } else { rules };
     let rules = append_plugin_guide(rules, plugin_guide);
     let rules = append_mcp_guide(rules);
     let rules = append_saved_secrets_guide(rules, saved_secret_names);
@@ -238,11 +246,19 @@ fn system_prompt(
     } else {
         String::new()
     };
+    let sources_example = if with_sources {
+        format!(
+            "\n# Example: a summary of figures, each with its source\n```yaml\n{}\n```\n",
+            EXAMPLE_FIGURES_WITH_SOURCES.trim_end()
+        )
+    } else {
+        String::new()
+    };
     format!(
         "{ROLE}\n\n# Rules\n{rules}\n\n# Reply format\n{reply_format}\n\n# Workflow format\n{guide}\n\n\
          # Example: answer one question\n```yaml\n{simple_answer}\n```\n\n\
          # Example: find businesses and message each one after approval\n```yaml\n{approval_loop}\n```\n\
-         {report_example}",
+         {report_example}{sources_example}",
         guide = flow::workflow_format_guide().trim_end(),
         simple_answer = EXAMPLE_SIMPLE_ANSWER.trim_end(),
         approval_loop = approval_loop_example().trim_end(),

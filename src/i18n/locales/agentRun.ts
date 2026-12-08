@@ -13,6 +13,7 @@ export const agentRun = defineMessages(
       replies_sent: 'Replies sent',
       orders_confirmed: 'Orders confirmed',
     } as Record<string, string>,
+    figuresInThisQuestion: 'Figures in this question and where they come from',
     figureSource: {
       value: 'Figure',
       data: 'From the data',
@@ -21,6 +22,7 @@ export const agentRun = defineMessages(
       row: 'Row',
       taken: 'Taken',
       showTheQuery: 'Show the query',
+      openOnCanvas: 'Open the step on the canvas',
       whereItComesFrom: 'Where it comes from',
       noSource: 'No source',
       unsourcedHint: 'The agent gave no source for this figure. Check it before you rely on it',
@@ -690,6 +692,7 @@ export const agentRun = defineMessages(
     itemsWord: 'item',
     iterationProgress: (finished, total, title) => `${finished} dari ${total} selesai · ${title}`,
     couldNotLoadRun: (reason) => `Run ini gagal dimuat. ${reason}`,
+    figuresInThisQuestion: 'Angka di pertanyaan ini dan asalnya',
     figureSource: {
       value: 'Angka',
       data: 'Dari data',
@@ -698,6 +701,7 @@ export const agentRun = defineMessages(
       row: 'Baris',
       taken: 'Diambil',
       showTheQuery: 'Lihat query-nya',
+      openOnCanvas: 'Buka langkahnya di kanvas',
       whereItComesFrom: 'Asal angkanya',
       noSource: 'Tanpa sumber',
       unsourcedHint: 'Agent tidak menyebut sumber untuk angka ini. Cek dulu sebelum dipakai',

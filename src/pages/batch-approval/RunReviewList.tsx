@@ -108,6 +108,8 @@ export function RunReviewList({ review, pending, isSubmitting, onSubmit, onAnswe
             <PendingApprovalRow
               key={approval.id}
               approval={approval}
+              runId={review.runId}
+              agentId={review.agentId}
               values={answers.valuesFor(approval)}
               chosenActionId={answers.chosenActionFor(approval)}
               actionPair={actionPair ? [actionPair[0].id, actionPair[1].id] : null}

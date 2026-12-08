@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import type { RunProvenance } from '@/api/runProvenanceTypes'
 import { AnswerFiguresNote, AnswerWithFigures, formatFactValue } from './AnswerFigures'
 
@@ -66,6 +67,43 @@ describe('AnswerWithFigures', () => {
     render(<p>{<AnswerWithFigures text={text} provenance={mismatch} />}</p>)
     fireEvent.click(screen.getByRole('button', { name: /17/ }))
     expect(screen.getByRole('dialog')).toHaveTextContent('not the value of the source')
+  })
+})
+
+describe('the link from a source to its step on the canvas', () => {
+  it('opens the step the figure was read in, on the Nodes tab of the agent', () => {
+    render(
+      <MemoryRouter>
+        <p>
+          <AnswerWithFigures text={text} provenance={provenance} agentId="crm agent" />
+        </p>
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /245\.5 million, has a source/ }))
+    const link = screen.getByRole('link', { name: 'Open the step on the canvas' })
+    expect(link).toHaveAttribute('href', '/agents/crm%20agent/steps?tab=nodes&node=totals')
+  })
+
+  it('has no link without an agent, and none for a fact that names no step', () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <p>
+          <AnswerWithFigures text={text} provenance={provenance} />
+        </p>
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /245\.5 million/ }))
+    expect(screen.queryByRole('link')).toBeNull()
+
+    const withoutStep: RunProvenance = { ...provenance, facts: [{ ...provenance.facts[0], source: { ...provenance.facts[0].source, node: null } }] }
+    rerender(
+      <MemoryRouter>
+        <p>
+          <AnswerWithFigures text={text} provenance={withoutStep} agentId="crm" />
+        </p>
+      </MemoryRouter>,
+    )
+    expect(screen.queryByRole('link')).toBeNull()
   })
 })
 

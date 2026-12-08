@@ -61,6 +61,17 @@ describe('NodesView', () => {
     expect(within(toolbar).getByRole('button', { name: 'Undo' })).toBeDisabled()
   })
 
+  it('selects the step it was asked to open once the graph has loaded, and ignores one that is not there', async () => {
+    const { unmount } = render(<NodesView agent={readStoredAgent(agentId)} openNodeId="write_message" />)
+    const inspector = await screen.findByTestId('node-inspector', {}, { timeout: 8000 })
+    expect(inspector).toHaveTextContent(/Write a short message/)
+    unmount()
+
+    render(<NodesView agent={readStoredAgent(agentId)} openNodeId="no_such_step" />)
+    await waitFor(() => expect(within(screen.getByTestId('node-canvas')).getByTestId('node-write_message')).toBeInTheDocument(), { timeout: 8000 })
+    expect(screen.queryByTestId('node-inspector')).not.toBeInTheDocument()
+  }, 20_000)
+
   it('opens the Add node palette with the offered kinds', async () => {
     render(<NodesView agent={readStoredAgent(agentId)} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Add node' }))

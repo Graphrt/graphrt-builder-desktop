@@ -1863,3 +1863,54 @@ async fn a_change_sends_the_instruction_first_and_never_the_document_or_file_nam
     assert!(revision.starts_with("Make the messages shorter and echo a note"), "{revision}");
     assert!(!revision.contains("graph:") && !revision.contains("nodes:"), "no document: {revision}");
 }
+
+const FIGURES_REQUEST: &str = "Every week I send the sales manager a short summary of the CRM deals: how many we won, \
+their total value and the win rate.";
+
+#[test]
+fn a_job_that_reports_figures_gets_the_sources_guide_and_its_example_and_other_jobs_do_not() {
+    let choice = ModelChoice { provider: ModelProvider::Openai, name: "gpt-4o-mini".into() };
+    let figures = build_prompt(&choice, &[], FIGURES_REQUEST);
+    let plain = build_prompt(&choice, &[], "Write a polite reply to a complaint");
+    let news = build_prompt(&choice, &[], "Send me a summary of the news every morning");
+
+    let has_nodes = flow::has_fact_set_node();
+    assert!(has_nodes, "the app's graphrt has fact-set (graphrt-core feature `fact-set`)");
+    for needle in [
+        "gets a source for every figure",
+        "# Example: a summary of figures, each with its source",
+        "`fact-set` - figures with ids and sources",
+        "cite: { facts: [<fact-set id>, facts]",
+    ] {
+        assert!(figures.contains(needle), "missing {needle}");
+    }
+    for prompt in [&plain, &news] {
+        assert!(!prompt.contains("gets a source for every figure"), "{prompt}");
+        assert!(!prompt.contains("# Example: a summary of figures"), "{prompt}");
+    }
+    // The format guide itself lists the node for every job (it is a node of this graphrt), the guide and example only for figures.
+    assert!(plain.contains("`fact-set` - figures with ids and sources"));
+}
+
+#[tokio::test]
+async fn a_figures_job_is_built_with_facts_and_cited_figures_and_the_draft_is_accepted_as_it_is() {
+    let db = test_database();
+    let (mock, builder) = mock_builder(&[fenced_reply("Weekly Deals Summary", FIGURES_WITH_SOURCES)]);
+
+    let agent =
+        build_agent_with_model(&db, &builder, request(FIGURES_REQUEST, Some(AgentKind::Task)), &|_| {}).await.unwrap();
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1, "no repair round");
+    let system_prompt = message_text(&requests[0], 0);
+    assert!(system_prompt.contains("put `[[id]]` right after each figure"), "{system_prompt}");
+    let document: serde_json::Value = serde_saphyr::from_str(&agent.flow_yaml).unwrap();
+    let node =
+        |id: &str| document["graph"]["nodes"].as_array().unwrap().iter().find(|node| node["id"] == id).unwrap().clone();
+    assert_eq!(node("facts")["type"], "fact-set");
+    assert_eq!(node("write")["grounding"]["cite"]["facts"], serde_json::json!(["facts", "facts"]));
+    let checked = validate_draft(&agent.flow_yaml, &builder, &no_trust());
+    assert!(checked.is_ok(), "{checked:?}");
+}
+
+const FIGURES_WITH_SOURCES: &str = include_str!("../../fixtures/flows/figures_with_sources.yaml");

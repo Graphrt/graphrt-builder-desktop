@@ -102,3 +102,31 @@ async fn a_run_without_facts_has_no_provenance() {
     wait_for_status(&harness.sink, &run.id, RunStatus::Succeeded).await;
     assert_eq!(get_run_provenance(&harness.db, &run.id, "We won 3 deals.").unwrap(), None);
 }
+
+#[tokio::test]
+async fn the_example_the_builder_shows_runs_and_keeps_a_source_for_every_cited_figure() {
+    const EXAMPLE_FIGURES_WITH_SOURCES: &str = include_str!("../../../fixtures/flows/figures_with_sources.yaml");
+    let harness = harness_with_answers(&["We won 3 deals [[won_count]] worth 245.5 million [[won_value]] in 2026."]);
+    let agent = create_agent(&harness.db, EXAMPLE_FIGURES_WITH_SOURCES);
+    let mut inputs = deals();
+    inputs["week"] = json!("2026-W49");
+    let run = harness.runs.start_run(&agent.id, RunTrigger::Manual, inputs).await.unwrap();
+    wait_for_status(&harness.sink, &run.id, RunStatus::Succeeded).await;
+
+    let stored = harness.db.get_run(&run.id).unwrap();
+    let summary =
+        stored.outputs.as_ref().and_then(|outputs| outputs["summary"].as_str()).unwrap_or_default().to_owned();
+    // The text without markers, then one source line per cited fact.
+    assert!(summary.starts_with("We won 3 deals worth 245.5 million in 2026."), "{summary}");
+    assert!(summary.contains("Sources:") && summary.contains("won_count"), "{summary}");
+    assert_eq!(stored.outputs.as_ref().map(|outputs| outputs["sourced"].clone()), Some(json!(true)));
+
+    let provenance = get_run_provenance(&harness.db, &run.id, &summary).unwrap().expect("the run kept its facts");
+    let sourced: Vec<&str> = provenance.sourced.iter().map(|figure| figure.number.as_str()).collect();
+    // The source lines under the text repeat the value of each cited fact: they are sourced too.
+    assert_eq!(sourced, ["3", "245.5 million", "245500000"]);
+    assert!(provenance.unsourced.is_empty(), "{:?}", provenance.unsourced);
+    let value = provenance.facts.iter().find(|fact| fact.id == "won_value").expect("the fact behind 245.5 million");
+    assert_eq!(value.source.node.as_deref(), Some("totals"));
+    assert_eq!(value.source.query.as_deref(), Some("sum of value where stage is won"));
+}

@@ -27,6 +27,7 @@ use super::*;
 
 mod config_split;
 mod data_source;
+mod figures;
 mod language;
 mod report;
 use crate::engine::{RunEventPayload, RunEventSink, RunManager};
@@ -290,6 +291,21 @@ fn eval_setup(model_name: &str) -> EvalSetup {
             model: registry.get("openai").unwrap(),
             choice: ModelChoice { provider: ModelProvider::Openai, name: model_name.to_owned() },
             available_providers: vec!["openai".into()],
+        };
+        return EvalSetup { builder, credentials, ollama_base_url: NO_OLLAMA.to_owned(), azure: None, bedrock: None };
+    }
+    if env_or("GRAPHRT_EVAL_PROVIDER", "ollama") == "anthropic" {
+        // `ANTHROPIC_API_KEY`, and `ANTHROPIC_WORKSPACE_ID` when the key is not tied to one workspace (the
+        // registry sends it as the `anthropic-workspace-id` header); kept in memory only.
+        let api_key =
+            std::env::var("ANTHROPIC_API_KEY").expect("set ANTHROPIC_API_KEY for GRAPHRT_EVAL_PROVIDER=anthropic");
+        credentials.set_api_key(ModelProvider::Anthropic, api_key.trim()).unwrap();
+        let registry =
+            crate::credentials::build_model_registry(&credentials, &Database::open_in_memory().unwrap()).unwrap();
+        let builder = BuilderModel {
+            model: registry.get("anthropic").unwrap(),
+            choice: ModelChoice { provider: ModelProvider::Anthropic, name: model_name.to_owned() },
+            available_providers: vec!["anthropic".into()],
         };
         return EvalSetup { builder, credentials, ollama_base_url: NO_OLLAMA.to_owned(), azure: None, bedrock: None };
     }

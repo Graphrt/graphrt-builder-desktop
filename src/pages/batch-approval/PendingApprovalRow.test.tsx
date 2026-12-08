@@ -39,6 +39,8 @@ describe('data inside an approval question', () => {
       <ul>
         <PendingApprovalRow
           approval={invoiceApproval}
+          runId="run-1"
+          agentId="invoices"
           values={{}}
           chosenActionId="create"
           actionPair={['create', 'cancel']}

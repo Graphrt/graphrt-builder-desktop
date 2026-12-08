@@ -145,6 +145,7 @@ on_fail: error                           # stop the run on an issue; or output
 ```
 
 <!-- rule-check -->
+<!-- fact-set -->
 `list-operator` - outputs `result`, `first_record`:
 ```yaml
 variable: [find, json, results]

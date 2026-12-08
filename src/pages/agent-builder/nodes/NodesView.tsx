@@ -51,6 +51,8 @@ export interface NodesPluginRequirement {
 
 export interface NodesViewProps {
   agent: Agent
+  /** A step to select and bring into view once the graph has loaded (ignored when the graph has no such step). */
+  openNodeId?: string | null
   /** After a save added a version: reload the agent, its steps and the chat. */
   onGraphSaved?: (result: SaveGraphResult) => void
   /** The run to show on the canvas first; otherwise a test still going, or the next one started. */
@@ -120,6 +122,7 @@ export function toPluginStatuses(requirements: NodesPluginRequirement[]): Record
  */
 export function NodesView({
   agent,
+  openNodeId = null,
   onGraphSaved,
   runId = null,
   pluginRequirements,
@@ -148,6 +151,22 @@ export function NodesView({
     },
     [setSelectedNodeIds, centerNode],
   )
+  // "Open the step on the canvas": select the requested step as soon as the graph has it. The canvas
+  // reports its own (empty) selection while it mounts and may clear ours, so the request is repeated
+  // (a few times at most) until the step stays selected; after that the person's own selection rules.
+  const openAttempts = useRef(0)
+  const isOpenSettled = useRef(false)
+  const requestedNodeExists = openNodeId !== null && (controller.graph?.nodes.some((node) => node.id === openNodeId) ?? false)
+  useEffect(() => {
+    if (!openNodeId || !requestedNodeExists || isOpenSettled.current) return
+    if (selectedNodeIds.length === 1 && selectedNodeIds[0] === openNodeId) {
+      isOpenSettled.current = true
+      return
+    }
+    if (openAttempts.current >= 5) return
+    openAttempts.current += 1
+    showNode(openNodeId)
+  }, [openNodeId, requestedNodeExists, selectedNodeIds, showNode])
   const [requestedSection, setRequestedSection] = useState<InspectorSectionRequest | null>(null)
   /** Opens part of the inspector for `nodeId` ("Change action", a field with a problem). */
   const requestInspectorSection = useCallback(
