@@ -648,7 +648,8 @@ async fn what_the_router_cannot_do_becomes_a_reason_the_screen_words_never_a_raw
         (router_error(503, "payments_not_configured"), TopUpOutcome::Unavailable),
         (router_error(403, "owner_required"), TopUpOutcome::NotOwner),
         (router_error(404, "team_not_found"), TopUpOutcome::NotOwner),
-        (router_error(401, "invalid_token"), TopUpOutcome::SignInNeeded),
+        // The stored test token is no account token: the router says a top up needs one.
+        (router_error(401, "invalid_token"), TopUpOutcome::AccountNeeded),
         (router_error(400, "invalid_request"), TopUpOutcome::AmountTooLow { minimum_idr: 50_000 }),
         (with_reason("amount_too_small"), TopUpOutcome::AmountTooLow { minimum_idr: 50_000 }),
         (with_reason("amount_out_of_range"), TopUpOutcome::AmountOutOfRange),
@@ -729,4 +730,69 @@ async fn an_amount_under_the_minimum_never_reaches_the_router_and_an_unsafe_page
         let server = FakeServer::start(move |_| topup_ok(json!({"payment_url": page.clone()}))).await;
         assert!(topup::create(&topup_config(&server, None).await, TOKEN, 50_000).await.is_err(), "{bad}");
     }
+}
+
+/// The answers of the production router to a top up, with the token a Graphrt Studio server gets from its team
+/// server for the owner who asks (an account token), and with the team's service token (which must not be used).
+#[tokio::test]
+async fn a_top_up_with_an_account_token_gets_what_the_router_answers_and_a_service_token_is_told_apart() {
+    let server = FakeServer::start(|request| {
+        let bearer = request.header("authorization").unwrap_or_default().to_owned();
+        let body = request.json();
+        let team_ok = body["wallet"] == "team" && body["team_id"] == "ws_core";
+        if !bearer.starts_with("Bearer gca1.") {
+            return FakeResponse::json(
+                401,
+                &json!({"error": {"code": "invalid_token", "type": "authentication_error",
+                    "message": "invalid_token: top up needs a signed in account token, not a service token or an API key"}}),
+            );
+        }
+        match (team_ok, bearer.as_str()) {
+            (false, _) => router_error(400, "invalid_request"),
+            (true, "Bearer gca1.operator.mac") => FakeResponse::json(
+                403,
+                &json!({"error": {"code": "owner_required", "type": "permission_error", "message": "owner_required: only an owner tops up the team"}}),
+            ),
+            (true, "Bearer gca1.unpaid.mac") => router_error(503, "payments_not_configured"),
+            (true, _) => FakeResponse::json(
+                201,
+                &json!({"topup_id": "tu_1", "status": "pending", "amount_idr": 50_000, "fee_idr": 0, "total_idr": 50_000,
+                    "payment_url": "https://pay.test/checkout/tu_1"}),
+            ),
+        }
+    })
+    .await;
+    let config = topup_config(&server, Some("ws_core")).await;
+    // The owner's access token: a payment session whose page the member's browser opens.
+    let Created::Session(session) = topup::create_with_token(&config, "gca1.owner.mac", 50_000).await.unwrap() else {
+        panic!("a session")
+    };
+    assert_eq!(session.payment_url, "https://pay.test/checkout/tu_1");
+    assert!(
+        matches!(session.into_opened(), TopUpOutcome::Opened { ref payment_url, .. } if payment_url.ends_with("tu_1"))
+    );
+    // Not an owner, and a gateway that is not switched on yet.
+    assert_eq!(
+        topup::create_with_token(&config, "gca1.operator.mac", 50_000).await.unwrap(),
+        Created::Refused(TopUpOutcome::NotOwner)
+    );
+    assert_eq!(
+        topup::create_with_token(&config, "gca1.unpaid.mac", 50_000).await.unwrap(),
+        Created::Refused(TopUpOutcome::Unavailable)
+    );
+    // The team's service token is refused by the router and said so: not "your sign in ended".
+    assert_eq!(
+        topup::create_with_token(&config, TOKEN, 50_000).await.unwrap(),
+        Created::Refused(TopUpOutcome::AccountNeeded)
+    );
+    // An account token the router no longer accepts is a sign in that ended.
+    let ended = FakeServer::start(|_| router_error(401, "invalid_token")).await;
+    assert_eq!(
+        topup::create_with_token(&topup_config(&ended, Some("ws_core")).await, "gca1.old.mac", 50_000).await.unwrap(),
+        Created::Refused(TopUpOutcome::SignInNeeded)
+    );
+    // The token is sent in the one request and the body never carries it.
+    let sent = server.requests_to("/v1/topups");
+    assert!(sent.iter().all(|request| !request.body_text().contains("gca1.")));
+    assert!(sent.iter().all(|request| request.header("idempotency-key").is_some()));
 }

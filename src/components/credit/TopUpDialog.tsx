@@ -41,6 +41,8 @@ function reasonFor(outcome: Exclude<TopUpOutcome, { status: 'opened' }>): string
       return t.topUpMinimum(formatCredits(outcome.minimumIdr))
     case 'sign_in_needed':
       return t.topUpSignInNeeded
+    case 'account_needed':
+      return t.topUpAccountNeeded
     case 'amount_out_of_range':
       return t.topUpAmountOutOfRange
     case 'gateway_rejected':

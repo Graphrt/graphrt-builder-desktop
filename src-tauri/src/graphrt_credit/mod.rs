@@ -60,7 +60,8 @@ pub const ENV_USER_ID: &str = "GRAPHRT_ROUTER_USER_ID";
 /// from collab, so owner headers other than the team are not sent with it.
 const ACCOUNT_TOKEN_PREFIX: &str = "gca1.";
 
-fn is_account_token(token: &str) -> bool {
+/// Whether `token` is a signed in account's access token (`gca1.`), as opposed to a service token or an API key.
+pub fn is_account_token(token: &str) -> bool {
     token.starts_with(ACCOUNT_TOKEN_PREFIX)
 }
 

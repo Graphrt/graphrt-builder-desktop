@@ -66,6 +66,7 @@ export type TopUpOutcome =
   | { status: 'amount_too_low'; minimumIdr: number }
   | { status: 'amount_out_of_range' }
   | { status: 'sign_in_needed' }
+  | { status: 'account_needed' }
   /** Too many tries or the payment service is busy; `retryAfterSecs` is the router's `Retry-After` when it gave one. */
   | { status: 'busy'; retryAfterSecs: number | null }
   | { status: 'gateway_rejected' }
