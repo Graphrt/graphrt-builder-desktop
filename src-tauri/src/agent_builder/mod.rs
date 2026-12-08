@@ -148,6 +148,7 @@ mod saved_files;
 mod schedule_change;
 #[cfg(test)]
 mod scope_tests;
+mod served_log;
 mod shape;
 mod sql_always_true;
 mod sql_bind;
@@ -387,6 +388,8 @@ fn resolve_builder_model(db: &Database, credentials: &CredentialStore) -> AppRes
         .get(provider_name)
         .map_err(|error| AppError::Model(format!("the {provider_name} model is not available: {error}")))?;
     let available_providers = registry.names().map(str::to_owned).collect();
+    // One conversation for the router: the draft and every repair of this build or revision.
+    let model = crate::graphrt_credit::SessionModel::new_conversation(model);
     Ok(BuilderModel { model, choice, available_providers })
 }
 
@@ -1987,6 +1990,7 @@ async fn ask_model(
             Ok(response) => {
                 send_preview(watcher.preview());
                 log::debug!("builder model reply ({} chars):\n{}", response.text.len(), response.text);
+                log::info!("{}", served_log::line(&response));
                 written.push_str(&response.text);
                 // Stopped at the output limit, not at the end of what it had to say: ask for the rest only (the
                 // document is not written again; the repair rounds would pay for all of it a second time).
