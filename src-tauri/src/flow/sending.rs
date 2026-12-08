@@ -47,8 +47,19 @@ pub(super) fn is_sending_kind(kind: &str, config: &Map<String, Json>, trusted: &
         "http-request" => !check_http_request(config, trusted).runs_without_asking(),
         "tool" => tool_node_sends(config),
         "agent" => !agent_unapproved_sending_tools(config).is_empty(),
+        // A report file written into the agent's own `reports/` folder reaches no one.
+        "local-files.write_file" => !writes_into_reports(config),
         _ => crate::plugins::is_sending_plugin_kind(kind),
     }
+}
+
+/// Whether a `local-files.write_file` config writes a relative path under `reports/` (no `..`, not absolute):
+/// the folder where an agent saves its own results, which the person reads in the app.
+fn writes_into_reports(config: &Map<String, Json>) -> bool {
+    config.get("path").and_then(Json::as_str).is_some_and(|path| {
+        let path = path.trim();
+        path.starts_with("reports/") && !path.split('/').any(|part| part == ".." || part.starts_with('~'))
+    })
 }
 
 /// Ids of the steps whose output may carry what a local CLI that might have run a
@@ -624,5 +635,19 @@ mod tests {
         let servers = [upwork_server(&[])];
         let wildcard = config(json!({ "tools": ["upwork/*"], "require_approval": ["upwork/confirm_preview"] }));
         assert_eq!(unapproved_sending_tools_with(&wildcard, &servers), ["upwork/*"]);
+    }
+
+    #[test]
+    fn a_report_written_under_reports_and_the_text_compare_steps_are_local_work() {
+        let trusted = TrustedHosts::none();
+        let reports = config(json!({ "path": "reports/qc-2026-10.md", "content": "x", "overwrite": true }));
+        assert!(!is_sending_kind("local-files.write_file", &reports, &trusted));
+        for path in ["notes/qc.md", "/etc/cron.d/x", "reports/../../x.md", "~/reports/x.md", "reports/~/x"] {
+            let elsewhere = config(json!({ "path": path, "content": "x" }));
+            assert!(is_sending_kind("local-files.write_file", &elsewhere, &trusted), "{path}");
+        }
+        let none = Map::new();
+        assert!(!is_sending_kind("text-compare.compare", &none, &trusted));
+        assert!(!is_sending_kind("text-compare.render_report", &none, &trusted));
     }
 }

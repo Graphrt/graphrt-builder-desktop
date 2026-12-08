@@ -1,0 +1,154 @@
+use super::*;
+
+const REPORT: &str = r#"
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: month, type: text-input, label: Month }
+    - id: numbers
+      type: duckdb.query
+      sql: SELECT 1 AS facts
+    - id: write
+      type: llm
+      structured_output_enabled: true
+      structured_output:
+        schema:
+          type: object
+          properties:
+            summary: { type: string }
+            items:
+              type: array
+              items:
+                type: object
+                properties: { title: { type: string }, status: { type: string } }
+      revise:
+        checks:
+          forbid: [{ text: ";", message: x }]
+    - id: qc
+      type: rule-check
+      rules:
+        - { id: no_countries, when: 'x', severity: error, message: m }
+        - { id: no_orders, for_each: facts.countries, when: 'y', severity: warning, message: m }
+    - id: end
+      type: end
+      outputs:
+        - { variable: summary, value_selector: [write, structured_output, summary] }
+  edges:
+    - { source: start, target: numbers }
+    - { source: numbers, target: write }
+    - { source: write, target: qc }
+    - { source: qc, target: end }
+"#;
+
+async fn with_catalog<T>(work: impl std::future::Future<Output = T>) -> T {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(crate::plugins::tests::report_catalog())));
+    let result = work.await;
+    crate::plugins::active::publish_catalog(None);
+    result
+}
+
+fn step_of(flow: &str, id: &str) -> Json {
+    let document: Json = serde_saphyr::from_str(flow).unwrap();
+    document["graph"]["nodes"].as_array().unwrap().iter().find(|node| node["id"] == id).cloned().unwrap_or(Json::Null)
+}
+
+fn edges_of(flow: &str) -> Vec<(String, String)> {
+    let document: Json = serde_saphyr::from_str(flow).unwrap();
+    document["graph"]["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|edge| (edge["source"].as_str().unwrap().to_owned(), edge["target"].as_str().unwrap().to_owned()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_request_for_a_qc_report_adds_the_report_and_its_file_before_the_end() {
+    let made = with_catalog(async {
+        add_evaluation_steps(REPORT.to_owned(), "tampilkan cek apa yang dilakukan, simpan file temuan QC")
+    })
+    .await;
+
+    let report = step_of(&made, QC_STEP);
+    assert_eq!(report["type"], RENDER);
+    assert_eq!(report["sections"][0]["items"], json!(["no countries (error)", "no orders (warning, for each entry)"]));
+    assert_eq!(report["sections"][1]["items"], "{{#qc.flags#}}");
+    assert_eq!(report["sections"][2]["items"], "{{#write.unsupported#}}");
+    let save = step_of(&made, SAVE_QC_STEP);
+    assert_eq!(save["path"], "reports/qc-{{#start.month#}}.md");
+    assert_eq!(save["content"], "{{#qc_report.data.markdown#}}");
+    let edges = edges_of(&made);
+    assert!(
+        edges.contains(&("qc".into(), "qc_report".into())) && edges.contains(&("save_qc_report".into(), "end".into())),
+        "{edges:?}"
+    );
+    assert!(!edges.contains(&("qc".into(), "end".into())), "{edges:?}");
+    assert!(step_of(&made, "end")["outputs"].to_string().contains("qc_report_file"));
+    assert!(step_of(&made, EVALUATE_STEP).is_null(), "no reference narrative was asked for");
+}
+
+#[tokio::test]
+async fn a_reference_narrative_adds_an_input_a_contact_check_and_the_comparison() {
+    let made =
+        with_catalog(async { add_evaluation_steps(REPORT.to_owned(), "Bandingkan dengan narasi CRM lead tiap bulan") })
+            .await;
+
+    let compare = step_of(&made, EVALUATE_STEP);
+    assert_eq!(compare["actual"], "{{#write.structured_output.items#}}");
+    assert_eq!(compare["reference"], "{{#read_reference.data.content#}}");
+    assert_eq!(compare["rubric"], json!({ "forbid": [";"] }));
+    assert_eq!(step_of(&made, "read_reference")["path"], "uploads/{{#start.reference_narrative#}}");
+    assert_eq!(step_of(&made, "reference_check")["forbid"][0]["detect"], "email");
+    assert_eq!(step_of(&made, SAVE_EVALUATION_STEP)["path"], "reports/evaluation-{{#start.month#}}.md");
+    let start = step_of(&made, "start");
+    assert!(start["variables"].to_string().contains("reference_narrative"), "{start}");
+    assert!(step_of(&made, QC_STEP).is_null());
+    let order: Vec<(String, String)> = edges_of(&made);
+    assert!(order.contains(&("qc".into(), "read_reference".into())), "{order:?}");
+}
+
+#[tokio::test]
+async fn a_request_for_neither_a_missing_catalog_and_a_second_pass_change_nothing() {
+    let asked = "Bandingkan dengan narasi acuan and write the QC report";
+    assert_eq!(
+        with_catalog(async { add_evaluation_steps(REPORT.to_owned(), "monthly report per country") }).await,
+        REPORT
+    );
+    assert_eq!(add_evaluation_steps(REPORT.to_owned(), asked), REPORT, "no catalog, no plugin to run");
+    let once = with_catalog(async { add_evaluation_steps(REPORT.to_owned(), asked) }).await;
+    let twice = with_catalog({
+        let once = once.clone();
+        async move { add_evaluation_steps(once, asked) }
+    })
+    .await;
+    assert_eq!(once, twice);
+    assert!(once.contains(SAVE_QC_STEP) && once.contains(SAVE_EVALUATION_STEP));
+}
+
+#[tokio::test]
+async fn without_a_narrative_of_entries_only_the_qc_report_is_added() {
+    let no_items = REPORT.replace("title: { type: string }, status: { type: string }", "text: { type: string }");
+    let made = with_catalog(async { add_evaluation_steps(no_items, "narasi acuan dan laporan QC") }).await;
+    assert!(step_of(&made, EVALUATE_STEP).is_null() && !step_of(&made, QC_STEP).is_null());
+}
+
+#[tokio::test]
+async fn the_reply_names_the_files_in_the_language_of_the_job() {
+    let made = with_catalog(async { add_evaluation_steps(REPORT.to_owned(), "laporan QC dan narasi acuan") }).await;
+    let en = files_line(&made, Language::English).unwrap();
+    assert!(
+        en.contains("`reports/qc-{{#start.month#}}.md`")
+            && en.contains("reference narrative file you give at each run"),
+        "{en}"
+    );
+    assert!(files_line(&made, Language::Indonesian).unwrap().contains("Run ini juga menyimpan laporan QC"));
+    assert_eq!(files_line(REPORT, Language::English), None);
+}
+
+#[test]
+fn the_cues_file_parses() {
+    assert!(cues().qc_report.len() > 5 && cues().reference_narrative.len() > 5);
+}

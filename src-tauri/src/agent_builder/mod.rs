@@ -78,6 +78,7 @@ mod eval8_sql_tests;
 mod eval8_stuck_tests;
 #[cfg(test)]
 mod eval9_tests;
+mod eval_steps;
 mod example_inputs;
 mod extract;
 mod file_inputs;
@@ -558,6 +559,11 @@ pub(crate) async fn build_agent_in(
     // The person sees which checks the agent runs before it writes, without opening the document.
     let explanation =
         match qc_pack::checks_line(&agent.flow_yaml, language::text_language(description).unwrap_or(language)) {
+            Some(line) => format!("{} {line}", as_sentence(&explanation)),
+            None => explanation,
+        };
+    let explanation =
+        match eval_steps::files_line(&agent.flow_yaml, language::text_language(description).unwrap_or(language)) {
             Some(line) => format!("{} {line}", as_sentence(&explanation)),
             None => explanation,
         };
@@ -1239,6 +1245,8 @@ async fn draft_until_valid(
         let flow_yaml = text_fit::add_word_limit(flow_yaml, files, language::text_language(job).unwrap_or(language));
         // A table of a wide file is limited to the columns its SQL reads (the duckdb plugin's allowlist).
         let flow_yaml = keep_columns::add_keep_columns(flow_yaml, files);
+        // A QC report file and the comparison with a reference narrative, when the request asks for them.
+        let flow_yaml = eval_steps::add_evaluation_steps(flow_yaml, job);
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
         let flow_yaml = shape::tidy(flow_yaml);
         // Steps the model left untitled get a title in the job's language, not the app's English one.

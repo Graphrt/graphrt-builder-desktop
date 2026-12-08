@@ -106,7 +106,13 @@ const SENDING_WORDS: &[&str] = &[
 /// not start with a reading verb but that reach no one: `duckdb.query` runs read-only SQL
 /// over the agent's files, `pptx-template.fill` writes a new deck into the agent's own
 /// output folder. A report made from the person's files needs no approval for them.
-const LOCAL_WORK_KINDS: &[&str] = &["duckdb.query", "pptx-template.fill"];
+const LOCAL_WORK_KINDS: &[&str] = &[
+    "duckdb.query",
+    "pptx-template.fill",
+    // texts in, numbers and Markdown out: no network, no files
+    "text-compare.compare",
+    "text-compare.render_report",
+];
 
 /// Whether a plugin node kind (`whatsapp-api.send_text`) sends or changes
 /// something. Kinds without a `plugin.` prefix are not plugin kinds.
