@@ -15,6 +15,7 @@ use crate::desktop::app_settings::AppSettings;
 use crate::error::{AppError, AppResult};
 use crate::flow::{self, TrustedHosts};
 use crate::plugins::run_env::RunPluginEnv;
+use crate::recordings::instrument::RecordingPlan;
 use crate::storage::models::Agent;
 use crate::storage::Database;
 
@@ -50,6 +51,23 @@ pub(super) fn build_engine(
     model_source: &dyn ModelRegistrySource,
     tools: ToolRegistry,
 ) -> AppResult<Engine> {
+    build_engine_recorded(flow_yaml, scope, credentials, db, model_source, tools, None)
+}
+
+/// [`build_engine`] for a run that is recorded or replayed (`recordings`): its nodes, models and
+/// tools go through the recording. A replay needs no key for the providers the recording used.
+///
+/// # Errors
+/// As [`build_engine`].
+pub(super) fn build_engine_recorded(
+    flow_yaml: &str,
+    scope: &RunScope<'_>,
+    credentials: &CredentialStore,
+    db: &Database,
+    model_source: &dyn ModelRegistrySource,
+    tools: ToolRegistry,
+    recording: Option<&RecordingPlan>,
+) -> AppResult<Engine> {
     let RunScope { agent_id, trusted_hosts, files, plugin_env } = *scope;
     // Plugin tools the owner lets run without asking (the plugin page) do not pause the run.
     let flow_yaml = &crate::agent_graph::auto_approve::with_auto_approved(flow_yaml)?;
@@ -64,7 +82,7 @@ pub(super) fn build_engine(
         Some(env) => crate::plugins::run_env::run_plugins(env)?,
         None => None,
     };
-    let registry = match run_plugins {
+    let mut registry = match run_plugins {
         Some(run_plugins) => {
             for (provider, runtime) in run_plugins.tools.providers() {
                 tools.add(provider, runtime.clone());
@@ -73,13 +91,20 @@ pub(super) fn build_engine(
         }
         None => flow::node_registry(),
     };
+    if let Some(plan) = recording {
+        crate::recordings::instrument::instrument_registry(&mut registry, plan);
+    }
     // File and image tools, only for a workflow that uses them (see `agent_files`).
     let file_wiring = match files {
         Some(access) => access.wire(flow_yaml, &mut tools)?,
         None => FileWiring::default(),
     };
     let summary = flow::summarize_flow(flow_yaml)?;
-    ensure_providers_configured(&summary.model_providers, credentials, db)?;
+    // A replay is served from the recording: it needs no key for the models it was made with.
+    let is_replay = recording.is_some_and(|plan| plan.session.mode() == graphrt_record::Mode::Replay);
+    if !is_replay {
+        ensure_providers_configured(&summary.model_providers, credentials, db)?;
+    }
     let graph = flow::compile_flow_with_secret_env(flow_yaml, &keychain_env_names(&summary, credentials)?, &registry)?;
     ensure_lookups_trusted(&graph, trusted_hosts)?;
     let http_client = graphrt_http::HttpClient::new(egress_policy(&graph, trusted_hosts))
@@ -87,6 +112,13 @@ pub(super) fn build_engine(
     let mut models = model_source.build_registry(credentials, db)?;
     // List prices of the common models, for an agent's spending limit in money.
     super::prices::add_list_prices(&mut models);
+    let (models, tools) = match recording {
+        Some(plan) => {
+            let tools = crate::recordings::instrument::instrument_services(&mut models, &tools, plan);
+            (models, tools)
+        }
+        None => (models, tools),
+    };
     let services = Services::new().with(models).with(http_client).with(tools);
     // Knowledge bases for the `knowledge-retrieval` node (stores open on first search).
     let services = services.with(crate::knowledge::knowledge_service_for_runs(db, credentials)?);

@@ -34,6 +34,7 @@ mod chosen_files;
 mod chunk_buffer;
 mod driver;
 pub(crate) mod helpers;
+mod observed;
 mod preparation;
 pub mod prices;
 pub mod spending;
@@ -120,8 +121,11 @@ pub(crate) fn agent_tools_for(
 use crate::agent_files::{AgentFiles, FileAccess, FileScope};
 use crate::credentials::CredentialStore;
 use crate::error::{AppError, AppResult};
-use crate::flow::TrustedHosts;
+use crate::flow::{self, TrustedHosts};
 use crate::plugins::run_env::RunPluginEnv;
+use crate::recordings::instrument::RecordingPlan;
+pub use crate::recordings::RecordingRequest;
+use crate::recordings::RecordingStore;
 use crate::storage::models::{Run, RunStatus, RunTrigger};
 use crate::storage::Database;
 
@@ -208,6 +212,8 @@ pub struct RunManager {
     chunk_buffer_limits: ChunkBufferLimits,
     /// Wakes the approval expiry task when a run pauses (it may wait on a new deadline).
     approval_wakeup: Arc<tokio::sync::Notify>,
+    /// Where recordings of runs are kept; `None` records and replays nothing (some tests).
+    recordings: Option<Arc<RecordingStore>>,
 }
 
 fn already_finished(run_id: &str, status: RunStatus) -> AppError {
@@ -225,7 +231,28 @@ impl RunManager {
             active_runs: Arc::new(ActiveRuns::default()),
             chunk_buffer_limits: ChunkBufferLimits::default(),
             approval_wakeup: Arc::new(tokio::sync::Notify::new()),
+            recordings: None,
         }
+    }
+
+    /// Gives runs the recordings folder: runs can be recorded and replayed (`crate::recordings`).
+    pub fn with_recordings(mut self, recordings: Arc<RecordingStore>) -> Self {
+        self.recordings = Some(recordings);
+        self
+    }
+
+    /// The model clients of this computer, as a run gets them.
+    ///
+    /// # Errors
+    /// Whatever building the registry reports.
+    pub(crate) fn chat_registry(&self) -> AppResult<graphrt_llm::ModelRegistry> {
+        self.model_source.build_registry(&self.credentials, &self.db)
+    }
+
+    /// The recordings folder, when runs can be recorded.
+    #[cfg(test)]
+    pub(crate) fn recordings(&self) -> Option<&Arc<RecordingStore>> {
+        self.recordings.as_ref()
     }
 
     /// Replaces when buffered `node_chunk` events are stored (tests use tiny limits).
@@ -324,6 +351,8 @@ impl RunManager {
 
     /// The engine of a top-level run of `agent` on `flow_yaml`, its helper agents linked, and
     /// for an imported agent the workflows of its project and the project's budgets.
+    // One argument per thing the engine is made from; grouping them would only move the list.
+    #[allow(clippy::too_many_arguments)]
     fn engine_for(
         &self,
         agent: &crate::storage::models::Agent,
@@ -332,6 +361,7 @@ impl RunManager {
         tools: graphrt_core::tool::ToolRegistry,
         project: Option<&crate::projects::ProjectRun>,
         plugin_env: &RunPluginEnv,
+        recording: Option<&RecordingPlan>,
     ) -> AppResult<graphrt_core::Engine> {
         let files = self.file_access(&agent.id);
         let scope = preparation::RunScope {
@@ -340,8 +370,15 @@ impl RunManager {
             files: files.as_ref(),
             plugin_env: Some(plugin_env),
         };
-        let engine =
-            preparation::build_engine(flow_yaml, &scope, &self.credentials, &self.db, &*self.model_source, tools)?;
+        let engine = preparation::build_engine_recorded(
+            flow_yaml,
+            &scope,
+            &self.credentials,
+            &self.db,
+            &*self.model_source,
+            tools,
+            recording,
+        )?;
         let Some(project) = project else {
             return helpers::link_helper_agents(engine, flow_yaml, &self.engine_dependencies());
         };
@@ -414,6 +451,23 @@ impl RunManager {
         self.start_run_inner(agent_id, trigger, inputs, InputFiles::AttachChosen).await
     }
 
+    /// [`Self::start_run_with_chosen_files`] that also decides about the recording of the run:
+    /// kept (`Record`), or served from the recording of an earlier run (`Replay`: the same
+    /// answers and no model call, on the version of the agent that run used).
+    ///
+    /// # Errors
+    /// As [`Self::start_run_with_chosen_files`], plus `NotFound` for a replay of a run without a
+    /// recording.
+    pub async fn start_run_recorded(
+        &self,
+        agent_id: &str,
+        trigger: RunTrigger,
+        inputs: serde_json::Value,
+        recording: RecordingRequest,
+    ) -> AppResult<Run> {
+        self.start_run_with(agent_id, trigger, inputs, InputFiles::AttachChosen, recording).await
+    }
+
     async fn start_run_inner(
         &self,
         agent_id: &str,
@@ -421,19 +475,78 @@ impl RunManager {
         inputs: serde_json::Value,
         input_files: InputFiles,
     ) -> AppResult<Run> {
+        self.start_run_with(agent_id, trigger, inputs, input_files, RecordingRequest::FollowSetting).await
+    }
+
+    /// The agent, its project, the flow and the version a run starts on: the current ones, or
+    /// for a replay those of the run it replays.
+    fn flow_to_start(
+        &self,
+        agent_id: &str,
+        recording: &RecordingRequest,
+    ) -> AppResult<(crate::storage::models::Agent, Option<crate::projects::ProjectRun>, String, i64)> {
         let agent = self.db.get_agent(agent_id)?;
-        // An imported agent reads its project folder first (a changed file becomes a new version).
-        let (agent, project) = crate::projects::prepare_run(&self.db, agent)?;
+        match recording {
+            RecordingRequest::Replay { source_run_id } => {
+                let source = self.db.get_run(source_run_id)?;
+                if source.agent_id != agent_id {
+                    return Err(AppError::InvalidInput("that recording belongs to another agent".into()));
+                }
+                let flow_yaml = preparation::flow_for_version(&self.db, &agent, source.agent_version)?;
+                let project = crate::projects::run_for_version(&self.db, &agent.id, source.agent_version)?;
+                Ok((agent, project, flow_yaml, source.agent_version))
+            }
+            _ => {
+                // An imported agent reads its project folder first (a changed file becomes a new version).
+                let (agent, project) = crate::projects::prepare_run(&self.db, agent)?;
+                let (flow_yaml, version) = (agent.flow_yaml.clone(), agent.current_version);
+                Ok((agent, project, flow_yaml, version))
+            }
+        }
+    }
+
+    async fn start_run_with(
+        &self,
+        agent_id: &str,
+        trigger: RunTrigger,
+        inputs: serde_json::Value,
+        input_files: InputFiles,
+        recording: RecordingRequest,
+    ) -> AppResult<Run> {
+        let (agent, project, agent_flow, agent_version) = self.flow_to_start(agent_id, &recording)?;
         let tools = self.agent_tools(&agent.id);
         let trusted_hosts = self.db.trusted_lookup_hosts(&agent.id)?;
-        let folders = self.run_folders(&agent.id, &agent.flow_yaml, project.as_ref())?;
+        let folders = self.run_folders(&agent.id, &agent_flow, project.as_ref())?;
         // A template map kept in the document is a file the deck step reads: written to the agent's folder.
         let flow_to_run = match &folders.agent_folder {
-            Some(folder) => crate::deck_map::materialize(&agent.flow_yaml, folder)?,
-            None => agent.flow_yaml.clone(),
+            Some(folder) => crate::deck_map::materialize(&agent_flow, folder)?,
+            None => agent_flow.clone(),
         };
+        // The run's id is its recording's name, so the recording is opened once the run exists;
+        // a replay is served from the recording of the run it replays.
+        let secrets = self.recording_secrets(&agent_flow);
+        let wants_record = match &recording {
+            RecordingRequest::Record => true,
+            RecordingRequest::FollowSetting => crate::recordings::records_runs(&self.db),
+            RecordingRequest::Replay { .. } => false,
+        } && self.recordings.is_some();
+        let replay_plan = match (&recording, &self.recordings) {
+            (RecordingRequest::Replay { source_run_id }, Some(store)) => {
+                Some(RecordingPlan::new(store.begin_replay(source_run_id, secrets.clone())?))
+            }
+            (RecordingRequest::Replay { .. }, None) => {
+                return Err(AppError::InvalidInput("recordings are not available here".into()));
+            }
+            _ => None,
+        };
+        let run_id_for_record = wants_record.then(|| uuid::Uuid::new_v4().to_string());
+        let record_plan = match (&run_id_for_record, &self.recordings) {
+            (Some(run_id), Some(store)) => Some(RecordingPlan::new(store.begin_record(run_id, secrets)?)),
+            _ => None,
+        };
+        let plan = replay_plan.as_ref().or(record_plan.as_ref());
         let engine =
-            self.engine_for(&agent, &flow_to_run, &trusted_hosts, tools, project.as_ref(), &folders.plugin_env)?;
+            self.engine_for(&agent, &flow_to_run, &trusted_hosts, tools, project.as_ref(), &folders.plugin_env, plan)?;
         let mut run_input = RunInput::new();
         // Like `graphrt run`: plugins read paths relative to the workflow's folder. An agent
         // made in the app has its workspace as its project folder.
@@ -457,23 +570,64 @@ impl RunManager {
         let stored_inputs = inputs.clone();
         run_input.inputs = preparation::json_object_to_value_map(inputs, "run inputs")?;
         if input_files == InputFiles::AttachChosen {
-            chosen_files::attach_chosen_files(&agent.flow_yaml, &mut run_input.inputs)?;
+            chosen_files::attach_chosen_files(&agent_flow, &mut run_input.inputs)?;
             // File tools read only the agent's workspace: the chosen files are copied there.
             if let Some(access) = self.file_access(&agent.id) {
-                chosen_files::copy_file_inputs_to_workspace(&access, &agent.flow_yaml, &mut run_input.inputs).await?;
+                chosen_files::copy_file_inputs_to_workspace(&access, &agent_flow, &mut run_input.inputs).await?;
             }
         }
-        run_input.env = preparation::workflow_env(&agent.flow_yaml, &self.credentials)?;
+        run_input.env = preparation::workflow_env(&agent_flow, &self.credentials)?;
 
-        let run = self.db.insert_run(agent_id, agent.current_version, trigger)?;
+        let run = self.db.insert_run(agent_id, agent_version, trigger)?;
+        // A recording is named after its run. The id was chosen before the run existed (the
+        // engine needs the session), so the file is renamed to the run's own id.
+        if let (Some(from), Some(store)) = (&run_id_for_record, &self.recordings) {
+            if let Err(error) = store.link(from, &run.id) {
+                log::warn!("could not name the recording of run {}: {error}", run.id);
+            }
+        }
+        if let (RecordingRequest::Replay { source_run_id }, Some(store)) = (&recording, &self.recordings) {
+            if let Err(error) = store.mark_replay(&run.id, source_run_id) {
+                log::warn!("could not note that run {} replays {source_run_id}: {error}", run.id);
+            }
+        }
         // Kept only to prefill the next run; a failure must not stop this one.
         if let Err(error) = self.db.save_run_inputs(&run.id, &stored_inputs) {
             log::warn!("could not store the inputs of run {}: {error}", run.id);
         }
         self.driver_for(&run).send_status(&run.id, RunStatus::Running);
-        let pause_context = PauseContext::new(&agent.flow_yaml, &trusted_hosts, HashMap::new());
+        let pause_context = PauseContext::new(&agent_flow, &trusted_hosts, HashMap::new());
         self.spawn_driver(&run, engine.run(run_input), pause_context)?;
         Ok(run)
+    }
+
+    /// The recording a resumed run goes on with: a replay is served from its source again, a
+    /// recorded run appends to its file.
+    fn plan_for_resume(&self, run_id: &str, flow_yaml: &str) -> AppResult<Option<RecordingPlan>> {
+        let Some(store) = &self.recordings else { return Ok(None) };
+        let secrets = self.recording_secrets(flow_yaml);
+        if let Some(source) = store.replay_of(run_id) {
+            return Ok(Some(RecordingPlan::new(store.begin_replay(&source, secrets)?)));
+        }
+        if store.has(run_id) {
+            return Ok(Some(RecordingPlan::new(store.begin_append(run_id, secrets)?)));
+        }
+        Ok(None)
+    }
+
+    /// [`Self::recording_secrets`] for the commands.
+    pub(crate) fn recording_secrets_for(&self, flow_yaml: &str) -> Vec<String> {
+        self.recording_secrets(flow_yaml)
+    }
+
+    /// Values of the secrets this computer keeps for the flow, to keep out of a recording.
+    fn recording_secrets(&self, flow_yaml: &str) -> Vec<String> {
+        let Ok(summary) = flow::summarize_flow(flow_yaml) else { return Vec::new() };
+        summary
+            .env
+            .iter()
+            .filter_map(|variable| self.credentials.read_workflow_secret(&variable.name).ok().flatten())
+            .collect()
     }
 
     /// Resumes a paused run. `node_inputs` maps the paused node id to the user's
@@ -501,8 +655,17 @@ impl RunManager {
             Some(folder) => crate::deck_map::materialize(&flow_yaml, folder)?,
             None => flow_yaml.clone(),
         };
-        let engine =
-            self.engine_for(&agent, &flow_to_run, &trusted_hosts, tools, project.as_ref(), &folders.plugin_env)?;
+        // The rest of a recorded run goes into its recording; a replay goes on from its source.
+        let resume_plan = self.plan_for_resume(run_id, &flow_yaml)?;
+        let engine = self.engine_for(
+            &agent,
+            &flow_to_run,
+            &trusted_hosts,
+            tools,
+            project.as_ref(),
+            &folders.plugin_env,
+            resume_plan.as_ref(),
+        )?;
         let snapshot = Snapshot::from_json(&self.db.get_run_snapshot(run_id)?)?;
         // After a restart the allow-list is empty: the files the run started with are readable again.
         if let Ok(Some(stored_inputs)) = self.db.get_run_inputs(run_id) {

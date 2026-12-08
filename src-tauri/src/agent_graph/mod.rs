@@ -22,6 +22,7 @@ mod document;
 pub mod learning;
 pub mod library;
 pub mod model;
+pub mod node_models;
 mod ports;
 pub mod skills;
 #[cfg(test)]

@@ -2,6 +2,7 @@ mod abilities;
 mod approvals;
 mod chosen_file_inputs;
 mod event_storage;
+mod heal;
 mod live_azure_openai;
 mod live_bedrock;
 // Runs a stand-in local-file plugin with `python3` (Linux and macOS runners have it).
@@ -12,6 +13,7 @@ mod pii_guard;
 #[cfg(unix)]
 mod projects;
 mod provenance;
+mod recording;
 mod review_flow;
 mod skills_and_learning;
 mod trusted_lookups;

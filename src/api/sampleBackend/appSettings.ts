@@ -25,6 +25,7 @@ function createInitialSettings(): AppSettings {
     developerMode: false,
     language: null,
     pluginSearchEnabled: true,
+    recordRuns: false,
   }
 }
 

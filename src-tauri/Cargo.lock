@@ -2064,6 +2064,7 @@ dependencies = [
  "graphrt-docgen",
  "graphrt-eval",
  "graphrt-files",
+ "graphrt-heal",
  "graphrt-http",
  "graphrt-image",
  "graphrt-learn",
@@ -2072,6 +2073,7 @@ dependencies = [
  "graphrt-memory",
  "graphrt-plugin",
  "graphrt-rag",
+ "graphrt-record",
  "graphrt-skill",
  "graphrt-ui",
  "iana-time-zone",
@@ -2351,6 +2353,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "graphrt-heal"
+version = "0.12.1"
+source = "git+https://github.com/Graphrt/graphrt?rev=43d557c963a85a36a6c404103f66f3f9066f6745#43d557c963a85a36a6c404103f66f3f9066f6745"
+dependencies = [
+ "futures",
+ "graphrt-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "graphrt-http"
 version = "0.12.1"
 source = "git+https://github.com/Graphrt/graphrt?rev=43d557c963a85a36a6c404103f66f3f9066f6745#43d557c963a85a36a6c404103f66f3f9066f6745"
@@ -2409,6 +2423,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -2482,6 +2497,22 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "graphrt-record"
+version = "0.12.1"
+source = "git+https://github.com/Graphrt/graphrt?rev=43d557c963a85a36a6c404103f66f3f9066f6745#43d557c963a85a36a6c404103f66f3f9066f6745"
+dependencies = [
+ "futures",
+ "graphrt-core",
+ "graphrt-llm",
+ "indexmap 2.14.2",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

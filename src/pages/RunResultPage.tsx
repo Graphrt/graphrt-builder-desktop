@@ -24,6 +24,7 @@ import { RunBudgetCard } from '@/pages/agent-run/RunBudgetCard'
 import { buildRunResultView } from '@/pages/agent-run/runResultSummary'
 import { BuildChatPanel, BuilderReply, RunPanel, RunTitleRow, RunWorkspace, UserChatBubble, runHeaderActionClassNames } from '@/pages/agent-run/RunWorkspace'
 import { StatusPill } from '@/pages/agent-run/StatusPill'
+import { RunToolsCards } from '@/pages/run-tools/RunToolsCards'
 import { RunFeedbackCard } from '@/pages/learning/RunFeedbackCard'
 import { buildRunSidebarAgents, useRunAgent } from '@/pages/agent-run/runAgentSidebar'
 import { summarizeRunInputs } from '@/pages/agent-run/runInputValues'
@@ -233,6 +234,9 @@ export function RunResultPage() {
           <RunTitleRow meta={meta} status={<ResultStatusPill run={resultRun?.summary ?? null} isLoading={isLoading} />} />
           {error && <RunErrorNotice title={messages().agentRun.couldNotLoadThisRun} error={error} />}
           {resultRun && <ResultDetails resultRun={resultRun} />}
+          {resultRun && (resultRun.summary.status === 'succeeded' || resultRun.summary.status === 'failed') && (
+            <RunToolsCards runId={resultRun.summary.runId} agentId={resultRun.summary.agentId} status={resultRun.summary.status === 'succeeded' ? 'done' : 'failed'} />
+          )}
           {!isLoading && !error && !resultRun && <NoTestRunNotice agentId={agentId} />}
           <Link to={routePaths.runs} className="self-start font-medium">
             {messages().agentRun.openTheStepByStepLog}

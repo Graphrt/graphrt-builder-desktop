@@ -4,6 +4,7 @@ import type { RunRecord } from '@/pages/runs/runRecordTypes'
 import { StepProgressList } from '@/pages/agent-run/StepProgressList'
 import { HelperRunsCard } from '@/pages/agent-run/HelperRunsCard'
 import type { HelperRun } from '@/pages/agent-run/runAbilityEvents'
+import { RunToolsCards } from '@/pages/run-tools/RunToolsCards'
 import { RunFeedbackCard } from '@/pages/learning/RunFeedbackCard'
 import type { RunStepView } from '@/pages/agent-run/runSteps'
 import { agentPath, routePaths } from '@/routes'
@@ -63,6 +64,10 @@ export function RunDetailPanel({ run, stepViews, now, helpers = [], nameOf = (ag
       </div>
 
       {run.canRate && run.agentId && <RunFeedbackCard agentId={run.agentId} runId={run.id} className="bg-surface" />}
+
+      {run.canRate && run.agentId && run.place !== 'online' && (run.status === 'done' || run.status === 'failed') && (
+        <RunToolsCards runId={run.id} agentId={run.agentId} status={run.status} failureMessage={run.status === 'failed' ? run.result : undefined} />
+      )}
 
       <div className="flex flex-wrap gap-2">
         {run.followUp && (

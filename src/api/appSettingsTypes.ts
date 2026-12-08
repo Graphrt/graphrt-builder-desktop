@@ -43,6 +43,11 @@ export interface AppSettings {
    * of the request. Off: it matches words on this computer and sends nothing.
    */
   pluginSearchEnabled: boolean
+  /**
+   * Keep a recording of every run, so a run can be played again with no model call, two runs can be
+   * compared and a failed run can be mended. Off: only runs chosen for it are recorded.
+   */
+  recordRuns: boolean
 }
 
 /**
