@@ -23,6 +23,8 @@ pub(super) const MAX_CONTINUATIONS: usize = 2;
 struct Limits {
     default: u32,
     providers: std::collections::BTreeMap<String, u32>,
+    #[serde(default)]
+    after_a_cut: std::collections::BTreeMap<String, u32>,
 }
 
 fn limits() -> &'static Limits {
@@ -30,7 +32,7 @@ fn limits() -> &'static Limits {
     PARSED.get_or_init(|| {
         serde_saphyr::from_str::<Limits>(LIMITS).unwrap_or_else(|error| {
             log::error!("reply_limits.yaml is not valid: {error}");
-            Limits { default: 8192, providers: Default::default() }
+            Limits { default: 8192, providers: Default::default(), after_a_cut: Default::default() }
         })
     })
 }
@@ -39,6 +41,12 @@ fn limits() -> &'static Limits {
 pub(super) fn limit(choice: &ModelChoice) -> u32 {
     let table = limits();
     table.providers.get(choice.provider.registry_name()).copied().unwrap_or(table.default)
+}
+
+/// The limit of the requests that follow a reply of the same call that stopped at [`limit`]: never lower.
+pub(super) fn limit_after_a_cut(choice: &ModelChoice) -> u32 {
+    let raised = limits().after_a_cut.get(choice.provider.registry_name()).copied();
+    raised.unwrap_or(0).max(limit(choice))
 }
 
 #[cfg(test)]

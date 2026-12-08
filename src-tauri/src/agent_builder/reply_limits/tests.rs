@@ -7,12 +7,16 @@ fn choice(provider: ModelProvider) -> ModelChoice {
 
 #[test]
 fn the_limit_follows_the_provider_and_a_workflow_document_always_fits() {
-    assert_eq!(limit(&choice(ModelProvider::Graphrt)), 32000);
+    assert_eq!(limit(&choice(ModelProvider::Graphrt)), 16000, "the router holds back the price of the whole limit");
+    assert_eq!(limit_after_a_cut(&choice(ModelProvider::Graphrt)), 32000);
+    assert_eq!(limit_after_a_cut(&choice(ModelProvider::Openai)), 16384, "a provider with no raise keeps its limit");
     assert_eq!(limit(&choice(ModelProvider::Openai)), 16384);
     assert_eq!(limit(&choice(ModelProvider::Ollama)), 8192, "a provider not listed gets the default");
     // The recorded replies were 20,000 characters (about 5,000 to 7,000 tokens) and a thinking model spent the
     // rest of 8,192 before it ended: every limit is above that, and the default is the old one.
     assert!(limits().providers.values().all(|tokens| *tokens >= 8192));
+    // The router refuses a request above 32,000.
+    assert!(limit_after_a_cut(&choice(ModelProvider::Graphrt)) <= 32000);
 }
 
 #[test]
@@ -56,7 +60,8 @@ async fn a_reply_that_stopped_at_the_limit_is_continued_not_written_again() {
     assert_eq!(reply, format!("{CUT}{rest}"), "the two parts are one reply, and the document is not asked for again");
     let requests = mock.requests();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].max_tokens, Some(32000), "the router may pick a model that thinks");
+    assert_eq!(requests[0].max_tokens, Some(16000), "the first request holds back the price of 16,000 tokens only");
+    assert_eq!(requests[1].max_tokens, Some(32000), "after a cut the rest may be as long as the router allows");
     let second = &requests[1].messages;
     assert_eq!(second.len(), 4, "the request, what was written, and the ask for the rest");
     assert_eq!(second[2].text(), CUT);

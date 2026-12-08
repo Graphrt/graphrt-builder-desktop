@@ -43,6 +43,38 @@ mod tests {
 
     use super::line;
 
+    /// The router's usage chunk and its `x_graphrt` come after the chunk that finishes the reply (round 17 saw its
+    /// harness lose both by reading at the finish): what the app collects has both, and the line says so.
+    #[tokio::test]
+    async fn the_served_by_and_the_usage_that_come_after_the_finish_are_in_the_line() {
+        use graphrt_llm::ChatDelta;
+        let deltas = vec![
+            Ok(ChatDelta::Text("a document".into())),
+            Ok(ChatDelta::Finish(FinishReason::Stop)),
+            Ok(ChatDelta::Served(ServedBy {
+                tier: Some("pro".into()),
+                served_model: Some("claude-opus-5-5".into()),
+                fallback: true,
+                fallback_reason: Some("gemini-3.1-pro-preview:timeout/first token after 60s".into()),
+                ..ServedBy::default()
+            })),
+            Ok(ChatDelta::Usage(graphrt_core::Usage {
+                prompt_tokens: 24_139,
+                completion_tokens: 16_201,
+                cache_read_tokens: 7,
+                ..Default::default()
+            })),
+        ];
+        let stream: graphrt_llm::ChatStream = Box::pin(futures::stream::iter(deltas));
+        let response = graphrt_llm::collect(stream, |_| {}).await.unwrap();
+
+        let line = line(&response);
+        for part in ["24139 prompt tokens", "16201 completion tokens", "7 cache read", "tier pro", "claude-opus-5-5"] {
+            assert!(line.contains(part), "{part} missing from: {line}");
+        }
+        assert!(line.contains("timeout/first token after 60s"), "the reason is whole: {line}");
+    }
+
     fn response(served: Option<ServedBy>) -> ChatResponse {
         let mut response =
             ChatResponse { finish_reason: Some(FinishReason::Length), served, ..ChatResponse::default() };
