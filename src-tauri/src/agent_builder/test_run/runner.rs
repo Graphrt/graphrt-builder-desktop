@@ -27,7 +27,7 @@ const MAX_ERROR_CHARS: usize = 400;
 
 /// How the run ended.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum Ended {
+pub(in crate::agent_builder) enum Ended {
     Succeeded,
     /// A step failed.
     Failed {
@@ -42,7 +42,7 @@ pub(super) enum Ended {
 
 /// What a run gave.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Execution {
+pub(in crate::agent_builder) struct Execution {
     pub ended: Ended,
     /// Step ids in the order they finished well.
     pub succeeded: Vec<String>,
@@ -50,11 +50,43 @@ pub(super) struct Execution {
     pub outputs: IndexMap<String, Json>,
     /// Model calls that were really made (steps that report tokens).
     pub model_calls: u32,
+    /// The files the run wrote to the agent's output folder (name, bytes), read before the work
+    /// folder is removed.
+    pub files: Vec<(String, Vec<u8>)>,
+}
+
+/// Most files, and most bytes of each, kept from the output folder of a run.
+const MAX_OUTPUT_FILES: usize = 20;
+const MAX_OUTPUT_FILE_BYTES: u64 = 25 * 1024 * 1024;
+
+/// The files of `folder` (not its sub folders), in name order, within the limits.
+fn output_files(folder: &Path) -> Vec<(String, Vec<u8>)> {
+    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
+    let mut paths: Vec<_> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && path.metadata().is_ok_and(|meta| meta.len() <= MAX_OUTPUT_FILE_BYTES))
+        .collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .take(MAX_OUTPUT_FILES)
+        .filter_map(|path| {
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            Some((name, std::fs::read(&path).ok()?))
+        })
+        .collect()
 }
 
 impl Execution {
     fn not_run(reason: impl Into<String>) -> Self {
-        Self { ended: Ended::NotRun(reason.into()), succeeded: Vec::new(), outputs: IndexMap::new(), model_calls: 0 }
+        Self {
+            ended: Ended::NotRun(reason.into()),
+            succeeded: Vec::new(),
+            outputs: IndexMap::new(),
+            model_calls: 0,
+            files: Vec::new(),
+        }
     }
 }
 
@@ -73,7 +105,7 @@ impl ModelRegistrySource for FixtureModels {
 }
 
 /// Everything a run of `plan` needs from the app.
-pub(super) struct Setup<'a> {
+pub(in crate::agent_builder) struct Setup<'a> {
     pub db: &'a Database,
     /// The person's own keys and secrets (used in [`Mode::Real`] only).
     pub credentials: &'a CredentialStore,
@@ -85,7 +117,7 @@ pub(super) struct Setup<'a> {
 }
 
 /// Runs `plan`. Never panics and never returns an error: what went wrong is in the result.
-pub(super) async fn execute(plan: &Plan, setup: &Setup<'_>) -> Execution {
+pub(in crate::agent_builder) async fn execute(plan: &Plan, setup: &Setup<'_>) -> Execution {
     match tokio::time::timeout(TIME_LIMIT, run(plan, setup)).await {
         Ok(execution) => execution,
         Err(_) => Execution::not_run("the test took longer than three minutes"),
@@ -162,7 +194,9 @@ async fn run(plan: &Plan, setup: &Setup<'_>) -> Execution {
         .sys(crate::engine::PROJECT_RUN_DIR, root.to_string_lossy().as_ref());
     run_input.inputs = inputs;
     run_input.env = env;
-    collect(engine.run(run_input)).await
+    let mut execution = collect(engine.run(run_input)).await;
+    execution.files = output_files(&output);
+    execution
 }
 
 /// Keys and secrets that exist only for this run: a model key for the fixture provider and a
@@ -189,8 +223,8 @@ fn not_run_reason(error: crate::error::AppError) -> String {
 }
 
 async fn collect(mut stream: impl futures::Stream<Item = Event> + Unpin) -> Execution {
-    let mut so_far =
-        Execution { ended: Ended::Succeeded, succeeded: Vec::new(), outputs: IndexMap::new(), model_calls: 0 };
+    let mut so_far = Execution::not_run(String::new());
+    so_far.ended = Ended::Succeeded;
     let mut failed: Option<(String, String)> = None;
     let ended = loop {
         let Some(event) = stream.next().await else {
@@ -225,6 +259,6 @@ async fn collect(mut stream: impl futures::Stream<Item = Event> + Unpin) -> Exec
 }
 
 /// The error on one line, cut to a short length.
-pub(super) fn short(error: &str) -> String {
+pub(in crate::agent_builder) fn short(error: &str) -> String {
     error.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_ERROR_CHARS).collect()
 }

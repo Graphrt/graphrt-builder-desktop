@@ -72,6 +72,12 @@ pub(crate) fn record_build(db: &Database, agent: &Agent, explanation: &str) {
     save_messages(db, &agent.id, &[reply]);
 }
 
+/// A reply of the builder that is only a note (what the example check found).
+pub(crate) fn record_note(db: &Database, agent: &Agent, text: &str) {
+    let reply = NewBuilderMessage::builder_reply(text, None, (Some(agent.current_version), agent.current_version));
+    save_messages(db, &agent.id, &[reply]);
+}
+
 /// Notes a restore (Undo / Redo or the version history) in the chat; restoring
 /// the current steps again adds no version and no message.
 pub fn record_restore(db: &Database, agent_before: &Agent, agent_after: &Agent, restored_version: i64) {

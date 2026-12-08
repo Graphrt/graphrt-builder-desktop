@@ -384,6 +384,7 @@ fn a_real_run_does_not_ask_the_builder_to_fix_a_read_that_failed() {
         succeeded: Vec::new(),
         outputs: Default::default(),
         model_calls: 0,
+        files: Vec::new(),
     };
     assert!(
         !is_fixable(&plan, &failed("fetch"), Mode::Real),

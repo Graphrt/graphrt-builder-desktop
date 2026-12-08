@@ -50,7 +50,7 @@ pub enum Role {
 
 /// One step of the agent as the test run treats it.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct PlanStep {
+pub(in crate::agent_builder) struct PlanStep {
     pub id: String,
     pub title: String,
     pub kind: String,
@@ -61,7 +61,7 @@ pub(super) struct PlanStep {
 
 /// The document to run and what it needs.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Plan {
+pub(in crate::agent_builder) struct Plan {
     pub yaml: String,
     pub steps: Vec<PlanStep>,
     /// The value of each start input that is not a file, by name: sample inputs and the data of
@@ -143,7 +143,12 @@ fn role_of(node: &Json, mode: Mode, trusted: &TrustedHosts) -> Role {
 ///
 /// # Errors
 /// A sentence when the document cannot be read.
-pub(super) fn plan(flow_yaml: &str, mode: Mode, trusted: &TrustedHosts, source: Option<Kind>) -> Result<Plan, String> {
+pub(in crate::agent_builder) fn plan(
+    flow_yaml: &str,
+    mode: Mode,
+    trusted: &TrustedHosts,
+    source: Option<Kind>,
+) -> Result<Plan, String> {
     let mut document: Json =
         serde_saphyr::from_str(flow_yaml).map_err(|error| format!("the agent's steps cannot be read ({error})"))?;
     let graph = document.get("graph").and_then(Json::as_object).ok_or("the agent has no steps")?;
@@ -381,7 +386,7 @@ fn use_fixture_model(value: &mut Json) {
 }
 
 /// The provider name the fixture model answers to.
-pub(super) const FIXTURE_PROVIDER: &str = "openai";
+pub(in crate::agent_builder) const FIXTURE_PROVIDER: &str = "openai";
 
 /// A step that writes what the original would send.
 fn dry_run_node(node: &Json) -> Json {

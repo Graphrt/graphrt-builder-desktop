@@ -316,10 +316,12 @@ export interface BuildRequest {
   contextFiles?: string[]
   /** Files the running agent looks things up in; they are indexed into a knowledge base of the agent, never put in a prompt. */
   knowledgeFiles?: string[]
+  /** The results the person wants for the example input; the agent is run on `exampleFiles` and improved until what it makes matches them. */
+  expectedFiles?: string[]
 }
 
 /** What an attached file is for: the shape of the job's input, background for the builder, or knowledge for the running agent. */
-export type FileRole = 'example' | 'context' | 'knowledge'
+export type FileRole = 'example' | 'context' | 'knowledge' | 'expected'
 
 /** Why the app picked a role for a file (or why it asks); the screen words it. */
 export type FileRoleReason =
@@ -330,6 +332,7 @@ export type FileRoleReason =
   | 'job_says_context'
   | 'name_says_knowledge'
   | 'name_says_context'
+  | 'name_says_expected'
   | 'conflicting'
   | 'unclear'
 
