@@ -11,6 +11,7 @@
 //! | `x-graphrt-actor` | who pressed the button (Studio sets it with [`with_actor`]); service token only |
 //! | `x-graphrt-user` | the account of the personal wallet, service token only: for a person's own token the router knows the account from collab and the header is not sent |
 //! | `x-graphrt-task` | a routing hint word (`extract` for a structured answer), so the router picks a cheap tier |
+//! | `x-graphrt-session` | one conversation: all calls of one build or revision carry the same id ([`with_new_session`]), so the router keeps one tier for them; the tier is never pinned from here |
 //! | `x-graphrt-confirm` | the `confirm_token` of a `confirm_required` (or `true` while the router has none), once, after the person confirmed |
 //!
 //! Nothing here is active without a token: no token, no `graphrt` provider in the registry and
@@ -144,6 +145,19 @@ fn is_valid_owner_id(id: &str) -> bool {
 tokio::task_local! {
     static ACTOR: String;
     static TASK_HINT: Option<&'static str>;
+    static SESSION: String;
+}
+
+/// Runs `future` so every Graphrt Credit request made inside it names one conversation
+/// (`x-graphrt-session`), which the router needs to keep the same tier from the first call of a
+/// build to the last repair. A task spawned inside does not inherit it.
+pub async fn with_session<F: Future>(session: &str, future: F) -> F::Output {
+    SESSION.scope(clean_header_value(session, MAX_ACTOR_LEN), future).await
+}
+
+/// [`with_session`] with a fresh id.
+pub async fn with_new_session<F: Future>(future: F) -> F::Output {
+    with_session(&uuid::Uuid::new_v4().to_string(), future).await
 }
 
 /// Runs `future` so every Graphrt Credit request made inside it names `actor` (the member who
@@ -287,6 +301,11 @@ impl CredentialSource for RouterHeaders {
             let actor = current_actor();
             for (name, value) in owner_headers(&token, self.team_id.as_deref(), self.user_id.as_deref(), Some(&actor)) {
                 credential = credential.header(name, value);
+            }
+            if let Ok(session) = SESSION.try_with(Clone::clone) {
+                if !session.is_empty() {
+                    credential = credential.header("x-graphrt-session", session);
+                }
             }
             if let Ok(Some(hint)) = TASK_HINT.try_with(|hint| *hint) {
                 credential = credential.header("x-graphrt-task", hint);

@@ -517,6 +517,29 @@ async fn a_confirmation_goes_back_with_the_token_the_router_put_at_the_end_of_it
     assert_eq!(sent[1].header("x-graphrt-confirm"), Some("cft1.mock.sig"));
 }
 
+/// All calls of one build are one conversation for the router (`x-graphrt-session`), a second build
+/// is another one, and a call outside any build names none. The tier is never pinned from here.
+#[tokio::test]
+async fn the_calls_of_one_build_share_a_session_and_no_tier_is_pinned() {
+    let server = FakeServer::start(|_| sse("done")).await;
+    let (db, store) = connect_with(&server, None, "grt-session-token-0123456789abcdef");
+    with_new_session(async {
+        ask(&db, &store, user_request()).await.unwrap();
+        ask(&db, &store, user_request()).await.unwrap();
+    })
+    .await;
+    with_new_session(ask(&db, &store, user_request())).await.unwrap();
+    ask(&db, &store, user_request()).await.unwrap();
+    let sent = chat_requests(&server);
+    let session = |index: usize| sent[index].header("x-graphrt-session").map(str::to_owned);
+    assert!(session(0).is_some());
+    assert_eq!(session(0), session(1));
+    assert!(session(2).is_some());
+    assert_ne!(session(0), session(2));
+    assert_eq!(session(3), None);
+    assert!(sent.iter().all(|request| request.header("x-graphrt-pin-tier").is_none()));
+}
+
 // ---- Signing in with the Graphrt account ----
 
 /// Hands out a new access token each time, like collab does after a refresh; can be made to fail.

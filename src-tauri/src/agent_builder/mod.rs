@@ -414,6 +414,17 @@ pub(crate) async fn build_agent_in(
     on_progress: ProgressSink<'_>,
     data_dir: Option<&std::path::Path>,
 ) -> AppResult<Agent> {
+    // Every call of this build (draft, repairs, continuations) is one conversation for the router.
+    crate::graphrt_credit::with_new_session(build_agent_session(db, builder, request, on_progress, data_dir)).await
+}
+
+async fn build_agent_session(
+    db: &Database,
+    builder: &BuilderModel,
+    request: BuildRequest,
+    on_progress: ProgressSink<'_>,
+    data_dir: Option<&std::path::Path>,
+) -> AppResult<Agent> {
     let description = request.description.trim();
     if description.is_empty() {
         return Err(AppError::InvalidInput("describe what the agent should do".into()));
@@ -697,6 +708,26 @@ pub(crate) async fn revise_agent_with_model(
 /// [`revise_agent_with_model`] for a chat message that came with files (`chat_files`): their
 /// background note, pictures and knowledge base go to the model with the request.
 pub(crate) async fn revise_agent_with_extras(
+    db: &Database,
+    builder: &BuilderModel,
+    agent_id: &str,
+    instruction: &str,
+    extras: &chat_files::ChatExtras,
+    on_progress: ProgressSink<'_>,
+) -> AppResult<RevisionResult> {
+    // Every call of this revision is one conversation for the router.
+    crate::graphrt_credit::with_new_session(revise_agent_session(
+        db,
+        builder,
+        agent_id,
+        instruction,
+        extras,
+        on_progress,
+    ))
+    .await
+}
+
+async fn revise_agent_session(
     db: &Database,
     builder: &BuilderModel,
     agent_id: &str,
