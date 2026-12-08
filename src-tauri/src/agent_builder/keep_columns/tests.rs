@@ -75,3 +75,49 @@ async fn select_star_an_existing_allowlist_a_small_csv_and_an_old_catalog_leave_
     // No catalog: the plugin's version is not known, the field may be refused.
     assert_eq!(add_keep_columns(plain.clone(), &[wide_file()]), plain);
 }
+
+fn with_lists(extra: &str) -> String {
+    flow(SQL, extra)
+}
+
+#[test]
+fn a_hashed_column_the_model_left_out_of_its_own_allowlist_is_added() {
+    let written = with_lists(", hash_columns: [customer_name, note], keep_columns: [category, qty, note]");
+    let mended = keep_hashed_columns(written);
+
+    let document: Json = serde_saphyr::from_str(&mended).unwrap();
+    assert_eq!(
+        document["graph"]["nodes"][1]["tables"]["sku"]["keep_columns"],
+        json!(["category", "qty", "note", "customer_name"]),
+        "the allowlist keeps the hashed column once, in its own spelling"
+    );
+    assert_eq!(keep_hashed_columns(mended.clone()), mended, "nothing more to add the second time");
+}
+
+#[test]
+fn a_table_without_an_allowlist_is_left_as_it_is() {
+    let written = with_lists(", hash_columns: [customer_name]");
+    assert_eq!(keep_hashed_columns(written.clone()), written);
+}
+
+#[test]
+fn a_listed_column_the_file_does_not_have_is_a_problem_with_the_columns_it_has() {
+    // The round 18 run of p1: the allowlist of a SKU table (gmv_sku, qty_sku) given to another file.
+    let written = with_lists(", keep_columns: [category, gmv_sku], hash_columns: [customer_email]");
+    let problem = listed_columns_problem(&written, &[wide_file()]).expect("a problem");
+
+    assert!(problem.contains("step `numbers`, table `sku`"), "{problem}");
+    assert!(
+        problem.contains("`keep_columns` names `gmv_sku`") && problem.contains("`hash_columns` names `customer_email`"),
+        "{problem}"
+    );
+    assert!(
+        problem.contains("`sku_code`") && problem.contains("`customer_address`"),
+        "the columns the file has: {problem}"
+    );
+    assert!(
+        listed_columns_problem(&with_lists(", keep_columns: [Category, QTY]"), &[wide_file()]).is_none(),
+        "case does not matter"
+    );
+    assert!(listed_columns_problem(&written, &[]).is_none(), "no file, no check");
+}

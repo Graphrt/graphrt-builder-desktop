@@ -156,3 +156,60 @@ fn the_line_of_the_reply_says_which_files_in_any_wording_of_the_brief() {
     );
     assert_eq!(crate::agent_builder::live::opening_text(reply), "I build it.");
 }
+
+/// Round 18's p1: the model wrote a summary of the checks and saved it to the file the app saves its report to.
+const WITH_MODEL_QC: &str = r#"
+graph:
+  nodes:
+    - { id: start, type: start, variables: [ { variable: month, type: text-input, label: Month } ] }
+    - { id: qc, type: rule-check, rules: [ { id: a, when: 'x', severity: error, message: m } ] }
+    - { id: write_qc_report, type: llm, prompt_template: [ { role: user, text: "Summarize: {{#qc.flags#}}" } ] }
+    - { id: save_qc_file, type: local-files.write_file, path: "reports/qc-{{#start.month#}}.md", content: "{{#write_qc_report.text#}}" }
+    - { id: narrative, type: llm }
+    - { id: save_other, type: local-files.write_file, path: "reports/other.md", content: "{{#narrative.text#}}" }
+    - { id: save_qc_report, type: local-files.write_file, path: "reports/qc-{{#start.month#}}.md", content: "{{#qc_report.data.markdown#}}" }
+    - { id: qc_report, type: text-compare.render_report }
+    - { id: end, type: end }
+  edges:
+    - { source: start, target: qc }
+    - { source: qc, target: write_qc_report }
+    - { source: write_qc_report, target: save_qc_file }
+    - { source: save_qc_file, target: narrative }
+    - { source: narrative, target: save_other }
+    - { source: save_other, target: qc_report }
+    - { source: qc_report, target: save_qc_report }
+    - { source: save_qc_report, target: end }
+"#;
+
+#[test]
+fn the_models_own_copy_of_the_qc_report_is_left_out_and_the_rest_stays_joined() {
+    let mended = drop_model_copy_of_qc_report(WITH_MODEL_QC.to_owned());
+
+    let document: Json = serde_saphyr::from_str(&mended).unwrap();
+    let ids: Vec<&str> =
+        document["graph"]["nodes"].as_array().unwrap().iter().filter_map(|node| node["id"].as_str()).collect();
+    assert_eq!(ids, ["start", "qc", "narrative", "save_other", "save_qc_report", "qc_report", "end"]);
+    let edges: Vec<(&str, &str)> = document["graph"]["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|edge| (edge["source"].as_str().unwrap(), edge["target"].as_str().unwrap()))
+        .collect();
+    assert!(edges.contains(&("qc", "narrative")), "{edges:?}");
+    assert!(edges.iter().all(|(source, target)| !source.contains("qc_file") && !target.contains("qc_file")));
+    assert_eq!(drop_model_copy_of_qc_report(mended.clone()), mended, "the second time there is nothing to drop");
+}
+
+#[test]
+fn a_model_step_that_something_else_reads_stays_when_its_file_copy_goes() {
+    let read_elsewhere = WITH_MODEL_QC
+        .replace("content: \"{{#narrative.text#}}\"", "content: \"{{#narrative.text#}} {{#write_qc_report.text#}}\"");
+    let mended = drop_model_copy_of_qc_report(read_elsewhere);
+    assert!(mended.contains("write_qc_report") && !mended.contains("save_qc_file"), "{mended}");
+}
+
+#[test]
+fn without_the_apps_report_nothing_is_dropped() {
+    let none = WITH_MODEL_QC.replace("id: save_qc_report,", "id: other_save,");
+    assert_eq!(drop_model_copy_of_qc_report(none.clone()), none);
+}

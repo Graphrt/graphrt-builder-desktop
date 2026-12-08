@@ -39,6 +39,7 @@ mod block_checks;
 mod block_queries;
 mod blocks_unnest;
 mod brief;
+mod broken_check;
 mod cell_format;
 mod channels;
 pub mod chat_files;
@@ -149,6 +150,7 @@ mod saved_files;
 mod schedule_change;
 #[cfg(test)]
 mod scope_tests;
+mod selector_parts;
 mod served_log;
 /// The log line of a call, for the tests of the credit module.
 #[cfg(test)]
@@ -1060,6 +1062,12 @@ pub(crate) async fn revise_agent_with_extras(
         _ => {}
     }
     let brief_changes = brief::deliberate_changes(brief_changes, instruction);
+    // What the model says it did to a step is only said when the document shows it.
+    let brief_changes = {
+        let document_ids: Vec<String> = draft.summary.steps.iter().map(|step| step.id.clone()).collect();
+        let changed = diff::compare_flows(&before, &draft.summary).changed_step_ids;
+        brief::without_untrue_step_claims(brief_changes, &document_ids, &changed)
+    };
     let brief_note = brief.apply(&brief_changes, change_language);
     let schedule_sentence = schedule_change::sentence(&applied_schedule, change_language);
     let draft_explanation = schedule_change::explanation_with(&draft.explanation, &applied_schedule, change_language);
@@ -1128,6 +1136,15 @@ pub(crate) async fn revise_agent_with_extras(
         format!("{} {}", as_sentence(&explanation), project_note::app_only_note(change_language)).trim().to_owned()
     } else {
         explanation
+    };
+    // A change to a check says which checks the agent runs now, as the first reply does: the person who asks to see
+    // the checks gets the list of the document, not the model's description of it.
+    let touched_a_check = draft.summary.steps.iter().any(|step| {
+        matches!(step.node_type.as_str(), "rule-check" | "text-check") && changes.changed_step_ids.contains(&step.id)
+    });
+    let explanation = match touched_a_check.then(|| qc_pack::checks_line(&draft.flow_yaml, change_language)).flatten() {
+        Some(line) if !explanation.contains(&line) => format!("{} {line}", as_sentence(&explanation)),
+        _ => explanation,
     };
     report(on_progress, BuildStage::Done, &with_plugin_note("Your change is ready", &draft.flow_yaml));
     // A saved schedule that is not the one asked for is said out loud, never silently kept.
@@ -1297,6 +1314,19 @@ async fn draft_keeping_last(
         let flow_yaml = use_available_models(written, builder);
         // A model step that reads a guessed path into a response gets the whole response instead.
         let flow_yaml = whole_response::read_whole_responses(flow_yaml);
+        // An index in a selector (`rows, 0, facts`) is a text to graphrt.
+        let flow_yaml = selector_parts::quote_indexes(flow_yaml);
+        // A step no edge touches can never run: it is taken out, and the person is told.
+        let flow_yaml = match broken_check::drop_unconnected(&flow_yaml, language) {
+            Some((mended, note)) => {
+                log::info!("a step no edge touches was taken out");
+                if !stuck_notes.contains(&note) {
+                    stuck_notes.push(note);
+                }
+                mended
+            }
+            None => flow_yaml,
+        };
         // Plugin settings declared as the agent's own secrets would stop every run.
         let flow_yaml = unused_env::drop_unused_env(unused_env::tidy_plugin_fields(flow_yaml));
         // A sentence the chatbot guide asks for does not belong in an agent with no customer.
@@ -1354,6 +1384,7 @@ async fn draft_keeping_last(
         let flow_yaml = text_fit::add_word_limit(flow_yaml, files, language::text_language(job).unwrap_or(language));
         // A table of a wide file is limited to the columns its SQL reads (the duckdb plugin's allowlist).
         let flow_yaml = keep_columns::add_keep_columns(flow_yaml, files);
+        let flow_yaml = keep_columns::keep_hashed_columns(flow_yaml);
         // A QC report file and the comparison with a reference narrative, when the request asks for them.
         // The report text must not be empty before a deck or a file is made from it.
         let flow_yaml = narrative_check::add_not_empty_checks(flow_yaml);
@@ -1362,6 +1393,7 @@ async fn draft_keeping_last(
         let flow_yaml = if unchanged.is_none() { narrative_check::add_schema_retry(flow_yaml) } else { flow_yaml };
         extra_files = extra_files.merge(extract::extra_files(&reply));
         let flow_yaml = eval_steps::add_evaluation_steps(flow_yaml, extra_files);
+        let flow_yaml = eval_steps::drop_model_copy_of_qc_report(flow_yaml);
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
         let flow_yaml = shape::tidy(flow_yaml);
         // Steps the model left untitled get a title in the job's language, not the app's English one.
@@ -1372,11 +1404,8 @@ async fn draft_keeping_last(
         // the repair round made models add a question nobody asked for.
         lookup_hosts.extend(needs::well_known_lookup_hosts(&flow_yaml, trusted_hosts));
         // A problem the model was told and did not mend is mended by the app when it can.
-        let (flow_yaml, notes) = stuck_fixes::mend_stuck(
-            flow_yaml,
-            last_repair.as_ref().map(|(problem, _)| problem.as_str()),
-            language::text_language(job).unwrap_or(language),
-        );
+        let (flow_yaml, notes) =
+            stuck_fixes::mend_stuck(flow_yaml, last_repair.as_ref().map(|(problem, _)| problem.as_str()), language);
         for note in notes {
             if !stuck_notes.contains(&note) {
                 stuck_notes.push(note);
@@ -1496,19 +1525,14 @@ async fn draft_keeping_last(
         };
         let problem = match validated {
             Ok(summary) if repair_attempts == 0 => {
+                // What the app took out or changed itself on the first pass is said too.
+                let explanation = with_app_notes(explanation, &stuck_notes);
                 // Checks given up in an earlier turn that still fire: one short reminder, not the old note again.
-                let explanation = match waivers::combined_note(
-                    &given_up,
-                    &still_open,
-                    language::text_language(job).unwrap_or(language),
-                ) {
+                let explanation = match waivers::combined_note(&given_up, &still_open, language) {
                     Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
                     None => explanation,
                 };
-                let explanation = match end_outputs::combined_note(
-                    &dropped_outputs,
-                    language::text_language(job).unwrap_or(language),
-                ) {
+                let explanation = match end_outputs::combined_note(&dropped_outputs, language) {
                     Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
                     None => explanation,
                 };
@@ -1517,18 +1541,11 @@ async fn draft_keeping_last(
             Ok(summary) => {
                 let explanation = explanation_after_repairs(&live::opening_text(&first_reply), &explanation);
                 let explanation = with_app_notes(explanation, &stuck_notes);
-                let explanation = match end_outputs::combined_note(
-                    &dropped_outputs,
-                    language::text_language(job).unwrap_or(language),
-                ) {
+                let explanation = match end_outputs::combined_note(&dropped_outputs, language) {
                     Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
                     None => explanation,
                 };
-                let explanation = match waivers::combined_note(
-                    &given_up,
-                    &still_open,
-                    language::text_language(job).unwrap_or(language),
-                ) {
+                let explanation = match waivers::combined_note(&given_up, &still_open, language) {
                     Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
                     None => explanation,
                 };
@@ -1591,6 +1608,19 @@ async fn draft_keeping_last(
                     given_up.push((key, problem.clone()));
                     waived.push(key);
                 }
+                continue;
+            }
+        }
+        // A check step the model returned unwritable twice is left out, with a sentence to the person, instead of
+        // a build that ends with no agent (round 18's p2: one `rule-check` error six times).
+        if returned_again {
+            if let Some((mended, note)) = broken_check::leave_out(&flow_yaml, &problem, language) {
+                log::info!("the model kept a problem about a check step: the step is left out");
+                if !stuck_notes.contains(&note) {
+                    stuck_notes.push(note);
+                }
+                reply = format!("```yaml\n{mended}```\n");
+                last_repair = None;
                 continue;
             }
         }
@@ -1900,6 +1930,7 @@ fn validate_draft_waiving(
         gate(waivers::APPROVAL, approval_order::approval_problem(flow_yaml, trust.request)),
         gate(waivers::PARTS, report_parts::unread_problem(flow_yaml, trust.files, trust.request)),
         unused_tables::unused_tables_problem(flow_yaml),
+        keep_columns::listed_columns_problem(flow_yaml, trust.files),
         gate(waivers::PERIOD, period_scope::period_problem(flow_yaml, trust.files)),
         gate(waivers::BRANDS, period_scope::scope_problem(flow_yaml, trust.files)),
         gate(waivers::MONEY_SUM, currency::summed_across_markets_problem(flow_yaml, trust.files)),

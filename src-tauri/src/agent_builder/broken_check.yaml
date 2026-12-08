@@ -1,0 +1,15 @@
+# What the person is told when a check step could not be written in a form that runs and the app left it out.
+# {steps} is the list of the steps, as `"title" (id)`.
+en:
+  left_out: >-
+    I left out the check step {steps}: I could not write it in a form that runs, even after asking twice. The rest of
+    the agent is built and runs without it. Tell me what that check should look at and I will add it again.
+  unconnected: >-
+    I took out the step {steps}: no step led to it or from it, so it could never run.
+id:
+  left_out: >-
+    Langkah cek {steps} saya lepas: saya tidak berhasil menuliskannya dalam bentuk yang bisa jalan, walau sudah dua
+    kali dicoba. Bagian agen yang lain sudah jadi dan jalan tanpa cek itu. Sebutkan apa yang harus diperiksa cek itu,
+    lalu saya pasang lagi.
+  unconnected: >-
+    Langkah {steps} saya hapus: tidak ada langkah yang menuju atau berasal darinya, jadi tidak akan pernah jalan.
