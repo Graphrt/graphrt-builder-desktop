@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import type { ChatbotChannel, ChatbotPersona, HandoffRules } from '@/api/chatbotSetupTypes'
-import { joinClassNames } from '@/components/ui'
+import { joinClassNames, Select } from '@/components/ui'
 import { chatbotToneOptions, describeTone, handoffRuleOptions } from '@/pages/chatbot-setup/chatbotSetupOptions'
 import { agentPath } from '@/routes'
 import { CheckboxRow, LabeledField, SectionHeading, fieldControlClassNames } from '../knowledge/FormControls'
@@ -29,14 +29,13 @@ export function PersonaSection({ persona, onChange }: { persona: ChatbotPersona;
           <input type="text" value={persona.displayName} onChange={(event) => onChange({ ...persona, displayName: event.target.value })} className={fieldControlClassNames} />
         </LabeledField>
         <LabeledField label={messages().chatbot.tone}>
-          <select value={persona.tone} onChange={(event) => onChange({ ...persona, tone: event.target.value })} className={joinClassNames(fieldControlClassNames, 'px-2.5')}>
-            {persona.tone === '' && <option value="">{messages().chatbot.chooseATone}</option>}
-            {toneChoices(persona.tone).map((toneOption) => (
-              <option key={toneOption} value={toneOption}>
-                {describeTone(toneOption)}
-              </option>
-            ))}
-          </select>
+          <Select
+            value={persona.tone}
+            onChange={(tone) => onChange({ ...persona, tone })}
+            placeholder={messages().chatbot.chooseATone}
+            options={toneChoices(persona.tone).map((toneOption) => ({ value: toneOption, label: describeTone(toneOption) }))}
+            className={joinClassNames(fieldControlClassNames, 'px-2.5')}
+          />
         </LabeledField>
       </div>
       <LabeledField label={messages().chatbot.whatItShouldDo}>

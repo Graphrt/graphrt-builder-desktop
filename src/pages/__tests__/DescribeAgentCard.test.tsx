@@ -4,6 +4,7 @@ import { readBuildRequest } from '@/pages/agent-builder/buildRequestState'
 import { DescribeAgentCard, describeAgentPlaceholder, type DescribeAgentCardVariant } from '@/pages/home-dashboard/DescribeAgentCard'
 import { routePaths } from '@/routes'
 import { dropBrowserFiles } from '@/test/fileDropTestUtils'
+import { chooseOption } from '@/test/selectUtils'
 
 /** Stand-in for screen 03 that shows the build request it received. */
 function GeneratingStandIn() {
@@ -54,7 +55,7 @@ describe('DescribeAgentCard', () => {
     await waitFor(() => expect(role).toBeEnabled())
     // A document with nothing in the description about it is asked about, never assumed.
     expect(screen.getByRole('button', { name: 'Build agent' })).toBeDisabled()
-    fireEvent.change(role, { target: { value: 'knowledge' } })
+    await chooseOption(role, 'knowledge')
     fireEvent.click(screen.getByRole('button', { name: 'Build agent' }))
     expect(screen.getByText(/^Generating screen/)).toHaveTextContent(JSON.stringify({ description: jobDescription, kind: 'task', knowledgeFiles: ['policy.pdf'] }))
   })

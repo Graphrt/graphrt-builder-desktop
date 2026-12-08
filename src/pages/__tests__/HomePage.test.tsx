@@ -12,6 +12,7 @@ import { getGreetingForHour } from '@/pages/home-dashboard/greeting'
 import { GeneratingPage } from '@/pages/GeneratingPage'
 import { HomePage } from '@/pages/HomePage'
 import { agentPath, agentRoutePatterns, routePaths, runReviewPath } from '@/routes'
+import { chooseOption } from '@/test/selectUtils'
 
 /** Stand-in for the New agent screen that shows the query it was opened with. */
 function NewAgentStandIn() {
@@ -263,7 +264,7 @@ describe('HomePage', () => {
     expect(await within(week).findByText('Time saved (estimate)')).toBeInTheDocument()
     expect(within(week).getByText('Runs done')).toBeInTheDocument()
     const before = within(week).getByText('Time saved (estimate)').parentElement?.textContent
-    fireEvent.change(within(week).getByLabelText('Minutes of work one run replaces'), { target: { value: '60' } })
+    await chooseOption(within(week).getByLabelText('Minutes of work one run replaces'), '60')
     expect(within(week).getByText('Time saved (estimate)').parentElement?.textContent).not.toBe(before)
     expect(window.localStorage.getItem('graphrt.minutesPerRun')).toBe('60')
     window.localStorage.removeItem('graphrt.minutesPerRun')

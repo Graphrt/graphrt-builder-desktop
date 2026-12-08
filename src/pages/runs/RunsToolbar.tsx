@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { Run } from '@/api/types'
-import { Icon, joinClassNames } from '@/components/ui'
+import { joinClassNames, Select } from '@/components/ui'
 import type { AgentNameLookup } from '@/hooks/useAgentNames'
 import { useT } from '@/i18n'
 import { placeFilterOptions, type RunsPlaceFilter } from './onlineRuns'
@@ -103,22 +103,13 @@ export function RunsToolbar({
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative flex items-center">
-          <select
-            aria-label={t.agent}
+          <Select
+            ariaLabel={t.agent}
             value={agentFilter}
-            onChange={(event) => onAgentFilterChange(event.target.value)}
-            className="h-10 min-w-[170px] max-w-[260px] cursor-pointer appearance-none truncate rounded-[10px] border border-line-strong bg-surface pl-3.5 pr-9 text-[13px] font-medium text-ink hover:bg-subtle"
-          >
-            <option value={allAgentsFilterValue}>{t.allAgents}</option>
-            {listAgentIds(allRuns).map((agentId) => (
-              <option key={agentId} value={agentId}>
-                {getAgentName(agentId)}
-              </option>
-            ))}
-          </select>
-          <span aria-hidden="true" className="pointer-events-none absolute right-3 text-muted">
-            <Icon name="chevronDown" size={14} />
-          </span>
+            onChange={onAgentFilterChange}
+            options={[{ value: allAgentsFilterValue, label: t.allAgents }, ...listAgentIds(allRuns).map((agentId) => ({ value: agentId, label: getAgentName(agentId) }))]}
+            className="h-10 w-auto min-w-[170px] max-w-[260px] rounded-[10px] px-3.5 text-[13px] font-medium"
+          />
         </div>
         <SegmentedGroup label={t.whereItRan}>
           {placeFilterOptions.map((option) => (

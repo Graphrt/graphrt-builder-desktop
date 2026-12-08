@@ -11,6 +11,7 @@ import { resetSamplePlugins } from '@/api/sampleBackend/plugins'
 import { toSchemaToolParameter } from '../panels/ConnectPanels'
 import { withSecretDeclared } from '../SecretPicker'
 import { addFixtureNodes, agentId, currentNode, harness, renderInspector } from './inspectorTestHarness'
+import { chooseOption, optionLabels } from '@/test/selectUtils'
 
 /** Adds a "Use a tool" step calling the sample filesystem server's read_file. */
 async function addToolNode() {
@@ -96,9 +97,9 @@ describe('HTTP sign-in with saved secrets', () => {
 
   it('picks any saved secret and declares it in the agent', async () => {
     const secretSelect = await openApiKeySignIn()
-    await waitFor(() => expect(within(secretSelect).getByRole('option', { name: 'GOOGLE_PLACES_API_KEY · saved' })).toBeInTheDocument())
+    await waitFor(async () => expect(await optionLabels(userEvent.setup(), secretSelect)).toContain('GOOGLE_PLACES_API_KEY · saved'))
 
-    fireEvent.change(secretSelect, { target: { value: 'GOOGLE_PLACES_API_KEY' } })
+    await chooseOption(secretSelect, 'GOOGLE_PLACES_API_KEY')
 
     expect(currentNode('add_to_crm').config.authorization).toMatchObject({ type: 'api-key', config: { type: 'bearer', api_key: '{{#env.GOOGLE_PLACES_API_KEY#}}' } })
     expect(harness.controller?.graph?.env).toContainEqual({ name: 'GOOGLE_PLACES_API_KEY', description: null, isSecret: true, hasDefault: false })
@@ -110,7 +111,7 @@ describe('HTTP sign-in with saved secrets', () => {
   it('adds a new secret inline without ever showing its value, then uses it', async () => {
     const user = userEvent.setup()
     const secretSelect = await openApiKeySignIn()
-    fireEvent.change(secretSelect, { target: { value: '__add_secret__' } })
+    await chooseOption(secretSelect, '__add_secret__')
     const form = await screen.findByRole('form', { name: 'Add a secret' })
     await user.type(within(form).getByPlaceholderText('MY_SERVER_TOKEN'), 'crm_token')
     const valueInput = within(form).getByLabelText('Value')

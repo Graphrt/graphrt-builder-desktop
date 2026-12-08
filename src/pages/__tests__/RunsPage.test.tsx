@@ -6,6 +6,7 @@ import { sampleAgentsBackend } from '@/api/sampleBackend/agents'
 import { sampleLearningBackend } from '@/api/sampleBackend/learning'
 import { resetSampleRuns, sampleRunStepDelayMs, sampleRunsBackend, sampleStepsUntilApproval } from '@/api/sampleBackend/runs'
 import { RunsPage } from '../RunsPage'
+import { chooseOption } from '@/test/selectUtils'
 
 function renderRunsPage(initialEntry = '/runs') {
   return render(
@@ -128,7 +129,7 @@ describe('RunsPage', () => {
   it('filters by agent', async () => {
     renderRunsPage()
     await findRunRows()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Agent' }), { target: { value: 'morning-digest' } })
+    await chooseOption(screen.getByRole('combobox', { name: 'Agent' }), 'morning-digest')
     expect(await screen.findByRole('button', { name: 'Running 0' })).toBeInTheDocument()
     const table = screen.getByRole('table')
     await vi.waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(3))
@@ -200,13 +201,13 @@ describe('RunsPage', () => {
   it('offers to clear the filters when runs exist but none match', async () => {
     renderRunsPage()
     await findRunRows()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Agent' }), { target: { value: 'morning-digest' } })
+    await chooseOption(screen.getByRole('combobox', { name: 'Agent' }), 'morning-digest')
     fireEvent.click(screen.getByRole('button', { name: 'Running 0' }))
     expect(await screen.findByText('No runs match these filters')).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
     expect(await findRunRows()).toHaveLength(7)
-    expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('all')
+    expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveAttribute('data-value', 'all')
   })
 
   it('offers a new agent when there are no agents and no runs', async () => {

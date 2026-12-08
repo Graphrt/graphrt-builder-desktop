@@ -1,4 +1,4 @@
-import { joinClassNames } from '@/components/ui'
+import { joinClassNames, Select } from '@/components/ui'
 import type { AgentStepInfo } from '@/api/chainTypes'
 import type { FlowStep } from '@/api/types'
 import { messages } from '@/i18n'
@@ -89,17 +89,12 @@ export function AgentStepList({ agentName, steps, catalog, changedStepIds, place
         <h1 className="m-0 text-[22px] font-semibold tracking-[-0.3px]">{agentName}</h1>
         <label className="flex flex-wrap items-center gap-2 text-body">
           {messages().team.addTheStepAfter}
-          <select
+          <Select
             value={placementStepId}
-            onChange={(event) => onPlacementChange(event.target.value)}
-            className="h-9 rounded-lg border border-line-strong bg-surface px-2 text-[13px] text-ink"
-          >
-            {steps.map((flowStep) => (
-              <option key={flowStep.id} value={flowStep.id}>
-                {flowStep.title}
-              </option>
-            ))}
-          </select>
+            onChange={onPlacementChange}
+            options={steps.map((flowStep) => ({ value: flowStep.id, label: flowStep.title }))}
+            className="h-9 w-auto min-w-48 rounded-lg px-2.5 text-[13px]"
+          />
         </label>
       </div>
       <ol className="m-0 list-none rounded-[14px] border border-line p-0">

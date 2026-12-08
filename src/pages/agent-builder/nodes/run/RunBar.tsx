@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import type { AgentGraph } from '@/api/agentGraphTypes'
 import type { Run } from '@/api/types'
-import { joinClassNames } from '@/components/ui'
+import { joinClassNames, Select } from '@/components/ui'
 import { describeError } from '@/lib/agentDisplay'
 import { agentPath } from '@/routes'
 import { StatusPill } from '@/pages/agent-run/StatusPill'
@@ -92,18 +92,15 @@ export function RunBar({ agentId, graph, live }: RunBarProps) {
       <span className="flex-1" />
       <label className="flex items-center gap-1 text-muted">
         <span className="sr-only">{messages().nodes.showRun}</span>
-        <select
-          value={testRun.runId}
-          onChange={(event) => testRun.selectRun(event.target.value || null)}
-          className="h-7 max-w-[220px] rounded-md border border-line-strong bg-surface px-1.5 text-[12px] text-ink"
-        >
-          {!testRun.recentRuns.some((recentRun) => recentRun.id === testRun.runId) && <option value={testRun.runId}>{messages().nodes.thisRun}</option>}
-          {testRun.recentRuns.map((recentRun) => (
-            <option key={recentRun.id} value={recentRun.id}>
-              {describeRunOption(recentRun, now)}
-            </option>
-          ))}
-        </select>
+        <Select
+          value={testRun.runId ?? ''}
+          onChange={(runId) => testRun.selectRun(runId || null)}
+          options={[
+            ...(testRun.recentRuns.some((recentRun) => recentRun.id === testRun.runId) ? [] : [{ value: testRun.runId ?? '', label: messages().nodes.thisRun }]),
+            ...testRun.recentRuns.map((recentRun) => ({ value: recentRun.id, label: describeRunOption(recentRun, now) })),
+          ]}
+          className="h-7 w-auto max-w-[220px] rounded-md px-2 text-[12px]"
+        />
       </label>
       <Link to={stepsViewPath} className={barButtonClassNames}>
         {messages().nodes.stepsView}

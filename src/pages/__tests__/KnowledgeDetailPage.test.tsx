@@ -5,6 +5,7 @@ import { resetSampleKnowledge, sampleKnowledgeBackend } from '@/api/sampleBacken
 import { agentPath, knowledgeDetailPattern, routePaths } from '@/routes'
 import { centerOf, createFakeWindowDragDrop, placeElement } from '@/test/fileDropTestUtils'
 import { KnowledgeDetailPage } from '../KnowledgeDetailPage'
+import { chooseOption } from '@/test/selectUtils'
 
 function renderKnowledgeDetail(path: string = routePaths.knowledgeDetail) {
   return render(
@@ -134,9 +135,9 @@ describe('KnowledgeDetailPage', () => {
     const settingsSpy = vi.spyOn(sampleKnowledgeBackend, 'updateKnowledgeSettings')
     renderKnowledgeDetail()
     await findSourcesTable()
-    fireEvent.change(screen.getByLabelText('Passages per answer'), { target: { value: '8' } })
+    await chooseOption(screen.getByLabelText('Passages per answer'), '8')
     await waitFor(() => expect(settingsSpy).toHaveBeenCalledWith('menu-and-prices', expect.objectContaining({ passagesPerAnswer: 8 })))
-    expect(await screen.findByDisplayValue('8')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByLabelText('Passages per answer')).toHaveAttribute('data-value', '8'))
   })
 
   it('shows a backend error from an action', async () => {
@@ -145,7 +146,7 @@ describe('KnowledgeDetailPage', () => {
     )
     renderKnowledgeDetail()
     await findSourcesTable()
-    fireEvent.change(screen.getByLabelText('Embedding model'), { target: { value: 'openai' } })
+    await chooseOption(screen.getByLabelText('Embedding model'), 'openai')
     expect(await screen.findByRole('alert')).toHaveTextContent('add an OpenAI key in Settings')
   })
 

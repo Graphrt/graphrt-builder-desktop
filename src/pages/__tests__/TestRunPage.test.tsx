@@ -112,7 +112,7 @@ describe('TestRunPage', () => {
     renderTestRunPage()
     await flushBackendCalls()
     expect(screen.getByText('These go to the first step of the agent')).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: 'Tier' })).toHaveValue('pro')
+    expect(screen.getByRole('combobox', { name: 'Tier' })).toHaveAttribute('data-value', 'pro')
     expect(screen.getByRole('spinbutton', { name: 'How many (optional)' })).toHaveValue(10)
     expect(screen.getByRole('button', { name: 'Start the test' })).toBeDisabled()
 

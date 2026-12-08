@@ -4,6 +4,7 @@ import { resetSampleKnowledge, sampleKnowledgeBackend } from '@/api/sampleBacken
 import { knowledgeDetailPattern, routePaths } from '@/routes'
 import { KnowledgeDetailPage } from '../KnowledgeDetailPage'
 import { chunkingProblem, chunkingSettingsEqual, defaultChunkingSettings } from '../knowledge/chunkingSettings'
+import { chooseOption } from '@/test/selectUtils'
 
 function renderIndexingTab() {
   return render(
@@ -101,7 +102,7 @@ describe('Knowledge indexing tab', () => {
     await openAdvancedSettings()
     fireEvent.click(screen.getByRole('button', { name: 'Remove Space between words' }))
     fireEvent.click(screen.getByRole('button', { name: 'Move Line break up' }))
-    fireEvent.change(screen.getByRole('combobox', { name: 'Separator to add' }), { target: { value: 'pattern' } })
+    await chooseOption(screen.getByRole('combobox', { name: 'Separator to add' }), 'pattern')
     fireEvent.change(screen.getByRole('textbox', { name: 'Value of the new separator' }), { target: { value: '(?m)^Pasal \\d+' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     expect(screen.getByText('Pattern (?m)^Pasal \\d+')).toBeInTheDocument()

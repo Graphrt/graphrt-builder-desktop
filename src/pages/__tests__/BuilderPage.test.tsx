@@ -13,6 +13,8 @@ import { testRunRequestState } from '../agent-builder/testRunRequest'
 import { installReactFlowTestEnvironment } from '@/test/reactFlowTestEnvironment'
 import { LocationProbe } from '@/test/runTestUtils'
 import { BuilderPage } from '../BuilderPage'
+import { optionLabels } from '@/test/selectUtils'
+import userEvent from '@testing-library/user-event'
 
 // The Nodes tab renders the canvas: stand-in layout (jsdom has no Worker for ELK)
 vi.mock('../agent-builder/nodes/flow/layoutEngine', () => import('../agent-builder/nodes/__tests__/fakeElkLayout'))
@@ -82,7 +84,7 @@ describe('BuilderPage', () => {
     const chat = await screen.findByRole('region', { name: 'Chat' })
     const modelPicker = await within(chat).findByRole('combobox', { name: 'Model the builder uses' })
     expect(modelPicker).toBeEnabled()
-    expect(within(modelPicker).getAllByRole('option').length).toBeGreaterThan(0)
+    expect((await optionLabels(userEvent.setup(), modelPicker)).length).toBeGreaterThan(0)
   })
 
   it('builds header links for the agent in the route', async () => {

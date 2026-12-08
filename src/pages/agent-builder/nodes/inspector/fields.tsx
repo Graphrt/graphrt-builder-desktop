@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Icon, joinClassNames } from '@/components/ui'
+import { Icon, joinClassNames, Select } from '@/components/ui'
 import { fieldPathAttribute, findFieldControl, firstFocusable, isSectionKeyTarget, revealElement, sectionContentAttribute, useSectionRequest } from './sectionRequest'
 import { messages } from '@/i18n'
 
@@ -295,18 +295,19 @@ export interface ChoiceOption {
   label: string
 }
 
-/** A native select. */
+/** A dropdown of plain choices (the app's `Select`). */
 export function SelectInput({ id, value, options, onChange, ariaLabel, disabled, className }: { id?: string; value: string; options: ChoiceOption[]; onChange: (value: string) => void; ariaLabel?: string; disabled?: boolean; className?: string }) {
   const hasValue = options.some((choice) => choice.value === value)
   return (
-    <select id={id} value={value} aria-label={ariaLabel} disabled={disabled} onChange={(event) => onChange(event.target.value)} className={joinClassNames(inputClassName, 'cursor-pointer', className)}>
-      {!hasValue && <option value={value}>{value || messages().nodes.choose}</option>}
-      {options.map((choice) => (
-        <option key={choice.value} value={choice.value}>
-          {choice.label}
-        </option>
-      ))}
-    </select>
+    <Select
+      id={id}
+      value={value}
+      ariaLabel={ariaLabel}
+      disabled={disabled}
+      onChange={onChange}
+      options={hasValue ? options : [{ value, label: value || messages().nodes.choose }, ...options]}
+      className={joinClassNames(inputClassName, 'cursor-pointer', className)}
+    />
   )
 }
 

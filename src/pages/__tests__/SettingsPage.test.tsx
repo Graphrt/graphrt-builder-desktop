@@ -6,6 +6,7 @@ import { resetSampleAppSettings, sampleAppSettingsBackend } from '@/api/sampleBa
 import { resetSampleCredentials, sampleCredentialsBackend } from '@/api/sampleBackend/credentials'
 import { resetSampleNotifications, sampleNotificationsBackend } from '@/api/sampleBackend/notifications'
 import { SettingsPage } from '@/pages/SettingsPage'
+import { chooseOption, optionValues } from '@/test/selectUtils'
 
 function renderSettingsPage() {
   return render(
@@ -30,7 +31,7 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Loading settings')
     expect(await screen.findByRole('checkbox', { name: /Start graphrt when I log in/ })).toBeChecked()
     expect(screen.getByRole('heading', { name: 'Privacy and data' })).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: /If a scheduled run was missed/ })).toHaveValue('Run it once when the computer wakes')
+    expect(screen.getByRole('combobox', { name: /If a scheduled run was missed/ })).toHaveAttribute('data-value', 'Run it once when the computer wakes')
   })
 
   it('shows an error with a retry when the preferences cannot load', async () => {
@@ -52,7 +53,7 @@ describe('SettingsPage', () => {
 
   it('saves the missed-run policy', async () => {
     renderSettingsPage()
-    fireEvent.change(await screen.findByRole('combobox', { name: /If a scheduled run was missed/ }), { target: { value: 'Skip it' } })
+    await chooseOption(await screen.findByRole('combobox', { name: /If a scheduled run was missed/ }), 'Skip it')
     await waitFor(async () => expect((await sampleAppSettingsBackend.getAppSettings()).missedRunDefaultPolicy).toBe('skip'))
   })
 
@@ -79,11 +80,11 @@ describe('SettingsPage', () => {
 
   it('keeps local-only values after switching sections', async () => {
     renderSettingsPage()
-    fireEvent.change(await screen.findByRole('combobox', { name: /If the main model fails/ }), { target: { value: 'Pause and tell me' } })
+    await chooseOption(await screen.findByRole('combobox', { name: /If the main model fails/ }), 'Pause and tell me')
     fireEvent.click(screen.getByRole('button', { name: 'Notifications' }))
     expect(screen.queryByRole('heading', { name: 'Runner' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Runner' }))
-    expect(await screen.findByRole('combobox', { name: /If the main model fails/ })).toHaveValue('Pause and tell me')
+    expect(await screen.findByRole('combobox', { name: /If the main model fails/ })).toHaveAttribute('data-value', 'Pause and tell me')
   })
 
   it('exports every agent to the Downloads folder', async () => {
@@ -124,10 +125,10 @@ describe('SettingsPage', () => {
   it('saves how long run history is kept, including forever', async () => {
     renderSettingsPage()
     const retentionSelect = await screen.findByRole('combobox', { name: /Keep run history for/ })
-    expect(retentionSelect).toHaveValue('30 days')
-    fireEvent.change(retentionSelect, { target: { value: 'Forever' } })
+    expect(retentionSelect).toHaveAttribute('data-value', '30 days')
+    await chooseOption(retentionSelect, 'Forever')
     await waitFor(async () => expect((await sampleAppSettingsBackend.getAppSettings()).runHistoryRetentionDays).toBeNull())
-    fireEvent.change(screen.getByRole('combobox', { name: /Keep run history for/ }), { target: { value: '90 days' } })
+    await chooseOption(screen.getByRole('combobox', { name: /Keep run history for/ }), '90 days')
     await waitFor(async () => expect((await sampleAppSettingsBackend.getAppSettings()).runHistoryRetentionDays).toBe(90))
   })
 
@@ -136,15 +137,15 @@ describe('SettingsPage', () => {
     await sampleCredentialsBackend.setApiKey('anthropic', 'sk-ant')
     renderSettingsPage()
     const modelSelect = await screen.findByRole('combobox', { name: /Default AI model for new agents/ })
-    expect(modelSelect).toHaveValue('OpenAI gpt-4o-mini')
+    expect(modelSelect).toHaveAttribute('data-value', 'OpenAI gpt-4o-mini')
     // Every model each connected provider reports, the default's provider first.
-    await waitFor(() => expect(Array.from((modelSelect as HTMLSelectElement).options, (option) => option.value)).toContain('Anthropic claude-opus-5-5'))
-    const optionValues = Array.from((modelSelect as HTMLSelectElement).options, (option) => option.value)
-    expect(optionValues.slice(0, 2)).toEqual(['OpenAI gpt-4.1', 'OpenAI gpt-4.1-mini'])
-    expect(optionValues).toContain('OpenAI gpt-4o-mini')
-    fireEvent.change(modelSelect, { target: { value: 'Anthropic claude-opus-5-5' } })
+    await waitFor(async () => expect(await optionValues(modelSelect)).toContain('Anthropic claude-opus-5-5'))
+    const values = await optionValues(modelSelect)
+    expect(values.slice(0, 2)).toEqual(['OpenAI gpt-4.1', 'OpenAI gpt-4.1-mini'])
+    expect(values).toContain('OpenAI gpt-4o-mini')
+    await chooseOption(modelSelect, 'Anthropic claude-opus-5-5')
     await waitFor(() => expect(setDefaultSpy).toHaveBeenCalledWith({ provider: 'anthropic', name: 'claude-opus-5-5' }))
-    await waitFor(() => expect(screen.getByRole('combobox', { name: /Default AI model for new agents/ })).toHaveValue('Anthropic claude-opus-5-5'))
+    await waitFor(() => expect(screen.getByRole('combobox', { name: /Default AI model for new agents/ })).toHaveAttribute('data-value', 'Anthropic claude-opus-5-5'))
   })
 
   it('opens the data folder and explains when it cannot', async () => {

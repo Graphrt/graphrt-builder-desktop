@@ -1,4 +1,4 @@
-import { Icon } from '@/components/ui'
+import { Icon, Select } from '@/components/ui'
 import type { FileRole } from '@/api/types'
 import { lastPathSegment } from '@/lib/fileDrop'
 import { useT } from '@/i18n'
@@ -41,22 +41,15 @@ function RoleSelect({ file, onChange }: { file: AttachedFile; onChange: (role: F
   const t = useT().newAgent.attachFiles
   const name = lastPathSegment(file.path)
   return (
-    <select
-      aria-label={t.roleLabel(name)}
+    <Select
+      ariaLabel={t.roleLabel(name)}
       value={file.role ?? ''}
       disabled={file.isChecking}
-      onChange={(event) => onChange(event.target.value as FileRole)}
-      className={`h-8 max-w-full cursor-pointer rounded-[8px] border bg-surface px-2 text-[13px] text-ink ${file.role === null && !file.isChecking ? 'border-danger-line' : 'border-line-strong'}`}
-    >
-      {file.role === null && <option value="">{file.isChecking ? t.checking : t.chooseRole}</option>}
-      {roleOrder
-        .filter((role) => file.allowed.includes(role))
-        .map((role) => (
-          <option key={role} value={role}>
-            {t.roles[role]}
-          </option>
-        ))}
-    </select>
+      onChange={(role) => onChange(role as FileRole)}
+      placeholder={file.isChecking ? t.checking : t.chooseRole}
+      options={roleOrder.filter((role) => file.allowed.includes(role)).map((role) => ({ value: role, label: t.roles[role] }))}
+      className={`h-8 w-auto min-w-36 max-w-full rounded-[8px] px-2.5 text-[13px] ${file.role === null && !file.isChecking ? 'border-danger-line' : ''}`}
+    />
   )
 }
 

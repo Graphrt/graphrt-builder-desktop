@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { KnowledgeBase, KnowledgeBaseDetail, KnowledgeSource } from '@/api/knowledgeTypes'
-import { joinClassNames } from '@/components/ui'
+import { joinClassNames, Select } from '@/components/ui'
 import { knowledgeDetailPath, routePaths } from '@/routes'
 import { SectionHeading, compactButtonClassNames, fieldControlClassNames } from '../knowledge/FormControls'
 import { SourceTypeTile, detectSourceType } from '../knowledge/SourceTypeTile'
@@ -84,13 +84,7 @@ function AttachForm({ available, isBusy, onAttach, onCancel }: { available: Know
     <div className="flex flex-wrap items-center gap-2">
       <label className="flex flex-auto flex-col gap-1.5">
         <span className="text-[12px] font-medium text-ink-2">{messages().chatbot.knowledgeBase}</span>
-        <select value={chosenId} onChange={(event) => setChosenId(event.target.value)} className={joinClassNames(fieldControlClassNames, 'px-2.5')}>
-          {available.map((knowledgeBase) => (
-            <option key={knowledgeBase.id} value={knowledgeBase.id}>
-              {knowledgeBase.name}
-            </option>
-          ))}
-        </select>
+        <Select value={chosenId} onChange={setChosenId} options={available.map((knowledgeBase) => ({ value: knowledgeBase.id, label: knowledgeBase.name }))} className={joinClassNames(fieldControlClassNames, 'px-2.5')} />
       </label>
       <div className="flex gap-2 self-end">
         <button type="button" disabled={isBusy || !chosenId} onClick={() => onAttach(chosenId)} className={compactButtonClassNames('primary')}>

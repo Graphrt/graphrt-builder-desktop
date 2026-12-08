@@ -5,6 +5,7 @@ import { ListRowsInput } from './ListRowsInput'
 import { RunFileInput } from './RunFileInput'
 import { controlForInput, initialRunInputValues, isListRowsState, jsonTextToListRows, listRowsToJsonText, parseRunInputValues, runInputLabel, type RunInputValue, type RunInputValues } from './runInputValues'
 import { messages } from '@/i18n'
+import { Select } from '@/components/ui'
 
 interface RunInputsFormProps {
   inputs: FlowInput[]
@@ -75,13 +76,7 @@ export function InputControl({ input, value, onChange }: { input: FlowInput; val
         )}
       </span>
       {control === 'select' && (
-        <select id={inputId} value={textValue} required={input.required} onChange={(event) => onChange(event.target.value)} className={`h-10 ${fieldClassNames}`}>
-          {(input.options ?? []).map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </select>
+        <Select id={inputId} value={textValue} required={input.required} onChange={onChange} options={(input.options ?? []).map((option) => ({ value: option, label: option }))} className={`h-10 ${fieldClassNames}`} />
       )}
       {(control === 'textarea' || control === 'json') && (
         <textarea

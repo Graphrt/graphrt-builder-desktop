@@ -3,6 +3,8 @@ import { getAgentPluginTrigger, listPluginTriggers, setAgentPluginTrigger, trigg
 import type { AvailablePluginTrigger, TriggerRef } from '@/api/pluginTriggerTypes'
 import { messages } from '@/i18n'
 import { scheduleControlClassNames } from './ScheduleFormFields'
+import { Select } from '@/components/ui'
+import { PluginIcon } from '@/pages/plugins/PluginIcon'
 
 /** The schedule form's "Also run on an event" choice, saved with "Activate agent". */
 export interface PluginTriggerChoice {
@@ -62,19 +64,20 @@ export function PluginTriggerField({ choice }: { choice: PluginTriggerChoice }) 
       <label htmlFor={selectId} className="text-[13px] font-medium">
         {t.alsoRunOnAnEvent}
       </label>
-      <select
+      <Select
         id={selectId}
         value={choice.selectedKey}
-        onChange={(event) => choice.setSelectedKey(event.target.value)}
+        onChange={choice.setSelectedKey}
+        options={[
+          { value: '', label: t.noEvent },
+          ...choice.available.map((trigger) => ({
+            value: triggerKey(trigger),
+            label: `${trigger.pluginDisplayName}: ${trigger.title}`,
+            icon: <PluginIcon name={trigger.plugin} size="sm" />,
+          })),
+        ]}
         className={`${scheduleControlClassNames} px-2.5`}
-      >
-        <option value="">{t.noEvent}</option>
-        {choice.available.map((trigger) => (
-          <option key={triggerKey(trigger)} value={triggerKey(trigger)}>
-            {`${trigger.pluginDisplayName}: ${trigger.title}`}
-          </option>
-        ))}
-      </select>
+      />
       {selected && (
         <span className="text-[13px] text-muted">
           {selected.problem ? <span className="text-danger">{selected.problem}</span> : t.eachEventStartsARun}

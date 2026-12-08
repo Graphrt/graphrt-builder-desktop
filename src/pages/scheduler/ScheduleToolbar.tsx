@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom'
-import { Button, Icon, StrokeIcon, joinClassNames } from '@/components/ui'
+import { Button, Icon, StrokeIcon, joinClassNames, Select } from '@/components/ui'
 import { useAgents } from '@/hooks/useAgents'
 import { pageTitleClassName } from '@/components/layout'
 import { agentPath, routePaths } from '@/routes'
@@ -87,20 +87,13 @@ function NewTriggerAction() {
     <label className="flex h-10 items-center gap-2 rounded-[9px] bg-ink px-3 text-[14px] font-semibold text-inverse">
       <Icon name="plus" size={16} />
       <span className="sr-only">{messages().schedule.newTriggerFor}</span>
-      <select
+      <Select
         value=""
-        onChange={(event) => event.target.value && navigate(agentPath('scheduleAgent', event.target.value))}
-        className="cursor-pointer border-0 bg-transparent text-[14px] font-semibold text-inverse outline-none"
-      >
-        <option value="" disabled>
-          {messages().schedule.newTriggerFor2}
-        </option>
-        {agents.map((agent) => (
-          <option key={agent.id} value={agent.id} className="text-ink">
-            {agent.name}
-          </option>
-        ))}
-      </select>
+        onChange={(agentId) => agentId && navigate(agentPath('scheduleAgent', agentId))}
+        placeholder={messages().schedule.newTriggerFor2}
+        options={agents.map((agent) => ({ value: agent.id, label: agent.name }))}
+        className="h-auto w-auto border-0 bg-transparent px-0 text-[14px] font-semibold text-inverse hover:border-0"
+      />
     </label>
   )
 }

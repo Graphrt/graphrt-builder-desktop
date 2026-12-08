@@ -7,6 +7,7 @@ import { resetStudioSessionForTests } from '@/host/webSession'
 import { setHostKindForTests, tauriHost, webHost } from '@/host'
 import { adminPath, adminTabPattern, adminTabPath, routePaths } from '@/routes'
 import { AdminPage, AdminTabPage } from './AdminPage'
+import { pickOption } from '@/test/selectUtils'
 
 const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1)
 
@@ -183,15 +184,15 @@ describe('Admin members', () => {
   it('lists the team in cards with their roles', async () => {
     useStudio()
     renderAdmin(adminTabPath('members'))
-    expect(await screen.findByRole('combobox', { name: 'Role of Budi' })).toHaveValue('operator')
-    expect(screen.getByRole('combobox', { name: 'Role of Citra' })).toHaveValue('viewer')
+    expect(await screen.findByRole('combobox', { name: 'Role of Budi' })).toHaveAttribute('data-value', 'operator')
+    expect(screen.getByRole('combobox', { name: 'Role of Citra' })).toHaveAttribute('data-value', 'viewer')
     expect(screen.getByText('You')).toBeInTheDocument()
   })
 
   it('changes a role at once', async () => {
     const studio = useStudio()
     renderAdmin(adminTabPath('members'))
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Role of Citra' }), 'operator')
+    await pickOption(userEvent.setup(), await screen.findByRole('combobox', { name: 'Role of Citra' }), 'operator')
     await waitFor(() => expect(studio.admin).toContainEqual({ request: 'PUT /api/admin/members/acct_citra', body: { role: 'operator' } }))
   })
 
@@ -218,7 +219,7 @@ describe('Admin members', () => {
   it('refuses to demote or remove the only owner', async () => {
     const studio = useStudio()
     renderAdmin(adminTabPath('members'))
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Role of Ana' }), 'operator')
+    await pickOption(userEvent.setup(), await screen.findByRole('combobox', { name: 'Role of Ana' }), 'operator')
     expect(screen.getByRole('alertdialog', { name: 'The team needs an owner' })).toHaveTextContent('Ana is the only owner')
     await userEvent.click(screen.getByRole('button', { name: 'Got it' }))
     await userEvent.click(screen.getByRole('button', { name: 'Remove Ana' }))
@@ -229,7 +230,7 @@ describe('Admin members', () => {
   it('asks before demoting one of two owners', async () => {
     const studio = useStudio({ members: [member('acct_ana', 'Ana', 'owner'), member('acct_dewi', 'Dewi', 'owner')] })
     renderAdmin(adminTabPath('members'))
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Role of Dewi' }), 'viewer')
+    await pickOption(userEvent.setup(), await screen.findByRole('combobox', { name: 'Role of Dewi' }), 'viewer')
     expect(screen.getByRole('alertdialog', { name: 'Change Dewi to Viewer?' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Change role' }))
     await waitFor(() => expect(studio.admin).toContainEqual({ request: 'PUT /api/admin/members/acct_dewi', body: { role: 'viewer' } }))
@@ -238,7 +239,7 @@ describe('Admin members', () => {
   it('makes an invite link for the picked role and cancels an open invite', async () => {
     const studio = useStudio()
     renderAdmin(adminTabPath('members'))
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Role' }), 'viewer')
+    await pickOption(userEvent.setup(), await screen.findByRole('combobox', { name: 'Role' }), 'viewer')
     await userEvent.click(screen.getByRole('button', { name: 'Make invite link' }))
     expect(await screen.findByDisplayValue('https://studio.test/join#abc')).toBeInTheDocument()
     expect(studio.admin).toContainEqual({ request: 'POST /api/admin/invites', body: { role: 'viewer', max_uses: 20, expires_hours: 168 } })
@@ -260,8 +261,8 @@ describe('Admin activity log', () => {
     expect(await screen.findByText('Page 2')).toBeInTheDocument()
     expect(studio.fetched.some((url) => url.includes('cursor=page2'))).toBe(true)
 
-    await userEvent.selectOptions(screen.getByLabelText('Result'), 'denied')
-    await userEvent.selectOptions(screen.getByLabelText('What'), 'secret.')
+    await pickOption(userEvent.setup(), screen.getByLabelText('Result'), 'denied')
+    await pickOption(userEvent.setup(), screen.getByLabelText('What'), 'secret.')
     await userEvent.click(screen.getByRole('button', { name: 'Show' }))
     await waitFor(() => expect(studio.fetched.at(-1)).toMatch(/action=secret\.&outcome=denied|outcome=denied&.*action=secret\./))
     expect(studio.fetched.at(-1)).not.toContain('cursor=')

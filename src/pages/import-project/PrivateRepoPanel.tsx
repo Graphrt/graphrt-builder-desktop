@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState } from 'react'
-import { Button, Icon, Spinner } from '@/components/ui'
+import { Button, Icon, Spinner, Select } from '@/components/ui'
 import type { GithubAppRepositories, GithubAppStatus } from '@/api/projectTypes'
 import { disconnectGithubApp, githubAppRepositories } from '@/api/projects'
 import { useT } from '@/i18n'
@@ -142,23 +142,18 @@ export function PrivateRepoPanel({
             {t.privateRepositoriesLoading}
           </div>
         ) : list && list.repositories.length > 0 ? (
-          <select
+          <Select
             id={`${ids}-repository`}
             value={repository}
             disabled={disabled}
-            onChange={(event) => {
-              const chosen = list.repositories.find((candidate) => candidate.fullName === event.target.value)
-              onRepositoryChange(event.target.value, chosen?.defaultBranch ?? '')
+            onChange={(fullName) => {
+              const chosen = list.repositories.find((candidate) => candidate.fullName === fullName)
+              onRepositoryChange(fullName, chosen?.defaultBranch ?? '')
             }}
+            placeholder={t.privateChooseRepository}
+            options={list.repositories.map((candidate) => ({ value: candidate.fullName, label: candidate.private ? t.privateRepositoryPrivate(candidate.fullName) : candidate.fullName }))}
             className={selectClassNames}
-          >
-            <option value="">{t.privateChooseRepository}</option>
-            {list.repositories.map((candidate) => (
-              <option key={candidate.fullName} value={candidate.fullName}>
-                {candidate.private ? t.privateRepositoryPrivate(candidate.fullName) : candidate.fullName}
-              </option>
-            ))}
-          </select>
+          />
         ) : null}
         {!loading && list && list.repositories.length === 0 && <p className="m-0 text-[13px] text-body">{t.privateRepositoriesEmpty}</p>}
         {!loading && list?.truncated && <span className="text-[13px] text-body">{t.privateRepositoriesTruncated}</span>}

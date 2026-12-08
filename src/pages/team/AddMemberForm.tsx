@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import type { AgentStepInfo } from '@/api/chainTypes'
 import { messages } from '@/i18n'
+import { Select } from '@/components/ui'
 
 interface AddMemberFormProps {
   candidates: AgentStepInfo[]
@@ -23,17 +24,12 @@ export function AddMemberForm({ candidates, isAdding, onAdd, onCancel }: AddMemb
     <form onSubmit={submit} className="flex flex-wrap items-center gap-2 rounded-xl border border-line p-3">
       <label className="flex flex-auto flex-wrap items-center gap-2 text-[13px] text-ink-2">
         {messages().team.newMember}
-        <select
+        <Select
           value={chosenAgentId}
-          onChange={(event) => setChosenAgentId(event.target.value)}
-          className="h-9 min-w-0 flex-auto rounded-lg border border-line-strong bg-surface px-2 text-[13px] text-ink"
-        >
-          {candidates.map((agent) => (
-            <option key={agent.agentId} value={agent.agentId}>
-              {agent.name}
-            </option>
-          ))}
-        </select>
+          onChange={setChosenAgentId}
+          options={candidates.map((agent) => ({ value: agent.agentId, label: agent.name }))}
+          className="h-9 min-w-0 flex-auto rounded-lg px-2.5 text-[13px]"
+        />
       </label>
       <button type="submit" disabled={isAdding} className="h-9 cursor-pointer rounded-lg border-0 bg-ink px-3.5 text-[13px] font-medium text-inverse hover:bg-ink-2">
         {isAdding ? messages().team.adding : messages().team.addToTeam}

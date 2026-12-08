@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { listGoogleCloudProjects, openGoogleCloudPage } from '@/api/deploy'
 import type { BillingState, CloudPlace, DeployProblem, GoogleProject } from '@/api/deployTypes'
-import { Badge, Button, type BadgeTone } from '@/components/ui'
+import { Badge, Button, type BadgeTone, Select } from '@/components/ui'
 import { DeployProblemNotice } from './DeployProblemNotice'
 import { plainErrorMessage } from './deployDisplay'
 import { cloudRunRegionLabel, cloudRunRegions, deployProblemOf, nearestCloudRunRegion } from './googleCloud'
@@ -70,15 +70,22 @@ export function GoogleCloudPlacePicker({ current, isLocked, onChange }: GoogleCl
       <label className="flex flex-col gap-1.5 text-[13px] text-body">
         {words.projectLabel}
         <span className="flex flex-wrap items-center gap-2">
-          <select aria-label={words.projectLabel} value={projectId} onChange={(event) => setProjectId(event.target.value)} disabled={isLocked || !projects || projects.length === 0} className={`${selectClassName} min-w-0 flex-[1_1_220px]`}>
-            {projects === null && <option value={projectId}>{words.loadingProjects}</option>}
-            {isLocked && projectId && !chosen && <option value={projectId}>{projectId}</option>}
-            {projects?.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name === project.id ? project.id : `${project.name} (${project.id})`} · {billingLabel(project.billing)}
-              </option>
-            ))}
-          </select>
+          <Select
+            ariaLabel={words.projectLabel}
+            value={projectId}
+            onChange={setProjectId}
+            disabled={isLocked || !projects || projects.length === 0}
+            options={[
+              ...(projects === null ? [{ value: projectId, label: words.loadingProjects }] : []),
+              ...(isLocked && projectId && !chosen ? [{ value: projectId, label: projectId }] : []),
+              ...(projects ?? []).map((project) => ({
+                value: project.id,
+                label: project.name === project.id ? project.id : `${project.name} (${project.id})`,
+                description: billingLabel(project.billing),
+              })),
+            ]}
+            className={`${selectClassName} min-w-0 flex-[1_1_220px]`}
+          />
           {!isLocked && (
             <Button size="sm" variant="ghost" onClick={() => void load()}>
               {words.refresh}
@@ -119,13 +126,7 @@ export function GoogleCloudPlacePicker({ current, isLocked, onChange }: GoogleCl
       )}
       <label className="flex flex-col gap-1.5 text-[13px] text-body">
         {words.regionLabel}
-        <select aria-label={words.regionLabel} value={region} onChange={(event) => setRegion(event.target.value)} disabled={isLocked} className={selectClassName}>
-          {regionOptions.map((option) => (
-            <option key={option} value={option}>
-              {cloudRunRegionLabel(option)}
-            </option>
-          ))}
-        </select>
+        <Select ariaLabel={words.regionLabel} value={region} onChange={setRegion} disabled={isLocked} options={regionOptions.map((option) => ({ value: option, label: cloudRunRegionLabel(option) }))} className={selectClassName} />
         <span className="text-[12px] text-muted">{words.regionHint}</span>
       </label>
     </div>

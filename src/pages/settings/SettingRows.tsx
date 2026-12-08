@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { joinClassNames } from '@/components/ui'
+import { joinClassNames, Select } from '@/components/ui'
 
 const rowClassNames = 'flex items-center justify-between gap-4 py-3.5'
 const rowDividerClassNames = 'border-b border-chip'
@@ -67,15 +67,12 @@ export function SelectRow<OptionValue extends string>({
   return (
     <label className={joinClassNames(rowClassNames, hasDivider && rowDividerClassNames)}>
       <RowText title={title} description={description} />
-      <select
+      <Select
         value={value}
-        onChange={(event) => onSelect(options.find((option) => option === event.target.value) ?? value)}
+        onChange={(chosen) => onSelect(options.find((option) => option === chosen) ?? value)}
+        options={options.map((option) => ({ value: option, label: option }))}
         className={settingsSelectClassNames}
-      >
-        {options.map((option) => (
-          <option key={option}>{option}</option>
-        ))}
-      </select>
+      />
     </label>
   )
 }

@@ -3,6 +3,7 @@ import { resetSampleAgentGraphs } from '@/api/sampleBackend/agentGraph'
 import { resetSampleAgents } from '@/api/sampleBackend/agents'
 import { readStartVariables } from '../startInputs'
 import { currentNode, harness, renderInspector } from './inspectorTestHarness'
+import { chooseOption } from '@/test/selectUtils'
 
 const startId = 'ask_input'
 
@@ -24,7 +25,7 @@ describe('Start inputs editor', () => {
     await renderInspector(startId)
     expect(inputRows()).toHaveLength(3)
     expect(screen.getByRole('textbox', { name: 'Label of input 1' })).toHaveValue('Keyword')
-    expect(screen.getByRole('combobox', { name: 'Type of Keyword' })).toHaveValue('text-input')
+    expect(screen.getByRole('combobox', { name: 'Type of Keyword' })).toHaveAttribute('data-value', 'text-input')
     expect(screen.getByRole('checkbox', { name: 'Keyword is required' })).toBeChecked()
     expect(within(inputRows()[0]).getByText(/Used by 1 step$/)).toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: /Variables/ })).not.toBeInTheDocument()
@@ -89,18 +90,18 @@ describe('Start inputs editor', () => {
 
   it('gives the default value an input that matches the type', async () => {
     await renderInspector(startId)
-    fireEvent.change(screen.getByRole('combobox', { name: 'Type of Offer' }), { target: { value: 'number' } })
+    await chooseOption(screen.getByRole('combobox', { name: 'Type of Offer' }), 'number')
     fireEvent.click(screen.getByRole('button', { name: 'Show options of Offer' }))
     commitText(screen.getByRole('spinbutton', { name: 'Default value' }), '7')
     expect(readStartVariables(currentNode(startId).config)[2]).toMatchObject({ type: 'number', default: 7 })
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Type of Offer' }), { target: { value: 'select' } })
+    await chooseOption(screen.getByRole('combobox', { name: 'Type of Offer' }), 'select')
     expect(readStartVariables(currentNode(startId).config)[2]).toEqual({ variable: 'offer', label: 'Offer', required: true, type: 'select', options: ['Option 1'] })
     fireEvent.click(screen.getByRole('button', { name: 'Add a choice' }))
-    fireEvent.change(screen.getByRole('combobox', { name: 'Default choice' }), { target: { value: 'Option 2' } })
+    await chooseOption(screen.getByRole('combobox', { name: 'Default choice' }), 'Option 2')
     expect(readStartVariables(currentNode(startId).config)[2]).toMatchObject({ options: ['Option 1', 'Option 2'], default: 'Option 2' })
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Type of Offer' }), { target: { value: 'checkbox' } })
+    await chooseOption(screen.getByRole('combobox', { name: 'Type of Offer' }), 'checkbox')
     fireEvent.click(screen.getByRole('checkbox', { name: 'Checked by default' }))
     expect(readStartVariables(currentNode(startId).config)[2]).toEqual({ variable: 'offer', label: 'Offer', required: true, type: 'checkbox', default: true })
     expect(harness.controller?.pendingDescriptions.at(-1)).toContain('on ')

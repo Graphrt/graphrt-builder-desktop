@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState } from 'react'
-import { Button, Spinner } from '@/components/ui'
+import { Button, Spinner, Select } from '@/components/ui'
 import type {
   PushFailure,
   PushMode,
@@ -200,15 +200,12 @@ export function GithubPushPanel({ agentId, agentName, onClose }: { agentId: stri
               {status && status.owners.length > 1 && (
                 <label className="flex flex-col gap-1 text-[13px] text-ink-2">
                   {t.owner}
-                  <select className={fieldClassNames} value={owner} onChange={(event) => setOwner(event.target.value)}>
-                    {status.owners
-                      .filter((candidate) => candidate.canCreate)
-                      .map((candidate) => (
-                        <option key={candidate.login} value={candidate.login}>
-                          {candidate.login}
-                        </option>
-                      ))}
-                  </select>
+                  <Select
+                    className={fieldClassNames}
+                    value={owner}
+                    onChange={setOwner}
+                    options={status.owners.filter((candidate) => candidate.canCreate).map((candidate) => ({ value: candidate.login, label: candidate.login }))}
+                  />
                 </label>
               )}
               <label className="flex flex-col gap-1 text-[13px] text-ink-2">
@@ -225,21 +222,16 @@ export function GithubPushPanel({ agentId, agentName, onClose }: { agentId: stri
               {repositories.length > 0 && (
                 <label className="flex flex-col gap-1 text-[13px] text-ink-2">
                   {t.pickRepository}
-                  <select
+                  <Select
                     className={fieldClassNames}
                     value={picked}
-                    onChange={(event) => {
-                      setPicked(event.target.value)
+                    onChange={(repository) => {
+                      setPicked(repository)
                       setTyped('')
                     }}
-                  >
-                    <option value="">{t.pickPlaceholder}</option>
-                    {repositories.map((repository) => (
-                      <option key={repository.fullName} value={repository.fullName}>
-                        {repository.fullName}
-                      </option>
-                    ))}
-                  </select>
+                    placeholder={t.pickPlaceholder}
+                    options={repositories.map((repository) => ({ value: repository.fullName, label: repository.fullName }))}
+                  />
                 </label>
               )}
               <label className="flex flex-col gap-1 text-[13px] text-ink-2">

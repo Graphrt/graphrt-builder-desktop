@@ -6,6 +6,7 @@ import { FileDropTarget } from '@/components/fileDrop'
 import { centerOf, createFakeWindowDragDrop, placeElement } from '@/test/fileDropTestUtils'
 import { AttachedFilesList, AttachFilesButton } from './AttachedFilesView'
 import { attachFileDropAccept, fileFieldsOf, maxAttachedFiles, useAttachedFiles } from './attachedFiles'
+import { pickOption } from '@/test/selectUtils'
 
 const desktop = vi.hoisted(() => ({ isDesktop: true, pick: vi.fn<(title: string, multiple: boolean) => Promise<string[]>>(), suggest: vi.fn() }))
 vi.mock('@/api/fileDrop', async (importOriginal) => ({ ...(await importOriginal<object>()), pickFilePaths: desktop.pick, picksFilesInPage: () => !desktop.isDesktop }))
@@ -51,7 +52,7 @@ function renderHarness(props: { initialDescription?: string } = {}) {
   return fakeWindow
 }
 
-function roleOf(name: string): HTMLSelectElement {
+function roleOf(name: string): HTMLElement {
   return screen.getByRole('combobox', { name: `What is ${name} for?` })
 }
 
@@ -68,8 +69,8 @@ describe('attached files', () => {
     expect(screen.queryByRole('list', { name: 'Attached files' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Attach files' }))
     expect(desktop.pick).toHaveBeenCalledWith('Choose files to attach', true)
-    await waitFor(() => expect(roleOf('summary.xlsx')).toHaveValue('example'))
-    expect(roleOf('cv.pdf')).toHaveValue('')
+    await waitFor(() => expect(roleOf('summary.xlsx')).toHaveAttribute('data-value', 'example'))
+    expect(roleOf('cv.pdf')).toHaveAttribute('data-value', '')
     expect(screen.getByText(/What should the builder do with cv\.pdf\?/)).toBeInTheDocument()
     expect(latestBuildFields).toEqual({ exampleFiles: ['/data/summary.xlsx'] })
   })
@@ -78,14 +79,14 @@ describe('attached files', () => {
     desktop.pick.mockResolvedValueOnce(['/data/prices.xlsx', '/data/last.pptx'])
     renderHarness()
     await userEvent.click(screen.getByRole('button', { name: 'Attach files' }))
-    await waitFor(() => expect(roleOf('prices.xlsx')).toHaveValue('example'))
-    await userEvent.selectOptions(roleOf('prices.xlsx'), 'knowledge')
+    await waitFor(() => expect(roleOf('prices.xlsx')).toHaveAttribute('data-value', 'example'))
+    await pickOption(userEvent.setup(), roleOf('prices.xlsx'), 'knowledge')
     expect(latestBuildFields).toEqual({ exampleFiles: ['/data/last.pptx'], knowledgeFiles: ['/data/prices.xlsx'] })
 
     await userEvent.clear(screen.getByLabelText('job'))
     await userEvent.type(screen.getByLabelText('job'), 'answer customers')
-    await waitFor(() => expect(roleOf('last.pptx')).toHaveValue('knowledge'))
-    expect(roleOf('prices.xlsx')).toHaveValue('knowledge')
+    await waitFor(() => expect(roleOf('last.pptx')).toHaveAttribute('data-value', 'knowledge'))
+    expect(roleOf('prices.xlsx')).toHaveAttribute('data-value', 'knowledge')
   })
 
   it('asks the person when the builder cannot be reached instead of assuming a role', async () => {
@@ -94,7 +95,7 @@ describe('attached files', () => {
     renderHarness()
     await userEvent.click(screen.getByRole('button', { name: 'Attach files' }))
     await waitFor(() => expect(roleOf('summary.xlsx')).toBeEnabled())
-    expect(roleOf('summary.xlsx')).toHaveValue('')
+    expect(roleOf('summary.xlsx')).toHaveAttribute('data-value', '')
     expect(latestBuildFields).toEqual({})
   })
 
@@ -127,7 +128,7 @@ describe('attached files', () => {
     expect(area).toHaveAttribute('data-drag-state', 'idle')
 
     fakeWindow.drop(['/data/summary.xlsx', '/data/policy.pdf', '/data/setup.exe'], centerOf(areaBox))
-    await waitFor(() => expect(roleOf('summary.xlsx')).toHaveValue('example'))
+    await waitFor(() => expect(roleOf('summary.xlsx')).toHaveAttribute('data-value', 'example'))
     expect(screen.getByRole('button', { name: 'Remove policy.pdf' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Remove setup.exe' })).not.toBeInTheDocument()
     expect(area).toHaveAttribute('data-drag-state', 'idle')

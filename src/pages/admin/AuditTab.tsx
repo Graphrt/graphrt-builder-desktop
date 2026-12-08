@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { AdminRequestError } from '@/api/adminHttp'
 import { auditExportUrl, fetchAuditPage, type AuditEntry, type AuditOutcome } from '@/api/adminAudit'
-import { Badge, Button, buttonClassNames, type BadgeTone } from '@/components/ui'
+import { Badge, Button, buttonClassNames, type BadgeTone, Select } from '@/components/ui'
 import { useAsyncData } from '@/hooks/useAsyncData'
 import { describeError } from '@/lib/agentDisplay'
 import { formatDateTime, useT } from '@/i18n'
@@ -72,25 +72,21 @@ function AuditFilters({ form, onChange, onApply, onClear, exportHref }: { form: 
         </label>
         <label className={label}>
           {t.action}
-          <select value={form.action} onChange={(event) => onChange({ ...form, action: event.target.value })} className={fieldClassNames}>
-            <option value="">{t.anyAction}</option>
-            {auditActionGroups.map((group) => (
-              <option key={group} value={group}>
-                {t.actionGroups[group]}
-              </option>
-            ))}
-          </select>
+          <Select
+            value={form.action}
+            onChange={(action) => onChange({ ...form, action })}
+            options={[{ value: '', label: t.anyAction }, ...auditActionGroups.map((group) => ({ value: group, label: t.actionGroups[group] }))]}
+            className={fieldClassNames}
+          />
         </label>
         <label className={label}>
           {t.outcome}
-          <select value={form.outcome} onChange={(event) => onChange({ ...form, outcome: toAuditOutcome(event.target.value) })} className={fieldClassNames}>
-            <option value="">{t.anyOutcome}</option>
-            {(['ok', 'denied', 'failed'] as const).map((outcome) => (
-              <option key={outcome} value={outcome}>
-                {t.outcomes[outcome]}
-              </option>
-            ))}
-          </select>
+          <Select
+            value={form.outcome}
+            onChange={(outcome) => onChange({ ...form, outcome: toAuditOutcome(outcome) })}
+            options={[{ value: '', label: t.anyOutcome }, ...(['ok', 'denied', 'failed'] as const).map((outcome) => ({ value: outcome, label: t.outcomes[outcome] }))]}
+            className={fieldClassNames}
+          />
         </label>
       </div>
       {isBackwards && (

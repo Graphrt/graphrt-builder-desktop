@@ -4,6 +4,7 @@ import type { AppSettings } from '@/api/appSettingsTypes'
 import { BackendError } from '@/api/client'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { LocaleRoot } from '@/i18n/LocaleRoot'
+import { chooseOption, optionValues } from '@/test/selectUtils'
 
 /**
  * The Settings screen inside the desktop app: every visible control is stored by the
@@ -113,11 +114,11 @@ describe('SettingsPage in the desktop app', () => {
       </LocaleRoot>,
     )
     fireEvent.click(await screen.findByRole('button', { name: 'General' }))
-    fireEvent.change(screen.getByRole('combobox', { name: /Language/ }), { target: { value: 'Bahasa Indonesia' } })
+    await chooseOption(screen.getByRole('combobox', { name: /Language/ }), 'Bahasa Indonesia')
 
     expect(await screen.findByRole('heading', { name: 'Pengaturan' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Umum', current: 'page' })).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: /Bahasa/ })).toHaveValue('Bahasa Indonesia')
+    expect(screen.getByRole('combobox', { name: /Bahasa/ })).toHaveAttribute('data-value', 'Bahasa Indonesia')
     await waitFor(() => expect(storedSettings.language).toBe('id'))
   })
 
@@ -127,13 +128,13 @@ describe('SettingsPage in the desktop app', () => {
       renderSettingsPage()
       fireEvent.click(await screen.findByRole('button', { name: 'General' }))
       const appearance = screen.getByRole('combobox', { name: /Appearance/ })
-      expect(appearance).toHaveValue('Match the system')
+      expect(appearance).toHaveAttribute('data-value', 'Match the system')
 
-      fireEvent.change(appearance, { target: { value: 'Dark' } })
+      await chooseOption(appearance, 'Dark')
       expect(document.documentElement.dataset.theme).toBe('dark')
       expect(localStorage.getItem('graphrt.appearance')).toBe('dark')
 
-      fireEvent.change(screen.getByRole('combobox', { name: /Appearance/ }), { target: { value: 'Light' } })
+      await chooseOption(screen.getByRole('combobox', { name: /Appearance/ }), 'Light')
       expect(document.documentElement.dataset.theme).toBeUndefined()
       expect(localStorage.getItem('graphrt.appearance')).toBe('light')
     } finally {
@@ -165,7 +166,7 @@ describe('SettingsPage in the desktop app', () => {
 
   it('stores the retention through update_app_settings and a notification choice through its own command', async () => {
     renderSettingsPage()
-    fireEvent.change(await screen.findByRole('combobox', { name: /Keep run history for/ }), { target: { value: '90 days' } })
+    await chooseOption(await screen.findByRole('combobox', { name: /Keep run history for/ }), '90 days')
     await waitFor(() => expect(storedSettings.runHistoryRetentionDays).toBe(90))
     fireEvent.click(screen.getByRole('button', { name: 'Notifications' }))
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Daily summary at 18:00: System notification' }))
@@ -177,7 +178,7 @@ describe('SettingsPage in the desktop app', () => {
   it('offers only models the app can use as the default', async () => {
     renderSettingsPage()
     const modelSelect = await screen.findByRole('combobox', { name: /Default AI model for new agents/ })
-    expect(Array.from((modelSelect as HTMLSelectElement).options, (option) => option.value)).toEqual(['OpenAI gpt-4o-mini'])
+    expect(await optionValues(modelSelect)).toEqual(['OpenAI gpt-4o-mini'])
   })
 
   it('points to Connections instead of an error while no model is connected', async () => {

@@ -2,7 +2,7 @@ import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { previewKnowledgeRetrieval } from '@/api/knowledge'
 import type { KnowledgeBase, RetrievalPreview, RetrievalPreviewPassage } from '@/api/knowledgeTypes'
-import { Badge, joinClassNames, Spinner } from '@/components/ui'
+import { Badge, joinClassNames, Spinner, Select } from '@/components/ui'
 import { useKnowledgeBases } from '@/hooks/useKnowledge'
 import { toError } from '@/lib/errors'
 import { knowledgeDetailPath } from '@/routes'
@@ -292,13 +292,7 @@ export function RetrievalTestTab({ knowledgeBase, onReindex }: RetrievalTestTabP
           </label>
           <label className="flex min-w-0 flex-col gap-1.5">
             <span className="text-[12px] font-medium text-ink-2">{t.knowledgeBaseLabel}</span>
-            <select value={chosenId} onChange={(event) => setChosenId(event.target.value)} className={joinClassNames(fieldControlClassNames, 'w-full min-w-0 truncate')}>
-              {choices.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
-                  {candidate.name}
-                </option>
-              ))}
-            </select>
+            <Select value={chosenId} onChange={setChosenId} options={choices.map((candidate) => ({ value: candidate.id, label: candidate.name }))} className={joinClassNames(fieldControlClassNames, 'w-full min-w-0')} />
           </label>
           <label className="flex min-w-0 flex-col gap-1.5">
             <span className="text-[12px] font-medium text-ink-2">{t.topKLabel}</span>

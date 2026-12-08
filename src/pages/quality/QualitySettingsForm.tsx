@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { setAgentQualitySettings } from '@/api/quality'
 import type { QualitySettings } from '@/api/qualityTypes'
-import { Button } from '@/components/ui'
+import { Button, Select } from '@/components/ui'
 import { useT } from '@/i18n'
 import { describeError } from '@/lib/agentDisplay'
 
@@ -38,26 +38,22 @@ export function QualitySettingsForm({ agentId, settings, onSaved }: { agentId: s
       <div className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
         <label className="flex flex-col gap-1 text-[13px] font-semibold text-ink">
           {t.settings.required}
-          <select value={requiredPercent} onChange={(event) => setRequiredPercent(Number(event.target.value))} className={selectClassNames}>
-            {[...new Set([...requiredChoices, settings.requiredPercent])]
-              .sort((left, right) => left - right)
-              .map((value) => (
-                <option key={value} value={value}>
-                  {t.settings.percent(value)}
-                </option>
-              ))}
-          </select>
+          <Select
+            value={String(requiredPercent)}
+            onChange={(value) => setRequiredPercent(Number(value))}
+            options={[...new Set([...requiredChoices, settings.requiredPercent])].sort((left, right) => left - right).map((value) => ({ value: String(value), label: t.settings.percent(value) }))}
+            className={selectClassNames}
+          />
           <span className="text-[12px] font-normal text-muted">{t.settings.requiredHint}</span>
         </label>
         <label className="flex flex-col gap-1 text-[13px] font-semibold text-ink">
           {t.settings.timesEach}
-          <select value={timesEach} onChange={(event) => setTimesEach(Number(event.target.value))} className={selectClassNames}>
-            {[...new Set([...timesChoices, settings.timesEach])].map((value) => (
-              <option key={value} value={value}>
-                {t.settings.times(value)}
-              </option>
-            ))}
-          </select>
+          <Select
+            value={String(timesEach)}
+            onChange={(value) => setTimesEach(Number(value))}
+            options={[...new Set([...timesChoices, settings.timesEach])].map((value) => ({ value: String(value), label: t.settings.times(value) }))}
+            className={selectClassNames}
+          />
           <span className="text-[12px] font-normal text-muted">{t.settings.timesHint}</span>
         </label>
       </div>

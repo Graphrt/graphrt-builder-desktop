@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Icon, joinClassNames } from '@/components/ui'
+import { Icon, joinClassNames, Select } from '@/components/ui'
 import type { AgentStepInfo, ChainStep } from '@/api/chainTypes'
 import { describeChainLink } from './chainEditing'
 import { messages } from '@/i18n'
@@ -89,18 +89,13 @@ function AddAgentControl({ agents, lastAgentId, onAddAgent }: AddAgentControlPro
   if (candidates.length === 0) return <p className="m-0 self-center text-[13px] text-muted">{messages().team.buildAnotherAgentToAddIt}</p>
   return (
     <div className="flex flex-wrap items-center gap-2 self-center">
-      <select
-        aria-label={messages().team.agentToAdd}
+      <Select
+        ariaLabel={messages().team.agentToAdd}
         value={selectedAgentId}
-        onChange={(event) => setChosenAgentId(event.target.value)}
-        className="h-10 max-w-[260px] rounded-[10px] border border-line-strong bg-surface px-2.5 text-[14px] text-ink"
-      >
-        {candidates.map((agent) => (
-          <option key={agent.agentId} value={agent.agentId}>
-            {agent.name}
-          </option>
-        ))}
-      </select>
+        onChange={setChosenAgentId}
+        options={candidates.map((agent) => ({ value: agent.agentId, label: agent.name }))}
+        className="w-[260px] max-w-[260px] rounded-[10px] px-2.5"
+      />
       <button
         type="button"
         onClick={() => onAddAgent(selectedAgentId)}

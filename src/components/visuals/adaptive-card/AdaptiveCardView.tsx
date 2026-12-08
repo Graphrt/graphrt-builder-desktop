@@ -15,6 +15,7 @@ import {
   type CardValues,
 } from './cardModel'
 import { isSafeCardLink, parseCardMarkdown, type InlineToken } from './inlineMarkdown'
+import { Select } from '@/components/ui'
 
 /**
  * Renders an `adaptive_card` block with the app's own components and theme tokens (no Adaptive Cards SDK,
@@ -415,12 +416,16 @@ function CardInputField({ node }: { node: CardNode }) {
         )
       } else {
         control = (
-          <select {...common} value={value} onChange={(event) => setValue(id, event.target.value)} className={fieldClassNames}>
-            {(value === '' || placeholder) && <option value="">{placeholder ?? messages().visuals.selectPlaceholder}</option>}
-            {choices.map((choice) => (
-              <option key={str(choice.value)} value={str(choice.value)}>{str(choice.title)}</option>
-            ))}
-          </select>
+          <Select
+            id={domId}
+            disabled={isSubmitting}
+            required={node.isRequired === true}
+            value={value}
+            onChange={(next) => setValue(id, next)}
+            placeholder={placeholder ?? messages().visuals.selectPlaceholder}
+            options={choices.map((choice) => ({ value: str(choice.value) ?? '', label: str(choice.title) ?? '' }))}
+            className={fieldClassNames}
+          />
         )
       }
       break

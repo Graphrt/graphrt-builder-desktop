@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { connectorSignInSetup, signInConnector } from '@/api/knowledgeConnectors'
 import type { ConnectorSignInSetup, OAuthProvider } from '@/api/knowledgeTypes'
-import { joinClassNames } from '@/components/ui'
+import { joinClassNames, Select } from '@/components/ui'
 import { toError } from '@/lib/errors'
 import { useT } from '@/i18n'
 import { compactButtonClassNames, fieldControlClassNames, LabeledField } from '../FormControls'
@@ -71,23 +71,11 @@ function WebsiteFields({ draft, update }: { draft: ConnectorDraft; update: Updat
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {website.mode === 'crawl' && (
             <LabeledField label={t.websiteDepth}>
-              <select value={website.depth} onChange={(event) => set({ depth: Number(event.target.value) })} className={inputClassNames}>
-                {[1, 2, 3].map((depth) => (
-                  <option key={depth} value={depth}>
-                    {depth}
-                  </option>
-                ))}
-              </select>
+              <Select value={String(website.depth)} onChange={(depth) => set({ depth: Number(depth) })} options={[1, 2, 3].map((depth) => ({ value: String(depth), label: String(depth) }))} className={inputClassNames} />
             </LabeledField>
           )}
           <LabeledField label={t.websiteMaxPages}>
-            <select value={website.maxPages} onChange={(event) => set({ maxPages: Number(event.target.value) })} className={inputClassNames}>
-              {[25, 100, 250, 500, 1000].map((count) => (
-                <option key={count} value={count}>
-                  {count}
-                </option>
-              ))}
-            </select>
+            <Select value={String(website.maxPages)} onChange={(count) => set({ maxPages: Number(count) })} options={[25, 100, 250, 500, 1000].map((count) => ({ value: String(count), label: String(count) }))} className={inputClassNames} />
           </LabeledField>
         </div>
       )}
@@ -112,10 +100,7 @@ function ApiFields({ draft, update }: { draft: ConnectorDraft; update: Update })
           <input type="text" inputMode="url" placeholder="https://api.your-app.com/v1/articles" value={api.url} onChange={(event) => set({ url: event.target.value })} className={inputClassNames} />
         </LabeledField>
         <LabeledField label={t.apiMethod}>
-          <select value={api.method} onChange={(event) => set({ method: event.target.value === 'POST' ? 'POST' : 'GET' })} className={inputClassNames}>
-            <option value="GET">GET</option>
-            <option value="POST">POST</option>
-          </select>
+          <Select value={api.method} onChange={(method) => set({ method: method === 'POST' ? 'POST' : 'GET' })} options={[{ value: 'GET', label: 'GET' }, { value: 'POST', label: 'POST' }]} className={inputClassNames} />
         </LabeledField>
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -125,25 +110,35 @@ function ApiFields({ draft, update }: { draft: ConnectorDraft; update: Update })
         {text(t.apiIdField, 'idField', '$.id')}
         {text(t.apiUpdatedField, 'updatedField', '$.updated_at')}
         <LabeledField label={t.apiPagination}>
-          <select value={api.pagination} onChange={(event) => set({ pagination: event.target.value as ApiPagination })} className={inputClassNames}>
-            <option value="none">{t.apiPaginationNone}</option>
-            <option value="page">{t.apiPaginationPage}</option>
-            <option value="cursor">{t.apiPaginationCursor}</option>
-            <option value="next_url">{t.apiPaginationNextUrl}</option>
-            <option value="link_header">{t.apiPaginationLink}</option>
-          </select>
+          <Select
+            value={api.pagination}
+            onChange={(pagination) => set({ pagination: pagination as ApiPagination })}
+            options={[
+              { value: 'none', label: t.apiPaginationNone },
+              { value: 'page', label: t.apiPaginationPage },
+              { value: 'cursor', label: t.apiPaginationCursor },
+              { value: 'next_url', label: t.apiPaginationNextUrl },
+              { value: 'link_header', label: t.apiPaginationLink },
+            ]}
+            className={inputClassNames}
+          />
         </LabeledField>
         {api.pagination === 'cursor' && text(t.apiCursorParam, 'cursorParam', 'cursor')}
         {api.pagination === 'cursor' && text(t.apiCursorPath, 'cursorPath', '$.meta.next_cursor')}
         {api.pagination === 'next_url' && text(t.apiNextPath, 'nextPath', '$.links.next')}
       </div>
       <LabeledField label={t.authTitle}>
-        <select value={api.authType} onChange={(event) => set({ authType: event.target.value as ApiAuthType })} className={inputClassNames}>
-          <option value="none">{t.authNone}</option>
-          <option value="token">{t.authToken}</option>
-          <option value="api_key">{t.authApiKey}</option>
-          <option value="basic">{t.authBasic}</option>
-        </select>
+        <Select
+          value={api.authType}
+          onChange={(authType) => set({ authType: authType as ApiAuthType })}
+          options={[
+            { value: 'none', label: t.authNone },
+            { value: 'token', label: t.authToken },
+            { value: 'api_key', label: t.authApiKey },
+            { value: 'basic', label: t.authBasic },
+          ]}
+          className={inputClassNames}
+        />
       </LabeledField>
       {api.authType !== 'none' && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -345,13 +340,13 @@ export function ScheduleFields({ draft, update }: { draft: ConnectorDraft; updat
         {option(
           'every',
           t.scheduleEvery,
-          <select aria-label={t.scheduleEvery} value={schedule.hours} onChange={(event) => set({ hours: Number(event.target.value) })} className={`${fieldControlClassNames} h-9`}>
-            {[1, 3, 6, 12, 24].map((hours) => (
-              <option key={hours} value={hours}>
-                {t.scheduleHours(hours)}
-              </option>
-            ))}
-          </select>,
+          <Select
+            ariaLabel={t.scheduleEvery}
+            value={String(schedule.hours)}
+            onChange={(hours) => set({ hours: Number(hours) })}
+            options={[1, 3, 6, 12, 24].map((hours) => ({ value: String(hours), label: t.scheduleHours(hours) }))}
+            className={`${fieldControlClassNames} h-9`}
+          />,
         )}
         {option(
           'daily',
