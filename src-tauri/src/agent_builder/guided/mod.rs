@@ -738,6 +738,7 @@ impl Planning<'_> {
             }
         };
         log::debug!("builder model {schema_name} ({} chars):\n{}", response.text.len(), response.text);
+        log::info!("{}", super::served_log::line(&response));
         Ok(response.text)
     }
 }
