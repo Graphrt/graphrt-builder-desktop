@@ -157,6 +157,17 @@ describe('Select', () => {
     expect(within(screen.getByRole('group', { name: 'Other' })).getByRole('option', { name: 'Nut' })).toBeInTheDocument()
   })
 
+  it('keeps the list inside an open modal dialog', async () => {
+    const user = userEvent.setup()
+    render(
+      <div role="dialog" aria-modal="true" aria-label="Settings">
+        <Harness />
+      </div>,
+    )
+    await user.click(screen.getByRole('combobox'))
+    expect(within(screen.getByRole('dialog')).getByRole('listbox')).toBeInTheDocument()
+  })
+
   it('shows the placeholder when the value matches no option', () => {
     render(<Select ariaLabel="Fruit" value="" placeholder="Pick one" onChange={() => {}} options={fruit} />)
     expect(screen.getByRole('combobox')).toHaveTextContent('Pick one')

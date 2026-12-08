@@ -316,7 +316,8 @@ export function Select({ value, onChange, options, groups, id, ariaLabel, ariaLa
               ))}
             </div>
           </div>,
-          document.body,
+          // Inside an open dialog the list must stay in the dialog's subtree, or a screen reader treats it as outside the modal.
+          triggerRef.current?.closest('[aria-modal="true"]') ?? document.body,
         )
       : null
 
