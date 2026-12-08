@@ -27,33 +27,65 @@ import { pluginTemplateCards } from './new-agent/pluginTemplates'
 import { MissingPluginInstall } from './new-agent/MissingPluginInstall'
 import { CreditBannerFromBalance } from '@/components/credit/CreditBannerFromBalance'
 
-/** Pill radio group for choosing what kind of agent to make. */
-function AgentKindPicker({ selectedKind, onSelect }: { selectedKind: AgentKind; onSelect: (kind: AgentKind) => void }) {
+/** Which kind of agent to make: Graphrt decides from the description unless the person picks one (inside "Advanced options"). */
+type KindChoice = AgentKind | null
+
+/** Radio group for the kind of agent; the first choice (Graphrt decides) is the default. */
+function AgentKindPicker({ selectedKind, onSelect }: { selectedKind: KindChoice; onSelect: (kind: KindChoice) => void }) {
+  const t = messages().newAgent
+  const options: Array<{ value: KindChoice; label: string }> = [{ value: null, label: t.kindAutomatic }, ...agentKindOptions]
   return (
-    <fieldset className="m-0 flex flex-wrap justify-center gap-2 border-0 p-0">
-      <legend className="sr-only">{messages().newAgent.whatAreYouMaking}</legend>
-      {agentKindOptions.map((option) => {
-        const isSelected = option.value === selectedKind
-        return (
-          <label
-            key={option.value}
-            className={joinClassNames(
-              'flex h-9 cursor-pointer items-center gap-2 rounded-full border bg-surface px-3.5',
-              isSelected ? 'border-ink font-semibold' : 'border-line-strong font-medium',
-            )}
-          >
-            <input type="radio" name="kind" value={option.value} checked={isSelected} onChange={() => onSelect(option.value)} className="m-0 accent-ink" />
-            {option.label}
-          </label>
-        )
-      })}
+    <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+      <legend className="mb-1 p-0 text-[13px] font-semibold text-ink">{t.advancedKindTitle}</legend>
+      <div className="flex flex-wrap gap-2">
+        {options.map((option) => {
+          const isSelected = option.value === selectedKind
+          return (
+            <label
+              key={option.value ?? 'automatic'}
+              className={joinClassNames(
+                'flex h-9 cursor-pointer items-center gap-2 rounded-full border bg-surface px-3.5 text-[13px]',
+                isSelected ? 'border-ink font-semibold' : 'border-line-strong font-medium',
+              )}
+            >
+              <input type="radio" name="kind" value={option.value ?? 'automatic'} checked={isSelected} onChange={() => onSelect(option.value)} className="m-0 accent-ink" />
+              {option.label}
+            </label>
+          )
+        })}
+      </div>
     </fieldset>
   )
 }
 
-/** Grey info chip under the prompt (runtime location, model). */
-function PromptChip({ children }: { children: ReactNode }) {
-  return <span className="flex h-[30px] items-center gap-1.5 rounded-lg bg-canvas px-2.5 text-[13px] text-ink-2">{children}</span>
+/**
+ * The technical choices, closed by default: the kind of agent, where it runs and the model.
+ * A business user never has to open it; the builder picks the kind from the description.
+ */
+function AdvancedOptions({ selectedKind, onSelectKind }: { selectedKind: KindChoice; onSelectKind: (kind: KindChoice) => void }) {
+  const t = messages().newAgent
+  return (
+    <details className="group rounded-[12px] border border-line bg-surface px-4 py-2.5 text-[13px] text-body">
+      <summary className="flex cursor-pointer list-none items-center gap-2 font-medium text-ink-2 marker:hidden [&::-webkit-details-marker]:hidden">
+        <Icon name="settings" size={14} />
+        {t.advancedOptions}
+        <span className="font-normal text-muted">{t.advancedOptionsHint}</span>
+      </summary>
+      <div className="mt-3 flex flex-col gap-4 pb-1">
+        <AgentKindPicker selectedKind={selectedKind} onSelect={onSelectKind} />
+        <div className="flex flex-col gap-2">
+          <span className="font-semibold text-ink">{t.advancedModelTitle}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <ModelPickerChip />
+            <span className="flex h-[30px] items-center gap-1.5 rounded-lg bg-canvas px-2.5 text-[13px] text-ink-2">
+              <Icon name="monitor" size={14} />
+              {hostCan('backgroundRunner') ? t.runsOnThisComputer : t.runsOnTeamServer}
+            </span>
+          </div>
+        </div>
+      </div>
+    </details>
+  )
 }
 
 /** Small grey chip naming one plugin or connection a template needs. */
@@ -142,12 +174,13 @@ export function NewAgentPage() {
   useBackendSubscription(listenToPluginEvents, (pluginEvent) => {
     if (pluginEvent.type !== 'install_progress') void reloadPluginTemplates()
   })
-  const [selectedKind, setSelectedKind] = useState<AgentKind>(initialTemplate?.kind ?? 'task')
+  const [selectedKind, setSelectedKind] = useState<KindChoice>(initialTemplate?.kind ?? null)
   const [jobDescription, setJobDescription] = useState(initialTemplate ? templatePromptText(initialTemplate) : '')
   const jobDescriptionRef = useRef<HTMLTextAreaElement>(null)
   /** Files for a task agent (an Excel summary, a CV, a price list), each with a role the builder decided; optional. */
   const attached = useAttachedFiles(jobDescription)
-  const takesFiles = selectedKind === 'task'
+  // Files go with a task agent, and with "Graphrt decides" (a file says what the job is about).
+  const takesFiles = selectedKind === null || selectedKind === 'task'
   const fileCount = takesFiles ? attached.files.length : 0
   const waitingFiles = takesFiles ? filesWaitingForRole(attached.files) : []
   const canBuild = jobDescription.trim().length > 0 && waitingFiles.length === 0
@@ -182,7 +215,7 @@ export function NewAgentPage() {
     event.preventDefault()
     if (!canBuild) return
     const buildRequest: BuildRequestLocationState['buildRequest'] = { description: jobDescription.trim(), kind: selectedKind }
-    // Only a task agent takes files; switching kind keeps them for switching back.
+    // Only a task agent (or an automatic choice) takes files; switching kind keeps them for switching back.
     if (takesFiles) Object.assign(buildRequest, fileFieldsOf(attached.files))
     const locationState: BuildRequestLocationState = { buildRequest }
     navigate(routePaths.generating, { state: locationState })
@@ -197,21 +230,24 @@ export function NewAgentPage() {
         refusingText={messages().newAgent.attachFiles.cannotDrop}
         label={messages().shell.fileDrop.dropLabel(messages().newAgent.attachFiles.itemDescription)}
         disabled={!takesFiles}
+        coversWindow
         overlayAlign="top"
         className="flex w-full flex-1 flex-col items-center gap-12"
       >
       <form onSubmit={handleSubmit} className="flex w-full max-w-[760px] flex-col gap-5">
-        <h1 className="m-0 text-center text-[36px] font-semibold tracking-[-0.8px]">{messages().newAgent.whatShouldYourAgentDo}</h1>
+        <div className="flex flex-col gap-2 text-center">
+          <h1 className="m-0 text-[36px] font-semibold tracking-[-0.8px]">{messages().newAgent.whatShouldYourAgentDo}</h1>
+          <p className="m-0 text-[15px] leading-normal text-body">{messages().newAgent.pageIntro}</p>
+        </div>
         <CreditBannerFromBalance />
-        <AgentKindPicker selectedKind={selectedKind} onSelect={setSelectedKind} />
         <label htmlFor="task" className="sr-only">
           {messages().newAgent.describeTheJob}
         </label>
-        <div className="flex flex-col gap-3.5 rounded-[18px] border border-line-strong bg-surface px-[18px] pt-[18px] pb-3.5">
+        <div className="flex flex-col gap-3.5 rounded-[18px] border border-line-strong bg-surface px-[18px] pt-[18px] pb-3.5 focus-within:border-teal">
           <textarea
             id="task"
             ref={jobDescriptionRef}
-            rows={4}
+            rows={5}
             value={jobDescription}
             placeholder={jobDescriptionPlaceholder()}
             onChange={(event) => setJobDescription(event.target.value)}
@@ -221,20 +257,18 @@ export function NewAgentPage() {
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2">
               {takesFiles && <AttachFilesButton attached={attached} hasHint={fileCount === 0} />}
-              <PromptChip>
-                <Icon name="monitor" size={14} />
-                {hostCan('backgroundRunner') ? messages().newAgent.runsOnThisComputer : messages().newAgent.runsOnTeamServer}
-              </PromptChip>
-              <ModelPickerChip />
             </div>
-            <button
-              type="submit"
-              disabled={!canBuild}
-              className="flex h-10 cursor-pointer items-center gap-2 rounded-[9px] border-0 bg-ink px-[18px] text-[14px] font-semibold text-inverse hover:bg-ink-2 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {messages().newAgent.buildAgent}
-              <Icon name="arrowRight" size={16} />
-            </button>
+            <div className="flex items-center gap-3">
+              {!canBuild && waitingFiles.length === 0 && <span className="text-[12px] text-muted">{messages().newAgent.writeTheJobFirst}</span>}
+              <button
+                type="submit"
+                disabled={!canBuild}
+                className="flex h-10 cursor-pointer items-center gap-2 rounded-[9px] border-0 bg-teal px-[18px] text-[14px] font-semibold text-on-teal hover:brightness-95 disabled:cursor-not-allowed disabled:bg-chip disabled:text-muted disabled:hover:brightness-100"
+              >
+                {messages().newAgent.buildAgent}
+                <Icon name="arrowRight" size={16} />
+              </button>
+            </div>
           </div>
         </div>
         {waitingFiles.length > 0 && (
@@ -242,7 +276,8 @@ export function NewAgentPage() {
             {messages().newAgent.attachFiles.needsAnswer(waitingFiles.length)}
           </p>
         )}
-        <p className="m-0 text-center text-muted">{messages().newAgent.notSureWhichKindJustDescribe}</p>
+        <p className="m-0 text-center text-[13px] text-muted">{messages().newAgent.notSureWhichKindJustDescribe}</p>
+        <AdvancedOptions selectedKind={selectedKind} onSelectKind={setSelectedKind} />
       </form>
 
       <section aria-label={messages().newAgent.templates} className="flex w-full max-w-[960px] flex-col gap-3.5">

@@ -8,7 +8,7 @@ import { resetSamplePlugins, samplePluginsBackend } from '@/api/sampleBackend/pl
 import { setHostKindForTests, webHost } from '@/host'
 import { setLocale } from '@/i18n'
 import { agentPath, agentRoutePatterns, connectionsTabPath, routePaths } from '@/routes'
-import { dropBrowserFiles } from '@/test/fileDropTestUtils'
+import { createFakeWindowDragDrop, dropBrowserFiles, placeElement } from '@/test/fileDropTestUtils'
 import { NewAgentPage } from '../NewAgentPage'
 import { chooseOption, optionGroups } from '@/test/selectUtils'
 import userEvent from '@testing-library/user-event'
@@ -59,7 +59,9 @@ describe('NewAgentPage', () => {
   it('starts with an empty prompt, the example as placeholder, kind pills and templates', async () => {
     renderNewAgentPage()
     expect(screen.getByRole('heading', { name: 'What should your agent do?' })).toBeInTheDocument()
-    expect(screen.getByRole('radio', { name: 'Do a task' })).toBeChecked()
+    // One box, no kind pills in front: Graphrt decides unless the person opens "Advanced options".
+    expect(screen.getByRole('radio', { name: 'Let Graphrt decide' })).toBeChecked()
+    expect(screen.getByText('Advanced options').closest('details')).not.toHaveAttribute('open')
     const prompt = screen.getByLabelText('Describe the job')
     expect(prompt).toHaveValue('')
     expect(prompt).toHaveAttribute('placeholder', jobDescriptionPlaceholder())
@@ -220,7 +222,7 @@ describe('NewAgentPage', () => {
     renderNewAgentPage()
     fireEvent.change(screen.getByLabelText('Describe the job'), { target: { value: '  Send invoice reminders  ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Build agent' }))
-    expect(screen.getByText(/Generating screen/)).toHaveTextContent(JSON.stringify({ buildRequest: { description: 'Send invoice reminders', kind: 'task' } }))
+    expect(screen.getByText(/Generating screen/)).toHaveTextContent(JSON.stringify({ buildRequest: { description: 'Send invoice reminders', kind: null } }))
   })
 
   it('sends attached files with their roles for a task agent, and only for a task agent', async () => {
@@ -256,7 +258,7 @@ describe('NewAgentPage', () => {
     expect(screen.getByRole('button', { name: 'Build agent' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: 'Build agent' }))
     expect(screen.getByText(/Generating screen/)).toHaveTextContent(
-      JSON.stringify({ buildRequest: { description: 'Write cover letters', kind: 'task', contextFiles: ['cv.pdf'], knowledgeFiles: ['prices.xlsx'] } }),
+      JSON.stringify({ buildRequest: { description: 'Write cover letters', kind: null, contextFiles: ['cv.pdf'], knowledgeFiles: ['prices.xlsx'] } }),
     )
   })
 
@@ -267,6 +269,56 @@ describe('NewAgentPage', () => {
     expect(await screen.findByRole('button', { name: 'Remove summary.xlsx' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Remove virus.exe' })).not.toBeInTheDocument()
     expect(screen.getByText(/virus\.exe is not/)).toBeInTheDocument()
+  })
+
+  it('takes a file dropped beside the form (outside the page content), so the browser never opens it', async () => {
+    renderNewAgentPage()
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as Event & { dataTransfer: unknown }
+    const file = new File(['a'], 'price list.pdf')
+    dropEvent.dataTransfer = { files: [file], items: [{ kind: 'file', getAsFile: () => file }], types: ['Files'], dropEffect: 'none' }
+    const overEvent = new Event('dragover', { bubbles: true, cancelable: true }) as Event & { dataTransfer: unknown }
+    overEvent.dataTransfer = dropEvent.dataTransfer
+    document.body.dispatchEvent(overEvent)
+    expect(overEvent.defaultPrevented).toBe(true)
+    document.body.dispatchEvent(dropEvent)
+    expect(dropEvent.defaultPrevented).toBe(true)
+    expect(await screen.findByRole('button', { name: 'Remove price list.pdf' })).toBeInTheDocument()
+  })
+
+  it('stops listening to the page when it closes: a later drop elsewhere is left to the browser', async () => {
+    const { unmount } = renderNewAgentPage()
+    unmount()
+    const overEvent = new Event('dragover', { bubbles: true, cancelable: true }) as Event & { dataTransfer: unknown }
+    overEvent.dataTransfer = { files: [], items: [], types: ['Files'], dropEffect: 'none' }
+    document.body.dispatchEvent(overEvent)
+    expect(overEvent.defaultPrevented).toBe(false)
+  })
+
+  it('keeps saying why a dropped file was left out after the drop, until it is dismissed', async () => {
+    renderNewAgentPage()
+    dropBrowserFiles(screen.getByLabelText('Describe the job'), [new File(['a'], 'logo.png')])
+    const notice = await screen.findByRole('alert')
+    expect(notice).toHaveTextContent(/logo\.png is not/)
+    fireEvent.click(within(notice).getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText(/logo\.png is not/)).not.toBeInTheDocument()
+  })
+
+  it('takes a desktop drop anywhere on the window, not only over the form', async () => {
+    const windowDrop = createFakeWindowDragDrop()
+    render(
+      <windowDrop.Provider>
+        <MemoryRouter initialEntries={[routePaths.describeAgent]}>
+          <Routes>
+            <Route path={routePaths.describeAgent} element={<NewAgentPage />} />
+          </Routes>
+        </MemoryRouter>
+      </windowDrop.Provider>,
+    )
+    const dropArea = screen.getByRole('group', { name: /Drop files/ })
+    placeElement(dropArea, { left: 240, top: 100, width: 700, height: 800 })
+    // Over the sidebar, left of the page content.
+    windowDrop.drop(['/home/ana/Documents/summary.xlsx'], { x: 20, y: 400 })
+    expect(await screen.findByRole('button', { name: 'Remove summary.xlsx' })).toBeInTheDocument()
   })
 
   it('takes files dropped anywhere on the page, the template cards included, not only on the prompt form', async () => {

@@ -34,6 +34,8 @@ export interface DropZoneRegistration {
   onHoverChange: (draggedPaths: string[] | null) => void
   /** Called with the dropped paths when they are dropped on the zone. */
   onDrop: (paths: string[]) => void
+  /** The zone is the whole window: any point not over a smaller zone belongs to it (a page that takes a drop anywhere). */
+  coversWindow?: boolean
 }
 
 export interface FileDropRouter {
@@ -54,7 +56,13 @@ function containsPoint(rect: DOMRect, point: DropPoint): boolean {
 export function findZoneAt(zones: Iterable<DropZoneRegistration>, point: DropPoint): DropZoneRegistration | null {
   let bestZone: DropZoneRegistration | null = null
   let bestArea = Number.POSITIVE_INFINITY
+  let windowZone: DropZoneRegistration | null = null
   for (const zone of zones) {
+    if (zone.coversWindow) {
+      // Biggest possible: it wins only where no other zone is.
+      if (windowZone === null) windowZone = zone
+      continue
+    }
     const element = zone.getElement()
     if (!element || !element.isConnected) continue
     const rect = element.getBoundingClientRect()
@@ -64,7 +72,7 @@ export function findZoneAt(zones: Iterable<DropZoneRegistration>, point: DropPoi
       bestArea = area
     }
   }
-  return bestZone
+  return bestZone ?? windowZone
 }
 
 /**

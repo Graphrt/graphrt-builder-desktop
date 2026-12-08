@@ -1,6 +1,6 @@
 import type { ProviderModels } from '@/api/modelCatalogTypes'
 import type { AzureOpenAiSettings, BedrockSettings, ModelChoice, ModelProvider, ProviderStatus } from '@/api/types'
-import { isLocalCliProvider, localCliDefaultModelName, localCliShortNames, modelProviderNames, recommendedModels } from '@/lib/settings'
+import { graphrtAutoModelLabel, graphrtAutoModelName, isLocalCliProvider, localCliDefaultModelName, localCliShortNames, modelProviderNames, recommendedModels } from '@/lib/settings'
 import { messages } from '@/i18n'
 
 /** Label of the local CLIs' `default` model id: the CLI picks its own model. */
@@ -9,13 +9,15 @@ export function localCliDefaultModelLabel(): string {
 }
 
 /**
- * The model's name as pickers show it: the id, except a local CLI's `default` which reads "CLI default".
+ * The model's name as pickers show it: the id, except a local CLI's `default` which reads "CLI default"
+ * and the Graphrt Credit router (`graphrt-auto`) which reads "Graphrt Router Model" (display only; the id is what routing and billing use).
  *
  * @param choice - The model (ModelChoice)
  * @returns E.g. "gpt-4o-mini", "sonnet" or "CLI default" (string)
  */
 export function describeModelName(choice: ModelChoice): string {
   if (isLocalCliProvider(choice.provider) && choice.name === localCliDefaultModelName) return localCliDefaultModelLabel()
+  if (choice.provider === 'graphrt' && choice.name === graphrtAutoModelName) return graphrtAutoModelLabel
   return choice.name
 }
 
@@ -24,7 +26,7 @@ export function describeModelName(choice: ModelChoice): string {
  * the bare name for API providers, "Claude Code · CLI default" for the local CLIs.
  */
 export function describeCompactModelChoice(choice: ModelChoice): string {
-  if (!isLocalCliProvider(choice.provider)) return choice.name
+  if (!isLocalCliProvider(choice.provider)) return describeModelName(choice)
   return `${localCliShortNames[choice.provider]} · ${describeModelName(choice)}`
 }
 

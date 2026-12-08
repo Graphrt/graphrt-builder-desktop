@@ -1,6 +1,6 @@
 import type { ProviderModels } from '@/api/modelCatalogTypes'
 import type { ProviderStatus } from '@/api/types'
-import { buildModelOptionGroups, describeCompactModelChoice, describeModelChoice, describeModelName, recommendedModelFor, recommendedOllamaModel } from './modelChoices'
+import { buildModelOptionGroups, describeCompactModelChoice, describeModelChoice, describeModelName, modelChoiceKey, recommendedModelFor, recommendedOllamaModel } from './modelChoices'
 
 const statuses: ProviderStatus[] = [
   { provider: 'openai', configured: true, baseUrl: null, localCli: null },
@@ -132,5 +132,20 @@ describe('recommendedOllamaModel', () => {
     expect(recommendedOllamaModel([])).toEqual(fallback)
     expect(recommendedOllamaModel(ollamaList([]))).toEqual(fallback)
     expect(recommendedOllamaModel(ollamaList([{ id: 'qwen2.5:14b', displayName: null, parameterMillions: 14800 }], 'offline'))).toEqual(fallback)
+  })
+})
+
+describe('the Graphrt Credit router model', () => {
+  const router = { provider: 'graphrt', name: 'graphrt-auto' } as const
+
+  it('reads "Graphrt Router Model" in pickers while its id stays graphrt-auto for routing and billing', () => {
+    expect(describeModelName(router)).toBe('Graphrt Router Model')
+    expect(describeCompactModelChoice(router)).toBe('Graphrt Router Model')
+    expect(modelChoiceKey(router)).toBe('graphrt:graphrt-auto')
+    expect(recommendedModelFor('graphrt')).toEqual(router)
+  })
+
+  it('leaves the names of other providers\' models as they are', () => {
+    expect(describeModelName({ provider: 'openai', name: 'graphrt-auto' })).toBe('graphrt-auto')
   })
 })
