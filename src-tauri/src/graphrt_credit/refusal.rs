@@ -2,7 +2,8 @@
 //!
 //! The router starts every error message with its code word and `": "`
 //! (`insufficient_credit: not enough credit for this request`, see the router's `docs/errors.md`),
-//! because graphrt-llm turns a 402 into a plain `BadRequest` that keeps only `error.message`.
+//! because graphrt-llm turns a 402 into `LlmError::PaymentRequired` (a `BadRequest` or `Quota` in older
+//! versions) that keeps only `error.message`.
 //! The refusal is read from that word, not from the sentence after it, so the sentence can change.
 //!
 //! - `insufficient_credit`, `trial_hold_limit_exceeded`: the wallet (or the free credit's per
@@ -65,8 +66,11 @@ impl CreditRefusal {
     /// The refusal inside a failed model call, if that is what it is.
     pub fn from_llm_error(error: &LlmError) -> Option<Self> {
         match error {
-            // graphrt before the 402 mapping gave a bad request, since then a quota error.
-            LlmError::BadRequest(message) | LlmError::Quota(message) => Self::from_message(message),
+            // graphrt gave a bad request for a 402 at first, then a quota error, and now has a
+            // variant of its own (`PaymentRequired`, never retried and never a failover).
+            LlmError::BadRequest(message) | LlmError::Quota(message) | LlmError::PaymentRequired(message) => {
+                Self::from_message(message)
+            }
             _ => None,
         }
     }

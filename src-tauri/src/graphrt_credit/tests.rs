@@ -259,10 +259,7 @@ async fn the_router_saying_402_is_a_refusal_the_person_decides_on() {
         let (db, store, say) = (&db, &store, say(text));
         async move {
             let error = ask(db, store, say).await.unwrap_err();
-            assert!(
-                matches!(error, LlmError::BadRequest(_) | LlmError::Quota(_)),
-                "a 402 reaches the app as a refusal: {error:?}"
-            );
+            assert!(matches!(error, LlmError::PaymentRequired(_)), "a 402 reaches the app as a refusal: {error:?}");
             CreditRefusal::from_llm_error(&error).expect("a refusal")
         }
     };
@@ -275,6 +272,21 @@ async fn the_router_saying_402_is_a_refusal_the_person_decides_on() {
     assert_eq!(refusal_of("trial").await.kind, RefusalKind::InsufficientCredit);
     // A member's cap is the team owner's call: topping up does not help.
     assert_eq!(refusal_of("cap").await.kind, RefusalKind::MemberCapExceeded);
+}
+
+#[test]
+fn every_error_variant_a_402_has_been_mapped_to_is_a_refusal() {
+    let message = "member_cap_exceeded: your monthly limit for this team is reached";
+    for error in [
+        LlmError::PaymentRequired(message.into()),
+        LlmError::Quota(message.into()),
+        LlmError::BadRequest(message.into()),
+    ] {
+        let refusal = CreditRefusal::from_llm_error(&error).expect("a refusal");
+        assert_eq!(refusal.kind, RefusalKind::MemberCapExceeded, "{error:?}");
+        assert_eq!(refusal.detail, message);
+    }
+    assert!(CreditRefusal::from_llm_error(&LlmError::PaymentRequired("something_else: x".into())).is_none());
 }
 
 #[test]
