@@ -33,6 +33,9 @@ pub enum FileRole {
     Example,
     Context,
     Knowledge,
+    /// The result the person wants for the example input: the builder checks what the agent makes
+    /// against it (`example_pairs`). Only chosen, or suggested by the file's name.
+    Expected,
 }
 
 /// Why the app picked a role (the screen words it in the person's language), or why it asks.
@@ -53,6 +56,8 @@ pub enum RoleReason {
     NameSaysKnowledge,
     /// The file's name says it is a model to write from (CV, template, proposal).
     NameSaysContext,
+    /// The file's name says it is the result the person wants ("expected", "hasil").
+    NameSaysExpected,
     /// The job's words point both ways.
     Conflicting,
     /// Nothing settles it.
@@ -178,6 +183,7 @@ const KNOWLEDGE_NAMES: &[&str] = &[
     "terms",
     "syarat",
 ];
+const EXPECTED_NAMES: &[&str] = &["expected", "hasil", "result", "results", "output", "target", "final", "diharapkan"];
 const CONTEXT_NAMES: &[&str] = &["cv", "resume", "template", "templat", "proposal", "brief", "profile", "profil"];
 
 fn tokens(text: &str) -> Vec<String> {
@@ -226,6 +232,12 @@ pub(crate) fn allowed_roles(path: &str) -> Vec<FileRole> {
     if KNOWLEDGE_TABULAR.contains(&extension) || DOCUMENTS.contains(&extension) {
         roles.push(FileRole::Knowledge);
     }
+    // The result of an example may be any file the agent could make: a table, a document, a deck, JSON.
+    if TABULAR.contains(&extension) && extension != "xls" && extension != "xlsm"
+        || matches!(extension, "json" | "pdf" | "docx" | "md" | "markdown" | "txt" | "text")
+    {
+        roles.push(FileRole::Expected);
+    }
     roles
 }
 
@@ -253,6 +265,10 @@ fn suggest_one(description: &str, path: &str) -> FileRoleSuggestion {
     // A type with one role (a Parquet file) is not a question.
     if allowed.len() == 1 {
         return decided(path, allowed.first().copied(), RoleReason::OnlyRole);
+    }
+    // A file named like a result ("expected.csv", "hasil.xlsx") is the example of the result.
+    if allowed.contains(&FileRole::Expected) && name_says(path, EXPECTED_NAMES) {
+        return decided(path, Some(FileRole::Expected), RoleReason::NameSaysExpected);
     }
     let job_knowledge = says(description, KNOWLEDGE_WORDS);
     let job_context = says(description, CONTEXT_WORDS);
@@ -292,6 +308,7 @@ pub(crate) struct ChosenFiles<'a> {
     pub example: &'a [String],
     pub context: &'a [String],
     pub knowledge: &'a [String],
+    pub expected: &'a [String],
 }
 
 /// Checks the roles the screen chose: each file's type may have its role, and each role is under its limit.
@@ -303,6 +320,7 @@ pub(crate) fn check_chosen(chosen: &ChosenFiles<'_>) -> AppResult<()> {
         (FileRole::Example, chosen.example),
         (FileRole::Context, chosen.context),
         (FileRole::Knowledge, chosen.knowledge),
+        (FileRole::Expected, chosen.expected),
     ];
     let mut seen: Vec<&String> = Vec::new();
     for (role, paths) in groups {

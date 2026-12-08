@@ -4,7 +4,7 @@ import { lastPathSegment } from '@/lib/fileDrop'
 import { useT } from '@/i18n'
 import { attachableExtensions, type AttachedFile, type AttachedFiles } from './attachedFiles'
 
-const roleOrder: FileRole[] = ['example', 'context', 'knowledge']
+const roleOrder: FileRole[] = ['example', 'expected', 'context', 'knowledge']
 
 /**
  * "Attach files": the button that opens the picker (it is also what the keyboard uses; dropping a

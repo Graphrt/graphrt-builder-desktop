@@ -17,8 +17,8 @@
 //! it is the app's ([`runner`]); [`report_of`] turns what happened into the card.
 
 mod fixture;
-mod rewrite;
-mod runner;
+pub(super) mod rewrite;
+pub(super) mod runner;
 #[cfg(test)]
 mod tests;
 

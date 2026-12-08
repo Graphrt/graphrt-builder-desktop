@@ -13,13 +13,14 @@ export function suggestSampleFileRoles(_description: string, paths: string[]): F
     const name = path.split(/[\\/]/).pop() ?? path
     const extension = name.split('.').pop()?.toLowerCase() ?? ''
     if (spreadsheetExtensions.includes(extension)) {
-      const allowed: FileRole[] = ['example', 'knowledge']
+      const allowed: FileRole[] = ['example', 'knowledge', 'expected']
       return { path, name, role: 'example', reason: 'usual_example', allowed }
     }
     if (documentExtensions.includes(extension)) {
-      const allowed: FileRole[] = ['context', 'knowledge']
+      const allowed: FileRole[] = ['context', 'knowledge', 'expected']
       return { path, name, role: null, reason: 'unclear', allowed }
     }
+    if (extension === 'json') return { path, name, role: 'expected', reason: 'only_role', allowed: ['expected'] }
     return { path, name, role: 'example', reason: 'only_role', allowed: ['example'] }
   })
 }

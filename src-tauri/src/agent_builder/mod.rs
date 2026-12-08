@@ -82,6 +82,7 @@ mod eval8_stuck_tests;
 mod eval9_tests;
 mod eval_steps;
 mod example_inputs;
+pub(crate) mod example_pairs;
 mod extract;
 mod file_inputs;
 mod file_reads;
@@ -213,6 +214,11 @@ pub struct BuildRequest {
     /// indexes them into a knowledge base of their own (`knowledge_files`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub knowledge_files: Vec<String>,
+    /// The results the person wants for the example input (a report made last month): what the
+    /// agent makes from `example_files` is compared with them and the agent is improved until
+    /// it matches (`example_pairs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expected_files: Vec<String>,
     /// The knowledge base the command made for `knowledge_files`; never sent by the screen.
     #[serde(skip)]
     pub knowledge_base: Option<knowledge_files::KnowledgeBaseRef>,
@@ -403,10 +409,12 @@ pub(crate) async fn build_agent_in(
         example: &request.example_files,
         context: &request.context_files,
         knowledge: &request.knowledge_files,
+        expected: &request.expected_files,
     })?;
     let attached = file_structure::attached_files_note(&request.example_files).await?;
     // Background files: a shortened, masked text. Knowledge files: only their names and the base that holds them.
     let background_note = context_files::background_note(&request.context_files).await?;
+    let expected_note = example_pairs::request_note(&request.expected_files).await?;
     let knowledge_note = request.knowledge_base.as_ref().map(knowledge_files::request_note);
     let kind = request.kind.unwrap_or_else(|| kind::infer_kind(description));
     // The builder answers, and the agent speaks, in the language the job is written in.
@@ -441,6 +449,7 @@ pub(crate) async fn build_agent_in(
     let guided_draft = if attached.is_none()
         && background_note.is_none()
         && knowledge_note.is_none()
+        && expected_note.is_none()
         && !channel_left_open
         && guided::takes_guided_path(&builder.choice, kind)
     {
@@ -480,6 +489,7 @@ pub(crate) async fn build_agent_in(
                         plugins.note.clone(),
                         background_note.clone(),
                         knowledge_note.clone(),
+                        expected_note.clone(),
                     ],
                 )),
             ];

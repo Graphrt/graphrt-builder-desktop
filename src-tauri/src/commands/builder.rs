@@ -31,8 +31,27 @@ pub async fn build_agent(
     request.knowledge_base =
         knowledge_files::create_for_build(&state.knowledge, &request.description, &request.knowledge_files)?;
     let knowledge_base = request.knowledge_base.clone();
+    let (input_files, expected_files) = (request.example_files.clone(), request.expected_files.clone());
     let built =
         agent_builder::build_agent(&state.db, &state.credentials, request, &report, Some(&state.data_dir)).await;
+    // An example of the result: the agent is run on the example input and improved until it matches.
+    // What it finds is told in the chat; a build that could not be checked is still a build.
+    if let (Ok(agent), false) = (&built, expected_files.is_empty()) {
+        if let Err(error) = agent_builder::example_pairs::match_examples(
+            &state.db,
+            &state.credentials,
+            &agent.id,
+            &input_files,
+            &expected_files,
+            &report,
+            &state.data_dir,
+        )
+        .await
+        {
+            log::warn!("could not check agent {} against the example: {error}", agent.id);
+        }
+    }
+    let built = built.and_then(|agent| state.db.get_agent(&agent.id));
     match (&built, &knowledge_base) {
         (Ok(agent), Some(base)) => knowledge_files::start_indexing(&state.knowledge, base, &agent.name),
         (Err(_), Some(base)) => knowledge_files::discard(&state.knowledge, base),

@@ -12,8 +12,11 @@ export const exampleFileExtensions = ['xlsx', 'xlsm', 'xls', 'csv', 'tsv', 'parq
 /** Documents that can be background for the builder or knowledge for the agent (`agent_builder::file_roles`). */
 export const documentFileExtensions = ['pdf', 'docx', 'md', 'txt'] as const
 
+/** Types that can only be the result the person wants (`agent_builder::file_roles`). */
+export const expectedOnlyExtensions = ['json'] as const
+
 /** Everything the New agent page takes; each file then gets one of three roles. */
-export const attachableExtensions = [...exampleFileExtensions, ...documentFileExtensions] as const
+export const attachableExtensions = [...exampleFileExtensions, ...documentFileExtensions, ...expectedOnlyExtensions] as const
 
 /** Most files one build takes in all (the backend limits each role as well). */
 export const maxAttachedFiles = 10
@@ -42,16 +45,19 @@ export function allowedRolesOf(path: string): FileRole[] {
   if ((exampleFileExtensions as readonly string[]).includes(extension)) roles.push('example')
   if (['pdf', 'docx', 'md', 'txt', 'pptx'].includes(extension)) roles.push('context')
   if (['xlsx', 'csv', 'tsv', 'pptx', ...documentFileExtensions].includes(extension)) roles.push('knowledge')
+  // The result of an example may be a table, a document, a deck or JSON (not the old Excel formats).
+  if (['xlsx', 'csv', 'tsv', 'pptx', 'json', ...documentFileExtensions].includes(extension)) roles.push('expected')
   return roles
 }
 
 /** The files of each role, as the build request carries them. */
-export function fileFieldsOf(files: readonly AttachedFile[]): Pick<BuildRequest, 'exampleFiles' | 'contextFiles' | 'knowledgeFiles'> {
+export function fileFieldsOf(files: readonly AttachedFile[]): Pick<BuildRequest, 'exampleFiles' | 'contextFiles' | 'knowledgeFiles' | 'expectedFiles'> {
   const pathsOf = (role: FileRole) => files.filter((file) => file.role === role).map((file) => file.path)
-  const fields: Pick<BuildRequest, 'exampleFiles' | 'contextFiles' | 'knowledgeFiles'> = {}
+  const fields: Pick<BuildRequest, 'exampleFiles' | 'contextFiles' | 'knowledgeFiles' | 'expectedFiles'> = {}
   if (pathsOf('example').length > 0) fields.exampleFiles = pathsOf('example')
   if (pathsOf('context').length > 0) fields.contextFiles = pathsOf('context')
   if (pathsOf('knowledge').length > 0) fields.knowledgeFiles = pathsOf('knowledge')
+  if (pathsOf('expected').length > 0) fields.expectedFiles = pathsOf('expected')
   return fields
 }
 

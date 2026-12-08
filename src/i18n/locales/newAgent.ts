@@ -76,11 +76,13 @@ export const newAgent = defineMessages(
         example: 'Example of the input',
         context: 'Background for building',
         knowledge: 'Knowledge for the agent',
+        expected: 'The result I want',
       },
       roleHints: {
         example: 'Only sheet names, column names and template marks are read, never the values.',
         context: 'Only the builder reads it, as a short text with emails, phone numbers and ID numbers hidden. The agent never sees it.',
         knowledge: 'Saved to the agent’s knowledge so it can look things up while it runs. Never copied into a prompt.',
+        expected: 'The agent is tried on your example input and improved until its figures and structure match this file. Style and wording are not checked.',
       },
       reasons: {
         only_role: 'Only this file type can be used this way',
@@ -90,6 +92,7 @@ export const newAgent = defineMessages(
         job_says_context: 'Your description uses it as a model to write from',
         name_says_knowledge: 'The name looks like a reference document',
         name_says_context: 'The name looks like a document to write from',
+        name_says_expected: 'The name looks like the result you want',
         conflicting: 'Your description fits two uses',
         unclear: 'Nothing in your description says how to use it',
       },
@@ -189,11 +192,13 @@ export const newAgent = defineMessages(
         example: 'Contoh input',
         context: 'Latar belakang pembuatan',
         knowledge: 'Pengetahuan untuk agent',
+        expected: 'Hasil yang saya mau',
       },
       roleHints: {
         example: 'Hanya nama sheet, nama kolom, dan penanda template yang dibaca, tidak pernah isinya.',
         context: 'Hanya pembuat agent yang membacanya, sebagai teks pendek dengan email, nomor telepon, dan nomor ID disembunyikan. Agent tidak pernah melihatnya.',
         knowledge: 'Disimpan ke pengetahuan agent supaya bisa dicari saat agent berjalan. Tidak pernah disalin ke prompt.',
+        expected: 'Agent dicoba dengan contoh masukanmu dan diperbaiki sampai angka dan susunannya cocok dengan file ini. Gaya dan pilihan kata tidak diperiksa.',
       },
       reasons: {
         only_role: 'Hanya jenis file ini yang bisa dipakai begini',
@@ -203,6 +208,7 @@ export const newAgent = defineMessages(
         job_says_context: 'Ceritamu memakainya sebagai contoh untuk menulis',
         name_says_knowledge: 'Namanya mirip dokumen acuan',
         name_says_context: 'Namanya mirip dokumen untuk dijadikan contoh tulisan',
+        name_says_expected: 'Namanya mirip hasil yang kamu mau',
         conflicting: 'Ceritamu cocok dengan dua kegunaan',
         unclear: 'Ceritamu tidak menyebut cara memakainya',
       },
