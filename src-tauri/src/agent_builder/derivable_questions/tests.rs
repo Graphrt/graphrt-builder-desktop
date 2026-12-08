@@ -6,7 +6,7 @@ fn kept(questions: &[&str], request: &str) -> Vec<String> {
 
 #[test]
 fn the_rules_file_parses_and_every_rule_has_words() {
-    assert!(rules().len() >= 3);
+    assert!(rules().len() >= 4);
     for rule in rules() {
         assert!(!rule.topic.is_empty() && !rule.unless_request_has.is_empty(), "{}", rule.name);
     }
@@ -50,4 +50,14 @@ fn a_long_question_is_cut_at_a_sentence_and_the_first_sentence_stays() {
     assert_eq!(condense("Mana yang masuk?"), "Mana yang masuk?");
     let one_long = "x".repeat(500);
     assert_eq!(condense(&one_long).chars().count(), 500);
+}
+
+#[test]
+fn a_question_that_carries_its_own_answer_goes() {
+    let asked = [
+        "Untuk cek total CRM vs Email + WA, boleh saya ambil dari dua file Excel dan CSV yang sudah dilampirkan, ya? Saya asumsikan ya karena nama sheet dan kolomnya sudah cukup jelas.",
+        "Should the report be in USD? I assume yes because the sheet is in USD.",
+        "Which brands does the report cover?",
+    ];
+    assert_eq!(kept(&asked, "monthly CRM report"), vec![asked[2].to_owned()]);
 }

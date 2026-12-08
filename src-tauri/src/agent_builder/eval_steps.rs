@@ -4,7 +4,8 @@
 //! The reference report compared the model's narrative with the CRM lead's own (which numbers both state, which
 //! only one does, how long each is) and wrote the checks of each run to a file. The twelfth retest's builder did
 //! neither, and the person who asked to "see which checks run" only got a sentence in the chat. Both are done
-//! here by the app, without a model and without a question, when the request asks (`evaluation_cues.yaml`):
+//! here by the app, without a model call of its own and without a question, when the builder, which read the
+//! brief, says the person asked for them (`Extra files:` line of its reply, [`ExtraFiles`]; no word list):
 //!
 //! - **QC report**: a `text-compare.render_report` step and a `local-files.write_file` step before the end,
 //!   with the rules of every `rule-check`, their flags and the numbers the narrative states that its facts do not
@@ -19,14 +20,11 @@
 //! `text-compare` or `local-files`, or when the flow has nothing to report on (no `rule-check`, no narrative).
 //! The reference narrative and the rubric are the person's files, never code.
 
-use std::sync::OnceLock;
-
-use serde::Deserialize;
 use serde_json::{json, Value as Json};
 
+use super::extract::ExtraFiles;
 use super::language::Language;
 
-const CUES: &str = include_str!("evaluation_cues.yaml");
 const TEXT: &str = include_str!("evaluation_text.md");
 
 const RENDER: &str = "text-compare.render_report";
@@ -39,32 +37,6 @@ pub(super) const SAVE_QC_STEP: &str = "save_qc_report";
 pub(super) const EVALUATE_STEP: &str = "evaluate_narrative";
 pub(super) const SAVE_EVALUATION_STEP: &str = "save_evaluation";
 const REFERENCE_INPUT: &str = "reference_narrative";
-
-#[derive(Debug, Deserialize)]
-struct Cues {
-    qc_report: Vec<String>,
-    reference_narrative: Vec<String>,
-}
-
-fn cues() -> &'static Cues {
-    static PARSED: OnceLock<Cues> = OnceLock::new();
-    PARSED.get_or_init(|| {
-        serde_saphyr::from_str::<Cues>(CUES).unwrap_or_else(|error| {
-            log::error!("evaluation_cues.yaml is not valid: {error}");
-            Cues { qc_report: Vec::new(), reference_narrative: Vec::new() }
-        })
-    })
-}
-
-fn says(request: &str, terms: &[String]) -> bool {
-    let lowered = request.to_lowercase();
-    let spoken: Vec<&str> =
-        lowered.split(|character: char| !character.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
-    terms.iter().any(|term| {
-        let words: Vec<&str> = term.split_whitespace().collect();
-        !words.is_empty() && spoken.windows(words.len()).any(|window| window == words.as_slice())
-    })
-}
 
 fn catalog_has(kind: &str) -> bool {
     crate::plugins::catalog_config_schema(kind).is_some()
@@ -234,11 +206,10 @@ fn evaluation_chain(nodes: &[Json], month: Option<&str>, narrative: &str, field:
     ]
 }
 
-/// `flow_yaml` with the QC report and the evaluation steps the request asks for; unchanged when it asks for
+/// `flow_yaml` with the QC report and the evaluation steps the builder says were asked for; unchanged when none
 /// neither, when the catalog lacks the plugins, or when they are there already.
-pub(super) fn add_evaluation_steps(flow_yaml: String, request: &str) -> String {
-    let wants_qc = says(request, &cues().qc_report);
-    let wants_evaluation = says(request, &cues().reference_narrative);
+pub(super) fn add_evaluation_steps(flow_yaml: String, extras: ExtraFiles) -> String {
+    let (wants_qc, wants_evaluation) = (extras.qc_report, extras.evaluation);
     if (!wants_qc && !wants_evaluation) || !catalog_has(RENDER) || !catalog_has(COMPARE) || !catalog_has(WRITE) {
         return flow_yaml;
     }
