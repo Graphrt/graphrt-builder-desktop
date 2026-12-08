@@ -6,8 +6,7 @@ fn confirm_error() -> LlmError {
     )
 }
 
-/// The confirmations are one table for the process: these tests take turns and start from none.
-static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+use super::TEST_TURN as TURN;
 
 fn start_clean() {
     for token in ["marker-token", "graphrt-account:collab"] {

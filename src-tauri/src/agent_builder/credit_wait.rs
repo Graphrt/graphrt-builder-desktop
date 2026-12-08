@@ -55,5 +55,9 @@ pub(super) async fn confirmed(
     crate::graphrt_credit::wait_for_confirmation(wait).await
 }
 
+/// The confirmations are one table for the process: the tests that wait for one take turns.
+#[cfg(test)]
+pub(super) static TEST_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[cfg(test)]
 mod tests;

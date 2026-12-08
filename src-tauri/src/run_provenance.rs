@@ -139,12 +139,25 @@ fn figures_of(text: &str) -> Vec<String> {
     let rules = NumberRules { ratios_as_percent: true, ..NumberRules::default() };
     let mut figures: Vec<String> = Vec::new();
     // Nothing is known, so every number of the text is unsupported: the list of its figures as written.
-    for figure in Figures::new().unsupported(text, rules).into_iter().take(MAX_FIGURES) {
+    // (The time a source line was read is not one: its 03 minutes would count as the source of 3 deals.)
+    let text = without_dates_and_times(text);
+    for figure in Figures::new().unsupported(&text, rules).into_iter().take(MAX_FIGURES) {
         if !figures.contains(&figure.number) {
             figures.push(figure.number);
         }
     }
     figures
+}
+
+/// `text` with its dates (`2026-12-08`) and times (`2026-12-08T16:03:22Z`, `16:03`) taken out: their parts are
+/// numbers to a reader of figures, and one that equals a cited fact (a `03` minute and 3 deals) would be shown as
+/// sourced by it. A figure is only what the text says about the job, never when a line was written.
+fn without_dates_and_times(text: &str) -> String {
+    static TIMESTAMPS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\b\d{1,2}:\d{2}(?::\d{2})?\b")
+            .expect("the date and time pattern is valid")
+    });
+    TIMESTAMPS.replace_all(text, " ").into_owned()
 }
 
 /// The runtime's findings about figures this answer holds, in the order of the narratives.
@@ -231,6 +244,22 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn the_time_a_source_line_was_read_is_no_figure_whatever_its_minutes_are() {
+        // A fact of 3 deals, and a source line read at 16:03:22: the 03 is not "3 deals" again.
+        for time in ["16:03:22", "03:55:22", "16:55:03"] {
+            let text = format!(
+                "We won 3 deals.\n\nwon_count: Deals won = 3 (node totals, file 2026-W49 deals, 2026-12-03T{time}Z)"
+            );
+            let figures = figures_of(&text);
+            assert!(figures.contains(&"3".to_owned()), "{figures:?}");
+            assert!(!figures.contains(&"03".to_owned()), "{time}: {figures:?}");
+            assert!(!figures.contains(&"22".to_owned()) && !figures.contains(&"12".to_owned()), "{figures:?}");
+        }
+        assert!(figures_of("Meeting at 9:30 and 12 stores").contains(&"12".to_owned()));
+        assert!(!figures_of("Meeting at 9:30").contains(&"30".to_owned()));
+    }
 
     fn started(node_id: &str, kind: &str) -> Json {
         json!({"type": "node_started", "frame": "", "node_id": node_id, "exec_id": node_id, "kind": kind,
