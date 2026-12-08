@@ -6,7 +6,7 @@ const rowDividerClassNames = 'border-b border-chip'
 
 /** Select box shared by every settings row (36px, 9px radius, light border). */
 export const settingsSelectClassNames =
-  'h-9 w-[300px] max-w-[55%] shrink-0 rounded-[9px] border border-line-strong bg-surface px-2.5 font-sans text-[14px] font-normal text-ink'
+  'h-9 w-[340px] max-w-[60%] shrink-0 rounded-[9px] border border-line-strong bg-surface px-2.5 font-sans text-[14px] font-normal text-ink'
 
 /** Small white bordered button used inside settings rows (Show in Finder, Export…). */
 export const settingsButtonClassNames =
