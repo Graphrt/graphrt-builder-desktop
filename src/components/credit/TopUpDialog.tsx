@@ -5,6 +5,7 @@ import { DialogError, DialogField, dialogInputClassNames } from '@/pages/connect
 import { DeployDialog } from '@/pages/deploy/DeployDialog'
 import { describeError } from '@/lib/agentDisplay'
 import { formatCredits } from '@/lib/credit'
+import { pageOpensPaymentPage } from './paymentPage'
 import { messages } from '@/i18n'
 
 const PRESETS = [50_000, 100_000, 250_000, 500_000]
@@ -20,7 +21,7 @@ interface TopUpDialogProps {
   onBalanceChanged?: () => void
 }
 
-type Step = { kind: 'form' } | { kind: 'waiting'; baseline: number | null } | { kind: 'paid'; credits: number }
+type Step = { kind: 'form' } | { kind: 'waiting'; baseline: number | null; pageUrl: string | null } | { kind: 'paid'; credits: number }
 
 /** "42 seconds" / "3 minutes": when the router says to try again. */
 function waitText(seconds: number): string {
@@ -119,7 +120,13 @@ export function TopUpDialog({ isTeamWallet, onClose, onBalanceChanged }: TopUpDi
     try {
       const baseline = await getGraphrtCreditBalance().then((balance) => balance?.credits ?? null, () => null)
       const outcome = await startGraphrtTopUp(amountIdr)
-      if (outcome.status === 'opened') setStep({ kind: 'waiting', baseline })
+      if (outcome.status === 'opened') {
+        // In Graphrt Studio the server cannot open a browser for the person: this page does, and keeps the link
+        // in case a pop up blocker stops it.
+        const pageUrl = pageOpensPaymentPage() && outcome.paymentUrl.startsWith('https://') ? outcome.paymentUrl : null
+        if (pageUrl) window.open(pageUrl, '_blank', 'noopener,noreferrer')
+        setStep({ kind: 'waiting', baseline, pageUrl })
+      }
       else setProblem(reasonFor(outcome))
     } catch (error) {
       setProblem(t.topUpFailed(describeError(error)))
@@ -173,6 +180,11 @@ export function TopUpDialog({ isTeamWallet, onClose, onBalanceChanged }: TopUpDi
       {step.kind === 'waiting' && (
         <div className="flex flex-col gap-3 text-[14px] leading-normal text-body" role="status">
           <p className="m-0">{t.topUpWaiting}</p>
+          {step.pageUrl && (
+            <a href={step.pageUrl} target="_blank" rel="noopener noreferrer" className="w-fit font-medium">
+              {t.topUpOpenPage}
+            </a>
+          )}
           {note && <p className="m-0 text-[13px] text-muted">{note}</p>}
           {problem && <DialogError problems={[problem]} />}
         </div>

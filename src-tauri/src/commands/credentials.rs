@@ -176,6 +176,8 @@ pub async fn start_graphrt_top_up(
     match crate::graphrt_credit::topup::create(&config, &token, amount_idr).await? {
         crate::graphrt_credit::topup::Created::Refused(outcome) => Ok(outcome),
         crate::graphrt_credit::topup::Created::Session(session) => {
+            // A Studio server has no browser of the person's: the page opens the address it gets back.
+            #[cfg(not(all(feature = "studio", not(feature = "desktop"))))]
             crate::crash_reports::sharing::open_in_browser(&session.payment_url)?;
             Ok(session.into_opened())
         }

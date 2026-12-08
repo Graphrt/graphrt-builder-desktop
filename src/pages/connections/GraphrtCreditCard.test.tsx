@@ -8,6 +8,7 @@ import { BackendError } from '@/api/client'
 import * as credentialsApi from '@/api/credentials'
 import * as graphrtCreditApi from '@/api/graphrtCredit'
 import { sampleGraphrtCredit } from '@/api/sampleBackend/graphrtCredit'
+import * as paymentPage from '@/components/credit/paymentPage'
 import { connectionsTabPattern } from '@/routes'
 import { ConnectionsTabPage } from '../ConnectionsPage'
 
@@ -154,6 +155,25 @@ describe('Graphrt Credit card', () => {
     expect(await within(dialog).findByText('Payment received. Your balance is now Rp 262,500.')).toBeInTheDocument()
     fireEvent.click(within(dialog).getAllByRole('button', { name: 'Close' }).at(-1)!)
     expect(await screen.findByText('Balance: Rp 262,500')).toBeInTheDocument()
+  })
+
+  it('in Graphrt Studio the page opens the payment address itself and keeps a link to it', async () => {
+    vi.spyOn(paymentPage, 'pageOpensPaymentPage').mockReturnValue(true)
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    try {
+      renderModelsTab()
+      await connectWith('grt-good-token')
+      await screen.findByText('Balance: Rp 12,500')
+      fireEvent.click(screen.getByRole('button', { name: 'Top up' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Top up your Graphrt credit' })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Continue to payment' }))
+      const link = await within(dialog).findByRole('link', { name: 'Open the payment page again' })
+      expect(link).toHaveAttribute('href', 'https://billing.graphrt.example/pay/sample')
+      expect(open).toHaveBeenCalledWith('https://billing.graphrt.example/pay/sample', '_blank', 'noopener,noreferrer')
+    } finally {
+      vi.mocked(paymentPage.pageOpensPaymentPage).mockRestore()
+      open.mockRestore()
+    }
   })
 
   it('explains each thing the router cannot do for a top up, in words and never as a raw error', async () => {

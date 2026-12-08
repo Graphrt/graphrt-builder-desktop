@@ -53,7 +53,15 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 #[serde(tag = "status", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum TopUpOutcome {
     /// The payment page was opened in the browser.
-    Opened { topup_id: Option<String>, amount_idr: i64, fee_idr: Option<i64>, total_idr: Option<i64> },
+    /// `payment_url` is where it was opened: Graphrt Studio runs on a server, so its page opens it in the
+    /// person's own browser.
+    Opened {
+        topup_id: Option<String>,
+        amount_idr: i64,
+        fee_idr: Option<i64>,
+        total_idr: Option<i64>,
+        payment_url: String,
+    },
     /// The router has no top up (yet), or its payments are not switched on.
     Unavailable,
     /// Only the owner of the team may top up its wallet.
@@ -216,6 +224,7 @@ impl Session {
             amount_idr: self.amount_idr,
             fee_idr: self.fee_idr,
             total_idr: self.total_idr,
+            payment_url: self.payment_url,
         }
     }
 }
