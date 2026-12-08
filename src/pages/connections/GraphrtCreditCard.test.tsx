@@ -184,6 +184,7 @@ describe('Graphrt Credit card', () => {
       unavailable: 'Top up is not available in the app yet. Nothing was charged.',
       not_owner: 'Only a team owner can top up the team credit.',
       sign_in_needed: 'Your Graphrt sign in ended.',
+      account_needed: 'Top up needs a Graphrt account.',
       busy: 'You can try again in 42 seconds.',
       gateway_rejected: 'The payment service could not create this payment.',
       try_again: 'This top up did not start properly.',

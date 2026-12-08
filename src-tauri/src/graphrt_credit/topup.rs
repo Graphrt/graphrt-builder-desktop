@@ -72,6 +72,9 @@ pub enum TopUpOutcome {
     AmountOutOfRange,
     /// The sign in ended or the router does not know the account.
     SignInNeeded,
+    /// The router wants a signed in account for a top up and was given another kind of token (a team server's
+    /// service token, or an API key): not "sign in ended", the way in is to sign in with a Graphrt account.
+    AccountNeeded,
     /// Too many tries, or the router or the payment service is busy: try again, in `retry_after_secs` when the router
     /// says (`Retry-After`).
     Busy { retry_after_secs: Option<u64> },
@@ -137,14 +140,15 @@ fn error_code(body: &Value) -> Option<&str> {
 
 /// What a non-success answer means for the person. The status decides first: `owner_required` is 403 for a top up
 /// but 400 for a model call without owner headers (that one is not a reason to say "not the owner").
-fn refusal(status: u16, retry_after_secs: Option<u64>, body: &Value) -> Option<TopUpOutcome> {
+fn refusal(status: u16, retry_after_secs: Option<u64>, body: &Value, account_token: bool) -> Option<TopUpOutcome> {
     let code = error_code(body);
     let reason = body.pointer("/error/reason").and_then(Value::as_str);
     let busy = Some(TopUpOutcome::Busy { retry_after_secs });
     match (status, code) {
         (_, Some("payments_not_configured" | "not_configured")) => Some(TopUpOutcome::Unavailable),
         (403, Some("owner_required")) | (404, Some("team_not_found")) => Some(TopUpOutcome::NotOwner),
-        (401, _) => Some(TopUpOutcome::SignInNeeded),
+        (401, _) if account_token => Some(TopUpOutcome::SignInNeeded),
+        (401, _) => Some(TopUpOutcome::AccountNeeded),
         (400, Some("invalid_request")) => match reason {
             None | Some("amount_too_small") => Some(TopUpOutcome::AmountTooLow { minimum_idr: MIN_TOP_UP_IDR }),
             Some("amount_out_of_range") => Some(TopUpOutcome::AmountOutOfRange),
@@ -176,6 +180,20 @@ pub async fn create(config: &RouterConfig, stored_token: &str, amount_idr: i64) 
         return Ok(Created::Refused(TopUpOutcome::AmountTooLow { minimum_idr: MIN_TOP_UP_IDR }));
     }
     let token = account::resolve_token(stored_token).await?;
+    create_with_token(config, &token, amount_idr).await
+}
+
+/// [`create`] with the bearer token given: the signed in account's access token (`gca1.`), which the router
+/// requires for a top up. Graphrt Studio passes the access token of the owner who asks, for this one request; it is
+/// never stored here or written to a log.
+///
+/// # Errors
+/// `Model` when the router cannot be reached or answers something this app does not understand.
+pub async fn create_with_token(config: &RouterConfig, token: &str, amount_idr: i64) -> AppResult<Created> {
+    if !(MIN_TOP_UP_IDR..=MAX_TOP_UP_IDR).contains(&amount_idr) {
+        return Ok(Created::Refused(TopUpOutcome::AmountTooLow { minimum_idr: MIN_TOP_UP_IDR }));
+    }
+    let account_token = super::is_account_token(token);
     let body = match &config.team_id {
         Some(team) => json!({ "wallet": "team", "team_id": team, "amount_idr": amount_idr }),
         None => json!({ "wallet": "personal", "amount_idr": amount_idr }),
@@ -195,7 +213,7 @@ pub async fn create(config: &RouterConfig, stored_token: &str, amount_idr: i64) 
     let answer = response.bytes().await.unwrap_or_default();
     let parsed: Value = serde_json::from_slice(&answer).unwrap_or(Value::Null);
     if !(200..300).contains(&status) {
-        return refusal(status, wait, &parsed)
+        return refusal(status, wait, &parsed, account_token)
             .map(Created::Refused)
             .ok_or_else(|| AppError::Model(format!("Graphrt Credit answered {status} to the top up")));
     }
