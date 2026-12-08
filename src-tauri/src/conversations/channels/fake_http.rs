@@ -41,6 +41,8 @@ pub struct FakeResponse {
     pub body: Vec<u8>,
     /// Waits this long before answering (a long poll with nothing to say).
     pub delay: Duration,
+    /// Extra response headers (`Retry-After`...).
+    pub headers: Vec<(String, String)>,
 }
 
 impl FakeResponse {
@@ -50,11 +52,17 @@ impl FakeResponse {
             content_type: "application/json".into(),
             body: body.to_string().into_bytes(),
             delay: Duration::ZERO,
+            headers: Vec::new(),
         }
     }
 
     pub fn bytes(status: u16, content_type: &str, body: Vec<u8>) -> Self {
-        Self { status, content_type: content_type.into(), body, delay: Duration::ZERO }
+        Self { status, content_type: content_type.into(), body, delay: Duration::ZERO, headers: Vec::new() }
+    }
+
+    pub fn with_header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_owned(), value.to_owned()));
+        self
     }
 
     pub fn after(mut self, delay: Duration) -> Self {
@@ -96,8 +104,10 @@ impl FakeServer {
                     if !response.delay.is_zero() {
                         tokio::time::sleep(response.delay).await;
                     }
+                    let extra: String =
+                        response.headers.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
                     let head = format!(
-                        "HTTP/1.1 {} X\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        "HTTP/1.1 {} X\r\nContent-Type: {}\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n",
                         response.status,
                         response.content_type,
                         response.body.len()
