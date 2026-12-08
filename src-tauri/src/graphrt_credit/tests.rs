@@ -259,7 +259,10 @@ async fn the_router_saying_402_is_a_refusal_the_person_decides_on() {
         let (db, store, say) = (&db, &store, say(text));
         async move {
             let error = ask(db, store, say).await.unwrap_err();
-            assert!(matches!(error, LlmError::BadRequest(_) | LlmError::Quota(_)), "a 402 reaches the app as a refusal: {error:?}");
+            assert!(
+                matches!(error, LlmError::BadRequest(_) | LlmError::Quota(_)),
+                "a 402 reaches the app as a refusal: {error:?}"
+            );
             CreditRefusal::from_llm_error(&error).expect("a refusal")
         }
     };
