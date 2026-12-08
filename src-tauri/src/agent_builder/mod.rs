@@ -59,6 +59,7 @@ mod deck_values;
 mod derivable_questions;
 pub(crate) mod diff;
 mod draft_audit;
+mod draft_history;
 mod dry_run;
 pub mod edit_lock;
 mod end_outputs;
@@ -1170,6 +1171,8 @@ async fn draft_until_valid(
     // The first reply says what the agent does, names it and asks the questions; a repair
     // reply only says what it fixed ("I added an approval step"), so the person reads the first.
     let first_reply = reply.clone();
+    // Where the replies of this loop begin in the conversation (the request, and for a change its history, come before).
+    let first_repair_message = messages.len();
     let mut repair_attempts = 0;
     let mut document_retries = 0;
     let mut last_document: Option<String> = None;
@@ -1487,6 +1490,8 @@ async fn draft_until_valid(
         } else {
             prompt::repair_request(&problem, &help)
         };
+        // The earlier drafts are not sent again: the last document is the one to fix.
+        draft_history::drop_earlier_drafts(&mut messages, first_repair_message);
         messages.push(Message::assistant(reply));
         messages.push(Message::user(request));
         last_repair = Some((problem, messages.len()));
