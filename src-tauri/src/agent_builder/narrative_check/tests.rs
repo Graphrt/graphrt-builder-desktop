@@ -57,3 +57,30 @@ fn a_model_step_without_grounding_or_without_entries_is_left_alone() {
     let no_list = REPORT.replace("items: { type: array, items: { type: object, properties: { title: { type: string }, status: { type: string } } } }", "note: { type: string }");
     assert_eq!(add_not_empty_checks(no_list.clone()), no_list);
 }
+
+#[test]
+fn a_structured_step_without_revise_gets_one_round_for_a_wrong_answer() {
+    // p2 of the fifteenth measure: five report steps, none with `revise`; the run died on a missing `summary`.
+    let p2 = include_str!("../round15_fixtures/p2-t3.yaml");
+    assert!(!p2.contains("max_rounds"), "the fixture has no revise on its model steps");
+
+    let made = add_schema_retry(p2.to_owned());
+
+    let document: Json = serde_saphyr::from_str(&made).unwrap();
+    let steps: Vec<&Json> =
+        document["graph"]["nodes"].as_array().unwrap().iter().filter(|node| node["type"] == "llm").collect();
+    assert_eq!(steps.len(), 5);
+    assert!(steps.iter().all(|step| step["revise"]["max_rounds"] == 1), "{made}");
+    assert_eq!(add_schema_retry(made.clone()), made, "once");
+}
+
+#[test]
+fn a_step_that_has_a_revise_or_no_structured_output_is_left_alone() {
+    let own = REPORT.replace(
+        "      structured_output_enabled: true",
+        "      revise: { max_rounds: 2 }\n      structured_output_enabled: true",
+    );
+    assert_eq!(add_schema_retry(own.clone()), own);
+    let text = "graph:\n  nodes:\n    - { id: write, type: llm }\n";
+    assert_eq!(add_schema_retry(text.to_owned()), text);
+}

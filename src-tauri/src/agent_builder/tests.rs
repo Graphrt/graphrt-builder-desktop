@@ -75,7 +75,10 @@ fn request(description: &str, kind: Option<AgentKind>) -> BuildRequest {
 /// The cafe fixture as a new agent built for [`CAFE_REQUEST`] keeps it: without the question
 /// before the search, which that job never asked for.
 fn cafe_flow_as_built() -> String {
-    needs::drop_unrequested_lookup_approvals(APPROVAL_LOOP.to_owned(), CAFE_REQUEST, &[]).0
+    // (a structured model step of a new agent gets one round for a wrong answer)
+    narrative_check::add_schema_retry(
+        needs::drop_unrequested_lookup_approvals(APPROVAL_LOOP.to_owned(), CAFE_REQUEST, &[]).0,
+    )
 }
 
 fn message_text(request: &ChatRequest, index: usize) -> String {
@@ -915,7 +918,7 @@ async fn the_maps_whatsapp_template_builds_with_the_real_plugin_kinds() {
     crate::plugins::active::publish_catalog(None);
 
     let agent = built.unwrap();
-    assert_eq!(agent.flow_yaml.trim(), MAPS_WHATSAPP_OUTREACH.trim());
+    assert_eq!(agent.flow_yaml.trim(), narrative_check::add_schema_retry(MAPS_WHATSAPP_OUTREACH.to_owned()).trim());
     assert_eq!(mock.requests().len(), 1, "the fixture is accepted without a repair round");
     let system_prompt = message_text(&mock.requests()[0], 0);
     assert!(system_prompt.contains("`google-maps-scraper.search`"), "{system_prompt}");
