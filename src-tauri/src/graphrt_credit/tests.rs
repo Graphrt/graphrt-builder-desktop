@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::balance;
+use super::topup::{self, Created, TopUpOutcome};
 use super::*;
 use crate::conversations::channels::fake_http::{FakeRequest, FakeResponse, FakeServer};
 use crate::credentials::{self, CredentialStore, ModelChoice, ModelProvider};
@@ -62,22 +63,17 @@ fn chat_requests(server: &FakeServer) -> Vec<FakeRequest> {
 fn the_router_address_comes_from_settings_then_the_environment_then_the_public_router() {
     let db = Database::open_in_memory().unwrap();
     let config = RouterConfig::load_with(&db, no_env).unwrap();
-    assert_eq!(
-        config,
-        RouterConfig { base_url: DEFAULT_ROUTER_URL.into(), team_id: None, user_id: None, top_up_url: None }
-    );
+    assert_eq!(config, RouterConfig { base_url: DEFAULT_ROUTER_URL.into(), team_id: None, user_id: None });
 
     let from_env = |name: &str| match name {
         ENV_ROUTER_URL => Some("https://router.staging.test/v1/".to_owned()),
         ENV_TEAM_ID => Some(" ws_core ".to_owned()),
         ENV_USER_ID => Some("acct-7".to_owned()),
-        ENV_TOP_UP_URL => Some("https://billing.test/top-up".to_owned()),
         _ => None,
     };
     let config = RouterConfig::load_with(&db, from_env).unwrap();
     assert_eq!(config.base_url, "https://router.staging.test/v1");
     assert_eq!((config.team_id.as_deref(), config.user_id.as_deref()), (Some("ws_core"), Some("acct-7")));
-    assert_eq!(config.top_up_url.as_deref(), Some("https://billing.test/top-up"));
 
     db.set_setting(SETTING_ROUTER_URL, "https://own.test/v1").unwrap();
     db.set_setting(SETTING_TEAM_ID, "ws_other").unwrap();
@@ -91,7 +87,6 @@ fn an_unsafe_address_or_team_id_is_refused() {
         assert!(matches!(RouterConfig::new(url, None), Err(AppError::InvalidInput(_))), "{url:?} accepted");
     }
     assert!(RouterConfig::new("http://127.0.0.1:9/v1", None).is_ok(), "this computer is fine for tests");
-    assert!(RouterConfig::new("https://r.test/v1", None).unwrap().with_top_up_url(Some("http://r.test/pay")).is_err());
     assert!(RouterConfig::new("https://r.test/v1", None).unwrap().with_user(Some("acct\r\nx: 1")).is_err());
     for team in ["ws core", "ws\r\nx-evil: 1", &"a".repeat(65)] {
         assert!(
@@ -342,41 +337,38 @@ fn wallets_body() -> serde_json::Value {
 #[test]
 fn the_balance_is_the_teams_in_studio_and_the_persons_otherwise() {
     let body = wallets_body();
-    let top_up = Some("https://billing.test/top-up");
-    let personal = balance::parse(&body, None, top_up).unwrap();
+    let personal = balance::parse(&body, None).unwrap();
     assert_eq!(
         personal,
         balance::CreditBalance {
             credits: 20_000,
             low: false,
-            top_up_url: top_up.map(str::to_owned),
+            can_top_up: true,
             is_team_wallet: false,
             can_use: true,
             trial_status: Some("active".into()),
         }
     );
     // An operator of the team spends its credit but only owners top up.
-    let team = balance::parse(&body, Some("ws_core"), top_up).unwrap();
+    let team = balance::parse(&body, Some("ws_core")).unwrap();
     assert_eq!((team.credits, team.low, team.is_team_wallet, team.can_use), (1, true, true, true));
-    assert_eq!(team.top_up_url, None);
-    assert!(balance::parse(&body, Some("ws_other"), top_up).is_none());
-    // A top up page that is not https is never handed to the screens.
-    assert_eq!(balance::parse(&body, None, Some("http://evil.test")).unwrap().top_up_url, None);
+    assert!(!team.can_top_up);
+    assert!(balance::parse(&body, Some("ws_other")).is_none());
     // A viewer sees the team balance but cannot use it: no "low" warning for them.
     let mut viewer = wallets_body();
     viewer["team"]["role"] = json!("viewer");
     viewer["team"]["can_use"] = json!(false);
-    let seen = balance::parse(&viewer, Some("ws_core"), top_up).unwrap();
+    let seen = balance::parse(&viewer, Some("ws_core")).unwrap();
     assert_eq!((seen.can_use, seen.low), (false, false));
     // A personal wallet under 2.000 credits counts as low; the free credit's state is passed on.
     let mut small = wallets_body();
     small["personal"]["available_micro"] = json!(1_500_000_000_i64);
     small["personal"]["trial"]["status"] = json!("used_up");
-    let small = balance::parse(&small, None, None).unwrap();
+    let small = balance::parse(&small, None).unwrap();
     assert_eq!((small.credits, small.low, small.trial_status.as_deref()), (1_500, true, Some("used_up")));
     // Negative balances (a small overdraft) round down, never up.
     let overdrawn = json!({"personal": {"available_micro": -1}});
-    assert_eq!(balance::parse(&overdrawn, None, None).unwrap().credits, -1);
+    assert_eq!(balance::parse(&overdrawn, None).unwrap().credits, -1);
 }
 
 #[tokio::test]
@@ -508,4 +500,176 @@ async fn a_confirmation_goes_back_with_the_token_the_router_put_at_the_end_of_it
     assert_eq!(with_actor("acct-1", ask(&db, &store, user_request())).await.unwrap(), "done");
     let sent = chat_requests(&server);
     assert_eq!(sent[1].header("x-graphrt-confirm"), Some("cft1.mock.sig"));
+}
+
+// ---- Signing in with the Graphrt account ----
+
+/// Hands out a new access token each time, like collab does after a refresh; can be made to fail.
+#[derive(Debug, Default)]
+struct FakeAccount {
+    issued: std::sync::atomic::AtomicUsize,
+    ended: std::sync::atomic::AtomicBool,
+}
+
+impl account::AccountTokens for FakeAccount {
+    fn access(&self) -> BoxFuture<'_, AppResult<String>> {
+        Box::pin(async move {
+            if self.ended.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(AppError::Credentials("the sign in on the team server ended: sign in again".into()));
+            }
+            let number = self.issued.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            Ok(format!("gca1.account-token-{number}.sig"))
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_signed_in_account_sends_a_fresh_token_with_every_request_and_says_when_the_sign_in_ended() {
+    let account = Arc::new(FakeAccount::default());
+    account::register_account_tokens(account.clone());
+    let server = FakeServer::start(|request| {
+        if request.path.ends_with("/wallet") {
+            FakeResponse::json(200, &wallets_body())
+        } else {
+            sse("ok")
+        }
+    })
+    .await;
+    // The entry holds only the marker, never a token.
+    let (db, store) = connect_with(&server, None, account::SIGNED_IN_MARKER);
+    assert!(credentials::is_provider_ready(&store, &db, ModelProvider::Graphrt).unwrap());
+    ask(&db, &store, user_request()).await.unwrap();
+    ask(&db, &store, user_request()).await.unwrap();
+    let sent = chat_requests(&server);
+    let tokens: Vec<_> = sent.iter().map(|request| request.header("authorization").unwrap().to_owned()).collect();
+    assert_eq!(tokens, ["Bearer gca1.account-token-1.sig", "Bearer gca1.account-token-2.sig"]);
+    // An account token names no account and no actor, whatever is configured.
+    assert!(sent.iter().all(|request| request.header("x-graphrt-user").is_none()));
+
+    // The balance check uses the account too.
+    let config = RouterConfig::load(&db).unwrap();
+    assert_eq!(balance::fetch(&config, account::SIGNED_IN_MARKER).await.unwrap().credits, 20_000);
+    let wallet = server.requests_to("/v1/wallet");
+    assert_eq!(wallet[0].header("authorization"), Some("Bearer gca1.account-token-3.sig"));
+
+    // A confirmation waits under the marker, so the next request carries it whatever the token is.
+    confirm_next_request(account::SIGNED_IN_MARKER, Some("ct-1"));
+    ask(&db, &store, user_request()).await.unwrap();
+    assert_eq!(chat_requests(&server)[2].header("x-graphrt-confirm"), Some("ct-1"));
+
+    // The sign in ended: the person is told to sign in again, in words, not a raw token error.
+    account.ended.store(true, std::sync::atomic::Ordering::SeqCst);
+    let AppError::Credentials(message) = balance::fetch(&config, account::SIGNED_IN_MARKER).await.unwrap_err() else {
+        panic!("a credentials error")
+    };
+    assert_eq!(message, account::SIGN_IN_AGAIN);
+    assert!(!message.contains("team server"));
+    let error = ask(&db, &store, user_request()).await.unwrap_err();
+    assert!(matches!(&error, LlmError::Auth(text) if text == account::SIGN_IN_AGAIN), "{error:?}");
+    assert_eq!(chat_requests(&server).len(), 3, "no request leaves without a token");
+}
+
+#[tokio::test]
+async fn a_pasted_token_is_used_as_it_is_and_the_marker_needs_an_account() {
+    assert_eq!(account::resolve_with(TOKEN, None).await.unwrap(), TOKEN);
+    let error = account::resolve_with(account::SIGNED_IN_MARKER, None).await.unwrap_err();
+    assert!(matches!(error, AppError::Credentials(ref text) if text == account::SIGN_IN_AGAIN));
+    let rendered =
+        format!("{:?}", RouterHeaders { token: account::SIGNED_IN_MARKER.into(), team_id: None, user_id: None });
+    assert!(!rendered.contains(account::SIGNED_IN_MARKER));
+}
+
+// ---- Top up ----
+
+fn topup_ok(extra: serde_json::Value) -> FakeResponse {
+    let mut body = json!({"topup_id": "6f1f6d2e-0000-4000-8000-000000000001", "status": "pending", "amount_idr": 100_000,
+                          "fee_idr": 0, "total_idr": 100_000, "expires_at": "2026-12-09T00:00:00Z"});
+    body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    FakeResponse::json(201, &body)
+}
+
+fn router_error(status: u16, code: &str) -> FakeResponse {
+    FakeResponse::json(status, &json!({"error": {"code": code, "message": format!("{code}: no")}}))
+}
+
+async fn topup_config(server: &FakeServer, team: Option<&str>) -> RouterConfig {
+    RouterConfig::new(&format!("{}/v1", server.base_url), team).unwrap()
+}
+
+#[tokio::test]
+async fn a_top_up_asks_the_router_for_a_session_of_the_right_wallet_and_returns_its_page() {
+    let server = FakeServer::start(|_| topup_ok(json!({"payment_url": "https://pay.test/checkout/abc"}))).await;
+    let personal = topup::create(&topup_config(&server, None).await, TOKEN, 100_000).await.unwrap();
+    let Created::Session(session) = personal else { panic!("a session") };
+    assert_eq!(session.payment_url, "https://pay.test/checkout/abc");
+    assert_eq!((session.amount_idr, session.total_idr), (100_000, Some(100_000)));
+    let team = topup::create(&topup_config(&server, Some("ws_core")).await, TOKEN, 250_000).await.unwrap();
+    assert!(matches!(team, Created::Session(_)));
+
+    let sent = server.requests_to("/v1/topups");
+    assert_eq!(sent[0].json(), json!({"wallet": "personal", "amount_idr": 100_000}));
+    assert_eq!(sent[1].json(), json!({"wallet": "team", "team_id": "ws_core", "amount_idr": 250_000}));
+    assert_eq!(sent[0].header("authorization"), Some(format!("Bearer {TOKEN}").as_str()));
+    let keys: Vec<_> = sent.iter().map(|request| request.header("idempotency-key").unwrap()).collect();
+    assert!(keys[0].len() >= 16 && keys[0] != keys[1], "one fresh key per attempt");
+}
+
+#[tokio::test]
+async fn a_web_url_action_is_a_payment_page_and_a_qr_or_account_number_alone_is_not() {
+    let server = FakeServer::start(|request| {
+        if request.json()["amount_idr"] == 60_000 {
+            topup_ok(json!({"actions": [{"descriptor": "QR_STRING", "value": "0002..."}]}))
+        } else {
+            topup_ok(json!({"actions": [{"descriptor": "DEEPLINK_URL", "value": "app://x"}, {"descriptor": "WEB_URL", "value": "https://pay.test/w/1"}]}))
+        }
+    })
+    .await;
+    let config = topup_config(&server, None).await;
+    let Created::Session(session) = topup::create(&config, TOKEN, 100_000).await.unwrap() else { panic!("a session") };
+    assert_eq!(session.payment_url, "https://pay.test/w/1");
+    assert_eq!(topup::create(&config, TOKEN, 60_000).await.unwrap(), Created::Refused(TopUpOutcome::Unavailable));
+}
+
+#[tokio::test]
+async fn what_the_router_cannot_do_becomes_a_reason_the_screen_words_never_a_raw_error() {
+    let cases: [(FakeResponse, TopUpOutcome); 8] = [
+        (FakeResponse::bytes(404, "text/plain", b"404 page not found".to_vec()), TopUpOutcome::Unavailable),
+        (FakeResponse::bytes(405, "text/plain", Vec::new()), TopUpOutcome::Unavailable),
+        (router_error(503, "payments_not_configured"), TopUpOutcome::Unavailable),
+        (router_error(403, "owner_required"), TopUpOutcome::NotOwner),
+        (router_error(404, "team_not_found"), TopUpOutcome::NotOwner),
+        (router_error(401, "invalid_token"), TopUpOutcome::SignInNeeded),
+        (router_error(400, "invalid_request"), TopUpOutcome::AmountTooLow { minimum_idr: 50_000 }),
+        (router_error(429, "rate_limited"), TopUpOutcome::Busy),
+    ];
+    for (response, expected) in cases {
+        let answer = std::sync::Mutex::new(Some(response));
+        let server = FakeServer::start(move |_| answer.lock().unwrap().take().unwrap()).await;
+        let outcome = topup::create(&topup_config(&server, None).await, TOKEN, 100_000).await.unwrap();
+        assert_eq!(outcome, Created::Refused(expected));
+    }
+    // Something unrecognized stays an error with a short message, not the router's body.
+    let server = FakeServer::start(|_| router_error(500, "internal_error")).await;
+    let error = topup::create(&topup_config(&server, None).await, TOKEN, 100_000).await.unwrap_err();
+    assert!(matches!(error, AppError::Model(ref text) if text.contains("500") && !text.contains("internal_error")));
+}
+
+#[tokio::test]
+async fn an_amount_under_the_minimum_never_reaches_the_router_and_an_unsafe_page_is_never_opened() {
+    let server = FakeServer::start(|_| topup_ok(json!({"payment_url": "http://pay.test/plain"}))).await;
+    let config = topup_config(&server, None).await;
+    for amount in [0, -5, 49_999, topup::MAX_TOP_UP_IDR + 1] {
+        assert_eq!(
+            topup::create(&config, TOKEN, amount).await.unwrap(),
+            Created::Refused(TopUpOutcome::AmountTooLow { minimum_idr: 50_000 })
+        );
+    }
+    assert!(server.requests_to("/v1/topups").is_empty());
+    // http, a user name in the address, javascript: and the like are refused.
+    assert!(matches!(topup::create(&config, TOKEN, 50_000).await, Err(AppError::Model(_))));
+    for bad in ["https://user:pw@pay.test/x", "javascript:alert(1)", "https:///nohost", "https://pay.test/a b"] {
+        let page = bad.to_owned();
+        let server = FakeServer::start(move |_| topup_ok(json!({"payment_url": page.clone()}))).await;
+        assert!(topup::create(&topup_config(&server, None).await, TOKEN, 50_000).await.is_err(), "{bad}");
+    }
 }

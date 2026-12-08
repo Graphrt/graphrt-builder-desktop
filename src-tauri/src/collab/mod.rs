@@ -217,6 +217,13 @@ fn client_error(error: ClientError) -> AppError {
     }
 }
 
+/// Graphrt Credit asks the signed in account for the token the router takes.
+impl crate::graphrt_credit::account::AccountTokens for Collab {
+    fn access(&self) -> futures::future::BoxFuture<'_, AppResult<String>> {
+        Box::pin(Collab::access(self))
+    }
+}
+
 /// The device name the server shows next to a sign in.
 fn device_name() -> String {
     let host = std::env::var("HOSTNAME").or_else(|_| std::env::var("COMPUTERNAME")).unwrap_or_default();

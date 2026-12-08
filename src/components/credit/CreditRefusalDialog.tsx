@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { onCreditRefusal, type CreditRequiredDetails } from '@/api/client'
-import { confirmGraphrtCreditStep, openGraphrtTopUpPage } from '@/api/graphrtCredit'
+import { confirmGraphrtCreditStep } from '@/api/graphrtCredit'
 import { Button } from '@/components/ui'
 import { DeployDialog } from '@/pages/deploy/DeployDialog'
 import { describeError } from '@/lib/agentDisplay'
 import { connectionsTabPath } from '@/routes'
+import { TopUpDialog } from './TopUpDialog'
 import { messages } from '@/i18n'
 
 interface CreditRefusalDialogProps {
@@ -25,6 +26,7 @@ export function CreditRefusalDialog({ refusal, onClose }: CreditRefusalDialogPro
   const [problem, setProblem] = useState<string | null>(null)
   const [isConfirmed, setIsConfirmed] = useState(false)
   const [isWorking, setIsWorking] = useState(false)
+  const [isTopUp, setIsTopUp] = useState(false)
   const isConfirmation = refusal.reason === 'confirm_required'
   const isMemberCap = refusal.reason === 'member_cap_exceeded'
 
@@ -66,13 +68,15 @@ export function CreditRefusalDialog({ refusal, onClose }: CreditRefusalDialogPro
         {t.useOwnKey}
       </Button>
       {!isMemberCap && (
-        <Button disabled={isWorking} onClick={() => void run(openGraphrtTopUpPage, (reason) => reason)}>
+        <Button disabled={isWorking} onClick={() => setIsTopUp(true)}>
           {t.topUp}
         </Button>
       )}
     </>
   )
 
+  // The top up takes the dialog's place: one popup at a time.
+  if (isTopUp) return <TopUpDialog isTeamWallet={false} onClose={onClose} />
   return (
     <DeployDialog title={isConfirmation ? t.confirmTitle : isMemberCap ? t.memberCapTitle : t.insufficientTitle} onClose={onClose} footer={footer}>
       <div className="flex flex-col gap-3 text-[14px] leading-normal text-body">

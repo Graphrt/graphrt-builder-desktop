@@ -19,6 +19,8 @@ import { ProviderKeyForm } from './ProviderKeyForm'
 import { AzureOpenAiForm } from './AzureOpenAiForm'
 import { BedrockForm } from './BedrockForm'
 import { messages } from '@/i18n'
+import { graphrtCreditUsesAccount } from '@/api/graphrtCredit'
+import { useAsyncData } from '@/hooks/useAsyncData'
 import { useGraphrtCreditBalance } from '@/hooks/useGraphrtCreditBalance'
 import { LowCreditBanner } from '@/components/credit/LowCreditBanner'
 import { GraphrtCreditCard } from './GraphrtCreditCard'
@@ -107,6 +109,7 @@ interface ModelProvidersSectionProps {
 export function ModelProvidersSection({ connections, defaultModel, loadError, onKeysChanged }: ModelProvidersSectionProps) {
   const availableModelsState = useAvailableModels()
   const creditBalanceState = useGraphrtCreditBalance()
+  const creditAccountState = useAsyncData(graphrtCreditUsesAccount, [])
   const [editingProvider, setEditingProvider] = useState<ModelProvider | null>(null)
   const [removingProvider, setRemovingProvider] = useState<ModelProvider | null>(null)
   const [removeErrorMessage, setRemoveErrorMessage] = useState<string | null>(null)
@@ -145,7 +148,7 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
     try {
       await deleteApiKey(connection.provider)
       await onKeysChanged()
-      if (connection.provider === 'graphrt') await creditBalanceState.reload()
+      if (connection.provider === 'graphrt') await Promise.all([creditBalanceState.reload(), creditAccountState.reload()])
     } catch (removeError) {
       setRemoveErrorMessage(messages().connections.couldNotRemoveTheNameKey(connection.name, describeError(removeError)))
     } finally {
@@ -161,11 +164,14 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
           connection={connection}
           balance={creditBalanceState.data}
           isBalanceLoading={creditBalanceState.isLoading}
+          balanceError={creditBalanceState.error}
+          usesAccount={creditAccountState.data === true}
           isMakingDefault={defaultingProvider === connection.provider}
           isRemoving={removingProvider === connection.provider}
           onSetUp={() => setEditingProvider(connection.provider)}
           onMakeDefault={() => void makeDefault(connection)}
           onRemove={() => void removeKey(connection)}
+          onBalanceChanged={() => void creditBalanceState.reload()}
         />
       )
     }
@@ -197,7 +203,7 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
           isReplacing={connection.state !== 'available'}
           onConnected={async () => {
             await onKeysChanged()
-            await creditBalanceState.reload()
+            await Promise.all([creditBalanceState.reload(), creditAccountState.reload()])
             await availableModelsState.reload()
             setEditingProvider(null)
           }}

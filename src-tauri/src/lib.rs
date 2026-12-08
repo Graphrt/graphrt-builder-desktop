@@ -136,7 +136,9 @@ macro_rules! for_each_command {
             commands::credentials::connect_graphrt_credit,
             commands::credentials::get_graphrt_credit_balance,
             commands::credentials::confirm_graphrt_credit_step,
-            commands::credentials::open_graphrt_top_up_page,
+            commands::credentials::sign_in_graphrt_credit,
+            commands::credentials::graphrt_credit_uses_account,
+            commands::credentials::start_graphrt_top_up,
             commands::credentials::list_provider_statuses,
             commands::credentials::check_ollama,
             commands::credentials::get_default_model,
@@ -763,6 +765,8 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
             db.clone(),
         )),
     ));
+    // Graphrt Credit asks the signed in account for the router's token on every request.
+    graphrt_credit::account::register_account_tokens(collab.clone());
     // Shared agents sync again (only when this computer is signed in to a team server).
     collab.start_shared();
     Ok(AppState {

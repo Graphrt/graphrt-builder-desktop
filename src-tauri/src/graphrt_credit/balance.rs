@@ -10,7 +10,8 @@
 //! team balance but `can_use` is false. 1 credit = Rp 1 = 1.000.000 micro. The wallet shown is the
 //! team's when a team id is configured (Graphrt Studio), else the person's own.
 //!
-//! The router says nowhere to top up, so that page is configured (`GRAPHRT_TOP_UP_URL`).
+//! `can_top_up` says whether the person may top this wallet up (a team's owner, or anyone for their own);
+//! the payment page itself comes from the router when they ask ([`super::topup`]).
 
 use std::time::Duration;
 
@@ -32,8 +33,8 @@ pub struct CreditBalance {
     pub credits: i64,
     /// The balance is low (the team's own level, or under [`PERSONAL_LOW_CREDITS`] for a person).
     pub low: bool,
-    /// Where to top up (https), when configured and the person may.
-    pub top_up_url: Option<String>,
+    /// The person may top this wallet up: always their own, a team's only when they own the team.
+    pub can_top_up: bool,
     /// The wallet is the team's (Graphrt Studio) rather than the person's own.
     pub is_team_wallet: bool,
     /// The person may spend this wallet. False for a viewer of a team, who only sees the balance.
@@ -75,7 +76,7 @@ struct Trial {
 }
 
 /// Picks the wallet to show and turns it into a [`CreditBalance`].
-fn pick(wallets: Wallets, team_id: Option<&str>, top_up_url: Option<&str>) -> Option<CreditBalance> {
+fn pick(wallets: Wallets, team_id: Option<&str>) -> Option<CreditBalance> {
     let (wallet, is_team, can_use, can_top_up) = match team_id {
         Some(team) => {
             let team_wallet = wallets.team.filter(|wallet| wallet.team_id == team)?;
@@ -88,7 +89,7 @@ fn pick(wallets: Wallets, team_id: Option<&str>, top_up_url: Option<&str>) -> Op
     Some(CreditBalance {
         credits,
         low: wallet.low_balance.unwrap_or(credits < PERSONAL_LOW_CREDITS) && can_use,
-        top_up_url: top_up_url.filter(|url| url.starts_with("https://") && can_top_up).map(str::to_owned),
+        can_top_up,
         is_team_wallet: is_team,
         can_use,
         trial_status: wallet.trial.map(|trial| trial.status),
@@ -101,6 +102,7 @@ fn pick(wallets: Wallets, team_id: Option<&str>, top_up_url: Option<&str>) -> Op
 /// `Credentials` when the router rejects the token; `Model` when it cannot be reached, answers
 /// something else, or has no wallet for this token (or team).
 pub async fn fetch(config: &RouterConfig, token: &str) -> AppResult<CreditBalance> {
+    let token = &super::account::resolve_token(token).await?;
     let client = crate::conversations::channels::channel_http_client()?;
     let mut request = client.get(format!("{}/wallet", config.base_url)).bearer_auth(token).timeout(REQUEST_TIMEOUT);
     for (name, value) in owner_headers(token, config.team_id.as_deref(), config.user_id.as_deref(), None) {
@@ -124,15 +126,11 @@ pub async fn fetch(config: &RouterConfig, token: &str) -> AppResult<CreditBalanc
         .json()
         .await
         .map_err(|_| AppError::Model("Graphrt Credit answered something this app does not understand".into()))?;
-    pick(wallets, config.team_id.as_deref(), config.top_up_url.as_deref())
+    pick(wallets, config.team_id.as_deref())
         .ok_or_else(|| AppError::Model("Graphrt Credit has no wallet for this account or team".into()))
 }
 
 #[cfg(test)]
-pub(super) fn parse(
-    body: &serde_json::Value,
-    team_id: Option<&str>,
-    top_up_url: Option<&str>,
-) -> Option<CreditBalance> {
-    serde_json::from_value::<Wallets>(body.clone()).ok().and_then(|wallets| pick(wallets, team_id, top_up_url))
+pub(super) fn parse(body: &serde_json::Value, team_id: Option<&str>) -> Option<CreditBalance> {
+    serde_json::from_value::<Wallets>(body.clone()).ok().and_then(|wallets| pick(wallets, team_id))
 }

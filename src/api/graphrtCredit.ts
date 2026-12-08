@@ -7,8 +7,8 @@ export interface CreditBalance {
   credits: number
   /** The router says the balance is low. */
   low: boolean
-  /** Where to top up (https), when the router says. */
-  topUpUrl: string | null
+  /** The person may top this wallet up: always their own, a team's only when they own the team. */
+  canTopUp: boolean
   /** The wallet is the team's (Graphrt Studio) rather than the person's own. */
   isTeamWallet: boolean
   /** The person may spend this wallet. False for a viewer of a team, who only sees the balance. */
@@ -51,13 +51,49 @@ export function confirmGraphrtCreditStep(confirmToken: string | null = null): Pr
   return callBackend('confirm_graphrt_credit_step', { confirmToken })
 }
 
+/** The smallest top up, in rupiah (= credits). The router enforces it too. */
+export const MIN_TOP_UP_IDR = 50_000
+
 /**
- * Opens the page where the wallet is topped up, in the default browser (the address is the router's,
- * never one sent from here).
- *
- * @throws BackendError - `invalid_input` when the router named no top up page
+ * What asking for a top up led to. `opened`: the payment page is open in the browser. The rest are reasons for
+ * the screen to word, not errors: the router has no top up yet (`unavailable`), only a team owner may
+ * (`not_owner`), the amount is under the minimum, the sign in ended, or the service is busy.
  */
-export function openGraphrtTopUpPage(): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleGraphrtCredit.openTopUp()
-  return callBackend('open_graphrt_top_up_page')
+export type TopUpOutcome =
+  | { status: 'opened'; topupId: string | null; amountIdr: number; feeIdr: number | null; totalIdr: number | null }
+  | { status: 'unavailable' }
+  | { status: 'not_owner' }
+  | { status: 'amount_too_low'; minimumIdr: number }
+  | { status: 'sign_in_needed' }
+  | { status: 'busy' }
+
+/**
+ * Asks the router for a payment session to top up the wallet Graphrt Credit charges, and opens the payment page it
+ * returns in the default browser (the address is the router's, never one sent from here).
+ *
+ * @param amountIdr - Whole rupiah, which is the credit that arrives (number)
+ * @returns What happened (Promise<TopUpOutcome>)
+ * @throws BackendError - `credentials` when the sign in ended, `model` when the router cannot be reached, `invalid_input` when Graphrt Credit is not connected
+ */
+export function startGraphrtTopUp(amountIdr: number): Promise<TopUpOutcome> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleGraphrtCredit.startTopUp(amountIdr)
+  return callBackend('start_graphrt_top_up', { amountIdr })
+}
+
+/**
+ * "Sign in" on the Graphrt Credit card: signs in to the Graphrt account in the browser (nothing is asked again when
+ * already signed in), checks with the router, and only then turns Graphrt Credit on. No token is typed.
+ *
+ * @returns The balance of the wallet (Promise<CreditBalance>)
+ * @throws BackendError - `credentials` when the sign in does not finish or the router does not accept the account, `model` when it cannot be reached
+ */
+export function signInGraphrtCredit(): Promise<CreditBalance> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleGraphrtCredit.signIn()
+  return callBackend('sign_in_graphrt_credit')
+}
+
+/** Whether Graphrt Credit is signed in with the Graphrt account (rather than a pasted token). */
+export function graphrtCreditUsesAccount(): Promise<boolean> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleGraphrtCredit.usesAccount()
+  return callBackend('graphrt_credit_uses_account')
 }

@@ -50,20 +50,26 @@ describe('Graphrt Credit refusal dialog', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('opens the top up page the router named', async () => {
-    const openTopUp = vi.spyOn(graphrtCreditApi, 'openGraphrtTopUpPage').mockResolvedValue()
+  it('moves to the top up dialog, which asks the router for the payment page', async () => {
+    const startTopUp = vi.spyOn(graphrtCreditApi, 'startGraphrtTopUp').mockResolvedValue({ status: 'opened', topupId: 't1', amountIdr: 100000, feeIdr: 0, totalIdr: 100000 })
+    vi.spyOn(graphrtCreditApi, 'getGraphrtCreditBalance').mockResolvedValue(null)
     renderHost()
     act(() => void refuse('insufficient_credit'))
     fireEvent.click(await screen.findByRole('button', { name: 'Top up' }))
-    await waitFor(() => expect(openTopUp).toHaveBeenCalledTimes(1))
+    expect(await screen.findByRole('dialog', { name: 'Top up your Graphrt credit' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Your Graphrt credit is not enough' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to payment' }))
+    await waitFor(() => expect(startTopUp).toHaveBeenCalledWith(100000))
   })
 
-  it('shows why top up did not open instead of failing silently', async () => {
-    vi.spyOn(graphrtCreditApi, 'openGraphrtTopUpPage').mockRejectedValue(new BackendError('invalid_input', 'Graphrt did not give a page to top up from'))
+  it('says in plain words when top up is not available yet, never a raw error', async () => {
+    vi.spyOn(graphrtCreditApi, 'startGraphrtTopUp').mockResolvedValue({ status: 'unavailable' })
+    vi.spyOn(graphrtCreditApi, 'getGraphrtCreditBalance').mockResolvedValue(null)
     renderHost()
     act(() => void refuse('insufficient_credit'))
     fireEvent.click(await screen.findByRole('button', { name: 'Top up' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Graphrt did not give a page to top up from')
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue to payment' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Top up is not available in the app yet. Nothing was charged.')
   })
 
   it('asks before an expensive step and confirms only when the person says yes', async () => {
