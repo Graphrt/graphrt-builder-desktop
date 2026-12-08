@@ -184,7 +184,13 @@ impl FixtureModel {
 
     /// What the model says to `request`.
     fn answer(&self, request: &ChatRequest) -> Vec<ChatDelta> {
-        let usage = ChatDelta::Usage(Usage { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, cost_micros: 0 });
+        let usage = ChatDelta::Usage(Usage {
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            total_tokens: 0,
+            cost_micros: 0,
+            ..Usage::default()
+        });
         let calls_tool = matches!(request.tool_choice, Some(ToolChoice::Required | ToolChoice::Tool(_)));
         if calls_tool {
             let wanted = match &request.tool_choice {
