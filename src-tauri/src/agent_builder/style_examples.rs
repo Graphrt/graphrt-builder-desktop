@@ -36,7 +36,7 @@ fn looks_personal(text: &str) -> bool {
 }
 
 /// A paragraph of narrative: sentences with figures in them, not a label, a title or a table caption.
-fn is_narrative(text: &str) -> bool {
+pub(super) fn is_narrative(text: &str) -> bool {
     let words = text.split_whitespace().count();
     words >= MIN_WORDS
         && text.chars().any(|character| character.is_ascii_digit())

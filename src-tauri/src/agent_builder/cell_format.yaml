@@ -1,0 +1,12 @@
+# How a SQL that writes the cells of a deck table formats numbers as text. The deck fill formats a
+# number like the template cell it replaces ($1,844, 14.20%, 7x, half-up rounding, a percentage from
+# a ratio), so a cell that is already text goes in as written and the template's own format is lost.
+# `regex` runs on the SQL text as written (lowercase letters, literals kept); edit this file to teach
+# the check another way of formatting, no code needed.
+patterns:
+  - { name: printf, regex: '\bprintf\s*\(' }
+  - { name: format, regex: '\bformat\s*\(\s*''' }
+  - { name: to_char, regex: '\bto_char\s*\(' }
+  - { name: percent_suffix, regex: '\|\|\s*''\s*%\s*''' }
+  - { name: times_suffix, regex: '\|\|\s*''\s*x\s*''' }
+  - { name: currency_prefix, regex: '''\s*(?:\$|usd|rp|idr)\s*''\s*\|\|' }

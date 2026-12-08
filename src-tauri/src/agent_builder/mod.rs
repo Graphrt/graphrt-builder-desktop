@@ -37,6 +37,7 @@ mod attached_roles_tests;
 mod block_checks;
 mod block_queries;
 mod brief;
+mod cell_format;
 mod channels;
 pub(crate) mod config_split;
 mod context_files;
@@ -88,6 +89,7 @@ mod input_files;
 mod input_kinds;
 mod intent;
 mod keep;
+mod keep_columns;
 mod kind;
 pub mod knowledge_files;
 mod language;
@@ -116,6 +118,7 @@ mod prompt;
 mod provider_choice;
 #[cfg(test)]
 mod provider_choice_tests;
+mod qc_pack;
 mod repair;
 mod reply_claims;
 mod report_job;
@@ -144,6 +147,7 @@ mod style_examples;
 pub mod test_run;
 #[cfg(test)]
 mod tests;
+mod text_fit;
 mod text_language_fix;
 mod unused_env;
 mod unused_tables;
@@ -549,6 +553,12 @@ pub(crate) async fn build_agent_in(
         Some(files) => format!("{} {}", as_sentence(&explanation), project_note::files_note(files, language)),
         None => explanation,
     };
+    // The person sees which checks the agent runs before it writes, without opening the document.
+    let explanation =
+        match qc_pack::checks_line(&agent.flow_yaml, language::text_language(description).unwrap_or(language)) {
+            Some(line) => format!("{} {line}", as_sentence(&explanation)),
+            None => explanation,
+        };
     // What the job left out is asked in the chat; the agent is built with defaults meanwhile.
     // The app adds what the builder did not ask: which channel, and each key a step needs.
     let mut questions = extract::questions(&draft.reply);
@@ -1207,6 +1217,10 @@ async fn draft_until_valid(
         // The narrative is told the style of the paragraphs of the deck it fills (tone, order, closing advice).
         let flow_yaml =
             style_examples::add_style_examples(flow_yaml, files, language::text_language(job).unwrap_or(language));
+        // ... and how long a paragraph may be for the box the deck has for it.
+        let flow_yaml = text_fit::add_word_limit(flow_yaml, files, language::text_language(job).unwrap_or(language));
+        // A table of a wide file is limited to the columns its SQL reads (the duckdb plugin's allowlist).
+        let flow_yaml = keep_columns::add_keep_columns(flow_yaml, files);
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
         let flow_yaml = shape::tidy(flow_yaml);
         // Steps the model left untitled get a title in the job's language, not the app's English one.
@@ -1708,6 +1722,8 @@ fn validate_draft_waiving(
         gate(waivers::INPUT_KIND, input_kinds::input_kind_problem(flow_yaml, trust.files)),
         gate(waivers::DECK_STALE, deck_stale::stale_problem(flow_yaml, trust.files)),
         gate(waivers::ATTRIBUTION, narrative_rules::attribution_problem(flow_yaml)),
+        gate(waivers::TEXT_CELLS, cell_format::text_cells_problem(flow_yaml)),
+        gate(waivers::ENTITY_QC, qc_pack::entity_qc_problem(flow_yaml)),
         gate(waivers::PARTS, report_parts::unread_problem(flow_yaml, trust.files, trust.request)),
         unused_tables::unused_tables_problem(flow_yaml),
         gate(waivers::PERIOD, period_scope::period_problem(flow_yaml, trust.files)),

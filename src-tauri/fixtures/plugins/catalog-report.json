@@ -69,6 +69,13 @@
                         },
                         "description": "With `optional`: the columns (text) of the empty table used when the file is missing"
                       },
+                      "keep_columns": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Only these columns reach the SQL (an allowlist): list the columns the queries use, for a Parquet export or any file with many columns"
+                      },
                       "hash_columns": {
                         "type": "array",
                         "items": {
@@ -95,6 +102,13 @@
                       "rows": {
                         "type": "array",
                         "description": "Rows from an earlier node (e.g. the rows of excel-csv.read): objects, or arrays whose columns become column_1, column_2, ... A row_number column (1-based position) is added"
+                      },
+                      "keep_columns": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Only these columns reach the SQL (an allowlist): list the columns the queries use, for a Parquet export or any file with many columns"
                       },
                       "hash_columns": {
                         "type": "array",
