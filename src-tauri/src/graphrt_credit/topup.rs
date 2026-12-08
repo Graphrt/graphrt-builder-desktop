@@ -11,9 +11,9 @@
 //!       "payment_url": "https://..." }
 //! ```
 //!
-//! No `channel_code` is sent: the answer is one hosted page (Xendit payment session) where the payer picks QRIS or
-//! an e-wallet, with no fee (`fee_idr` 0). Virtual accounts exist only with a `channel_code` (their fixed fee depends
-//! on the bank); the app does not offer them, so people have one simple path.
+//! No `channel_code` is sent: the answer is one hosted page (Midtrans Snap) where the payer picks the payment method.
+//! The page decides which methods exist, so the app names none and never shows a fee or a method of its own. The
+//! payment gateway is the owner's choice and may change again; nothing the person sees names it.
 //!
 //! Errors are `{ "error": { "code", "message", "reason"? } }`, `message` starts with the code word, and the status
 //! tells the meaning apart (`owner_required` is 403 here but 400 for a model call):

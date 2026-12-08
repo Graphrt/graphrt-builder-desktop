@@ -110,7 +110,7 @@ The app keeps no payment address (the old `GRAPHRT_TOP_UP_URL` / `graphrt_top_up
 the router for a payment session of the wallet in use and opens the page it returns in the browser; while the
 page is open the balance is read every 5 seconds (and when the person comes back to the app) until it goes up.
 The minimum is Rp 50.000 (the router enforces it too). The contract is final (router #14, billing #16; billing
-not deployed yet, production answers 503 `payments_not_configured` until the payment gateway is on):
+not deployed yet, production answers 503 `payments_not_configured` until the payment gateway is switched on):
 
 ```text
 POST {base}/topups   Authorization: Bearer <account token>   Idempotency-Key: <uuid per attempt>
@@ -118,10 +118,10 @@ POST {base}/topups   Authorization: Bearer <account token>   Idempotency-Key: <u
 201 { "topup_id", "status": "pending", "amount_idr", "fee_idr": 0, "total_idr", "expires_at", "payment_url": "https://..." }
 ```
 
-No `channel_code` is sent, so the answer is one hosted page (payment session) with QRIS and e-wallets and no fee.
-Virtual accounts exist only with a `channel_code` because their fixed fee depends on the bank; the app does not
-offer them (one simple path for business people; a small "bank transfer" option can be added later). A named
-channel's `WEB_URL` action is still accepted if `payment_url` is null.
+No `channel_code` is sent, so the answer is one hosted page (Midtrans Snap) where the payer picks the payment
+method. The page decides which methods are offered and what they cost, so the app names no method and shows no fee
+of its own (`fee_idr` is only read, never promised). Nothing the person sees names the payment gateway, which is the
+owner's choice and can change. A named channel's `WEB_URL` action is still accepted if `payment_url` is null.
 
 Errors are `{ "error": { "code", "message", "reason"? } }` and the **status decides the meaning** (`owner_required`
 is 403 here but a 400 for a model call without owner headers):
