@@ -9,8 +9,13 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-09
+
+The app and Put it online run graphrt 0.12.1 (unchanged).
+
 ### Added
 
+- **Graphrt Credit follows the router's contract more closely**: a very expensive step asks for a confirmation that is remembered per member (not once for the whole team), and the app follows the router's tool calls, wallet call and code words (#354). Each build is one router conversation (`x-graphrt-session`, no tier pin) and the log says who served each call (#391); the build id is also sent as `x-graphrt-run-id`, so the router asks you to confirm an expensive step once per build instead of at every call (#394). A build waits for a Graphrt Credit confirmation and then goes on (#390).
 - **The builder writes who said yes or no**: when the builder makes an approval question, the buttons that mean yes or no (Send, Approve, Go / Skip, Cancel, Reject) carry `outcome: approve` or `outcome: reject`, and a button that is only a choice carries none. The ready-made and sample agents with an approval do the same. A workflow that writes any other word is refused with a plain message (the builder repairs it by itself; in the editor it shows as a problem on the step). See `docs/business-view.md`.
 - **Figures with sources, from the builder to the canvas and the review**: when a job states figures (a summary, a recap, a report of deals or sales), the builder now adds a `fact-set` step after the step that computes them and makes the model step cite each figure, so the agent it builds shows where its figures come from (it does this for a text; a deck filled from a model's fields is not covered yet). The source card of a figure has **Open the step on the canvas**, which opens the Nodes tab with that step selected. The review of a run waiting for an answer underlines the figures of each question the same way.
 - **Capabilities tabs you can see**: Plugins, Skills, Knowledge and Connections are now a row of tabs with an underline (teal for the open one) under the area title "Capabilities" ("Kemampuan"), no longer small pills that looked like the filter chips below. Studio still has no Knowledge tab, because Studio has no knowledge bases yet.
@@ -29,6 +34,11 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 - **Out of credit and logged out errors** are explained in plain words when graphrt reports them.
 - **"Last 7 days" on Home**: four tiles at the top of Home with the runs done, how often they worked, an estimate of the time saved and the main result. The time saved is runs that worked times the minutes one run replaces (5 to 60, you choose, default 10) and is labelled as an estimate. Nothing shows until a run has finished that week. Common result names (messages sent, emails summarized...) are translated, and "This month" shows the AI cost when runs report one instead of AI tokens. See docs/business-view.md.
 - **Push to GitHub**: next to *Export project (zip)* on the Source tab, a short wizard puts the same project (workflow, SQL and instruction files, `graphrt.yaml`, README, no example data) in a GitHub repository: a new one (private by default) or one that exists. A repository with content gets a new branch and a pull request; pushing straight to the default branch shows what changes and needs your confirmation. The next push goes to the same place in one click, and Import (*From GitHub*) reads the repository back. No password or token is typed: the desktop app uses the GitHub sign-in the computer already has, Graphrt Studio the team's GitHub App (owners and operators only). See `docs/push-to-github.md`.
+
+### Fixed
+
+- **A builder reply cut at the output limit is continued** instead of being lost (#390). A build you did not confirm keeps its last draft, and the measuring harness sends one session per build (#392).
+- **More builder checks** from the retests of rounds 14 to 16 (#355, #370, #371, #372, #378, #379, #380), and a 402 from the router is read as a credit refusal (#386, #384, #350).
 
 ## [0.4.4] - 2026-12-07
 
