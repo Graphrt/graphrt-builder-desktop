@@ -773,7 +773,9 @@ impl log::Log for PrintLogger {
     fn log(&self, record: &log::Record<'_>) {
         if self.enabled(record.metadata()) {
             let text = record.args().to_string();
-            let shown = if record.target().ends_with("invalid_drafts") { text } else { first_line(&text) };
+            // The line of a call says who served it and why a backup did: all of it (round 17 lost the reason at 220).
+            let whole = record.target().ends_with("invalid_drafts") || text.starts_with("builder call:");
+            let shown = if whole { text } else { first_line(&text) };
             println!("    log {}: {shown}", record.target());
         }
     }

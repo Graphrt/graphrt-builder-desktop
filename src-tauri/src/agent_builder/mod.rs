@@ -2007,8 +2007,13 @@ async fn ask_model(
     let mut conversation = messages.to_vec();
     let mut continuations = 0;
     loop {
-        let request = ChatRequest::new(builder.choice.name.clone(), conversation.clone())
-            .with_max_tokens(reply_limits::limit(&builder.choice));
+        let request = ChatRequest::new(builder.choice.name.clone(), conversation.clone()).with_max_tokens(
+            if continuations == 0 {
+                reply_limits::limit(&builder.choice)
+            } else {
+                reply_limits::limit_after_a_cut(&builder.choice)
+            },
+        );
         let mut watcher = live::DraftWatcher::new();
         let answer = match builder.model.chat(request).await {
             Ok(stream) => {

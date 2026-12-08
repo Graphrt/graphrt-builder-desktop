@@ -5,10 +5,16 @@
 # A provider not listed gets `default`. Edit this file to follow a provider; no code needed.
 default: 8192
 providers:
-  graphrt: 32000      # the router picks the model, and may pick one that thinks; it refuses a request above 32000 (round 17: 400 max_tokens_too_large at 32768)
+  graphrt: 16000      # the router holds back the price of the whole limit and asks to confirm a big hold: start lower (see `after_a_cut`)
   anthropic: 32000
   gemini: 32768
   openai: 16384
   azure-openai: 16384
   bedrock: 16384
   deepseek: 8192
+# What a reply may have once one of the same call stopped at the limit above (the continuation asks for the rest
+# only, so the hold is paid only when a reply really is that long). A provider not listed keeps its limit above.
+# Round 17: at 32,000 every call of the router asked to confirm and a Rp 18,6 thousand balance could not hold one;
+# the router refuses a request above 32,000 (400 max_tokens_too_large at 32,768).
+after_a_cut:
+  graphrt: 32000
