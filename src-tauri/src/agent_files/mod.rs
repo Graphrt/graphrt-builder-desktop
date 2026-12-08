@@ -160,6 +160,50 @@ impl AgentFiles {
             .map_err(|error| AppError::Internal(format!("could not open the agent's files: {error}")))
     }
 
+    /// Makes the project folder the workspace of an agent imported from a zip or a GitHub link,
+    /// so the files a person gives its runs (`uploads/`) and the files its plugins save (`reports/`)
+    /// sit next to the project's own files, where its plugins already read, and show up as the
+    /// run's files. Only a copy the app itself unpacked (`projects/uploaded`, `projects/github`
+    /// of the app data folder) is used this way, never a folder a person pointed at. The
+    /// workspace is a link to the folder, so it holds across restarts and deleting the agent
+    /// removes the link, not the project.
+    ///
+    /// Returns whether the agent's workspace is the project folder now. `false` (nothing
+    /// changed) for a folder the app did not unpack, an agent whose workspace already holds
+    /// files, or a system without links.
+    ///
+    /// # Errors
+    /// `Internal` when the link cannot be made.
+    pub fn use_project_folder(&self, agent_id: &str, project_folder: &Path) -> AppResult<bool> {
+        let Some(app_data) = self.root.parent() else { return Ok(false) };
+        let Ok(project) = std::fs::canonicalize(project_folder) else { return Ok(false) };
+        let unpacked_here = crate::projects::github::PROJECT_COPY_DIRS.iter().any(|dir| {
+            std::fs::canonicalize(app_data.join(dir))
+                .is_ok_and(|copies| project.starts_with(&copies) && project != copies)
+        });
+        if !unpacked_here {
+            return Ok(false);
+        }
+        let workspace = self.agent_dir(agent_id);
+        if let Ok(target) = std::fs::read_link(&workspace) {
+            return Ok(std::fs::canonicalize(target).is_ok_and(|target| target == project));
+        }
+        if workspace.exists() {
+            // Only a workspace nothing was ever put into can be replaced.
+            let empty = std::fs::read_dir(&workspace).is_ok_and(|mut entries| entries.next().is_none());
+            if !empty {
+                return Ok(false);
+            }
+            std::fs::remove_dir(&workspace)
+                .map_err(|error| AppError::Internal(format!("could not replace the agent's empty folder: {error}")))?;
+        }
+        link_folder(&project, &workspace)?;
+        if let Ok(mut workspaces) = self.workspaces.lock() {
+            workspaces.remove(agent_id);
+        }
+        Ok(true)
+    }
+
     /// [`Self::agent_folder`] of an agent that has a workspace, without creating one.
     fn existing_agent_folder(&self, agent_id: &str) -> Option<PathBuf> {
         std::fs::canonicalize(self.agent_dir(agent_id)).ok().filter(|folder| folder.is_dir())
@@ -230,4 +274,20 @@ impl AgentFiles {
             None => false,
         }
     }
+}
+
+#[cfg(unix)]
+fn link_folder(target: &Path, link: &Path) -> AppResult<()> {
+    if let Some(parent) = link.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| AppError::Internal(format!("could not create the agent files folder: {error}")))?;
+    }
+    std::os::unix::fs::symlink(target, link)
+        .map_err(|error| AppError::Internal(format!("could not link the project folder as the agent's files: {error}")))
+}
+
+/// No links on this system: the agent keeps its own workspace.
+#[cfg(not(unix))]
+fn link_folder(_target: &Path, _link: &Path) -> AppResult<()> {
+    Ok(())
 }
