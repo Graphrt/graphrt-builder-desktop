@@ -1,9 +1,20 @@
-import { callBackend, createProgressChannel, hasRealBackend } from './client'
+import { callBackend, createProgressChannel, hasRealBackend, notifyCreditRefusal } from './client'
 import { sampleBuilderBackend } from './sampleBackend/builder'
 import type { TestRunMode, TestRunReport } from './testRunTypes'
 import type { Agent, BuilderMessage, BuildProgress, BuildRequest, ChatAttachments, ChatFileOutcome, FileRoleSuggestion, FlowSummary, RevisionResult } from './types'
 
 /** Drafting agents from plain language and reading their steps. */
+
+/**
+ * A progress listener that also opens the Graphrt Credit dialog when the build waits for the person to confirm
+ * an expensive step (the dialog's "Confirm and continue" lets the build go on from the same round).
+ */
+export function withCreditDialog(onProgress: (progress: BuildProgress) => void): (progress: BuildProgress) => void {
+  return (progress) => {
+    if (progress.credit) notifyCreditRefusal(progress.credit)
+    onProgress(progress)
+  }
+}
 
 /**
  * Drafts, validates and saves a new agent. `onProgress` receives each stage for screen 03.
@@ -12,7 +23,7 @@ import type { Agent, BuilderMessage, BuildProgress, BuildRequest, ChatAttachment
  */
 export async function buildAgent(request: BuildRequest, onProgress: (progress: BuildProgress) => void): Promise<Agent> {
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleBuilderBackend.buildAgent(request, onProgress)
-  const onProgressChannel = await createProgressChannel(onProgress)
+  const onProgressChannel = await createProgressChannel(withCreditDialog(onProgress))
   return callBackend('build_agent', { request, onProgress: onProgressChannel })
 }
 
@@ -41,7 +52,7 @@ export function suggestFileRoles(description: string, paths: string[]): Promise<
  */
 export async function reviseAgent(agentId: string, instruction: string, onProgress: (progress: BuildProgress) => void, attachments?: ChatAttachments): Promise<RevisionResult> {
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleBuilderBackend.reviseAgent(agentId, instruction, onProgress, ...(attachments ? [attachments] : []))
-  const onProgressChannel = await createProgressChannel(onProgress)
+  const onProgressChannel = await createProgressChannel(withCreditDialog(onProgress))
   return callBackend('revise_agent', { agentId, instruction, attachments: attachments ?? null, onProgress: onProgressChannel })
 }
 

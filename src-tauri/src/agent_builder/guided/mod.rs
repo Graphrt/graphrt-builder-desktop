@@ -432,6 +432,7 @@ impl Planning<'_> {
                             step_titles: valid_draft.summary.steps.iter().map(|step| step.title.clone()).collect(),
                             output_tokens: estimate_tokens(reply.len()),
                         }),
+                        credit: None,
                     });
                     return Ok(Some(Planned::Ready(Box::new(plan), valid_draft)));
                 }
@@ -675,6 +676,7 @@ impl Planning<'_> {
         stage_message: &str,
     ) -> AppResult<String> {
         let mut retried = false;
+        let mut confirmations = 0;
         let response = loop {
             let request = ChatRequest::new(self.builder.choice.name.clone(), messages.to_vec())
                 .with_max_tokens(MAX_PLAN_TOKENS)
@@ -702,6 +704,7 @@ impl Planning<'_> {
                             stage,
                             message: stage_message.to_owned(),
                             draft: Some(draft),
+                            credit: None,
                         });
                     })
                     .await
@@ -714,7 +717,24 @@ impl Planning<'_> {
                     log::info!("the model call was cut off ({error}); asking once more");
                     retried = true;
                 }
-                Err(error) => return Err(model_error(&error, &self.builder.choice)),
+                Err(error) => {
+                    if confirmations < super::credit_wait::MAX_PER_CALL {
+                        if let Some(refusal) = super::credit_wait::refusal_to_confirm(&self.builder.choice, &error) {
+                            if super::credit_wait::confirmed(
+                                &refusal,
+                                stage,
+                                self.on_progress,
+                                super::credit_wait::wait(),
+                            )
+                            .await
+                            {
+                                confirmations += 1;
+                                continue;
+                            }
+                        }
+                    }
+                    return Err(model_error(&error, &self.builder.choice));
+                }
             }
         };
         log::debug!("builder model {schema_name} ({} chars):\n{}", response.text.len(), response.text);

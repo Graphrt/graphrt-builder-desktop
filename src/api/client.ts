@@ -37,7 +37,7 @@ export function onCreditRefusal(listener: (details: CreditRequiredDetails) => vo
   return () => creditRefusalListeners.delete(listener)
 }
 
-function notifyCreditRefusal(details: CreditRequiredDetails | null): void {
+export function notifyCreditRefusal(details: CreditRequiredDetails | null): void {
   if (!details) return
   for (const listener of creditRefusalListeners) listener(details)
 }

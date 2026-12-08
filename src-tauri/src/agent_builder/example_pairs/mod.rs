@@ -81,7 +81,7 @@ pub(super) async fn request_note(paths: &[String]) -> AppResult<Option<String>> 
 }
 
 fn progress(on_progress: &(dyn Fn(BuildProgress) + Send + Sync), stage: BuildStage, message: &str) {
-    on_progress(BuildProgress { stage, message: message.to_owned(), draft: None });
+    on_progress(BuildProgress { stage, message: message.to_owned(), draft: None, credit: None });
 }
 
 /// Facts of what a run made: the values of its end steps, then the files it wrote.

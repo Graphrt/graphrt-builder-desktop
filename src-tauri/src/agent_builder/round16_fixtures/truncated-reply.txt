@@ -1,0 +1,19 @@
+Agen ini akan membaca file data Anda, menghitung angka per negara dan segmen, serta mengecek kesesuaian total Email dan WA terhadap CRM. Setelah itu, agen akan menyusun narasi laporan dalam Bahasa Inggris dan meminta persetujuan Anda sebelum menyimpannya ke dalam deck PowerPoint. Sebagian slide deck akan dipertahankan seperti aslinya karena belum dipetakan. Karena Anda membutuhkan jadwal otomatis tiap tanggal 3, jadwal ini tidak tersimpan di dokumen namun bisa Anda atur sendiri melalui menu Schedule di aplikasi.
+
+Questions:
+- Anda ingin mengirim hasil laporan ini melalui channel apa? (Pilih: WhatsApp Cloud API untuk mengirim dokumen WA, atau Email via SMTP/IMAP).
+- Deck yang dilampirkan tidak memiliki penanda (seperti `{{mark}}`), mohon berikan "template map" agar agen tahu persis angka mana yang masuk ke tabel mana.
+- File `sku-2026-10.parquet` tidak disebutkan secara rinci dalam instruksi Anda, kolom apa saja dari file tersebut yang perlu dihitung dalam laporan?
+
+Agent name: Laporan Bulanan CRM Aurora Run
+Extra files: qc_report
+```yaml
+version: "1"
+name: laporan-bulanan-crm
+description: Menghitung angka dari transaksi, mengecek aturan, dan mengisi template MBR Aurora Run bulan lalu.
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: month, type: text-input, required: true, label

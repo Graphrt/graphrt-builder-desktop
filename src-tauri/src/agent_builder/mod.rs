@@ -46,6 +46,7 @@ pub(crate) mod config_split;
 mod context_files;
 #[cfg(test)]
 mod conversation_tests;
+mod credit_wait;
 mod cross_source;
 mod currency;
 mod customer_count;
@@ -129,6 +130,7 @@ mod provider_choice_tests;
 mod qc_pack;
 mod repair;
 mod reply_claims;
+mod reply_limits;
 mod report_job;
 mod report_output;
 mod report_parts;
@@ -193,9 +195,6 @@ const MAX_DOCUMENT_RETRIES: usize = 2;
 const NO_DOCUMENT_PROBLEM: &str = "the reply has no workflow document: reply with one or two sentences and then the \
      complete workflow document inside one ```yaml fence";
 
-/// Upper bound on a drafted document's length; a full workflow fits easily.
-const MAX_REPLY_TOKENS: u32 = 8192;
-
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BuildRequest {
@@ -244,6 +243,20 @@ pub struct BuildProgress {
     /// What the model has written so far, while it drafts or repairs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<DraftPreview>,
+    /// The step Graphrt Credit wants confirmed, while the build waits for the answer (the stage stays the one that
+    /// asked for the model, so no screen needs a new line for it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credit: Option<CreditNotice>,
+}
+
+/// What the confirmation dialog of Graphrt Credit needs (the same words as its `credit_required` error).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreditNotice {
+    pub reason: String,
+    pub detail: String,
+    #[serde(default)]
+    pub confirm_token: Option<String>,
 }
 
 /// Result of a chat edit on screen 04.
@@ -1947,12 +1960,17 @@ async fn ask_model(
     message: &str,
 ) -> AppResult<String> {
     let send_preview = |draft: DraftPreview| {
-        on_progress(BuildProgress { stage, message: message.to_owned(), draft: Some(draft) });
+        on_progress(BuildProgress { stage, message: message.to_owned(), draft: Some(draft), credit: None });
     };
     let mut retried = false;
+    let mut confirmations = 0;
+    // What the model wrote so far when its reply stopped at the output limit, and the conversation that asks for the rest.
+    let mut written = String::new();
+    let mut conversation = messages.to_vec();
+    let mut continuations = 0;
     loop {
-        let request =
-            ChatRequest::new(builder.choice.name.clone(), messages.to_vec()).with_max_tokens(MAX_REPLY_TOKENS);
+        let request = ChatRequest::new(builder.choice.name.clone(), conversation.clone())
+            .with_max_tokens(reply_limits::limit(&builder.choice));
         let mut watcher = live::DraftWatcher::new();
         let answer = match builder.model.chat(request).await {
             Ok(stream) => {
@@ -1969,13 +1987,41 @@ async fn ask_model(
             Ok(response) => {
                 send_preview(watcher.preview());
                 log::debug!("builder model reply ({} chars):\n{}", response.text.len(), response.text);
-                return Ok(response.text);
+                written.push_str(&response.text);
+                // Stopped at the output limit, not at the end of what it had to say: ask for the rest only (the
+                // document is not written again; the repair rounds would pay for all of it a second time).
+                if response.finish_reason == Some(graphrt_llm::FinishReason::Length)
+                    && continuations < reply_limits::MAX_CONTINUATIONS
+                {
+                    continuations += 1;
+                    log::info!(
+                        "the reply stopped at the output limit ({} chars so far): asking for the rest",
+                        written.len()
+                    );
+                    conversation = messages.to_vec();
+                    conversation.push(Message::assistant(written.clone()));
+                    conversation.push(Message::user(reply_limits::CONTINUE));
+                    continue;
+                }
+                return Ok(written);
             }
             Err(error) if !retried && is_dropped_connection(&error) => {
                 log::info!("the model call was cut off ({error}); asking once more");
                 retried = true;
             }
-            Err(error) => return Err(model_error(&error, &builder.choice)),
+            Err(error) => {
+                // Graphrt Credit asks to confirm an expensive step: the build waits for the dialog and sends the
+                // same request again with the person's yes, instead of failing after the calls it paid.
+                if confirmations < credit_wait::MAX_PER_CALL {
+                    if let Some(refusal) = credit_wait::refusal_to_confirm(&builder.choice, &error) {
+                        if credit_wait::confirmed(&refusal, stage, on_progress, credit_wait::wait()).await {
+                            confirmations += 1;
+                            continue;
+                        }
+                    }
+                }
+                return Err(model_error(&error, &builder.choice));
+            }
         }
     }
 }
@@ -2008,5 +2054,5 @@ fn with_plugin_note(message: &str, flow_yaml: &str) -> String {
 }
 
 fn report(on_progress: ProgressSink<'_>, stage: BuildStage, message: &str) {
-    on_progress(BuildProgress { stage, message: message.to_owned(), draft: None });
+    on_progress(BuildProgress { stage, message: message.to_owned(), draft: None, credit: None });
 }
