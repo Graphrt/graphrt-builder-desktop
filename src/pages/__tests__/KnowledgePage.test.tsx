@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { BackendError } from '@/api/client'
 import { resetSampleKnowledge, sampleKnowledgeBackend } from '@/api/sampleBackend/knowledge'
@@ -12,6 +12,11 @@ function renderKnowledge() {
       <KnowledgePage />
     </MemoryRouter>,
   )
+}
+
+async function openAddKnowledge() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Add knowledge' }))
+  return screen.findByRole('dialog', { name: 'Add knowledge' })
 }
 
 describe('KnowledgePage', () => {
@@ -63,7 +68,8 @@ describe('KnowledgePage', () => {
     const addSourceSpy = vi.spyOn(sampleKnowledgeBackend, 'addKnowledgeSource')
     renderKnowledge()
     await screen.findByRole('link', { name: /Catering menu and prices/ })
-    const dropZone = screen.getByRole('group', { name: 'Drop files or a folder' })
+    await openAddKnowledge()
+    const dropZone = within(screen.getByRole('dialog')).getByRole('group', { name: 'Drop files or a folder' })
     expect(dropZone).toHaveTextContent('Drag files or a folder here or')
     dropBrowserFiles(dropZone, [new File(['menu'], 'Price list.xlsx')])
     expect(await screen.findByRole('link', { name: /Price list\.xlsx/ })).toBeInTheDocument()
@@ -74,6 +80,7 @@ describe('KnowledgePage', () => {
     const addSourceSpy = vi.spyOn(sampleKnowledgeBackend, 'addKnowledgeSource')
     renderKnowledge()
     await screen.findByRole('link', { name: /Catering menu and prices/ })
+    await openAddKnowledge()
     fireEvent.paste(screen.getByRole('button', { name: 'Choose files…' }), { clipboardData: { getData: () => 'https://example.com/faq' } })
     expect(await screen.findByRole('link', { name: /example\.com/ })).toBeInTheDocument()
     expect(addSourceSpy).toHaveBeenCalledWith(expect.any(String), 'url', 'https://example.com/faq')
@@ -83,6 +90,7 @@ describe('KnowledgePage', () => {
     const addSourceSpy = vi.spyOn(sampleKnowledgeBackend, 'addKnowledgeSource')
     renderKnowledge()
     await screen.findByRole('link', { name: /Catering menu and prices/ })
+    await openAddKnowledge()
     fireEvent.change(screen.getByLabelText('Website link for a new knowledge base'), { target: { value: 'https://example.com/menu' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add website' }))
     expect(await screen.findByRole('link', { name: /example\.com/ })).toBeInTheDocument()
@@ -93,6 +101,7 @@ describe('KnowledgePage', () => {
     const addSourceSpy = vi.spyOn(sampleKnowledgeBackend, 'addKnowledgeSource')
     renderKnowledge()
     await screen.findByRole('link', { name: /Catering menu and prices/ })
+    await openAddKnowledge()
     expect(screen.getByRole('button', { name: 'Choose a folder…' })).toBeInTheDocument()
     const folderFile = new File(['x'], 'prices.csv')
     Object.defineProperty(folderFile, 'webkitRelativePath', { value: 'Kantor/prices.csv' })
@@ -104,6 +113,7 @@ describe('KnowledgePage', () => {
   it('explains what to paste when Add website is pressed with no link', async () => {
     renderKnowledge()
     await screen.findByRole('link', { name: /Catering menu and prices/ })
+    await openAddKnowledge()
     const addWebsite = screen.getByRole('button', { name: 'Add website' })
     expect(addWebsite).toBeEnabled()
     fireEvent.click(addWebsite)
@@ -114,7 +124,7 @@ describe('KnowledgePage', () => {
     vi.spyOn(sampleKnowledgeBackend, 'listKnowledgeBases').mockResolvedValue([])
     renderKnowledge()
     expect(await screen.findByText('No knowledge yet')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Add knowledge' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.queryByRole('searchbox', { name: 'Search knowledge' })).not.toBeInTheDocument()
   })
 
@@ -130,6 +140,97 @@ describe('KnowledgePage', () => {
     await screen.findByRole('link', { name: /Catering menu and prices/ })
     fireEvent.change(screen.getByLabelText('Choose files for a new knowledge base'), { target: { files: [new File(['x'], 'notes.bin')] } })
     expect(await screen.findByRole('alert')).toHaveTextContent('notes.bin is not a supported file type')
+  })
+})
+
+describe('KnowledgePage add knowledge dialog', () => {
+  beforeEach(() => {
+    resetSampleKnowledge()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('keeps the add card out of the page until the button is pressed', async () => {
+    renderKnowledge()
+    await screen.findByRole('link', { name: /Catering menu and prices/ })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add website' })).not.toBeInTheDocument()
+    const dialog = await openAddKnowledge()
+    expect(within(dialog).getByRole('button', { name: 'Choose files…' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Choose a folder…' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Add website' })).toBeInTheDocument()
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus()
+  })
+
+  it('opens the same dialog from the empty state', async () => {
+    vi.spyOn(sampleKnowledgeBackend, 'listKnowledgeBases').mockResolvedValue([])
+    renderKnowledge()
+    await screen.findByText('No knowledge yet')
+    const addButtons = screen.getAllByRole('button', { name: 'Add knowledge' })
+    expect(addButtons).toHaveLength(2)
+    fireEvent.click(addButtons[1])
+    expect(await screen.findByRole('dialog', { name: 'Add knowledge' })).toBeInTheDocument()
+  })
+
+  it('closes with Escape, the close button and a click on the backdrop, and gives focus back', async () => {
+    renderKnowledge()
+    await screen.findByRole('link', { name: /Catering menu and prices/ })
+    const opener = screen.getByRole('button', { name: 'Add knowledge' })
+    opener.focus()
+    await openAddKnowledge()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(opener).toHaveFocus()
+
+    await openAddKnowledge()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    await openAddKnowledge()
+    fireEvent.mouseDown(screen.getByTestId('add-knowledge-backdrop'))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('stays open when a click starts inside the dialog', async () => {
+    renderKnowledge()
+    await screen.findByRole('link', { name: /Catering menu and prices/ })
+    const dialog = await openAddKnowledge()
+    fireEvent.mouseDown(dialog)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('closes once a website is added and the new knowledge base is in the list', async () => {
+    renderKnowledge()
+    await screen.findByRole('link', { name: /Catering menu and prices/ })
+    const dialog = await openAddKnowledge()
+    fireEvent.change(within(dialog).getByLabelText('Website link for a new knowledge base'), { target: { value: 'https://example.com/menu' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add website' }))
+    expect(await screen.findByRole('link', { name: /example\.com/ })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('stays open and shows why when adding fails', async () => {
+    vi.spyOn(sampleKnowledgeBackend, 'addKnowledgeSource').mockRejectedValue(new BackendError('invalid_input', 'invalid input: notes.bin is not a supported file type'))
+    renderKnowledge()
+    await screen.findByRole('link', { name: /Catering menu and prices/ })
+    const dialog = await openAddKnowledge()
+    fireEvent.change(screen.getByLabelText('Choose files for a new knowledge base'), { target: { files: [new File(['x'], 'notes.bin')] } })
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('notes.bin is not a supported file type')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('adds files dropped on the page without opening the dialog', async () => {
+    const addSourceSpy = vi.spyOn(sampleKnowledgeBackend, 'addKnowledgeSource')
+    renderKnowledge()
+    await screen.findByRole('link', { name: /Catering menu and prices/ })
+    dropBrowserFiles(screen.getByRole('group', { name: 'Drop files or a folder' }), [new File(['menu'], 'Drop on page.xlsx')])
+    expect(await screen.findByRole('link', { name: /Drop on page\.xlsx/ })).toBeInTheDocument()
+    expect(addSourceSpy).toHaveBeenCalledWith(expect.any(String), 'file', 'Drop on page.xlsx')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })
 
