@@ -12,6 +12,8 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use futures::future::BoxFuture;
+use graphrt_llm::{ChatModel, ChatRequest, ChatStream, LlmError};
 use serde_json::Value as Json;
 
 use super::{env_or, eval_setup, first_line, force_path_from_env, EvalSetup, PrintLogger, QuietSink};
@@ -20,6 +22,20 @@ use crate::plugins::download::HttpsDownloader;
 use crate::plugins::{PluginService, PluginServiceConfig};
 use crate::storage::models::AgentKind;
 use crate::storage::Database;
+
+/// Counts the calls to the model, so the cost of a measurement is known.
+#[derive(Debug)]
+struct CountingModel {
+    inner: Arc<dyn ChatModel>,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl ChatModel for CountingModel {
+    fn chat(&self, request: ChatRequest) -> BoxFuture<'_, Result<ChatStream, LlmError>> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.chat(request)
+    }
+}
 
 /// Jobs that state figures, in English and Indonesian.
 const JOBS: &[(&str, &str)] = &[
@@ -38,6 +54,7 @@ const JOBS: &[(&str, &str)] = &[
 /// What a draft must have to give its figures a source: the ids of its `fact-set` steps and whether
 /// a model step cites one of them.
 fn describe(flow_yaml: &str) -> (Vec<String>, bool) {
+    // (ids of the fact-set steps, whether a model step cites one and lists it in its prompt)
     let Ok(document) = serde_saphyr::from_str::<Json>(flow_yaml) else { return (Vec::new(), false) };
     let nodes = document.pointer("/graph/nodes").and_then(Json::as_array).cloned().unwrap_or_default();
     let fact_sets: Vec<String> = nodes
@@ -46,7 +63,10 @@ fn describe(flow_yaml: &str) -> (Vec<String>, bool) {
         .filter_map(|node| node["id"].as_str().map(str::to_owned))
         .collect();
     let cites = nodes.iter().any(|node| {
-        node["grounding"]["cite"]["facts"][0].as_str().is_some_and(|id| fact_sets.iter().any(|known| known == id))
+        node["grounding"]["cite"]["facts"][0].as_str().is_some_and(|id| {
+            fact_sets.iter().any(|known| known == id)
+                && node["prompt_template"].to_string().contains(&format!("{id}.listing"))
+        })
     });
     (fact_sets, cites)
 }
@@ -59,6 +79,11 @@ async fn live_eval_figures() {
     let model_name = env_or("GRAPHRT_EVAL_MODEL", "gpt-4o-mini");
     let attempts: usize = env_or("GRAPHRT_EVAL_ATTEMPTS", "1").parse().unwrap();
     let EvalSetup { builder, ollama_base_url, credentials, .. } = eval_setup(&model_name);
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let builder = crate::agent_builder::BuilderModel {
+        model: Arc::new(CountingModel { inner: builder.model.clone(), calls: calls.clone() }),
+        ..builder
+    };
     let app_data_dir = tempfile::tempdir().unwrap();
     let plugins = PluginService::new(PluginServiceConfig {
         app_data_dir: app_data_dir.path().to_path_buf(),
@@ -107,5 +132,8 @@ async fn live_eval_figures() {
             }
         }
     }
-    println!("[{model_name}] built {built}, with sources {with_sources}");
+    println!(
+        "[{model_name}] built {built}, with sources {with_sources}, model calls {}",
+        calls.load(std::sync::atomic::Ordering::SeqCst)
+    );
 }
