@@ -673,5 +673,278 @@
         ]
       }
     ]
+  },
+  {
+    "name": "local-files",
+    "version": "1.0.0",
+    "description": "Local files in allowed directories: list, stat, read (text or base64, capped), search by name or content, and staged writes that never overwrite unless a node asks; deletes are node only",
+    "tarball_url": "https://plugins.example.test/local-files-1.0.0.tar.gz",
+    "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "size_bytes": 4096,
+    "permissions": {
+      "network": false,
+      "secrets": false,
+      "env": [
+        "LOCAL_FILES_ALLOWED_DIRS",
+        "LOCAL_FILES_TOOL_ALLOW_WRITES",
+        "LOCAL_FILES_MAX_READ_BYTES",
+        "LOCAL_FILES_MAX_WRITE_BYTES",
+        "LOCAL_FILES_MAX_SEARCH_FILES"
+      ]
+    },
+    "nodes": [
+      {
+        "kind": "local-files.read_file",
+        "title": "Read a file",
+        "description": "Reads a regular file inside the allowed directories as UTF-8 text or base64, up to max_bytes from offset; `truncated` and `next_offset` say when more remains",
+        "config_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Absolute path, ~/..., or a path relative to the first allowed directory; must stay inside LOCAL_FILES_ALLOWED_DIRS (for a workflow node without it: its project folder, the graphrt.yaml folder)"
+            },
+            "encoding": {
+              "type": "string",
+              "enum": [
+                "utf8",
+                "base64"
+              ],
+              "default": "utf8",
+              "description": "utf8 for text (refused when the bytes are not valid UTF-8), base64 for binary files"
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "description": "Byte offset to start at (use next_offset from a truncated read)"
+            },
+            "max_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 262144,
+              "description": "Most bytes to read (default 256 KiB; never more than LOCAL_FILES_MAX_READ_BYTES)"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        },
+        "outputs": [
+          {
+            "name": "data",
+            "type": "any",
+            "description": "API result"
+          },
+          {
+            "name": "next_cursor",
+            "type": "string",
+            "description": "Cursor for the next page, empty when there is none"
+          }
+        ]
+      },
+      {
+        "kind": "local-files.write_file",
+        "title": "Write a file",
+        "description": "Writes UTF-8 text or base64 bytes to a new file inside the allowed directories (staged, then published atomically). Existing files are never replaced unless a workflow node passes overwrite. Agents need LOCAL_FILES_TOOL_ALLOW_WRITES=1",
+        "config_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Absolute path, ~/..., or a path relative to the first allowed directory; must stay inside LOCAL_FILES_ALLOWED_DIRS (for a workflow node without it: its project folder, the graphrt.yaml folder)"
+            },
+            "content": {
+              "type": "string",
+              "description": "Text, or base64 when encoding is base64 (must not be empty)"
+            },
+            "encoding": {
+              "type": "string",
+              "enum": [
+                "utf8",
+                "base64"
+              ],
+              "default": "utf8",
+              "description": "How `content` is encoded"
+            },
+            "overwrite": {
+              "type": "boolean",
+              "default": false,
+              "description": "Replace an existing regular file (workflow nodes only)"
+            },
+            "create_parents": {
+              "type": "boolean",
+              "default": false,
+              "description": "Create missing parent directories inside the allowed directories"
+            }
+          },
+          "required": [
+            "path",
+            "content"
+          ]
+        },
+        "outputs": [
+          {
+            "name": "data",
+            "type": "any",
+            "description": "API result"
+          },
+          {
+            "name": "next_cursor",
+            "type": "string",
+            "description": "Cursor for the next page, empty when there is none"
+          }
+        ]
+      }
+    ],
+    "min_graphrt_version": "0.7.0"
+  },
+  {
+    "name": "text-compare",
+    "version": "0.1.0",
+    "description": "Compare a written narrative with a reference text, entry by entry, with no model (numbers both have, numbers only one has, rubric issues), and render a Markdown report of checks",
+    "tarball_url": "https://plugins.example.test/text-compare-0.1.0.tar.gz",
+    "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "size_bytes": 4096,
+    "permissions": {
+      "network": false,
+      "secrets": false,
+      "env": []
+    },
+    "nodes": [
+      {
+        "kind": "text-compare.compare",
+        "title": "Compare a narrative with a reference text",
+        "description": "Compares the entries of a written narrative with a reference text (a person's own writing), entry by entry and with no model: which numbers both have, which only one has, the word counts and the issues against a rubric. Returns `entries`, a `summary` and a `markdown` report with the two texts side by side. Send narrative and aggregate facts only, never raw rows",
+        "config_schema": {
+          "type": "object",
+          "properties": {
+            "actual": {
+              "description": "The written entries: a list of objects with a name and a text (`key_field`, `text_field`), or Markdown with a `## heading` per entry"
+            },
+            "reference": {
+              "description": "The reference text, in the same two forms"
+            },
+            "key_field": {
+              "type": "string",
+              "default": "title",
+              "description": "Field of an entry that names it, to match entries of the two texts (default `title`)"
+            },
+            "text_field": {
+              "type": "string",
+              "default": "status",
+              "description": "Field of an entry that holds its text (default `status`)"
+            },
+            "rubric": {
+              "type": "object",
+              "description": "Rules a written entry is held to: `require` and `forbid` (phrases), `min_words`, `max_words`. Kept in the project's own file, per client",
+              "properties": {
+                "require": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "forbid": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "min_words": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "max_words": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "additionalProperties": false
+            },
+            "ignore_integers_up_to": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 10,
+              "description": "Whole numbers up to this value are not compared (counts like \"3 stores\"); percentages always are"
+            },
+            "report_title": {
+              "type": "string",
+              "default": "Narrative evaluation",
+              "description": "Heading of the markdown report"
+            }
+          },
+          "required": [
+            "actual",
+            "reference"
+          ]
+        },
+        "outputs": [
+          {
+            "name": "data",
+            "type": "any",
+            "description": "API result"
+          },
+          {
+            "name": "next_cursor",
+            "type": "string",
+            "description": "Cursor for the next page, empty when there is none"
+          }
+        ]
+      },
+      {
+        "kind": "text-compare.render_report",
+        "title": "Render a Markdown report",
+        "description": "Turns sections (a heading, a text and a list of items such as the flags of a check) into one Markdown text, so a run can save its checks as a file with a file step. Items may be texts or objects with a `message` (and `severity`, `section`). Returns `markdown`",
+        "config_schema": {
+          "type": "object",
+          "properties": {
+            "report_title": {
+              "type": "string",
+              "description": "Heading of the report"
+            },
+            "sections": {
+              "type": "array",
+              "maxItems": 50,
+              "description": "Sections in order: `{heading, text?, items?}`",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "heading": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "items": {
+                    "type": "array",
+                    "maxItems": 2000
+                  }
+                },
+                "required": [
+                  "heading"
+                ]
+              }
+            }
+          },
+          "required": [
+            "report_title",
+            "sections"
+          ]
+        },
+        "outputs": [
+          {
+            "name": "data",
+            "type": "any",
+            "description": "API result"
+          },
+          {
+            "name": "next_cursor",
+            "type": "string",
+            "description": "Cursor for the next page, empty when there is none"
+          }
+        ]
+      }
+    ]
   }
 ]

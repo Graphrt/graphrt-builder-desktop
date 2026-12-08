@@ -190,3 +190,29 @@ async fn a_request_for_approval_before_saving_gets_a_human_input_step() {
     );
     assert!(agent.flow_yaml.contains("human-input"), "{}", agent.flow_yaml);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_for_a_qc_report_and_a_reference_narrative_gets_both_files_without_a_question() {
+    let draft = reply(&orders(), COUNTRIES, &[]).replace(
+        "summary: { type: string }",
+        "summary: { type: string }\n            items: { type: array, items: { type: object, properties: { title: { type: string }, status: { type: string } } } }",
+    );
+    assert_ne!(draft, reply(&orders(), COUNTRIES, &[]));
+    let job = format!(
+        "{JOB}. Tampilkan cek apa yang dilakukan, simpan file temuan QC, dan bandingkan dengan narasi CRM lead"
+    );
+    let (mock, agent, explanation) = build(vec![draft], &job).await;
+
+    assert_eq!(mock.requests().len(), 1, "the steps the app added pass the checks: no repair round");
+    for id in
+        ["qc_report", "save_qc_report", "read_reference", "reference_check", "evaluate_narrative", "save_evaluation"]
+    {
+        assert!(agent.flow_yaml.contains(&format!("id: {id}")), "{id} in {}", agent.flow_yaml);
+    }
+    assert!(agent.flow_yaml.contains("reference_narrative"), "{}", agent.flow_yaml);
+    assert!(explanation.contains("reports/qc-") && explanation.contains("reports/evaluation-"), "{explanation}");
+    assert!(
+        !explanation.contains("which file") && !explanation.to_lowercase().contains("what format"),
+        "{explanation}"
+    );
+}
