@@ -1,6 +1,6 @@
 import { useCanChange } from '@/hooks/useCanChange'
 import { ModelPickerChip } from '@/pages/new-agent/ModelPickerChip'
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { splitPaneColumnClassName, splitPaneScrollClassName } from '@/components/layout'
 import { useFollowNewContent } from '@/hooks/useFollowNewContent'
 import type { Agent, BuilderMessage, FlowStep } from '@/api/types'
@@ -9,6 +9,7 @@ import { FileDropTarget } from '@/components/fileDrop'
 import { AttachButton, ComposerAttachments } from './BuilderAttachmentViews'
 import { attachmentsRequest, builderChatDropAccept, chipsOf, useBuilderAttachments, type BuilderAttachments } from './builderAttachments'
 import { BuilderExplanation } from './BuilderExplanation'
+import { ChatResizeHandle } from './ChatResizeHandle'
 import { assistantBlockClassNames, PanelHeader, UserChatBubble } from './ChatBubbles'
 import { describeDraftActivity } from './draftActivity'
 import type { BuilderAskDraft } from './useBuilderAskDraft'
@@ -266,8 +267,14 @@ interface BuilderChatPanelProps {
    * 360px column of the Nodes view (spec A), `rail` folds it to a thin strip.
    */
   layout?: ChatPanelLayout
-  /** Folds or opens the chat (Nodes view); without it there is no fold button. */
+  /** Folds or opens the chat; without it there is no fold button. */
   onToggleCollapsed?: () => void
+  /** The width the viewer chose in pixels; null keeps the layout's default width. */
+  widthPx?: number | null
+  /** Makes the chat edge draggable (and keyboard resizable); without it the width is fixed. */
+  resize?: Omit<ComponentProps<typeof ChatResizeHandle>, 'getPanelWidth' | 'currentWidth'>
+  /** The keys that fold the chat ("⌘\" or "Ctrl+\"), shown in the button's tooltip. */
+  toggleShortcutLabel?: string
 }
 
 /** How wide the chat column is drawn. */
@@ -282,10 +289,10 @@ const chatColumnWidthClassNames: Record<ChatPanelLayout, string> = {
 const railButtonClassNames = 'flex size-9 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-ink-2 hover:bg-subtle'
 
 /** The folded chat: open it, or open it straight into the prompt box. */
-function ChatRail({ onExpand, onWrite }: { onExpand: () => void; onWrite: () => void }) {
+function ChatRail({ onExpand, onWrite, shortcutLabel }: { onExpand: () => void; onWrite: () => void; shortcutLabel?: string }) {
   return (
     <div className="flex flex-col items-center gap-1 py-3.5">
-      <button type="button" aria-label={messages().builder.showTheChat} title={messages().builder.showTheChat} aria-expanded="false" onClick={onExpand} className={railButtonClassNames}>
+      <button type="button" aria-label={messages().builder.showTheChat} title={shortcutLabel ? messages().builder.showTheChatShortcut(shortcutLabel) : messages().builder.showTheChat} aria-expanded="false" onClick={onExpand} className={railButtonClassNames}>
         <StrokeIcon size={16}>
           <path d="M9 6l6 6-6 6" />
         </StrokeIcon>
@@ -302,11 +309,13 @@ function ChatRail({ onExpand, onWrite }: { onExpand: () => void; onWrite: () => 
 /** Left column of screen 04: the build conversation plus a box to ask for more changes. */
 export function BuilderChatPanel(props: BuilderChatPanelProps) {
   const { agent, steps, openingExplanation, savedMessages, exchanges, latestRevision, isBusy, undoErrorMessage, onSubmitRequest, onToggleUndo, onStopRequest, isStopping = false, pluginSetupMessage, pluginSetupAnchor, askDraft, testRunCard } = props
-  const { layout = 'wide', onToggleCollapsed } = props
+  const { layout = 'wide', onToggleCollapsed, widthPx = null, resize, toggleShortcutLabel } = props
   const { canChange, reason: cannotChangeReason } = useCanChange(agent?.id)
   const chatBodyRef = useFollowNewContent()
   const sectionRef = useRef<HTMLElement>(null)
   const isRail = layout === 'rail'
+  // A chosen width replaces the layout default from the `lg` breakpoint up (below it the columns stack).
+  const hasChosenWidth = widthPx !== null && !isRail
   const attachments = useBuilderAttachments(agent?.id ?? null)
   const t = messages().builder.attachments
   // Folded, the conversation stays mounted (hidden) so a half-written request survives.
@@ -319,7 +328,8 @@ export function BuilderChatPanel(props: BuilderChatPanelProps) {
       ref={sectionRef}
       aria-label={messages().builder.chat}
       data-layout={layout}
-      className={joinClassNames('box-border flex min-w-0 flex-col border-r border-line bg-surface transition-[flex-basis] duration-200 motion-reduce:transition-none', chatColumnWidthClassNames[layout], splitPaneColumnClassName)}
+      style={hasChosenWidth ? ({ '--chat-width': `${widthPx}px` } as CSSProperties) : undefined}
+      className={joinClassNames('relative box-border flex min-w-0 flex-col border-r border-line bg-surface', hasChosenWidth ? 'lg:flex-[0_0_var(--chat-width)]' : 'transition-[flex-basis] duration-200 motion-reduce:transition-none', chatColumnWidthClassNames[layout], splitPaneColumnClassName)}
     >
       <FileDropTarget
         accept={builderChatDropAccept}
@@ -330,11 +340,11 @@ export function BuilderChatPanel(props: BuilderChatPanelProps) {
         disabled={isRail || !canChange || isBusy || !agent}
         className={joinClassNames('flex min-h-0 flex-auto flex-col', splitPaneColumnClassName)}
       >
-          {isRail && onToggleCollapsed && <ChatRail onExpand={onToggleCollapsed} onWrite={expandAndFocusPrompt} />}
+          {isRail && onToggleCollapsed && <ChatRail onExpand={onToggleCollapsed} onWrite={expandAndFocusPrompt} shortcutLabel={toggleShortcutLabel} />}
           <PanelHeader className={joinClassNames('justify-between gap-2', layout === 'narrow' && 'px-5', isRail && 'hidden')}>
             <span className="flex min-w-0 items-center gap-1.5">
               {onToggleCollapsed && (
-                <button type="button" aria-label={messages().builder.hideTheChat} title={messages().builder.hideTheChat} aria-expanded="true" onClick={onToggleCollapsed} className={joinClassNames(railButtonClassNames, '-ml-2 size-8')}>
+                <button type="button" aria-label={messages().builder.hideTheChat} title={toggleShortcutLabel ? messages().builder.hideTheChatShortcut(toggleShortcutLabel) : messages().builder.hideTheChat} aria-expanded="true" onClick={onToggleCollapsed} className={joinClassNames(railButtonClassNames, '-ml-2 size-8')}>
                   <StrokeIcon size={16}>
                     <path d="M15 6l-6 6 6 6" />
                   </StrokeIcon>
@@ -387,6 +397,7 @@ export function BuilderChatPanel(props: BuilderChatPanelProps) {
             <ChangeRequestForm isBusy={isBusy || !agent} onSubmitRequest={onSubmitRequest} attachments={attachments} askDraft={askDraft} canChange={canChange} cannotChangeReason={cannotChangeReason} />
           </div>
       </FileDropTarget>
+      {resize && !isRail && <ChatResizeHandle {...resize} currentWidth={widthPx} getPanelWidth={() => sectionRef.current?.getBoundingClientRect().width ?? resize.limits.min} />}
     </section>
   )
 }

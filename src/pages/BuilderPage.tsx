@@ -23,7 +23,9 @@ import { useBuilderAskDraft, type BuilderAskDraft } from './agent-builder/useBui
 import { useBuilderHistory } from './agent-builder/useBuilderHistory'
 import { usePluginSetup } from './agent-builder/usePluginSetup'
 import { usePluginSetupPlacement } from './agent-builder/usePluginSetupPlacement'
-import { useChatRailPreference } from './agent-builder/useChatRailPreference'
+import { isMacPlatform } from './agent-builder/nodes/flow/shortcuts'
+import { isChatToggleShortcut, useChatRailPreference } from './agent-builder/useChatRailPreference'
+import { useChatPanelWidth } from './agent-builder/useChatPanelWidth'
 import { messages } from '@/i18n'
 import { localizedRecord } from '@/i18n/localized'
 
@@ -78,12 +80,25 @@ export function BuilderPage() {
   useEffect(() => {
     if (urlAskDraft) setAskDraft((current) => ({ text: urlAskDraft.text, sequence: (current?.sequence ?? 0) + 1 }))
   }, [urlAskDraft])
-  // The Nodes view narrows the chat to 360px (spec A) and can fold it to a rail.
+  // The Nodes view narrows the chat to 360px (spec A); every tab can fold it to a rail, and the
+  // viewer can drag its edge to another width.
   const [searchParams] = useSearchParams()
   const [activeTab, setActiveTab] = useState<BuilderTabKey>(() => firstBuilderTab(searchParams.get(builderTabParam)))
-  const chatRail = useChatRailPreference()
-  const { setCollapsed: setChatCollapsed } = chatRail
-  const chatLayout = activeTab !== 'nodes' ? 'wide' : chatRail.isCollapsed ? 'rail' : 'narrow'
+  const chatRail = useChatRailPreference(activeTab === 'nodes')
+  const chatWidth = useChatPanelWidth()
+  const { setCollapsed: setChatCollapsed, toggle: toggleChat } = chatRail
+  const isMac = isMacPlatform()
+  const toggleShortcutLabel = isMac ? '⌘' : 'Ctrl+'
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (!isChatToggleShortcut(event, isMac)) return
+      event.preventDefault()
+      toggleChat()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isMac, toggleChat])
+  const chatLayout = chatRail.isCollapsed ? 'rail' : activeTab === 'nodes' ? 'narrow' : 'wide'
   // "Fix with builder" in the Nodes view: the same prefill, left for the user to send (the chat opens for it).
   const prefillChat = useCallback(
     (text: string) => {
@@ -174,7 +189,10 @@ export function BuilderPage() {
         askDraft={askDraft}
         pluginSetupMessage={<PluginRequirementsMessage ref={pluginSetupMessageRef} setup={pluginSetup} />}
         layout={chatLayout}
-        onToggleCollapsed={activeTab === 'nodes' ? chatRail.toggle : undefined}
+        onToggleCollapsed={chatRail.toggle}
+        widthPx={chatWidth.width}
+        resize={{ limits: chatWidth.limits, onResize: chatWidth.setWidth, onReset: chatWidth.reset }}
+        toggleShortcutLabel={toggleShortcutLabel}
       />
       {agent ? (
         <BuilderAgentPanel

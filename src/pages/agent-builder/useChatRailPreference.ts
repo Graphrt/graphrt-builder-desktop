@@ -10,7 +10,7 @@ import { useCallback, useState } from 'react'
 /** localStorage key of the folded / open choice ("1" folded, "0" open). */
 export const chatRailStorageKey = 'graphrt.builder.nodesChatCollapsed'
 
-/** Windows narrower than this start with the chat folded when nothing was chosen yet. */
+/** Windows narrower than this start with the chat folded in the Nodes view when nothing was chosen yet. */
 export const chatRailAutoCollapseWidth = 1320
 
 /**
@@ -38,10 +38,8 @@ export function writeChatRailPreference(isCollapsed: boolean): void {
   }
 }
 
-/** The starting state: the stored choice, else folded on narrow windows. */
-function initialChatRailState(): boolean {
-  const storedPreference = readChatRailPreference()
-  if (storedPreference !== null) return storedPreference
+/** True when the window starts narrower than {@link chatRailAutoCollapseWidth}. */
+function startsOnNarrowWindow(): boolean {
   return typeof window !== 'undefined' && window.innerWidth < chatRailAutoCollapseWidth
 }
 
@@ -52,21 +50,39 @@ export interface ChatRailPreference {
 }
 
 /**
- * The Nodes view's chat fold state, remembered per viewer.
+ * The chat's fold state, remembered per viewer and shared by every tab. Until the viewer
+ * chooses, the chat starts folded on a narrow window, but only where it asks for room
+ * (the Nodes view): the other tabs keep it open.
  *
+ * @param foldsOnNarrowWindow - True when the open tab gives the canvas the room (boolean)
  * @returns The state and setters (ChatRailPreference)
  */
-export function useChatRailPreference(): ChatRailPreference {
-  const [isCollapsed, setIsCollapsed] = useState(initialChatRailState)
+export function useChatRailPreference(foldsOnNarrowWindow: boolean): ChatRailPreference {
+  const [choice, setChoice] = useState<boolean | null>(readChatRailPreference)
+  const [isNarrowAtStart] = useState(startsOnNarrowWindow)
+  const isCollapsed = choice ?? (foldsOnNarrowWindow && isNarrowAtStart)
   const setCollapsed = useCallback((nextIsCollapsed: boolean) => {
-    setIsCollapsed(nextIsCollapsed)
+    setChoice(nextIsCollapsed)
     writeChatRailPreference(nextIsCollapsed)
   }, [])
-  const toggle = useCallback(() => {
-    setIsCollapsed((current) => {
-      writeChatRailPreference(!current)
-      return !current
-    })
-  }, [])
+  const toggle = useCallback(() => setCollapsed(!isCollapsed), [setCollapsed, isCollapsed])
   return { isCollapsed, setCollapsed, toggle }
+}
+
+/** The parts of a keyboard event the fold shortcut reads. */
+export interface ChatToggleKeyEvent {
+  key: string
+  metaKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+}
+
+/**
+ * True for the fold / open shortcut: ⌘\ on macOS, Ctrl+\ elsewhere. It works while typing
+ * in the chat box too, since no text field uses it.
+ */
+export function isChatToggleShortcut(event: ChatToggleKeyEvent, isMac: boolean): boolean {
+  const commandKey = isMac ? event.metaKey : event.ctrlKey
+  return event.key === '\\' && commandKey && !event.shiftKey && !event.altKey
 }
