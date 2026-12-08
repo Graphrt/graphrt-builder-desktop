@@ -344,7 +344,7 @@ export function Select({ value, onChange, options, groups, id, ariaLabel, ariaLa
       >
         <span className="flex min-w-0 flex-1 items-center gap-2">
           {selected?.icon && <span className="flex shrink-0 items-center">{selected.icon}</span>}
-          <span className={joinClassNames('min-w-0 flex-1 truncate', !selected && 'text-muted')}>{selected ? selected.label : (placeholder ?? t.common.choose)}</span>
+          <span className={joinClassNames('min-w-0 flex-1 truncate', !selected && 'opacity-70')}>{selected ? selected.label : (placeholder ?? t.common.choose)}</span>
         </span>
         <Icon name="chevronDown" size={14} className={joinClassNames('shrink-0 opacity-60 transition-transform', isOpen && 'rotate-180')} />
       </button>
