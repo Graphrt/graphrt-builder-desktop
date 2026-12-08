@@ -22,6 +22,12 @@ interface TopUpDialogProps {
 
 type Step = { kind: 'form' } | { kind: 'waiting'; baseline: number | null } | { kind: 'paid'; credits: number }
 
+/** "42 seconds" / "3 minutes": when the router says to try again. */
+function waitText(seconds: number): string {
+  const t = messages().graphrtCredit
+  return seconds <= 90 ? t.waitSeconds(Math.max(1, seconds)) : t.waitMinutes(Math.ceil(seconds / 60))
+}
+
 /** What the router could not do, in plain words (it is never shown as a raw error). */
 function reasonFor(outcome: Exclude<TopUpOutcome, { status: 'opened' }>): string {
   const t = messages().graphrtCredit
@@ -34,8 +40,14 @@ function reasonFor(outcome: Exclude<TopUpOutcome, { status: 'opened' }>): string
       return t.topUpMinimum(formatCredits(outcome.minimumIdr))
     case 'sign_in_needed':
       return t.topUpSignInNeeded
+    case 'amount_out_of_range':
+      return t.topUpAmountOutOfRange
+    case 'gateway_rejected':
+      return t.topUpGatewayRejected
+    case 'try_again':
+      return t.topUpTryAgain
     case 'busy':
-      return t.topUpBusy
+      return outcome.retryAfterSecs === null ? t.topUpBusy : t.topUpBusyIn(waitText(outcome.retryAfterSecs))
   }
 }
 

@@ -64,8 +64,12 @@ export type TopUpOutcome =
   | { status: 'unavailable' }
   | { status: 'not_owner' }
   | { status: 'amount_too_low'; minimumIdr: number }
+  | { status: 'amount_out_of_range' }
   | { status: 'sign_in_needed' }
-  | { status: 'busy' }
+  /** Too many tries or the payment service is busy; `retryAfterSecs` is the router's `Retry-After` when it gave one. */
+  | { status: 'busy'; retryAfterSecs: number | null }
+  | { status: 'gateway_rejected' }
+  | { status: 'try_again' }
 
 /**
  * Asks the router for a payment session to top up the wallet Graphrt Credit charges, and opens the payment page it

@@ -109,24 +109,36 @@ team sign in of Settings stays. The router has to accept tokens of the collab se
 The app keeps no payment address (the old `GRAPHRT_TOP_UP_URL` / `graphrt_top_up_url` are gone). **Top up** asks
 the router for a payment session of the wallet in use and opens the page it returns in the browser; while the
 page is open the balance is read every 5 seconds (and when the person comes back to the app) until it goes up.
-The minimum is Rp 50.000 (the router enforces it too). Contract the app speaks (billing's `POST /v1/topups`,
-proxied by the router with the same account token, **not in the router's public API yet**):
+The minimum is Rp 50.000 (the router enforces it too). The contract is final (router #14, billing #16; billing
+not deployed yet, production answers 503 `payments_not_configured` until the payment gateway is on):
 
 ```text
 POST {base}/topups   Authorization: Bearer <account token>   Idempotency-Key: <uuid per attempt>
-{ "wallet": "personal" | "team", "team_id": "ws_..." (team only), "amount_idr": 50000 }   (channel_code optional)
-201 { "topup_id", "status": "pending", "amount_idr", "fee_idr", "total_idr", "expires_at",
-      "payment_url": "https://..." }     (or actions: [{ "descriptor": "WEB_URL", "value": "https://..." }])
-400 invalid_request (under the minimum)     401 invalid_token     403 owner_required, or 404 team_not_found (not the owner)
-429 rate_limited     502/503 (payment service busy)     503 payments_not_configured     404/405/501 (no such path)
+{ "wallet": "personal" | "team", "team_id": "ws_..." (team only), "amount_idr": 50000 }
+201 { "topup_id", "status": "pending", "amount_idr", "fee_idr": 0, "total_idr", "expires_at", "payment_url": "https://..." }
 ```
 
-What the person reads for each: no top up on the router yet or payments not on ("not available in the app yet,
-nothing was charged"), not the team owner, under the minimum, sign in ended, busy. The app opens only an `https://`
-page without credentials in it. Today billing's `/v1/topups` needs a `channel_code` and answers per channel (QR
-string, account number or `WEB_URL`), with no single hosted page: the router (or billing) should return one
-`payment_url` for the person to pick the channel on. Until then QR or account number answers count as "not
-available".
+No `channel_code` is sent, so the answer is one hosted page (payment session) with QRIS and e-wallets and no fee.
+Virtual accounts exist only with a `channel_code` because their fixed fee depends on the bank; the app does not
+offer them (one simple path for business people; a small "bank transfer" option can be added later). A named
+channel's `WEB_URL` action is still accepted if `payment_url` is null.
+
+Errors are `{ "error": { "code", "message", "reason"? } }` and the **status decides the meaning** (`owner_required`
+is 403 here but a 400 for a model call without owner headers):
+
+| Status, code word | The person reads |
+| --- | --- |
+| 400 `invalid_request` (`reason` `amount_too_small`, or none) / `amount_out_of_range` | smaller than Rp 50.000 / more than one top up can be |
+| 401 `invalid_token` | the sign in ended, sign in again |
+| 403 `owner_required`, 404 `team_not_found` | only a team owner can top up the team credit |
+| 409 `idempotency_conflict`, 404 `topup_not_found` | did not start properly, press again (nothing charged) |
+| 429 `rate_limit_exceeded`, 503 `payment_gateway_unavailable` + `Retry-After` | try again in N seconds or minutes |
+| 503 `billing_unavailable`, `identity_unavailable`, 502 `billing_error` | busy, try again |
+| 502 `payment_gateway_rejected` | the payment service could not create it, nothing charged |
+| 503 `payments_not_configured`, 404/405/501 with no code word | not available in the app yet, nothing charged |
+
+Anything else stays a short error ("answered 500"), never the router's text. The app opens only an `https://` page
+without credentials in it.
 
 ## Not done yet
 

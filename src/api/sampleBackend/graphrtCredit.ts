@@ -14,7 +14,7 @@ import { requireText, respondWith } from './sampleResponse'
 let sampleToken: string | null = null
 let usesAccount = false
 let nextSignInFailure: string | null = null
-let topUpAnswer: 'opened' | TopUpOutcome['status'] = 'opened'
+let topUpAnswer: 'opened' | Exclude<TopUpOutcome['status'], 'busy'> | 'busy' = 'opened'
 let paidCredits = 0
 let pendingCredits = 0
 
@@ -57,6 +57,7 @@ export const sampleGraphrtCredit = {
       if (!isSampleProviderConfigured('graphrt')) throw new BackendError('invalid_input', 'Graphrt Credit is not connected')
       if (!Number.isInteger(amountIdr) || amountIdr < MIN_TOP_UP_IDR) return { status: 'amount_too_low', minimumIdr: MIN_TOP_UP_IDR }
       if (topUpAnswer === 'amount_too_low') return { status: 'amount_too_low', minimumIdr: MIN_TOP_UP_IDR }
+      if (topUpAnswer === 'busy') return { status: 'busy', retryAfterSecs: 42 }
       if (topUpAnswer !== 'opened') return { status: topUpAnswer }
       pendingCredits = amountIdr
       return { status: 'opened', topupId: 'sample-topup', amountIdr, feeIdr: 0, totalIdr: amountIdr }

@@ -632,7 +632,14 @@ async fn a_web_url_action_is_a_payment_page_and_a_qr_or_account_number_alone_is_
 
 #[tokio::test]
 async fn what_the_router_cannot_do_becomes_a_reason_the_screen_words_never_a_raw_error() {
-    let cases: [(FakeResponse, TopUpOutcome); 8] = [
+    let with_reason = |reason: &str| {
+        FakeResponse::json(
+            400,
+            &json!({"error": {"code": "invalid_request", "message": "invalid_request: no", "reason": reason}}),
+        )
+    };
+    let busy = |seconds: Option<u64>| TopUpOutcome::Busy { retry_after_secs: seconds };
+    let cases: Vec<(FakeResponse, TopUpOutcome)> = vec![
         (FakeResponse::bytes(404, "text/plain", b"404 page not found".to_vec()), TopUpOutcome::Unavailable),
         (FakeResponse::bytes(405, "text/plain", Vec::new()), TopUpOutcome::Unavailable),
         (router_error(503, "payments_not_configured"), TopUpOutcome::Unavailable),
@@ -640,7 +647,21 @@ async fn what_the_router_cannot_do_becomes_a_reason_the_screen_words_never_a_raw
         (router_error(404, "team_not_found"), TopUpOutcome::NotOwner),
         (router_error(401, "invalid_token"), TopUpOutcome::SignInNeeded),
         (router_error(400, "invalid_request"), TopUpOutcome::AmountTooLow { minimum_idr: 50_000 }),
-        (router_error(429, "rate_limited"), TopUpOutcome::Busy),
+        (with_reason("amount_too_small"), TopUpOutcome::AmountTooLow { minimum_idr: 50_000 }),
+        (with_reason("amount_out_of_range"), TopUpOutcome::AmountOutOfRange),
+        (router_error(409, "idempotency_conflict"), TopUpOutcome::TryAgain),
+        (router_error(404, "topup_not_found"), TopUpOutcome::TryAgain),
+        (router_error(502, "payment_gateway_rejected"), TopUpOutcome::GatewayRejected),
+        (router_error(429, "rate_limit_exceeded").with_header("Retry-After", "42"), busy(Some(42))),
+        (router_error(429, "rate_limit_exceeded"), busy(None)),
+        (router_error(503, "payment_gateway_unavailable").with_header("Retry-After", "7"), busy(Some(7))),
+        (router_error(503, "billing_unavailable"), busy(None)),
+        (router_error(502, "billing_error"), busy(None)),
+        // A date is not seconds: no time is shown rather than a wrong one.
+        (
+            router_error(429, "rate_limit_exceeded").with_header("Retry-After", "Wed, 21 Oct 2026 07:28:00 GMT"),
+            busy(None),
+        ),
     ];
     for (response, expected) in cases {
         let answer = std::sync::Mutex::new(Some(response));
@@ -648,10 +669,43 @@ async fn what_the_router_cannot_do_becomes_a_reason_the_screen_words_never_a_raw
         let outcome = topup::create(&topup_config(&server, None).await, TOKEN, 100_000).await.unwrap();
         assert_eq!(outcome, Created::Refused(expected));
     }
-    // Something unrecognized stays an error with a short message, not the router's body.
-    let server = FakeServer::start(|_| router_error(500, "internal_error")).await;
-    let error = topup::create(&topup_config(&server, None).await, TOKEN, 100_000).await.unwrap_err();
-    assert!(matches!(error, AppError::Model(ref text) if text.contains("500") && !text.contains("internal_error")));
+    // The same word with another status means something else: a model call's 400 `owner_required` is no "not the owner".
+    for (status, code) in [(400, "owner_required"), (500, "internal_error"), (400, "invalid_body")] {
+        let server = FakeServer::start(move |_| router_error(status, code)).await;
+        let error = topup::create(&topup_config(&server, None).await, TOKEN, 100_000).await.unwrap_err();
+        assert!(
+            matches!(error, AppError::Model(ref text) if text.contains(&status.to_string()) && !text.contains(code))
+        );
+    }
+    // An unknown reason of invalid_request is not "too low" either.
+    let server = FakeServer::start(|_| {
+        FakeResponse::json(
+            400,
+            &json!({"error": {"code": "invalid_request", "reason": "unsupported_channel", "message": "x"}}),
+        )
+    })
+    .await;
+    assert!(topup::create(&topup_config(&server, None).await, TOKEN, 100_000).await.is_err());
+}
+
+#[tokio::test]
+async fn a_null_payment_url_with_a_web_url_action_still_opens_and_a_hosted_page_has_no_fee() {
+    let server = FakeServer::start(|_| {
+        topup_ok(json!({"payment_url": null, "channel_code": "OVO", "actions": [{"descriptor": "WEB_URL", "value": "https://pay.test/o"}]}))
+    })
+    .await;
+    let Created::Session(session) = topup::create(&topup_config(&server, None).await, TOKEN, 100_000).await.unwrap()
+    else {
+        panic!("a session")
+    };
+    assert_eq!(session.payment_url, "https://pay.test/o");
+    // No channel is chosen by the app: the router gives the hosted page.
+    assert!(server.requests_to("/v1/topups")[0].json().get("channel_code").is_none());
+    let none = FakeServer::start(|_| topup_ok(json!({"payment_url": null}))).await;
+    assert_eq!(
+        topup::create(&topup_config(&none, None).await, TOKEN, 100_000).await.unwrap(),
+        Created::Refused(TopUpOutcome::Unavailable)
+    );
 }
 
 #[tokio::test]
