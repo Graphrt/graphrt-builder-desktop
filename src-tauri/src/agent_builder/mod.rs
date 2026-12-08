@@ -97,6 +97,7 @@ mod input_kinds;
 mod intent;
 mod keep;
 mod keep_columns;
+mod kept_draft;
 mod kind;
 pub mod knowledge_files;
 mod language;
@@ -149,6 +150,8 @@ mod schedule_change;
 #[cfg(test)]
 mod scope_tests;
 mod served_log;
+#[cfg(test)]
+mod session_tests;
 mod shape;
 mod sql_always_true;
 mod sql_bind;
@@ -289,6 +292,15 @@ pub(crate) struct BuilderModel {
     pub available_providers: Vec<String>,
 }
 
+impl BuilderModel {
+    /// The same model for one more conversation: every call made with the result names a conversation of its own
+    /// to the router (`x-graphrt-session`), as the app does for each build and each chat change. The measuring
+    /// harness uses one model for all its builds, so each build asks for this first.
+    pub(crate) fn in_new_conversation(&self) -> Self {
+        Self { model: crate::graphrt_credit::SessionModel::new_conversation(self.model.clone()), ..self.clone() }
+    }
+}
+
 /// Generates, validates and saves a new draft agent.
 ///
 /// With `data_dir` (the app's data folder), an agent with long SQL or long instructions gets a
@@ -406,7 +418,7 @@ pub(crate) async fn build_agent_with_model(
     request: BuildRequest,
     on_progress: ProgressSink<'_>,
 ) -> AppResult<Agent> {
-    build_agent_in(db, builder, request, on_progress, None).await
+    build_agent_in(db, &builder.in_new_conversation(), request, on_progress, None).await
 }
 
 /// [`build_agent`] with an explicit model.
@@ -528,7 +540,16 @@ pub(crate) async fn build_agent_in(
                 samples: attached.as_ref().map(|_| dry_run::Samples { db, paths: &request.example_files }),
                 knowledge_base: request.knowledge_base.as_ref(),
             };
-            let drafted = draft_until_valid(builder, messages, on_progress, "Drafting the steps", context).await;
+            let mut last_document = None;
+            let drafted =
+                draft_keeping_last(builder, messages, on_progress, "Drafting the steps", context, &mut last_document)
+                    .await;
+            if let Some(kept) =
+                kept_draft::keep_after_refusal(db, &drafted, last_document.as_deref(), description, language, kind)
+            {
+                report(on_progress, BuildStage::Done, kept_draft::done_message(language));
+                return Ok(kept);
+            }
             let draft =
                 explained_failure(drafted, builder, description, language, &attached_names(example_files)).await?;
             // A workflow document has no schedule; the job's own words can still ask for one.
@@ -694,7 +715,9 @@ pub(crate) async fn revise_agent_with_model(
     instruction: &str,
     on_progress: ProgressSink<'_>,
 ) -> AppResult<RevisionResult> {
-    revise_agent_with_extras(db, builder, agent_id, instruction, &chat_files::ChatExtras::default(), on_progress).await
+    // A chat change is a conversation of its own for the router (the measuring harness reuses one model).
+    let builder = builder.in_new_conversation();
+    revise_agent_with_extras(db, &builder, agent_id, instruction, &chat_files::ChatExtras::default(), on_progress).await
 }
 
 /// [`revise_agent_with_model`] for a chat message that came with files (`chat_files`): their
@@ -1204,10 +1227,23 @@ struct ValidDraft {
 /// document is still invalid after every repair attempt.
 async fn draft_until_valid(
     builder: &BuilderModel,
+    messages: Vec<Message>,
+    on_progress: ProgressSink<'_>,
+    drafting_message: &str,
+    context: DraftContext<'_>,
+) -> AppResult<ValidDraft> {
+    draft_keeping_last(builder, messages, on_progress, drafting_message, context, &mut None).await
+}
+
+/// [`draft_until_valid`] that also hands out the last document the model wrote (in `last_document`), so a build that
+/// ends because the person did not confirm a credit step can keep it ([`kept_draft`]).
+async fn draft_keeping_last(
+    builder: &BuilderModel,
     mut messages: Vec<Message>,
     on_progress: ProgressSink<'_>,
     drafting_message: &str,
     context: DraftContext<'_>,
+    last_document: &mut Option<String>,
 ) -> AppResult<ValidDraft> {
     let DraftContext {
         trusted_hosts,
@@ -1232,7 +1268,6 @@ async fn draft_until_valid(
     let mut extra_files = extract::ExtraFiles::default();
     let mut repair_attempts = 0;
     let mut document_retries = 0;
-    let mut last_document: Option<String> = None;
     // The problem of the last repair round and how long `messages` was after it, so the same
     // problem coming back replaces that round instead of stacking a whole document and message again
     // (retest 7: eight rounds of one problem grew the request from 75 to 191 thousand characters).
@@ -1404,7 +1439,7 @@ async fn draft_until_valid(
             .await?;
             continue;
         }
-        last_document = Some(flow_yaml.clone());
+        *last_document = Some(flow_yaml.clone());
         // A step that only works out a value nobody reads does nothing for the job.
         let validated = validate_draft_waiving(&flow_yaml, builder, &trust, &waived).and_then(|summary| {
             match draft_audit::unused_result_problem(&flow_yaml, unchanged) {

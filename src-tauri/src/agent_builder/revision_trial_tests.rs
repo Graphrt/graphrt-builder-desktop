@@ -45,6 +45,15 @@ async fn built_from_csv(
     db: &Database,
     first_reply: Option<String>,
 ) -> Option<(Agent, tempfile::TempDir, std::path::PathBuf, crate::plugins::tests::Fixture)> {
+    built_from_csv_for(db, first_reply, "Count sales per country from my CSV").await
+}
+
+/// [`built_from_csv`] for the job `description`.
+async fn built_from_csv_for(
+    db: &Database,
+    first_reply: Option<String>,
+    description: &str,
+) -> Option<(Agent, tempfile::TempDir, std::path::PathBuf, crate::plugins::tests::Fixture)> {
     let plugin = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
         .join(".local/share/com.graphrt.desktop/plugins/duckdb");
     if !plugin.join("graphrt-plugin.json").is_file()
@@ -61,7 +70,7 @@ async fn built_from_csv(
     std::fs::write(&csv, "Country,DF,GMV\nID,a,10.5\nPH,a,3\nVN,b,20\n").unwrap();
     let (_mock, builder) = builder_replaying(vec![first_reply.unwrap_or_else(|| reply(ALL_COUNTRIES, CLOSING))]);
     let request = BuildRequest {
-        description: "Count sales per country from my CSV".into(),
+        description: description.into(),
         kind: Some(AgentKind::Task),
         example_files: vec![csv.display().to_string()],
         ..Default::default()
@@ -174,7 +183,10 @@ async fn a_build_does_not_ask_what_the_files_and_the_inputs_answer_but_still_ask
         "variables:\n        - { variable: month, type: text-input, required: true, label: Month }\n",
         1,
     );
-    let Some((agent, _data, _csv, _rig)) = built_from_csv(&db, Some(with_month)).await else { return };
+    // The job sends the result, so the channel is the person's to choose (a job that sends nothing is not asked, see
+    // `derivable_questions.yaml`: this test used to name no sending and was left behind when that rule came in).
+    let job = "Count sales per country from my CSV and send me the result";
+    let Some((agent, _data, _csv, _rig)) = built_from_csv_for(&db, Some(with_month), job).await else { return };
     crate::plugins::active::publish(None);
 
     let messages = db.list_builder_messages(&agent.id).unwrap();

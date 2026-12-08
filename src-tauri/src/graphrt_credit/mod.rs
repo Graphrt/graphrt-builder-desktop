@@ -155,6 +155,12 @@ pub async fn with_session<F: Future>(session: &str, future: F) -> F::Output {
     SESSION.scope(clean_header_value(session, MAX_ACTOR_LEN), future).await
 }
 
+/// The conversation of the current call (`with_session`), if it is inside one.
+#[cfg(test)]
+pub(crate) fn current_session() -> Option<String> {
+    SESSION.try_with(Clone::clone).ok()
+}
+
 /// A model whose every call names one conversation: the builder wraps its model once per build or
 /// revision, so the draft, the repair rounds and the continuations are one conversation for the
 /// router. Only the call itself is scoped, so the build's own future gets no deeper.

@@ -1,0 +1,14 @@
+# What the build says when the person did not confirm a Graphrt Credit step and the model had already written
+# a document: the last draft is kept as an agent and the chat says how to go on. Edit the words here.
+en:
+  done: "Stopped at your choice: the last draft is saved"
+  chat: >-
+    I stopped before this draft was finished, because the step that needed your confirmation of Graphrt Credit was
+    not confirmed. The last draft is saved as this agent and is not checked to the end, so it may not run yet.
+    Write "continue" and I will finish it from here (you will be asked to confirm again), or change it by hand.
+id:
+  done: "Dihentikan atas pilihanmu: draf terakhir tersimpan"
+  chat: >-
+    Aku berhenti sebelum draf ini selesai, karena langkah yang meminta konfirmasi Graphrt Credit tidak kamu
+    konfirmasi. Draf terakhir tersimpan sebagai agen ini dan belum diperiksa sampai akhir, jadi mungkin belum bisa
+    jalan. Tulis "lanjutkan" dan aku selesaikan dari sini (kamu akan diminta konfirmasi lagi), atau ubah sendiri.

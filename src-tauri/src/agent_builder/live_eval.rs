@@ -15,7 +15,9 @@
 //! passes ([`Scenario`]). Set `GRAPHRT_EVAL_REQUESTS=0,3` to use only some scenarios and
 //! `GRAPHRT_EVAL_RUN=0` to skip the runs. `GRAPHRT_EVAL_FULL_DOCUMENT=1` builds on the
 //! full-document path only (the number before the guided path existed).
-//! `GRAPHRT_EVAL_PLUGIN_DIR` keeps the installed plugins between runs.
+//! `GRAPHRT_EVAL_PLUGIN_DIR` keeps the installed plugins between runs. `GRAPHRT_EVAL_PROVIDER=graphrt` measures
+//! through the Graphrt router (`GRAPHRT_EVAL_ROUTER_URL`, `GRAPHRT_EVAL_ROUTER_TOKEN`) with a `x-graphrt-session` of its
+//! own for each build and each change, as the app sends it, so the router's sticky tier is part of the measure.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -240,6 +242,11 @@ fn ollama_base_url() -> String {
     std::env::var("GRAPHRT_EVAL_OLLAMA").expect("set GRAPHRT_EVAL_OLLAMA, e.g. http://127.0.0.1:11500")
 }
 
+/// The Graphrt router to measure (`GRAPHRT_EVAL_PROVIDER=graphrt`).
+fn router_url() -> String {
+    std::env::var("GRAPHRT_EVAL_ROUTER_URL").expect("set GRAPHRT_EVAL_ROUTER_URL, e.g. https://router.example/v1")
+}
+
 /// Nothing listens here: with a cloud model, no step may reach a local Ollama.
 const NO_OLLAMA: &str = "http://127.0.0.1:9";
 
@@ -281,6 +288,21 @@ fn eval_setup(model_name: &str) -> EvalSetup {
             azure: Some(settings),
             bedrock: None,
         };
+    }
+    if env_or("GRAPHRT_EVAL_PROVIDER", "ollama") == "graphrt" {
+        // Graphrt Credit as the app uses it: the router at `GRAPHRT_EVAL_ROUTER_URL` (with its /v1) and a token in
+        // `GRAPHRT_EVAL_ROUTER_TOKEN` (memory only). Each build and each change is a router conversation of its own.
+        let token = std::env::var("GRAPHRT_EVAL_ROUTER_TOKEN").expect("set GRAPHRT_EVAL_ROUTER_TOKEN");
+        credentials.set_api_key(ModelProvider::Graphrt, token.trim()).unwrap();
+        let db = Database::open_in_memory().unwrap();
+        db.set_setting(crate::graphrt_credit::SETTING_ROUTER_URL, &router_url()).unwrap();
+        let registry = crate::credentials::build_model_registry(&credentials, &db).unwrap();
+        let builder = BuilderModel {
+            model: registry.get("graphrt").unwrap(),
+            choice: ModelChoice { provider: ModelProvider::Graphrt, name: model_name.to_owned() },
+            available_providers: vec!["graphrt".into()],
+        };
+        return EvalSetup { builder, credentials, ollama_base_url: NO_OLLAMA.to_owned(), azure: None, bedrock: None };
     }
     if env_or("GRAPHRT_EVAL_PROVIDER", "ollama") == "openai" {
         let api_key = std::env::var("OPENAI_API_KEY").expect("set OPENAI_API_KEY for GRAPHRT_EVAL_PROVIDER=openai");
@@ -569,6 +591,7 @@ fn judge(scenario: &Scenario, agent: &Agent, report: &RunReport, db: &Database) 
 /// Builds on the full-document path only, as every model did before the guided path
 /// (`GRAPHRT_EVAL_FULL_DOCUMENT=1`): the "before" number for a local model.
 async fn full_document_build(db: &Database, builder: &BuilderModel, request: BuildRequest) -> AppResult<Agent> {
+    let builder = &builder.in_new_conversation();
     let kind = kind::infer_kind(&request.description);
     let messages = vec![
         Message::system(prompt::build_system_prompt(
@@ -638,6 +661,9 @@ async fn live_eval() {
             let db = Arc::new(Database::open_in_memory().unwrap());
             // Runs read the Ollama address from the app's settings.
             db.set_setting(crate::credentials::SETTING_OLLAMA_BASE_URL, &ollama_base_url).unwrap();
+            if env_or("GRAPHRT_EVAL_PROVIDER", "ollama") == "graphrt" {
+                db.set_setting(crate::graphrt_credit::SETTING_ROUTER_URL, &router_url()).unwrap();
+            }
             let started = Instant::now();
             let request =
                 BuildRequest { description: scenario.description.into(), kind: scenario.kind, ..Default::default() };
