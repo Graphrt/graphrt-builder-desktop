@@ -5,7 +5,7 @@
 # A provider not listed gets `default`. Edit this file to follow a provider; no code needed.
 default: 8192
 providers:
-  graphrt: 32768      # the router picks the model, and may pick one that thinks
+  graphrt: 32000      # the router picks the model, and may pick one that thinks; it refuses a request above 32000 (round 17: 400 max_tokens_too_large at 32768)
   anthropic: 32000
   gemini: 32768
   openai: 16384

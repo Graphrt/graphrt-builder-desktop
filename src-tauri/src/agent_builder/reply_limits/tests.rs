@@ -7,7 +7,7 @@ fn choice(provider: ModelProvider) -> ModelChoice {
 
 #[test]
 fn the_limit_follows_the_provider_and_a_workflow_document_always_fits() {
-    assert_eq!(limit(&choice(ModelProvider::Graphrt)), 32768);
+    assert_eq!(limit(&choice(ModelProvider::Graphrt)), 32000);
     assert_eq!(limit(&choice(ModelProvider::Openai)), 16384);
     assert_eq!(limit(&choice(ModelProvider::Ollama)), 8192, "a provider not listed gets the default");
     // The recorded replies were 20,000 characters (about 5,000 to 7,000 tokens) and a thinking model spent the
@@ -56,7 +56,7 @@ async fn a_reply_that_stopped_at_the_limit_is_continued_not_written_again() {
     assert_eq!(reply, format!("{CUT}{rest}"), "the two parts are one reply, and the document is not asked for again");
     let requests = mock.requests();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].max_tokens, Some(32768), "the router may pick a model that thinks");
+    assert_eq!(requests[0].max_tokens, Some(32000), "the router may pick a model that thinks");
     let second = &requests[1].messages;
     assert_eq!(second.len(), 4, "the request, what was written, and the ask for the rest");
     assert_eq!(second[2].text(), CUT);
