@@ -1,6 +1,6 @@
 import type { Run, Trigger } from '@/api/types'
 import type { ScheduleTrigger } from '@/lib/scheduleCalendar'
-import { getRunHistoryWindow, sortTriggersByOrder, toPastRuns } from '@/pages/scheduler/schedulerViewModel'
+import { getRunHistoryWindow, sortTriggersByOrder, toPastRuns, toScheduleTrigger } from '@/pages/scheduler/schedulerViewModel'
 
 function buildTrigger(id: string, agentId: string): Trigger {
   return {
@@ -62,5 +62,32 @@ describe('sortTriggersByOrder', () => {
   it('puts known triggers first in the given order and keeps the others in theirs', () => {
     const sorted = sortTriggersByOrder([trigger('c'), trigger('b'), trigger('a'), trigger('d')], new Map([['a', 0], ['b', 1]]))
     expect(sorted.map((scheduleTrigger) => scheduleTrigger.id)).toEqual(['a', 'b', 'c', 'd'])
+  })
+})
+
+describe('toScheduleTrigger', () => {
+  const wednesdayNoonJakarta = new Date('2026-12-08T05:23:00Z')
+
+  it('turns a 5-field daily cron into plain words, a recurrence and the next run', () => {
+    const trigger = { ...buildTrigger('t1', 'agent-a'), cronExpression: '0 0 * * *' }
+    expect(toScheduleTrigger(trigger, 'Daily Business Scraper', undefined, wednesdayNoonJakarta)).toMatchObject({
+      description: 'Every day at 00:00',
+      cronExpression: '0 0 * * *',
+      recurrence: { hour: 0, minute: 0 },
+      nextRunLabel: 'Tomorrow 00:00',
+    })
+  })
+
+  it('has no next run while the trigger is off', () => {
+    const trigger = { ...buildTrigger('t1', 'agent-a'), enabled: false }
+    expect(toScheduleTrigger(trigger, 'Agent', undefined, wednesdayNoonJakarta).nextRunLabel).toBeNull()
+  })
+
+  it('calls a cron it cannot read a custom schedule, keeping the raw cron for the tooltip', () => {
+    const trigger = { ...buildTrigger('t1', 'agent-a'), cronExpression: '*/5 * * * *' }
+    const scheduleTrigger = toScheduleTrigger(trigger, 'Agent', undefined, wednesdayNoonJakarta)
+    expect(scheduleTrigger.description).toBe('Custom schedule')
+    expect(scheduleTrigger.cronExpression).toBe('*/5 * * * *')
+    expect(scheduleTrigger.recurrence).toBeUndefined()
   })
 })

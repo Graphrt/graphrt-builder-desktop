@@ -1,6 +1,6 @@
 import type { Run, RunStatus, Trigger } from '@/api/types'
 import type { PastRun, RunOutcome, ScheduleTrigger } from '@/lib/scheduleCalendar'
-import { describeCronSchedule, formatZonedIsoDate, parseCronExpression } from '@/lib/schedule'
+import { describeCronSchedule, describeNextRun, formatFireTime, formatZonedIsoDate, parseCronExpressionLoosely } from '@/lib/schedule'
 import { messages } from '@/i18n'
 
 /**
@@ -15,9 +15,10 @@ import { messages } from '@/i18n'
  * @param trigger - Backend trigger (Trigger)
  * @param agentName - Display name of its agent (string)
  * @param shortName - Name inside calendar blocks; defaults to the agent name (string, optional)
+ * @param now - Reference instant for the next-run label (Date, optional)
  */
-export function toScheduleTrigger(trigger: Trigger, agentName: string, shortName: string = agentName): ScheduleTrigger {
-  const recurrence = parseCronExpression(trigger.cronExpression)
+export function toScheduleTrigger(trigger: Trigger, agentName: string, shortName: string = agentName, now: Date = new Date()): ScheduleTrigger {
+  const recurrence = parseCronExpressionLoosely(trigger.cronExpression)
   return {
     id: trigger.id,
     agentName,
@@ -25,8 +26,15 @@ export function toScheduleTrigger(trigger: Trigger, agentName: string, shortName
     description: describeCronSchedule(trigger.cronExpression),
     iconKind: 'schedule',
     isEnabled: trigger.enabled,
-    recurrence: recurrence ? { hour: recurrence.hour, weekdays: recurrence.weekdays } : undefined,
+    recurrence: recurrence ? { hour: recurrence.hour, minute: recurrence.minute, weekdays: recurrence.weekdays } : undefined,
+    cronExpression: trigger.cronExpression,
+    nextRunLabel: trigger.enabled ? describeNextRunOf(trigger, now) : null,
   }
+}
+
+/** "Tomorrow 00:00" for an enabled trigger: from its cron when readable, else the backend's next fire time. */
+function describeNextRunOf(trigger: Trigger, now: Date): string | null {
+  return describeNextRun(trigger.cronExpression, trigger.timezone, now) ?? (trigger.nextFireAt ? formatFireTime(trigger.nextFireAt, trigger.timezone) : null)
 }
 
 const outcomeByStatus: Record<RunStatus, RunOutcome> = {

@@ -10,11 +10,11 @@ const everyDay = [0, 1, 2, 3, 4, 5, 6]
 const weekdaysOnly = [1, 2, 3, 4, 5]
 
 export const sampleScheduleTriggers: ScheduleTrigger[] = [
-  { id: 'maps-leads', agentName: 'Maps leads to WhatsApp', shortName: 'Maps leads', description: 'Weekdays at 09:00', iconKind: 'schedule', isEnabled: true, recurrence: { hour: 9, weekdays: weekdaysOnly } },
-  { id: 'morning-digest', agentName: 'Morning email digest', shortName: 'Email digest', description: 'Every day at 07:00', iconKind: 'schedule', isEnabled: true, recurrence: { hour: 7, weekdays: everyDay } },
+  { id: 'maps-leads', agentName: 'Maps leads to WhatsApp', shortName: 'Maps leads', description: 'Weekdays at 09:00', iconKind: 'schedule', isEnabled: true, recurrence: { hour: 9, minute: 0, weekdays: weekdaysOnly } },
+  { id: 'morning-digest', agentName: 'Morning email digest', shortName: 'Email digest', description: 'Every day at 07:00', iconKind: 'schedule', isEnabled: true, recurrence: { hour: 7, minute: 0, weekdays: everyDay } },
   { id: 'reply-drafts', agentName: 'Reply drafts', shortName: 'Reply drafts', description: 'When a new Google review arrives · checks every 15 min', iconKind: 'email', isEnabled: true },
   { id: 'form-responses', agentName: 'Form responses to sheet', shortName: 'Form responses', description: 'Webhook · localhost:7420/hooks/form', iconKind: 'webhook', isEnabled: true },
-  { id: 'invoice-reminders', agentName: 'Invoice reminders', shortName: 'Invoices', description: 'Mondays at 10:00', iconKind: 'schedule', isEnabled: false, recurrence: { hour: 10, weekdays: [1] } },
+  { id: 'invoice-reminders', agentName: 'Invoice reminders', shortName: 'Invoices', description: 'Mondays at 10:00', iconKind: 'schedule', isEnabled: false, recurrence: { hour: 10, minute: 0, weekdays: [1] } },
 ]
 
 /** The mock "today" the browser preview is pinned to (a Wednesday), so it matches the design. */
