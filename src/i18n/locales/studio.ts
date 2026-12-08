@@ -9,6 +9,20 @@ export const studio = defineMessages(
     signInWithGoogle: 'Sign in with Google',
     signInHint: 'You will go to Google and come back here signed in.',
     signInAbout: 'What Studio is for',
+    signInPreview: {
+      label: 'Example: answering customer email',
+      running: 'Running',
+      steps: [
+        { title: 'New email arrives', detail: 'From a customer' },
+        { title: 'Read and sort', detail: 'A question about an invoice' },
+        { title: 'Check the invoice', detail: 'Matches order 1042' },
+        { title: 'Wait for approval', detail: 'A person confirms first' },
+        { title: 'Send the reply', detail: 'Done in two minutes' },
+      ],
+      floatDone: 'Reply sent',
+      floatWait: 'Waiting for approval',
+      note: 'An example, not your data.',
+    },
     signInPoints: [
       { title: 'Describe the job in plain words', body: 'Say what should happen, for example answering customer email or checking invoices. Studio builds the agent for you.' },
       { title: 'Check it before it goes live', body: 'Test on real examples and see the result first. Anything sensitive waits for a person to approve.' },
@@ -68,6 +82,20 @@ export const studio = defineMessages(
     signInWithGoogle: 'Masuk dengan Google',
     signInHint: 'Kamu akan diarahkan ke Google, lalu kembali ke sini sudah masuk.',
     signInAbout: 'Studio dipakai untuk apa',
+    signInPreview: {
+      label: 'Contoh agent pembalas email pelanggan',
+      running: 'Berjalan',
+      steps: [
+        { title: 'Email masuk', detail: 'Dari pelanggan' },
+        { title: 'Baca dan pilah', detail: 'Pertanyaan soal tagihan' },
+        { title: 'Cek tagihan', detail: 'Cocok dengan pesanan 1042' },
+        { title: 'Tunggu persetujuan', detail: 'Orang mengonfirmasi dulu' },
+        { title: 'Kirim balasan', detail: 'Selesai dalam dua menit' },
+      ],
+      floatDone: 'Balasan terkirim',
+      floatWait: 'Menunggu persetujuan',
+      note: 'Hanya contoh, bukan data kamu.',
+    },
     signInPoints: [
       { title: 'Jelaskan pekerjaannya dengan kata biasa', body: 'Tulis apa yang harus terjadi, misalnya membalas email pelanggan atau mengecek tagihan. Studio yang membuatkan agent-nya.' },
       { title: 'Cek dulu sebelum dipakai', body: 'Coba dengan contoh nyata dan lihat hasilnya lebih dulu. Hal yang sensitif menunggu persetujuan orang.' },

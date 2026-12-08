@@ -195,3 +195,60 @@
   a { color: var(--color-brand); text-decoration: underline; }
   a:hover { color: var(--color-brand-strong); }
 }
+
+/*
+ * Sign-in page of Graphrt Studio (src/pages/studio/StudioSignInGate.tsx): the text rises in one after the other,
+ * the product preview lights its steps one by one and a dash runs along the connectors. Plain CSS, tokens only.
+ * With "reduce motion" everything stands still and is fully visible.
+ */
+@keyframes signin-rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes signin-active {
+  0%, 22%, 100% { border-color: var(--color-line); box-shadow: 0 0 0 0 transparent; }
+  4%, 16% { border-color: var(--color-teal); box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-teal) 22%, transparent); }
+}
+@keyframes signin-badge {
+  0%, 22%, 100% { border-color: var(--color-line-strong); color: var(--color-muted); background: var(--color-subtle); }
+  4%, 16% { border-color: var(--color-teal); color: var(--color-brand-strong); background: color-mix(in srgb, var(--color-teal) 22%, transparent); }
+}
+@keyframes signin-flow {
+  to { stroke-dashoffset: -20; }
+}
+@keyframes signin-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-teal) 55%, transparent); }
+  60% { box-shadow: 0 0 0 6px transparent; }
+}
+@keyframes signin-float {
+  0%, 8% { opacity: 0; transform: translateY(10px); }
+  16%, 44% { opacity: 1; transform: none; }
+  52%, 100% { opacity: 0; transform: translateY(-6px); }
+}
+@keyframes signin-drift {
+  to { background-position: 22px 22px; }
+}
+
+.signin-rise { animation: signin-rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both; animation-delay: calc(var(--d, 0) * 90ms); }
+.signin-node {
+  animation:
+    signin-rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both,
+    signin-active 10s ease-in-out infinite;
+  animation-delay: calc(0.5s + var(--i, 0) * 150ms), calc(1.6s + var(--i, 0) * 1.6s);
+}
+.signin-badge { animation: signin-badge 10s ease-in-out infinite; animation-delay: calc(1.6s + var(--i, 0) * 1.6s); }
+.signin-flow { stroke-dasharray: 4 6; animation: signin-flow 1s linear infinite; }
+.signin-pulse { animation: signin-pulse 2s ease-out infinite; }
+.signin-float { animation: signin-float 12s ease-in-out infinite; animation-delay: calc(var(--d, 0) * 1s); opacity: 0; }
+.signin-grid {
+  background-image: radial-gradient(circle, var(--color-line-heavy) 1.5px, transparent 1.7px);
+  background-size: 22px 22px;
+  mask-image: radial-gradient(ellipse at center, #000 55%, transparent 100%);
+  animation: signin-drift 30s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .signin-rise, .signin-node, .signin-badge, .signin-flow, .signin-pulse, .signin-grid { animation: none; }
+  .signin-float { animation: none; opacity: 1; }
+  .signin-float + .signin-float { display: none; }
+}
