@@ -31,7 +31,7 @@ Checked on 2026-12-07 against `docs/router-api.openapi.yaml`, `docs/errors.md` a
 Graphrt/graphrt-router `main` (router #6 and #7) and the billing contract. Router and billing were not deployed
 yet: the tests run against a fake router that answers in the documented shapes. No real model is called.
 
-Base URL: `GRAPHRT_ROUTER_URL` env / the `graphrt_router_url` setting / `https://router.graphrt.com/v1`.
+Base URL: `GRAPHRT_ROUTER_URL` env / the `graphrt_router_url` setting / `https://api.graphrt.com/v1`.
 `https://` only (plain `http://` to this computer for tests). Nothing is active without a token: the
 `graphrt` key in the credential store (set with the card, or `set_api_key` in Studio).
 
