@@ -198,9 +198,11 @@ async fn a_request_for_a_qc_report_and_a_reference_narrative_gets_both_files_wit
         "summary: { type: string }\n            items: { type: array, items: { type: object, properties: { title: { type: string }, status: { type: string } } } }",
     );
     assert_ne!(draft, reply(&orders(), COUNTRIES, &[]));
-    let job = format!(
-        "{JOB}. Tampilkan cek apa yang dilakukan, simpan file temuan QC, dan bandingkan dengan narasi CRM lead"
-    );
+    let job =
+        format!("{JOB}. Plus file ringkasan temuan pengecekan angka, dan cocokkan dengan tulisan lead CRM bulan ini");
+    // The builder read the brief (in Indonesian, with none of the old cue words) and says which files were asked for.
+    let draft = draft
+        .replace("Agent name: Country Report\n", "Agent name: Country Report\nExtra files: qc_report, evaluation\n");
     let (mock, agent, explanation) = build(vec![draft], &job).await;
 
     assert_eq!(mock.requests().len(), 1, "the steps the app added pass the checks: no repair round");

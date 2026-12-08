@@ -133,6 +133,8 @@ mod report_parts;
 #[cfg(test)]
 mod revision_trial_tests;
 #[cfg(test)]
+mod round14_questions_tests;
+#[cfg(test)]
 mod round14_tests;
 mod rule_facts;
 mod rule_stop;
@@ -1173,6 +1175,8 @@ async fn draft_until_valid(
     let first_reply = reply.clone();
     // Where the replies of this loop begin in the conversation (the request, and for a change its history, come before).
     let first_repair_message = messages.len();
+    // Which extra files of a report the builder says the person asked for (read from its replies, not from words).
+    let mut extra_files = extract::ExtraFiles::default();
     let mut repair_attempts = 0;
     let mut document_retries = 0;
     let mut last_document: Option<String> = None;
@@ -1260,7 +1264,8 @@ async fn draft_until_valid(
         // A QC report file and the comparison with a reference narrative, when the request asks for them.
         // The report text must not be empty before a deck or a file is made from it.
         let flow_yaml = narrative_check::add_not_empty_checks(flow_yaml);
-        let flow_yaml = eval_steps::add_evaluation_steps(flow_yaml, job);
+        extra_files = extra_files.merge(extract::extra_files(&reply));
+        let flow_yaml = eval_steps::add_evaluation_steps(flow_yaml, extra_files);
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
         let flow_yaml = shape::tidy(flow_yaml);
         // Steps the model left untitled get a title in the job's language, not the app's English one.

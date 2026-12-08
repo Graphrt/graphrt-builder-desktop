@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use graphrt_llm::ChatDelta;
 use serde::{Deserialize, Serialize};
 
-use super::prompt::{AGENT_NAME_PREFIX, QUESTIONS_PREFIX};
+use super::prompt::{AGENT_NAME_PREFIX, EXTRA_FILES_PREFIX, QUESTIONS_PREFIX};
 
 /// At most ~8 previews a second: enough to feel live without flooding the UI.
 pub(super) const MIN_PREVIEW_INTERVAL: Duration = Duration::from_millis(120);
@@ -86,12 +86,15 @@ fn ends_opening(line: &str) -> bool {
     line.starts_with("```")
         || line.starts_with(AGENT_NAME_PREFIX)
         || line.starts_with(QUESTIONS_PREFIX)
+        || line.starts_with(EXTRA_FILES_PREFIX)
         || line.starts_with("version:")
 }
 
 /// A line still being written that may yet become one of the [`ends_opening`] markers.
 fn may_become_marker(partial_line: &str) -> bool {
-    ["```", AGENT_NAME_PREFIX, QUESTIONS_PREFIX, "version:"].iter().any(|marker| marker.starts_with(partial_line))
+    ["```", AGENT_NAME_PREFIX, QUESTIONS_PREFIX, EXTRA_FILES_PREFIX, "version:"]
+        .iter()
+        .any(|marker| marker.starts_with(partial_line))
 }
 
 /// The text before the `Agent name:` line or the first code fence, as one paragraph.

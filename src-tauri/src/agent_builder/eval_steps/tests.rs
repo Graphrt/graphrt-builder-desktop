@@ -42,6 +42,10 @@ graph:
     - { source: qc, target: end }
 "#;
 
+const QC: ExtraFiles = ExtraFiles { qc_report: true, evaluation: false };
+const EVAL: ExtraFiles = ExtraFiles { qc_report: false, evaluation: true };
+const BOTH: ExtraFiles = ExtraFiles { qc_report: true, evaluation: true };
+
 async fn with_catalog<T>(work: impl std::future::Future<Output = T>) -> T {
     let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
     crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(crate::plugins::tests::report_catalog())));
@@ -67,10 +71,7 @@ fn edges_of(flow: &str) -> Vec<(String, String)> {
 
 #[tokio::test]
 async fn a_request_for_a_qc_report_adds_the_report_and_its_file_before_the_end() {
-    let made = with_catalog(async {
-        add_evaluation_steps(REPORT.to_owned(), "tampilkan cek apa yang dilakukan, simpan file temuan QC")
-    })
-    .await;
+    let made = with_catalog(async { add_evaluation_steps(REPORT.to_owned(), QC) }).await;
 
     let report = step_of(&made, QC_STEP);
     assert_eq!(report["type"], RENDER);
@@ -92,9 +93,7 @@ async fn a_request_for_a_qc_report_adds_the_report_and_its_file_before_the_end()
 
 #[tokio::test]
 async fn a_reference_narrative_adds_an_input_a_contact_check_and_the_comparison() {
-    let made =
-        with_catalog(async { add_evaluation_steps(REPORT.to_owned(), "Bandingkan dengan narasi CRM lead tiap bulan") })
-            .await;
+    let made = with_catalog(async { add_evaluation_steps(REPORT.to_owned(), EVAL) }).await;
 
     let compare = step_of(&made, EVALUATE_STEP);
     assert_eq!(compare["actual"], "{{#write.structured_output.items#}}");
@@ -112,11 +111,8 @@ async fn a_reference_narrative_adds_an_input_a_contact_check_and_the_comparison(
 
 #[tokio::test]
 async fn a_request_for_neither_a_missing_catalog_and_a_second_pass_change_nothing() {
-    let asked = "Bandingkan dengan narasi acuan and write the QC report";
-    assert_eq!(
-        with_catalog(async { add_evaluation_steps(REPORT.to_owned(), "monthly report per country") }).await,
-        REPORT
-    );
+    let asked = ExtraFiles { qc_report: true, evaluation: true };
+    assert_eq!(with_catalog(async { add_evaluation_steps(REPORT.to_owned(), ExtraFiles::default()) }).await, REPORT);
     assert_eq!(add_evaluation_steps(REPORT.to_owned(), asked), REPORT, "no catalog, no plugin to run");
     let once = with_catalog(async { add_evaluation_steps(REPORT.to_owned(), asked) }).await;
     let twice = with_catalog({
@@ -131,13 +127,13 @@ async fn a_request_for_neither_a_missing_catalog_and_a_second_pass_change_nothin
 #[tokio::test]
 async fn without_a_narrative_of_entries_only_the_qc_report_is_added() {
     let no_items = REPORT.replace("title: { type: string }, status: { type: string }", "text: { type: string }");
-    let made = with_catalog(async { add_evaluation_steps(no_items, "narasi acuan dan laporan QC") }).await;
+    let made = with_catalog(async { add_evaluation_steps(no_items, BOTH) }).await;
     assert!(step_of(&made, EVALUATE_STEP).is_null() && !step_of(&made, QC_STEP).is_null());
 }
 
 #[tokio::test]
 async fn the_reply_names_the_files_in_the_language_of_the_job() {
-    let made = with_catalog(async { add_evaluation_steps(REPORT.to_owned(), "laporan QC dan narasi acuan") }).await;
+    let made = with_catalog(async { add_evaluation_steps(REPORT.to_owned(), BOTH) }).await;
     let en = files_line(&made, Language::English).unwrap();
     assert!(
         en.contains("`reports/qc-{{#start.month#}}.md`")
@@ -149,6 +145,14 @@ async fn the_reply_names_the_files_in_the_language_of_the_job() {
 }
 
 #[test]
-fn the_cues_file_parses() {
-    assert!(cues().qc_report.len() > 5 && cues().reference_narrative.len() > 5);
+fn the_line_of_the_reply_says_which_files_in_any_wording_of_the_brief() {
+    let reply = "I build it.\nAgent name: X\n**Extra files:** qc_report, evaluation\n```yaml\nversion: \"1\"\n```";
+    assert_eq!(crate::agent_builder::extract::extra_files(reply), BOTH);
+    assert_eq!(crate::agent_builder::extract::extra_files("Extra files: evaluation"), EVAL);
+    assert_eq!(crate::agent_builder::extract::extra_files("Extra files: none\nAgent name: X"), ExtraFiles::default());
+    assert_eq!(
+        crate::agent_builder::extract::extra_files("No such line, only qc_report in the text"),
+        ExtraFiles::default()
+    );
+    assert_eq!(crate::agent_builder::live::opening_text(reply), "I build it.");
 }

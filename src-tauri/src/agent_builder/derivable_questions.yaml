@@ -22,3 +22,10 @@ rules:
     default: "The agent runs when the person starts it."
     topic: ["how often", "seberapa sering", "berapa kali", "how frequently", "run daily", "jalan setiap"]
     unless_request_has: [every, each, daily, weekly, monthly, tiap, setiap, harian, mingguan, bulanan, jadwal, schedule, otomatis, automatically, cron, recurring, rutin]
+
+  # A question that answers itself ("may I take it from the two files, yes? I assume yes because ..."): the builder
+  # already decided, and the person has nothing to say. Only a question that holds its own assumption is meant.
+  - name: self_answered
+    default: "The builder keeps its assumption and says it in its opening sentences."
+    topic: ["saya asumsikan", "saya anggap ya", "i assume yes", "i am assuming", "i'm assuming", "i will assume", "assuming yes"]
+    unless_request_has: [asumsi, assumption, assumptions]

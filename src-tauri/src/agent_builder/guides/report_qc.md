@@ -32,13 +32,11 @@
   tells them the exact words to reply. Do not add steps to work out that date.
 - The app writes `tests/` (a test for `graphrt eval` with the inputs of the agent) and `deploy/README.md` (how to run
   it without the app) next to the workflow of a report, once. Do not write them as steps or files of the document.
-- When the request asks for a QC report file or for the written narrative to be compared with a text of the person's
-  own (a reference narrative), the app adds the steps itself after the narrative and the checks: a `text-compare` step
-  and a `local-files.write_file` step per file (`reports/qc-<month>.md`, `reports/evaluation-<month>.md`), and a start
-  input for the reference narrative. Do not write those steps, and do not ask where to save the file or in what format
-  (Markdown, in `reports/`); the comparison only reads the narrative and the reference, never the data files.
-- When the request asks for a QC report file or for the written narrative to be compared with a text of the person's
-  own (a reference narrative), the app adds the steps itself after the narrative and the checks: a `text-compare` step
-  and a `local-files.write_file` step per file (`reports/qc-<month>.md`, `reports/evaluation-<month>.md`), and a start
-  input for the reference narrative. Do not write those steps, and do not ask where to save the file or in what format
-  (Markdown, in `reports/`); the comparison only reads the narrative and the reference, never the data files.
+- Extra files of a report. Understand the request and its meaning, whatever its words: when the person wants to see or keep
+  what the checks found (a findings or QC file, the list of checks that were run), put `Extra files: qc_report` on the line
+  after `Agent name:`; when they have a text of their own (a lead's notes, last month's written analysis) to compare the
+  written narrative with, add `evaluation` (`Extra files: qc_report, evaluation`). Leave the line out otherwise. The app then
+  adds the steps itself after the narrative and the checks (a `text-compare` step and a `local-files.write_file` step per
+  file, `reports/qc-<month>.md` and `reports/evaluation-<month>.md`, and a start input for the reference text). Do not write
+  those steps, and do not ask where to save the file or in what format: Markdown in `reports/`. The comparison reads the
+  narrative and the reference only, never the data files.

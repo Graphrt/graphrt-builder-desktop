@@ -4,7 +4,7 @@
 //! fences, forget the fence, or get cut off before the closing fence. These
 //! functions accept all of that.
 
-use super::prompt::{AGENT_NAME_PREFIX, QUESTIONS_PREFIX};
+use super::prompt::{AGENT_NAME_PREFIX, EXTRA_FILES_PREFIX, QUESTIONS_PREFIX};
 
 /// Longest agent name kept; longer names are cut at a word boundary.
 const MAX_NAME_CHARS: usize = 60;
@@ -133,6 +133,40 @@ pub(super) fn agent_name(reply: &str) -> Option<String> {
     })
 }
 
+/// The extra files of a report the builder says the person asked for (`Extra files: qc_report, evaluation`): the
+/// builder reads the brief, so the app does not look for words in it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct ExtraFiles {
+    /// The findings of the checks, as a file of the run.
+    pub qc_report: bool,
+    /// The written narrative compared with a text of the person's own.
+    pub evaluation: bool,
+}
+
+impl ExtraFiles {
+    pub(super) fn merge(self, other: Self) -> Self {
+        Self { qc_report: self.qc_report || other.qc_report, evaluation: self.evaluation || other.evaluation }
+    }
+}
+
+/// The `Extra files:` line of a reply (markdown emphasis and bullets removed).
+pub(super) fn extra_files(reply: &str) -> ExtraFiles {
+    let mut found = ExtraFiles::default();
+    for line in reply.lines() {
+        let line =
+            line.trim().trim_matches(|character| character == '*' || character == '_' || character == '-').trim();
+        let Some(list) = strip_prefix_ignore_case(line, EXTRA_FILES_PREFIX) else { continue };
+        for word in list.split(|character: char| !(character.is_alphanumeric() || character == '_')) {
+            match word.to_lowercase().as_str() {
+                "qc_report" => found.qc_report = true,
+                "evaluation" => found.evaluation = true,
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
 /// The questions a build reply asks the person: the list under its `Questions:` line, up to
 /// the `Agent name:` line or the document, at most [`MAX_QUESTIONS`]. List markers, markdown
 /// emphasis, copied placeholders (`<...>`) and "none" are left out.
@@ -146,7 +180,8 @@ pub(super) fn questions(reply: &str) -> Vec<String> {
         let line = line.trim().trim_matches(|character| character == '*' || character == '_').trim();
         let ends_opening = line.starts_with("```")
             || line.starts_with("version:")
-            || strip_prefix_ignore_case(line, AGENT_NAME_PREFIX).is_some();
+            || strip_prefix_ignore_case(line, AGENT_NAME_PREFIX).is_some()
+            || strip_prefix_ignore_case(line, EXTRA_FILES_PREFIX).is_some();
         if ends_opening || found.len() == MAX_QUESTIONS {
             break;
         }

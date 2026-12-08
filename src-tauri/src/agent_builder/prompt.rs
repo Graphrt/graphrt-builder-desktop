@@ -85,6 +85,9 @@ pub(super) const AGENT_NAME_PREFIX: &str = "Agent name:";
 /// Prefix of the line opening the optional questions of a build reply.
 pub(super) const QUESTIONS_PREFIX: &str = "Questions:";
 
+/// Prefix of the optional line that says which extra files of a report the person asked for (`guides/report_qc.md`).
+pub(super) const EXTRA_FILES_PREFIX: &str = "Extra files:";
+
 const ROLE: &str = "You design automation agents for graphrt desktop. People who are not programmers \
 describe a job in plain words; you turn it into a graphrt workflow document that the app runs on their \
 computer. They see every step before anything runs, so steps must be clear and safe.";
