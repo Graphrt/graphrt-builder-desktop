@@ -9,6 +9,7 @@
 //! - [`agent_builder`]: drafting an agent's workflow from plain language
 //! - [`engine`]: running agents on graphrt and streaming events to the UI
 //! - [`run_summary`]: plain-language run summaries and weekly agent stats
+//! - [`run_provenance`]: where the figures of a run's answer come from (facts, sources, figures without one)
 //! - [`usage_summary`]: run and model-token totals since a date (Home "This month")
 //! - [`run_review`]: what a paused run waits for (review screen)
 //! - [`scheduler`]: starting scheduled runs while the app is running
@@ -82,6 +83,7 @@ pub mod quality;
 pub mod run_budget;
 pub mod run_files;
 pub mod run_prefill;
+pub mod run_provenance;
 pub mod run_review;
 pub mod run_summary;
 pub mod scheduler;
@@ -189,6 +191,7 @@ macro_rules! for_each_command {
             commands::runs::get_run,
             commands::runs::list_run_events,
             commands::run_summary::get_run_summary,
+            commands::run_summary::get_run_provenance,
             commands::run_summary::list_agent_run_stats,
             commands::run_summary::open_card_link,
             commands::run_summary::open_run_file,

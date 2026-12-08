@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { BackendError } from '@/api/client'
 import { resumeRun, startRun } from '@/api/runs'
+import { sampleRunProvenanceBackend } from '@/api/sampleBackend/runProvenance'
 import { sampleRunReviewBackend } from '@/api/sampleBackend/runReview'
 import type { RunSummary } from '@/api/runSummaryTypes'
 import { sampleRunSummaryBackend } from '@/api/sampleBackend/runSummary'
@@ -81,6 +82,42 @@ describe('RunResultPage', () => {
     expect(screen.getByText('Succeeded')).toBeInTheDocument()
     expect(screen.getByText('Test with cafe · Bandar Lampung · catering menu')).toBeInTheDocument()
     expect(screen.getByText('Places found')).toBeInTheDocument()
+  })
+
+  it('underlines the figures of the answer that have a source and marks the ones that have none', async () => {
+    const runId = await finishSampleRun('approve')
+    const run = await sampleRunsBackend.getRun(runId)
+    const answer = 'We won 2 deals worth 245.5 million. 17 leads came in.'
+    vi.spyOn(sampleRunsBackend, 'getRun').mockResolvedValue({ ...run, outputs: { result: answer } })
+    vi.spyOn(sampleRunSummaryBackend, 'getRunSummary').mockResolvedValue(buildSummary({ runId }))
+    const readProvenance = vi.spyOn(sampleRunProvenanceBackend, 'getRunProvenance')
+    renderRunResultPage(agentPath('runResult', sampleAgentId, { runId }))
+
+    const card = await screen.findByRole('region', { name: 'What the agent answered' })
+    expect(readProvenance).toHaveBeenCalledWith(runId, answer)
+    // The text reads the same, with the figures as buttons.
+    expect(card).toHaveTextContent(answer)
+    fireEvent.click(await within(card).findByRole('button', { name: /245\.5 million, has a source/ }))
+    const source = screen.getByRole('dialog', { name: 'Where it comes from' })
+    expect(within(source).getByText('deals.json')).toBeInTheDocument()
+    expect(within(source).getByText('Show the query')).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: /17, has no source/ })).toBeInTheDocument()
+    expect(within(card).getByText(/1 figure has no source/)).toBeInTheDocument()
+  })
+
+  it('shows the answer as plain text when the run kept no sources or they cannot be read', async () => {
+    const runId = await finishSampleRun('approve')
+    const run = await sampleRunsBackend.getRun(runId)
+    vi.spyOn(sampleRunsBackend, 'getRun').mockResolvedValue({ ...run, outputs: { result: 'We won 245.5 million.' } })
+    vi.spyOn(sampleRunSummaryBackend, 'getRunSummary').mockResolvedValue(buildSummary({ runId }))
+    const readProvenance = vi.spyOn(sampleRunProvenanceBackend, 'getRunProvenance').mockRejectedValue(new BackendError('internal', 'no'))
+    renderRunResultPage(agentPath('runResult', sampleAgentId, { runId }))
+
+    const card = await screen.findByRole('region', { name: 'What the agent answered' })
+    expect(card).toHaveTextContent('We won 245.5 million.')
+    expect(readProvenance).toHaveBeenCalled()
+    expect(within(card).queryByRole('button', { name: /245\.5 million/ })).toBeNull()
+    expect(within(card).queryByText(/Underlined figures/)).toBeNull()
   })
 
   it('shows what the agent answered, with "Was this what you wanted?" right under it', async () => {
