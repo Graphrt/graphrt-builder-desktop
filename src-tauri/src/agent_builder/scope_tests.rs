@@ -82,7 +82,8 @@ async fn a_draft_the_model_keeps_is_built_and_the_person_is_told_and_asked_which
 
     assert_eq!(mock.requests().len(), 2, "one repair round, then the checks are given up");
     assert!(agent.flow_yaml.contains("per_country"), "{}", agent.flow_yaml);
-    assert!(reply.contains("One check did not pass in step `numbers`"), "{reply}");
+    assert!(reply.contains("Some checks did not pass (step `numbers`"), "{reply}");
+    assert_eq!(reply.matches("I built the agent anyway").count(), 1, "one sentence for every check given up: {reply}");
     assert!(
         reply.contains(
             "`DF` in `transactions.csv` has 4 values (AuroraRun.id, Pinewood.id, AuroraRun.ph, Tidewater.ph)"
@@ -103,7 +104,7 @@ async fn a_request_that_names_a_brand_is_not_asked_which_brands() {
 async fn a_change_to_an_agent_that_already_had_the_problem_is_not_sent_back_and_does_not_tell_it_again() {
     let (_mock, agent, first_reply, db) =
         build(vec![draft(UNFILTERED); 5], "Monthly orders per country from my CSV").await;
-    assert!(first_reply.contains("One check did not pass in step `numbers`"), "{first_reply}");
+    assert!(first_reply.contains("Some checks did not pass (step `numbers`"), "{first_reply}");
     let _catalog = PublishedCatalog::publish().await;
     let changed = draft(&UNFILTERED.replace("count(*) AS orders", "count(*) AS orders, sum(QTY) AS units"));
     let (mock, builder) = builder_replaying(vec![changed]);
@@ -114,6 +115,11 @@ async fn a_change_to_an_agent_that_already_had_the_problem_is_not_sent_back_and_
     assert!(result.agent.flow_yaml.contains("units"), "{}", result.agent.flow_yaml);
     let replies: Vec<String> =
         db.list_builder_messages(&agent.id).unwrap().into_iter().filter_map(|message| message.explanation).collect();
-    let told = replies.iter().filter(|reply| reply.contains("One check did not pass")).count();
-    assert_eq!(told, 1, "only the build says it: {replies:?}");
+    let told = replies.iter().filter(|reply| reply.contains("did not pass (step")).count();
+    assert_eq!(told, 1, "only the build says it in full: {replies:?}");
+    assert!(
+        result.explanation.contains("Still open from before: the month filter"),
+        "the change reminds in one short line: {}",
+        result.explanation
+    );
 }

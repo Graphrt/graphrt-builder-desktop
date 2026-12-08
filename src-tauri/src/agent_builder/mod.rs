@@ -37,6 +37,7 @@ mod approval_order;
 mod attached_roles_tests;
 mod block_checks;
 mod block_queries;
+mod blocks_unnest;
 mod brief;
 mod cell_format;
 mod channels;
@@ -103,6 +104,7 @@ mod live_eval;
 #[cfg(test)]
 mod loop1_tests;
 pub(crate) mod model_choice;
+mod narrative_check;
 mod narrative_lines;
 mod narrative_rules;
 #[cfg(test)]
@@ -129,6 +131,8 @@ mod report_output;
 mod report_parts;
 #[cfg(test)]
 mod revision_trial_tests;
+#[cfg(test)]
+mod round14_tests;
 mod rule_facts;
 mod rule_stop;
 mod saved_files;
@@ -154,6 +158,7 @@ mod text_fit;
 mod text_language_fix;
 mod unused_env;
 mod unused_tables;
+mod value_reads;
 mod waivers;
 mod whole_response;
 
@@ -1174,6 +1179,10 @@ async fn draft_until_valid(
     let mut last_repair: Option<(String, usize)> = None;
     // What the app changed itself after the model returned the same problem twice, said to the person.
     let mut stuck_notes: Vec<String> = Vec::new();
+    // The checks about what the numbers cover that were given up in this build (one sentence for all), and those
+    // given up in an earlier turn that still fire (one short reminder).
+    let mut given_up: Vec<(&'static str, String)> = Vec::new();
+    let mut still_open: Vec<&'static str> = Vec::new();
     // The checks given up after the model returned the same problem twice ([`waivers`]).
     let mut waived: Vec<&'static str> = Vec::new();
     // The soft checks ([`waivers::is_soft`]) that were sent back once: they get one repair round.
@@ -1246,6 +1255,8 @@ async fn draft_until_valid(
         // A table of a wide file is limited to the columns its SQL reads (the duckdb plugin's allowlist).
         let flow_yaml = keep_columns::add_keep_columns(flow_yaml, files);
         // A QC report file and the comparison with a reference narrative, when the request asks for them.
+        // The report text must not be empty before a deck or a file is made from it.
+        let flow_yaml = narrative_check::add_not_empty_checks(flow_yaml);
         let flow_yaml = eval_steps::add_evaluation_steps(flow_yaml, job);
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
         let flow_yaml = shape::tidy(flow_yaml);
@@ -1379,11 +1390,28 @@ async fn draft_until_valid(
         };
         let problem = match validated {
             Ok(summary) if repair_attempts == 0 => {
-                return Ok(ValidDraft { reply, first_reply: None, flow_yaml, summary, explanation, answer: None })
+                // Checks given up in an earlier turn that still fire: one short reminder, not the old note again.
+                let explanation = match waivers::combined_note(
+                    &given_up,
+                    &still_open,
+                    language::text_language(job).unwrap_or(language),
+                ) {
+                    Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
+                    None => explanation,
+                };
+                return Ok(ValidDraft { reply, first_reply: None, flow_yaml, summary, explanation, answer: None });
             }
             Ok(summary) => {
                 let explanation = explanation_after_repairs(&live::opening_text(&first_reply), &explanation);
                 let explanation = with_app_notes(explanation, &stuck_notes);
+                let explanation = match waivers::combined_note(
+                    &given_up,
+                    &still_open,
+                    language::text_language(job).unwrap_or(language),
+                ) {
+                    Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
+                    None => explanation,
+                };
                 let first_reply = Some(first_reply);
                 return Ok(ValidDraft { reply, first_reply, flow_yaml, summary, explanation, answer: None });
             }
@@ -1412,7 +1440,8 @@ async fn draft_until_valid(
         };
         if !told_before.is_empty() {
             for key in told_before {
-                log::info!("the check `{key}` already fired for the document before this change: given up silently");
+                log::info!("the check `{key}` already fired for the document before this change: given up, reminded");
+                still_open.push(key);
                 waived.push(key);
             }
             continue;
@@ -1424,10 +1453,7 @@ async fn draft_until_valid(
         if !soft_again.is_empty() {
             for key in soft_again {
                 log::info!("the model kept a problem of the check `{key}` after one round: the check is given up");
-                let note = waivers::note(key, &problem, language::text_language(job).unwrap_or(language));
-                if !stuck_notes.contains(&note) {
-                    stuck_notes.push(note);
-                }
+                given_up.push((key, problem.clone()));
                 waived.push(key);
             }
             continue;
@@ -1442,10 +1468,7 @@ async fn draft_until_valid(
             if !fired.is_empty() {
                 for key in fired {
                     log::info!("the model kept a problem of the check `{key}`: the check is given up");
-                    let note = waivers::note(key, &problem, language::text_language(job).unwrap_or(language));
-                    if !stuck_notes.contains(&note) {
-                        stuck_notes.push(note);
-                    }
+                    given_up.push((key, problem.clone()));
                     waived.push(key);
                 }
                 continue;
@@ -1750,6 +1773,8 @@ fn validate_draft_waiving(
         gate(waivers::ATTRIBUTION, narrative_rules::attribution_problem(flow_yaml)),
         gate(waivers::TEXT_CELLS, cell_format::text_cells_problem(flow_yaml)),
         gate(waivers::ENTITY_QC, qc_pack::entity_qc_problem(flow_yaml)),
+        value_reads::wide_value_problem(flow_yaml),
+        blocks_unnest::unnest_problem(flow_yaml),
         gate(waivers::APPROVAL, approval_order::approval_problem(flow_yaml, trust.request)),
         gate(waivers::PARTS, report_parts::unread_problem(flow_yaml, trust.files, trust.request)),
         unused_tables::unused_tables_problem(flow_yaml),

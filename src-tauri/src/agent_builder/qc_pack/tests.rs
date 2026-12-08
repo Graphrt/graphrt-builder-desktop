@@ -8,6 +8,9 @@ fn flow(rules: &str) -> String {
       type: duckdb.query
       sql: >-
         SELECT {{'countries': (SELECT list({{'country': country, 'orders': orders}}) FROM per_country)}} AS facts
+    - id: write
+      type: llm
+      grounding: {{ facts: [[numbers, data, value]], check: numbers }}
     - id: qc
       type: rule-check
       values: {{ facts: [numbers, data, value] }}
@@ -53,4 +56,10 @@ fn one_rule_is_no_list_and_a_long_list_is_cut() {
         (0..9).map(|n| format!("        - {{ id: rule_{n}, when: 'x', severity: error, message: m }}\n")).collect();
     let line = checks_line(&flow(&many), Language::English).unwrap();
     assert!(line.ends_with("rule 5, and 3 more."), "{line}");
+}
+
+#[test]
+fn a_list_of_a_step_no_model_is_grounded_on_is_not_the_reports_entities() {
+    let app_made = "graph:\n  nodes:\n    - id: deck_tables\n      type: duckdb.query\n      sql: \"SELECT {'deck_tables': (SELECT list({'code': code}) FROM cc)} AS value\"\n    - id: qc\n      type: rule-check\n      rules:\n        - { id: a, when: 'x', severity: error, message: m }\n";
+    assert_eq!(entity_qc_problem(app_made), None);
 }

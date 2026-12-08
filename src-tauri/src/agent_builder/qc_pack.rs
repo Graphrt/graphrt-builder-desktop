@@ -40,9 +40,16 @@ pub(super) fn entity_qc_problem(flow_yaml: &str) -> Option<String> {
     let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
     let nodes = nodes_of(&document)?;
     rule_checks(nodes).next()?;
+    // Only the facts a model step is grounded on are the report's: a list a step the app added holds (the rows
+    // of the deck tables) is no entity the person's checks can be asked to run over, and no model can write a
+    // rule for it (the fourteenth round sent the model back eight times for it).
+    let grounded = grounded_steps(nodes);
     let mut lists: Vec<(String, String)> = Vec::new();
     for node in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("duckdb.query")) {
         let step = node.get("id").and_then(Json::as_str).unwrap_or("?");
+        if !grounded.iter().any(|id| id == step) {
+            continue;
+        }
         for key in entity_lists(node) {
             lists.push((step.to_owned(), key));
         }
@@ -66,6 +73,16 @@ pub(super) fn entity_qc_problem(flow_yaml: &str) -> Option<String> {
          (no rows, a change from the previous month beyond half, a ratio against a control of zero, a campaign with no \
          outcome), as a `warning`, and a message that names the file or column to export when the data is missing"
     ))
+}
+
+/// The ids of the steps whose output a model step is grounded on (`grounding.facts`).
+fn grounded_steps(nodes: &[Json]) -> Vec<String> {
+    nodes
+        .iter()
+        .filter_map(|node| node.pointer("/grounding/facts")?.as_array())
+        .flatten()
+        .filter_map(|selector| selector.as_array()?.first()?.as_str().map(str::to_owned))
+        .collect()
 }
 
 fn humanize(id: &str) -> String {
