@@ -266,6 +266,9 @@ graph:
           - [read_template_summary, data, facts]
           - [numbers, data, value]
         check: numbers
+        attribution:
+          entities:
+            - { from: [numbers, data, value, countries], label: country }
         on_fail: output
       revise:
         max_rounds: 2

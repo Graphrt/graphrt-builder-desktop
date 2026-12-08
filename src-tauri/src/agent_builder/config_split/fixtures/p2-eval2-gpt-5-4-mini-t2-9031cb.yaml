@@ -326,6 +326,14 @@ graph:
         - data
         - value
       check: numbers
+      attribution:
+        entities:
+        - from:
+          - numbers
+          - data
+          - value
+          - countries
+          label: country
       on_fail: output
   - id: fill_deck
     type: pptx-template.fill

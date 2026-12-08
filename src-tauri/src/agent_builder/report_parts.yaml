@@ -1,0 +1,50 @@
+# The parts a report from data files usually has, and how to tell that the data can give them.
+# A part is offered to the person when a column of an attached file looks like it (`columns`), the
+# request does not already name it (`in_request`), and no query reads that column. A part the request
+# names, whose column is there, and that no query reads is sent back to the model.
+#
+# Words are lowercase. A column matches when one of its words (split at `_`, `-`, spaces and
+# capitals) is in `columns`. `sql_words` are words of the SQL that show a part with no column of its
+# own is computed (a comparison with the previous month). Edit this file to add a part, no code needed.
+parts:
+  - name: previous_period
+    en: comparison with the previous month
+    id: perbandingan dengan bulan lalu
+    columns: [date, tanggal, created, ordertime, timestamp]
+    in_request: [mom, "month over month", "month-over-month", "vs last month", compare, comparison, growth, naik, turun, pertumbuhan, bandingkan, dibanding, dibandingkan, perbandingan, trend, tren]
+    sql_words: [previous, prior, "interval '1 month'", "interval 1 month", lag, "month - 1", prev_month, last_month, previous_month]
+
+  - name: campaign
+    en: campaigns, ranked by sales
+    id: kampanye, diurutkan menurut penjualan
+    columns: [campaign, kampanye, utm]
+    in_request: [campaign, campaigns, kampanye]
+    sql_words: []
+
+  - name: channel
+    en: contribution of each channel or source
+    id: kontribusi tiap kanal atau sumber
+    columns: [channel, kanal, source, medium, attribution, atribusi, automation]
+    in_request: [channel, channels, kanal, source, attribution, atribusi, contribution, kontribusi, automation]
+    sql_words: []
+
+  - name: promo
+    en: promotions and discounts
+    id: promo dan diskon
+    columns: [promo, promotion, discount, voucher, coupon, diskon, kupon]
+    in_request: [promo, promotion, promotions, discount, discounts, voucher, coupon, diskon, kupon]
+    sql_words: []
+
+  - name: product
+    en: top products
+    id: produk teratas
+    columns: [sku, product, produk, item, category, kategori]
+    in_request: [sku, product, products, produk, item, items, category, kategori]
+    sql_words: []
+
+  - name: segment
+    en: customer segments
+    id: segmen pelanggan
+    columns: [segment, segmen, rfm, tier, cohort]
+    in_request: [segment, segments, segmen, rfm, tier, cohort]
+    sql_words: []

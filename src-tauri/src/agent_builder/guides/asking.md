@@ -32,3 +32,11 @@
   first step is a start input the person pastes, and you ask under Questions which account to use, in one short
   question that names those options. When the job names the provider, or the note names the plugin to use, use that
   plugin and ask nothing about it.
+- Ask only what changes the result and what the person's words and files do not already say. Name a default in your
+  opening sentences instead of asking about it: the findings and checks of a report are written as a Markdown file in
+  the project folder, a report that is not asked to be sent is only shown and saved (no question about a channel), and a
+  job with no schedule runs when the person starts it. A question about which file is which, the month, or a value a
+  start input collects at each run is never asked.
+- Where the data comes from is the one question that always comes first when the job names data and no source. After
+  it, at most two more questions, each one or two short sentences with the options named in a few words and the one you
+  suggest. Never explain how the agent works inside a question.

@@ -648,6 +648,7 @@ impl Planning<'_> {
             agents: &[],
             columns: &[],
             files: &[],
+            request: "",
         };
         let summary = validate_draft(&flow_yaml, self.builder, &trust)?;
         let mut explanation = plan.summary.clone();

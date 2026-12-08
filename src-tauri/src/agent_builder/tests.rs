@@ -9,7 +9,14 @@ static NO_TRUSTED_HOSTS: TrustedHosts = TrustedHosts::none();
 
 /// A draft of an agent that trusts no hosts and whose reply proposes none.
 fn no_trust() -> DraftTrust<'static> {
-    DraftTrust { trusted_hosts: &NO_TRUSTED_HOSTS, proposed_hosts: &[], agents: &[], columns: &[], files: &[] }
+    DraftTrust {
+        trusted_hosts: &NO_TRUSTED_HOSTS,
+        proposed_hosts: &[],
+        agents: &[],
+        columns: &[],
+        files: &[],
+        request: "",
+    }
 }
 
 const SIMPLE_ANSWER: &str = include_str!("../../fixtures/flows/simple_answer.yaml");
@@ -1210,11 +1217,13 @@ fn validate_draft_asks_to_trust_the_host_of_an_untrusted_lookup() {
         agents: &[],
         columns: &[],
         files: &[],
+        request: "",
     };
     assert!(validate_draft(&lookup, &builder, &proposing).is_ok(), "a proposed host is the user's decision");
 
     let trusted = weather_trusted();
-    let trusting = DraftTrust { trusted_hosts: &trusted, proposed_hosts: &[], agents: &[], columns: &[], files: &[] };
+    let trusting =
+        DraftTrust { trusted_hosts: &trusted, proposed_hosts: &[], agents: &[], columns: &[], files: &[], request: "" };
     assert!(validate_draft(&lookup, &builder, &trusting).is_ok());
 }
 
@@ -1230,6 +1239,7 @@ fn proposing_a_host_never_excuses_a_write_to_it() {
         agents: &[],
         columns: &[],
         files: &[],
+        request: "",
     };
     let problem = validate_draft(&write, &builder, &proposing).unwrap_err();
     assert!(problem.contains("without asking"), "{problem}");

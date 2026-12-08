@@ -1,0 +1,24 @@
+# Questions the builder does not need to ask: the person's own words or a sensible default already
+# answer them. A question is dropped when it is about `topic` and the request has none of the
+# `unless_request_has` words (the person did not bring the topic up, so the default holds).
+#
+# Words are lowercase and match whole words; a term with a space matches as a phrase.
+# Edit this file to change what the builder stops asking, no code needed.
+rules:
+  # A report is saved and shown after the run; nobody asked to send it anywhere.
+  - name: delivery_channel
+    default: "The result stays in the run's result and in the project folder; nothing is sent."
+    topic: [channel, channels, kanal, "pengiriman akhir", "delivery channel", "send it", "dikirim lewat", "dikirim via", "sent through", "sent via", "kirim lewat", "kirim via"]
+    unless_request_has: [send, sent, kirim, dikirim, email, mail, whatsapp, wa, telegram, slack, teams, post, publish, share, bagikan, notify, kabari, notifikasi, sms, upload, unggah]
+
+  # Where findings and checks go: a file under the project folder, in Markdown.
+  - name: findings_file
+    default: "Findings and checks are written as a Markdown file in the project folder."
+    topic: ["findings file", "file temuan", "format file", "file format", "output format", "format output", "format hasil", "where to save", "save the findings", "simpan temuan", "disimpan di mana", "saved where", "nama file hasil", "file name of the result", "findings as", "temuan dalam", "temuan sebagai"]
+    unless_request_has: [csv, markdown, md, json, pdf, excel, xlsx, docx, word, folder, drive, dropbox, "simpan di", "save to", "save in", "simpan ke"]
+
+  # How often it runs: only when the request speaks of a schedule is there a schedule to settle.
+  - name: how_often
+    default: "The agent runs when the person starts it."
+    topic: ["how often", "seberapa sering", "berapa kali", "how frequently", "run daily", "jalan setiap"]
+    unless_request_has: [every, each, daily, weekly, monthly, tiap, setiap, harian, mingguan, bulanan, jadwal, schedule, otomatis, automatically, cron, recurring, rutin]
