@@ -41,8 +41,8 @@ export function buildSampleApprovalPauseData() {
     prompt: sampleApprovalPrompt,
     fields: [{ name: 'message', label: sampleMessageFieldLabel, type: 'paragraph', required: true, default: sampleDraftMessage }],
     actions: [
-      { id: 'approve', title: 'Approve and send' },
-      { id: 'skip', title: 'Skip this place' },
+      { id: 'approve', title: 'Approve and send', outcome: 'approve' },
+      { id: 'skip', title: 'Skip this place', outcome: 'reject' },
     ],
     timeout_ms: null,
   }

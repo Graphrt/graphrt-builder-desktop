@@ -105,6 +105,16 @@ fn rule_problems(graph: &Graph, nodes: &[GraphNodeView], trusted: &flow::Trusted
         let node_id = Some(timeout.approval_node_id.clone());
         problem(ProblemSeverity::Error, problem_codes::APPROVAL_TIMEOUT_SENDS, message, node_id, None)
     }));
+    problems.extend(flow::invalid_outcomes(graph).iter().map(|invalid| {
+        let message = flow::invalid_outcome_message(invalid);
+        problem(
+            ProblemSeverity::Error,
+            problem_codes::INVALID_OUTCOME,
+            message,
+            Some(invalid.approval_node_id.clone()),
+            None,
+        )
+    }));
     problems.extend(flow::placeholder_http_node_hosts(graph).into_iter().map(|(node_id, host)| {
         let message = format!("{} calls {host}, a placeholder address that does not exist", title_of(&node_id));
         problem(ProblemSeverity::Error, problem_codes::PLACEHOLDER_ADDRESS, message, Some(node_id), None)

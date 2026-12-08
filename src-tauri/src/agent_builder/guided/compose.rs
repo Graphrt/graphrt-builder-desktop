@@ -151,6 +151,8 @@ struct PromptMessage {
 struct AskAction {
     id: &'static str,
     title: &'static str,
+    /// What the button means for the team's activity: Approve is a yes, Skip a no.
+    outcome: &'static str,
 }
 
 #[derive(Serialize)]
@@ -410,8 +412,12 @@ impl Builder<'_> {
             config: NodeConfig::Ask {
                 prompt,
                 actions: vec![
-                    AskAction { id: APPROVE_ACTION, title: AppText::Approve.in_language(self.language) },
-                    AskAction { id: "skip", title: AppText::Skip.in_language(self.language) },
+                    AskAction {
+                        id: APPROVE_ACTION,
+                        title: AppText::Approve.in_language(self.language),
+                        outcome: "approve",
+                    },
+                    AskAction { id: "skip", title: AppText::Skip.in_language(self.language), outcome: "reject" },
                 ],
             },
         });

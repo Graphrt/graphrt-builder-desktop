@@ -158,8 +158,8 @@ describe('BatchApprovalPage', () => {
     expect(await screen.findByText(/The run finished\. You answered 12\./)).toBeInTheDocument()
     const answers = answerSpy.mock.calls[0][1]
     expect(Object.keys(answers)).toHaveLength(12)
-    expect(answers['for_each_place[4]/approve_message']).toEqual({ action: 'send', values: { message: 'Halo!' } })
-    expect(answers['for_each_place[5]/approve_message']).toMatchObject({ action: 'skip' })
+    expect(answers['for_each_place[4]/approve_message']).toEqual({ action: 'send', values: { message: 'Halo!' }, outcome: 'approve' })
+    expect(answers['for_each_place[5]/approve_message']).toMatchObject({ action: 'skip', outcome: 'reject' })
     expect(screen.getByRole('link', { name: 'See what it did' })).toBeInTheDocument()
   })
 

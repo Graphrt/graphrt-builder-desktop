@@ -271,3 +271,42 @@ graph:
     - { source: repeat_start, target: format }
     - { source: repeat, target: end }
 "#;
+
+/// `DRAFT_AND_APPROVE` with the meaning of its two buttons written on them.
+fn approval_with_outcomes() -> String {
+    DRAFT_AND_APPROVE
+        .replace("{ id: approve, title: Approve }", "{ id: approve, title: Approve, outcome: approve }")
+        .replace("{ id: reject, title: Reject }", "{ id: reject, title: Reject, outcome: reject }")
+}
+
+#[tokio::test]
+async fn a_button_with_an_outcome_shows_it_and_an_answer_that_carries_it_resumes_the_run() {
+    let harness = harness_with_answers(&["Hello"]);
+    let agent = create_agent(&harness.db, &approval_with_outcomes());
+    let run = harness.runs.start_run(&agent.id, RunTrigger::Manual, json!({"topic": "x"})).await.unwrap();
+    wait_for_status(&harness.sink, &run.id, RunStatus::Paused).await;
+
+    // The workflow's word is in the pause data and in the review the screens read.
+    let actions = &harness.db.get_run(&run.id).unwrap().pause_reasons.unwrap()[0]["data"]["actions"];
+    assert_eq!(actions[0]["outcome"], json!("approve"));
+    assert_eq!(actions[1]["outcome"], json!("reject"));
+    let question = get_run_review(&harness.db, &run.id).unwrap().pending.remove(0);
+    assert_eq!(question.actions[0].outcome, Some(crate::flow::ApprovalOutcome::Approve));
+    assert_eq!(question.actions[1].outcome, Some(crate::flow::ApprovalOutcome::Reject));
+
+    // The answer the app sends carries the outcome next to the action; graphrt takes it as it is.
+    let answer = json!({"approve_message": {"action": "approve", "values": {"note": ""}, "outcome": "approve"}});
+    harness.runs.resume_run(&run.id, answer).await.unwrap();
+    wait_for_status(&harness.sink, &run.id, RunStatus::Succeeded).await;
+    assert_eq!(harness.db.get_run(&run.id).unwrap().outputs.unwrap()["decision"], json!("approve"));
+}
+
+#[tokio::test]
+async fn a_button_without_an_outcome_stays_without_one() {
+    let harness = harness_with_answers(&["Hello"]);
+    let agent = create_agent(&harness.db, DRAFT_AND_APPROVE);
+    let run = harness.runs.start_run(&agent.id, RunTrigger::Manual, json!({"topic": "x"})).await.unwrap();
+    wait_for_status(&harness.sink, &run.id, RunStatus::Paused).await;
+    let question = get_run_review(&harness.db, &run.id).unwrap().pending.remove(0);
+    assert!(question.actions.iter().all(|action| action.outcome.is_none()), "{:?}", question.actions);
+}

@@ -110,11 +110,11 @@ timeout: { connect: 5, read: 30 }
 ```
 
 `human-input` (branch, pauses until the user answers). Outputs `action` and field values;
-edges use the action id as handle:
+edges use the action id as handle; `outcome: approve|reject` on each yes/no button, none on a plain choice:
 ```yaml
 prompt: "Send this message?\n\n{{#draft.text#}}"
 form: { fields: [{ name: note, label: Note, type: text, required: false }] }
-actions: [{ id: send, title: Send }, { id: skip, title: Skip }]
+actions: [{ id: send, title: Send, outcome: approve }, { id: skip, title: Skip, outcome: reject }]
 ```
 Optional time limit: `expire_after_ms: 7200000` expires the question after 2 hours, then
 `on_expire: { action: skip }` answers with that button (field defaults) or
