@@ -1,4 +1,4 @@
-import type { ApprovalAction, ApprovalField, ContainerPosition, PendingApproval, PendingToolCall, TimeoutAction } from './runReviewTypes'
+import type { ApprovalAction, ApprovalOutcome, ApprovalField, ContainerPosition, PendingApproval, PendingToolCall, TimeoutAction } from './runReviewTypes'
 import { redactSecrets } from './secretRedaction'
 import type { Run } from './types'
 import type { UiBlock } from '@/components/visuals/uiBlockTypes'
@@ -66,11 +66,18 @@ function readFields(data: JsonRecord | null): ApprovalField[] {
   })
 }
 
+/** `approve` / `reject` as the desktop wrote them into the pause data; any other word means nothing. */
+function readOutcome(word: string | null): ApprovalOutcome | null {
+  return word === 'approve' || word === 'reject' ? word : null
+}
+
 function readActions(data: JsonRecord | null): ApprovalAction[] {
   const rawActions = Array.isArray(data?.actions) ? data.actions : []
   return rawActions.flatMap((rawAction): ApprovalAction[] => {
     const id = readText(asRecord(rawAction), 'id')
-    return id ? [{ id, title: readText(asRecord(rawAction), 'title') ?? id }] : []
+    if (!id) return []
+    const outcome = readOutcome(readText(asRecord(rawAction), 'outcome'))
+    return [{ id, title: readText(asRecord(rawAction), 'title') ?? id, ...(outcome ? { outcome } : {}) }]
   })
 }
 

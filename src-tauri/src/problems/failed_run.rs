@@ -49,8 +49,9 @@ const SIGNED_OUT_MARKERS: &[&str] = &[
 const TIMEOUT_MARKERS: &[&str] = &["timed out", "timeout", "deadline"];
 
 /// Error kinds of a key or sign-in the service refused (plugins' `auth_error`, the model
-/// providers' `model_auth`), whatever their message says.
-const SIGNED_OUT_ERROR_TYPES: &[&str] = &["auth_error", "model_auth"];
+/// providers' `model_auth`) or a linked session that ended (plugins' `session_logged_out`),
+/// whatever their message says.
+const SIGNED_OUT_ERROR_TYPES: &[&str] = &["auth_error", "model_auth", "session_logged_out"];
 const RETRY_NOTE: &str = "graphrt keeps no snapshot of a failed run, so it cannot resume from the failed step";
 
 /// What the event log says about the failure.
@@ -212,7 +213,8 @@ pub(super) fn explain_failure(texts: ProblemTexts, run: &Run, facts: &FailureFac
         };
     }
     let (title, fix_step, fix_action) = match error_type {
-        "model" => (
+        // `model_quota`: the account behind the key has no credit left (graphrt-llm's `Quota`).
+        "model" | "model_quota" => (
             texts.model_title(),
             texts.model_fix(),
             Some(ProblemAction::new(ProblemActionKind::OpenConnections, &texts.open_connections())),

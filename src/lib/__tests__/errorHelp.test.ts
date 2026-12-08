@@ -24,7 +24,7 @@ describe('explainErrorKind', () => {
     ['plugin_protocol', 'pluginMismatch', 'pluginPage'],
     ['model_auth', 'modelSignInRejected', 'connections'],
     ['model_quota', 'outOfCredit', 'connections'],
-    ['session_logged_out', 'signInRejected', 'pluginSettings'],
+    ['session_logged_out', 'signedOut', 'pluginSettings'],
     ['model_rate_limit', 'rateLimited', null],
     ['model_context_length', 'modelTextTooLong', 'connections'],
     ['egress_blocked', 'addressNotAllowed', null],

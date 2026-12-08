@@ -20,8 +20,8 @@ pub mod trusted_hosts;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
-pub use approval::UnapprovedStep;
-pub(crate) use approval::{read_timeout_choice, TimeoutChoice, TimeoutSend};
+pub(crate) use approval::{read_button_outcomes, read_timeout_choice, TimeoutChoice, TimeoutSend};
+pub use approval::{ApprovalOutcome, UnapprovedStep};
 pub use known_tools::KnownAgent;
 pub use references::UnrunReference;
 pub use sending::{check_http_request, HttpRequestCheck};

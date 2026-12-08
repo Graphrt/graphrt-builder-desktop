@@ -33,7 +33,7 @@ use graphrt_core::Graph;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as Json};
 
-use crate::flow::{TimeoutChoice, TrustedHosts};
+use crate::flow::{ApprovalOutcome, TimeoutChoice, TrustedHosts};
 
 pub(crate) const HUMAN_INPUT_PAUSE_KIND: &str = "human_input";
 pub(crate) const TOOL_APPROVAL_PAUSE_KIND: &str = "tool_approval";
@@ -41,6 +41,8 @@ const HUMAN_INPUT_NODE_KIND: &str = "human-input";
 const AGENT_NODE_KIND: &str = "agent";
 pub(crate) const EXPIRES_AT_KEY: &str = "expires_at";
 pub(crate) const ON_TIMEOUT_KEY: &str = "on_timeout";
+/// The key a button carries in `data.actions[]` (and in the step's `actions`) for its meaning.
+pub(crate) const OUTCOME_KEY: &str = "outcome";
 /// The `human-input` config key holding the step's time limit (graphrt reports it
 /// as the pause data's `timeout_ms`).
 const EXPIRE_AFTER_KEY: &str = "expire_after_ms";
@@ -71,6 +73,8 @@ struct ApprovalStepTimeout {
     /// The step's own `timeout_ms`; `None` waits until answered.
     timeout_ms: Option<u64>,
     on_timeout: TimeoutAction,
+    /// What the workflow says each button means (button id to outcome); buttons it says nothing about are absent.
+    outcomes: HashMap<String, ApprovalOutcome>,
 }
 
 /// A tool an agent step names in its `tools` list.
@@ -120,7 +124,14 @@ impl PauseSettings {
                     } else {
                         read_on_timeout(&node.id, config)
                     };
-                    settings.approval_steps.insert(node.id.to_string(), ApprovalStepTimeout { timeout_ms, on_timeout });
+                    settings.approval_steps.insert(
+                        node.id.to_string(),
+                        ApprovalStepTimeout {
+                            timeout_ms,
+                            on_timeout,
+                            outcomes: crate::flow::read_button_outcomes(config),
+                        },
+                    );
                 }
                 AGENT_NODE_KIND => {
                     settings.agent_tools.insert(node.id.to_string(), read_tool_references(config));
@@ -146,6 +157,7 @@ impl PauseSettings {
             match fields.get("kind").and_then(Json::as_str) {
                 Some(HUMAN_INPUT_PAUSE_KIND) => {
                     settings.add_deadline(fields, &node_id, carried.get(&key), now);
+                    settings.add_button_outcomes(fields, &node_id);
                     check_card(fields, &node_id);
                 }
                 Some(TOOL_APPROVAL_PAUSE_KIND) => settings.describe_tool_calls(fields, &node_id),
@@ -168,6 +180,24 @@ impl PauseSettings {
         let on_timeout = step.map_or(TimeoutAction::Stop, |step| step.on_timeout.clone());
         fields.insert(EXPIRES_AT_KEY.to_owned(), Json::String(expires_at));
         fields.insert(ON_TIMEOUT_KEY.to_owned(), serde_json::to_value(on_timeout).unwrap_or(Json::Null));
+    }
+
+    /// Adds `outcome` (`approve` or `reject`) to each button of the pause data that the step's
+    /// workflow gives one, so every screen and the team server read the meaning from the step's
+    /// own definition. Buttons without one stay as graphrt sent them.
+    fn add_button_outcomes(&self, fields: &mut Map<String, Json>, node_id: &str) {
+        let Some(step) = self.approval_steps.get(node_id).filter(|step| !step.outcomes.is_empty()) else { return };
+        let Some(actions) =
+            fields.get_mut("data").and_then(|data| data.get_mut("actions")).and_then(Json::as_array_mut)
+        else {
+            return;
+        };
+        for action in actions.iter_mut().filter_map(Json::as_object_mut) {
+            let outcome = action.get("id").and_then(Json::as_str).and_then(|id| step.outcomes.get(id)).copied();
+            if let Some(outcome) = outcome {
+                action.insert(OUTCOME_KEY.to_owned(), serde_json::to_value(outcome).unwrap_or(Json::Null));
+            }
+        }
     }
 
     fn describe_tool_calls(&self, fields: &mut Map<String, Json>, node_id: &str) {
@@ -479,6 +509,58 @@ graph:
 
     fn now() -> DateTime<Utc> {
         DateTime::parse_from_rfc3339("2026-11-21T10:00:00Z").unwrap().with_timezone(&Utc)
+    }
+
+    const OUTCOME_FLOW: &str = r#"
+version: "1"
+name: outcomes
+graph:
+  nodes:
+    - { id: start, type: start }
+    - id: decide
+      type: human-input
+      prompt: "Send it?"
+      actions:
+        - { id: send, title: Send, outcome: approve }
+        - { id: hold, title: Hold, outcome: reject }
+        - { id: ask_later, title: Ask me later }
+    - id: approve
+      type: human-input
+      prompt: "Pick a plan"
+      actions: [{ id: approve, title: Approve }, { id: reject, title: Reject }]
+    - { id: end, type: end }
+  edges:
+    - { source: start, target: decide }
+    - { source: decide, target: approve, handle: send }
+    - { source: approve, target: end, handle: approve }
+"#;
+
+    #[test]
+    fn buttons_carry_the_outcome_their_step_declares_and_nothing_else() {
+        let settings = PauseSettings::from_flow(OUTCOME_FLOW, &TrustedHosts::none());
+        let buttons = |ids: &[&str]| -> Vec<Json> { ids.iter().map(|id| json!({"id": id, "title": id})).collect() };
+        let mut reasons = json!([
+            {"frame": "", "node_id": "decide", "kind": "human_input",
+             "data": {"actions": buttons(&["send", "hold", "ask_later"])}},
+            // Buttons called approve / reject without a declaration are not guessed.
+            {"frame": "", "node_id": "approve", "kind": "human_input",
+             "data": {"actions": buttons(&["approve", "reject"])}},
+        ]);
+        settings.enrich(&mut reasons, &HashMap::new(), now());
+        assert_eq!(reasons[0]["data"]["actions"][0][OUTCOME_KEY], json!("approve"));
+        assert_eq!(reasons[0]["data"]["actions"][1][OUTCOME_KEY], json!("reject"));
+        assert!(reasons[0]["data"]["actions"][2].get(OUTCOME_KEY).is_none());
+        assert!(reasons[1]["data"]["actions"][0].get(OUTCOME_KEY).is_none());
+        assert!(reasons[1]["data"]["actions"][1].get(OUTCOME_KEY).is_none());
+    }
+
+    #[test]
+    fn an_unreadable_flow_adds_no_outcome() {
+        let settings = PauseSettings::from_flow("not: [a flow", &TrustedHosts::none());
+        let mut reasons = json!([{"frame": "", "node_id": "decide", "kind": "human_input",
+            "data": {"actions": [{"id": "send", "title": "Send"}]}}]);
+        settings.enrich(&mut reasons, &HashMap::new(), now());
+        assert!(reasons[0]["data"]["actions"][0].get(OUTCOME_KEY).is_none());
     }
 
     #[test]

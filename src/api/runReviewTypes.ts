@@ -23,10 +23,15 @@ export interface ApprovalField {
   defaultValue: unknown
 }
 
+/** What a button of an approval step means. Only a step that says so in its own workflow has one. */
+export type ApprovalOutcome = 'approve' | 'reject'
+
 /** One action (button) of a `human-input` node (`data.actions[]`). */
 export interface ApprovalAction {
   id: string
   title: string
+  /** What the workflow declares for this button (`outcome:` on the action); absent for a choice or a form. */
+  outcome?: ApprovalOutcome
 }
 
 /** Where a question sits inside an `iteration` / `loop` body. */
@@ -124,6 +129,11 @@ export interface RunReview {
 export interface FormApprovalAnswer {
   action: string
   values: Record<string, unknown>
+  /**
+   * What the pressed button means, copied from the step's definition. Left out when the step does not
+   * say, so the team server records "answered" rather than a guess. graphrt ignores it.
+   */
+  outcome?: ApprovalOutcome
 }
 
 /** The answer to tool call questions of one agent step: allowed (true) or declined, per call id. */

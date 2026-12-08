@@ -31,10 +31,11 @@ use serde::Serialize;
 use serde_json::Value as Json;
 
 use crate::engine::approval_pauses::{
-    redact_secrets, TimeoutAction, EXPIRES_AT_KEY, HUMAN_INPUT_PAUSE_KIND, ON_TIMEOUT_KEY, TOOL_APPROVAL_PAUSE_KIND,
+    redact_secrets, TimeoutAction, EXPIRES_AT_KEY, HUMAN_INPUT_PAUSE_KIND, ON_TIMEOUT_KEY, OUTCOME_KEY,
+    TOOL_APPROVAL_PAUSE_KIND,
 };
 use crate::error::AppResult;
-use crate::flow::FlowStep;
+use crate::flow::{ApprovalOutcome, FlowStep};
 use crate::storage::models::{Agent, Run, RunEventRecord, RunFilter, RunStatus, RunTrigger};
 use crate::storage::Database;
 
@@ -65,6 +66,10 @@ pub struct ApprovalField {
 pub struct ApprovalAction {
     pub id: String,
     pub title: String,
+    /// What the workflow says this button means (`approve` or `reject`); `None` for a choice or a
+    /// form button, which is never taken for a yes or a no.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<ApprovalOutcome>,
 }
 
 /// Where a pause sits inside a container (`iteration` or `loop`) body.
@@ -353,8 +358,8 @@ fn read_tool_call_questions(
                 prompt: None,
                 fields: Vec::new(),
                 actions: vec![
-                    ApprovalAction { id: ALLOW_ACTION_ID.to_owned(), title: "Allow".to_owned() },
-                    ApprovalAction { id: DECLINE_ACTION_ID.to_owned(), title: "Decline".to_owned() },
+                    ApprovalAction { id: ALLOW_ACTION_ID.to_owned(), title: "Allow".to_owned(), outcome: None },
+                    ApprovalAction { id: DECLINE_ACTION_ID.to_owned(), title: "Decline".to_owned(), outcome: None },
                 ],
                 timeout_ms: None,
                 expires_at: None,
@@ -403,7 +408,8 @@ fn read_actions(data: &Json) -> Vec<ApprovalAction> {
         .iter()
         .filter_map(|action| {
             let id = text_field(action, "id")?.to_owned();
-            Some(ApprovalAction { title: text_field(action, "title").unwrap_or(&id).to_owned(), id })
+            let outcome = action.get(OUTCOME_KEY).and_then(|word| serde_json::from_value(word.clone()).ok());
+            Some(ApprovalAction { title: text_field(action, "title").unwrap_or(&id).to_owned(), id, outcome })
         })
         .collect()
 }
@@ -588,7 +594,7 @@ mod tests {
             "data": {
                 "prompt": "Send to [PLACE]?",
                 "fields": [{"name": "message", "label": "Message", "type": "paragraph", "required": true, "default": "Hi"}],
-                "actions": [{"id": "send", "title": "Send"}, {"id": "skip"}],
+                "actions": [{"id": "send", "title": "Send", "outcome": "approve"}, {"id": "skip"}],
                 "timeout_ms": null
             }
         });
@@ -607,8 +613,8 @@ mod tests {
         assert_eq!(
             pending.actions,
             [
-                ApprovalAction { id: "send".into(), title: "Send".into() },
-                ApprovalAction { id: "skip".into(), title: "skip".into() }
+                ApprovalAction { id: "send".into(), title: "Send".into(), outcome: Some(ApprovalOutcome::Approve) },
+                ApprovalAction { id: "skip".into(), title: "skip".into(), outcome: None }
             ]
         );
         let container = pending.container.unwrap();

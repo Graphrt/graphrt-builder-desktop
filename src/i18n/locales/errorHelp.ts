@@ -44,6 +44,10 @@ export const errorHelp = defineMessages(
         headline: 'The service did not accept the key or sign-in',
         nextStep: 'Check the key or the account in the plugin’s settings, then run it again.',
       },
+      signedOut: {
+        headline: 'The linked account was signed out',
+        nextStep: 'Sign in again in the plugin’s settings, then run it again.',
+      },
       modelSignInRejected: {
         headline: 'The AI model did not accept the key',
         nextStep: 'Check the key of the AI model in Connections, then run it again.',
@@ -151,6 +155,10 @@ export const errorHelp = defineMessages(
       signInRejected: {
         headline: 'Layanan menolak kunci atau login-nya',
         nextStep: 'Cek kunci atau akunnya di pengaturan plugin, lalu jalankan lagi.',
+      },
+      signedOut: {
+        headline: 'Akun yang terhubung sudah keluar',
+        nextStep: 'Masuk lagi di pengaturan plugin, lalu jalankan lagi.',
       },
       modelSignInRejected: {
         headline: 'Model AI menolak kuncinya',

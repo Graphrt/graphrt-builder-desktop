@@ -18,10 +18,11 @@
 //! [`timeouts_that_send`] finds those; only `on_expire: stop` or a button
 //! that does not lead to a send is allowed.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use graphrt_core::graph::{GraphNode, NodeIx};
 use graphrt_core::Graph;
+use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use super::trusted_hosts::TrustedHosts;
@@ -124,6 +125,42 @@ pub(crate) fn read_timeout_choice(config: &serde_json::Map<String, Json>) -> Tim
         }
         _ => TimeoutChoice::UnknownAction,
     }
+}
+
+/// What a button of an approval step means, as the workflow itself declares it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ApprovalOutcome {
+    /// The person says yes: go ahead.
+    Approve,
+    /// The person says no: do not.
+    Reject,
+}
+
+impl ApprovalOutcome {
+    fn parse(word: &str) -> Option<Self> {
+        match word {
+            "approve" => Some(Self::Approve),
+            "reject" => Some(Self::Reject),
+            _ => None,
+        }
+    }
+}
+
+/// The meaning each button of a `human-input` step declares with `outcome: approve|reject` on the
+/// action (`actions: [{ id: send, title: Send, outcome: approve }]`). Only what is written there
+/// counts, never the button's id or title; a button without the key, or with another word, has no
+/// entry, so a choice or a form step is never taken for an approval. graphrt ignores the key.
+pub(crate) fn read_button_outcomes(config: &serde_json::Map<String, Json>) -> HashMap<String, ApprovalOutcome> {
+    let Some(actions) = config.get("actions").and_then(Json::as_array) else { return HashMap::new() };
+    actions
+        .iter()
+        .filter_map(|action| {
+            let id = action.get("id").and_then(Json::as_str)?;
+            let outcome = action.get("outcome").and_then(Json::as_str).and_then(ApprovalOutcome::parse)?;
+            Some((id.to_owned(), outcome))
+        })
+        .collect()
 }
 
 /// Button ids of a `human-input` step; graphrt adds `submit` when none are set.
@@ -263,4 +300,40 @@ fn step_label(node: &GraphNode) -> String {
         .map(str::trim)
         .filter(|title| !title.is_empty())
         .map_or_else(|| node.id.to_string(), str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn config(value: Json) -> serde_json::Map<String, Json> {
+        value.as_object().cloned().unwrap_or_default()
+    }
+
+    #[test]
+    fn only_a_declared_outcome_counts() {
+        let outcomes = read_button_outcomes(&config(json!({
+            "actions": [
+                {"id": "send", "title": "Send", "outcome": "approve"},
+                {"id": "skip", "title": "Skip", "outcome": "reject"},
+                {"id": "approve", "title": "Approve"},
+                {"id": "maybe", "outcome": "later"},
+                {"id": "odd", "outcome": 3}
+            ]
+        })));
+        assert_eq!(outcomes.get("send"), Some(&ApprovalOutcome::Approve));
+        assert_eq!(outcomes.get("skip"), Some(&ApprovalOutcome::Reject));
+        // A button called "approve" without the key is not guessed.
+        assert!(!outcomes.contains_key("approve") && !outcomes.contains_key("maybe") && !outcomes.contains_key("odd"));
+        assert_eq!(outcomes.len(), 2);
+    }
+
+    #[test]
+    fn a_step_without_actions_or_outcomes_has_none() {
+        assert!(read_button_outcomes(&config(json!({"prompt": "Pick one"}))).is_empty());
+        assert!(read_button_outcomes(&config(json!({"actions": "nope"}))).is_empty());
+        assert!(read_button_outcomes(&config(json!({"actions": [{"id": "a"}, {"outcome": "approve"}]}))).is_empty());
+    }
 }
