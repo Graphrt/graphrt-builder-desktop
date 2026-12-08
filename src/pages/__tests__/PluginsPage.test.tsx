@@ -214,13 +214,13 @@ describe('PluginsPage', () => {
     expect(visibleCardNames()).toEqual(['Google Maps Scraper', 'Website Check'])
   })
 
-  it('switches automatic updates off next to the tabs', async () => {
+  it('switches automatic updates off next to Check for updates', async () => {
     await renderLoadedPluginsPage()
-    const toggle = await screen.findByRole('checkbox', { name: 'Update automatically' })
-    expect(toggle).toBeChecked()
+    const toggle = await screen.findByRole('switch', { name: 'Update automatically' })
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
     fireEvent.click(toggle)
     await waitFor(async () => expect((await sampleAppSettingsBackend.getAppSettings()).autoUpdatePlugins).toBe(false))
-    expect(toggle).not.toBeChecked()
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
   })
 
   it('sends an update asking for new permissions to the plugin page for review', async () => {

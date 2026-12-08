@@ -62,6 +62,7 @@ function CatalogStatus({ plugins, catalogRefresh }: { plugins: PluginsState; cat
         <Button variant="secondary" size="sm" onClick={() => void refresh()} disabled={isRefreshing}>
           {t.checkForUpdates}
         </Button>
+        <PluginAutoUpdateToggle />
       </div>
       {refreshError && (
         <p role="alert" className="m-0 text-[13px] text-danger">
@@ -124,7 +125,7 @@ function useServerSearch(searchText: string): string[] {
   return ranking.query === query ? ranking.names : []
 }
 
-/** Tabs, search and category chips over the card grid; the filters live in the URL. */
+/** Search, status tabs and category chips over the card grid; the filters live in the URL. */
 function PluginCatalog({ items, plugins }: PluginCatalogProps) {
   const [searchParams, setSearchParams] = useSearchParams()
   const filters = readPluginListFilters(searchParams)
@@ -145,13 +146,8 @@ function PluginCatalog({ items, plugins }: PluginCatalogProps) {
   return (
     <>
       <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <PluginTabs activeFilter={filters.tab} counts={countPluginsByTab(items)} onChange={(tab) => updateFilters({ tab })} />
-          <div className="flex flex-wrap items-start gap-3">
-            <PluginAutoUpdateToggle />
-            <PluginSearchBox searchText={filters.searchText} onChange={(searchText) => updateFilters({ searchText })} />
-          </div>
-        </div>
+        <PluginSearchBox searchText={filters.searchText} onChange={(searchText) => updateFilters({ searchText })} />
+        <PluginTabs activeFilter={filters.tab} counts={countPluginsByTab(items)} onChange={(tab) => updateFilters({ tab })} />
         <PluginCategoryChips categoryCounts={shownCategoryCounts} activeCategory={filters.category} onChange={(category) => updateFilters({ category })} />
       </div>
       {visibleItems.length === 0 ? (
