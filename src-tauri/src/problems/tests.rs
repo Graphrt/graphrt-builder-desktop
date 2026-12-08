@@ -295,6 +295,16 @@ fn plugin_error_kinds_get_their_own_explanation_and_keep_the_plugins_message() {
 
     let busy = plugin_step_failure(&fixture, &agent, "rate_limited", "slow down");
     assert_eq!(busy.title, "A service got too many requests");
+
+    // The plugin says the linked session ended: the sign-in advice, whatever the message says.
+    let logged_out = plugin_step_failure(&fixture, &agent, "session_logged_out", "WhatsApp Web session ended");
+    assert_eq!(logged_out.title, "A connected account was signed out");
+    assert_eq!(logged_out.fix_action.map(|action| action.kind), Some(ProblemActionKind::OpenConnections));
+
+    // The model provider says the account has no credit: point at the key and credit in Connections.
+    let no_credit = plugin_step_failure(&fixture, &agent, "model_quota", "quota exhausted: billing");
+    assert_eq!(no_credit.title, "The AI model did not answer");
+    assert_eq!(no_credit.fix_action.map(|action| action.kind), Some(ProblemActionKind::OpenConnections));
 }
 
 #[test]

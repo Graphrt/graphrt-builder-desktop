@@ -65,7 +65,9 @@ function toAnswerValue(field: ApprovalField, value: string | boolean | undefined
 
 /**
  * The answer the paused node expects: `{ action, values }` for a `human-input` form, and
- * `{ approvals: { [callId]: allowed } }` for a tool call (Allow → true, Decline → false).
+ * `{ approvals: { [callId]: allowed } }` for a tool call (Allow → true, Decline → false). A form answer also
+ * carries `outcome` (`approve` / `reject`) when the step's workflow says what the pressed button means; the
+ * outcome is read from the step's definition, never guessed from the button's id or title.
  *
  * @example
  * buildApprovalAnswer(approval, 'approve', { message: 'Hi' }) // { action: 'approve', values: { message: 'Hi' } }
@@ -73,7 +75,12 @@ function toAnswerValue(field: ApprovalField, value: string | boolean | undefined
  */
 export function buildApprovalAnswer(approval: PendingApproval, actionId: string, values: ApprovalValues): ApprovalAnswer {
   if (approval.kind === 'toolCall' && approval.toolCall) return { approvals: { [approval.toolCall.callId]: actionId === allowActionId } }
-  return { action: actionId, values: Object.fromEntries(approval.fields.map((field) => [field.name, toAnswerValue(field, values[field.name])])) }
+  const outcome = approval.actions.find((action) => action.id === actionId)?.outcome
+  return {
+    action: actionId,
+    values: Object.fromEntries(approval.fields.map((field) => [field.name, toAnswerValue(field, values[field.name])])),
+    ...(outcome ? { outcome } : {}),
+  }
 }
 
 /**

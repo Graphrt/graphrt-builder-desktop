@@ -43,11 +43,9 @@ const familyByKind: Readonly<Record<string, ErrorFamily>> = {
   auth_error: 'signInRejected',
   auth: 'signInRejected',
   model_auth: 'modelSignInRejected',
-  // Best-guess kinds for "out of credit" and "logged out"; graphrt does not send them yet (see docs/business-view.md).
+  // graphrt-llm's `Quota` and the plugin SDK's `session_logged_out` (graphrt#307), in the pinned graphrt.
   model_quota: 'outOfCredit',
-  insufficient_quota: 'outOfCredit',
-  quota_exceeded: 'outOfCredit',
-  session_logged_out: 'signInRejected',
+  session_logged_out: 'signedOut',
   api_error: 'serviceProblem',
   upstream_error: 'serviceProblem',
   http_status: 'serviceProblem',
@@ -90,6 +88,7 @@ const remedyByFamily: Readonly<Partial<Record<ErrorFamily, ErrorRemedy>>> = {
   permissionDenied: 'pluginSettings',
   notFound: 'pluginSettings',
   signInRejected: 'pluginSettings',
+  signedOut: 'pluginSettings',
   missingKey: 'connections',
   modelSignInRejected: 'connections',
   outOfCredit: 'connections',

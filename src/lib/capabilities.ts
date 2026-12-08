@@ -21,7 +21,10 @@ const allTabs: readonly CapabilityTab[] = [
   { key: 'connections', path: connectionsTabPath('models') },
 ]
 
-/** The tabs this host has: Studio has no knowledge bases yet. */
+/**
+ * The tabs this host has. The web host (Studio) leaves Knowledge out on purpose: `knowledgeBases` is false
+ * there until Studio gets knowledge bases (phase 2), so the page would have nothing to read or write.
+ */
 export function capabilityTabs(): CapabilityTab[] {
   return allTabs.filter((tab) => tab.key !== 'knowledge' || hostCan('knowledgeBases'))
 }

@@ -53,6 +53,41 @@ Shapes are in `src/api/teamActivityTypes.ts`; the UI drops entries it cannot rea
 `agent_edited`, `comment_added`, `member_joined`. `actor` is null for a schedule or the system.
 `Comment` = `{ id, author: { id, name }, text, createdAt, isMine }`; `isMine` is computed for the caller.
 
+### What an approval answer says: `outcome`
+
+`approval_answered` can say "approved" or "declined" only when it knows what the pressed button meant.
+For a tool call (Allow / Decline) the answer already is `{"approvals": {<call id>: bool}}`. For the
+buttons of an approval step (`human-input`) the workflow itself declares it, and Desktop copies it into the
+answer it sends to `resume_run`:
+
+```yaml
+# in the workflow, on the step's buttons (optional; graphrt ignores the key)
+actions:
+  - { id: send, title: Send, outcome: approve }
+  - { id: hold, title: Hold, outcome: reject }
+  - { id: later, title: Ask me later }      # no outcome: a choice, not a yes or a no
+```
+
+```jsonc
+// POST /rpc/resume_run  (the person pressed Send)
+{ "runId": "...", "nodeInputs": { "<resume key>": { "action": "send", "values": {}, "outcome": "approve" } } }
+```
+
+- `outcome` is `"approve"` or `"reject"` and sits next to `action` and `values` in the answer of a
+  `human-input` step. It is **absent** when the step does not declare one for that button (a free choice, a
+  form, a workflow written before this): the server then keeps `decision: "unknown"` as it does today. Any
+  other word is never sent.
+- It comes only from what the step's definition says (`outcome:` on the action). Desktop never guesses it
+  from a button's id or title (`approve`, `reject`, "Yes"...): a button called `approve` without the key has
+  no outcome.
+- Older servers ignore the extra key, and Desktop without Studio does nothing with it. graphrt ignores it too:
+  the step's branch is still chosen by `action`.
+- Desktop also writes it into the pause data it shows (`data.actions[].outcome`, in `get_run_review` and the
+  run's `pauseReasons`), so a reader of those sees the same meaning.
+- What a server needs to read it: in the `resume_run` handler, for each answer in `nodeInputs` that has an
+  `action`, read `outcome`; one `approve` gives `decision: "approved"`, one `reject` gives `"declined"`,
+  several answers in one call with both gives `"mixed"`, none given keeps `"unknown"`.
+
 Server side, what must be stored (nothing of this exists today, found in the audit):
 - who started a run (`runs.started_by`) and who answered each approval (`answered_by`), so the
   events above can name a person; a scheduled run has no actor;
@@ -79,7 +114,8 @@ kind (`error_type`) to a sentence. The English texts seen in the preview ("Gmail
 "WhatsApp was logged out", "OpenAI ran out of credit") are sample data of `pnpm dev`; the desktop
 never makes connection reminders yet. Text that graphrt or a plugin writes itself is quoted as it is.
 
-Mapped now as a best guess: `model_quota`, `insufficient_quota`, `quota_exceeded` ("the AI account is
-out of credit") and `session_logged_out` (a linked service signed out). To make them real, graphrt
-should send these as `error_type` for: a model provider answering "insufficient quota"/billing, and a
-plugin session that was logged out (WhatsApp Web). Until then such failures show the quoted message.
+graphrt now sends two exact kinds (graphrt#307, in the pinned revision): `model_quota` (the AI account
+behind the key has no credit left) and `session_logged_out` (a plugin's linked session ended, for
+example WhatsApp Web). `errorHelp.ts` explains both in every language (the guessed `insufficient_quota`
+and `quota_exceeded` are gone), and a failed run with either kind gets the matching problem card
+(`ProblemTexts`: "model did not answer, check key and credit" and "account was signed out").
