@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { pathsOfPageFiles } from '@/api/fileDrop'
 import { hostCan } from '@/host'
 import { messages } from '@/i18n'
@@ -17,14 +17,28 @@ export interface UseFileDropZoneOptions {
   onDrop: (items: DroppedItem[]) => void
   /** No highlight and no drops while true. */
   disabled?: boolean
+  /**
+   * The zone is the whole window: a drop anywhere on the page counts, not only over the element
+   * (desktop drops outside every other zone, and in the browser and Studio the whole document,
+   * so a file dropped beside the form is attached instead of opened by the browser).
+   */
+  coversWindow?: boolean
+}
+
+/** The parts of an HTML drag event the handlers use (React's and the DOM's both fit). */
+export interface DragEventLike {
+  dataTransfer: DataTransfer | null
+  relatedTarget: EventTarget | null
+  currentTarget: EventTarget | null
+  preventDefault: () => void
 }
 
 /** HTML drag and drop handlers for the browser preview and Studio (desktop drops come through the router). */
 export interface BrowserDropHandlers {
-  onDragEnter: (event: DragEvent<HTMLElement>) => void
-  onDragOver: (event: DragEvent<HTMLElement>) => void
-  onDragLeave: (event: DragEvent<HTMLElement>) => void
-  onDrop: (event: DragEvent<HTMLElement>) => void
+  onDragEnter: (event: DragEventLike) => void
+  onDragOver: (event: DragEventLike) => void
+  onDragLeave: (event: DragEventLike) => void
+  onDrop: (event: DragEventLike) => void
 }
 
 export interface FileDropZoneState {
@@ -36,7 +50,7 @@ export interface FileDropZoneState {
   browserDropHandlers: BrowserDropHandlers
 }
 
-function hasDraggedFiles(event: DragEvent<HTMLElement>): boolean {
+function hasDraggedFiles(event: DragEventLike): boolean {
   return Array.from(event.dataTransfer?.types ?? []).includes('Files')
 }
 
@@ -66,7 +80,7 @@ function browserDroppedItems(dataTransfer: DataTransfer): RawDroppedItem[] {
  * @example
  * const { zoneRef, dragState, browserDropHandlers } = useFileDropZone({ accept: { extensions: ['pdf'] }, onDrop: addFiles })
  */
-export function useFileDropZone({ accept, multiple = false, onDrop, disabled = false }: UseFileDropZoneOptions): FileDropZoneState {
+export function useFileDropZone({ accept, multiple = false, onDrop, disabled = false, coversWindow = false }: UseFileDropZoneOptions): FileDropZoneState {
   const router = useFileDropRouter()
   const zoneRef = useRef<HTMLDivElement>(null)
   const [dragState, setDragState] = useState<FileDragState>('idle')
@@ -102,8 +116,9 @@ export function useFileDropZone({ accept, multiple = false, onDrop, disabled = f
         setDragState(preview.rejection && preview.accepted.length === 0 ? 'refusing' : 'accepting')
       },
       onDrop: (paths) => handleDroppedItems(paths.map((path) => ({ path }))),
+      coversWindow,
     })
-  }, [router, disabled, handleDroppedItems])
+  }, [router, disabled, handleDroppedItems, coversWindow])
 
   /**
    * A drop in the page. Studio uploads the accepted files and hands their server paths on;
@@ -138,7 +153,7 @@ export function useFileDropZone({ accept, multiple = false, onDrop, disabled = f
       if (disabled || dropsComeFromWindow || !hasDraggedFiles(event)) return
       event.preventDefault()
       // The browser hides names until the drop, but the count is known: say why now.
-      const draggedCount = event.dataTransfer.items?.length ?? 0
+      const draggedCount = event.dataTransfer?.items?.length ?? 0
       const preview = checkDroppedItems(Array.from({ length: draggedCount }, () => ({ path: 'item' })), accept, multiple)
       const tooMany = !multiple && draggedCount > 1
       setRejection(tooMany ? preview.rejection : null)
@@ -147,22 +162,37 @@ export function useFileDropZone({ accept, multiple = false, onDrop, disabled = f
     onDragOver: (event) => {
       if (disabled || dropsComeFromWindow || !hasDraggedFiles(event)) return
       event.preventDefault()
-      event.dataTransfer.dropEffect = 'copy'
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
       setDragState((current) => (current === 'idle' ? 'accepting' : current))
     },
     onDragLeave: (event) => {
       if (dropsComeFromWindow) return
       const nextTarget = event.relatedTarget as Node | null
-      if (nextTarget && event.currentTarget.contains(nextTarget)) return
+      if (nextTarget && event.currentTarget instanceof Node && event.currentTarget.contains(nextTarget)) return
       if (dragState === 'refusing') setRejection(null)
       setDragState('idle')
     },
     onDrop: (event) => {
       if (disabled || dropsComeFromWindow) return
       event.preventDefault()
-      handleBrowserDrop(event.dataTransfer)
+      if (event.dataTransfer) handleBrowserDrop(event.dataTransfer)
     },
   }
+
+  // A zone that takes a drop anywhere listens on the document (the page's own handlers cover
+  // only the element), and also keeps the browser from opening a file dropped beside the form.
+  const windowHandlers = useRef(browserDropHandlers)
+  windowHandlers.current = browserDropHandlers
+  useEffect(() => {
+    if (!coversWindow || dropsComeFromWindow || disabled) return
+    const listen = (type: 'dragenter' | 'dragover' | 'dragleave' | 'drop', key: keyof BrowserDropHandlers) => {
+      const listener = (event: Event) => windowHandlers.current[key](event as unknown as DragEventLike)
+      document.addEventListener(type, listener)
+      return () => document.removeEventListener(type, listener)
+    }
+    const stops = [listen('dragenter', 'onDragEnter'), listen('dragover', 'onDragOver'), listen('dragleave', 'onDragLeave'), listen('drop', 'onDrop')]
+    return () => stops.forEach((stop) => stop())
+  }, [coversWindow, dropsComeFromWindow, disabled])
 
   return { zoneRef, dragState, rejection, clearRejection: () => setRejection(null), browserDropHandlers }
 }

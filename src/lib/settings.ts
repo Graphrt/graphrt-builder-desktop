@@ -157,12 +157,18 @@ export function describeLocalCliUsageNote(provider: LocalCliProvider): string {
   return t.usageNote(shortName, planText)
 }
 
+/** Id of the Graphrt Credit router model (`AUTO_MODEL` in `src-tauri/src/graphrt_credit/mod.rs`); routing and billing use this id, so it never changes. */
+export const graphrtAutoModelName = 'graphrt-auto'
+
+/** What people read for {@link graphrtAutoModelName}: a display label only, a brand name that is not translated. */
+export const graphrtAutoModelLabel = 'Graphrt Router Model'
+
 /**
  * The small model the backend recommends per key-based provider (`RECOMMENDED_MODELS` in
  * `src-tauri/src/credentials.rs`). Ollama has none: its models depend on what is pulled locally.
  */
 export const recommendedModels: ModelChoice[] = [
-  { provider: 'graphrt', name: 'graphrt-auto' },
+  { provider: 'graphrt', name: graphrtAutoModelName },
   { provider: 'openai', name: 'gpt-4o-mini' },
   { provider: 'anthropic', name: 'claude-haiku-5-5' },
   { provider: 'gemini', name: 'gemini-3.8-flash' },

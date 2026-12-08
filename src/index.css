@@ -23,6 +23,7 @@
   --color-line-heavy: #D4D4D8;
 
   --color-teal: #2DD4BF;         /* brand accent dot */
+  --color-on-teal: #06201B;      /* text on a teal fill (Build agent) */
   --color-brand: #0E7C66;        /* links, selected outlines */
   --color-brand-strong: #0A5C4C;
   --color-brand-soft: #E6F2EF;
@@ -126,6 +127,7 @@
   --color-line-strong: #3F3F46;
   --color-line-heavy: #52525B;
 
+  --color-on-teal: #06201B;
   --color-brand: #3CCBAE;
   --color-brand-strong: #6EE0C8;
   --color-brand-soft: #12362F;

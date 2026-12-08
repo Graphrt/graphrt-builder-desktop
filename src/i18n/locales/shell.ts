@@ -45,6 +45,7 @@ export const shell = defineMessages(
     fileDrop: {
       dropToAdd: 'Drop to add',
       cannotBeAdded: 'This cannot be added here',
+      dismiss: 'Dismiss',
       dragHereOr: (item: string) => `Drag ${item} here or`,
       dropLabel: (item: string) => `Drop ${item}`,
       aFile: 'a file',
@@ -104,6 +105,7 @@ export const shell = defineMessages(
     fileDrop: {
       dropToAdd: 'Lepas untuk menambahkan',
       cannotBeAdded: 'Ini tidak bisa ditambahkan di sini',
+      dismiss: 'Tutup',
       dragHereOr: (item) => `Tarik ${item} ke sini atau`,
       dropLabel: (item) => `Lepas ${item}`,
       aFile: 'file',

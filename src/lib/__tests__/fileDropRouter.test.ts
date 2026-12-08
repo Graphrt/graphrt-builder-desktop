@@ -39,6 +39,14 @@ describe('findZoneAt', () => {
     expect(findZoneAt([outer, inner], { x: 500, y: 10 })).toBeNull()
   })
 
+  it('gives a window-wide zone every point that no other zone has, and never takes a point from a smaller one', () => {
+    const page: DropZoneRegistration = { getElement: () => null, onHoverChange: () => {}, onDrop: () => {}, coversWindow: true }
+    const form = zoneAt(50, 50, 100, 100).zone
+    expect(findZoneAt([page, form], { x: 75, y: 75 })).toBe(form)
+    expect(findZoneAt([page, form], { x: 900, y: 900 })).toBe(page)
+    expect(findZoneAt([form], { x: 900, y: 900 })).toBeNull()
+  })
+
   it('skips zones that are detached or not laid out', () => {
     const { zone: detached, element } = zoneAt(0, 0, 100, 100)
     element.remove()

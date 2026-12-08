@@ -449,7 +449,7 @@ export function isSampleWorkflowSecretConfigured(name: string): boolean {
 
 /** What each provider's model list looks like, for the browser preview. */
 const sampleModelIdsByProvider: Record<ModelProvider, AvailableModel[]> = {
-  graphrt: [{ id: 'graphrt-auto', displayName: 'Graphrt Credit (the router picks the model)' }],
+  graphrt: [{ id: 'graphrt-auto', displayName: 'Graphrt Router Model' }],
   openai: listedModels(['gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini', 'o3-mini']),
   anthropic: listedModels(['claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5']),
   gemini: listedModels(['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-pro-latest']),
