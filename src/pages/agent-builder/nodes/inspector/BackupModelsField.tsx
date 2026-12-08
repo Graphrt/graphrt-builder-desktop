@@ -1,6 +1,7 @@
 import { useId } from 'react'
 import type { ModelChoice } from '@/api/types'
-import { Icon } from '@/components/ui'
+import { toModelSelectGroups } from '@/components/modelSelectGroups'
+import { Icon, Select } from '@/components/ui'
 import type { ModelOptionGroup } from '@/lib/modelChoices'
 import { describeModelName, modelChoiceKey } from '@/lib/modelChoices'
 import { modelProviderNames } from '@/lib/settings'
@@ -87,18 +88,15 @@ export function BackupModelsField({ path, model, groups }: BackupModelsFieldProp
         </ol>
       )}
       {offered.length > 0 ? (
-        <select id={addId} value="" disabled={readOnly} onChange={(event) => add(event.target.value)} className={`${inputClassName} cursor-pointer`}>
-          <option value="">{backups.length > 0 ? t.addAnotherBackupModel : t.addABackupModel}</option>
-          {offered.map((group) => (
-            <optgroup key={group.provider} label={group.label}>
-              {group.choices.map((choice) => (
-                <option key={modelChoiceKey(choice)} value={modelChoiceKey(choice)}>
-                  {choice.provider} · {describeModelName(choice)}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
+        <Select
+          id={addId}
+          value=""
+          disabled={readOnly}
+          onChange={add}
+          placeholder={backups.length > 0 ? t.addAnotherBackupModel : t.addABackupModel}
+          groups={toModelSelectGroups(offered)}
+          className={`${inputClassName} cursor-pointer`}
+        />
       ) : (
         backups.length === 0 && <p className={hintClassName}>{t.connectAnotherServiceForBackups}</p>
       )}

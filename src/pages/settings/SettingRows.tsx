@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react'
-import { joinClassNames } from '@/components/ui'
+import { joinClassNames, Select, type SelectGroup } from '@/components/ui'
 
 const rowClassNames = 'flex items-center justify-between gap-4 py-3.5'
 const rowDividerClassNames = 'border-b border-chip'
 
 /** Select box shared by every settings row (36px, 9px radius, light border). */
 export const settingsSelectClassNames =
-  'h-9 rounded-[9px] border border-line-strong bg-surface px-2.5 font-sans text-[14px] font-normal text-ink'
+  'h-9 w-[340px] max-w-[60%] shrink-0 rounded-[9px] border border-line-strong bg-surface px-2.5 font-sans text-[14px] font-normal text-ink'
 
 /** Small white bordered button used inside settings rows (Show in Finder, Export…). */
 export const settingsButtonClassNames =
@@ -51,31 +51,32 @@ interface SelectRowProps<OptionValue extends string> {
   description?: string
   value: OptionValue
   options: readonly OptionValue[]
+  /** Grouped choices with logos instead of the plain `options` (the value is then each option's own value). */
+  groups?: SelectGroup[]
   onSelect: (value: OptionValue) => void
   hasDivider?: boolean
 }
 
-/** A label row with a native select on the right. */
+/** A label row with a `Select` on the right. */
 export function SelectRow<OptionValue extends string>({
   title,
   description,
   value,
   options,
+  groups,
   onSelect,
   hasDivider = true,
 }: SelectRowProps<OptionValue>) {
   return (
     <label className={joinClassNames(rowClassNames, hasDivider && rowDividerClassNames)}>
       <RowText title={title} description={description} />
-      <select
+      <Select
         value={value}
-        onChange={(event) => onSelect(options.find((option) => option === event.target.value) ?? value)}
+        onChange={(chosen) => onSelect(options.find((option) => option === chosen) ?? value)}
+        options={groups ? undefined : options.map((option) => ({ value: option, label: option }))}
+        groups={groups}
         className={settingsSelectClassNames}
-      >
-        {options.map((option) => (
-          <option key={option}>{option}</option>
-        ))}
-      </select>
+      />
     </label>
   )
 }

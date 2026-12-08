@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { listChains } from '@/api/chains'
 import { resetSampleChains } from '@/api/sampleBackend/chains'
 import { ChainPage } from '../ChainPage'
+import { chooseOption } from '@/test/selectUtils'
 
 function renderChainPage() {
   return render(
@@ -26,7 +27,7 @@ describe('ChainPage', () => {
     expect(screen.getByText('Starts when Maps leads to WhatsApp runs')).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 2, name: 'Pass data to Lead tracker' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'If it succeeded · places → leads' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('combobox', { name: 'Value for leads' })).toHaveValue('output:places')
+    expect(screen.getByRole('combobox', { name: 'Value for leads' })).toHaveAttribute('data-value', 'output:places')
     expect(screen.getByRole('textbox', { name: 'Text for source' })).toHaveValue('Google Maps outreach')
   })
 
@@ -34,7 +35,7 @@ describe('ChainPage', () => {
     await renderLoadedChainPage()
     fireEvent.click(screen.getByRole('button', { name: 'Always · new_rows → items' }))
     expect(screen.getByRole('heading', { level: 2, name: 'Pass data to Sales recap to Telegram' })).toBeInTheDocument()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Run Sales recap to Telegram' }), { target: { value: 'on_success' } })
+    await chooseOption(screen.getByRole('combobox', { name: 'Run Sales recap to Telegram' }), 'on_success')
     expect(screen.getByRole('button', { name: 'If it succeeded · new_rows → items' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Save link' }))
@@ -61,7 +62,7 @@ describe('ChainPage', () => {
 
   it('adds and removes agents', async () => {
     await renderLoadedChainPage()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Agent to add' }), { target: { value: 'translate-bahasa' } })
+    await chooseOption(screen.getByRole('combobox', { name: 'Agent to add' }), 'translate-bahasa')
     fireEvent.click(screen.getByRole('button', { name: 'Add agent' }))
     await screen.findByRole('heading', { level: 2, name: 'Pass data to Translate to Bahasa' })
     expect((await listChains())[0].steps.map((step) => step.agentId)).toEqual(['maps-leads', 'lead-tracker', 'sales-recap', 'translate-bahasa'])

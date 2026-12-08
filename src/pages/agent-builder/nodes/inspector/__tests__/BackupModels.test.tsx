@@ -4,6 +4,8 @@ import { resetSampleAgentGraphs } from '@/api/sampleBackend/agentGraph'
 import { resetSampleAgents } from '@/api/sampleBackend/agents'
 import { resetSampleCredentials } from '@/api/sampleBackend/credentials'
 import { addFixtureNodes, currentNode, harness, renderInspector } from './inspectorTestHarness'
+import { chooseOption, optionGroups, optionValues } from '@/test/selectUtils'
+import userEvent from '@testing-library/user-event'
 
 /** “Backup models” under a model step's model: `model.fallbacks`, in order. */
 describe('Backup models', () => {
@@ -20,14 +22,12 @@ describe('Backup models', () => {
     await renderInspector('write_message')
     const add = await screen.findByRole('combobox', { name: 'Backup models' })
     // The main model's own service is not offered: it would go down with it.
-    const offered = within(add).getAllByRole('option').map((option) => option.textContent)
-    expect(offered.some((text) => text?.startsWith('openai'))).toBe(false)
-    const anthropic = within(add).getAllByRole('option').find((option) => option.textContent?.startsWith('anthropic'))!
-    fireEvent.change(add, { target: { value: (anthropic as HTMLOptionElement).value } })
-    const gemini = within(screen.getByRole('combobox', { name: 'Backup models' }))
-      .getAllByRole('option')
-      .find((option) => option.textContent?.startsWith('gemini'))!
-    fireEvent.change(screen.getByRole('combobox', { name: 'Backup models' }), { target: { value: (gemini as HTMLOptionElement).value } })
+    const groups = await optionGroups(userEvent.setup(), add)
+    expect(groups.map((group) => group.label)).not.toContain('OpenAI')
+    expect(groups.map((group) => group.label)).toEqual(expect.arrayContaining(['Anthropic', 'Google Gemini']))
+    await chooseOption(add, (await optionValues(add)).find((value) => value.startsWith('anthropic:'))!)
+    const addAnother = screen.getByRole('combobox', { name: 'Backup models' })
+    await chooseOption(addAnother, (await optionValues(addAnother)).find((value) => value.startsWith('gemini:'))!)
 
     const providers = () => (currentNode('write_message').config.model as { fallbacks?: Array<{ provider: string }> }).fallbacks?.map((entry) => entry.provider)
     expect(providers()).toEqual(['anthropic', 'gemini'])

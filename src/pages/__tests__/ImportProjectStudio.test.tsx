@@ -3,6 +3,8 @@ import { MemoryRouter } from 'react-router-dom'
 import type { GithubAppRepositories, GithubAppStatus, GithubCloneOutcome, ProjectSummary } from '@/api/projectTypes'
 import { setHostKindForTests } from '@/host'
 import { ImportProjectPage } from '../ImportProjectPage'
+import { chooseOption, optionLabels } from '@/test/selectUtils'
+import userEvent from '@testing-library/user-event'
 
 /**
  * Import a project in Graphrt Studio: no folder to pick, so the first step is an uploaded zip or
@@ -286,11 +288,11 @@ describe('Import in Graphrt Studio', () => {
       fireEvent.click(await screen.findByRole('radio', { name: /Private repository/ }))
       expect(await screen.findByText('Connected to GitHub: acme')).toBeInTheDocument()
       const choose = await screen.findByRole('combobox', { name: 'Repository' })
-      expect(within(choose).getByRole('option', { name: 'acme/corner-shop (private)' })).toBeInTheDocument()
+      expect(await optionLabels(userEvent.setup(), choose)).toContain('acme/corner-shop (private)')
       expect(screen.getByRole('button', { name: 'Get the project' })).toBeDisabled()
 
       outcome = { status: 'failed', reason: 'not_found', detail: null }
-      fireEvent.change(choose, { target: { value: 'acme/corner-shop' } })
+      await chooseOption(choose, 'acme/corner-shop')
       fireEvent.click(screen.getByRole('button', { name: 'Get the project' }))
       expect(await screen.findByText('This repository is not shared with Graphrt')).toBeInTheDocument()
       expect(calls.find((call) => call.command === 'download_github_app_project')?.args).toEqual({ repository: 'acme/corner-shop', branch: null, subfolder: null })

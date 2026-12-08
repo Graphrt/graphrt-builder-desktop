@@ -1,4 +1,4 @@
-import { StrokeIcon } from '@/components/ui'
+import { StrokeIcon, Select } from '@/components/ui'
 import type { AgentStepInfo, ChainInputMapping, ChainStep } from '@/api/chainTypes'
 import { failurePolicyOptions, listStepInputNames, runConditionOptions, setStepInputMapping } from './chainEditing'
 import { messages } from '@/i18n'
@@ -39,16 +39,18 @@ function InputBindingRow({ inputName, mapping, previousAgent, onChange }: InputB
       <StrokeIcon size={14} className="shrink-0 text-muted">
         <path d="M19 12H5M11 6l-6 6 6 6" />
       </StrokeIcon>
-      <select aria-label={messages().team.valueForInputname(inputName)} value={choice} onChange={(event) => onChange(buildMapping(inputName, event.target.value))} className={`${compactControlClassNames} px-2`}>
-        {previousOutputs.map((outputKey) => (
-          <option key={outputKey} value={`${outputChoicePrefix}${outputKey}`}>
-            {outputKey} {messages().team.from}{' '}{previousAgent?.name}
-          </option>
-        ))}
-        {missingOutput && <option value={`${outputChoicePrefix}${missingOutput}`}>{missingOutput} {messages().team.noLongerGiven}</option>}
-        <option value={constantChoice}>{messages().team.typeAValue}</option>
-        <option value={emptyChoice}>{messages().team.leaveEmpty}</option>
-      </select>
+      <Select
+        ariaLabel={messages().team.valueForInputname(inputName)}
+        value={choice}
+        onChange={(next) => onChange(buildMapping(inputName, next))}
+        options={[
+          ...previousOutputs.map((outputKey) => ({ value: `${outputChoicePrefix}${outputKey}`, label: `${outputKey} ${messages().team.from} ${previousAgent?.name}` })),
+          ...(missingOutput ? [{ value: `${outputChoicePrefix}${missingOutput}`, label: `${missingOutput} ${messages().team.noLongerGiven}` }] : []),
+          { value: constantChoice, label: messages().team.typeAValue },
+          { value: emptyChoice, label: messages().team.leaveEmpty },
+        ]}
+        className={`${compactControlClassNames} px-2.5`}
+      />
       {mapping?.source.kind === 'constant' && (
         <input
           aria-label={messages().team.textForInputname(inputName)}
@@ -108,24 +110,22 @@ export function LinkSettingsPanel({ step, linkNumber, targetAgent, previousAgent
 
       <label className="flex flex-col gap-1.5">
         <span className={fieldLabelClassNames}>{messages().team.run}{' '}{targetAgentName}</span>
-        <select value={step.runCondition} onChange={(event) => onChange({ ...step, runCondition: event.target.value as ChainStep['runCondition'] })} className={selectClassNames}>
-          {runConditionOptions.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label(previousAgentName)}
-            </option>
-          ))}
-        </select>
+        <Select
+          value={step.runCondition}
+          onChange={(runCondition) => onChange({ ...step, runCondition: runCondition as ChainStep['runCondition'] })}
+          options={runConditionOptions.map((option) => ({ value: option.value, label: option.label(previousAgentName) }))}
+          className={selectClassNames}
+        />
       </label>
 
       <label className="flex flex-col gap-1.5">
         <span className={fieldLabelClassNames}>{messages().team.if}{' '}{targetAgentName} {messages().team.fails}</span>
-        <select value={step.onFailure} onChange={(event) => onChange({ ...step, onFailure: event.target.value as ChainStep['onFailure'] })} className={selectClassNames}>
-          {failurePolicyOptions.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+        <Select
+          value={step.onFailure}
+          onChange={(onFailure) => onChange({ ...step, onFailure: onFailure as ChainStep['onFailure'] })}
+          options={failurePolicyOptions.map((option) => ({ value: option.value, label: option.label }))}
+          className={selectClassNames}
+        />
       </label>
 
       <button

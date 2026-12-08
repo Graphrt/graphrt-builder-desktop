@@ -17,7 +17,7 @@ import {
 import type { AgentCollab, CollabRole, CollabStatus, CollabWorkspace, CollabWorkspaceDetail, InvitePreview } from '@/api/collabTypes'
 import { hasRealBackend } from '@/api/client'
 import type { Agent } from '@/api/types'
-import { Badge, Button, Icon, joinClassNames, popupBorderClassNames } from '@/components/ui'
+import { Badge, Button, Icon, joinClassNames, popupBorderClassNames, Select } from '@/components/ui'
 import { notifyAgentsChanged } from '@/hooks/useAgents'
 import { messages, useT } from '@/i18n'
 import { describeError } from '@/lib/agentDisplay'
@@ -190,18 +190,12 @@ function ShareDialog({ agent, state, onClose, onChanged }: ShareDialogProps) {
           <div className="flex flex-col gap-2">
             <label className="flex flex-col gap-1 text-[13px] font-medium">
               {t.chooseTeam}
-              <select
+              <Select
                 value={teamId}
-                onChange={(event) => setTeamId(event.target.value)}
-                className="h-9 rounded-[9px] border border-line-strong bg-surface px-2.5 text-[14px]"
-              >
-                {teams.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.name}
-                  </option>
-                ))}
-                {mayCreate && <option value="">{t.newTeam}</option>}
-              </select>
+                onChange={setTeamId}
+                options={[...teams.map((option) => ({ value: option.id, label: option.name })), ...(mayCreate ? [{ value: '', label: t.newTeam }] : [])]}
+                className="h-9"
+              />
             </label>
             {teamId === '' && mayCreate && (
               <div className="flex gap-2">
@@ -246,15 +240,16 @@ function ShareDialog({ agent, state, onClose, onChanged }: ShareDialogProps) {
               <div className="flex flex-col gap-2">
                 <span className="text-[14px] font-semibold">{t.invite}</span>
                 <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    aria-label={t.invite}
+                  <Select
+                    ariaLabel={t.invite}
                     value={inviteRole}
-                    onChange={(event) => setInviteRole(event.target.value as 'viewer' | 'operator')}
-                    className="h-9 rounded-[9px] border border-line-strong bg-surface px-2.5 text-[14px]"
-                  >
-                    <option value="operator">{t.inviteToEdit}</option>
-                    <option value="viewer">{t.inviteToView}</option>
-                  </select>
+                    onChange={(role) => setInviteRole(role === 'viewer' ? 'viewer' : 'operator')}
+                    options={[
+                      { value: 'operator', label: t.inviteToEdit },
+                      { value: 'viewer', label: t.inviteToView },
+                    ]}
+                    className="h-9 w-auto min-w-40"
+                  />
                   <Button
                     size="sm"
                     variant="secondary"

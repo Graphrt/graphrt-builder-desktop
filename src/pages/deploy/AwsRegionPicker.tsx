@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { openDeployLink } from '@/api/deploy'
 import { awsRegionLabel, awsRegions, nearestAwsRegion } from './aws'
 import { messages } from '@/i18n'
+import { Select } from '@/components/ui'
 
 const selectClassName = 'h-10 w-full rounded-[9px] border border-line-strong bg-surface px-3 text-[14px] text-ink disabled:opacity-60'
 
@@ -26,13 +27,7 @@ export function AwsRegionPicker({ current, isLocked, onChange }: AwsRegionPicker
     <div className="flex flex-col gap-2">
       <label className="flex flex-col gap-1.5 text-[13px] text-body">
         {words.regionLabel}
-        <select aria-label={words.regionLabel} value={region} onChange={(event) => setRegion(event.target.value)} disabled={isLocked} className={selectClassName}>
-          {options.map((option) => (
-            <option key={option} value={option}>
-              {awsRegionLabel(option)}
-            </option>
-          ))}
-        </select>
+        <Select ariaLabel={words.regionLabel} value={region} onChange={setRegion} disabled={isLocked} options={options.map((option) => ({ value: option, label: awsRegionLabel(option) }))} className={selectClassName} />
         <span className="text-[12px] text-muted">{words.regionHint}</span>
       </label>
       {!isLocked && (

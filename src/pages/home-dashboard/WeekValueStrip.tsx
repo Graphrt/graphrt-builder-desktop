@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Skeleton } from '@/components/ui'
+import { Skeleton, Select } from '@/components/ui'
 import type { Run } from '@/api/types'
 import { HomeSectionHeader } from './HomeSectionHeader'
 import { buildWeekValue, formatSavedTime, minutesPerRunChoices, readMinutesPerRun, saveMinutesPerRun } from './weekValue'
@@ -52,22 +52,17 @@ export function WeekValueStrip({ runs, loadError }: WeekValueStripProps) {
               note={
                 <label className="flex items-center gap-1">
                   <span className="truncate">{t.weekMinutesPerRun}</span>
-                  <select
-                    aria-label={t.weekMinutesPerRunLabel}
-                    value={minutesPerRun}
-                    onChange={(event) => {
-                      const minutes = Number(event.target.value)
+                  <Select
+                    ariaLabel={t.weekMinutesPerRunLabel}
+                    value={String(minutesPerRun)}
+                    onChange={(chosen) => {
+                      const minutes = Number(chosen)
                       setMinutesPerRun(minutes)
                       saveMinutesPerRun(minutes)
                     }}
-                    className="rounded-md border border-line bg-surface px-1 py-0.5 text-[13px] text-ink"
-                  >
-                    {minutesPerRunChoices.map((minutes) => (
-                      <option key={minutes} value={minutes}>
-                        {t.weekMinutesChoice(minutes)}
-                      </option>
-                    ))}
-                  </select>
+                    options={minutesPerRunChoices.map((minutes) => ({ value: String(minutes), label: t.weekMinutesChoice(minutes) }))}
+                    className="h-7 w-auto rounded-md border-line px-2 text-[13px]"
+                  />
                 </label>
               }
             />

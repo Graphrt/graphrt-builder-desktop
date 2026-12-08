@@ -5,6 +5,7 @@ import { resetSampleAppSettings, sampleAppSettingsBackend } from '@/api/sampleBa
 import { resetSampleScheduleRules, sampleScheduleRulesBackend } from '@/api/sampleBackend/scheduleRules'
 import { resetSampleTriggers, sampleTriggersBackend } from '@/api/sampleBackend/triggers'
 import { SchedulerPage } from '../SchedulerPage'
+import { chooseOption } from '@/test/selectUtils'
 
 function renderSchedulerPage() {
   return render(
@@ -106,8 +107,8 @@ describe('SchedulerPage', () => {
     renderSchedulerPage()
     const concurrencySelect = screen.getByRole('combobox', { name: 'Agents running at the same time' })
     await vi.waitFor(() => expect(concurrencySelect).toBeEnabled())
-    expect(concurrencySelect).toHaveValue('2')
-    fireEvent.change(concurrencySelect, { target: { value: '4' } })
+    expect(concurrencySelect).toHaveAttribute('data-value', '2')
+    await chooseOption(concurrencySelect, '4')
     await vi.waitFor(() => expect(updateRulesSpy).toHaveBeenCalledWith({ maxConcurrentRuns: 4 }))
     expect(await sampleScheduleRulesBackend.getScheduleRules()).toEqual({ maxConcurrentRuns: 4 })
   })
@@ -117,7 +118,7 @@ describe('SchedulerPage', () => {
     renderSchedulerPage()
     const missedRunSelect = screen.getByRole('combobox', { name: 'If the computer was asleep' })
     await vi.waitFor(() => expect(missedRunSelect).toBeEnabled())
-    fireEvent.change(missedRunSelect, { target: { value: 'Skip the missed run' } })
+    await chooseOption(missedRunSelect, 'Skip the missed run')
     await vi.waitFor(() => expect(updateSettingsSpy).toHaveBeenCalledWith(expect.objectContaining({ missedRunDefaultPolicy: 'skip' })))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Keep the computer awake while an agent runs' }))
     await vi.waitFor(() =>
@@ -130,9 +131,9 @@ describe('SchedulerPage', () => {
     renderSchedulerPage()
     const concurrencySelect = screen.getByRole('combobox', { name: 'Agents running at the same time' })
     await vi.waitFor(() => expect(concurrencySelect).toBeEnabled())
-    fireEvent.change(concurrencySelect, { target: { value: '1' } })
+    await chooseOption(concurrencySelect, '1')
     expect(await screen.findByRole('alert')).toHaveTextContent('Disk is full')
-    expect(concurrencySelect).toHaveValue('2')
+    expect(concurrencySelect).toHaveAttribute('data-value', '2')
   })
 
   it('switches to the list view', () => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { resetSampleAgents } from '@/api/sampleBackend/agents'
@@ -6,6 +6,7 @@ import { getAgentDeployment } from '@/api/deploy'
 import { resetSampleDeploy, setSampleCliStatus, setSampleCompatibility, setSampleGoesWith, setSampleImageNeeds, setSampleToolsKnowCloudRun, setSampleToolsKnowOnlineFeatures } from '@/api/sampleBackend/deploy'
 import { agentRoutePatterns, routePaths, sampleAgentId } from '@/routes'
 import { PutOnlinePage } from '../PutOnlinePage'
+import { pickOption, optionLabels } from '@/test/selectUtils'
 
 function CurrentLocation() {
   const location = useLocation()
@@ -77,7 +78,7 @@ describe('PutOnlinePage', () => {
     expect(putOnline).toBeDisabled()
     await userEvent.click(screen.getByRole('button', { name: 'Allow download' }))
     await screen.findByText('Saves money')
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Server location' }), 'asia')
+    await pickOption(userEvent.setup(), screen.getByRole('combobox', { name: 'Server location' }), 'asia')
     await userEvent.click(screen.getByRole('checkbox', { name: 'I understand Fly.io bills me for this' }))
     await screen.findByRole('button', { name: 'Put it online' })
     expect(screen.getByRole('button', { name: 'Put it online' })).toBeEnabled()
@@ -269,12 +270,12 @@ describe('PutOnlinePage', () => {
     expect(await screen.findByRole('heading', { name: 'Review' })).toBeInTheDocument()
     expect(screen.getByText('Google Cloud project and region')).toBeInTheDocument()
     const project = await screen.findByLabelText('Project')
-    await screen.findByRole('option', { name: /Acme agents \(acme-agents\) · Billing on/ })
-    expect(project).toHaveValue('acme-agents')
-    expect(screen.getByLabelText('Region')).toHaveValue('asia-southeast2')
+    await waitFor(async () => expect(await optionLabels(userEvent.setup(), project)).toContain('Acme agents (acme-agents)'))
+    expect(project).toHaveAttribute('data-value', 'acme-agents')
+    expect(screen.getByLabelText('Region')).toHaveAttribute('data-value', 'asia-southeast2')
     expect(screen.queryByRole('combobox', { name: 'Server location' })).not.toBeInTheDocument()
 
-    await userEvent.selectOptions(project, 'acme-sandbox-2')
+    await pickOption(userEvent.setup(), project, 'acme-sandbox-2')
     expect(screen.getByText(/needs a billing account on acme-sandbox-2/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Turn on billing' })).toBeInTheDocument()
     expect(screen.getByText('Pick a project with billing to continue')).toBeInTheDocument()
@@ -283,8 +284,8 @@ describe('PutOnlinePage', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'I understand Google Cloud bills me for this' }))
     expect(screen.getByRole('button', { name: 'Put it online' })).toBeDisabled()
 
-    await userEvent.selectOptions(project, 'acme-agents')
-    await userEvent.selectOptions(screen.getByLabelText('Region'), 'asia-southeast1')
+    await pickOption(userEvent.setup(), project, 'acme-agents')
+    await pickOption(userEvent.setup(), screen.getByLabelText('Region'), 'asia-southeast1')
     expect(screen.getByRole('button', { name: 'Put it online' })).toBeEnabled()
     await userEvent.click(screen.getByRole('button', { name: 'Put it online' }))
     expect(await screen.findByRole('heading', { level: 2, name: /is online$/ }, { timeout: 5000 })).toBeInTheDocument()
@@ -322,14 +323,14 @@ describe('PutOnlinePage', () => {
 
     expect(await screen.findByRole('heading', { name: 'Review' })).toBeInTheDocument()
     expect(screen.getByText('AWS region')).toBeInTheDocument()
-    expect(screen.getByLabelText('Region')).toHaveValue('ap-southeast-3')
+    expect(screen.getByLabelText('Region')).toHaveAttribute('data-value', 'ap-southeast-3')
     expect(screen.queryByText('Always ready')).not.toBeInTheDocument()
     expect(screen.getByText(/nothing runs, or is billed/)).toBeInTheDocument()
     expect(screen.queryByText('Follow it from your phone')).not.toBeInTheDocument()
     expect(screen.getByText(/agents on AWS get with a later app update/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Allow download' }))
     await screen.findByText('Saves money')
-    await userEvent.selectOptions(screen.getByLabelText('Region'), 'ap-southeast-1')
+    await pickOption(userEvent.setup(), screen.getByLabelText('Region'), 'ap-southeast-1')
     await userEvent.click(screen.getByRole('checkbox', { name: 'I understand AWS bills me for this' }))
     await userEvent.click(screen.getByRole('button', { name: 'Put it online' }))
     expect(await screen.findByRole('heading', { level: 2, name: /is online$/ }, { timeout: 5000 })).toBeInTheDocument()

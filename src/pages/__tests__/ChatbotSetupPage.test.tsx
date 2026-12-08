@@ -8,6 +8,7 @@ import { resetSampleDeploy, seedSampleDeployment } from '@/api/sampleBackend/dep
 import { resetSampleKnowledge } from '@/api/sampleBackend/knowledge'
 import { resetSampleTrustedHosts } from '@/api/sampleBackend/trustedHosts'
 import { ChatbotSetupPage } from '../ChatbotSetupPage'
+import { chooseOption } from '@/test/selectUtils'
 
 function renderChatbotSetup() {
   return render(
@@ -89,7 +90,7 @@ describe('ChatbotSetupPage', () => {
     const nameField = await screen.findByLabelText('Name customers see')
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
     fireEvent.change(nameField, { target: { value: 'Admin Dapur' } })
-    fireEvent.change(screen.getByLabelText('Tone'), { target: { value: 'Formal' } })
+    await chooseOption(screen.getByLabelText('Tone'), 'Formal')
     fireEvent.click(screen.getByLabelText('The customer sounds upset'))
     fireEvent.click(screen.getByRole('checkbox', { name: /WhatsApp/ }))
     await act(async () => {
@@ -118,7 +119,7 @@ describe('ChatbotSetupPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add a knowledge base' }))
     // The picker sits inside the setup form: a form inside it made "Use it" submit the setup instead.
     expect(document.querySelectorAll('form form')).toHaveLength(0)
-    fireEvent.change(screen.getByLabelText('Knowledge base'), { target: { value: 'past-orders' } })
+    await chooseOption(screen.getByLabelText('Knowledge base'), 'past-orders')
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Use it' }))
     })

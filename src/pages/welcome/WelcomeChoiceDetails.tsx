@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from 'react'
-import { Icon, StatusDot } from '@/components/ui'
+import { Icon, StatusDot, ModelProviderLogo, Select } from '@/components/ui'
 import { getCredentialStoreName } from '@/lib/platform'
 import { LockIcon } from '../agent-builder/LockIcon'
 import { apiKeyProviderOptions, type ApiKeyProvider } from './welcomeSetup'
@@ -83,13 +83,13 @@ export function ApiKeyFields({ provider, apiKey, check, onProviderChange, onApiK
       <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <label className="flex flex-col gap-1.5">
           <span className="text-[13px] font-medium text-ink-2">{t.whichCompany}</span>
-          <select aria-label={t.providerLabel} value={provider} onChange={(event) => onProviderChange(event.target.value as ApiKeyProvider)} className={`${fieldClassNames} px-2.5`}>
-            {apiKeyProviderOptions.map((option) => (
-              <option key={option.provider} value={option.provider}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+          <Select
+            ariaLabel={t.providerLabel}
+            value={provider}
+            onChange={(chosen) => onProviderChange(chosen as ApiKeyProvider)}
+            options={apiKeyProviderOptions.map((option) => ({ value: option.provider, label: option.label, icon: <ModelProviderLogo provider={option.provider} /> }))}
+            className={`${fieldClassNames} px-2.5`}
+          />
         </label>
         <label className="flex flex-col gap-1.5">
           <span className="text-[13px] font-medium text-ink-2">{t.apiKey}</span>

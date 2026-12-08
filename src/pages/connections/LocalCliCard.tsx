@@ -3,7 +3,7 @@ import { checkLocalCli, listProviderStatuses, setDefaultModel, setLocalCliEnable
 import type { AvailableModel } from '@/api/modelCatalogTypes'
 import type { LocalCliCheckResult, LocalCliProvider, LocalCliStatus, ModelChoice } from '@/api/types'
 import { InstallPageLink } from '@/components/InstallPageLink'
-import { Badge, Button, joinClassNames, StatusDot, type BadgeTone, type StatusDotTone } from '@/components/ui'
+import { Badge, Button, joinClassNames, StatusDot, type BadgeTone, type StatusDotTone, ModelProviderLogo, Select } from '@/components/ui'
 import { describeLocalCliUsageNote, localCliDefaultModelName, localCliShortNames } from '@/lib/settings'
 import { describeError } from '@/lib/agentDisplay'
 import { describeLocalCliDetection, describeLocalCliSignIn, type LocalCliHintTone } from '@/lib/localCliDisplay'
@@ -139,20 +139,17 @@ export function LocalCliCard({ connection, provider, localCli, defaultModel, mod
       {isOn && (
         <label className="flex flex-col gap-1 text-[12px] font-medium text-ink-2">
           {isDefault ? messages().connections.modelNewAgentsUse : messages().connections.model}
-          <select
-            aria-label={messages().connections.shortnameModel(shortName)}
+          <Select
+            ariaLabel={messages().connections.shortnameModel(shortName)}
             value={selectedModelName}
             disabled={busyAction !== null}
-            onChange={(event) => pickModel(event.target.value)}
-            className="box-border h-8 cursor-pointer rounded-lg border border-line-strong bg-surface px-2 text-[13px] font-normal text-ink"
-          >
-            {!isListed && <option value={selectedModelName}>{describeModelName({ provider, name: selectedModelName })}</option>}
-            {modelOptions.map((option) => (
-              <option key={option.name} value={option.name}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+            onChange={pickModel}
+            options={[
+              ...(isListed ? [] : [{ value: selectedModelName, label: describeModelName({ provider, name: selectedModelName }) }]),
+              ...modelOptions.map((option) => ({ value: option.name, label: option.label })),
+            ].map((option) => ({ ...option, icon: <ModelProviderLogo provider={provider} /> }))}
+            className="h-8 rounded-lg px-2.5 text-[13px] font-normal"
+          />
         </label>
       )}
       {checkResult && (

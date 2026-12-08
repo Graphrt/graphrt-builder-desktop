@@ -3,7 +3,7 @@ import type { GoesWith } from '@/api/deployTypes'
 import { summarizeSpending } from '@/pages/agent-builder/abilities/abilitiesDisplay'
 import { installGraphrtCli, openDeployLink, openGoogleCloudPage } from '@/api/deploy'
 import { deployPlaceNames, deployProviderNames, noOnlineFeatures, type CliInfo, type CloudPlace, type DeployMode, type DeployReview, type OnlineFeatures, type ServerArea } from '@/api/deployTypes'
-import { Badge, Button, Icon, joinClassNames } from '@/components/ui'
+import { Badge, Button, Icon, joinClassNames, Select } from '@/components/ui'
 import { DevelopersDetails } from './DeployDialog'
 import { deployModeLabels, describeCliNeed, plainErrorMessage, serverAreaLabels } from './deployDisplay'
 import type { FeaturesAvailability } from './onlineFeatures'
@@ -230,13 +230,7 @@ export function ReviewStep({ agentName, review, isUpdate, onCliChanged, onBack, 
           <ReviewSection title={messages().deploy.serverLocation}>
             <label className="flex flex-col gap-1.5 text-[13px] text-body">
               {messages().deploy.pickWhereMostOfYourCustomers}
-              <select aria-label={messages().deploy.serverLocation} value={area} onChange={(event) => setArea(event.target.value as ServerArea)} className="h-10 rounded-[9px] border border-line-strong bg-surface px-3 text-[14px] text-ink">
-                {areas.map((option) => (
-                  <option key={option} value={option}>
-                    {serverAreaLabels[option]}
-                  </option>
-                ))}
-              </select>
+              <Select ariaLabel={messages().deploy.serverLocation} value={area} onChange={(next) => setArea(next as ServerArea)} options={areas.map((option) => ({ value: option, label: serverAreaLabels[option] }))} />
             </label>
           </ReviewSection>
         )}

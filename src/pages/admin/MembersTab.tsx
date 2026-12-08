@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { createTeamInvite, listTeamInvites, listTeamMembers, removeMember, revokeTeamInvite, setMemberRole } from '@/api/adminTeam'
 import type { CollabMember, CollabRole } from '@/api/collabTypes'
-import { Badge, Button } from '@/components/ui'
+import { Badge, Button, Select } from '@/components/ui'
 import { useAsyncData } from '@/hooks/useAsyncData'
 import { describeError } from '@/lib/agentDisplay'
 import { Avatar } from '@/pages/settings/TeamServerSection'
@@ -38,13 +38,14 @@ function MemberCard({ member, isSelf, isBusy, onChangeRole, onRemove }: { member
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <select aria-label={t.roleLabel(member.name)} value={member.role} disabled={isBusy} onChange={(event) => onChangeRole(event.target.value as CollabRole)} className={`${fieldClassNames} min-w-0 flex-[1_1_140px]`}>
-          {assignableRoles.map((role) => (
-            <option key={role} value={role}>
-              {t.roles[role]}
-            </option>
-          ))}
-        </select>
+        <Select
+          ariaLabel={t.roleLabel(member.name)}
+          value={member.role}
+          disabled={isBusy}
+          onChange={(role) => onChangeRole(role as CollabRole)}
+          options={assignableRoles.map((role) => ({ value: role, label: t.roles[role] }))}
+          className={`${fieldClassNames} min-w-0 flex-[1_1_140px]`}
+        />
         <Button variant="danger" size="sm" disabled={isBusy} onClick={onRemove} aria-label={`${t.remove} ${member.name}`}>
           {t.remove}
         </Button>
@@ -92,10 +93,15 @@ function InviteCard({ onCreated }: { onCreated: () => void }) {
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex min-w-[180px] flex-col gap-1 text-[13px] font-medium">
           {t.inviteRole}
-          <select value={role} onChange={(event) => setRole(event.target.value === 'viewer' ? 'viewer' : 'operator')} className={fieldClassNames}>
-            <option value="operator">{t.roles.operator}</option>
-            <option value="viewer">{t.roles.viewer}</option>
-          </select>
+          <Select
+            value={role}
+            onChange={(next) => setRole(next === 'viewer' ? 'viewer' : 'operator')}
+            options={[
+              { value: 'operator', label: t.roles.operator },
+              { value: 'viewer', label: t.roles.viewer },
+            ]}
+            className={fieldClassNames}
+          />
         </label>
         <Button onClick={() => void create()} disabled={isCreating}>
           {isCreating ? t.inviteCreating : t.inviteCreate}

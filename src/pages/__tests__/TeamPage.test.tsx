@@ -6,6 +6,7 @@ import { resetSampleChains } from '@/api/sampleBackend/chains'
 import { resetSampleTeams } from '@/api/sampleBackend/teams'
 import { getTeamGuardrails } from '@/api/teams'
 import { TeamPage } from '../TeamPage'
+import { chooseOption } from '@/test/selectUtils'
 
 function renderTeamPage() {
   return render(
@@ -80,7 +81,7 @@ describe('TeamPage', () => {
   it('adds one of your agents as a member', async () => {
     renderTeamPage()
     fireEvent.click(await screen.findByRole('button', { name: 'Add member' }))
-    fireEvent.change(screen.getByRole('combobox', { name: 'New member' }), { target: { value: 'translate-bahasa' } })
+    await chooseOption(screen.getByRole('combobox', { name: 'New member' }), 'translate-bahasa')
     fireEvent.click(screen.getByRole('button', { name: 'Add to team' }))
     expect(await within(screen.getByRole('region', { name: 'Members' })).findByText('Translate to Bahasa')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Add to team' })).not.toBeInTheDocument()

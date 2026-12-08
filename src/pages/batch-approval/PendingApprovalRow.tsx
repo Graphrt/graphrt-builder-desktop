@@ -1,5 +1,5 @@
 import type { PendingApproval } from '@/api/runReviewTypes'
-import { joinClassNames } from '@/components/ui'
+import { joinClassNames, Select } from '@/components/ui'
 import { ApprovalFieldInput } from '@/pages/agent-run/ApprovalFieldInput'
 import { approvalActionTitle, describeDeadline, formatToolArguments, summarizeToolArguments, toolCallImpact } from '@/pages/agent-run/approvalDisplay'
 import type { ApprovalValues } from '@/pages/agent-run/approvalForm'
@@ -46,18 +46,13 @@ function ActionChoice({ approval, rowTitle, chosenActionId, actionPair, onChoose
     )
   }
   return (
-    <select
+    <Select
       value={chosenActionId}
-      onChange={(event) => onChooseAction(event.target.value)}
-      aria-label={messages().agentRun.answerFor(rowTitle)}
-      className="h-8 shrink-0 rounded-lg border border-line-strong bg-surface px-2 text-[13px] text-ink"
-    >
-      {approval.actions.map((action) => (
-        <option key={action.id} value={action.id}>
-          {approvalActionTitle(approval, action)}
-        </option>
-      ))}
-    </select>
+      onChange={onChooseAction}
+      ariaLabel={messages().agentRun.answerFor(rowTitle)}
+      options={approval.actions.map((action) => ({ value: action.id, label: approvalActionTitle(approval, action) }))}
+      className="h-8 w-auto min-w-40 shrink-0 rounded-lg px-2.5 text-[13px]"
+    />
   )
 }
 

@@ -4,6 +4,7 @@ import { concurrencyOptions, ifMacAsleepOptions } from '@/lib/scheduleCalendar'
 import { missedRunPolicyByOption, toMissedRunPolicy } from '@/lib/schedule'
 import { useScheduleRules } from './useScheduleRules'
 import { messages } from '@/i18n'
+import { Select } from '@/components/ui'
 
 const fieldLabelClassNames = 'text-[12px] font-medium text-ink-2'
 const fieldControlClassNames = 'box-border h-10 rounded-[10px] border border-line-strong bg-surface text-[14px] text-ink'
@@ -47,17 +48,14 @@ export function ScheduleRulesPanel() {
       </h2>
       <label className="flex flex-col gap-1.5">
         <span className={fieldLabelClassNames}>{messages().schedule.ifTheComputerWasAsleep}</span>
-        <select
+        <Select
           value={findMissedRunOption(values?.missedRunDefaultPolicy ?? 'run_once')}
           disabled={!values}
-          aria-describedby="missed-run-rule-hint"
-          onChange={(event) => void saveRule('missedRunDefaultPolicy', toMissedRunPolicy(event.target.value))}
+          ariaDescribedBy="missed-run-rule-hint"
+          onChange={(option) => void saveRule('missedRunDefaultPolicy', toMissedRunPolicy(option))}
+          options={ifMacAsleepOptions.map((option) => ({ value: option, label: option }))}
           className={`${fieldControlClassNames} px-2.5`}
-        >
-          {ifMacAsleepOptions.map((option) => (
-            <option key={option}>{option}</option>
-          ))}
-        </select>
+        />
       </label>
       <span id="missed-run-rule-hint" className="-mt-2 text-[12px] text-muted">
         {messages().schedule.newSchedulesStartWithThisEach}
@@ -65,19 +63,14 @@ export function ScheduleRulesPanel() {
       {!hasRealBackend() && <QuietHoursPreviewField />}
       <label className="flex flex-col gap-1.5">
         <span className={fieldLabelClassNames}>{messages().schedule.agentsRunningAtTheSameTime}</span>
-        <select
+        <Select
           value={String(maxConcurrentRuns)}
           disabled={!values}
-          aria-describedby="concurrency-rule-hint"
-          onChange={(event) => void saveRule('maxConcurrentRuns', Number(event.target.value))}
+          ariaDescribedBy="concurrency-rule-hint"
+          onChange={(count) => void saveRule('maxConcurrentRuns', Number(count))}
+          options={listConcurrencyChoices(maxConcurrentRuns).map((option) => ({ value: String(option.maxConcurrentRuns), label: option.label }))}
           className={`${fieldControlClassNames} px-2.5`}
-        >
-          {listConcurrencyChoices(maxConcurrentRuns).map((option) => (
-            <option key={option.maxConcurrentRuns} value={String(option.maxConcurrentRuns)}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+        />
       </label>
       <span id="concurrency-rule-hint" className="-mt-2 text-[12px] text-muted">
         {messages().schedule.aScheduleThatComesDueBeyond}

@@ -3,7 +3,7 @@ import { cancelGoogleCloudSignIn, connectAwsProfile, connectDeployAccount, listA
 import { deployProviderNames, type AwsProfile, type DeployAccount, type DeployAccountInput, type DeployLink, type DeployProvider } from '@/api/deployTypes'
 import { pickFilePaths } from '@/api/fileDrop'
 import { FileDropZone, type FileDropAccept } from '@/components/fileDrop'
-import { Button, Icon } from '@/components/ui'
+import { Button, Icon, Select } from '@/components/ui'
 import { lastPathSegment } from '@/lib/fileDrop'
 import { getCredentialStoreName } from '@/lib/platform'
 import { DeployDialog, DevelopersDetails, GuideSteps } from './DeployDialog'
@@ -313,13 +313,7 @@ function KubernetesForm({ onBuild }: { onBuild: (build: BuildInput) => void }) {
       {contexts.length > 0 && (
         <label className="flex flex-col gap-1.5 text-[13px] font-medium text-ink-2">
           {messages().deploy.clusterToUse}
-          <select value={context} onChange={(event) => setContext(event.target.value)} className={inputClassName}>
-            {contexts.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
+          <Select value={context} onChange={setContext} options={contexts.map((name) => ({ value: name, label: name }))} className={inputClassName} />
         </label>
       )}
       <p className="m-0 text-[13px] leading-normal text-muted">{messages().deploy.thisFileLetsGraphrtRunAgents}{' '}{getCredentialStoreName()}{messages().deploy.neverShownAgain}</p>

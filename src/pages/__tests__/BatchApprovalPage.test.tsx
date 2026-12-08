@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import type { ApprovalAnswer, PendingApproval, RunReview } from '@/api/runReviewTypes'
 import { resetSampleRunReview, sampleReviewRunId, sampleRunReviewBackend } from '@/api/sampleBackend/runReview'
@@ -6,6 +6,8 @@ import type { Run } from '@/api/types'
 import { routePaths, runReviewPath } from '@/routes'
 import { LocationProbe } from '@/test/runTestUtils'
 import { BatchApprovalPage } from '../BatchApprovalPage'
+import { chooseOption, optionLabels } from '@/test/selectUtils'
+import userEvent from '@testing-library/user-event'
 
 function renderBatchApprovalPage(initialEntry: string = routePaths.batchApproval) {
   return render(
@@ -189,8 +191,8 @@ describe('BatchApprovalPage', () => {
     const answerSpy = vi.spyOn(sampleRunReviewBackend, 'answerApprovals').mockResolvedValue({ id: 'run-seq', status: 'running' } as Run)
     renderBatchApprovalPage(runReviewPath('run-seq'))
     const answerSelect = await screen.findByRole('combobox', { name: 'Answer for [ORDER 2]' })
-    expect(within(answerSelect).getAllByRole('option').map((option) => option.textContent)).toEqual(['Confirm', 'Hold', 'Drop'])
-    fireEvent.change(answerSelect, { target: { value: 'hold' } })
+    expect(await optionLabels(userEvent.setup(), answerSelect)).toEqual(['Confirm', 'Hold', 'Drop'])
+    await chooseOption(answerSelect, 'hold')
     fireEvent.click(screen.getByRole('button', { name: 'Answer 2' }))
     await waitFor(() => expect(answerSpy).toHaveBeenCalled())
     expect(answerSpy.mock.calls[0][1]).toEqual({

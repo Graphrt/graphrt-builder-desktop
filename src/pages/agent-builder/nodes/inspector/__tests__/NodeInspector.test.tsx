@@ -3,6 +3,7 @@ import { resetSampleAgentGraphs } from '@/api/sampleBackend/agentGraph'
 import { resetSampleAgents } from '@/api/sampleBackend/agents'
 import { FAIL_BRANCH_HANDLE } from '@/lib/agentGraphRules'
 import { addFixtureNodes, currentNode, harness, renderInspector } from './inspectorTestHarness'
+import { chooseOption } from '@/test/selectUtils'
 
 function commitNumber(label: string, value: string) {
   const input = screen.getByRole('spinbutton', { name: label })
@@ -136,7 +137,7 @@ describe('NodeInspector', () => {
     commitNumber('Hours', '2')
     expect(currentNode('approve_message').config.expire_after_ms).toBe(7_200_000)
     expect(currentNode('approve_message').timeoutMs, 'the per-attempt timeout is not the time limit').toBeNull()
-    fireEvent.change(screen.getByRole('combobox', { name: 'When it expires' }), { target: { value: 'action:skip' } })
+    await chooseOption(screen.getByRole('combobox', { name: 'When it expires' }), 'action:skip')
     expect(currentNode('approve_message').config.on_expire).toEqual({ action: 'skip' })
     commitNumber('Hours', '')
     expect(currentNode('approve_message').config.expire_after_ms).toBeUndefined()
@@ -144,14 +145,14 @@ describe('NodeInspector', () => {
 
   it('maps HTTP request controls to method, headers and body', async () => {
     await renderInspector('add_to_crm')
-    fireEvent.change(screen.getByRole('combobox', { name: 'Method' }), { target: { value: 'post' } })
+    await chooseOption(screen.getByRole('combobox', { name: 'Method' }), 'post')
     expect(currentNode('add_to_crm').config.method).toBe('post')
     const headerValue = screen.getByRole('textbox', { name: 'Headers 1 value' })
     expect(headerValue).toHaveValue('application/json')
     fireEvent.change(headerValue, { target: { value: 'text/plain' } })
     fireEvent.blur(headerValue)
     expect(currentNode('add_to_crm').config.headers).toEqual([{ key: 'Accept', value: 'text/plain' }])
-    fireEvent.change(screen.getByRole('combobox', { name: 'Body type' }), { target: { value: 'json' } })
+    await chooseOption(screen.getByRole('combobox', { name: 'Body type' }), 'json')
     expect(currentNode('add_to_crm').config.body).toEqual({ type: 'json', data: '' })
   })
 
@@ -165,7 +166,7 @@ describe('NodeInspector', () => {
 
   it('maps Remember a value operations', async () => {
     await renderInspector('count_replies')
-    fireEvent.change(screen.getByRole('combobox', { name: 'Change 1 operation' }), { target: { value: 'append' } })
+    await chooseOption(screen.getByRole('combobox', { name: 'Change 1 operation' }), 'append')
     expect((currentNode('count_replies').config.items as Array<{ operation: string }>)[0].operation).toBe('append')
   })
 

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import type { McpAuthKind, McpServerDefinition, McpServerInput } from '@/api/connectionTypes'
 import { addMcpServer, removeMcpServer, testMcpServer } from '@/api/mcpServers'
-import { Badge, Button, Icon, StatusDot, joinClassNames, type StatusDotTone } from '@/components/ui'
+import { Badge, Button, Icon, StatusDot, joinClassNames, type StatusDotTone, Select } from '@/components/ui'
 import type { AsyncDataState } from '@/hooks/useAsyncData'
 import { describeError } from '@/lib/agentDisplay'
 import { ConnectionsNotice, ConnectionsSection, connectionsCardClassNames, useOpensAddForm } from './ConnectionsSection'
@@ -178,10 +178,15 @@ function AddMcpServerForm({ onAdded, onClose }: { onAdded: () => Promise<void>; 
         </label>
         <label className={`${fieldLabelClassNames} flex-[1_1_160px]`}>
           {messages().connections.howGraphrtReachesIt}
-          <select value={formValues.transportKind} onChange={(event) => updateField('transportKind', event.target.value === 'http' ? 'http' : 'stdio')} className={inputClassNames}>
-            <option value="stdio">{messages().connections.startACommandOnThisComputer}</option>
-            <option value="http">{messages().connections.connectToAUrl}</option>
-          </select>
+          <Select
+            value={formValues.transportKind}
+            onChange={(kind) => updateField('transportKind', kind === 'http' ? 'http' : 'stdio')}
+            options={[
+              { value: 'stdio', label: messages().connections.startACommandOnThisComputer },
+              { value: 'http', label: messages().connections.connectToAUrl },
+            ]}
+            className={inputClassNames}
+          />
         </label>
       </div>
       {isStdio ? (
@@ -203,11 +208,16 @@ function AddMcpServerForm({ onAdded, onClose }: { onAdded: () => Promise<void>; 
           </label>
           <label className={`${fieldLabelClassNames} flex-[1_1_180px]`}>
             {messages().connections.mcpAuth.howGraphrtSignsIn}
-            <select value={formValues.urlAuth} onChange={(event) => updateField('urlAuth', toUrlAuthKind(event.target.value))} className={inputClassNames}>
-              <option value="bearer">{messages().connections.mcpAuth.bearerSecret}</option>
-              <option value="oauth">{messages().connections.mcpAuth.oauth}</option>
-              <option value="none">{messages().connections.mcpAuth.none}</option>
-            </select>
+            <Select
+              value={formValues.urlAuth}
+              onChange={(kind) => updateField('urlAuth', toUrlAuthKind(kind))}
+              options={[
+                { value: 'bearer', label: messages().connections.mcpAuth.bearerSecret },
+                { value: 'oauth', label: messages().connections.mcpAuth.oauth },
+                { value: 'none', label: messages().connections.mcpAuth.none },
+              ]}
+              className={inputClassNames}
+            />
           </label>
         </div>
       )}

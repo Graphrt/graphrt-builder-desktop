@@ -3,6 +3,7 @@ import type { EmbeddingChoice, KnowledgeBase, KnowledgeSettings } from '@/api/kn
 import { CheckboxRow, LabeledField, SectionHeading, compactButtonClassNames, fieldControlClassNames } from './FormControls'
 import { parseMatchThreshold } from './TestQuestionSection'
 import { messages, useT } from '@/i18n'
+import { Select } from '@/components/ui'
 
 function listEmbeddingOptions(): { value: EmbeddingChoice; label: string }[] {
   return [
@@ -51,28 +52,20 @@ export function KnowledgeSettingsPanel({ knowledgeBase, thresholdText, onThresho
         />
       </LabeledField>
       <LabeledField label={t.embeddingModel}>
-        <select
+        <Select
           value={settings.embedding}
-          onChange={(event) => onSaveSettings({ ...settings, embedding: event.target.value as EmbeddingChoice })}
+          onChange={(embedding) => onSaveSettings({ ...settings, embedding: embedding as EmbeddingChoice })}
+          options={listEmbeddingOptions()}
           className={fieldControlClassNames}
-        >
-          {listEmbeddingOptions().map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+        />
       </LabeledField>
       <LabeledField label={t.passagesPerAnswer}>
-        <select
+        <Select
           value={String(settings.passagesPerAnswer)}
-          onChange={(event) => onSaveSettings({ ...settings, passagesPerAnswer: Number(event.target.value) })}
+          onChange={(passages) => onSaveSettings({ ...settings, passagesPerAnswer: Number(passages) })}
+          options={passagesOptions.map((option) => ({ value: String(option), label: String(option) }))}
           className={fieldControlClassNames}
-        >
-          {passagesOptions.map((option) => (
-            <option key={option}>{option}</option>
-          ))}
-        </select>
+        />
       </LabeledField>
       <LabeledField label={t.ignoreBelow}>
         <input

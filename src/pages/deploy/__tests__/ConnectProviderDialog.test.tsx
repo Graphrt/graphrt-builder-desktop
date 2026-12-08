@@ -4,6 +4,7 @@ import { resetSampleDeploy } from '@/api/sampleBackend/deploy'
 import { dropBrowserFiles } from '@/test/fileDropTestUtils'
 import { ConnectProviderDialog } from '../ConnectProviderDialog'
 import type { DeployProvider } from '@/api/deployTypes'
+import { pickOption } from '@/test/selectUtils'
 
 function renderDialog(provider: DeployProvider) {
   const onConnected = vi.fn()
@@ -88,7 +89,7 @@ describe('ConnectProviderDialog', () => {
     renderDialog('kubernetes')
     dropBrowserFiles(screen.getByRole('group', { name: /Drop the kubeconfig file/ }), [new File(['apiVersion: v1'], 'kubeconfig.yaml')])
     expect(await screen.findByText('Checked: 2 clusters found')).toBeInTheDocument()
-    await userEvent.selectOptions(screen.getByLabelText('Cluster to use'), 'prod')
+    await pickOption(userEvent.setup(), screen.getByLabelText('Cluster to use'), 'prod')
     await userEvent.click(screen.getByRole('button', { name: 'Connect' }))
     expect(await screen.findByText('Context prod')).toBeInTheDocument()
   })

@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { AvailablePluginTrigger } from '@/api/pluginTriggerTypes'
 import { PluginTriggerField, type PluginTriggerChoice } from './PluginTriggerField'
+import { optionLabels, pickOption } from '@/test/selectUtils'
 
 const recorded: AvailablePluginTrigger = {
   plugin: 'meeting-notes',
@@ -22,8 +23,8 @@ describe('PluginTriggerField', () => {
     const setSelectedKey = vi.fn()
     render(<PluginTriggerField choice={choice({ setSelectedKey })} />)
     const select = screen.getByLabelText('Also run on an event')
-    expect(screen.getByRole('option', { name: 'Meeting Notes: When a meeting is recorded' })).toBeInTheDocument()
-    await userEvent.selectOptions(select, 'meeting-notes.meeting_recorded')
+    expect(await optionLabels(userEvent.setup(), select)).toContain('Meeting Notes: When a meeting is recorded')
+    await pickOption(userEvent.setup(), select, 'meeting-notes.meeting_recorded')
     expect(setSelectedKey).toHaveBeenCalledWith('meeting-notes.meeting_recorded')
   })
 

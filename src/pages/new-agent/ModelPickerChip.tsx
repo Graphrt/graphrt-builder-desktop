@@ -5,9 +5,11 @@ import { useAsyncData } from '@/hooks/useAsyncData'
 import { useAvailableModels } from '@/hooks/useAvailableModels'
 import { useDefaultModel } from '@/hooks/useDefaultModel'
 import { describeError } from '@/lib/agentDisplay'
-import { buildModelOptionGroups, describeCompactModelChoice, modelChoiceKey } from '@/lib/modelChoices'
+import { toModelSelectGroups } from '@/components/modelSelectGroups'
+import { buildModelOptionGroups, modelChoiceKey } from '@/lib/modelChoices'
 import { connectionsTabPath } from '@/routes'
 import { messages } from '@/i18n'
+import { Select } from '@/components/ui'
 
 const chipClassNames = 'flex h-[30px] items-center gap-1.5 rounded-lg bg-canvas px-2.5 text-[13px] text-ink-2'
 
@@ -58,22 +60,14 @@ export function ModelPickerChip({ label = messages().newAgent.modelForNewAgents 
     <span className="flex items-center gap-2">
       <label className={`${chipClassNames} cursor-pointer pr-1`}>
         <span className="sr-only">{label}</span>
-        <select
+        <Select
           value={modelChoiceKey(defaultModel)}
-          onChange={(event) => void selectModel(event.target.value)}
+          onChange={(key) => void selectModel(key)}
           disabled={isSaving}
-          className="cursor-pointer border-0 bg-transparent text-[13px] text-ink-2 outline-none"
-        >
-          {groups.map((group) => (
-            <optgroup key={group.provider} label={group.note ? `${group.label} (${group.note})` : group.label}>
-              {group.choices.map((choice) => (
-                <option key={modelChoiceKey(choice)} value={modelChoiceKey(choice)}>
-                  {describeCompactModelChoice(choice)}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
+          groups={toModelSelectGroups(groups)}
+          popoverMinWidth={300}
+          className="h-[30px] w-auto max-w-[260px] border-0 bg-transparent px-1.5 text-[13px] text-ink-2 hover:bg-chip"
+        />
       </label>
       {saveErrorMessage && (
         <span role="alert" className="text-[12px] text-danger">

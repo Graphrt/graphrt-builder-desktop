@@ -1,12 +1,14 @@
 import { useId } from 'react'
 import { useAvailableModels } from '@/hooks/useAvailableModels'
 import { useProviderStatuses } from '@/hooks/useProviderStatuses'
-import { buildModelOptionGroups, describeModelName, modelChoiceKey } from '@/lib/modelChoices'
+import { toModelSelectGroups } from '@/components/modelSelectGroups'
+import { buildModelOptionGroups, modelChoiceKey } from '@/lib/modelChoices'
 import { BackupModelsField } from './BackupModelsField'
 import { readConfigNumber, readConfigObject, readConfigText, type ConfigPath } from './configPaths'
 import { Field, inputClassName, NumberInput } from './fields'
 import { useInspector } from './InspectorContext'
 import { messages } from '@/i18n'
+import { ModelProviderLogo, Select } from '@/components/ui'
 
 /**
  * The model of a model step (`model: {provider, name, completion_params}`), picked from
@@ -50,24 +52,20 @@ export function ModelField({ path = ['model'], showParams = false }: ModelFieldP
   return (
     <>
       <Field label={messages().nodes.model} htmlFor={selectId} required error={currentKey ? null : messages().nodes.pickAModel}>
-        <select id={selectId} value={currentKey} disabled={readOnly} onChange={(event) => pickModel(event.target.value)} className={`${inputClassName} cursor-pointer`}>
-          {!currentKey && <option value="">{messages().nodes.chooseAModel}</option>}
-          {currentKey && !isListed && (
-            <option value={currentKey}>
-              {provider} · {name}
-              {setup ? messages().nodes.notConnected : ''}
-            </option>
-          )}
-          {groups.map((group) => (
-            <optgroup key={group.provider} label={group.label}>
-              {group.choices.map((choice) => (
-                <option key={modelChoiceKey(choice)} value={modelChoiceKey(choice)}>
-                  {choice.provider} · {describeModelName(choice)}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
+        <Select
+          id={selectId}
+          value={currentKey}
+          disabled={readOnly}
+          onChange={pickModel}
+          placeholder={messages().nodes.chooseAModel}
+          groups={[
+            ...(currentKey && !isListed
+              ? [{ label: '', options: [{ value: currentKey, label: `${provider} · ${name}${setup ? messages().nodes.notConnected : ''}`, icon: <ModelProviderLogo provider={provider} /> }] }]
+              : []),
+            ...toModelSelectGroups(groups),
+          ]}
+          className={`${inputClassName} cursor-pointer`}
+        />
       </Field>
       {currentKey && <BackupModelsField path={path} model={model} groups={groups} />}
       {showParams && (

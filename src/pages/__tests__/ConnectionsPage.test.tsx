@@ -7,6 +7,8 @@ import { addSamplePluginMcpServer, resetSampleMcpServers, sampleMcpServersBacken
 import { resetSamplePlugins } from '@/api/sampleBackend/plugins'
 import { connectionsTabPattern, routePaths } from '@/routes'
 import { ConnectionsPage, ConnectionsTabPage } from '../ConnectionsPage'
+import { chooseOption, optionLabels } from '@/test/selectUtils'
+import userEvent from '@testing-library/user-event'
 
 function CurrentLocation() {
   const location = useLocation()
@@ -285,13 +287,13 @@ describe('ConnectionsPage local CLI models', () => {
     expect(await screen.findByText('Claude Code answered in 2.1 s')).toBeInTheDocument()
 
     const modelSelect = await screen.findByRole('combobox', { name: 'Claude Code model' })
-    await within(modelSelect).findByRole('option', { name: 'Sonnet (latest)' })
-    expect(within(modelSelect).getAllByRole('option')[0]).toHaveTextContent('CLI default')
-    fireEvent.change(modelSelect, { target: { value: 'sonnet' } })
+    await waitFor(async () => expect(await optionLabels(userEvent.setup(), modelSelect)).toContain('Sonnet (latest)'))
+    expect((await optionLabels(userEvent.setup(), modelSelect))[0]).toBe('CLI default')
+    await chooseOption(modelSelect, 'sonnet')
     fireEvent.click(screen.getByRole('button', { name: 'Use Claude Code (on this computer) by default' }))
     expect(await screen.findByText('Model new agents use')).toBeInTheDocument()
     expect(setDefaultModelSpy).toHaveBeenCalledWith({ provider: 'claude-code-cli', name: 'sonnet' })
-    expect(screen.getByRole('combobox', { name: 'Claude Code model' })).toHaveValue('sonnet')
+    expect(screen.getByRole('combobox', { name: 'Claude Code model' })).toHaveAttribute('data-value', 'sonnet')
     expect(screen.queryByRole('button', { name: 'Use Claude Code (on this computer) by default' })).not.toBeInTheDocument()
   })
 
@@ -300,7 +302,7 @@ describe('ConnectionsPage local CLI models', () => {
     await sampleCredentialsBackend.setDefaultModel({ provider: 'claude-code-cli', name: 'default' })
     renderConnectionsPage()
     expect(await screen.findByText('Model new agents use')).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: 'Claude Code model' })).toHaveValue('default')
+    expect(screen.getByRole('combobox', { name: 'Claude Code model' })).toHaveAttribute('data-value', 'default')
     fireEvent.click(screen.getByRole('button', { name: 'Turn off Claude Code' }))
     expect(await screen.findByRole('button', { name: 'Turn on Claude Code' })).toBeInTheDocument()
     expect(await sampleCredentialsBackend.getDefaultModel()).toEqual({ provider: 'openai', name: 'gpt-4o-mini' })
@@ -347,8 +349,8 @@ describe('ConnectionsPage more local CLI tools', () => {
     expect(setLocalCliEnabledSpy).toHaveBeenCalledWith('gemini-cli', true)
     expect(checkLocalCliSpy).not.toHaveBeenCalled()
     const modelSelect = await screen.findByRole('combobox', { name: 'Gemini CLI model' })
-    expect(await within(modelSelect).findByRole('option', { name: 'Flash (latest)' })).toBeInTheDocument()
-    expect(within(modelSelect).getAllByRole('option')[0]).toHaveTextContent('CLI default')
+    await waitFor(async () => expect(await optionLabels(userEvent.setup(), modelSelect)).toContain('Flash (latest)'))
+    expect((await optionLabels(userEvent.setup(), modelSelect))[0]).toBe('CLI default')
   })
 })
 
@@ -526,7 +528,7 @@ describe('ConnectionsPage MCP servers', () => {
   it('adds a URL server with a bearer token secret and explains a rejected name', async () => {
     await openMcpPanel()
     const addForm = screen.getByRole('form', { name: 'Add an MCP server' })
-    fireEvent.change(within(addForm).getByLabelText('How graphrt reaches it'), { target: { value: 'http' } })
+    await chooseOption(within(addForm).getByLabelText('How graphrt reaches it'), 'http')
     fireEvent.change(within(addForm).getByLabelText('Name'), { target: { value: 'Bad Name' } })
     fireEvent.change(within(addForm).getByLabelText('Server URL'), { target: { value: 'https://mcp.example.com/mcp' } })
     fireEvent.click(within(addForm).getByRole('button', { name: 'Add server' }))

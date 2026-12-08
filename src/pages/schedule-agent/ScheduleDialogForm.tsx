@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { createTrigger, setTriggerEnabled, updateTrigger } from '@/api/triggers'
 import type { FlowInput, NewTrigger, Trigger } from '@/api/types'
-import { Icon, joinClassNames, popupBorderClassNames } from '@/components/ui'
+import { Icon, joinClassNames, popupBorderClassNames, Select } from '@/components/ui'
 import { InputControl } from '@/pages/agent-run/RunInputsForm'
 import { initialRunInputValues, parseRunInputValues, type RunInputValues } from '@/pages/agent-run/runInputValues'
 import { defaultScheduleSettings, scheduleTimeZoneOptions, type AgentScheduleSettings } from '@/pages/schedule-agent/scheduleOptions'
@@ -196,18 +196,13 @@ export function ScheduleDialogForm({ agentId, agentName, inputs, triggers, plugi
             />
           </StackedField>
           <StackedField label={messages().schedule.timeZone}>
-            <select
+            <Select
               value={scheduleSettings.timeZone}
               disabled={isManualOnly}
-              onChange={(event) => updateSetting('timeZone', event.target.value)}
+              onChange={(timeZone) => updateSetting('timeZone', timeZone)}
+              options={timeZoneOptions}
               className={`${scheduleControlClassNames} px-2.5 disabled:opacity-50`}
-            >
-              {timeZoneOptions.map((timeZone) => (
-                <option key={timeZone.value} value={timeZone.value}>
-                  {timeZone.label}
-                </option>
-              ))}
-            </select>
+            />
           </StackedField>
         </div>
         <NextRunsPreview settings={scheduleSettings} />

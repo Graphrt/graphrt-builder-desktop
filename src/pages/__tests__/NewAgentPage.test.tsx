@@ -10,6 +10,8 @@ import { setLocale } from '@/i18n'
 import { agentPath, agentRoutePatterns, connectionsTabPath, routePaths } from '@/routes'
 import { dropBrowserFiles } from '@/test/fileDropTestUtils'
 import { NewAgentPage } from '../NewAgentPage'
+import { chooseOption, optionGroups } from '@/test/selectUtils'
+import userEvent from '@testing-library/user-event'
 
 /** Stand-in for screen 03 that shows the router state it received. */
 function GeneratingStandIn() {
@@ -64,7 +66,7 @@ describe('NewAgentPage', () => {
     expect(screen.getByRole('button', { name: 'Build agent' })).toBeDisabled()
     expect(screen.getByRole('button', { name: /Customer chatbot/ })).toBeInTheDocument()
     expect(screen.getByText('Runs on this computer')).toBeInTheDocument()
-    expect(await screen.findByRole('combobox', { name: 'Model for new agents' })).toHaveDisplayValue('gpt-4o-mini')
+    expect(await screen.findByRole('combobox', { name: 'Model for new agents' })).toHaveTextContent('gpt-4o-mini')
   })
 
   it('says where the agent runs: this computer in the app, the team server in Studio', () => {
@@ -93,7 +95,7 @@ describe('NewAgentPage', () => {
     vi.spyOn(sampleCredentialsBackend, 'getDefaultModel').mockResolvedValue({ provider: 'deepseek', name: 'deepseek-chat' })
     renderNewAgentPage()
     expect(screen.getByText('Checking model…')).toBeInTheDocument()
-    expect(await screen.findByRole('combobox', { name: 'Model for new agents' })).toHaveDisplayValue('deepseek-chat')
+    expect(await screen.findByRole('combobox', { name: 'Model for new agents' })).toHaveTextContent('deepseek-chat')
   })
 
   it('lists every model of each connected provider and switches between them', async () => {
@@ -103,13 +105,12 @@ describe('NewAgentPage', () => {
     renderNewAgentPage()
 
     const picker = await screen.findByRole('combobox', { name: 'Model for new agents' })
-    await waitFor(() => expect(within(picker).getAllByRole('group').map((group) => group.getAttribute('label'))).toEqual(['DeepSeek', 'OpenAI', 'Ollama']))
-    const openAiGroup = within(picker).getAllByRole('group')[1]
-    expect(within(openAiGroup).getAllByRole('option').map((option) => option.textContent)).toEqual(['gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini', 'o3-mini'])
-    fireEvent.change(picker, { target: { value: 'openai:gpt-4.1' } })
+    await waitFor(async () => expect((await optionGroups(userEvent.setup(), picker)).map((group) => group.label)).toEqual(['DeepSeek', 'OpenAI', 'Ollama']))
+    expect((await optionGroups(userEvent.setup(), picker))[1].options).toEqual(['gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini', 'o3-mini'])
+    await chooseOption(picker, 'openai:gpt-4.1')
 
     await waitFor(() => expect(setDefaultModelSpy).toHaveBeenCalledWith({ provider: 'openai', name: 'gpt-4.1' }))
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Model for new agents' })).toHaveDisplayValue('gpt-4.1'))
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Model for new agents' })).toHaveTextContent('gpt-4.1'))
   })
 
   it('lists a turned-on Claude Code under its own group with CLI default first', async () => {
@@ -118,15 +119,14 @@ describe('NewAgentPage', () => {
     renderNewAgentPage()
 
     const picker = await screen.findByRole('combobox', { name: 'Model for new agents' })
-    await waitFor(() => expect(within(picker).getAllByRole('group').map((group) => group.getAttribute('label'))).toEqual(['Claude Code (on this computer)', 'OpenAI', 'Ollama']))
-    const claudeCodeGroup = within(picker).getAllByRole('group')[0]
-    expect(within(claudeCodeGroup).getAllByRole('option').map((option) => option.textContent)).toEqual([
+    await waitFor(async () => expect((await optionGroups(userEvent.setup(), picker)).map((group) => group.label)).toEqual(['Claude Code (on this computer)', 'OpenAI', 'Ollama']))
+    expect((await optionGroups(userEvent.setup(), picker))[0].options).toEqual([
       'Claude Code · CLI default',
       'Claude Code · sonnet',
       'Claude Code · opus',
       'Claude Code · haiku',
     ])
-    expect(picker).toHaveDisplayValue('Claude Code · CLI default')
+    expect(picker).toHaveTextContent('Claude Code · CLI default')
   })
 
   it('links the chip to Connections when no model is connected', async () => {
@@ -233,7 +233,7 @@ describe('NewAgentPage', () => {
     expect(screen.queryByRole('list', { name: 'Attached files' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('radio', { name: 'Do a task' }))
     fireEvent.change(screen.getByLabelText('Describe the job'), { target: { value: 'Monthly report per brand' } })
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'What is summary.xlsx for?' })).toHaveValue('example'))
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'What is summary.xlsx for?' })).toHaveAttribute('data-value', 'example'))
     fireEvent.click(screen.getByRole('button', { name: 'Build agent' }))
     expect(screen.getByText(/Generating screen/)).toHaveTextContent(
       JSON.stringify({ buildRequest: { description: 'Monthly report per brand', kind: 'task', exampleFiles: ['summary.xlsx', 'last.pptx'] } }),
@@ -251,8 +251,8 @@ describe('NewAgentPage', () => {
     expect(screen.getByText('Choose what the attached file is for to continue')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Build agent' })).toBeDisabled()
 
-    fireEvent.change(cvRole, { target: { value: 'context' } })
-    fireEvent.change(screen.getByRole('combobox', { name: 'What is prices.xlsx for?' }), { target: { value: 'knowledge' } })
+    await chooseOption(cvRole, 'context')
+    await chooseOption(screen.getByRole('combobox', { name: 'What is prices.xlsx for?' }), 'knowledge')
     expect(screen.getByRole('button', { name: 'Build agent' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: 'Build agent' }))
     expect(screen.getByText(/Generating screen/)).toHaveTextContent(

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ChunkingSettings, SeparatorKind, SeparatorSetting } from '@/api/knowledgeTypes'
-import { joinClassNames } from '@/components/ui'
+import { joinClassNames, Select } from '@/components/ui'
 import { CheckboxRow, compactButtonClassNames, fieldControlClassNames } from './FormControls'
 import {
   MAX_MAX_TOKENS,
@@ -92,15 +92,17 @@ function SeparatorListEditor({ separators, onChange }: { separators: SeparatorSe
         })}
       </ol>
       <div className="flex flex-wrap items-start gap-2">
-        <select aria-label={t.addSeparatorLabel} value={choice} onChange={(event) => setChoice(event.target.value as AddChoice)} className={joinClassNames(fieldControlClassNames, 'min-w-0 flex-[1_1_200px]')}>
-          {unusedPresets.map((kind) => (
-            <option key={kind} value={kind}>
-              {separatorLabel({ kind }, t)}
-            </option>
-          ))}
-          <option value="text">{t.customTextOption}</option>
-          <option value="pattern">{t.customPatternOption}</option>
-        </select>
+        <Select
+          ariaLabel={t.addSeparatorLabel}
+          value={choice}
+          onChange={(next) => setChoice(next as AddChoice)}
+          options={[
+            ...unusedPresets.map((kind) => ({ value: kind, label: separatorLabel({ kind }, t) })),
+            { value: 'text', label: t.customTextOption },
+            { value: 'pattern', label: t.customPatternOption },
+          ]}
+          className={joinClassNames(fieldControlClassNames, 'min-w-0 flex-[1_1_200px]')}
+        />
         {needsValue && (
           <input
             type="text"

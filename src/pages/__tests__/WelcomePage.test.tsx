@@ -6,6 +6,7 @@ import { resetSampleCredentials, sampleCredentialsBackend } from '@/api/sampleBa
 import type { ProviderStatus } from '@/api/types'
 import { routePaths } from '@/routes'
 import { WelcomePage } from '../WelcomePage'
+import { chooseOption } from '@/test/selectUtils'
 
 const anthropicKey = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz'
 
@@ -130,7 +131,7 @@ describe('WelcomePage wizard', () => {
     fireEvent.change(screen.getByLabelText('API key'), { target: { value: `  ${anthropicKey}  ` } })
     expect(screen.getByText('This key looks like it is from Anthropic, not OpenAI')).toBeInTheDocument()
     clickButton('Switch to Anthropic')
-    expect(screen.getByLabelText('Provider')).toHaveValue('anthropic')
+    expect(screen.getByLabelText('Provider')).toHaveAttribute('data-value', 'anthropic')
     expect(screen.getByText('Looks good')).toBeInTheDocument()
     goFromConnectToDone()
     expect(screen.getByText('Your company’s Anthropic key')).toBeInTheDocument()
@@ -147,7 +148,7 @@ describe('WelcomePage wizard', () => {
     await openThinkingStep()
     pickApproach('Use my company’s API key')
     clickButton(/Next/)
-    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'deepseek' } })
+    await chooseOption(screen.getByLabelText('Provider'), 'deepseek')
     fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-deepseek-abcdefghijklmnopqrstuvwxyz' } })
     goFromConnectToDone()
     clickButton('Build my first agent')
@@ -299,7 +300,7 @@ describe('WelcomePage wizard', () => {
     await openThinkingStep()
     pickApproach('Use my company’s API key')
     clickButton(/Next/)
-    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'anthropic' } })
+    await chooseOption(screen.getByLabelText('Provider'), 'anthropic')
     fireEvent.change(screen.getByLabelText('API key'), { target: { value: anthropicKey } })
     goFromConnectToDone()
     clickButton('Build my first agent')

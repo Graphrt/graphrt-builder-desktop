@@ -21,7 +21,7 @@ describe('AgentAsStepPage', () => {
   it('shows the agent steps, where the step goes and the catalog of your agents', async () => {
     renderAgentAsStepPage()
     expect(await screen.findByRole('heading', { level: 1, name: 'Maps leads to WhatsApp' })).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: 'Add the step after' })).toHaveDisplayValue('Search Google Maps')
+    expect(screen.getByRole('combobox', { name: 'Add the step after' })).toHaveTextContent('Search Google Maps')
     expect(screen.getByText('Lead qualifier')).toBeInTheDocument()
     expect(screen.getByText('In place · Out score, reason · used in 2 agents')).toBeInTheDocument()
     // The target agent itself is not offered.
