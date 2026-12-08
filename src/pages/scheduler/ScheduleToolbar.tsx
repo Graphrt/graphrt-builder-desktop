@@ -71,7 +71,7 @@ export function ScheduleToolbar({ subtitle, viewMode, onViewModeChange, onShiftW
  * "New trigger" for a real agent: with one agent it opens that agent's schedule dialog,
  * with several it asks which agent, and with none it goes to New agent.
  */
-function NewTriggerAction() {
+export function NewTriggerAction() {
   const navigate = useNavigate()
   const { data: agents } = useAgents()
   if (!agents || agents.length <= 1) {

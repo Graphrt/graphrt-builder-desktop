@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { hasRealBackend } from '@/api/client'
 import { getPreviewContent } from '@/api/previewContent'
@@ -10,10 +10,11 @@ import { buildCalendarEntries, formatWeekRange, getWeekDates, type PastRun, type
 import { useAgentNames } from '@/hooks/useAgentNames'
 import { useLoadedData } from '@/hooks/useRunData'
 import { useTriggers } from '@/hooks/useTriggers'
-import { formatZonedIsoDate } from '@/lib/schedule'
+import { formatZonedIsoDate, getZonedMinuteOfDay } from '@/lib/schedule'
 import { routePaths } from '@/routes'
 import { RunErrorNotice } from '@/pages/agent-run/RunErrorNotice'
 import { CalendarGrid } from './scheduler/CalendarGrid'
+import { ScheduleEmptyState } from './scheduler/ScheduleEmptyState'
 import { ScheduleList } from './scheduler/ScheduleList'
 import { ScheduleRulesPanel } from './scheduler/ScheduleRulesPanel'
 import { ScheduleToolbar, type ScheduleViewMode } from './scheduler/ScheduleToolbar'
@@ -48,7 +49,7 @@ function resolveTimezone(triggers: Trigger[]): string {
  * Backend triggers as calendar triggers, plus (in the browser preview) the mockup's event and
  * webhook triggers, which the backend cannot hold yet and which toggle locally.
  */
-function useSchedulerTriggers() {
+function useSchedulerTriggers(now: Date) {
   const getAgentName = useAgentNames()
   const { triggers, error, toggleError, setEnabled } = useTriggers()
   const schedulerPreview = getPreviewContent()?.scheduler ?? null
@@ -56,7 +57,7 @@ function useSchedulerTriggers() {
 
   const backendTriggers = triggers.map((trigger) => {
     const agentName = getAgentName(trigger.agentId)
-    return toScheduleTrigger(trigger, agentName, schedulerPreview?.shortNamesByAgentId.get(trigger.agentId))
+    return toScheduleTrigger(trigger, agentName, schedulerPreview?.shortNamesByAgentId.get(trigger.agentId), now)
   })
   const allTriggers = [...backendTriggers, ...mockTriggers]
   const scheduleTriggers: ScheduleTrigger[] = schedulerPreview ? sortTriggersByOrder(allTriggers, schedulerPreview.triggerOrderById) : allTriggers
@@ -71,6 +72,16 @@ function useSchedulerTriggers() {
   }
 
   return { triggers, scheduleTriggers, timezone: resolveTimezone(triggers), error: error ?? toggleError, toggleTrigger }
+}
+
+/** The current instant, refreshed every minute so the "now" line and "next run" labels stay right. */
+function useNow(): Date {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+  return now
 }
 
 /** Runs the schedules started on `weekDates`, placed on their trigger rows. */
@@ -91,13 +102,18 @@ function usePastRuns(weekDates: string[], triggers: Trigger[], timezone: string)
 export function SchedulerPage() {
   const [viewMode, setViewMode] = useState<ScheduleViewMode>('week')
   const [weekOffset, setWeekOffset] = useState(0)
-  const { triggers, scheduleTriggers, timezone, error, toggleTrigger } = useSchedulerTriggers()
+  const [selectedTriggerId, setSelectedTriggerId] = useState<string | null>(null)
+  const now = useNow()
+  const { triggers, scheduleTriggers, timezone, error, toggleTrigger } = useSchedulerTriggers(now)
 
   const todayIsoDate = getPreviewContent()?.scheduler.todayIsoDate ?? formatZonedIsoDate(new Date(), timezone)
   const weekDates = getWeekDates(todayIsoDate, weekOffset)
   const { pastRuns, error: historyError } = usePastRuns(weekDates, triggers, timezone)
   const visibleDates = viewMode === 'day' ? [weekDates.includes(todayIsoDate) ? todayIsoDate : weekDates[0]] : weekDates
-  const entries = buildCalendarEntries({ dates: visibleDates, triggers: scheduleTriggers, todayIsoDate, runs: pastRuns })
+  const nowMinuteOfDay = getZonedMinuteOfDay(now, timezone)
+  const entries = buildCalendarEntries({ dates: visibleDates, triggers: scheduleTriggers, todayIsoDate, nowMinuteOfDay, runs: pastRuns })
+  const hasClockTriggers = scheduleTriggers.length > 0
+  const selectTrigger = (triggerId: string) => setSelectedTriggerId((current) => (current === triggerId ? null : triggerId))
   const viewLabel = viewMode === 'day' ? messages().schedule.dayView : viewMode === 'week' ? messages().schedule.weekView : messages().schedule.listView
 
   return (
@@ -119,13 +135,32 @@ export function SchedulerPage() {
             <RunErrorNotice title={messages().schedule.couldNotLoadPastRuns} error={historyError} />
           </div>
         )}
-        {viewMode === 'list' ? (
-          <ScheduleList entries={entries} label={viewLabel} />
+        {!hasClockTriggers ? (
+          <section aria-label={viewLabel} className="min-w-0 flex-[999_1_620px] rounded-2xl border border-line bg-surface">
+            <ScheduleEmptyState kind="noTriggers" />
+          </section>
+        ) : viewMode === 'list' ? (
+          <ScheduleList entries={entries} todayIsoDate={todayIsoDate} label={viewLabel} selectedTriggerId={selectedTriggerId} onSelectTrigger={selectTrigger} />
         ) : (
-          <CalendarGrid dates={visibleDates} entries={entries} todayIsoDate={todayIsoDate} label={viewLabel} />
+          <div className="flex min-w-0 flex-[999_1_620px] flex-col gap-3">
+            {entries.length === 0 && (
+              <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+                <ScheduleEmptyState kind="noRuns" scope={viewMode === 'day' ? 'day' : 'week'} compact />
+              </div>
+            )}
+            <CalendarGrid
+              dates={visibleDates}
+              entries={entries}
+              todayIsoDate={todayIsoDate}
+              nowMinuteOfDay={nowMinuteOfDay}
+              label={viewLabel}
+              selectedTriggerId={selectedTriggerId}
+              onSelectTrigger={selectTrigger}
+            />
+          </div>
         )}
-        <aside aria-label={messages().schedule.triggersAndRules} className="flex min-w-0 flex-[1_1_300px] flex-col gap-4">
-          <TriggersPanel triggers={scheduleTriggers} onToggleTrigger={toggleTrigger} />
+        <aside aria-label={messages().schedule.triggersAndRules} className="flex min-w-0 flex-[1_1_340px] flex-col gap-4">
+          <TriggersPanel triggers={scheduleTriggers} selectedTriggerId={selectedTriggerId} onSelectTrigger={selectTrigger} onToggleTrigger={toggleTrigger} />
           <ScheduleRulesPanel />
           {/* Running schedules on a server does not exist yet, so the desktop app does not advertise it. */}
           {!hasRealBackend() && <RemoteRunnerPromo />}

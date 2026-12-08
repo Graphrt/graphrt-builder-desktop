@@ -2,10 +2,13 @@ import {
   buildCronExpression,
   describeCronExpression,
   describeCronSchedule,
+  describeNextRun,
+  getZonedMinuteOfDay,
   formatFireTime,
   formatZonedIsoDate,
   listUpcomingFireTimes,
   parseCronExpression,
+  parseCronExpressionLoosely,
   parseTimeOfDay,
   toMissedRunPolicy,
 } from '@/lib/schedule'
@@ -43,14 +46,41 @@ describe('parseCronExpression and describing', () => {
 
   it('leaves expressions it cannot read unchanged', () => {
     expect(parseCronExpression('0 9 * * 1-5')).toBeNull()
+    expect(parseCronExpression('0 9 1 * *')).toBeNull()
     expect(parseCronExpression('0 */5 * * * *')).toBeNull()
     expect(describeCronExpression('0 0 9 1 * *')).toBe('0 0 9 1 * *')
-    expect(describeCronSchedule('nonsense')).toBe('Cron nonsense')
+    expect(describeCronSchedule('nonsense')).toBe('Custom schedule')
   })
 
   it('parses times of day', () => {
     expect(parseTimeOfDay('9:05')).toEqual({ hour: 9, minute: 5 })
     expect(parseTimeOfDay('12:60')).toBeNull()
+  })
+})
+
+describe('5-field cron and next run label', () => {
+  it('reads classic cron without seconds like the 6-field form', () => {
+    expect(parseCronExpression('0 0 * * *')).toBeNull()
+    expect(parseCronExpressionLoosely('0 0 * * *')).toEqual({ hour: 0, minute: 0, weekdays: [0, 1, 2, 3, 4, 5, 6] })
+    expect(parseCronExpressionLoosely('30 8 * * 1-5')).toEqual({ hour: 8, minute: 30, weekdays: [1, 2, 3, 4, 5] })
+    expect(describeCronSchedule('0 0 * * *')).toBe('Every day at 00:00')
+  })
+
+  it('says Today, Tomorrow or the date for the next run, in the schedule zone', () => {
+    const wednesdayNoonJakarta = new Date('2026-11-18T05:23:00Z') // 12:23 WIB
+    expect(describeNextRun('0 0 18 * * *', 'Asia/Jakarta', wednesdayNoonJakarta)).toBe('Today 18:00')
+    expect(describeNextRun('0 0 * * *', 'Asia/Jakarta', wednesdayNoonJakarta)).toBe('Tomorrow 00:00')
+    expect(describeNextRun('0 0 10 * * Mon', 'Asia/Jakarta', wednesdayNoonJakarta)).toBe('Mon 23 Nov 10:00')
+  })
+
+  it('has no next run for an expression it cannot read or an unknown zone', () => {
+    expect(describeNextRun('*/5 * * * *', 'Asia/Jakarta', new Date())).toBeNull()
+    expect(describeNextRun('0 0 * * *', 'Mars/Base', new Date())).toBeNull()
+  })
+
+  it('reads the minute of the day in a zone', () => {
+    expect(getZonedMinuteOfDay(new Date('2026-11-18T05:23:00Z'), 'Asia/Jakarta')).toBe(12 * 60 + 23)
+    expect(getZonedMinuteOfDay(new Date('2026-11-17T17:00:00Z'), 'Asia/Jakarta')).toBe(0)
   })
 })
 

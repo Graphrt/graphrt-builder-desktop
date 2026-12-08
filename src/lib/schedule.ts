@@ -161,6 +161,15 @@ export function parseCronExpression(cronExpression: string): DailyRecurrence | n
   return { hour, minute, weekdays }
 }
 
+/**
+ * Like {@link parseCronExpression}, but also reads classic 5-field cron ("0 0 * * *", no seconds) as second 0.
+ * For showing what a stored trigger does; saving a schedule still goes through the strict reader.
+ */
+export function parseCronExpressionLoosely(cronExpression: string): DailyRecurrence | null {
+  const fields = cronExpression.trim().split(/\s+/)
+  return parseCronExpression(fields.length === 5 ? `0 ${fields.join(' ')}` : cronExpression)
+}
+
 /** "Every day", "Weekdays", "Weekends", "Mondays" or "Mon, Wed, Fri". */
 export function describeWeekdays(weekdays: number[]): string {
   const normalizedWeekdays = normalizeWeekdays(weekdays)
@@ -179,15 +188,18 @@ export function describeWeekdays(weekdays: number[]): string {
  * Expressions the UI cannot read are returned unchanged.
  */
 export function describeCronExpression(cronExpression: string): string {
-  const recurrence = parseCronExpression(cronExpression)
+  const recurrence = parseCronExpressionLoosely(cronExpression)
   if (!recurrence) return cronExpression
   return `${describeWeekdays(recurrence.weekdays)} ${formatTimeOfDay(recurrence.hour, recurrence.minute)}`
 }
 
-/** Sentence form used in the trigger list, e.g. "Weekdays at 09:00". */
+/**
+ * Sentence form used in the trigger list, e.g. "Weekdays at 09:00". A schedule the UI cannot read
+ * becomes "Custom schedule"; the raw cron stays available to show as a tooltip or detail.
+ */
 export function describeCronSchedule(cronExpression: string): string {
-  const recurrence = parseCronExpression(cronExpression)
-  if (!recurrence) return messages().schedule.cron(cronExpression)
+  const recurrence = parseCronExpressionLoosely(cronExpression)
+  if (!recurrence) return messages().schedule.customSchedule
   return messages().schedule.weekdaysAt(describeWeekdays(recurrence.weekdays), formatTimeOfDay(recurrence.hour, recurrence.minute))
 }
 
@@ -259,7 +271,7 @@ function toRfc3339(instant: Date): string {
  * // ['2026-11-19T02:00:00Z', '2026-11-20T02:00:00Z']
  */
 export function listUpcomingFireTimes(cronExpression: string, timezone: string, count: number, after: Date = new Date()): string[] {
-  const recurrence = parseCronExpression(cronExpression)
+  const recurrence = parseCronExpressionLoosely(cronExpression)
   if (!recurrence) throw new Error(messages().schedule.unsupportedSchedule(cronExpression))
   if (!isKnownTimeZone(timezone)) throw new Error(messages().schedule.unknownTimeZone(timezone))
   const today = getZonedDateTimeParts(after, timezone)
@@ -300,4 +312,40 @@ export const missedRunPolicyByOption: Readonly<Record<string, MissedRunPolicy>> 
 /** Maps a missed-run choice to the backend policy; unknown choices run once, the safe default. */
 export function toMissedRunPolicy(option: string): MissedRunPolicy {
   return missedRunPolicyByOption[option] ?? 'run_once'
+}
+
+/** Minutes since midnight of `instant` as seen in `timezone` (00:30 is 30). */
+export function getZonedMinuteOfDay(instant: Date, timezone: string): number {
+  const zoned = getZonedDateTimeParts(instant, timezone)
+  return zoned.hour * 60 + zoned.minute
+}
+
+/**
+ * Plain-language next run of a schedule, relative to `now`: "Today 18:00", "Tomorrow 00:00" or
+ * "Thu 19 Nov 09:00". Null when the expression or zone cannot be read, or nothing is due soon.
+ *
+ * @param cronExpression - Cron, 5 or 6 fields (string)
+ * @param timezone - IANA zone the schedule runs in (string)
+ * @param now - Reference instant (Date)
+ * @returns Label, or null (string | null)
+ */
+export function describeNextRun(cronExpression: string, timezone: string, now: Date): string | null {
+  let nextFireTime: string | undefined
+  try {
+    nextFireTime = listUpcomingFireTimes(cronExpression, timezone, 1, now)[0]
+  } catch {
+    return null
+  }
+  if (!nextFireTime) return null
+  const fireInstant = new Date(nextFireTime)
+  const { hour, minute } = getZonedDateTimeParts(fireInstant, timezone)
+  const time = formatTimeOfDay(hour, minute)
+  const dayDifference = daysBetweenZonedDates(formatZonedIsoDate(now, timezone), formatZonedIsoDate(fireInstant, timezone))
+  if (dayDifference === 0) return messages().schedule.todayAt(time)
+  if (dayDifference === 1) return messages().schedule.tomorrowAt(time)
+  return formatFireTime(nextFireTime, timezone)
+}
+
+function daysBetweenZonedDates(fromIsoDate: string, toIsoDate: string): number {
+  return Math.round((Date.parse(`${toIsoDate}T00:00:00Z`) - Date.parse(`${fromIsoDate}T00:00:00Z`)) / (24 * 60 * 60 * 1000))
 }
