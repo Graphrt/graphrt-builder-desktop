@@ -50,6 +50,12 @@ pub(super) const ATTRIBUTION: &str = "attribution";
 /// A part of the report the request names, whose column is in the file and no query reads ([`super::report_parts`]).
 pub(super) const PARTS: &str = "parts";
 
+/// A step a deck fill reads writes its numbers as text ([`super::cell_format`]).
+pub(super) const TEXT_CELLS: &str = "text_cells";
+
+/// A report with a list of entities and no rule of its checks that runs for each of them ([`super::qc_pack`]).
+pub(super) const ENTITY_QC: &str = "entity_qc";
+
 /// Each waivable check, the words its message always has, and what the person is told.
 const WAIVERS: &[(&str, &str)] = &[
     (TABLE_AS_COLUMN, "is read as a column, but"),
@@ -68,6 +74,8 @@ const WAIVERS: &[(&str, &str)] = &[
     (INPUT_KIND, "A step reads a file of another kind than the input is"),
     (ATTRIBUTION, "and its grounding has no `attribution`"),
     (PARTS, "The request asks for"),
+    (TEXT_CELLS, "write numbers as text for a deck table"),
+    (ENTITY_QC, "no rule of the report's `rule-check` runs for each of them"),
 ];
 
 /// Whether a check is about what the numbers cover and not about a draft that breaks: it is sent back
@@ -140,6 +148,14 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
         PARTS => (
             "ada bagian laporan yang Anda minta, kolomnya ada di data, tetapi belum dihitung oleh query mana pun",
             "a part of the report you asked for has its column in the data, but no query computes it",
+        ),
+        TEXT_CELLS => (
+            "angka untuk tabel deck ditulis sebagai teks, jadi format sel template (mis. $1,844 atau 14,20%) tidak dipakai",
+            "numbers for a deck table are written as text, so the format of the template cell (for example $1,844 or 14.20%) is not used",
+        ),
+        ENTITY_QC => (
+            "cek kualitas tidak berjalan per negara, toko, atau segmen, jadi satu yang datanya kosong atau ekstrem bisa lolos",
+            "the quality checks do not run for each country, store or segment, so one with empty or extreme data can pass",
         ),
         BRAND_VALUES => (
             "filter brand atau toko memakai teks yang tidak ada di kolomnya, jadi angkanya bisa kosong",

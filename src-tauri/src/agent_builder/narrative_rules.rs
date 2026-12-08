@@ -37,7 +37,7 @@ fn is_row_name(sql: &str, name: &str) -> bool {
 }
 
 /// The keys of the facts of `step` that are lists of rows (entities), from its closing `sql`.
-fn entity_lists(step: &Json) -> Vec<String> {
+pub(super) fn entity_lists(step: &Json) -> Vec<String> {
     let Some(pattern) = list_key() else { return Vec::new() };
     let Some(closing) = step.get("sql").and_then(Json::as_str) else { return Vec::new() };
     let mut keys: Vec<String> = Vec::new();

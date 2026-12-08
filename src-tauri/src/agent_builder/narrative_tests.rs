@@ -25,7 +25,7 @@ prompt_template:\n        - {{ role: system, text: \"Write one sentence per coun
 - {{ role: user, text: \"{{{{#numbers.data.value#}}}}\" }}\n      structured_output_enabled: true\n      structured_output:\n        schema:\n          \
 type: object\n          properties:\n            summary: {{ type: string }}\n          required: [summary]\n      grounding:\n        \
 facts: [[numbers, data, value]]\n        check: numbers\n        {attribution}\n        on_fail: output\n    \
-- id: qc\n      type: rule-check\n      title: Check the numbers\n      values: {{ facts: [numbers, data, value] }}\n      rules:\n        - {{ id: no_countries, when: \"facts.countries | length == 0\", severity: error, message: \"No country found.\" }}\n      on_fail: error\n    \
+- id: qc\n      type: rule-check\n      title: Check the numbers\n      values: {{ facts: [numbers, data, value] }}\n      rules:\n        - {{ id: no_countries, when: \"facts.countries | length == 0\", severity: error, message: \"No country found.\" }}\n        - {{ id: no_orders, for_each: facts.countries, when: \"item.orders == 0\", severity: warning, section: \"{{{{ item.country }}}}\", message: \"No orders for {{{{ item.country }}}}: export the transactions again.\" }}\n      on_fail: error\n    \
 - id: end\n      type: end\n      outputs:\n        - {{ variable: summary, value_selector: [write, structured_output, summary] }}\n  edges:\n    \
 - {{ source: start, target: numbers }}\n    - {{ source: numbers, target: write }}\n    - {{ source: write, target: qc }}\n    - {{ source: qc, target: end }}\n"
     )
@@ -141,4 +141,25 @@ async fn the_channel_question_stays_when_the_report_is_to_be_sent() {
     let (_, _, explanation) = build(vec![reply(&orders(), COUNTRIES, &asked)], &job).await;
 
     assert!(explanation.contains("Through which channel"), "{explanation}");
+}
+
+fn without_entity_rule(draft: String) -> String {
+    let start = draft.find("- { id: no_orders").unwrap();
+    let end = draft[start..].find('\n').unwrap() + start;
+    format!("{}{}", draft[..start].trim_end_matches(' ').trim_end_matches('\n'), &draft[end..])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn checks_that_only_look_at_empty_lists_go_back_and_the_reply_names_the_checks() {
+    let first = without_entity_rule(reply(&orders(), COUNTRIES, &[]));
+    let (mock, agent, explanation) = build(vec![first, reply(&orders(), COUNTRIES, &[])], JOB).await;
+
+    assert_eq!(mock.requests().len(), 2, "the checks of the first draft went back once");
+    let repair = mock.requests()[1].messages.last().unwrap().text();
+    assert!(repair.contains("runs for each of them") && repair.contains("`countries` of step `numbers`"), "{repair}");
+    assert!(agent.flow_yaml.contains("for_each: facts.countries"), "{}", agent.flow_yaml);
+    assert!(
+        explanation.contains("Checks it runs before the report is made: no countries, no orders."),
+        "{explanation}"
+    );
 }

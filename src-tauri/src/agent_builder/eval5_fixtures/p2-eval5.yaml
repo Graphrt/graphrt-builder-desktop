@@ -199,6 +199,12 @@ graph:
           when: facts.countries | length == 0
           severity: error
           message: No country rows were found for {{ facts.month }}.
+        - id: no_orders
+          for_each: facts.countries
+          when: item.orders == 0
+          severity: warning
+          section: "{{ item.country }}"
+          message: "No orders for {{ item.country }}: export the transactions again."
         - id: no_uplift_rows
           when: facts.uplift_rows | length == 0
           severity: error

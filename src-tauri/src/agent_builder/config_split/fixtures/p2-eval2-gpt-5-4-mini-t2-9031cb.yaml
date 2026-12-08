@@ -253,6 +253,12 @@ graph:
       when: facts.country_count == 0
       severity: error
       message: No country rows were found for {{ facts.month }}.
+    - id: no_orders
+      for_each: facts.countries
+      when: item.trx == 0
+      severity: warning
+      section: '{{ item.country }}'
+      message: 'No orders for {{ item.country }}: export the transactions again.'
     on_fail: output
   - id: write_report
     type: llm
