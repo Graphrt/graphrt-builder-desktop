@@ -116,6 +116,7 @@ mod narrative_tests;
 mod needs;
 mod output_file;
 mod period_scope;
+mod pii_guard;
 mod plugin_steps;
 mod project_note;
 #[cfg(test)]
@@ -1320,6 +1321,8 @@ async fn draft_keeping_last(
         let flow_yaml = block_queries::add_block_queries(flow_yaml, files);
         // The check for emails and phone numbers before a model reads the person's cells is always the same.
         let flow_yaml = block_checks::add_personal_data_checks(flow_yaml);
+        // Files that hold personal data: the model steps get graphrt's `pii_guard`, and `pii-mask` where it fits.
+        let flow_yaml = pii_guard::add_pii_protection(flow_yaml, files, pii_guard::pii_mask_available());
         // A narrative step that reads the blocks of a tab is told to write an entry for each block.
         // (in the language the person asked the text in, which may not be the one they write in)
         let flow_yaml = block_checks::use_the_digest(flow_yaml);

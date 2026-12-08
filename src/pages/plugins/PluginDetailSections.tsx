@@ -9,7 +9,7 @@ import type { PluginsState } from '@/hooks/usePlugins'
 import { describeError } from '@/lib/agentDisplay'
 import { agentPath } from '@/routes'
 import { pluginCategoryLabels } from './pluginCategories'
-import { describeMaturity, describeStepCount, type PluginListItem } from './pluginDisplay'
+import { describeDeclaredAccess, describeMaturity, describeStepCount, type PluginListItem } from './pluginDisplay'
 import { buildPluginSetupSteps, PluginSetupChecklist } from './PluginSetupChecklist'
 import type { PluginUser } from './usePluginUsers'
 import { messages, useT, messages as currentMessages } from '@/i18n'
@@ -190,8 +190,14 @@ export function PluginAsksForSection({ item }: { item: PluginListItem }) {
             </span>
           </AsksForRow>
         )}
+        {describeDeclaredAccess(permissions).map((line) => (
+          <AsksForRow key={line} icon="settings">
+            {line}
+          </AsksForRow>
+        ))}
         {needsBrowser && <AsksForRow icon="browser">{t.needsBrowser}</AsksForRow>}
       </ul>
+      {describeDeclaredAccess(permissions).length > 0 && <p className="m-0 mt-3 text-[12px] leading-normal text-muted">{t.declaredNote}</p>}
     </DetailSection>
   )
 }

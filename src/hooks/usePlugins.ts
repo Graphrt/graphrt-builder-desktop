@@ -77,7 +77,8 @@ export interface PluginsState extends AsyncDataState<PluginInventory> {
   failureByName: Record<string, PluginOperationFailure>
   /** Installs with what the screen showed as the limit: a plugin asking for more is refused. */
   install: (name: string, approvedPermissions: PluginPermissions, options?: PluginInstallOptions) => Promise<void>
-  update: (name: string) => Promise<void>
+  /** Updates; an update that asks for more needs the permissions the person approved. */
+  update: (name: string, approvedPermissions?: PluginPermissions) => Promise<void>
   remove: (name: string) => Promise<void>
   /** Trusting needs the permissions shown next to the toggle; the backend refuses a plugin asking for more. */
   setTrusted: (name: string, trusted: boolean, approvedPermissions: PluginPermissions | null) => Promise<void>
@@ -191,7 +192,7 @@ export function usePlugins(): PluginsState {
     errorByName,
     failureByName,
     install: (name, approvedPermissions, options) => runOperation(name, 'installing', () => installPluginWithRuntime(name, approvedPermissions, options)),
-    update: (name) => runOperation(name, 'updating', () => updatePlugin(name)),
+    update: (name, approvedPermissions) => runOperation(name, 'updating', () => updatePlugin(name, approvedPermissions ?? null)),
     remove: (name) => runOperation(name, 'removing', () => removePlugin(name)),
     setTrusted: (name, trusted, approvedPermissions) => runOperation(name, 'trusting', () => setPluginTrusted(name, trusted, approvedPermissions)),
     saveConfig,

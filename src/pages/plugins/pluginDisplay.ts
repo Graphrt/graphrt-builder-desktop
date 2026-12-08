@@ -1,5 +1,5 @@
 import type { BadgeTone } from '@/components/ui'
-import type { InstalledPlugin, McpServerSummary, NewerAppNeeded, PluginCatalog, PluginMaturity, PluginNodeInfo, PluginPermissions, PluginSource, PluginTosRisk, PluginDownloads } from '@/api/pluginTypes'
+import type { InstalledPlugin, McpServerSummary, NewerAppNeeded, PermissionChanges, PluginCatalog, PluginMaturity, PluginNodeInfo, PluginPermissions, PluginSource, PluginTosRisk, PluginDownloads } from '@/api/pluginTypes'
 import type { PluginInstallProgress } from '@/hooks/usePlugins'
 import { pluginDisplayName } from '@/lib/pluginDisplayName'
 import { categorizePlugin, type PluginCategory } from './pluginCategories'
@@ -22,6 +22,8 @@ export interface PluginListItem {
   updateAvailable: boolean
   /** The update asks for more permissions: never automatic, and it needs the plugin trusted again. */
   updateNeedsApproval: boolean
+  /** What the update adds and drops, for the approval; null when there is no update or nothing changes. */
+  permissionChanges: PermissionChanges | null
   category: PluginCategory
   readmeUrl: string | null
   /** The catalog's icon link (or the installed copy's), or null when the plugin has none. */
@@ -79,6 +81,7 @@ function fromInstalledPlugin(installedPlugin: InstalledPlugin): PluginListItem {
     installed: installedPlugin,
     updateAvailable: false,
     updateNeedsApproval: false,
+    permissionChanges: null,
     category: categorizePlugin(name, description),
     readmeUrl,
     iconUrl,
@@ -118,6 +121,7 @@ export function buildPluginListItems(catalog: PluginCatalog | null, installedPlu
     installed: installedByName.get(entry.name) ?? null,
     updateAvailable: entry.updateAvailable,
     updateNeedsApproval: entry.updateNeedsApproval,
+    permissionChanges: entry.permissionChanges ?? null,
     category: categorizePlugin(entry.name, entry.description),
     readmeUrl: entry.readmeUrl ?? installedByName.get(entry.name)?.readmeUrl ?? null,
     iconUrl: entry.iconUrl ?? installedByName.get(entry.name)?.iconUrl ?? null,
@@ -148,7 +152,30 @@ export function describePluginPermissions(permissions: PluginPermissions, needsB
   const lines = [permissions.network ? t.connectsInternet : t.worksOffline]
   if (permissions.secrets) lines.push(t.receivesSecrets)
   if (permissions.env.length > 0) lines.push(t.readsSettingsList(permissions.env.join(', ')))
+  lines.push(...describeDeclaredAccess(permissions))
   if (needsBrowser) lines.push(t.needsBrowser)
+  return lines
+}
+
+/**
+ * What a plugin says it needs from this computer besides its settings: the web sites it reaches,
+ * the folders it reads and writes, the programs it starts and the secrets it may read in plain text.
+ * One sentence each, empty when it declares none.
+ */
+export function describeDeclaredAccess(permissions: PluginPermissions): string[] {
+  const t = messages().plugins
+  const lines: string[] = []
+  const secretNames = permissions.secretNames ?? []
+  const domains = permissions.domains ?? []
+  const readFolders = permissions.readFolders ?? []
+  const writeFolders = permissions.writeFolders ?? []
+  const programs = permissions.programs ?? []
+  if (secretNames.length > 0) lines.push(t.readsSecretsNamed(secretNames.join(', ')))
+  if (domains.length > 0) lines.push(t.reachesSites(domains.join(', ')))
+  if (readFolders.length > 0) lines.push(t.readsFolders(readFolders.join(', ')))
+  if (writeFolders.length > 0) lines.push(t.writesFolders(writeFolders.join(', ')))
+  if (permissions.anyProgram) lines.push(t.startsAnyProgram)
+  else if (programs.length > 0) lines.push(t.startsPrograms(programs.join(', ')))
   return lines
 }
 
@@ -162,6 +189,9 @@ export function describePermissionChips(permissions: PluginPermissions, needsBro
   if (permissions.network) chips.push(t.chipInternet)
   if (permissions.secrets) chips.push(t.chipSecrets)
   if (permissions.env.length > 0) chips.push(t.chipSettings(permissions.env.length))
+  if ((permissions.domains ?? []).length > 0) chips.push(t.chipSites((permissions.domains ?? []).length))
+  if ((permissions.readFolders ?? []).length + (permissions.writeFolders ?? []).length > 0) chips.push(t.chipFolders)
+  if (permissions.anyProgram || (permissions.programs ?? []).length > 0) chips.push(t.chipPrograms)
   if (needsBrowser) chips.push(t.chipBrowser)
   return chips
 }

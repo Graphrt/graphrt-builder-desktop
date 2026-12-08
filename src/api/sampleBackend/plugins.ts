@@ -23,6 +23,7 @@ import type { Agent, FlowStep } from '../types'
 import { readCurrentSteps } from './sampleAgentStore'
 import { requireText, respondWith } from './sampleResponse'
 import { sampleAppSettingsBackend } from './appSettings'
+import { asksForMoreThan, permissionChanges } from '@/lib/pluginPermissions'
 import { humanizePluginName } from '@/lib/pluginDisplayName'
 import type { LocalPluginPickKind } from '../plugins'
 import {
@@ -100,12 +101,7 @@ function readCatalogLabels(seed: SamplePluginSeed): SampleCatalogLabels {
 }
 
 function copyPermissions(permissions: PluginPermissions): PluginPermissions {
-  return { ...permissions, env: [...permissions.env] }
-}
-
-/** Same rule as `PluginPermissions::asks_for_more_than` in the backend. */
-function asksForMoreThan(requested: PluginPermissions, previous: PluginPermissions): boolean {
-  return (requested.secrets && !previous.secrets) || requested.env.some((variable) => !previous.env.includes(variable))
+  return JSON.parse(JSON.stringify(permissions)) as PluginPermissions
 }
 
 let pluginsState = createInitialState()
@@ -224,6 +220,7 @@ function toCatalogEntry(seed: SamplePluginSeed): PluginCatalogEntry {
     installedVersion,
     updateAvailable,
     updateNeedsApproval: updateAvailable && installedRecord !== undefined && asksForMoreThan(seed.permissions, installedRecord.permissions),
+    permissionChanges: updateAvailable && installedRecord !== undefined ? permissionChanges(seed.permissions, installedRecord.permissions) : null,
   }
 }
 
@@ -275,10 +272,14 @@ function installSamplePlugin(name: string, approvedPermissions?: PluginPermissio
 }
 
 /** @throws BackendError - `invalid_input` when already on the catalog version */
-function updateSamplePlugin(name: string): InstalledPlugin {
+function updateSamplePlugin(name: string, approvedPermissions: PluginPermissions | null): InstalledPlugin {
   const installedRecord = findInstalledRecord(name)
   const seed = findSeed(name)
   if (installedRecord.version === seed.version) throw new BackendError('invalid_input', `${name} is already up to date`)
+  // Like the backend: an update that asks for more than the installed version, or than was approved, is refused.
+  if (asksForMoreThan(seed.permissions, approvedPermissions ?? installedRecord.permissions)) {
+    throw new BackendError('invalid_input', `plugin ${name} ${seed.version} asks for more than you approved; nothing was installed`)
+  }
   emitInstallProgress(seed)
   if (asksForMoreThan(seed.permissions, installedRecord.permissions)) installedRecord.trusted = false
   installedRecord.version = seed.version
@@ -580,7 +581,7 @@ export const samplePluginsBackend = {
       throw new BackendError('not_found', `the ready-made agent ${templateId} of plugin ${plugin}`)
     }),
   installPlugin: (name: string, approvedPermissions?: PluginPermissions): Promise<InstalledPlugin> => respondWith(() => installSamplePlugin(name, approvedPermissions)),
-  updatePlugin: (name: string): Promise<InstalledPlugin> => respondWith(() => updateSamplePlugin(name)),
+  updatePlugin: (name: string, approvedPermissions: PluginPermissions | null = null): Promise<InstalledPlugin> => respondWith(() => updateSamplePlugin(name, approvedPermissions)),
   updateAllPlugins: (): Promise<PluginBulkUpdateSummary> => respondWith(updateAllSamplePlugins),
   listPluginAutoUpdates: (): Promise<PluginAutoUpdate[]> => respondWith(() => pluginsState.autoUpdates.map((autoUpdate) => ({ ...autoUpdate }))),
   removePlugin: (name: string): Promise<void> => respondWith(() => removeSamplePlugin(name)),

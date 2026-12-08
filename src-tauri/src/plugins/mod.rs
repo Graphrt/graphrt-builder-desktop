@@ -126,11 +126,6 @@ struct InstallMode {
 }
 
 impl InstallMode {
-    /// The user started an update on screen (Update on the plugin card).
-    fn user_update() -> Self {
-        Self { permission_limit: None, reports_progress: true, version: None }
-    }
-
     /// The user approved `permissions` on screen (install card, builder requirement card):
     /// a manifest asking for more is refused.
     fn approved(permissions: PluginPermissions) -> Self {
@@ -983,13 +978,24 @@ impl PluginService {
 
     /// Reinstalls an installed plugin from the catalog's current version.
     ///
+    /// `approved` is what the person saw and approved on screen (the permissions the update
+    /// asks for, as `--approve-permissions` of graphrt's CLI): an update asking for more than that
+    /// is refused and nothing changes. Without it ([`None`]) an update asking for more than the
+    /// installed version is refused too, with the reason, so permissions never widen unseen.
+    ///
     /// # Errors
-    /// `NotFound` when it is not installed; otherwise as [`PluginService::install`].
-    pub async fn update(&self, name: &str) -> AppResult<InstalledPlugin> {
-        if self.snapshot().plugin(name).is_none() {
+    /// `NotFound` when it is not installed; `InvalidInput` for an update that asks for more than
+    /// was approved; otherwise as [`PluginService::install`].
+    pub async fn update(&self, name: &str, approved: Option<&PluginPermissions>) -> AppResult<InstalledPlugin> {
+        let installed = self.snapshot().plugin(name).map(|plugin| plugin.permissions.clone());
+        let Some(installed) = installed else {
             return Err(AppError::NotFound(format!("plugin {name}")));
-        }
-        self.install_with(name, &InstallMode::user_update()).await
+        };
+        let mode = match approved {
+            Some(approved) => InstallMode::approved(approved.clone()),
+            None => InstallMode { reports_progress: true, ..InstallMode::within(installed) },
+        };
+        self.install_with(name, &mode).await
     }
 
     async fn install_from_catalog(&self, name: &str, mode: &InstallMode) -> AppResult<InstalledPlugin> {

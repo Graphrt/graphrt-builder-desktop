@@ -261,7 +261,7 @@ async fn local_plugins_are_never_matched_against_catalog_updates() {
 
     let AutoUpdateOutcome::Checked { summary, .. } = outcome else { panic!("{outcome:?}") };
     assert!(summary.updated.is_empty() && summary.needs_approval.is_empty() && summary.failed.is_empty());
-    assert!(matches!(fixture.service.update(PLUGIN).await, Err(AppError::InvalidInput(_))));
+    assert!(matches!(fixture.service.update(PLUGIN, None).await, Err(AppError::InvalidInput(_))));
     assert!(matches!(
         fixture.service.install(PLUGIN, &echo_catalog_permissions()).await,
         Err(AppError::InvalidInput(_))

@@ -69,7 +69,7 @@ minijinja = { version = "3", default-features = false, features = ["builtins", "
 # `budgets`: token and cost limits per run and checkpoints of the agent loop; `memory` and
 # `subagents`: long term memory and agents that ask other agents for help.
 graphrt-core = { git = "https://github.com/Graphrt/graphrt", rev = "43d557c963a85a36a6c404103f66f3f9066f6745", features = ["budgets", "memory", "subagents", "text-check", "rule-check", "fact-set", "compare-numbers"] }
-graphrt-llm = { git = "https://github.com/Graphrt/graphrt", rev = "43d557c963a85a36a6c404103f66f3f9066f6745", default-features = false, features = ["openai", "anthropic", "gemini", "bedrock", "mock", "skills", "learning", "text-model", "tool-files", "vision-preparer", "context", "memory", "memory-graph", "subagents", "revise", "grounding-attribution", "provenance"] }
+graphrt-llm = { git = "https://github.com/Graphrt/graphrt", rev = "43d557c963a85a36a6c404103f66f3f9066f6745", default-features = false, features = ["openai", "anthropic", "gemini", "bedrock", "mock", "skills", "learning", "text-model", "tool-files", "vision-preparer", "context", "memory", "memory-graph", "subagents", "revise", "grounding-attribution", "provenance", "pii-guard"] }
 graphrt-http = { git = "https://github.com/Graphrt/graphrt", rev = "43d557c963a85a36a6c404103f66f3f9066f6745" }
 # `code` steps in JavaScript (embedded QuickJS: no files, network or processes, memory and time
 # limits), as workflows written for the graphrt CLI use them (imported projects).
@@ -80,7 +80,7 @@ graphrt-rag = { git = "https://github.com/Graphrt/graphrt", rev = "43d557c963a85
 # (sync state and lock shared with `graphrt serve`). Documents go through the app's own indexing.
 graphrt-connect = { git = "https://github.com/Graphrt/graphrt", rev = "43d557c963a85a36a6c404103f66f3f9066f6745", default-features = false, features = ["web", "api", "google-drive", "notion", "sharepoint", "sqlite"] }
 # Plugins: node kinds and tools from external processes (graphrt-plugins catalog)
-graphrt-plugin = { git = "https://github.com/Graphrt/graphrt", rev = "43d557c963a85a36a6c404103f66f3f9066f6745", default-features = false, features = ["process", "http", "yaml", "mcp-presets", "timeout-diagnosis", "environments", "catalog-signature"] }
+graphrt-plugin = { git = "https://github.com/Graphrt/graphrt", rev = "43d557c963a85a36a6c404103f66f3f9066f6745", default-features = false, features = ["process", "http", "yaml", "mcp-presets", "timeout-diagnosis", "environments", "catalog-signature", "sandbox"] }
 # MCP servers configured in Connections > Advanced: their tools for `tool` / `agent` nodes (stdio and Streamable HTTP)
 graphrt-mcp = { git = "https://github.com/Graphrt/graphrt", rev = "43d557c963a85a36a6c404103f66f3f9066f6745" }
 # "My own server": exporting an agent as a portable .grt bundle for `graphrt serve` (no WebAssembly plugins)

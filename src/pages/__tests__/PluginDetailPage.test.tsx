@@ -3,7 +3,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { BackendError } from '@/api/client'
 import { resetSampleAgents } from '@/api/sampleBackend/agents'
 import { resetSampleCredentials } from '@/api/sampleBackend/credentials'
-import { resetSamplePlugins, samplePluginsBackend, setSampleBrowserRuntimeStatus } from '@/api/sampleBackend/plugins'
+import { resetSamplePlugins, samplePluginsBackend, setSampleBrowserRuntimeStatus, setSampleInstalledPlugin } from '@/api/sampleBackend/plugins'
 import { samplePluginSeeds } from '@/api/sampleBackend/samplePluginSeeds'
 import { agentPath, pluginDetailPath, pluginDetailPattern, routePaths } from '@/routes'
 import { PluginDetailPage } from '../PluginDetailPage'
@@ -228,5 +228,56 @@ describe('PluginDetailPage', () => {
     expect(await screen.findByText(/No plugin named “no-such-plugin”: the catalog does not list it/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('link', { name: 'All plugins' }))
     expect(await screen.findByRole('heading', { name: 'Plugins list' })).toBeInTheDocument()
+  })
+})
+
+describe('PluginDetailPage, an update that asks for more', () => {
+  beforeEach(() => {
+    resetSampleCredentials()
+    resetSampleAgents()
+    resetSamplePlugins()
+    // The installed 1.0.0 only asked for a setting; 1.1.0 also names web sites and a folder.
+    setSampleInstalledPlugin('google-maps-scraper', '1.0.0', { network: true, secrets: false, env: ['GOOGLE_MAPS_LANGUAGE'] })
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  it('shows what the plugin asks for, the sites and folders included, with a note that these are its own words', async () => {
+    await renderLoadedPluginPage('google-maps-scraper')
+    const asksFor = within(getSection('What it asks for')).getByRole('list', { name: 'What Google Maps Scraper asks for' })
+    expect(asksFor).toHaveTextContent('Connects to these web sites: www.google.com, *.googleusercontent.com')
+    expect(asksFor).toHaveTextContent('Reads and changes these folders: reports')
+    expect(screen.getByText(/This is what the plugin says it needs/)).toBeInTheDocument()
+  })
+
+  it('shows what is new and updates only after the person approves it', async () => {
+    const update = vi.spyOn(samplePluginsBackend, 'updatePlugin')
+    await renderLoadedPluginPage('google-maps-scraper')
+    fireEvent.click(screen.getByRole('button', { name: 'Update Google Maps Scraper' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Google Maps Scraper asks for more' })
+    expect(within(dialog).getByText('New in this version')).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('Connects to these web sites: www.google.com, *.googleusercontent.com')
+    expect(dialog).toHaveTextContent('Reads and changes these folders: reports')
+    expect(update).not.toHaveBeenCalled()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Approve and update' }))
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    const approved = update.mock.calls[0]?.[1]
+    expect(approved).toMatchObject({ domains: ['www.google.com', '*.googleusercontent.com'], writeFolders: ['reports'] })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect((await samplePluginsBackend.listInstalledPlugins())[0]?.version).toBe('1.1.0')
+  })
+
+  it('changes nothing when the person says not now', async () => {
+    const update = vi.spyOn(samplePluginsBackend, 'updatePlugin')
+    await renderLoadedPluginPage('google-maps-scraper')
+    fireEvent.click(screen.getByRole('button', { name: 'Update Google Maps Scraper' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Not now' }))
+    expect(update).not.toHaveBeenCalled()
+    expect((await samplePluginsBackend.listInstalledPlugins()).find((plugin) => plugin.name === 'google-maps-scraper')?.version).toBe('1.0.0')
+  })
+
+  it('the backend refuses an update that asks for more than was approved', async () => {
+    await expect(samplePluginsBackend.updatePlugin('google-maps-scraper', { network: true, secrets: false, env: ['GOOGLE_MAPS_LANGUAGE'] })).rejects.toMatchObject({ code: 'invalid_input' })
+    await expect(samplePluginsBackend.updatePlugin('google-maps-scraper')).rejects.toMatchObject({ code: 'invalid_input' })
   })
 })

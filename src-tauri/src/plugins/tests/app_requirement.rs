@@ -174,7 +174,7 @@ async fn an_update_that_needs_a_newer_app_keeps_the_installed_version() {
     let summary = service.update_all_ready().await.unwrap();
     assert!(summary.updated.is_empty() && summary.failed.is_empty() && summary.needs_approval.is_empty());
 
-    let error = service.update(PLUGIN).await.unwrap_err();
+    let error = service.update(PLUGIN, None).await.unwrap_err();
     assert_needs_newer_app(&error, Some("0.3.0"));
     assert_eq!(service.installed(PLUGIN).unwrap().version, "1.0.0");
     assert_eq!(service.installed(PLUGIN).unwrap().load_error, None);

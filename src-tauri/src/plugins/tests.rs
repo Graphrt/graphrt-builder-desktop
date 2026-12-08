@@ -11,7 +11,7 @@ use futures::future::BoxFuture;
 use super::app_requirement::APP_VERSION;
 use super::download::{Downloader, ProgressCallback};
 use super::events::PluginEventSink;
-use super::models::{PluginEvent, PluginInstallStage, SettingKind};
+use super::models::{PluginEvent, PluginInstallStage, PluginPermissions, SettingKind};
 use super::{PluginService, PluginServiceConfig};
 use crate::credentials::CredentialStore;
 use crate::error::{AppError, AppResult};
@@ -26,6 +26,7 @@ mod catalog_signature;
 mod catalog_v2;
 pub(crate) mod marketplace;
 mod mcp_presets;
+mod permissions;
 mod platform_builds;
 mod plugin_display_names;
 mod plugin_icons;
@@ -366,7 +367,7 @@ fn catalog_of_entries(entries_json: &str) -> super::models::CatalogIndex {
 
 /// What the fixture catalog entry says the echo plugin asks for (what the install card shows).
 pub(crate) fn echo_catalog_permissions() -> super::models::PluginPermissions {
-    super::models::PluginPermissions { network: false, secrets: true, env: vec!["FIXTURE_ECHO_TOKEN".into()] }
+    super::models::PluginPermissions { secrets: true, env: vec!["FIXTURE_ECHO_TOKEN".into()], ..Default::default() }
 }
 
 /// Trusts an installed plugin the way its trust toggle does: approving what it asks for.
@@ -658,7 +659,7 @@ async fn a_failed_update_keeps_the_installed_version() {
     fixture.publish("1.0.1", tarball(&files, &[]));
     fixture.service.catalog(true).await.unwrap();
 
-    assert!(fixture.service.update(PLUGIN).await.is_err());
+    assert!(fixture.service.update(PLUGIN, None).await.is_err());
 
     assert_eq!(fixture.plugin_folder_entries(), vec![PLUGIN.to_owned()]);
     assert_eq!(fixture.service.installed(PLUGIN).unwrap().version, "1.0.0");
@@ -678,7 +679,19 @@ async fn an_update_asking_for_more_permissions_drops_trust() {
     fixture.publish("1.1.0", tarball(&files, &[]));
     fixture.service.catalog(true).await.unwrap();
 
-    let updated = fixture.service.update(PLUGIN).await.unwrap();
+    let refused = fixture.service.update(PLUGIN, None).await.unwrap_err();
+    assert!(
+        matches!(&refused, AppError::InvalidInput(message) if message.contains("FIXTURE_ECHO_EXTRA")),
+        "an update that asks for more waits for approval: {refused}"
+    );
+    assert_eq!(fixture.service.installed(PLUGIN).unwrap().version, "1.0.0");
+    assert!(fixture.service.installed(PLUGIN).unwrap().trusted);
+
+    let approved = PluginPermissions {
+        env: vec!["FIXTURE_ECHO_TOKEN".into(), "FIXTURE_ECHO_EXTRA".into()],
+        ..echo_catalog_permissions()
+    };
+    let updated = fixture.service.update(PLUGIN, Some(&approved)).await.unwrap();
 
     assert_eq!(updated.version, "1.1.0");
     assert!(!updated.trusted);
@@ -699,7 +712,11 @@ async fn installed_settings_say_whether_they_are_optional() {
     fixture.publish("1.1.0", tarball(&files, &[]));
     fixture.service.catalog(true).await.unwrap();
 
-    let updated = fixture.service.update(PLUGIN).await.unwrap();
+    let approved = PluginPermissions {
+        env: vec!["FIXTURE_ECHO_TOKEN".into(), "FIXTURE_ECHO_IDLE_MINUTES".into()],
+        ..echo_catalog_permissions()
+    };
+    let updated = fixture.service.update(PLUGIN, Some(&approved)).await.unwrap();
 
     let optional_by_name: Vec<(&str, bool)> =
         updated.config.iter().map(|status| (status.name.as_str(), status.optional)).collect();
