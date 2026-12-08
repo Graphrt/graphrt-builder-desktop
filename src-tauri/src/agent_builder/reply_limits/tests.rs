@@ -1,0 +1,83 @@
+use super::*;
+use crate::credentials::ModelProvider;
+
+fn choice(provider: ModelProvider) -> ModelChoice {
+    ModelChoice { provider, name: "m".into() }
+}
+
+#[test]
+fn the_limit_follows_the_provider_and_a_workflow_document_always_fits() {
+    assert_eq!(limit(&choice(ModelProvider::Graphrt)), 32768);
+    assert_eq!(limit(&choice(ModelProvider::Openai)), 16384);
+    assert_eq!(limit(&choice(ModelProvider::Ollama)), 8192, "a provider not listed gets the default");
+    // The recorded replies were 20,000 characters (about 5,000 to 7,000 tokens) and a thinking model spent the
+    // rest of 8,192 before it ended: every limit is above that, and the default is the old one.
+    assert!(limits().providers.values().all(|tokens| *tokens >= 8192));
+}
+
+#[test]
+fn the_continue_message_asks_only_for_the_rest() {
+    assert!(CONTINUE.contains("Continue from the exact character") && CONTINUE.contains("no new ```yaml fence"));
+}
+
+use std::sync::Arc;
+
+use graphrt_llm::mock::MockModel;
+use graphrt_llm::{ChatDelta, FinishReason, Message};
+
+/// What p1's builder wrote before the router's model ran out of its 8,192 tokens (most of them spent thinking:
+/// 8,188 tokens out, 1,339 characters of text): the recording of the sixteenth round, cut in the middle of a line.
+const CUT: &str = include_str!("../round16_fixtures/truncated-reply.txt");
+
+fn stopped_at_the_limit(text: &str) -> Vec<ChatDelta> {
+    vec![ChatDelta::Text(text.to_owned()), ChatDelta::Finish(FinishReason::Length)]
+}
+
+#[tokio::test]
+async fn a_reply_that_stopped_at_the_limit_is_continued_not_written_again() {
+    let rest = ": Month }\n    - id: end\n      type: end\n  edges: []\n```\n";
+    let mock = Arc::new(MockModel::new(vec![stopped_at_the_limit(CUT), MockModel::text(rest)]));
+    let builder = super::super::BuilderModel {
+        model: mock.clone(),
+        choice: choice(ModelProvider::Graphrt),
+        available_providers: vec!["graphrt".into()],
+    };
+
+    let reply = super::super::ask_model(
+        &builder,
+        &[Message::system("rules"), Message::user("Build this agent.")],
+        &|_| {},
+        super::super::BuildStage::Drafting,
+        "Drafting",
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(reply, format!("{CUT}{rest}"), "the two parts are one reply, and the document is not asked for again");
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].max_tokens, Some(32768), "the router may pick a model that thinks");
+    let second = &requests[1].messages;
+    assert_eq!(second.len(), 4, "the request, what was written, and the ask for the rest");
+    assert_eq!(second[2].text(), CUT);
+    assert!(second[3].text().contains("Continue from the exact character"));
+}
+
+#[tokio::test]
+async fn a_reply_that_keeps_stopping_at_the_limit_ends_after_two_continuations() {
+    let part = |text: &str| stopped_at_the_limit(text);
+    let mock = Arc::new(MockModel::new(vec![part("a"), part("b"), part("c"), MockModel::text("never asked")]));
+    let builder = super::super::BuilderModel {
+        model: mock.clone(),
+        choice: choice(ModelProvider::Anthropic),
+        available_providers: vec!["anthropic".into()],
+    };
+
+    let reply =
+        super::super::ask_model(&builder, &[Message::user("x")], &|_| {}, super::super::BuildStage::Drafting, "d")
+            .await
+            .unwrap();
+
+    assert_eq!(reply, "abc");
+    assert_eq!(mock.requests().len(), 3);
+}

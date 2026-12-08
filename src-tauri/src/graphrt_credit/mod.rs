@@ -188,9 +188,36 @@ pub fn confirm_next_request(token: &str, confirm_token: Option<&str>) {
     }
 }
 
+/// Whether the person agreed (for the member of the current [`with_actor`] scope) to a step that waits for
+/// it, without using the confirmation up: the request that goes again does that.
+fn is_confirmed_for_current_actor() -> bool {
+    let actor = current_actor();
+    CONFIRMED
+        .lock()
+        .ok()
+        .and_then(|confirmed| confirmed.as_ref().map(|map| map.keys().any(|(_, member)| *member == actor)))
+        .unwrap_or(false)
+}
+
+/// Waits up to `timeout` for the person's "yes" to a step Graphrt Credit asked to confirm (the dialog calls
+/// [`confirm_next_request`]); `true` as soon as it is there. A build that stops at a `confirm_required` waits
+/// here and goes on with the same request, instead of failing after the calls it already paid.
+pub async fn wait_for_confirmation(timeout: std::time::Duration) -> bool {
+    let started = std::time::Instant::now();
+    loop {
+        if is_confirmed_for_current_actor() {
+            return true;
+        }
+        if started.elapsed() >= timeout {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
 /// What to send in `x-graphrt-confirm` for the next request with `token`, if it is confirmed;
 /// asking uses the confirmation up.
-fn take_confirmation(token: &str) -> Option<String> {
+pub(crate) fn take_confirmation(token: &str) -> Option<String> {
     let mut confirmed = CONFIRMED.lock().ok()?;
     let waiting = confirmed.as_mut()?.remove(&(token_fingerprint(token), current_actor()))?;
     Some(waiting.unwrap_or_else(|| "true".to_owned()))

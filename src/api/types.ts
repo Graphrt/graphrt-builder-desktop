@@ -3,6 +3,7 @@
  * `src-tauri/src/storage/models.rs`, `credentials.rs`, `flow.rs`, `engine/mod.rs`
  * and `agent_builder.rs`. Keep both sides in sync when changing a field.
  */
+import type { CreditRequiredDetails } from './client'
 
 export type AgentKind = 'task' | 'chatbot' | 'chain' | 'team'
 export type AgentStatus = 'draft' | 'tested' | 'active' | 'paused'
@@ -363,6 +364,8 @@ export interface BuildProgress {
   message: string
   /** Present while the model is writing a draft (stage `drafting` or `repairing`). */
   draft?: DraftPreview | null
+  /** A step Graphrt Credit asks to confirm: the build waits for the person's answer in the credit dialog. */
+  credit?: CreditRequiredDetails | null
 }
 
 export interface RevisionResult {

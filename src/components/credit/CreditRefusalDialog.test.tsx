@@ -82,7 +82,7 @@ describe('Graphrt Credit refusal dialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Yes, use the credit' }))
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
-    expect(await screen.findByText('Confirmed. Try the step again now.')).toBeInTheDocument()
+    expect(await screen.findByText('Confirmed. If the work does not go on by itself, try the step again.')).toBeInTheDocument()
   })
 
   it('cancelling an expensive step confirms nothing', async () => {

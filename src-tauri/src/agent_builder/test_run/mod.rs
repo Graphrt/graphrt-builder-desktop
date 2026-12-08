@@ -353,7 +353,7 @@ pub async fn test_agent(
     let source = source_kind(db, &agent);
     let example_paths = super::saved_files::load(db, agent_id)?.map(|saved| saved.paths).unwrap_or_default();
     let announce = |stage: BuildStage, message: &str| {
-        on_progress(BuildProgress { stage, message: message.to_owned(), draft: None })
+        on_progress(BuildProgress { stage, message: message.to_owned(), draft: None, credit: None })
     };
 
     let run = || async {

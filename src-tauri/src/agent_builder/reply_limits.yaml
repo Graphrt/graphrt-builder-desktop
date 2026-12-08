@@ -1,0 +1,14 @@
+# Most tokens one reply of the builder may have, by provider. A workflow document is 5,000 to 7,000 tokens,
+# and a model that thinks spends part of the limit on it: the sixteenth round's answers stopped at 8,192 with
+# an unclosed bracket, three of five times. The numbers are what each provider accepts for its common models
+# (a request over a model's own limit is refused, so these stay under the smallest of the usual ones).
+# A provider not listed gets `default`. Edit this file to follow a provider; no code needed.
+default: 8192
+providers:
+  graphrt: 32768      # the router picks the model, and may pick one that thinks
+  anthropic: 32000
+  gemini: 32768
+  openai: 16384
+  azure-openai: 16384
+  bedrock: 16384
+  deepseek: 8192

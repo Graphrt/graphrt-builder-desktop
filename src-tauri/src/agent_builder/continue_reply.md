@@ -1,0 +1,1 @@
+Your reply stopped at the output limit, in the middle of the document. Continue from the exact character where it stopped: no repetition of what you already wrote, no new ```yaml fence, no apology and no sentence before it. Write only the rest, up to the closing fence.
