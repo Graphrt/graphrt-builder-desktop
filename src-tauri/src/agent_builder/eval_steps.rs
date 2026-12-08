@@ -267,6 +267,61 @@ fn add_start_input(document: &mut serde_json::Map<String, Json>) {
     }
 }
 
+/// `flow_yaml` without the model's own copy of the QC report: a step that writes the file the app's `save_qc_report`
+/// writes (the same path), and the model step that wrote its text when nothing else reads it. The guide tells the
+/// model the app adds the report; a model that wrote it anyway made two reports of one file (round 18's p1: a model
+/// summary and the `text-compare` report both written to `reports/qc-<month>.md`).
+pub(super) fn drop_model_copy_of_qc_report(flow_yaml: String) -> String {
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let Some(graph) = document.get_mut("graph").and_then(Json::as_object_mut) else { return flow_yaml };
+    let Some(nodes) = graph.get("nodes").and_then(Json::as_array).cloned() else { return flow_yaml };
+    let Some(app_path) = nodes
+        .iter()
+        .find(|node| id_of(node) == SAVE_QC_STEP)
+        .and_then(|node| node.get("path")?.as_str().map(str::to_owned))
+    else {
+        return flow_yaml;
+    };
+    let mut gone: Vec<String> = Vec::new();
+    for copy in nodes.iter().filter(|node| {
+        type_of(node) == WRITE
+            && id_of(node) != SAVE_QC_STEP
+            && node.get("path").and_then(Json::as_str) == Some(app_path.as_str())
+    }) {
+        gone.push(id_of(copy).to_owned());
+        // The model step whose text it saved goes too when nothing else reads it.
+        let content = copy.get("content").and_then(Json::as_str).unwrap_or_default();
+        let author = nodes.iter().find(|node| {
+            type_of(node) == "llm"
+                && (content.contains(&format!("#{}.", id_of(node))) || content.contains(&format!("[{},", id_of(node))))
+        });
+        if let Some(author) = author {
+            let id = id_of(author);
+            let read_elsewhere = nodes.iter().any(|other| {
+                id_of(other) != id
+                    && !gone.contains(&id_of(other).to_owned())
+                    && id_of(other) != id_of(copy)
+                    && (other.to_string().contains(&format!("#{id}."))
+                        || other.to_string().contains(&format!("\"{id}\",")))
+            });
+            if !read_elsewhere {
+                gone.push(id.to_owned());
+            }
+        }
+    }
+    if gone.is_empty() {
+        return flow_yaml;
+    }
+    if let Some(list) = graph.get_mut("nodes").and_then(Json::as_array_mut) {
+        list.retain(|node| !gone.contains(&id_of(node).to_owned()));
+    }
+    for id in &gone {
+        super::broken_check::join_around(graph, id);
+    }
+    log::info!("the model's own QC report step(s) {gone:?} are left out: the app writes that file");
+    serde_saphyr::to_string(&Json::Object(document)).unwrap_or(flow_yaml)
+}
+
 /// The sentences of the reply about the files the run saves, from the document; `None` when it has neither step.
 pub(super) fn files_line(flow_yaml: &str, language: Language) -> Option<String> {
     let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;

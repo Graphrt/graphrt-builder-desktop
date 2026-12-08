@@ -125,5 +125,92 @@ pub(super) fn add_keep_columns(flow_yaml: String, files: &[ExampleFileInfo]) -> 
     }
 }
 
+/// A hashed column is in the allowlist: `flow_yaml` with the `hash_columns` of each table added to its
+/// `keep_columns` when the model wrote its own list and left them out.
+///
+/// The duckdb plugin refuses a table whose `hash_columns` names a column its `keep_columns` does not keep (round 18:
+/// a step added in a chat change copied the hashed names and listed only the columns its SQL reads, and the run failed
+/// before any model was called). The two lists do not contradict each other: the person asked for the column to be
+/// hashed, not dropped, and a hashed value is no personal data, so the column stays in the allowlist as its hash.
+pub(super) fn keep_hashed_columns(flow_yaml: String) -> String {
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let Some(nodes) = document.get_mut("graph").and_then(|graph| graph.get_mut("nodes")).and_then(Json::as_array_mut)
+    else {
+        return flow_yaml;
+    };
+    let mut added = 0;
+    for node in nodes.iter_mut() {
+        if node.get("type").and_then(Json::as_str) != Some("duckdb.query") {
+            continue;
+        }
+        let Some(tables) = node.get_mut("tables").and_then(Json::as_object_mut) else { continue };
+        for spec in tables.values_mut() {
+            let hashed = names_of(spec.get("hash_columns"));
+            let Some(kept) = spec.get_mut("keep_columns").and_then(Json::as_array_mut) else { continue };
+            for name in hashed {
+                if !kept.iter().any(|known| known.as_str().is_some_and(|known| known.eq_ignore_ascii_case(&name))) {
+                    kept.push(Json::String(name));
+                    added += 1;
+                }
+            }
+        }
+    }
+    if added == 0 {
+        return flow_yaml;
+    }
+    match serde_saphyr::to_string(&Json::Object(document)) {
+        Ok(yaml) => {
+            log::info!("{added} hashed column(s) were added to the keep_columns of their tables");
+            yaml
+        }
+        Err(error) => {
+            log::warn!("could not write the document back after keeping the hashed columns: {error}");
+            flow_yaml
+        }
+    }
+}
+
+/// The problem to send back when a file table lists (in `keep_columns`, `hash_columns` or `drop_columns`) a column its
+/// file does not have: the step, the table, the column and the columns the file has. `None` when every listed column
+/// exists, or the file's columns are not known. The query would fail with a binder error when it runs.
+pub(super) fn listed_columns_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Option<String> {
+    if files.is_empty() {
+        return None;
+    }
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let nodes = document.pointer("/graph/nodes")?.as_array()?;
+    let mut problems = Vec::new();
+    for node in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("duckdb.query")) {
+        let id = node.get("id").and_then(Json::as_str).unwrap_or("?");
+        let Some(tables) = node.get("tables").and_then(Json::as_object) else { continue };
+        for (name, spec) in tables {
+            let Some(input) = spec.get("path").and_then(Json::as_str).and_then(start_input_of) else { continue };
+            let Some(file) = file_of_input(nodes, input, files) else { continue };
+            if file.columns.is_empty() {
+                continue;
+            }
+            for field in ["keep_columns", "hash_columns", "drop_columns"] {
+                let missing: Vec<String> = names_of(spec.get(field))
+                    .into_iter()
+                    .filter(|column| !file.columns.iter().any(|known| known.trim().eq_ignore_ascii_case(column.trim())))
+                    .collect();
+                if missing.is_empty() {
+                    continue;
+                }
+                let available: Vec<String> = file.columns.iter().map(|column| format!("`{column}`")).collect();
+                problems.push(format!(
+                    "step `{id}`, table `{name}`: `{field}` names {} which the file `{}` does not have, and the \
+                     query would fail when it runs; the columns of that file are {}. Use only those, written as \
+                     they are",
+                    missing.iter().map(|column| format!("`{column}`")).collect::<Vec<_>>().join(", "),
+                    file.name,
+                    available.join(", ")
+                ));
+            }
+        }
+    }
+    (!problems.is_empty()).then(|| problems.join("; "))
+}
+
 #[cfg(test)]
 mod tests;

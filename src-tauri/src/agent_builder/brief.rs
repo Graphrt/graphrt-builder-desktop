@@ -218,6 +218,49 @@ pub(super) fn deliberate_changes(changes: Vec<BriefChange>, instruction: &str) -
         .collect()
 }
 
+/// `changes` with the clauses that say a step the change did not touch was removed, renamed or added left out.
+///
+/// The model writes the requirements it changed as one line (`removed the orphan `check` step; style = short`). Round 18
+/// told a person that a step was removed while it was still in the document, untouched. A clause (the parts of the
+/// line between `;`) that names a step of the new document by its id, when none of the steps it names changed, says
+/// something the document does not show: it is left out, so the reply and the saved brief only keep what happened.
+pub(super) fn without_untrue_step_claims(
+    changes: Vec<BriefChange>,
+    document_ids: &[String],
+    changed_ids: &[String],
+) -> Vec<BriefChange> {
+    changes
+        .into_iter()
+        .filter_map(|change| {
+            let Some(text) = change.text.as_deref() else { return Some(change) };
+            let kept: Vec<&str> = text
+                .split(';')
+                .filter(|clause| {
+                    let named: Vec<&String> = document_ids
+                        .iter()
+                        .filter(|id| {
+                            id.contains('_')
+                                && clause
+                                    .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                                    .any(|word| word == id.as_str())
+                        })
+                        .collect();
+                    let untrue = !named.is_empty() && named.iter().all(|id| !changed_ids.contains(id));
+                    if untrue {
+                        log::info!("a claim about the untouched step(s) {named:?} was left out of the brief: {clause}");
+                    }
+                    !untrue
+                })
+                .collect();
+            if kept.len() == text.split(';').count() {
+                return Some(change);
+            }
+            let rest = kept.join(";").trim().to_owned();
+            (!rest.is_empty()).then_some(BriefChange { key: change.key, text: Some(rest) })
+        })
+        .collect()
+}
+
 /// The language a text names ("English", "bahasa indonesia", "id"); unknown otherwise.
 fn language_named(text: &str) -> Language {
     let lowered = text.trim().to_lowercase();
@@ -482,5 +525,32 @@ mod tests {
         let mut indonesian = Brief::default();
         let said = indonesian.apply(&[change("other", "ada langkah persetujuan")], Language::Indonesian);
         assert_eq!(said, "Syarat agent diperbarui: ada langkah persetujuan.");
+    }
+
+    #[test]
+    fn a_clause_about_a_step_the_change_did_not_touch_is_left_out_of_the_brief() {
+        // Round 18's p2, turn 4: "removed ... fill_deck_deck_check" while that step stayed as it was.
+        let ids: Vec<String> =
+            ["fill_deck", "fill_deck_deck_check", "check_no_pii_numbers", "write_narrative"].map(String::from).to_vec();
+        let changed: Vec<String> = vec!["check_no_pii_numbers".into(), "write_narrative".into()];
+        let line = change(
+            "other",
+            Some("renamed check_no_pii to check_no_pii_numbers for clarity; removed orphaned fill_deck_deck_check rule-check node; no semicolons"),
+        );
+
+        let kept = without_untrue_step_claims(vec![line], &ids, &changed);
+
+        assert_eq!(kept.len(), 1);
+        let text = kept[0].text.as_deref().unwrap();
+        assert!(!text.contains("fill_deck_deck_check"), "{text}");
+        assert!(
+            text.contains("renamed check_no_pii to check_no_pii_numbers") && text.contains("no semicolons"),
+            "{text}"
+        );
+        // A line that is only such a claim goes whole, and a removal of a requirement is not touched.
+        let only = change("other", Some("removed fill_deck_deck_check"));
+        assert!(without_untrue_step_claims(vec![only], &ids, &changed).is_empty());
+        let removal = BriefChange { key: "style".into(), text: None };
+        assert_eq!(without_untrue_step_claims(vec![removal], &ids, &changed).len(), 1);
     }
 }

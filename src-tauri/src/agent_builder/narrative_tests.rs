@@ -158,10 +158,7 @@ async fn checks_that_only_look_at_empty_lists_go_back_and_the_reply_names_the_ch
     let repair = mock.requests()[1].messages.last().unwrap().text();
     assert!(repair.contains("runs for each of them") && repair.contains("`countries` of step `numbers`"), "{repair}");
     assert!(agent.flow_yaml.contains("for_each: facts.countries"), "{}", agent.flow_yaml);
-    assert!(
-        explanation.contains("Checks it runs before the report is made: no countries, no orders."),
-        "{explanation}"
-    );
+    assert!(explanation.contains("Checks it runs before the report is made: no countries, no orders"), "{explanation}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

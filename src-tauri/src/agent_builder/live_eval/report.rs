@@ -103,10 +103,11 @@ fn file_for(asked_for: &str, data: &Path) -> PathBuf {
         || asked_for.contains("template") && asked_for.contains("slide")
     {
         pick("aurora-mbr-2026-09.pptx")
+    } else if asked_for.contains("parquet") || asked_for.contains("sku") {
+        // (before the transactions: round 18's `sku_transactions` got the CSV and the run failed on `gmv_sku`)
+        pick("sku-2026-10.parquet")
     } else if asked_for.contains("csv") || asked_for.contains("transaksi") || asked_for.contains("transaction") {
         pick("raw-transactions.csv")
-    } else if asked_for.contains("parquet") || asked_for.contains("sku") {
-        pick("sku-2026-10.parquet")
     } else if asked_for.contains("segment") {
         pick("monthly-segment-campaign.xlsx")
     } else {
@@ -495,5 +496,19 @@ async fn live_eval_report() {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod file_for_tests {
+    use std::path::Path;
+
+    use super::file_for;
+
+    #[test]
+    fn an_input_named_for_the_sku_file_gets_the_parquet_not_the_transactions_csv() {
+        let data = Path::new("/data");
+        assert!(file_for("sku_transactions", data).ends_with("sku-2026-10.parquet"));
+        assert!(file_for("raw_transactions", data).ends_with("raw-transactions.csv"));
     }
 }

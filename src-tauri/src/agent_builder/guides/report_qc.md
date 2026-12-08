@@ -40,3 +40,8 @@
   file, `reports/qc-<month>.md` and `reports/evaluation-<month>.md`, and a start input for the reference text). Do not write
   those steps, and do not ask where to save the file or in what format: Markdown in `reports/`. The comparison reads the
   narrative and the reference only, never the data files.
+- When the person asks to see the checks (which checks run, what is checked before the text is written), answer with the
+  checks the document has, one short line each, named as in the document (the rule ids of each `rule-check`, the title
+  of each `text-check`); never describe a check the document does not have, and do not rename a step to answer.
+- The app writes the QC report file (`reports/qc-<month>.md`) when `Extra files: qc_report` is on that line. Never write
+  your own step that saves a findings or QC summary to a file as well: two steps for one report make two files of it.

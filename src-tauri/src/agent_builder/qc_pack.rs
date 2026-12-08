@@ -100,6 +100,15 @@ pub(super) fn checks_line(flow_yaml: &str, language: Language) -> Option<String>
             names.push(name);
         }
     }
+    // The checks of text (personal data, forbidden words) are checks the agent runs too: by their titles.
+    for node in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("text-check")) {
+        let id = node.get("id").and_then(Json::as_str).unwrap_or_default();
+        let title = node.get("title").and_then(Json::as_str).map_or_else(|| humanize(id), str::to_owned);
+        let name = title.trim().trim_end_matches('.').to_owned();
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
     if names.len() < 2 {
         return None;
     }
