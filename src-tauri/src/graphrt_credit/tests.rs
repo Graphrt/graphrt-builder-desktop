@@ -537,6 +537,13 @@ async fn the_calls_of_one_build_share_a_session_and_no_tier_is_pinned() {
     assert!(session(2).is_some());
     assert_ne!(session(0), session(2));
     assert_eq!(session(3), None);
+    // The build is also the run the router confirms an expensive step for, once: the same id.
+    let run = |index: usize| sent[index].header("x-graphrt-run-id").map(str::to_owned);
+    assert_eq!(run(0), session(0));
+    assert_eq!(run(1), session(1));
+    assert_eq!(run(2), session(2));
+    assert_ne!(run(0), run(2));
+    assert_eq!(run(3), None, "a call outside a build names no run");
     assert!(sent.iter().all(|request| request.header("x-graphrt-pin-tier").is_none()));
 }
 
