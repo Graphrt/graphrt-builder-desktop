@@ -547,6 +547,37 @@ async fn the_calls_of_one_build_share_a_session_and_no_tier_is_pinned() {
     assert!(sent.iter().all(|request| request.header("x-graphrt-pin-tier").is_none()));
 }
 
+/// The usage chunk of the router for an Anthropic answer (round 17: 4 new tokens, 32,196 read from the cache, 6,430
+/// written, which the client showed as 0 and 0 before graphrt #334): the builder's log line carries both.
+#[tokio::test]
+async fn the_cache_reads_and_writes_of_the_routers_usage_chunk_reach_the_log_line() {
+    let server = FakeServer::start(|_| {
+        FakeResponse::bytes(
+            200,
+            "text/event-stream",
+            concat!(
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n",
+                "data: {\"choices\":[],\"x_graphrt\":{\"tier\":\"pro\",\"served_model\":\"claude-opus-5-5\"},",
+                "\"usage\":{\"prompt_tokens\":38630,\"completion_tokens\":6877,\"total_tokens\":45507,",
+                "\"prompt_tokens_details\":{\"cached_tokens\":32196,\"cache_write_tokens\":6430},",
+                "\"cache_write_tokens\":6430}}\n\ndata: [DONE]\n\n"
+            )
+            .as_bytes()
+            .to_vec(),
+        )
+    })
+    .await;
+    let (db, store) = connect_with(&server, None, "grt-cache-token-0123456789abcdef");
+    let registry = credentials::build_model_registry(&store, &db).unwrap();
+    let model = registry.get("graphrt").expect("graphrt is in the registry");
+    let response = graphrt_llm::collect(model.chat(user_request()).await.unwrap(), |_| {}).await.unwrap();
+
+    assert_eq!((response.usage.cache_read_tokens, response.usage.cache_write_tokens), (32_196, 6_430));
+    let line = crate::agent_builder::served_log_line(&response);
+    assert!(line.contains("32196 cache read") && line.contains("6430 cache write"), "{line}");
+    assert!(line.contains("tier pro") && line.contains("claude-opus-5-5"), "{line}");
+}
+
 // ---- Signing in with the Graphrt account ----
 
 /// Hands out a new access token each time, like collab does after a refresh; can be made to fail.

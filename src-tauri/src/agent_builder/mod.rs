@@ -150,6 +150,9 @@ mod schedule_change;
 #[cfg(test)]
 mod scope_tests;
 mod served_log;
+/// The log line of a call, for the tests of the credit module.
+#[cfg(test)]
+pub(crate) use served_log::line as served_log_line;
 #[cfg(test)]
 mod session_tests;
 mod shape;

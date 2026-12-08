@@ -6,7 +6,7 @@ use graphrt_llm::ChatResponse;
 
 /// What a finished call says about itself, for the log. Without a router in front of the model
 /// (a person's own key) only the tokens are there.
-pub(super) fn line(response: &ChatResponse) -> String {
+pub(crate) fn line(response: &ChatResponse) -> String {
     let usage = &response.usage;
     let mut line = format!(
         "builder call: {} prompt tokens, {} completion tokens, {} cache read, {} cache write, finish {:?}",
