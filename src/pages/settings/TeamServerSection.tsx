@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useId, useState } from 'react'
-import { checkCollabServer, getCollabStatus, setCollabServer, signInToCollab, signOutOfCollab } from '@/api/collab'
+import { checkCollabServer, getCollabStatus, setCollabServer, signInToCollab } from '@/api/collab'
 import type { CollabStatus, ServerCheck, ServerProblem } from '@/api/collabTypes'
 import { Button } from '@/components/ui'
 import { messages, useT } from '@/i18n'
 import { describeError } from '@/lib/agentDisplay'
+import { signOutOfAccount } from '@/lib/signOut'
 import { SettingsGroup } from './SettingRows'
 
 /** The plain words for a failed check. */
@@ -159,7 +160,7 @@ export function TeamServerSection() {
                 <Avatar name={status.account.name} color={status.account.color} />
                 {t.signedInAs(status.account.name)}
               </span>
-              <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void run('sign-out', async () => setStatus(await signOutOfCollab()))}>
+              <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void run('sign-out', async () => setStatus(await signOutOfAccount() ?? status))}>
                 {t.signOut}
               </Button>
             </>

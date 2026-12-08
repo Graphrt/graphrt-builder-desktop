@@ -14,6 +14,7 @@ import { isCapabilityKey } from '@/lib/capabilities'
 import { adminTabPath, agentOpenPath, agentPath, capabilitiesPath, connectionsTabPath, routePaths } from '@/routes'
 import { useAdminAccess } from '@/hooks/useAdminAccess'
 import { useCanChange } from '@/hooks/useCanChange'
+import { SidebarSignOut } from './SidebarSignOut'
 import { messages, useT } from '@/i18n'
 
 export type MainNavKey = 'home' | 'inbox' | 'runs' | 'schedule' | 'knowledge' | 'skills' | 'plugins' | 'connections' | 'settings' | 'admin'
@@ -270,6 +271,7 @@ export function Sidebar({ activeNav, agents = { kind: 'list' }, runnerStatus, in
         <Link to={routePaths.settings} aria-current={activeNav === 'settings' ? 'page' : undefined} className={navLinkClassNames(activeNav === 'settings')}>
           <NavLabel icon="settings" label={t.settings} isActive={activeNav === 'settings'} />
         </Link>
+        <SidebarSignOut />
       </div>
     </nav>
   )
