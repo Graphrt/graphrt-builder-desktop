@@ -10,6 +10,7 @@ mod local_file_plugins;
 // Runs the project's Python plugin with `python3` (Linux and macOS runners have it).
 #[cfg(unix)]
 mod projects;
+mod provenance;
 mod review_flow;
 mod skills_and_learning;
 mod trusted_lookups;

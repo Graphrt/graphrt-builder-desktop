@@ -3,6 +3,7 @@
 use crate::host::State;
 
 use crate::error::AppResult;
+use crate::run_provenance::{self, RunProvenance};
 use crate::run_summary::{self, AgentRunStats, RunSummary};
 use crate::state::AppState;
 
@@ -10,6 +11,17 @@ use crate::state::AppState;
 #[crate::host::command]
 pub fn get_run_summary(state: State<'_, AppState>, run_id: String) -> AppResult<RunSummary> {
     run_summary::get_run_summary(&state.db, &run_id)
+}
+
+/// Where the figures of a run's answer `text` come from (the facts a workflow collected and the
+/// figures nobody could source); `None` for a run without them.
+#[crate::host::command]
+pub fn get_run_provenance(
+    state: State<'_, AppState>,
+    run_id: String,
+    text: String,
+) -> AppResult<Option<RunProvenance>> {
+    run_provenance::get_run_provenance(&state.db, &run_id, &text)
 }
 
 /// Last-7-days run stats of one agent, or of every agent when `agentId` is omitted.

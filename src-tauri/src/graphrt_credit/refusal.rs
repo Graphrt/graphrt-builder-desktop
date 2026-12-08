@@ -65,7 +65,8 @@ impl CreditRefusal {
     /// The refusal inside a failed model call, if that is what it is.
     pub fn from_llm_error(error: &LlmError) -> Option<Self> {
         match error {
-            LlmError::BadRequest(message) => Self::from_message(message),
+            // graphrt before the 402 mapping gave a bad request, since then a quota error.
+            LlmError::BadRequest(message) | LlmError::Quota(message) => Self::from_message(message),
             _ => None,
         }
     }

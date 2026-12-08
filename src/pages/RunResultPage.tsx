@@ -3,6 +3,8 @@ import { hostCan } from '@/host'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getRunInputs } from '@/api/runReview'
 import type { RunInputs } from '@/api/runReviewTypes'
+import { getRunProvenance } from '@/api/runProvenance'
+import type { RunProvenance } from '@/api/runProvenanceTypes'
 import { getRun, listRuns, startRun } from '@/api/runs'
 import { getRunSummary } from '@/api/runSummary'
 import { RunFileList } from '@/components/files/RunFileList'
@@ -117,11 +119,24 @@ async function readRunAnswerOrNull(runId: string): Promise<string | null> {
   }
 }
 
+/** The sources only underline figures, so failing to read them must not hide the answer. */
+async function readRunProvenanceOrNull(runId: string, answer: string | null): Promise<RunProvenance | null> {
+  if (!answer) return null
+  try {
+    return await getRunProvenance(runId, answer)
+  } catch (provenanceError) {
+    console.warn(`Could not read the sources of the figures of run ${runId}`, provenanceError)
+    return null
+  }
+}
+
 interface ResultRun {
   summary: RunSummary
   inputs: RunInputs | null
   /** What the agent answered, when the run gave a text. */
   answer: string | null
+  /** Where the figures of the answer come from, when the run kept it. */
+  provenance: RunProvenance | null
 }
 
 /** Loads the result run's summary and inputs; null when there is no run to show. */
@@ -130,7 +145,8 @@ function useResultRun(agentId: string, runId: string | null) {
     const resolvedRunId = await resolveResultRunId(agentId, runId)
     if (!resolvedRunId) return null
     const [summary, inputs, answer] = await Promise.all([getRunSummary(resolvedRunId), readRunInputsOrNull(resolvedRunId), readRunAnswerOrNull(resolvedRunId)])
-    return { summary, inputs, answer }
+    const provenance = await readRunProvenanceOrNull(resolvedRunId, answer)
+    return { summary, inputs, answer, provenance }
   }, [agentId, runId])
 }
 
@@ -200,7 +216,7 @@ export function RunResultPage() {
         <BuildChatPanel>
           {resultRun && <UserChatBubble>{inputsSummary ? messages().agentRun.testWith(inputsSummary) : messages().agentRun.testThisAgent}</UserChatBubble>}
           {view && <BuilderReply>{view.builderReply}</BuilderReply>}
-          {resultRun?.answer && <RunAnswerCard answer={resultRun.answer} />}
+          {resultRun?.answer && <RunAnswerCard answer={resultRun.answer} provenance={resultRun.provenance} />}
           {resultRun && finishedStatuses.has(resultRun.summary.status) && <RunFeedbackCard key={resultRun.summary.runId} agentId={agentId} runId={resultRun.summary.runId} />}
           {resultRun && <WhatNextCard agentId={agentId} runInputs={resultRun.inputs} />}
         </BuildChatPanel>
