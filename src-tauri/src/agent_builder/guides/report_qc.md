@@ -23,3 +23,12 @@
 - A large file (a Parquet export, any file with many columns) is read for the columns the queries use: the app writes
   `keep_columns` on its table from the SQL, so the other columns, personal data among them, never reach a query.
   Name a column in the SQL as the file calls it and avoid `SELECT *` over such a table.
+- When the request asks for the person to approve before the result is saved or sent ("approve first", "setujui
+  dulu sebelum disimpan"), the document has a `human-input` after the checks and before the step that saves (the deck
+  fill, a file write) or sends, showing what will be saved (the text, the flags of the checks) with `approve` and `skip`.
+  Say it in your opening sentences. The app sends back a draft that asks for approval and has none.
+- A schedule the app cannot save ("the 2nd working day of the month") is never replaced with another one without a
+  word: say in your opening sentences that it is not saved, and that the person can name a fixed date instead; the app
+  tells them the exact words to reply. Do not add steps to work out that date.
+- The app writes `tests/` (a test for `graphrt eval` with the inputs of the agent) and `deploy/README.md` (how to run
+  it without the app) next to the workflow of a report, once. Do not write them as steps or files of the document.

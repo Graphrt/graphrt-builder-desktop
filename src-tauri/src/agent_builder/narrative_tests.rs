@@ -163,3 +163,30 @@ async fn checks_that_only_look_at_empty_lists_go_back_and_the_reply_names_the_ch
         "{explanation}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_for_approval_before_saving_gets_a_human_input_step() {
+    // The model's first draft saves a deck with no approval before it; the second has one.
+    let deck_step = "    - id: fill\n      type: pptx-template.fill\n      title: Fill the deck\n      template: \"uploads/{{#start.transactions#}}\"\n      values: { summary: \"{{#write.structured_output.summary#}}\" }\n";
+    let approval = "    - id: approve\n      type: human-input\n      title: Approve the text\n      prompt: \"Save this text?\\n\\n{{#write.structured_output.summary#}}\"\n      actions: [{ id: approve, title: Approve }, { id: skip, title: Skip }]\n";
+    let without =
+        reply(&orders(), COUNTRIES, &[]).replace("    - id: end\n", &format!("{deck_step}    - id: end\n")).replace(
+            "    - { source: qc, target: end }\n",
+            "    - { source: qc, target: fill }\n    - { source: fill, target: end }\n",
+        );
+    let with = reply(&orders(), COUNTRIES, &[])
+        .replace("    - id: end\n", &format!("{approval}{deck_step}    - id: end\n"))
+        .replace(
+            "    - { source: qc, target: end }\n",
+            "    - { source: qc, target: approve }\n    - { source: approve, target: fill, handle: approve }\n    - { source: fill, target: end }\n",
+        );
+    let job = format!("{JOB}, fill my deck, and I approve it before it is saved");
+    let (mock, agent, _) = build(vec![without, with], &job).await;
+
+    let repair = mock.requests().get(1).map(|request| request.messages.last().unwrap().text());
+    assert!(
+        repair.as_deref().is_some_and(|text| text.contains("asks for approval") && text.contains("step `fill`")),
+        "{repair:?}"
+    );
+    assert!(agent.flow_yaml.contains("human-input"), "{}", agent.flow_yaml);
+}

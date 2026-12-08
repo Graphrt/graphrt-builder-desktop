@@ -32,6 +32,7 @@
 
 mod answered_questions;
 mod app_texts;
+mod approval_order;
 #[cfg(test)]
 mod attached_roles_tests;
 mod block_checks;
@@ -1741,6 +1742,7 @@ fn validate_draft_waiving(
         gate(waivers::ATTRIBUTION, narrative_rules::attribution_problem(flow_yaml)),
         gate(waivers::TEXT_CELLS, cell_format::text_cells_problem(flow_yaml)),
         gate(waivers::ENTITY_QC, qc_pack::entity_qc_problem(flow_yaml)),
+        gate(waivers::APPROVAL, approval_order::approval_problem(flow_yaml, trust.request)),
         gate(waivers::PARTS, report_parts::unread_problem(flow_yaml, trust.files, trust.request)),
         unused_tables::unused_tables_problem(flow_yaml),
         gate(waivers::PERIOD, period_scope::period_problem(flow_yaml, trust.files)),

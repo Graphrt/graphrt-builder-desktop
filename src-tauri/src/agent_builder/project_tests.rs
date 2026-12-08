@@ -71,7 +71,19 @@ async fn a_report_agent_is_built_with_a_folder_and_the_reply_names_its_files() {
     let first_file =
         listed.iter().find(|file| file.path.starts_with("metrics/") || file.path.starts_with("rules/")).unwrap();
     assert!(reply.contains(&first_file.path) || reply.contains("more"), "{reply}");
-    assert!(data.path().join("projects/built").join(&agent.id).join("graphrt.yaml").is_file());
+    let folder = data.path().join("projects/built").join(&agent.id);
+    assert!(folder.join("graphrt.yaml").is_file());
+    // A report also has a test for `graphrt eval` and the recipe to run it without the app, written once.
+    assert!(folder.join("deploy/README.md").is_file() && folder.join("tests/README.md").is_file());
+    let eval = std::fs::read_dir(folder.join("tests"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|entry| entry.file_name().to_string_lossy().ends_with(".eval.yaml"));
+    assert!(eval, "a test file for graphrt eval");
+    assert!(
+        !listed.iter().any(|file| file.path.starts_with("tests/") || file.path.starts_with("deploy/")),
+        "{listed:?}"
+    );
 }
 
 #[tokio::test]

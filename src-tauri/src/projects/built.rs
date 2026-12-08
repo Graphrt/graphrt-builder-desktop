@@ -26,6 +26,7 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::Value as Json;
 
+use super::extras;
 use super::store::{self, ProjectRecord};
 use super::{workflows, UPDATED_FROM_FOLDER};
 use crate::agent_builder::config_split::{self, folder, paths, Layout, PathMap};
@@ -170,6 +171,11 @@ pub fn attach(db: &Database, data_dir: &Path, agent: &Agent) -> AppResult<Option
         std::fs::create_dir_all(&root).map_err(invalid)?;
         let root = std::fs::canonicalize(&root).map_err(invalid)?;
         write(&root, &rendered, &[])?;
+        // A report also gets a test and the recipe to run it elsewhere, once (a hand edit is never overwritten).
+        extras::write_once(
+            &root,
+            &extras::files_for(&agent.flow_yaml, &agent.name, &rendered.main, &paths::slug(&agent.name)),
+        );
         let read = read_back(&root, &rendered.main)?;
         if !same_document(&read.main_yaml, &agent.flow_yaml) {
             log::warn!(

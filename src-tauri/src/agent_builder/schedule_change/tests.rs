@@ -168,3 +168,25 @@ fn a_schedule_change_with_no_time_is_refused_and_nothing_is_saved() {
     // A message that does not move the schedule is not asked about it.
     assert_eq!(apply(&db, &id, "run the report with the new column", English), Applied::NotAsked);
 }
+
+#[test]
+fn a_schedule_that_cannot_be_saved_names_what_to_say_instead() {
+    let Some(Requested::Unsupported { words, suggestion }) =
+        requested("hari kerja ke-2 setiap bulan jam 8", Indonesian)
+    else {
+        panic!("a working day is not saved");
+    };
+    assert_eq!(suggestion, Suggestion { day: 2, hour: 8, weekend_possible: true });
+    let told = sentence(&Applied::Unsupported { words, saved: None, suggestion }, Indonesian).unwrap();
+    assert!(told.contains("Balas \"tanggal 2 jam 8\""), "{told}");
+    assert!(told.contains("akhir pekan"), "{told}");
+
+    let Some(Requested::Unsupported { words, suggestion }) = requested("every month on day 31 at 9am", English) else {
+        panic!("a late date is not saved");
+    };
+    assert_eq!(suggestion.day, 28);
+    let told =
+        sentence(&Applied::Unsupported { words, saved: Some("0 0 8 1 * *".into()), suggestion }, English).unwrap();
+    assert!(told.contains("Reply \"day 28 at 9:00\"") && told.contains("The saved schedule is unchanged"), "{told}");
+    assert!(!told.contains("weekend"), "{told}");
+}

@@ -1,0 +1,25 @@
+# The words of a request that ask for a person's approval before something is saved or sent, and the
+# steps that save or send in a report. Words are lowercase; a term with a space matches as a phrase.
+# A check of the data ("check the numbers first") is no approval: only a person's say-so is a cue.
+# Edit this file to teach the check another way of asking or another step, no code needed.
+cues:
+  - approve
+  - approval
+  - "review first"
+  - "confirm first"
+  - "ask me first"
+  - "before saving"
+  - "before it is saved"
+  - "before sending"
+  - setujui
+  - persetujuan
+  - "tanya dulu"
+  - "konfirmasi dulu"
+  - "review dulu"
+  - "sebelum disimpan"
+  - "sebelum dikirim"
+# Step types that put something in a file for good or send it out.
+saves:
+  - pptx-template.fill
+  - excel-csv.write
+  - excel-csv.convert
