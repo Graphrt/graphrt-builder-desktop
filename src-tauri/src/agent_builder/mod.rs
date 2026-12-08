@@ -136,6 +136,8 @@ mod revision_trial_tests;
 mod round14_questions_tests;
 #[cfg(test)]
 mod round14_tests;
+#[cfg(test)]
+mod round15_tests;
 mod rule_facts;
 mod rule_stop;
 mod saved_files;
@@ -647,6 +649,16 @@ fn as_sentence(text: &str) -> String {
     }
 }
 
+/// What the app changes by itself in `current` for a message the model found nothing to change for: the writing
+/// rules of the message as checks of the report step. `Some` with the document when it differs, and also with the
+/// document as it is when the message names a schedule (saved after this, with its own sentence); `None` when the
+/// app has nothing to do and the model's answer stands.
+fn app_side_change(current: &str, instruction: &str, language: language::Language) -> Option<String> {
+    let with_rules = style_checks::add_style_checks(current.to_owned(), instruction, language);
+    let schedule_asked = schedule_change::requested(instruction, language).is_some();
+    (with_rules != current || schedule_asked).then_some(with_rules)
+}
+
 /// [`revise_agent`] with an explicit model.
 pub(crate) async fn revise_agent_with_model(
     db: &Database,
@@ -945,11 +957,25 @@ pub(crate) async fn revise_agent_with_extras(
         save_brief_if_changed(db, agent_id, &brief_before, &brief);
         return Ok(answered(agent, keep::cannot_keep_sentence(&dropped, change_language), change_language));
     }
-    // The model chose to answer: the agent stays as it is.
-    if let Some(answer) = draft.answer {
-        save_brief_if_changed(db, agent_id, &brief_before, &brief);
-        return Ok(answered(agent, answer, change_language));
-    }
+    // The model chose to answer: the steps stay as they are. What the app does by itself from the message
+    // still applies (a writing rule becomes a check, a schedule is saved): the fifteenth measure answered "No
+    // changes made" to a message that asked for both, because this return came before them.
+    let draft = match draft.answer.clone() {
+        Some(answer) => match app_side_change(&agent.flow_yaml, instruction, change_language) {
+            Some(changed) => ValidDraft {
+                summary: flow::summarize_flow(&changed).map_err(|error| AppError::InvalidInput(error.to_string()))?,
+                flow_yaml: changed,
+                explanation: String::new(),
+                answer: None,
+                ..draft
+            },
+            None => {
+                save_brief_if_changed(db, agent_id, &brief_before, &brief);
+                return Ok(answered(agent, answer, change_language));
+            }
+        },
+        None => draft,
+    };
     let draft = ValidDraft {
         flow_yaml: needs::fill_given_values(draft.flow_yaml, &format!("{}\n{instruction}", agent.description)),
         ..draft
@@ -1190,6 +1216,8 @@ async fn draft_until_valid(
     // given up in an earlier turn that still fire (one short reminder).
     let mut given_up: Vec<(&'static str, String)> = Vec::new();
     let mut still_open: Vec<&'static str> = Vec::new();
+    // The outputs taken out of `end` in this build: said in one sentence.
+    let mut dropped_outputs: Vec<end_outputs::Dropped> = Vec::new();
     // The checks given up after the model returned the same problem twice ([`waivers`]).
     let mut waived: Vec<&'static str> = Vec::new();
     // The soft checks ([`waivers::is_soft`]) that were sent back once: they get one repair round.
@@ -1295,9 +1323,11 @@ async fn draft_until_valid(
                         output.variable,
                         output.step
                     );
-                    let note = end_outputs::note(output, language::text_language(job).unwrap_or(language));
-                    if !stuck_notes.contains(&note) {
-                        stuck_notes.push(note);
+                    if !dropped_outputs
+                        .iter()
+                        .any(|known| known.variable == output.variable && known.step == output.step)
+                    {
+                        dropped_outputs.push(output.clone());
                     }
                 }
                 mended
@@ -1407,11 +1437,25 @@ async fn draft_until_valid(
                     Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
                     None => explanation,
                 };
+                let explanation = match end_outputs::combined_note(
+                    &dropped_outputs,
+                    language::text_language(job).unwrap_or(language),
+                ) {
+                    Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
+                    None => explanation,
+                };
                 return Ok(ValidDraft { reply, first_reply: None, flow_yaml, summary, explanation, answer: None });
             }
             Ok(summary) => {
                 let explanation = explanation_after_repairs(&live::opening_text(&first_reply), &explanation);
                 let explanation = with_app_notes(explanation, &stuck_notes);
+                let explanation = match end_outputs::combined_note(
+                    &dropped_outputs,
+                    language::text_language(job).unwrap_or(language),
+                ) {
+                    Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
+                    None => explanation,
+                };
                 let explanation = match waivers::combined_note(
                     &given_up,
                     &still_open,

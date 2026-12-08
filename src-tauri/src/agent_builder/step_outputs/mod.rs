@@ -233,6 +233,48 @@ pub(super) fn reads_missing_in_outputs(flow_yaml: &str, outputs: &Outputs) -> Op
     )
 }
 
+/// A message for the model when a number check by entity (`grounding.attribution.entities`) points at a list
+/// that came out empty or `null` on the example files. The run would stop with "expected a list of records or an
+/// object of facts per entity, got null" (the fifteenth measure, p1): `list()` over no rows is `NULL`.
+pub(super) fn attribution_entities_empty(flow_yaml: &str, outputs: &Outputs) -> Option<String> {
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let nodes = document.pointer("/graph/nodes")?.as_array()?;
+    let mut found: Vec<String> = Vec::new();
+    for node in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("llm")) {
+        let reader = node.get("id").and_then(Json::as_str).unwrap_or("?");
+        let entities = node.pointer("/grounding/attribution/entities").and_then(Json::as_array).into_iter().flatten();
+        for entity in entities {
+            let selector = entity.get("from").unwrap_or(entity).as_array();
+            let Some(path) = selector.map(|parts| parts.iter().filter_map(Json::as_str).collect::<Vec<_>>()) else {
+                continue;
+            };
+            let Some((step, rest)) = path.split_first() else { continue };
+            let Some(given) = outputs.get(*step) else { continue };
+            let value = rest.iter().try_fold(given, |current, key| current.get(*key));
+            let empty = match value {
+                None | Some(Json::Null) => true,
+                Some(Json::Array(list)) => list.is_empty(),
+                Some(Json::Object(object)) => object.is_empty(),
+                Some(_) => false,
+            };
+            if empty {
+                found.push(format!(
+                    "step `{reader}` checks each number against the entities in `{}`, which came out empty (`null`) when the steps ran on your example files",
+                    path.join(".")
+                ));
+            }
+        }
+    }
+    (!found.is_empty()).then(|| {
+        format!(
+            "{}. The run stops there with \"expected a list of records or an object of facts per entity, got null\": `list()` over no rows is `NULL`. \
+             Find why no row reaches the list (a filter on the month or the brand that keeps nothing, a join on a key the files spell \
+             differently), and write it as `coalesce(list(...), [])` so a month with no rows is an empty list and not `NULL`",
+            found.join("; ")
+        )
+    })
+}
+
 fn readers_phrase(readers: &[String]) -> String {
     let named = readers.iter().map(|id| format!("`{id}`")).collect::<Vec<_>>().join(", ");
     format!("{named} read{}", if readers.len() == 1 { "s" } else { "" })

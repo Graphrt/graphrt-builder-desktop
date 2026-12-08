@@ -15,7 +15,7 @@ use super::sql_checks::read_paths;
 const BLOCKS_STEP: &str = "excel-csv.extract_blocks";
 
 /// An `end` output the app took out.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Dropped {
     pub variable: String,
     pub step: String,
@@ -88,6 +88,38 @@ pub(super) fn drop_outputs_of_other_steps(flow_yaml: &str) -> Option<(String, Ve
     }
 }
 
+/// One sentence for every output the app took out of the result: the fifteenth measure's first reply had five of
+/// [`note`] in a row, one per step, each saying the same thing.
+pub(super) fn combined_note(dropped: &[Dropped], language: Language) -> Option<String> {
+    match dropped {
+        [] => None,
+        [one] => Some(note(one, language)),
+        many => {
+            let variables = many.iter().map(|output| format!("\"{}\"", output.variable)).collect::<Vec<_>>().join(", ");
+            let mut steps: Vec<String> = Vec::new();
+            for output in many {
+                let step = format!("`{}`", output.step);
+                if !steps.contains(&step) {
+                    steps.push(step);
+                }
+            }
+            let steps = steps.join(", ");
+            Some(match language {
+                Language::Indonesian => format!(
+                    "Keluaran {variables} tidak saya pasang di hasil akhir: hasil akhir harus berasal dari langkah narasi \
+                     yang membaca data utama, bukan dari langkah {steps} yang tidak membacanya. Kalau Anda mau isi itu \
+                     sebagai berkas terpisah, bilang saja."
+                ),
+                _ => format!(
+                    "I left the outputs {variables} out of the final result: the result must come from the narrative step \
+                     that reads the main data, not from steps {steps}, which do not read it. If you want any of that as a \
+                     separate file, tell me."
+                ),
+            })
+        }
+    }
+}
+
 /// What the person is told about an output the app took out of the result.
 pub(super) fn note(dropped: &Dropped, language: Language) -> String {
     match language {
@@ -103,5 +135,29 @@ pub(super) fn note(dropped: &Dropped, language: Language) -> String {
              separate file, tell me.",
             dropped.variable, dropped.step
         ),
+    }
+}
+
+#[cfg(test)]
+mod combined_tests {
+    use super::*;
+
+    fn dropped(variable: &str, step: &str) -> Dropped {
+        Dropped { variable: variable.into(), step: step.into() }
+    }
+
+    #[test]
+    fn several_outputs_taken_out_make_one_sentence() {
+        let many = [
+            dropped("channel_contribution", "write_a"),
+            dropped("campaign_performance", "write_b"),
+            dropped("channel_insights", "write_a"),
+        ];
+        let text = combined_note(&many, Language::English).unwrap();
+        assert_eq!(text.matches("I left").count(), 1, "{text}");
+        assert!(text.contains("\"channel_contribution\", \"campaign_performance\", \"channel_insights\""), "{text}");
+        assert!(text.contains("steps `write_a`, `write_b`"), "{text}");
+        assert_eq!(combined_note(&many[..1], Language::English), Some(note(&many[0], Language::English)));
+        assert_eq!(combined_note(&[], Language::English), None);
     }
 }

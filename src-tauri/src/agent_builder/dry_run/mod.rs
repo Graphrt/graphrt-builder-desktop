@@ -253,6 +253,7 @@ fn outputs_problem(flow_yaml: &str, outputs: &StepOutputs) -> Option<String> {
     let problems: Vec<String> = [
         crate::agent_builder::step_outputs::reads_missing_in_outputs(flow_yaml, outputs),
         crate::agent_builder::step_outputs::empty_guard_raised(flow_yaml, outputs),
+        crate::agent_builder::step_outputs::attribution_entities_empty(flow_yaml, outputs),
     ]
     .into_iter()
     .flatten()

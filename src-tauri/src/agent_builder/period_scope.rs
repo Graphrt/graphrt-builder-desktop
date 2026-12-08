@@ -265,6 +265,9 @@ pub(super) fn questions(flow_yaml: &str, files: &[ExampleFileInfo], request: &st
     let request = request.to_lowercase();
     let mut asked = Vec::new();
     for file in files {
+        // (column, number of values, the values shown): one question for the file, not one for each column that
+        // names brands or stores (the fifteenth measure asked about `DF` and `brand` one after the other).
+        let mut open: Vec<(&str, usize, String)> = Vec::new();
         for column in file.value_columns.iter().filter(|column| column.kind == ValueColumnKind::Scope) {
             if filtered_somewhere(flow_yaml, files, &column.column) {
                 continue;
@@ -276,23 +279,46 @@ pub(super) fn questions(flow_yaml: &str, files: &[ExampleFileInfo], request: &st
             let shown: Vec<&str> = column.values.iter().take(LISTED_VALUES).map(String::as_str).collect();
             let more = column.values.len().saturating_sub(LISTED_VALUES);
             let list = if more > 0 { format!("{}, and {more} more", shown.join(", ")) } else { shown.join(", ") };
-            asked.push(match language {
+            open.push((column.column.as_str(), column.values.len(), list));
+        }
+        match open.as_slice() {
+            [] => {}
+            [(column, count, list)] => asked.push(match language {
                 Language::Indonesian => format!(
-                    "Kolom `{}` di `{}` berisi {} nilai ({}). Mana yang masuk ke laporan? Angkanya saya hitung dari \
+                    "Kolom `{column}` di `{}` berisi {count} nilai ({}). Mana yang masuk ke laporan? Angkanya saya hitung dari \
                      semua nilai sampai Anda memilih.",
-                    column.column,
                     file.name,
-                    column.values.len(),
                     list.replace(", and ", ", dan ")
                 ),
                 _ => format!(
-                    "The column `{}` in `{}` has {} values ({list}). Which ones does the report cover? Until you \
+                    "The column `{column}` in `{}` has {count} values ({list}). Which ones does the report cover? Until you \
                      choose, its numbers count every value.",
-                    column.column,
-                    file.name,
-                    column.values.len()
+                    file.name
                 ),
-            });
+            }),
+            many => {
+                let parts: Vec<String> = many
+                    .iter()
+                    .map(|(column, count, list)| match language {
+                        Language::Indonesian => format!("`{column}` ({count} nilai: {})", list.replace(", and ", ", dan ")),
+                        _ => format!("`{column}` ({count} values: {list})"),
+                    })
+                    .collect();
+                asked.push(match language {
+                    Language::Indonesian => format!(
+                        "Kolom {} di `{}` sama-sama menyebut brand atau toko. Mana yang masuk ke laporan? Angkanya saya hitung \
+                         dari semua nilai sampai Anda memilih.",
+                        parts.join(" dan "),
+                        file.name
+                    ),
+                    _ => format!(
+                        "The columns {} in `{}` all name brands or stores. Which ones does the report cover? Until you choose, \
+                         its numbers count every value.",
+                        parts.join(" and "),
+                        file.name
+                    ),
+                });
+            }
         }
     }
     asked
