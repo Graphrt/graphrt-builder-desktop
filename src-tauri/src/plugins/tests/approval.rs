@@ -11,7 +11,7 @@ const ECHO_FLOW: &str = "version: \"1\"\nname: echo\ngraph:\n  nodes:\n    - { i
 
 /// An index entry that lists less than the tarball's manifest asks for.
 fn understated_permissions() -> PluginPermissions {
-    PluginPermissions { network: false, secrets: false, env: Vec::new() }
+    PluginPermissions::default()
 }
 
 impl Fixture {
@@ -42,6 +42,7 @@ async fn an_index_listing_less_than_the_tarball_manifest_is_refused_and_nothing_
         network: requirement.permissions.network,
         secrets: requirement.permissions.secrets,
         env: requirement.permissions.env,
+        ..Default::default()
     };
     assert_eq!(shown, understated_permissions());
 
@@ -125,7 +126,7 @@ async fn an_update_whose_manifest_version_differs_from_the_catalog_keeps_the_ins
     fixture.publish("1.1.0", tarball(&files, &[]));
     fixture.service.catalog(true).await.unwrap();
 
-    let error = fixture.service.update(PLUGIN).await.unwrap_err();
+    let error = fixture.service.update(PLUGIN, None).await.unwrap_err();
 
     assert!(matches!(&error, AppError::InvalidInput(message) if message.contains("1.0.5")), "{error}");
     assert_eq!(fixture.service.installed(PLUGIN).unwrap().version, "1.0.0");

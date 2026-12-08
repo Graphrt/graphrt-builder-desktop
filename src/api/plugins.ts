@@ -184,10 +184,18 @@ export function installLocalPlugin(path: string, replace = false): Promise<Insta
   return callBackend('install_local_plugin', { path, replace })
 }
 
-/** Installs the catalog version over the installed one (when `updateAvailable`). */
-export function updatePlugin(name: string): Promise<InstalledPlugin> {
-  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.updatePlugin(name)
-  return callBackend('update_plugin', { name })
+/**
+ * Installs the catalog version over the installed one (when `updateAvailable`).
+ *
+ * @param name - The plugin (string)
+ * @param approvedPermissions - What the person saw and approved on screen (like graphrt's
+ *   `--approve-permissions`). An update that asks for more than the installed version is refused
+ *   without it, and one that asks for more than this is refused too (PluginPermissions | null)
+ * @throws BackendError - `invalid_input` when the update asks for more than was approved
+ */
+export function updatePlugin(name: string, approvedPermissions: PluginPermissions | null = null): Promise<InstalledPlugin> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.updatePlugin(name, approvedPermissions)
+  return callBackend('update_plugin', { name, permissions: approvedPermissions })
 }
 
 /**

@@ -1,9 +1,12 @@
+import { useState } from 'react'
+import type { PluginPermissions } from '@/api/pluginTypes'
+import { ConfirmChangeDialog } from '@/components/ConfirmChangeDialog'
 import { ErrorHelpNotice } from '@/components/errors/ErrorHelpNotice'
 import { Button, type ButtonSize } from '@/components/ui'
 import type { PluginsState } from '@/hooks/usePlugins'
 import { describeError } from '@/lib/agentDisplay'
 import { explainBackendError } from '@/lib/errorHelp'
-import { describeInstallProgress, type PluginListItem } from './pluginDisplay'
+import { describeDeclaredAccess, describeInstallProgress, type PluginListItem } from './pluginDisplay'
 import { useT } from '@/i18n'
 
 interface PluginActionProps {
@@ -49,19 +52,76 @@ export function PluginInstallButton({ item, plugins, size = 'sm', ariaLabel, wit
   )
 }
 
+/** The permissions of one side of an update, in the words of the plugin page. */
+function PermissionLines({ permissions }: { permissions: PluginPermissions }) {
+  const t = useT().plugins
+  const lines = [...(permissions.secrets ? [t.receivesSecrets] : []), ...(permissions.env.length > 0 ? [t.readsSettingsList(permissions.env.join(', '))] : []), ...describeDeclaredAccess(permissions)]
+  return (
+    <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
+      {lines.map((line) => (
+        <li key={line}>{line}</li>
+      ))}
+    </ul>
+  )
+}
+
+/**
+ * The question before an update that asks for more: what is new (and what is dropped) in plain
+ * words, and a button that approves exactly that (graphrt's `--approve-permissions`).
+ */
+function ApproveUpdateDialog({ item, onApprove, onCancel, isBusy: busy }: { item: PluginListItem; onApprove: () => void; onCancel: () => void; isBusy: boolean }) {
+  const t = useT().plugins
+  const added = item.permissionChanges?.added
+  const removed = item.permissionChanges?.removed
+  return (
+    <ConfirmChangeDialog title={t.approveUpdateTitle(item.displayName)} confirmLabel={t.approveUpdateButton} cancelLabel={t.approveUpdateCancel} onConfirm={onApprove} onCancel={onCancel} isBusy={busy}>
+      <p className="m-0">{t.approveUpdateIntro(item.displayName, item.version)}</p>
+      {added && (
+        <div className="flex flex-col gap-1">
+          <span className="font-medium text-ink">{t.approveUpdateNew}</span>
+          <PermissionLines permissions={added} />
+        </div>
+      )}
+      {removed && describeDeclaredAccess(removed).length + removed.env.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <span className="font-medium text-ink">{t.approveUpdateDropped}</span>
+          <PermissionLines permissions={removed} />
+        </div>
+      )}
+      <p className="m-0 text-[13px] text-muted">{t.approveUpdateTrust}</p>
+    </ConfirmChangeDialog>
+  )
+}
+
 export function PluginUpdateButton({ item, plugins, size = 'sm', describedBy }: PluginActionProps) {
   const t = useT().plugins
+  const [isAsking, setIsAsking] = useState(false)
   const isUpdating = plugins.operationByName[item.name] === 'updating'
+  // An update that asks for more waits for a yes that shows what is new.
+  const needsApproval = item.updateNeedsApproval && item.permissionChanges
   return (
-    <Button
-      size={size}
-      aria-label={t.updatePlugin(item.displayName)}
-      aria-describedby={describedBy}
-      disabled={isBusy(item, plugins) || waitsForNewerApp(item)}
-      onClick={() => void plugins.update(item.name)}
-    >
-      {isUpdating ? t.updating : t.updateTo(item.version)}
-    </Button>
+    <>
+      <Button
+        size={size}
+        aria-label={t.updatePlugin(item.displayName)}
+        aria-describedby={describedBy}
+        disabled={isBusy(item, plugins) || waitsForNewerApp(item)}
+        onClick={() => (needsApproval ? setIsAsking(true) : void plugins.update(item.name))}
+      >
+        {isUpdating ? t.updating : t.updateTo(item.version)}
+      </Button>
+      {isAsking && (
+        <ApproveUpdateDialog
+          item={item}
+          isBusy={isUpdating}
+          onCancel={() => setIsAsking(false)}
+          onApprove={() => {
+            setIsAsking(false)
+            void plugins.update(item.name, item.permissions)
+          }}
+        />
+      )}
+    </>
   )
 }
 

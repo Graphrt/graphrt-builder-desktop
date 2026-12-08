@@ -8,8 +8,13 @@ pub use super::app_requirement::NewerAppNeeded;
 pub use super::setting_spec::{SettingDeclaration, SettingKind};
 pub use super::source::PluginSource;
 
-/// What a plugin asks for: network access (informational), plaintext secrets
-/// and host environment variables. Shown before install; granted on trust.
+/// What a plugin asks for: network access (informational), plaintext secrets, host environment
+/// variables, and what a process plugin declares it needs from this computer (the web sites it
+/// reaches, the folders it reads and writes, the programs it starts). Shown before install and
+/// when an update asks for more; granted on trust.
+///
+/// The declarations are what the plugin says it needs. This app shows them and asks before an
+/// update widens them; it does not confine the plugin to them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginPermissions {
@@ -19,32 +24,126 @@ pub struct PluginPermissions {
     pub secrets: bool,
     #[serde(default)]
     pub env: Vec<String>,
+    /// Plaintext only for secrets with these names (a trusted plugin).
+    #[serde(default)]
+    pub secret_names: Vec<String>,
+    /// The hosts it connects to (`api.acme.com`, `db.acme.com:5432`, `*.cdn.acme.com`).
+    #[serde(default)]
+    pub domains: Vec<String>,
+    /// Folders or files it reads.
+    #[serde(default)]
+    pub read_folders: Vec<String>,
+    /// Folders it reads and writes.
+    #[serde(default)]
+    pub write_folders: Vec<String>,
+    /// Programs it starts, by name or path.
+    #[serde(default)]
+    pub programs: Vec<String>,
+    /// It may start any program.
+    #[serde(default)]
+    pub any_program: bool,
 }
 
 impl From<&graphrt_plugin::Permissions> for PluginPermissions {
     fn from(permissions: &graphrt_plugin::Permissions) -> Self {
-        Self { network: permissions.network, secrets: permissions.secrets, env: permissions.env.clone() }
+        let (read_folders, write_folders) = match &permissions.fs {
+            Some(fs) => (fs.read.clone(), fs.write.clone()),
+            None => (Vec::new(), Vec::new()),
+        };
+        let (programs, any_program) = match &permissions.exec {
+            Some(graphrt_plugin::ExecPermission::Programs(names)) => (names.clone(), false),
+            Some(graphrt_plugin::ExecPermission::Any(any)) => (Vec::new(), *any),
+            None => (Vec::new(), false),
+        };
+        Self {
+            network: permissions.network,
+            secrets: permissions.secrets,
+            env: permissions.env.clone(),
+            secret_names: permissions.secret_names.clone(),
+            domains: permissions.domains.clone(),
+            read_folders,
+            write_folders,
+            programs,
+            any_program,
+        }
     }
 }
 
+/// What an update asks for beyond what is installed, and what it no longer asks for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionChanges {
+    /// Only what is new: the other fields of the permissions are empty or false.
+    pub added: PluginPermissions,
+    pub removed: PluginPermissions,
+}
+
+fn missing(wanted: &[String], covered: &[String]) -> Vec<String> {
+    wanted.iter().filter(|item| !covered.contains(item)).cloned().collect()
+}
+
 impl PluginPermissions {
-    /// True when `self` asks for something `previous` did not (more env
-    /// variables, or plaintext secrets). Used to drop trust on update.
+    /// True when `self` asks for something `previous` did not (more settings, plaintext
+    /// secrets, a new host, folder or program). Used to drop trust on update.
     pub fn asks_for_more_than(&self, previous: &PluginPermissions) -> bool {
         !self.requests_beyond(previous).is_empty()
     }
 
     /// What `self` asks for that `approved` does not grant, as words for an error message
-    /// (`"plaintext secrets"`, `"the setting FOO"`); empty when it asks for nothing more.
-    /// Network access is informational and never counts.
+    /// (`"plaintext secrets"`, `"the setting FOO"`, `"the web site api.acme.com"`); empty when it
+    /// asks for nothing more. Network access is informational and never counts. A folder that was
+    /// approved for writing covers reading it, a secret name is covered by all secrets, and a
+    /// program by "any program". Hosts and folders are compared as written: a path under an
+    /// approved folder is one more thing to approve.
     pub fn requests_beyond(&self, approved: &PluginPermissions) -> Vec<String> {
-        let secrets = (self.secrets && !approved.secrets).then(|| "plaintext secrets".to_owned());
-        let settings = self
-            .env
-            .iter()
-            .filter(|variable| !approved.env.contains(variable))
-            .map(|variable| format!("the setting {variable}"));
-        secrets.into_iter().chain(settings).collect()
+        let added = self.added_over(approved);
+        let mut words = Vec::new();
+        if added.secrets {
+            words.push("plaintext secrets".to_owned());
+        }
+        words.extend(added.env.iter().map(|variable| format!("the setting {variable}")));
+        words.extend(added.secret_names.iter().map(|name| format!("the secret {name} in plaintext")));
+        words.extend(added.domains.iter().map(|host| format!("the web site {host}")));
+        words.extend(added.read_folders.iter().map(|path| format!("reading {path}")));
+        words.extend(added.write_folders.iter().map(|path| format!("writing {path}")));
+        words.extend(added.programs.iter().map(|program| format!("starting {program}")));
+        if added.any_program {
+            words.push("starting any program".to_owned());
+        }
+        words
+    }
+
+    /// What `self` asks for beyond `approved`, as a permissions value that holds only the new part.
+    pub fn added_over(&self, approved: &PluginPermissions) -> PluginPermissions {
+        let all_secrets = approved.secrets;
+        PluginPermissions {
+            network: false,
+            secrets: self.secrets && !approved.secrets,
+            env: missing(&self.env, &approved.env),
+            secret_names: if all_secrets { Vec::new() } else { missing(&self.secret_names, &approved.secret_names) },
+            domains: missing(&self.domains, &approved.domains),
+            read_folders: self
+                .read_folders
+                .iter()
+                .filter(|path| !approved.read_folders.contains(path) && !approved.write_folders.contains(path))
+                .cloned()
+                .collect(),
+            write_folders: missing(&self.write_folders, &approved.write_folders),
+            programs: if approved.any_program { Vec::new() } else { missing(&self.programs, &approved.programs) },
+            any_program: self.any_program && !approved.any_program,
+        }
+    }
+
+    /// Whether this holds nothing (no network, no secrets, no setting, no host, folder or program).
+    pub fn is_empty(&self) -> bool {
+        *self == PluginPermissions::default()
+    }
+
+    /// The changes from `installed` to `self`: what is new and what was dropped. `None` when the
+    /// two ask for the same.
+    pub fn changes_from(&self, installed: &PluginPermissions) -> Option<PermissionChanges> {
+        let (added, removed) = (self.added_over(installed), installed.added_over(self));
+        (!added.is_empty() || !removed.is_empty()).then_some(PermissionChanges { added, removed })
     }
 }
 
@@ -302,11 +401,56 @@ pub struct CatalogPermissions {
     pub secrets: bool,
     #[serde(default)]
     pub env: Vec<String>,
+    #[serde(default)]
+    pub secret_names: Vec<String>,
+    #[serde(default)]
+    pub domains: Vec<String>,
+    #[serde(default)]
+    pub fs: Option<CatalogFolders>,
+    /// `true` any program, `false` none, or a list of programs.
+    #[serde(default)]
+    pub exec: Option<CatalogPrograms>,
+}
+
+/// `permissions.fs` of a catalog entry.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct CatalogFolders {
+    #[serde(default)]
+    pub read: Vec<String>,
+    #[serde(default)]
+    pub write: Vec<String>,
+}
+
+/// `permissions.exec` of a catalog entry.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum CatalogPrograms {
+    Any(bool),
+    Named(Vec<String>),
 }
 
 impl From<&CatalogPermissions> for PluginPermissions {
     fn from(permissions: &CatalogPermissions) -> Self {
-        Self { network: permissions.network, secrets: permissions.secrets, env: permissions.env.clone() }
+        let (read_folders, write_folders) = match &permissions.fs {
+            Some(fs) => (fs.read.clone(), fs.write.clone()),
+            None => (Vec::new(), Vec::new()),
+        };
+        let (programs, any_program) = match &permissions.exec {
+            Some(CatalogPrograms::Named(names)) => (names.clone(), false),
+            Some(CatalogPrograms::Any(any)) => (Vec::new(), *any),
+            None => (Vec::new(), false),
+        };
+        Self {
+            network: permissions.network,
+            secrets: permissions.secrets,
+            env: permissions.env.clone(),
+            secret_names: permissions.secret_names.clone(),
+            domains: permissions.domains.clone(),
+            read_folders,
+            write_folders,
+            programs,
+            any_program,
+        }
     }
 }
 
@@ -404,6 +548,9 @@ pub struct PluginCatalogEntry {
     /// The update asks for more than the installed version (more settings or plaintext
     /// secrets): it is never installed automatically and drops trust when the user installs it.
     pub update_needs_approval: bool,
+    /// What the available update asks for beyond the installed version, and what it drops; shown
+    /// before the person approves it. `None` without an update or when nothing changes.
+    pub permission_changes: Option<PermissionChanges>,
     /// For an MCP preset plugin: the server it adds to Connections > MCP servers.
     pub mcp_server: Option<McpServerSummary>,
     /// This app is too old for the catalog's version of the plugin: it cannot be installed

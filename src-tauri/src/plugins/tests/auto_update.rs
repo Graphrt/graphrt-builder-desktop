@@ -289,3 +289,30 @@ async fn update_all_keeps_the_permission_check_for_community_plugins() {
     assert_eq!(summary.failed.len(), 1, "{summary:?}");
     assert_eq!(fixture.service.installed(PLUGIN).unwrap().version, "1.0.0");
 }
+
+#[tokio::test]
+async fn an_update_says_what_it_adds_and_is_refused_when_less_is_approved() {
+    let fixture = installed_fixture().await;
+    fixture.publish_with_env("1.1.0", tarball_at("1.1.0", true), &["FIXTURE_ECHO_TOKEN", EXTRA_SETTING]);
+    let catalog = fixture.service.catalog(true).await.unwrap();
+
+    // The catalog tells what is new before anyone approves it.
+    let entry = &catalog.plugins[0];
+    assert!(entry.update_needs_approval);
+    let changes = entry.permission_changes.as_ref().expect("the update says what it adds");
+    assert_eq!(changes.added.env, [EXTRA_SETTING]);
+    assert!(changes.removed.is_empty());
+
+    let still_the_old = super::echo_catalog_permissions();
+    let refused = fixture.service.update(PLUGIN, Some(&still_the_old)).await.unwrap_err();
+    assert!(
+        matches!(&refused, AppError::InvalidInput(message) if message.contains("more than you approved")),
+        "{refused}"
+    );
+    let without_approval = fixture.service.update(PLUGIN, None).await.unwrap_err();
+    assert!(
+        matches!(&without_approval, AppError::InvalidInput(message) if message.contains(EXTRA_SETTING)),
+        "{without_approval}"
+    );
+    assert_eq!(fixture.service.installed(PLUGIN).unwrap().version, "1.0.0");
+}

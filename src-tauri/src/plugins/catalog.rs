@@ -621,6 +621,9 @@ pub(super) fn catalog_view(
                 update_available,
                 update_needs_approval: update_available
                     && installed_state.is_some_and(|state| update_asks_for_more(plugin, state)),
+                permission_changes: installed_state
+                    .filter(|_| update_available)
+                    .and_then(|state| PluginPermissions::from(&plugin.permissions).changes_from(&state.permissions)),
                 installed_version,
                 name: plugin.name.clone(),
                 display_name: resolve_display_name(&plugin.name, [plugin.display_name.as_deref()]),

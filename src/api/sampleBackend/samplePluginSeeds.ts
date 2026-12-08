@@ -68,7 +68,7 @@ export const samplePluginSeeds: SamplePluginSeed[] = [
     displayName: 'Google Maps Scraper',
     version: '1.1.0',
     description: 'Searches Google Maps and returns places with their phone, rating and reviews',
-    permissions: { network: true, secrets: false, env: ['GOOGLE_MAPS_LANGUAGE'] },
+    permissions: { network: true, secrets: false, env: ['GOOGLE_MAPS_LANGUAGE'], domains: ['www.google.com', '*.googleusercontent.com'], writeFolders: ['reports'] },
     needsBrowser: true,
     nodes: [{ kind: 'google-maps-scraper.search', title: 'Search Google Maps', description: 'Finds places for a keyword and city' }],
     tools: ['search_google_maps'],

@@ -98,9 +98,16 @@ pub async fn search_plugin_catalog(state: State<'_, AppState>, query: String) ->
     Ok(state.plugins.search_catalog_names(&query).await)
 }
 
+/// Updates a plugin to the catalog's version. An update that asks for more permissions is only
+/// installed with `permissions`, what the person saw and approved on screen (graphrt's
+/// `--approve-permissions`); without them it is refused with the reason.
 #[crate::host::command]
-pub async fn update_plugin(state: State<'_, AppState>, name: String) -> AppResult<InstalledPlugin> {
-    state.plugins.update(name.trim()).await
+pub async fn update_plugin(
+    state: State<'_, AppState>,
+    name: String,
+    permissions: Option<PluginPermissions>,
+) -> AppResult<InstalledPlugin> {
+    state.plugins.update(name.trim(), permissions.as_ref()).await
 }
 
 /// "Update all": installs every pending update that asks for no new permissions.

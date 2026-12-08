@@ -280,6 +280,7 @@ pub(crate) mod tests {
             network: true,
             secrets: true,
             env: vec!["WHATSAPP_PHONE_NUMBER_ID".to_owned()],
+            ..Default::default()
         };
         let operation =
             offered(&descriptor("whatsapp.send_text", "Send text", schema), "whatsapp", &permissions, true).unwrap();

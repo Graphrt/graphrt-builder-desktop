@@ -12,6 +12,30 @@ export interface PluginPermissions {
   secrets: boolean
   /** Settings (environment variables) the plugin reads, e.g. `WHATSAPP_ACCESS_TOKEN`. */
   env: string[]
+  /**
+   * What a process plugin says it needs from this computer, besides the settings. Left out (read as
+   * nothing) by older data. These are the plugin's own declarations: Graphrt shows them and asks
+   * before an update widens them, it does not confine the plugin to them.
+   */
+  /** Plaintext only for secrets with these names (once trusted). */
+  secretNames?: string[]
+  /** Web sites it connects to, e.g. `api.acme.com` or `*.cdn.acme.com`. */
+  domains?: string[]
+  /** Folders or files it reads. */
+  readFolders?: string[]
+  /** Folders it reads and writes. */
+  writeFolders?: string[]
+  /** Programs it starts. */
+  programs?: string[]
+  /** It may start any program. */
+  anyProgram?: boolean
+}
+
+/** What an available update asks for beyond the installed version, and what it no longer asks for. */
+export interface PermissionChanges {
+  /** Only what is new: the other fields are empty or false. */
+  added: PluginPermissions
+  removed: PluginPermissions
 }
 
 /** One node kind (step type) a plugin adds, e.g. `whatsapp-api.send_text`. */
@@ -76,6 +100,8 @@ export interface PluginCatalogEntry {
    * it never installs automatically, and installing it means trusting the plugin again.
    */
   updateNeedsApproval: boolean
+  /** What the available update adds and drops, for the approval; null without an update or a change. */
+  permissionChanges?: PermissionChanges | null
   /** An MCP preset plugin: the server it adds to Connections > MCP servers (newer catalogs only). */
   mcpServer?: McpServerSummary | null
   /**

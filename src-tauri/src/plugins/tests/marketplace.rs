@@ -402,7 +402,7 @@ async fn live_beta_and_yank() {
             assert!(entry.installed_version_yanked.is_some());
             let error = service.install_version("todoist", &beta, &entry.permissions).await.unwrap_err();
             println!("install of the withdrawn beta refused: {error}");
-            let updated = service.update("todoist").await.unwrap();
+            let updated = service.update("todoist", None).await.unwrap();
             println!("updated to {}", updated.version);
             assert_eq!(updated.version, "0.2.0");
         }
