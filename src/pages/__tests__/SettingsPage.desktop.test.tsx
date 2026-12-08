@@ -31,6 +31,7 @@ function createStoredSettings(): AppSettings {
     developerMode: false,
     language: null,
     pluginSearchEnabled: true,
+    recordRuns: false,
   }
 }
 

@@ -44,6 +44,7 @@ pub mod child_env;
 pub mod collab;
 pub mod commands;
 pub mod conversations;
+pub mod cost;
 pub mod crash_reports;
 pub mod credentials;
 pub mod deck_map;
@@ -53,6 +54,7 @@ pub mod engine;
 pub mod error;
 pub mod flow;
 pub mod graphrt_credit;
+pub mod heal;
 pub mod host;
 pub mod knowledge;
 pub mod learning;
@@ -80,6 +82,7 @@ pub mod plugins;
 pub mod problems;
 pub mod projects;
 pub mod quality;
+pub mod recordings;
 pub mod run_budget;
 pub mod run_files;
 pub mod run_prefill;
@@ -197,6 +200,19 @@ macro_rules! for_each_command {
             commands::run_summary::open_run_file,
             commands::run_summary::open_run_file_folder,
             commands::usage_summary::get_usage_summary,
+            commands::heal::propose_run_fix,
+            commands::heal::apply_run_fix,
+            commands::heal::reject_run_fix,
+            commands::cost::estimate_agent_cost,
+            commands::cost::get_savings_plan,
+            commands::cost::try_cheaper_models,
+            commands::cost::apply_model_changes,
+            commands::recordings::get_run_recording,
+            commands::recordings::list_recorded_runs,
+            commands::recordings::replay_run,
+            commands::recordings::run_again_recorded,
+            commands::recordings::compare_run_recordings,
+            commands::recordings::delete_run_recording,
             commands::run_review::get_run_review,
             commands::run_review::get_run_inputs,
             commands::run_review::get_last_run_inputs,
@@ -616,7 +632,12 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
     #[cfg(not(feature = "phone-access"))]
     let phone_access = Arc::new(phone_access::PhoneAccess);
     let agent_files = Arc::new(agent_files::AgentFiles::new(&data_dir));
-    let runs = Arc::new(RunManager::new(db.clone(), credentials.clone(), sink).with_agent_files(agent_files.clone()));
+    let recordings = Arc::new(recordings::RecordingStore::new(&data_dir));
+    let runs = Arc::new(
+        RunManager::new(db.clone(), credentials.clone(), sink)
+            .with_agent_files(agent_files.clone())
+            .with_recordings(recordings.clone()),
+    );
     chain_runner.attach(&runs);
     phone_access.attach(runs.clone());
     let conversation_sink = hooks.conversation_sink(
@@ -779,6 +800,8 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
         db,
         credentials,
         runs,
+        recordings,
+        heal: Arc::new(heal::proposals::HealProposals::default()),
         scheduler,
         conversations,
         chains: chain_runner,

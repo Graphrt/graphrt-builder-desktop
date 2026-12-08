@@ -297,7 +297,7 @@ pub fn task_hint(request: &ChatRequest) -> Option<&'static str> {
 /// The headers that say whose credit a request spends. A person's own token (an account token)
 /// names no account and no actor: the router takes them from collab, and only the team can be
 /// chosen. A service token names the team with the member, or the account of a personal wallet.
-fn owner_headers(
+pub(crate) fn owner_headers(
     token: &str,
     team_id: Option<&str>,
     user_id: Option<&str>,

@@ -15,6 +15,10 @@ pub struct AppState {
     pub db: Arc<Database>,
     pub credentials: Arc<CredentialStore>,
     pub runs: Arc<RunManager>,
+    /// Recordings of runs: kept, replayed without a model, compared.
+    pub recordings: Arc<crate::recordings::RecordingStore>,
+    /// Fixes of failed runs that wait for the person to approve or refuse them.
+    pub heal: Arc<crate::heal::proposals::HealProposals>,
     pub scheduler: SchedulerHandle,
     pub conversations: Arc<crate::conversations::ConversationManager>,
     /// Starts the next agents of chains when runs finish.

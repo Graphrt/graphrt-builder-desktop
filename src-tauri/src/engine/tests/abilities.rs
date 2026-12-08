@@ -270,6 +270,7 @@ fn helpers_of_helpers_are_linked_once_and_a_loop_ends() {
         graphrt_core::tool::ToolRegistry::new(),
         None,
         &RunPluginEnv::default(),
+        None,
     );
 
     // Every agent of the chain is linked, the loop included, and building stops.
@@ -296,6 +297,7 @@ fn a_helper_that_needs_a_file_to_start_is_refused_when_linked() {
         graphrt_core::tool::ToolRegistry::new(),
         None,
         &RunPluginEnv::default(),
+        None,
     );
 
     assert!(matches!(refused, Err(AppError::InvalidInput(message)) if message.contains("cannot be asked for help")));

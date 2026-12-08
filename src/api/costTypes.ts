@@ -1,0 +1,76 @@
+/** What a run costs and where a cheaper model will do. Mirrors `src-tauri/src/cost` (camelCase JSON). */
+
+/** A cost range in whole rupiah, with the middle guess. */
+export interface Rupiah {
+  low: number
+  expected: number
+  high: number
+}
+
+export interface StepCost {
+  step: string
+  model: string
+  /** How many calls the step makes. */
+  calls: number
+  cost: Rupiah
+}
+
+export interface CostEstimate {
+  /** The figure comes from the tokens a recorded run used; false: from the agent's own document (rougher). */
+  fromRecording: boolean
+  total: Rupiah
+  steps: StepCost[]
+  /** Steps whose model is a variable: they cannot be priced. */
+  notPriced: string[]
+  /** The agent calls no model: nothing to pay in model spend. */
+  noModelSteps: boolean
+}
+
+export interface SavingsCandidate {
+  model: string
+  /** How many model calls of the recorded run it would answer. */
+  calls: number
+  testCost: Rupiah
+  /** What a run saves if its answers are as good, in whole rupiah. */
+  savesPerRun: number
+  selected: boolean
+  skipped: string | null
+}
+
+export interface SavingsPlan {
+  runId: string
+  /** The provider the candidates are reached through. */
+  provider: string
+  modelCalls: number
+  runCost: Rupiah
+  /** What the test costs: at most `limit` at the high end. */
+  testCost: Rupiah
+  limit: number
+  candidates: SavingsCandidate[]
+}
+
+export interface StepAdvice {
+  step: string
+  fromModel: string
+  toModel: string | null
+  switch: boolean
+  summary: string
+  savesPerRun: number
+}
+
+export interface SavingsAdvice {
+  runId: string
+  provider: string
+  tried: string[]
+  /** Models that could not run the agent, with the reason. */
+  leftOut: string[]
+  steps: StepAdvice[]
+  savesPerRun: number
+}
+
+/** One step to move to another model. */
+export interface StepModelChange {
+  step: string
+  provider: string
+  model: string
+}

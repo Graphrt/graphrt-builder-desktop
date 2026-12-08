@@ -13,6 +13,8 @@ import { useLoadedData } from '@/hooks/useRunData'
 import { useRunLive } from '@/hooks/useRunLive'
 import { agentPath, runReviewPath, sampleAgentId } from '@/routes'
 import { AgentPluginSetupMessage } from '@/pages/agent-builder/PluginRequirementsMessage'
+import { CostEstimateCard } from '@/pages/run-tools/CostEstimateCard'
+import { RunToolsCards } from '@/pages/run-tools/RunToolsCards'
 import { ApprovalCard } from '@/pages/agent-run/ApprovalCard'
 import { RunErrorNotice } from '@/pages/agent-run/RunErrorNotice'
 import { RunInputsForm } from '@/pages/agent-run/RunInputsForm'
@@ -195,6 +197,7 @@ function TestRunScreen({ agentId, agent, runId, flowSummary }: TestRunScreenProp
             </div>
           )}
           {pendingApprovals.length > 1 && <MoreQuestionsNotice runId={runId} count={pendingApprovals.length - 1} />}
+          {run?.status === 'failed' && <RunToolsCards runId={runId} agentId={agentId} status="failed" failureMessage={run.errorMessage ?? undefined} />}
         </RunPanel>
       </RunWorkspace>
     </AppShell>
@@ -284,6 +287,7 @@ function TestSetupScreen({ agentId, agent, flowSummary, flowSummaryError, isFlow
             !flowSummaryError && <p className="m-0 text-body">{messages().agentRun.loadingTheAgentsInputs}</p>
           )}
           {stepTemplate.length > 0 && <StepProgressList steps={buildRunStepViews(stepTemplate, [])} />}
+          <CostEstimateCard agentId={agentId} />
         </RunPanel>
       </RunWorkspace>
     </AppShell>

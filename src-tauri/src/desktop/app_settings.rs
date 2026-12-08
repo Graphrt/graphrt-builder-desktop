@@ -27,6 +27,7 @@ const KEY_AUTO_UPDATE_PLUGINS: &str = "app.auto_update_plugins";
 const KEY_DEVELOPER_MODE: &str = "app.developer_mode";
 const KEY_LANGUAGE: &str = "app.language";
 const KEY_PLUGIN_SEARCH: &str = "app.plugin_search_enabled";
+const KEY_RECORD_RUNS: &str = "app.record_runs";
 
 /// Stored value of [`AppSettings::run_history_retention_days`] = `None`.
 const RETENTION_FOREVER: &str = "forever";
@@ -72,6 +73,10 @@ pub struct AppSettings {
     /// Let the builder find plugins through the marketplace service (a shortened version of the
     /// request is sent, see `plugins::plugin_search`). Off: it matches words on this computer.
     pub plugin_search_enabled: bool,
+    /// Keep a recording of every run (what it asked models and tools, and what came back), so a
+    /// run can be played again without calling a model and a failed run can be mended. Off by
+    /// default: a recording holds the prompts and answers of the run.
+    pub record_runs: bool,
 }
 
 impl Default for AppSettings {
@@ -90,6 +95,7 @@ impl Default for AppSettings {
             developer_mode: false,
             language: None,
             plugin_search_enabled: true,
+            record_runs: false,
         }
     }
 }
@@ -113,6 +119,7 @@ impl AppSettings {
             developer_mode: read_flag(db, KEY_DEVELOPER_MODE, defaults.developer_mode)?,
             language: read_language(db)?,
             plugin_search_enabled: read_flag(db, KEY_PLUGIN_SEARCH, defaults.plugin_search_enabled)?,
+            record_runs: read_flag(db, KEY_RECORD_RUNS, defaults.record_runs)?,
         })
     }
 
@@ -144,6 +151,7 @@ impl AppSettings {
             (KEY_AUTO_UPDATE_PLUGINS, self.auto_update_plugins),
             (KEY_DEVELOPER_MODE, self.developer_mode),
             (KEY_PLUGIN_SEARCH, self.plugin_search_enabled),
+            (KEY_RECORD_RUNS, self.record_runs),
         ];
         for (key, value) in flags {
             db.set_setting(key, if value { "true" } else { "false" })?;
@@ -255,6 +263,7 @@ mod tests {
             developer_mode: true,
             language: Some(UiLanguage::Id),
             plugin_search_enabled: false,
+            record_runs: true,
         };
         changed.save(&database).unwrap();
         assert_eq!(AppSettings::load(&database).unwrap(), changed);

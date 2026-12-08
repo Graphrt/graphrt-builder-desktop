@@ -18,6 +18,7 @@ import { skills } from './locales/skills'
 import { learning } from './locales/learning'
 import { abilities } from './locales/abilities'
 import { quality } from './locales/quality'
+import { runTools } from './locales/runTools'
 import { knowledge } from './locales/knowledge'
 import { knowledgeConnectors } from './locales/knowledgeConnectors'
 import { knowledgeIndexing } from './locales/knowledgeIndexing'
@@ -64,6 +65,7 @@ const english = {
   learning: learning.en,
   abilities: abilities.en,
   quality: quality.en,
+  runTools: runTools.en,
   knowledge: knowledge.en,
   knowledgeConnectors: knowledgeConnectors.en,
   knowledgeIndexing: knowledgeIndexing.en,
@@ -109,6 +111,7 @@ const indonesian: Messages = {
   learning: learning.id,
   abilities: abilities.id,
   quality: quality.id,
+  runTools: runTools.id,
   knowledge: knowledge.id,
   knowledgeConnectors: knowledgeConnectors.id,
   knowledgeIndexing: knowledgeIndexing.id,
