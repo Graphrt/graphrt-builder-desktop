@@ -145,6 +145,27 @@ export function reportStudioSignedOut(): void {
   for (const listener of signedOutListeners) listener()
 }
 
+/**
+ * Ends the sign-in at the server (`POST /auth/logout`): the server forgets the session, signs
+ * out of the team server and clears the cookie. A page whose CSRF token is stale (the person
+ * signed in again in another tab) asks for the current one and tries once more. A session that
+ * is already gone counts as signed out.
+ *
+ * @throws Error - when the server cannot be reached or refuses
+ */
+export async function signOutOfStudio(): Promise<void> {
+  const attempt = async (): Promise<Response> =>
+    fetch('/auth/logout', { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'X-CSRF-Token': await csrfToken() } })
+  let response = await attempt()
+  if (response.status === 403) {
+    const staleToken = currentSession?.csrfToken
+    const session = await refreshStudioSession().catch(() => null)
+    if (session?.signedIn && session.csrfToken && session.csrfToken !== staleToken) response = await attempt()
+  }
+  if (!response.ok && response.status !== 401) throw new Error(`The server could not sign you out (HTTP ${response.status})`)
+  rememberSession({ signedIn: false, loginUrl: currentSession?.loginUrl ?? defaultLoginUrl })
+}
+
 /** Forgets the remembered session (tests). */
 export function resetStudioSessionForTests(): void {
   currentSession = null
