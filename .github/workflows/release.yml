@@ -372,8 +372,10 @@ jobs:
     # Keep in sync with env.MACOS_JOB_NAME (the queue watch looks this job up by name).
     name: bundle (macOS universal)
     # Time on the runner (two Rust builds plus notarization). Time spent waiting for a
-    # runner is limited by the `macos-queue-watch` job.
-    timeout-minutes: 90
+    # runner is limited by the `macos-queue-watch` job. The builds of 0.4.3 and 0.4.4 took
+    # 88 and 87 minutes and 0.4.5 went past 90, so this leaves room (notarization alone
+    # may wait up to 30 minutes).
+    timeout-minutes: 150
     needs: prepare
     if: needs.prepare.outputs.release == 'true' && needs.prepare.outputs.macos != 'skip'
     # Intel by default: in this organization the arm64 pool (macos-latest) left the v0.2.0
