@@ -44,6 +44,12 @@ pub(super) const INPUT_KIND: &str = "input_kind";
 /// A brand filter with a text the column never holds ([`super::period_scope`]).
 pub(super) const BRAND_VALUES: &str = "brand_values";
 
+/// A grounded model step over lists of entities with no `attribution` ([`super::narrative_rules`]).
+pub(super) const ATTRIBUTION: &str = "attribution";
+
+/// A part of the report the request names, whose column is in the file and no query reads ([`super::report_parts`]).
+pub(super) const PARTS: &str = "parts";
+
 /// Each waivable check, the words its message always has, and what the person is told.
 const WAIVERS: &[(&str, &str)] = &[
     (TABLE_AS_COLUMN, "is read as a column, but"),
@@ -60,12 +66,17 @@ const WAIVERS: &[(&str, &str)] = &[
     (DECK_STALE, "keep last month's text or figures"),
     (BRAND_VALUES, "which is not a value of that column in the attached file"),
     (INPUT_KIND, "A step reads a file of another kind than the input is"),
+    (ATTRIBUTION, "and its grounding has no `attribution`"),
+    (PARTS, "The request asks for"),
 ];
 
 /// Whether a check is about what the numbers cover and not about a draft that breaks: it is sent back
 /// once and then given up, whatever else the next problem says.
 pub(super) fn is_soft(key: &str) -> bool {
-    matches!(key, PERIOD | BRANDS | MONEY_SUM | MONEY_NAME | DECK_STALE | INPUT_KIND | BRAND_VALUES)
+    matches!(
+        key,
+        PERIOD | BRANDS | MONEY_SUM | MONEY_NAME | DECK_STALE | INPUT_KIND | BRAND_VALUES | ATTRIBUTION | PARTS
+    )
 }
 
 /// The checks whose message is in `problem` and that are not waived yet.
@@ -122,6 +133,14 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
         MONEY_NAME => {
             ("angka uang diberi nama tanpa mata uangnya", "amounts of money are named without their currency")
         }
+        ATTRIBUTION => (
+            "angka di narasi tidak dicek terhadap pemiliknya (negara, toko, atau segmen), jadi angka yang tertukar bisa lolos",
+            "the numbers of the text are not checked against the entity that owns them, so a swapped number can pass",
+        ),
+        PARTS => (
+            "ada bagian laporan yang Anda minta, kolomnya ada di data, tetapi belum dihitung oleh query mana pun",
+            "a part of the report you asked for has its column in the data, but no query computes it",
+        ),
         BRAND_VALUES => (
             "filter brand atau toko memakai teks yang tidak ada di kolomnya, jadi angkanya bisa kosong",
             "a brand or store filter uses a text its column never holds, so its numbers can be empty",

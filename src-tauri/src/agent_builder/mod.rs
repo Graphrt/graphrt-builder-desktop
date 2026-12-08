@@ -52,6 +52,7 @@ mod deck_places;
 mod deck_stale;
 mod deck_tables;
 mod deck_values;
+mod derivable_questions;
 pub(crate) mod diff;
 mod draft_audit;
 mod dry_run;
@@ -98,6 +99,9 @@ mod live_eval;
 mod loop1_tests;
 pub(crate) mod model_choice;
 mod narrative_lines;
+mod narrative_rules;
+#[cfg(test)]
+mod narrative_tests;
 mod needs;
 mod output_file;
 mod period_scope;
@@ -116,6 +120,7 @@ mod repair;
 mod reply_claims;
 mod report_job;
 mod report_output;
+mod report_parts;
 #[cfg(test)]
 mod revision_trial_tests;
 mod rule_facts;
@@ -135,6 +140,7 @@ mod step_outputs;
 pub mod stop;
 mod stuck_fixes;
 mod style_checks;
+mod style_examples;
 pub mod test_run;
 #[cfg(test)]
 mod tests;
@@ -554,6 +560,8 @@ pub(crate) async fn build_agent_in(
         answered_questions::Known::of(&agent.flow_yaml, file_structure::example_file_names(&request.example_files))
             .with_request(description);
     questions = answered_questions::without_answered(questions, &known);
+    // What a default answers is not asked (the channel of a job that sends nothing, the file of the findings).
+    questions = derivable_questions::without_derivable(questions, description);
     let app_questions: Vec<String> = channels::fallback_question(&channel_choices, &questions, language)
         .into_iter()
         .chain(needs::key_questions(&agent.flow_yaml, &questions, language))
@@ -575,6 +583,8 @@ pub(crate) async fn build_agent_in(
             let mut asked = period_scope::questions(&agent.flow_yaml, &files.files, description, language);
             asked.extend(currency::question(&agent.flow_yaml, &files.files, language));
             asked.extend(deck_stale::question(&agent.flow_yaml, &files.files, language));
+            // The parts of a report the data can give and the request did not name.
+            asked.extend(report_parts::question(&agent.flow_yaml, &files.files, description, language));
             asked
         })
         .unwrap_or_default();
@@ -585,6 +595,7 @@ pub(crate) async fn build_agent_in(
         questions.extend(output_file::question(description, &agent.flow_yaml, language));
     }
     questions.truncate(MAX_CHAT_QUESTIONS);
+    let questions: Vec<String> = questions.iter().map(|question| derivable_questions::condense(question)).collect();
     let explanation = extract::with_questions(&explanation, &questions);
     let explanation = data_source::with_opening_line(&explanation, data_source::opening_line(source, language));
     history::record_build(db, &agent, &explanation);
@@ -1193,6 +1204,9 @@ async fn draft_until_valid(
         // A rule of writing the person gave ("no semicolons") is a check of the report step, not only a sentence.
         let flow_yaml =
             style_checks::add_style_checks(flow_yaml, job, language::text_language(job).unwrap_or(language));
+        // The narrative is told the style of the paragraphs of the deck it fills (tone, order, closing advice).
+        let flow_yaml =
+            style_examples::add_style_examples(flow_yaml, files, language::text_language(job).unwrap_or(language));
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
         let flow_yaml = shape::tidy(flow_yaml);
         // Steps the model left untitled get a title in the job's language, not the app's English one.
@@ -1233,7 +1247,7 @@ async fn draft_until_valid(
         };
         let explanation = with_trust_proposals(live::opening_text(&reply), &lookup_hosts);
         let proposed_hosts = extract::proposed_trusted_hosts(&explanation);
-        let trust = DraftTrust { trusted_hosts, proposed_hosts: &proposed_hosts, agents, columns, files };
+        let trust = DraftTrust { trusted_hosts, proposed_hosts: &proposed_hosts, agents, columns, files, request: job };
         // A reply with no workflow document (a question, or a sentence about what was fixed) is
         // asked for again with the last document in front of the model, and does not use up a
         // repair attempt: it fixed nothing, and the repairs that follow still get their rounds.
@@ -1576,6 +1590,8 @@ pub(crate) struct DraftTrust<'a> {
     /// Names and sheets of the example files (empty without files): the draft gets one `file`
     /// input per file and reads each sheet through the input of the workbook that has it.
     pub files: &'a [file_structure::ExampleFileInfo],
+    /// What the person asked for (the job), for the checks that compare the draft with the request.
+    pub request: &'a str,
 }
 
 /// Compiles the document and checks its model nodes use configured providers.
@@ -1691,6 +1707,8 @@ fn validate_draft_waiving(
         gate(waivers::BRAND_VALUES, period_scope::scope_values_problem(flow_yaml, trust.files)),
         gate(waivers::INPUT_KIND, input_kinds::input_kind_problem(flow_yaml, trust.files)),
         gate(waivers::DECK_STALE, deck_stale::stale_problem(flow_yaml, trust.files)),
+        gate(waivers::ATTRIBUTION, narrative_rules::attribution_problem(flow_yaml)),
+        gate(waivers::PARTS, report_parts::unread_problem(flow_yaml, trust.files, trust.request)),
         unused_tables::unused_tables_problem(flow_yaml),
         gate(waivers::PERIOD, period_scope::period_problem(flow_yaml, trust.files)),
         gate(waivers::BRANDS, period_scope::scope_problem(flow_yaml, trust.files)),

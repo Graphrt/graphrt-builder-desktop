@@ -57,6 +57,10 @@ const REPORT_GUIDE: &str = include_str!("guides/reports.md");
 /// [`REPORT_GUIDE`] when the catalog's excel-csv has that step ([`super::report_job::block_extract_available`]).
 const SHEET_REPORT_GUIDE: &str = include_str!("guides/sheet_reports.md");
 
+/// Writing rules and the parts of a report, added after [`REPORT_GUIDE`] for the same jobs.
+const NARRATIVE_GUIDE: &str = include_str!("guides/narrative.md");
+const REPORT_METRICS_GUIDE: &str = include_str!("guides/report_metrics.md");
+
 /// Extra guidance per feature area (run outputs, knowledge, chatbots, agents as
 /// tools...), each in its own Markdown file under `guides/` so features can be
 /// added without editing the shared rules. Rendered in this order.
@@ -204,7 +208,11 @@ fn system_prompt(
     let rules = SHARED_RULES.replace("{provider}", provider_name(model.provider)).replace("{model}", &model.name);
     let rules = append_domain_guides(rules);
     let is_report = super::report_job::is_report_job(job) && super::report_job::report_pattern_available();
-    let rules = if is_report { format!("{rules}\n{}", REPORT_GUIDE.trim()) } else { rules };
+    let rules = if is_report {
+        format!("{rules}\n{}\n{}\n{}", REPORT_GUIDE.trim(), NARRATIVE_GUIDE.trim(), REPORT_METRICS_GUIDE.trim())
+    } else {
+        rules
+    };
     let rules = if is_report && super::report_job::block_extract_available() {
         format!("{rules}\n{}", SHEET_REPORT_GUIDE.trim())
     } else {
