@@ -35,7 +35,7 @@
 - Extra files of a report. Understand the request and its meaning, whatever its words: when the person wants to see or keep
   what the checks found (a findings or QC file, the list of checks that were run), put `Extra files: qc_report` on the line
   after `Agent name:`; when they have a text of their own (a lead's notes, last month's written analysis) to compare the
-  written narrative with, add `evaluation` (`Extra files: qc_report, evaluation`). Leave the line out otherwise. The app then
+  written narrative with, add `evaluation` (`Extra files: qc_report, evaluation`). Always write the line, in every reply: `Extra files: none` when neither was asked (the app reads it; a reply without it is read as `none`). The app then
   adds the steps itself after the narrative and the checks (a `text-compare` step and a `local-files.write_file` step per
   file, `reports/qc-<month>.md` and `reports/evaluation-<month>.md`, and a start input for the reference text). Do not write
   those steps, and do not ask where to save the file or in what format: Markdown in `reports/`. The comparison reads the

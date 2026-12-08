@@ -83,5 +83,36 @@ pub(super) fn add_not_empty_checks(flow_yaml: String) -> String {
     serde_saphyr::to_string(&Json::Object(document)).unwrap_or(flow_yaml)
 }
 
+/// `flow_yaml` with `revise: { max_rounds: 1 }` on each model step that writes structured output and has no `revise`.
+///
+/// The fifteenth measure's p2 ran its report steps to the end and failed at the first: the model's JSON had no
+/// `summary` and the node stopped with "model output does not match the schema". graphrt asks the model again
+/// with the issue when a `revise` block is set (an answer that is not JSON of the schema is one of its issues), but
+/// a draft rarely has one. One round is the cost of one more call only when the answer is wrong. A step with a
+/// grounding that is not a numbers check cannot have a `revise` and is left alone.
+pub(super) fn add_schema_retry(flow_yaml: String) -> String {
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let Some(nodes) = document.get_mut("graph").and_then(|graph| graph.get_mut("nodes")).and_then(Json::as_array_mut)
+    else {
+        return flow_yaml;
+    };
+    let mut added = 0;
+    for step in nodes.iter_mut().filter(|node| node.get("type").and_then(Json::as_str) == Some("llm")) {
+        let structured = step.get("structured_output_enabled").and_then(Json::as_bool) == Some(true)
+            && step.pointer("/structured_output/schema").is_some();
+        let numbers_or_none = step.get("grounding").is_none_or(|grounding| {
+            grounding.get("check").and_then(Json::as_str).is_none_or(|check| check == "numbers")
+        });
+        if structured && numbers_or_none && step.get("revise").is_none() {
+            step["revise"] = json!({ "max_rounds": 1 });
+            added += 1;
+        }
+    }
+    if added == 0 {
+        return flow_yaml;
+    }
+    serde_saphyr::to_string(&Json::Object(document)).unwrap_or(flow_yaml)
+}
+
 #[cfg(test)]
 mod tests;

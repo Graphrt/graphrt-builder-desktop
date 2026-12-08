@@ -1264,6 +1264,9 @@ async fn draft_until_valid(
         // A QC report file and the comparison with a reference narrative, when the request asks for them.
         // The report text must not be empty before a deck or a file is made from it.
         let flow_yaml = narrative_check::add_not_empty_checks(flow_yaml);
+        // A wrong answer of a structured step is asked again once (graphrt's `revise`), not a failed run.
+        // (a new agent only: a change keeps the steps it did not touch exactly as they were)
+        let flow_yaml = if unchanged.is_none() { narrative_check::add_schema_retry(flow_yaml) } else { flow_yaml };
         extra_files = extra_files.merge(extract::extra_files(&reply));
         let flow_yaml = eval_steps::add_evaluation_steps(flow_yaml, extra_files);
         // Graph references in a Jinja template, a body wired from its container, dotted selectors.
