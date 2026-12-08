@@ -950,6 +950,21 @@ pub(crate) fn ollama_configured(db: &Database) -> bool {
     cfg!(feature = "desktop") || cfg!(test) || read_optional_setting(db, SETTING_OLLAMA_BASE_URL).is_some()
 }
 
+/// Environment variable with the id of the Anthropic workspace a key belongs to (organisations that keep their
+/// keys in several workspaces need it on every request). Optional: nothing is sent when it is not set.
+pub(crate) const ANTHROPIC_WORKSPACE_ENV: &str = "ANTHROPIC_WORKSPACE_ID";
+/// The request header that names the workspace.
+const ANTHROPIC_WORKSPACE_HEADER: &str = "anthropic-workspace-id";
+
+/// The Anthropic client config for `api_key`, with the workspace header when `workspace` is a non-empty id.
+fn anthropic_config(api_key: String, workspace: Option<&str>) -> AnthropicConfig {
+    let mut config = AnthropicConfig::new(api_key);
+    if let Some(id) = workspace.map(str::trim).filter(|id| !id.is_empty()) {
+        config.headers.push((ANTHROPIC_WORKSPACE_HEADER.to_owned(), id.to_owned()));
+    }
+    config
+}
+
 /// Builds the client for a key-based provider, mirroring `ModelRegistry::from_vars`.
 fn build_keyed_model(provider: ModelProvider, api_key: String) -> AppResult<Arc<dyn ChatModel>> {
     let model: Arc<dyn ChatModel> = match provider {
@@ -959,7 +974,9 @@ fn build_keyed_model(provider: ModelProvider, api_key: String) -> AppResult<Arc<
             Arc::new(OpenAiModel::new(config).map_err(|error| model_error(provider, &error))?)
         }
         ModelProvider::Anthropic => {
-            Arc::new(AnthropicModel::new(AnthropicConfig::new(api_key)).map_err(|error| model_error(provider, &error))?)
+            let workspace = std::env::var(ANTHROPIC_WORKSPACE_ENV).ok();
+            let config = anthropic_config(api_key, workspace.as_deref());
+            Arc::new(AnthropicModel::new(config).map_err(|error| model_error(provider, &error))?)
         }
         ModelProvider::Gemini => {
             Arc::new(GeminiModel::new(GeminiConfig::new(api_key)).map_err(|error| model_error(provider, &error))?)
@@ -1624,5 +1641,52 @@ mod tests {
 
         let expected = vec![None, Some(SECRET_KEY.to_owned()), Some("replacement-key".to_owned()), None];
         assert_eq!(observations.unwrap(), expected);
+    }
+
+    #[test]
+    fn the_workspace_header_is_set_only_with_an_id() {
+        let with = anthropic_config("sk-test".into(), Some(" wrkspc_01 "));
+        assert_eq!(with.headers, vec![("anthropic-workspace-id".to_owned(), "wrkspc_01".to_owned())]);
+        assert!(anthropic_config("sk-test".into(), None).headers.is_empty());
+        assert!(anthropic_config("sk-test".into(), Some("  ")).headers.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_request_to_anthropic_carries_the_workspace_header_and_the_key() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let capture = seen.clone();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut received = Vec::new();
+            let mut chunk = [0u8; 4096];
+            while !String::from_utf8_lossy(&received).contains("\r\n\r\n") {
+                let read = stream.read(&mut chunk).unwrap();
+                if read == 0 {
+                    break;
+                }
+                received.extend_from_slice(&chunk[..read]);
+            }
+            *capture.lock().unwrap() = String::from_utf8_lossy(&received).to_lowercase();
+            let _ = stream
+                .write_all(b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        });
+        let mut config = anthropic_config("sk-ant-test".into(), Some("wrkspc_01"));
+        config.base_url = format!("http://{address}");
+        let model = AnthropicModel::new(config).unwrap();
+
+        let request = graphrt_llm::ChatRequest {
+            model: "claude-haiku-4-5".into(),
+            messages: vec![graphrt_llm::Message::user("hi")],
+            ..Default::default()
+        };
+        let _ = model.chat(request).await;
+        server.join().unwrap();
+
+        let headers = seen.lock().unwrap().clone();
+        assert!(headers.contains("anthropic-workspace-id: wrkspc_01"), "{headers}");
+        assert!(headers.contains("x-api-key: sk-ant-test"), "{headers}");
     }
 }
