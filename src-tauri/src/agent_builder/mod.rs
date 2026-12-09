@@ -2076,6 +2076,7 @@ fn validate_draft_waiving(
         exact_work::reads_of_missing_plugin_outputs(flow_yaml),
         gate(waivers::NUMBER_FIELD, exact_work::number_fields_fed_text(flow_yaml)),
         gate(waivers::UNUSED_INPUT, exact_work::unused_inputs(flow_yaml)),
+        gate(waivers::PICKED_FILE, exact_work::picked_files_for_other_plugins(flow_yaml)),
     ]
     .into_iter()
     .flatten()

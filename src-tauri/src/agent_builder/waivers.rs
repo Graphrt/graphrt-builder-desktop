@@ -64,6 +64,9 @@ pub(super) const NUMBER_FIELD: &str = "number_field";
 /// A run input that no step uses ([`super::exact_work`]).
 pub(super) const UNUSED_INPUT: &str = "unused_input";
 
+/// A picked file handed to a plugin the app cannot give files to ([`super::exact_work`]).
+pub(super) const PICKED_FILE: &str = "picked_file";
+
 /// Each waivable check, the words its message always has, and what the person is told.
 const WAIVERS: &[(&str, &str)] = &[
     (TABLE_AS_COLUMN, "is read as a column, but"),
@@ -87,6 +90,7 @@ const WAIVERS: &[(&str, &str)] = &[
     (APPROVAL, "The request asks for approval before the result is saved"),
     (NUMBER_FIELD, "takes a number and reads the text of step"),
     (UNUSED_INPUT, "An input the run asks for must be used by a step that acts on it"),
+    (PICKED_FILE, "the app cannot hand a file picked on the run form to that plugin yet"),
 ];
 
 /// Whether a check is about what the numbers cover and not about a draft that breaks: it is sent back
@@ -179,6 +183,10 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
         UNUSED_INPUT => (
             "ada input yang diminta saat run tetapi belum dipakai langkah mana pun",
             "the run asks for an input that no step uses yet",
+        ),
+        PICKED_FILE => (
+            "file yang dipilih saat run diberikan ke plugin yang belum bisa membukanya, jadi langkah itu akan gagal",
+            "a file picked for the run is handed to a plugin that cannot open it yet, so that step will fail",
         ),
         BRAND_VALUES => (
             "filter brand atau toko memakai teks yang tidak ada di kolomnya, jadi angkanya bisa kosong",

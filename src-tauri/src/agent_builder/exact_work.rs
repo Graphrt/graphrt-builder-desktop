@@ -8,8 +8,12 @@
 //!   and no step used any of them: the file and the picture were only shown in the approval
 //!   ([`unused_inputs`]).
 //!
-//! Both go back to the model with what to build instead. They are waivable (`waivers`): an agent
-//! started by a plugin event may leave a field of the event unread on purpose.
+//! - asked to send the file, a later draft handed the picked file to `whatsapp-web.send_file`,
+//!   which cannot open it ([`picked_files_for_other_plugins`]); and a list was read from an
+//!   output the search step does not have ([`reads_of_missing_plugin_outputs`]).
+//!
+//! All go back to the model with what to build instead. The first three are waivable
+//! (`waivers`): they are new and narrow, and must not be able to end a build.
 
 use serde_json::Value as Json;
 
@@ -140,6 +144,46 @@ fn reads_input(node: &Json, input: &str) -> bool {
         || text.contains(&format!("[\"start\",\"{input}\""))
 }
 
+/// The problem to send back when a file the person picks on the run form is handed to a plugin
+/// step the app cannot give files to; `None` otherwise.
+///
+/// A picked file is copied into the agent's own folder (`uploads/<name>`), and only the file tools
+/// and the plugins that work in that folder (`agent_files::abilities::LOCAL_FILE_PLUGINS`) see it.
+/// Any other plugin step would get a file name it cannot open: `whatsapp-web.send_file` wants a
+/// path inside the folders its own setting allows, or an https link. Until the app can hand a
+/// picked file to such a plugin, the draft must not look as if it does.
+///
+/// @example `file: "{{#start.promo_image#}}"` on `whatsapp-web.send_file`, where `promo_image` is
+/// a `file` input, is a problem; the same input read by `excel-csv.read` is not.
+pub(super) fn picked_files_for_other_plugins(flow_yaml: &str) -> Option<String> {
+    let nodes = nodes_of(flow_yaml)?;
+    let file_inputs: Vec<&str> = nodes
+        .iter()
+        .filter(|node| kind_of(node) == "start")
+        .filter_map(|node| node.get("variables").and_then(Json::as_array))
+        .flatten()
+        .filter(|variable| matches!(variable.get("type").and_then(Json::as_str), Some("file" | "file-list")))
+        .filter_map(|variable| variable.get("variable").and_then(Json::as_str))
+        .collect();
+    let mut problems = Vec::new();
+    for node in &nodes {
+        let Some((plugin, _)) = kind_of(node).split_once('.') else { continue };
+        if crate::agent_files::abilities::LOCAL_FILE_PLUGINS.contains(&plugin) {
+            continue;
+        }
+        for input in file_inputs.iter().filter(|input| reads_input(node, input)) {
+            problems.push(format!("step `{}` (`{}`) is given the picked file `{input}`", id_of(node), kind_of(node)));
+        }
+    }
+    if problems.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{}, but the app cannot hand a file picked on the run form to that plugin yet: the file is copied into the agent's own folder, which only the file tools and the data plugins (duckdb, excel-csv, pptx-template, local-files) read. Give the step what its field says it takes instead (when it takes an https link, make the input a `text-input` for the link to the file or picture), or leave the step and the input out. Say plainly in your opening sentences what the agent cannot send yet and what the person can do instead; never say a picked file will be sent",
+        problems.join("; ")
+    ))
+}
+
 /// The problem to send back when the run asks for an input that no step uses: a choice (`select`),
 /// a switch (`checkbox`) or a file no step reads at all, or a file or picture that is only shown in
 /// a question (`human-input`) or a message. `None` when every such input is used.
@@ -184,9 +228,8 @@ pub(super) fn unused_inputs(flow_yaml: &str) -> Option<String> {
         ));
     }
     Some(format!(
-        "{}. An input the run asks for must be used by a step that acts on it: add that step (a file or \
-         picture to send goes to the plugin step that sends files, after the approval, as `uploads/{{{{#start.<input>#}}}}`; \
-         a switch decides a branch with `if-else`), or remove the input and say in your opening sentences what the \
+        "{}. An input the run asks for must be used by a step that acts on it: add that step (a file is read \
+         by the file tools or a data plugin; a switch decides a branch with `if-else`), or remove the input and say in your opening sentences what the \
          agent cannot do yet. Do not ask at every run for what the job already settled (the channel or plugin it \
          named): write that into the step and remove the input",
         parts.join("; ")
@@ -258,6 +301,30 @@ mod tests {
         // A checkbox that is only shown is read by a step: it is the files that must be acted on.
         assert!(!problem.contains("`send_image`"), "{problem}");
         assert!(!problem.contains("`area`") && !problem.contains("`offer`"), "{problem}");
+    }
+
+    /// The retest's draft sent the picked picture with `whatsapp-web.send_file`, which would get
+    /// a file name it cannot open.
+    #[test]
+    fn a_picked_file_handed_to_a_plugin_that_cannot_open_it_is_sent_back() {
+        let sends_the_file = OWNER_DRAFT.replace(
+            "    text: \"{{#draft_message.text#}}\"\n    phone: \"{{#each_place.item.phone#}}\"\n",
+            "    text: \"{{#draft_message.text#}}\"\n    phone: \"{{#each_place.item.phone#}}\"\n  - id: send_image\n    \
+             type: whatsapp-web.send_file\n    parent: each_place\n    file: \"{{#start.promo_image#}}\"\n",
+        );
+        assert_ne!(sends_the_file, OWNER_DRAFT);
+        let problem = picked_files_for_other_plugins(&sends_the_file).expect("a picked file goes to whatsapp-web");
+        assert!(
+            problem.starts_with("step `send_image` (`whatsapp-web.send_file`) is given the picked file `promo_image`"),
+            "{problem}"
+        );
+        assert!(
+            problem.contains("an https link") && problem.contains("never say a picked file will be sent"),
+            "{problem}"
+        );
+        assert_eq!(picked_files_for_other_plugins(OWNER_DRAFT), None, "only shown in the approval: another check");
+        let report = include_str!("../../fixtures/flows/report_from_data.yaml");
+        assert_eq!(picked_files_for_other_plugins(report), None, "the data plugins read picked files");
     }
 
     #[test]
