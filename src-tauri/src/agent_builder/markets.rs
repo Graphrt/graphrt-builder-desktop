@@ -3,7 +3,8 @@
 //! Money of several countries is converted with a rate the person knows and the app does not. The question about
 //! the currencies ([`super::currency::question`]) asks for them; the answer is the file `config/markets.csv`
 //! (`country,currency,rate_to_usd`), next to the workflow, where the person edits it without touching a query. The
-//! report reads it with `read_csv('config/markets.csv', header = true)` (the plugin reads below the project folder).
+//! report reads it as a table of its `duckdb.query` step (`tables: { markets: { path: config/markets.csv } }`); the
+//! plugin refuses `read_csv` in the SQL itself.
 //!
 //! - [`reads_file`]: whether a document reads the file, so the project folder must have it;
 //! - [`from_reply`]: the file out of a reply that holds it as a fenced `csv` block, checked row by row;
