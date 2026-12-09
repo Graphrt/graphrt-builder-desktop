@@ -56,6 +56,8 @@ pub struct AppState {
     /// WhatsApp Business of chatbots that run online.
     pub whatsapp_online: Arc<crate::conversations::channels::whatsapp_online::WhatsAppOnlineService>,
     pub teams_online: Arc<crate::conversations::channels::teams_online::TeamsOnlineService>,
+    /// Slack (Events API) of chatbots that run online.
+    pub slack_events: Arc<crate::conversations::channels::slack_events::SlackEventsService>,
     /// Everything people should hear about: the bell, and the ways outside the app.
     pub notifications: Arc<crate::notifications::NotificationCenter>,
     /// The folder of the data: where project copies (GitHub, uploaded zips) are made.

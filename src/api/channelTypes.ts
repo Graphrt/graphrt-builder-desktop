@@ -107,3 +107,23 @@ export interface TeamsSetup {
   /** The installed graphrt tools can put Teams online. */
   toolsReady: boolean
 }
+
+/** What the owner pastes in the Slack step of a chatbot that runs online (kept on the server, encrypted). */
+export interface SlackEventsInput {
+  /** `xoxb-...`, OAuth & Permissions, Bot User OAuth Token. */
+  botToken: string
+  /** Basic Information, Signing Secret. */
+  signingSecret: string
+}
+
+export interface SlackEventsSetup {
+  agentId: string
+  /** The two values are saved and Slack accepted the bot token. */
+  saved: boolean
+  /** The chatbot runs online with Slack on. */
+  online: boolean
+  /** The Request URL to enter in the Slack app, once online. */
+  requestUrl: string | null
+  /** The installed graphrt tools can put Slack online. */
+  toolsReady: boolean
+}

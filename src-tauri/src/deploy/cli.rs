@@ -374,6 +374,8 @@ pub struct CliAbilities {
     pub online_features: bool,
     /// Messaging channels ([`help_lists_channels`]).
     pub channels: bool,
+    /// Agents on AWS Lambda run on a schedule ([`super::schedule::help_lists_schedules`]).
+    pub schedules: bool,
     /// Agents (with their knowledge) larger than 1 MiB ([`help_lists_large_agents`]).
     pub large_agents: bool,
     /// Google Cloud Run, directly ([`help_lists_cloud_run`]).
@@ -456,6 +458,7 @@ pub fn abilities(executable: &Path) -> CliAbilities {
                 graphrt_version: declared.graphrt_version,
                 online_features: help_lists_online_features(&help),
                 channels: help_lists_channels(&help),
+                schedules: super::schedule::help_lists_schedules(&help),
                 large_agents: help_lists_large_agents(&help),
                 cloud_run: declared.cloud_run.unwrap_or_else(|| help_lists_cloud_run(&help)),
                 lambda,

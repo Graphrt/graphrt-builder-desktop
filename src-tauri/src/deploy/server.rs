@@ -44,6 +44,9 @@ pub struct ServerDeploy {
     pub region: String,
     /// The execution role of the team's functions (`--set role_arn=`).
     pub lambda_role_arn: Option<String>,
+    /// The role Amazon EventBridge Scheduler uses to call the team's functions
+    /// (`--set scheduler_role_arn=`); without it an agent cannot be published with a schedule.
+    pub scheduler_role_arn: Option<String>,
     /// The graphrt CLI shipped with the server.
     pub cli: PathBuf,
 }
@@ -63,7 +66,13 @@ impl ServerDeploy {
                 ALLOWED_REGIONS.join(" or ")
             )));
         }
-        Ok(Self { name_prefix: name_prefix.to_owned(), region: region.to_owned(), lambda_role_arn, cli })
+        Ok(Self {
+            name_prefix: name_prefix.to_owned(),
+            region: region.to_owned(),
+            lambda_role_arn,
+            scheduler_role_arn: None,
+            cli,
+        })
     }
 
     /// `<prefix>-<name>`, at most [`MAX_DEPLOYMENT_NAME`] characters.
@@ -100,12 +109,22 @@ impl ServerDeploy {
         environment
     }
 
-    /// What every publish adds: the functions' role.
+    /// Names the role schedules are called with.
+    pub fn with_scheduler_role(mut self, arn: Option<String>) -> Self {
+        self.scheduler_role_arn = arn.filter(|arn| !arn.trim().is_empty());
+        self
+    }
+
+    /// What every publish adds: the functions' role, and the role of their schedules.
     pub fn extra_arguments(&self) -> Vec<String> {
-        match &self.lambda_role_arn {
-            Some(arn) => vec!["--set".to_owned(), format!("role_arn={arn}")],
-            None => Vec::new(),
+        let mut arguments = Vec::new();
+        if let Some(arn) = &self.lambda_role_arn {
+            arguments.extend(["--set".to_owned(), format!("role_arn={arn}")]);
         }
+        if let Some(arn) = &self.scheduler_role_arn {
+            arguments.extend(["--set".to_owned(), format!("scheduler_role_arn={arn}")]);
+        }
+        arguments
     }
 }
 
@@ -170,5 +189,17 @@ mod tests {
         assert!(environment.contains(&("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI".into(), "/v2/x".into())));
         assert!(!environment.iter().any(|(name, _)| name == "AWS_ACCESS_KEY_ID"));
         assert_eq!(server().extra_arguments(), vec!["--set", "role_arn=arn:aws:iam::1:role/graphrt-insignia-lambda"]);
+        let with_schedules =
+            server().with_scheduler_role(Some("arn:aws:iam::1:role/graphrt-insignia-scheduler".into()));
+        assert_eq!(
+            with_schedules.extra_arguments(),
+            vec![
+                "--set",
+                "role_arn=arn:aws:iam::1:role/graphrt-insignia-lambda",
+                "--set",
+                "scheduler_role_arn=arn:aws:iam::1:role/graphrt-insignia-scheduler"
+            ]
+        );
+        assert_eq!(server().with_scheduler_role(Some("  ".into())).scheduler_role_arn, None);
     }
 }

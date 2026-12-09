@@ -386,11 +386,11 @@ function checkedFeatures(features: OnlineFeatures): OnlineFeatures {
   const email = features.notifyEmail?.trim().replace(/^mailto:/, '') ?? ''
   if (notifications && !email) invalid('Enter your email address for notifications. Notification services use it only to reach you if something is wrong with this sender')
   if (notifications && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) invalid(`\`${email}\` is not an email address such as you@example.com`)
-  return { chat: features.chat, chatAudience: features.chat ? features.chatAudience : 'guests', embedSite, phone: features.phone, notifications, notifyEmail: notifications ? email : null, answerWhenTimeRunsOut: features.answerWhenTimeRunsOut, whatsapp: features.whatsapp, teams: features.teams, telegram: features.telegram, slack: features.slack }
+  return { chat: features.chat, chatAudience: features.chat ? features.chatAudience : 'guests', embedSite, phone: features.phone, notifications, notifyEmail: notifications ? email : null, answerWhenTimeRunsOut: features.answerWhenTimeRunsOut, whatsapp: features.whatsapp, teams: features.teams, telegram: features.telegram, slack: features.slack, schedules: features.schedules }
 }
 
 function anyFeature(features: OnlineFeatures): boolean {
-  return features.chat || features.phone || features.notifications || features.answerWhenTimeRunsOut || features.whatsapp || features.teams || features.telegram || features.slack
+  return features.chat || features.phone || features.notifications || features.answerWhenTimeRunsOut || features.whatsapp || features.teams || features.telegram || features.slack || features.schedules.length > 0
 }
 
 function targetKey(target: OnlineTarget): string {
@@ -446,7 +446,7 @@ function pair(target: OnlineTarget, name: string): DevicePairing {
 function ownServerInstructions(agentId: string, requested: OnlineFeatures): OwnServerInstructions {
   const features = checkedFeatures(requested)
   const name = readStoredAgent(agentId).name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'agent'
-  const needsStorage = features.phone || features.notifications || features.whatsapp || features.teams
+  const needsStorage = features.phone || features.notifications || features.whatsapp || features.teams || features.slack
   const lines = [`docker run -d --name ${name} -p 8080:8080 \\`, '  -v "$PWD/bundles:/workflows:ro" \\']
   if (needsStorage) lines.push(`  -v ${name}-store:/data \\`)
   lines.push('  -e GRAPHRT_API_KEY=<generate one> \\', '  -e OPENAI_API_KEY=<your key> \\')
@@ -504,7 +504,7 @@ async function deploy(agentId: string, options: DeployOptions): Promise<DeployOu
   if (image && (image.startsWith('-') || !/^[A-Za-z0-9./:_@-]+$/.test(image))) invalid(`\`${image}\` is not an image name such as ghcr.io/you/graphrt:0.6.0 (leave it empty for graphrt's own image)`)
   const features = checkedFeatures(options.features ?? noOnlineFeatures)
   if (anyFeature(features) && !state.cli.onlineFeatures) invalid(onlineFeaturesNeedNewerToolsMessage())
-  const needsStore = features.phone || features.notifications || features.whatsapp || features.teams
+  const needsStore = features.phone || features.notifications || features.whatsapp || features.teams || features.slack
   if (options.provider === 'aws' && !state.lambdaStore && needsStore) invalid('Following the agent from your phone, notifications, WhatsApp Business and Microsoft Teams keep things on a storage space, which agents on AWS do not have yet. Turn them off, or put the agent online with Fly.io or Google Cloud.')
   if (!state.accounts.has(options.provider)) throw new BackendError('missing_credentials', `not set up yet: your ${deployProviderNames[options.provider]} account (connect it in Online accounts)`)
   const agent = readStoredAgent(agentId)

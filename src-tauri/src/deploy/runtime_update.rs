@@ -405,6 +405,7 @@ impl DeployService {
             feature_arguments: self.feature_arguments(
                 &agent,
                 record.provider,
+                record.environment,
                 &self.online_features(agent_id)?,
                 remembers,
             )?,

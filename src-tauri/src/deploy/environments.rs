@@ -71,7 +71,7 @@ impl DeployService {
             mode: dev.mode,
             area: dev.region.as_deref().and_then(ServerArea::from_fly_region).unwrap_or(ServerArea::Us),
             image: self.deploy_image(agent_id)?,
-            features: self.online_features(agent_id)?,
+            features: self.next_features(agent_id)?,
             cloud_place: self.cloud_place(&dev),
             region: dev.region.clone(),
             environment: DeployEnvironment::Prod,

@@ -2,6 +2,8 @@ import { BackendError } from '../client'
 import type {
   SlackApp,
   SlackConnection,
+  SlackEventsInput,
+  SlackEventsSetup,
   SlackTokens,
   TeamsBotInput,
   TeamsSetup,
@@ -29,6 +31,7 @@ let whatsAppWebAgent: string | null = null
 let businessByAgent = new Map<string, WhatsAppBusinessNumber>()
 let slackByAgent = new Map<string, SlackConnection>()
 let teamsSaved = new Set<string>()
+let slackEventsSaved = new Set<string>()
 
 export function resetSampleChannels(): void {
   telegramByAgent = new Map()
@@ -36,6 +39,7 @@ export function resetSampleChannels(): void {
   businessByAgent = new Map()
   slackByAgent = new Map()
   teamsSaved = new Set()
+  slackEventsSaved = new Set()
 }
 
 const guidShape = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -180,5 +184,24 @@ export const sampleChannelsBackend = {
   forgetTeamsBot: (agentId: string): Promise<void> =>
     respondWith(() => {
       teamsSaved.delete(agentId)
+    }),
+
+  getSlackEventsSetup: (agentId: string): Promise<SlackEventsSetup> =>
+    respondWith(() => ({ agentId, saved: slackEventsSaved.has(agentId), online: false, requestUrl: null, toolsReady: true })),
+
+  saveSlackEvents: (agentId: string, input: SlackEventsInput): Promise<void> =>
+    respondWith(() => {
+      if (!input.botToken.trim().startsWith('xoxb-')) {
+        throw new BackendError('invalid_input', 'Copy the Bot User OAuth Token from OAuth & Permissions in the Slack app: it starts with xoxb-')
+      }
+      if (!/^[0-9a-fA-F]{16,}$/.test(input.signingSecret.trim())) {
+        throw new BackendError('invalid_input', 'Copy the Signing Secret from Basic Information in the Slack app: it is 32 letters and digits')
+      }
+      slackEventsSaved.add(agentId)
+    }),
+
+  forgetSlackEvents: (agentId: string): Promise<void> =>
+    respondWith(() => {
+      slackEventsSaved.delete(agentId)
     }),
 }

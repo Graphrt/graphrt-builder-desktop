@@ -128,6 +128,10 @@ pub trait OnlineChatbots: Send + Sync + std::fmt::Debug {
     fn teams_agents(&self) -> Vec<String> {
         Vec::new()
     }
+    /// The chatbots whose online copy answers in Slack.
+    fn slack_agents(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// The online copy's address and access key.
     ///
     /// # Errors
@@ -142,6 +146,10 @@ impl OnlineChatbots for crate::deploy::DeployService {
 
     fn teams_agents(&self) -> Vec<String> {
         self.teams_online_agents()
+    }
+
+    fn slack_agents(&self) -> Vec<String> {
+        self.slack_online_agents()
     }
 
     fn access(&self, agent_id: &str) -> AppResult<(String, String)> {

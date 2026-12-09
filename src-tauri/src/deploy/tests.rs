@@ -1140,6 +1140,7 @@ fn chat_and_phone() -> OnlineFeatures {
         teams: false,
         telegram: false,
         slack: false,
+        schedules: Vec::new(),
     }
 }
 
@@ -3073,6 +3074,141 @@ async fn a_service_account_key_signs_a_studio_server_in_to_google_cloud() {
         .unwrap_err();
     assert!(error.to_string().contains("no longer accepts"), "{error}");
     assert!(refusing.credentials.read_deploy_secret("account:google_cloud").unwrap().is_none(), "nothing kept");
+}
+
+#[cfg(unix)]
+fn studio_with_schedules(
+    mut harness: Harness,
+    folder: &std::path::Path,
+    scheduler_role: Option<&str>,
+    tools_know_schedules: bool,
+) -> (Harness, std::path::PathBuf) {
+    let record = folder.join("calls.txt");
+    let lists = if tools_know_schedules { "--schedule <JSON> --no-schedules" } else { "" };
+    let script = format!(
+        r#"echo "ARGS $*" >> "{record}"
+case "$2" in
+  --help) echo "  --profile <PROFILE>  Direct, Lambda: AWS profile --chat-access --monitor --push --expire-approvals --drop-store {lists} (the store on Lambda is an S3 bucket)" ;;
+  capabilities) exit 2 ;;
+  *) echo '{{"type":"result","action":"deploy","url":"https://abc.lambda-url.ap-southeast-1.on.aws/","version":"v1","app":"graphrt-team-menu","workflow":"agent","api_key":"grk_first","region":"ap-southeast-1"}}' ;;
+esac"#,
+        record = record.display()
+    );
+    let server = super::server::ServerDeploy::new(
+        "team",
+        None,
+        Some("arn:aws:iam::1:role/graphrt-team-lambda".into()),
+        fake_cli(folder, &script),
+    )
+    .unwrap()
+    .with_scheduler_role(scheduler_role.map(str::to_owned));
+    harness.service = harness.service.with_server_deploy(server.clone()).with_cli_executable(server.cli.clone());
+    harness.credentials.set_api_key(ModelProvider::Openai, "sk-openai-secret").unwrap();
+    (harness, record)
+}
+
+#[cfg(unix)]
+fn weekday_morning() -> super::schedule::OnlineSchedule {
+    super::schedule::OnlineSchedule {
+        name: "morning".into(),
+        cron: "0 0 9 * * Mon-Fri".into(),
+        timezone: "Asia/Jakarta".into(),
+        inputs: serde_json::Map::new(),
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_studio_publish_leaves_the_function_with_exactly_the_schedules_chosen() {
+    let folder = tempfile::tempdir().unwrap();
+    let (harness, record) =
+        studio_with_schedules(harness(FLOW), folder.path(), Some("arn:aws:iam::1:role/graphrt-team-scheduler"), true);
+    let features = OnlineFeatures { schedules: vec![weekday_morning()], ..OnlineFeatures::default() };
+    let options = DeployOptions { provider: DeployProvider::Aws, features, ..fly_options() };
+
+    harness.service.deploy(&harness.agent.id, options, &[], &ready_report()).await.unwrap();
+    let calls = std::fs::read_to_string(&record).unwrap();
+    let deploy = calls.lines().find(|line| line.starts_with("ARGS deploy --target lambda")).unwrap();
+    assert!(deploy.contains("--set scheduler_role_arn=arn:aws:iam::1:role/graphrt-team-scheduler"), "{deploy}");
+    assert!(deploy.contains("--schedule {\"name\":\"morning\",\"expression\":\"cron(0 9 ? * MON-FRI *)\""), "{deploy}");
+    assert!(deploy.contains("\"timezone\":\"Asia/Jakarta\"") && !deploy.contains("--no-schedules"), "{deploy}");
+    // What was published is what the next publish starts from.
+    assert_eq!(harness.service.online_features(&harness.agent.id).unwrap().schedules, vec![weekday_morning()]);
+
+    // A publish with no times deletes the ones the function has.
+    let options = DeployOptions { provider: DeployProvider::Aws, ..fly_options() };
+    harness.service.deploy(&harness.agent.id, options, &[], &ready_report()).await.unwrap();
+    let calls = std::fs::read_to_string(&record).unwrap();
+    let last_deploy = calls.lines().rev().find(|line| line.starts_with("ARGS deploy --target lambda")).unwrap();
+    assert!(last_deploy.contains("--no-schedules"), "{last_deploy}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn dev_never_runs_by_itself_and_promoting_puts_the_times_in_prod() {
+    let folder = tempfile::tempdir().unwrap();
+    let (harness, record) =
+        studio_with_schedules(harness(FLOW), folder.path(), Some("arn:aws:iam::1:role/graphrt-team-scheduler"), true);
+    let features = OnlineFeatures { schedules: vec![weekday_morning()], ..OnlineFeatures::default() };
+    let dev = DeployOptions {
+        provider: DeployProvider::Aws,
+        features: features.clone(),
+        environment: DeployEnvironment::Dev,
+        ..fly_options()
+    };
+    harness.service.deploy(&harness.agent.id, dev, &[], &ready_report()).await.unwrap();
+    let calls = std::fs::read_to_string(&record).unwrap();
+    let deploy = calls.lines().find(|line| line.starts_with("ARGS deploy --target lambda")).unwrap();
+    assert!(deploy.contains("--no-schedules") && !deploy.contains("--schedule {"), "{deploy}");
+    // What the person chose waits for the promotion, and prod does not have it yet.
+    assert_eq!(harness.service.next_features(&harness.agent.id).unwrap().schedules, vec![weekday_morning()]);
+    assert!(harness.service.online_features(&harness.agent.id).unwrap().schedules.is_empty());
+
+    // Promoting puts the times in prod, and they are prod's from then on.
+    harness.service.promote(&harness.agent.id, &[]).await.unwrap();
+    let calls = std::fs::read_to_string(&record).unwrap();
+    let promotion = calls.lines().rev().find(|line| line.starts_with("ARGS deploy --target lambda")).unwrap();
+    assert!(promotion.contains("--schedule {\"name\":\"morning\""), "{promotion}");
+    assert_eq!(harness.service.online_features(&harness.agent.id).unwrap().schedules, vec![weekday_morning()]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn schedules_are_refused_in_plain_words_before_anything_is_deployed() {
+    let folder = tempfile::tempdir().unwrap();
+    let features = OnlineFeatures { schedules: vec![weekday_morning()], ..OnlineFeatures::default() };
+    let aws = DeployOptions { provider: DeployProvider::Aws, features: features.clone(), ..fly_options() };
+
+    // The Studio has no role for them.
+    let (harness, record) = studio_with_schedules(harness(FLOW), folder.path(), None, true);
+    let refused = harness.service.deploy(&harness.agent.id, aws.clone(), &[], &ready_report()).await;
+    assert!(
+        matches!(&refused, Err(AppError::InvalidInput(message)) if message.contains("not set up on this Studio")),
+        "{refused:?}"
+    );
+    assert!(!std::fs::read_to_string(&record).unwrap_or_default().contains("ARGS deploy --target lambda"));
+
+    // The graphrt tools are too old to make them.
+    let folder = tempfile::tempdir().unwrap();
+    let (harness, _) = studio_with_schedules(self::harness(FLOW), folder.path(), Some("arn:aws:iam::1:role/s"), false);
+    let refused = harness.service.deploy(&harness.agent.id, aws, &[], &ready_report()).await;
+    assert!(
+        matches!(&refused, Err(AppError::InvalidInput(message)) if message.contains("needs newer graphrt tools")),
+        "{refused:?}"
+    );
+
+    // Another provider has none.
+    let harness = self::harness(FLOW);
+    let flags = harness.service.schedule_arguments(DeployProvider::Fly, DeployEnvironment::Prod, &features);
+    assert!(
+        matches!(&flags, Err(AppError::InvalidInput(message)) if message.contains("published to AWS")),
+        "{flags:?}"
+    );
+    assert!(harness
+        .service
+        .schedule_arguments(DeployProvider::Fly, DeployEnvironment::Prod, &OnlineFeatures::default())
+        .unwrap()
+        .is_empty());
 }
 
 /// `duckdb.query` known as a catalog plugin (as the app knows it), for as long as the guard lives.

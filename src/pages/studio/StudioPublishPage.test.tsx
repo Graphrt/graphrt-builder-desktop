@@ -23,6 +23,7 @@ const publishInfo: StudioPublishInfo = {
   runsKept: 30,
   maxRequestSeconds: 900,
   canPublish: true,
+  schedulesAvailable: true,
   alwaysOn: { available: false, canConnect: false, fly: { connected: false, org: null }, googleCloud: { connected: false, summary: null } },
 }
 
@@ -148,6 +149,44 @@ describe('Publish as API in Studio', () => {
     expect(await screen.findByRole('heading', { name: 'Maps leads to WhatsApp is in dev' })).toBeInTheDocument()
     expect(screen.getByText('https://abc123.lambda-url.ap-southeast-1.on.aws/v1/workflows/agent/runs')).toBeInTheDocument()
     expect(screen.queryByText(/studio\.graphrt\.com\/api\//)).not.toBeInTheDocument()
+  })
+
+  it('keeps the times the person added for the promotion to prod, and can remove them', async () => {
+    const { deployCalls } = useStudioServer()
+    renderWizard(`${routePaths.putOnline}?screen=review`)
+    const schedules = await screen.findByRole('region', { name: 'Runs by itself' })
+    expect(within(schedules).getByText('No times yet.')).toBeInTheDocument()
+
+    await userEvent.click(within(schedules).getByRole('button', { name: 'Add a time' }))
+    await userEvent.click(within(schedules).getByRole('button', { name: 'Add' }))
+    expect(within(schedules).getByText('Weekdays at 09:00')).toBeInTheDocument()
+    expect(within(schedules).getByText('Asia/Jakarta (WIB)')).toBeInTheDocument()
+    expect(within(schedules).getByText('The times run in prod. They start when you promote to prod.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Publish to dev' }))
+    await screen.findByRole('heading', { name: 'Maps leads to WhatsApp is in dev' })
+    expect(deployCalls[0]?.options?.features?.schedules).toEqual([{ name: 'weekdays-0900', cron: '0 0 9 * * Mon-Fri', timezone: 'Asia/Jakarta', inputs: expect.any(Object) }])
+  })
+
+  it('removes a time before publishing', async () => {
+    const { deployCalls } = useStudioServer()
+    renderWizard(`${routePaths.putOnline}?screen=review`)
+    const schedules = await screen.findByRole('region', { name: 'Runs by itself' })
+    await userEvent.click(within(schedules).getByRole('button', { name: 'Add a time' }))
+    await userEvent.click(within(schedules).getByRole('button', { name: 'Add' }))
+    await userEvent.click(within(schedules).getByRole('button', { name: 'Remove Weekdays at 09:00' }))
+    expect(within(schedules).getByText('No times yet.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Publish to dev' }))
+    await screen.findByRole('heading', { name: 'Maps leads to WhatsApp is in dev' })
+    expect(deployCalls[0]?.options?.features?.schedules).toEqual([])
+  })
+
+  it('says running by itself is not set up when the server has no role for it', async () => {
+    useStudioServer({ info: { schedulesAvailable: false } })
+    renderWizard(`${routePaths.putOnline}?screen=review`)
+    const schedules = await screen.findByRole('region', { name: 'Runs by itself' })
+    expect(within(schedules).getByText('Running by itself is not set up on this Studio yet. Ask the owner of the team.')).toBeInTheDocument()
+    expect(within(schedules).queryByRole('button', { name: 'Add a time' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Publish to dev' })).toBeEnabled()
   })
 
   it('hides Publish from someone who may not publish and says who can', async () => {

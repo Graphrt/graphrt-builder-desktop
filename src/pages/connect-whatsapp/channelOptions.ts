@@ -1,3 +1,4 @@
+import { hostCan } from '@/host'
 import { messages } from '@/i18n'
 
 /**
@@ -18,13 +19,15 @@ export interface ChannelOption {
 export function listChannelOptions(): ChannelOption[] {
   const t = messages().chatbot
   const c = messages().channels
-  return [
+  const all: ChannelOption[] = [
     { id: 'telegram', title: c.telegramTitle, description: c.telegramDescription, chatbotChannel: 'telegram' },
     { id: 'business', title: t.businessTitle, description: t.businessDescription, chatbotChannel: 'whatsapp' },
     { id: 'personal', title: t.personalTitle, description: t.personalDescription, chatbotChannel: 'whatsapp-web' },
-    { id: 'slack', title: c.slackTitle, description: c.slackDescription, chatbotChannel: 'slack' },
+    { id: 'slack', title: c.slackTitle, description: hostCan('publishAsApi') ? c.slackOnlineDescription : c.slackDescription, chatbotChannel: 'slack' },
     { id: 'teams', title: c.teamsTitle, description: c.teamsDescription, chatbotChannel: 'teams' },
   ]
+  // A published chatbot runs only when it is called: Telegram (it asks all the time) and a personal WhatsApp (a browser on the server) stay on the computer.
+  return hostCan('publishAsApi') ? all.filter((option) => option.id !== 'telegram' && option.id !== 'personal') : all
 }
 
 /** The option for `?channel=` (an option id, or a chatbot setup channel id), if any. */

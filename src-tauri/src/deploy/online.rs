@@ -14,6 +14,9 @@ use crate::error::{AppError, AppResult};
 
 /// `agent_settings` key of the features of the agent's online copy ([`OnlineFeatures`]).
 pub const ONLINE_FEATURES_KEY: &str = "online_features";
+/// `agent_settings` key of the choices made at the last publish to dev: they wait there until the agent is promoted
+/// to prod, which makes them the agent's ([`ONLINE_FEATURES_KEY`]).
+pub const DEV_FEATURES_KEY: &str = "online_features_dev";
 /// Where the store volume is mounted in the "My own server" instructions.
 const OWN_SERVER_STORE_PATH: &str = "/data";
 /// Messages one visitor may send in a minute (the server's default, shown in the app).
@@ -68,9 +71,12 @@ pub struct OnlineFeatures {
     /// from the credential store as a secret of the online copy, which then keeps asking Telegram
     /// for messages: it needs a copy that stays running, so not AWS Lambda.
     pub telegram: bool,
-    /// People talk to the chatbot in Slack (`--channel slack`, Socket Mode). The bot and app
-    /// tokens are copied as secrets; the online copy keeps its socket open, so it stays running.
+    /// People talk to the chatbot in Slack (`--channel slack`). On Fly.io and Cloud Run it is Socket Mode (the
+    /// bot and app tokens, a copy that keeps its socket open and so stays running). On AWS Lambda it is the Events
+    /// API (the bot token and the signing secret), which waits for a request like the rest.
     pub slack: bool,
+    /// The agent runs by itself at these times (AWS Lambda only): see [`super::schedule`].
+    pub schedules: Vec<super::schedule::OnlineSchedule>,
 }
 
 impl OnlineFeatures {
@@ -84,10 +90,12 @@ impl OnlineFeatures {
             || self.teams
             || self.telegram
             || self.slack
+            || !self.schedules.is_empty()
     }
 
     /// Whether a channel is on that only works while the online copy keeps running: Telegram
-    /// asks for messages and Slack keeps a socket open, so neither can wait for a request.
+    /// asks for messages and Slack keeps a socket open (not on Lambda, where Slack calls the copy), so
+    /// neither can wait for a request.
     pub fn needs_always_on(&self) -> bool {
         self.telegram || self.slack
     }
@@ -132,6 +140,7 @@ impl OnlineFeatures {
             teams: self.teams,
             telegram: self.telegram,
             slack: self.slack,
+            schedules: super::schedule::checked_schedules(&self.schedules)?,
         })
     }
 
@@ -482,6 +491,7 @@ mod tests {
             teams: false,
             telegram: false,
             slack: false,
+            schedules: Vec::new(),
         }
     }
 

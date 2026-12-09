@@ -271,6 +271,7 @@ export const webHost: Host = {
     localDataFolder: false,
     knowledgeBases: true,
     teamCollaboration: true,
+    publishAsApi: true,
   },
 
   async invoke<Result>(command: string, commandArguments?: Record<string, unknown>): Promise<Result> {

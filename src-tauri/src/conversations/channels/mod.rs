@@ -20,6 +20,7 @@
 pub mod chat_apps_online;
 pub mod online_sync;
 pub mod slack;
+pub mod slack_events;
 pub mod teams_online;
 pub mod telegram;
 pub mod whatsapp_online;
