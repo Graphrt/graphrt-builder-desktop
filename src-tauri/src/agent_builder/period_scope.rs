@@ -131,12 +131,17 @@ fn filter_text(plain: &str) -> String {
 /// The brand or store columns of `read`'s file that its SQL neither filters nor groups by.
 fn open_scope_columns<'a>(read: &'a FileRead<'_>) -> Vec<&'a ValueColumn> {
     let plain = file_reads::plain_sql(read.sql);
-    read.file
-        .value_columns
-        .iter()
-        .filter(|column| column.kind == ValueColumnKind::Scope)
-        .filter(|column| !file_reads::filters(&plain, &column.column) && !file_reads::groups_by(&plain, &column.column))
-        .collect()
+    let scope: Vec<&ValueColumn> =
+        read.file.value_columns.iter().filter(|column| column.kind == ValueColumnKind::Scope).collect();
+    let is_open = |column: &&ValueColumn| {
+        !file_reads::filters(&plain, &column.column) && !file_reads::groups_by(&plain, &column.column)
+    };
+    // A file with a brand column and a store column (`brand`, `DF` = brand and country) is scoped by either: a query
+    // that filters one is not asked to filter the other as well (round 24: asked for `brand` after it filtered `DF`).
+    if scope.iter().any(|column| !is_open(column)) {
+        return Vec::new();
+    }
+    scope.into_iter().filter(is_open).collect()
 }
 
 /// The problem to send back when a query reads a file whose brand or store column has two or more
@@ -183,6 +188,62 @@ pub(super) fn scope_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Optio
          guess which brands count",
         left.join("; ")
     ))
+}
+
+/// The problem to send back when a query keeps one value of a store column with `= $param` while that column holds a
+/// value for each market (`AuroraRun.id`, `AuroraRun.ph`...) and the report covers several of them: round 23's p1
+/// filtered `DF = $brand` for five countries, and its own check then said "only 1 of 5 countries".
+pub(super) fn single_value_for_markets_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Option<String> {
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let nodes = document.pointer("/graph/nodes")?.as_array()?;
+    let mut found: Vec<String> = Vec::new();
+    for read in file_reads::file_reads(nodes, files) {
+        let markets: Vec<String> = read
+            .file
+            .value_columns
+            .iter()
+            .filter(|column| column.kind == ValueColumnKind::Market)
+            .flat_map(|column| column.values.iter().map(|value| value.to_lowercase()))
+            .collect();
+        for column in read.file.value_columns.iter().filter(|column| column.kind == ValueColumnKind::Scope) {
+            // The column holds one value for each market: how many markets a value ends with (`.id`, `_ph`).
+            let covered: std::collections::BTreeSet<&String> = markets
+                .iter()
+                .filter(|market| {
+                    column.values.iter().any(|value| {
+                        let value = value.to_lowercase();
+                        value.ends_with(&format!(".{market}")) || value.ends_with(&format!("_{market}"))
+                    })
+                })
+                .collect();
+            if covered.len() < 2 {
+                continue;
+            }
+            let plain = file_reads::plain_sql(read.sql);
+            let name = regex::escape(&column.column.trim_matches('"').to_lowercase());
+            let Ok(equal) = regex::Regex::new(&format!(r#"(?:^|[^\w."])(?:\w+\.)?"?{name}"?\s*=\s*\$\w+"#)) else {
+                continue;
+            };
+            if equal.is_match(file_reads::filter_text_of(&plain)) {
+                found.push(format!(
+                    "{} of step `{}` keeps one value of `{}` with `= $...`",
+                    read.place, read.step, column.column
+                ));
+            }
+        }
+    }
+    found.dedup();
+    (!found.is_empty()).then(|| {
+        format!(
+            "{}, but that column has a value for each market of the report ({}), so one value keeps one country and the \
+             rule that counts the countries then says only one of them has data. Read a list of values from the input \
+             (`list_contains(string_split(replace($brands, ' ', ''), ','), {})`), or filter by the market column and the \
+             brand column apart",
+            found.join("; "),
+            "AuroraRun.id, AuroraRun.ph...",
+            "DF"
+        )
+    })
 }
 
 /// The text literals a query compares `column` with in its `WHERE`/`ON`: `= 'a'`, `IN ('a', 'b')`.

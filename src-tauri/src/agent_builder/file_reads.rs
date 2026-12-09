@@ -130,6 +130,11 @@ fn escaped(column: &str) -> String {
     regex::escape(&column.trim().trim_matches('"').to_lowercase())
 }
 
+/// The part of `plain` where rows are filtered (from its first `where`, `on` or `having`).
+pub(super) fn filter_text_of(plain: &str) -> &str {
+    filter_part(plain)
+}
+
 /// Whether `plain` compares `column` with something in a `WHERE`, `ON` or `HAVING`: `= 'ID'`,
 /// `IN (...)`, `= $brand`, `lower(column) = ...`, `column BETWEEN ...`.
 pub(super) fn filters(plain: &str, column: &str) -> bool {
@@ -141,7 +146,16 @@ pub(super) fn filters(plain: &str, column: &str) -> bool {
         r#"(?:^|[^\w."])(?:\w+\.)?"?{column}"?\s*\)?\s*(?:=|<>|!=|<=|>=|<|>|in\b|not\s+in\b|like\b|ilike\b|between\b|is\b)"#,
         column = escaped(column)
     );
-    Regex::new(&pattern).is_ok_and(|regex| regex.is_match(part))
+    if Regex::new(&pattern).is_ok_and(|regex| regex.is_match(part)) {
+        return true;
+    }
+    // The column inside a function that tests it against a list or a pattern: `list_contains(string_split($brands, ','),
+    // replace(DF, ' ', ''))` (round 24: a filter by the person's own list, not found, so "the brand filter" stayed open).
+    let tested = format!(
+        r#"(?:list_contains|array_contains|list_has|contains|starts_with|ends_with|regexp_matches|regexp_full_match)\s*\([^;]*?(?:^|[^\w."])(?:\w+\.)?"?{column}"?\b"#,
+        column = escaped(column)
+    );
+    Regex::new(&tested).is_ok_and(|regex| regex.is_match(part))
 }
 
 /// Whether `plain` groups by `column` (`GROUP BY country`, `GROUP BY ALL` over a query that names it).

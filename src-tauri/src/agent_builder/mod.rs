@@ -2073,6 +2073,7 @@ fn validate_draft_waiving(
         keep_columns::listed_columns_problem(flow_yaml, trust.files),
         gate(waivers::PERIOD, period_scope::period_problem(flow_yaml, trust.files)),
         gate(waivers::BRANDS, period_scope::scope_problem(flow_yaml, trust.files)),
+        period_scope::single_value_for_markets_problem(flow_yaml, trust.files),
         gate(waivers::MONEY_SUM, currency::summed_across_markets_problem(flow_yaml, trust.files)),
         gate(waivers::MONEY_NAME, currency::unlabelled_money_problem(flow_yaml, trust.files)),
         leaked_text::context_without_source(flow_yaml),
