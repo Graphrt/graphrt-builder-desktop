@@ -27,6 +27,15 @@ pub(crate) fn line(response: &ChatResponse) -> String {
     add("provider", served.served_provider.as_deref());
     add("priced as", served.priced_model.as_deref());
     add("fallback reason", served.fallback_reason.as_deref());
+    // The waits the router measured (stream calls): when the first token came and when the model began to think.
+    let mut add_ms = |name: &str, value: Option<u64>| {
+        if let Some(value) = value {
+            line.push_str(&format!(", {name} {value} ms"));
+        }
+    };
+    add_ms("first token", served.first_token_ms);
+    add_ms("began to think", served.thinking_started_ms);
+    add_ms("client waited for the first token", served.request_first_token_ms);
     if served.fallback {
         line.push_str(", a backup answered");
     }
@@ -93,8 +102,14 @@ mod tests {
             fallback: true,
             fallback_reason: Some("claude-sonnet-4:timeout".into()),
             escalated: false,
+            first_token_ms: Some(111_000),
+            thinking_started_ms: Some(1_353),
+            request_first_token_ms: Some(111_500),
         };
         let line = line(&response(Some(served)));
+        for part in ["first token 111000 ms", "began to think 1353 ms", "client waited for the first token 111500 ms"] {
+            assert!(line.contains(part), "{part} missing from: {line}");
+        }
         for part in [
             "900 prompt tokens",
             "8192 completion tokens",
