@@ -77,7 +77,7 @@ fn error(status: u16, message: &str) -> FakeResponse {
 }
 
 fn repo_json(name: &str, repo: &Repo) -> Json {
-    json!({ "full_name": name, "private": repo.private, "default_branch": repo.default_branch, "permissions": { "push": repo.can_push } })
+    json!({ "full_name": name, "private": repo.private, "default_branch": repo.default_branch, "permissions": { "pull": true, "push": repo.can_push } })
 }
 
 fn handle(world: &Mutex<World>, request: &FakeRequest) -> FakeResponse {

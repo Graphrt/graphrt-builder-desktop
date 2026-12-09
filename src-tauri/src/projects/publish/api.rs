@@ -98,6 +98,24 @@ struct RawRepository {
 struct RawPermissions {
     #[serde(default)]
     push: bool,
+    #[serde(default)]
+    pull: bool,
+    #[serde(default)]
+    triage: bool,
+    #[serde(default)]
+    maintain: bool,
+    #[serde(default)]
+    admin: bool,
+}
+
+impl RawPermissions {
+    /// Whether the token may push. A person's token reports what they hold (at least `pull` for a repository they can
+    /// read). An installation token's answer has every flag false, even for the repository it just wrote to
+    /// (found on the first live Studio push, 2026-12-09), so all false means "not reported": the write call itself then
+    /// says yes or no.
+    fn may_push(&self) -> bool {
+        self.push || !(self.pull || self.triage || self.maintain || self.admin)
+    }
 }
 
 impl From<RawRepository> for RepositoryInfo {
@@ -106,8 +124,8 @@ impl From<RawRepository> for RepositoryInfo {
             full_name: raw.full_name,
             private: raw.private,
             default_branch: raw.default_branch.unwrap_or_else(|| "main".to_owned()),
-            // An installation token's answer has no `permissions`: it only sees repositories the App was given.
-            can_push: raw.permissions.is_none_or(|permissions| permissions.push),
+            // An installation token's answer has no `permissions`, or all false: it only sees repositories the App was given.
+            can_push: raw.permissions.is_none_or(|permissions| permissions.may_push()),
         }
     }
 }
@@ -402,5 +420,29 @@ impl GithubClient {
             .and_then(Json::as_str)
             .map(str::to_owned)
             .ok_or_else(|| ApiError::network("no commit id"))
+    }
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::*;
+
+    fn can_push(permissions: Json) -> bool {
+        let raw: RawRepository =
+            serde_json::from_value(json!({ "full_name": "acme/shop", "permissions": permissions })).unwrap();
+        RepositoryInfo::from(raw).can_push
+    }
+
+    /// A person's token says what they hold; an installation token says nothing (every flag false), and then the
+    /// write call decides.
+    #[test]
+    fn only_a_reported_read_only_permission_blocks_a_push() {
+        assert!(can_push(json!({ "admin": false, "maintain": false, "push": true, "triage": true, "pull": true })));
+        assert!(!can_push(json!({ "admin": false, "maintain": false, "push": false, "triage": false, "pull": true })));
+        assert!(!can_push(json!({ "admin": false, "maintain": false, "push": false, "triage": true, "pull": true })));
+        // An installation token: all false, or no field at all.
+        assert!(can_push(json!({ "admin": false, "maintain": false, "push": false, "triage": false, "pull": false })));
+        let raw: RawRepository = serde_json::from_value(json!({ "full_name": "acme/shop" })).unwrap();
+        assert!(RepositoryInfo::from(raw).can_push);
     }
 }
