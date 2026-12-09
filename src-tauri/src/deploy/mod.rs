@@ -2113,6 +2113,7 @@ impl DeployService {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_deploy(
         &self,
         agent: &Agent,
