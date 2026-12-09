@@ -39,6 +39,7 @@ pub mod plan;
 pub mod providers;
 pub mod runtime_update;
 pub mod schedule;
+pub mod secrets_manager;
 pub mod server;
 #[cfg(test)]
 mod tests;
@@ -77,6 +78,10 @@ pub const DEPLOY_EVENT: &str = "deploy-event";
 const DEPLOY_HISTORY_KEY: &str = "deploy_history";
 /// `agent_settings` key of the `--image` an agent was deployed with (Advanced; absent: default).
 const DEPLOY_IMAGE_KEY: &str = "deploy_image";
+/// `agent_settings` key of the Secrets Manager secrets the agent's online copy reads (names).
+const DEPLOY_SECRET_REFS_KEY: &str = "deploy_secret_refs";
+/// `agent_settings` key of the names of the API keys this app keeps for the agent.
+const DEPLOY_NAMED_KEYS_KEY: &str = "deploy_named_keys";
 /// `agent_settings` key of the Google Cloud project an agent is online in (its region is the
 /// deployment's `region`).
 const DEPLOY_PROJECT_KEY: &str = "deploy_project";
@@ -611,6 +616,35 @@ pub struct RotatedApiKey {
     pub problem: Option<String>,
 }
 
+/// One API key of an online agent, as listed: its name, never the key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NamedApiKey {
+    pub name: String,
+    /// The key of a deployment made before keys had names: it is called `default`.
+    pub legacy: bool,
+    /// This app still has the key (made here, kept encrypted), so Runs can use it.
+    pub saved: bool,
+}
+
+/// The API keys of an online agent (several, each with a name, on AWS Lambda).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NamedApiKeys {
+    /// The online copy and these tools can have more than one key. `false`: only "Make a new key".
+    pub supported: bool,
+    pub keys: Vec<NamedApiKey>,
+}
+
+/// "Add a key": the new key, shown once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewNamedApiKey {
+    pub name: String,
+    pub api_key: String,
+    pub keys: Vec<NamedApiKey>,
+}
+
 /// One deployed version of an agent ("History").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -693,6 +727,8 @@ pub struct DeployService {
     events: Arc<dyn DeployEventSink>,
     /// Tests and development: this executable instead of the downloaded one.
     cli_override: Option<PathBuf>,
+    /// Tests: this address instead of Secrets Manager's (graphrt's deploy reads `GRAPHRT_AWS_ENDPOINT_URL`).
+    secrets_endpoint: Option<String>,
     install_lock: tokio::sync::Mutex<()>,
     installing: std::sync::atomic::AtomicBool,
     /// One cancel signal per agent with a deploy running.
@@ -773,6 +809,15 @@ pub fn highest_version_label<'a>(labels: impl Iterator<Item = &'a str>) -> Optio
         .max_by_key(|label| label.strip_prefix('v').and_then(|number| number.parse::<u64>().ok()).unwrap_or(0))
 }
 
+/// Whether `name` may name an API key (graphrt's rule: 1 to 32 of `a-z 0-9 _ -`, starting with a
+/// letter or digit).
+fn valid_key_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    name.len() <= 32
+        && bytes.next().is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-')
+}
+
 /// `v1` after nothing, `v4` after `v3`.
 pub fn next_version_label(current: Option<&str>) -> String {
     let number = current.and_then(|label| label.strip_prefix('v')?.parse::<u64>().ok()).unwrap_or(0);
@@ -811,6 +856,7 @@ impl DeployService {
             http: config.http,
             events: config.events,
             cli_override,
+            secrets_endpoint: None,
             install_lock: tokio::sync::Mutex::new(()),
             installing: std::sync::atomic::AtomicBool::new(false),
             running_deploys: Mutex::new(HashMap::new()),
@@ -857,6 +903,20 @@ impl DeployService {
     pub(crate) fn with_cli_executable(mut self, executable: PathBuf) -> Self {
         self.cli_override = Some(executable);
         self
+    }
+
+    /// Tests: Secrets Manager answers at this address.
+    #[cfg(all(test, unix, feature = "phone-access"))]
+    pub(crate) fn with_secrets_endpoint(mut self, endpoint: String) -> Self {
+        self.secrets_endpoint = Some(endpoint);
+        self
+    }
+
+    fn secrets_endpoint(&self) -> Option<String> {
+        self.secrets_endpoint
+            .clone()
+            .or_else(|| std::env::var(secrets_manager::ENDPOINT_ENV).ok())
+            .filter(|value| !value.is_empty())
     }
 
     // ---- graphrt tools ----
@@ -2303,6 +2363,10 @@ impl DeployService {
         // is the agent's, whichever environment is put online.
         let project = options.cloud_place.as_ref().map(|place| serde_json::json!(place.project));
         self.db.set_agent_setting(&agent.id, DEPLOY_PROJECT_KEY, &project.unwrap_or(serde_json::Value::Null))?;
+        // On Lambda the values go to Secrets Manager and the online copy reads them there.
+        let (secret_names, environment, kept_in_secrets_manager) =
+            self.secrets_by_reference(&record, keys, environment).await?;
+        let environment = environment.as_slice();
         let request = DeployRequest {
             target: options.provider,
             deployment: record.deployment_name.clone(),
@@ -2311,12 +2375,13 @@ impl DeployService {
             project: options.cloud_place.as_ref().map(|place| place.project.clone()),
             mode: options.mode,
             org: if options.provider == DeployProvider::Fly { self.fly_org()? } else { None },
-            secret_names: keys.iter().map(|key| key.env_name.clone()).collect(),
+            secret_names,
             image: options.image.clone(),
             rotate_api_key: false,
             feature_arguments,
             agent_file,
         };
+        self.remember_secret_references(&agent.id, target, &kept_in_secrets_manager)?;
         log::info!("putting agent {} online as {} {version_label}", agent.id, record.deployment_name);
         let output = cli::run_cli(
             executable,
@@ -2540,6 +2605,311 @@ impl DeployService {
         Ok(RotatedApiKey { view, api_key, problem })
     }
 
+    // ---- API keys with names, secrets in Secrets Manager (AWS Lambda) ----
+
+    /// The deployment of `agent_id` when it is on AWS Lambda and its tools know named keys.
+    fn require_named_keys(&self, agent_id: &str, environment: DeployEnvironment) -> AppResult<DeploymentRecord> {
+        let record = self.require_deployment_in(agent_id, environment)?;
+        if record.provider != DeployProvider::Aws {
+            return Err(AppError::InvalidInput("Keys with names are for agents online on AWS".into()));
+        }
+        if !self.cli_abilities().named_api_keys {
+            return Err(AppError::InvalidInput(
+                "These graphrt tools can't keep more than one key yet: update the tools, then put the agent online \
+                 again"
+                    .into(),
+            ));
+        }
+        Ok(record)
+    }
+
+    fn named_key_secret(agent_id: &str, environment: DeployEnvironment, name: &str) -> String {
+        environment.scoped(&format!("key:{agent_id}:{name}"))
+    }
+
+    /// The names of the keys this app keeps for the agent.
+    fn saved_key_names(&self, agent_id: &str, environment: DeployEnvironment) -> Vec<String> {
+        self.db
+            .get_agent_setting(agent_id, &environment.scoped(DEPLOY_NAMED_KEYS_KEY))
+            .ok()
+            .flatten()
+            .and_then(|value| serde_json::from_value(value).ok())
+            .unwrap_or_default()
+    }
+
+    fn set_saved_key_names(&self, agent_id: &str, environment: DeployEnvironment, names: &[String]) -> AppResult<()> {
+        self.db.set_agent_setting(agent_id, &environment.scoped(DEPLOY_NAMED_KEYS_KEY), &serde_json::json!(names))
+    }
+
+    /// The names the CLI listed, with whether this app still has each key.
+    fn named_keys_of(
+        &self,
+        agent_id: &str,
+        environment: DeployEnvironment,
+        output: &cli::CliOutput,
+    ) -> AppResult<Vec<NamedApiKey>> {
+        let listed = output
+            .json
+            .iter()
+            .rev()
+            .find_map(|value| value.get("api_keys").and_then(serde_json::Value::as_array))
+            .ok_or_else(|| AppError::Internal("The graphrt tools did not list the keys".into()))?;
+        let default_saved =
+            self.credentials.read_deploy_secret(&environment.scoped(&format!("key:{agent_id}")))?.is_some();
+        let mut keys = Vec::with_capacity(listed.len());
+        for entry in listed {
+            let Some(name) = entry.get("name").and_then(serde_json::Value::as_str) else { continue };
+            let saved =
+                self.credentials.read_deploy_secret(&Self::named_key_secret(agent_id, environment, name))?.is_some()
+                    || (name == "default" && default_saved);
+            keys.push(NamedApiKey {
+                name: name.to_owned(),
+                legacy: entry.get("legacy").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                saved,
+            });
+        }
+        Ok(keys)
+    }
+
+    async fn run_named_key_action(&self, record: &DeploymentRecord, action: ManageAction) -> AppResult<cli::CliOutput> {
+        let output = self.run_manage(record, &action).await?;
+        if let Some(error) =
+            self.cli_problem(record.provider, &output, self.cloud_place(record).as_ref(), record.region.as_deref())
+        {
+            self.forget_refused_token(&error).await;
+            return Err(error);
+        }
+        output.ensure_success("The change")?;
+        Ok(output)
+    }
+
+    /// The keys of an agent online on AWS: `supported` is false for other places and for tools
+    /// that know one key only.
+    ///
+    /// # Errors
+    /// `NotFound` when the agent is not online; the CLI's plain message when AWS refused.
+    pub async fn list_named_api_keys(&self, agent_id: &str) -> AppResult<NamedApiKeys> {
+        self.list_named_api_keys_in(agent_id, DeployEnvironment::Prod).await
+    }
+
+    /// [`Self::list_named_api_keys`] for the deployment in `environment`.
+    pub async fn list_named_api_keys_in(
+        &self,
+        agent_id: &str,
+        environment: DeployEnvironment,
+    ) -> AppResult<NamedApiKeys> {
+        let record = self.require_deployment_in(agent_id, environment)?;
+        if record.provider != DeployProvider::Aws || !self.cli_abilities().named_api_keys {
+            return Ok(NamedApiKeys { supported: false, keys: Vec::new() });
+        }
+        let output = self.run_named_key_action(&record, ManageAction::ListApiKeys).await?;
+        Ok(NamedApiKeys { supported: true, keys: self.named_keys_of(agent_id, environment, &output)? })
+    }
+
+    /// "Add a key": a key with this name, shown once and kept encrypted here. The other keys keep
+    /// working.
+    ///
+    /// # Errors
+    /// `InvalidInput` for a name that is taken or not allowed; `Conflict` while a deploy runs.
+    pub async fn add_named_api_key(&self, agent_id: &str, name: &str) -> AppResult<NewNamedApiKey> {
+        self.add_named_api_key_in(agent_id, DeployEnvironment::Prod, name).await
+    }
+
+    /// [`Self::add_named_api_key`] for the deployment in `environment`.
+    pub async fn add_named_api_key_in(
+        &self,
+        agent_id: &str,
+        environment: DeployEnvironment,
+        name: &str,
+    ) -> AppResult<NewNamedApiKey> {
+        let name = name.trim();
+        if !valid_key_name(name) {
+            return Err(AppError::InvalidInput(
+                "Name the key with 1 to 32 lowercase letters, digits, dashes or underscores, for example web or ci"
+                    .into(),
+            ));
+        }
+        let record = self.require_named_keys(agent_id, environment)?;
+        let _cancel = self.start_tracking_deploy(agent_id)?;
+        let result = self.run_named_key_action(&record, ManageAction::AddApiKey { name: name.to_owned() }).await;
+        self.stop_tracking_deploy(agent_id);
+        let output = result?;
+        let Some(CliEvent::Result { api_key: Some(api_key), .. }) = output.result().cloned() else {
+            return Err(AppError::Internal("The graphrt tools did not hand over the new key".into()));
+        };
+        self.credentials.set_deploy_secret(&Self::named_key_secret(agent_id, environment, name), &api_key)?;
+        let mut names = self.saved_key_names(agent_id, environment);
+        if !names.iter().any(|known| known == name) {
+            names.push(name.to_owned());
+            self.set_saved_key_names(agent_id, environment, &names)?;
+        }
+        // Runs use the key saved for the agent: the first one made here is it.
+        if self.credentials.read_deploy_secret(&environment.scoped(&format!("key:{agent_id}")))?.is_none() {
+            self.save_api_key(agent_id, environment, &api_key)?;
+        }
+        let listed = self.run_named_key_action(&record, ManageAction::ListApiKeys).await?;
+        Ok(NewNamedApiKey { name: name.to_owned(), api_key, keys: self.named_keys_of(agent_id, environment, &listed)? })
+    }
+
+    /// "Revoke": the key with this name stops working. The other keys keep working, and the last
+    /// one cannot be revoked.
+    ///
+    /// # Errors
+    /// The CLI's plain sentence (the last key, or no such key).
+    pub async fn revoke_named_api_key(&self, agent_id: &str, name: &str) -> AppResult<NamedApiKeys> {
+        self.revoke_named_api_key_in(agent_id, DeployEnvironment::Prod, name).await
+    }
+
+    /// [`Self::revoke_named_api_key`] for the deployment in `environment`.
+    pub async fn revoke_named_api_key_in(
+        &self,
+        agent_id: &str,
+        environment: DeployEnvironment,
+        name: &str,
+    ) -> AppResult<NamedApiKeys> {
+        let name = name.trim();
+        let record = self.require_named_keys(agent_id, environment)?;
+        let _cancel = self.start_tracking_deploy(agent_id)?;
+        let result = self.run_named_key_action(&record, ManageAction::RevokeApiKey { name: name.to_owned() }).await;
+        self.stop_tracking_deploy(agent_id);
+        result?;
+        self.credentials.delete_deploy_secret(&Self::named_key_secret(agent_id, environment, name))?;
+        let remaining: Vec<String> =
+            self.saved_key_names(agent_id, environment).into_iter().filter(|known| known != name).collect();
+        self.set_saved_key_names(agent_id, environment, &remaining)?;
+        if name == "default" {
+            self.credentials.delete_deploy_secret(&environment.scoped(&format!("key:{agent_id}")))?;
+        }
+        let listed = self.run_named_key_action(&record, ManageAction::ListApiKeys).await?;
+        Ok(NamedApiKeys { supported: true, keys: self.named_keys_of(agent_id, environment, &listed)? })
+    }
+
+    /// Forgets every saved key with a name (the agent went offline).
+    fn forget_named_keys(&self, agent_id: &str, environment: DeployEnvironment) {
+        for name in self.saved_key_names(agent_id, environment) {
+            let secret = Self::named_key_secret(agent_id, environment, &name);
+            if let Err(error) = self.credentials.delete_deploy_secret(&secret) {
+                log::warn!("could not forget the saved key {name} of agent {agent_id}: {error}");
+            }
+        }
+        let _ =
+            self.db.set_agent_setting(agent_id, &environment.scoped(DEPLOY_NAMED_KEYS_KEY), &serde_json::Value::Null);
+    }
+
+    /// On Lambda, with tools that read Secrets Manager: puts each secret's value there and hands
+    /// the deploy `NAME=arn` instead of `NAME`, and takes the value out of the process
+    /// environment. A value stays in the function (the old way) when this AWS identity may not use
+    /// Secrets Manager yet. Returns the `--secret` arguments, the environment, and the names kept.
+    ///
+    /// # Errors
+    /// A plain sentence when Secrets Manager refused for another reason (nothing is sent the
+    /// old way silently).
+    async fn secrets_by_reference(
+        &self,
+        record: &DeploymentRecord,
+        keys: &[KeyToCopy],
+        environment: &[(String, String)],
+    ) -> AppResult<(Vec<String>, Vec<(String, String)>, Vec<String>)> {
+        let names: Vec<String> = keys.iter().map(|key| key.env_name.clone()).collect();
+        let plain = (names.clone(), environment.to_vec(), Vec::new());
+        if record.provider != DeployProvider::Aws || names.is_empty() || !self.cli_abilities().secret_refs {
+            return Ok(plain);
+        }
+        let lookup = |name: &str| environment.iter().find(|(known, _)| known == name).map(|(_, value)| value.clone());
+        let region = record.region.clone().unwrap_or_default();
+        let endpoint = self.secrets_endpoint();
+        let manager = match secrets_manager::SecretsManager::new(lookup, &region, endpoint.as_deref()) {
+            Ok(manager) => manager,
+            Err(error) => {
+                log::warn!("secrets stay in the function: {error:?}");
+                return Ok(plain);
+            }
+        };
+        let mut arguments = Vec::with_capacity(names.len());
+        let mut remaining = environment.to_vec();
+        let mut kept = Vec::new();
+        for name in &names {
+            let Some(value) = environment.iter().find(|(known, _)| known == name).map(|(_, value)| value.clone())
+            else {
+                arguments.push(name.clone());
+                continue;
+            };
+            let secret = secrets_manager::secret_name(&record.deployment_name, name);
+            match manager.put(&secret, &value, &record.deployment_name).await {
+                Ok(arn) => {
+                    arguments.push(secrets_manager::reference_argument(name, &arn));
+                    remaining.retain(|(known, _)| known != name);
+                    kept.push(secret);
+                }
+                Err(secrets_manager::SecretsError::Denied(reason)) => {
+                    // The account's policy does not allow it yet: the value goes the old way.
+                    log::warn!("secret {name} stays in the function: {reason}");
+                    arguments.push(name.clone());
+                }
+                Err(secrets_manager::SecretsError::Failed(reason)) => {
+                    return Err(AppError::Internal(format!("{reason}. Nothing was put online")));
+                }
+            }
+        }
+        Ok((arguments, remaining, kept))
+    }
+
+    /// Remembers the Secrets Manager secrets of the agent's online copy (to delete with it).
+    fn remember_secret_references(
+        &self,
+        agent_id: &str,
+        environment: DeployEnvironment,
+        names: &[String],
+    ) -> AppResult<()> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let mut all: Vec<String> = self
+            .db
+            .get_agent_setting(agent_id, &environment.scoped(DEPLOY_SECRET_REFS_KEY))?
+            .and_then(|value| serde_json::from_value(value).ok())
+            .unwrap_or_default();
+        for name in names {
+            if !all.contains(name) {
+                all.push(name.clone());
+            }
+        }
+        self.db.set_agent_setting(agent_id, &environment.scoped(DEPLOY_SECRET_REFS_KEY), &serde_json::json!(all))
+    }
+
+    /// Deletes the Secrets Manager secrets of a deployment taken offline. A failure is logged:
+    /// the agent is already offline, and a secret left behind costs US$0.40 a month.
+    async fn delete_secret_references(&self, record: &DeploymentRecord, environment: DeployEnvironment) {
+        let setting = environment.scoped(DEPLOY_SECRET_REFS_KEY);
+        let names: Vec<String> = self
+            .db
+            .get_agent_setting(&record.agent_id, &setting)
+            .ok()
+            .flatten()
+            .and_then(|value| serde_json::from_value(value).ok())
+            .unwrap_or_default();
+        if names.is_empty() {
+            return;
+        }
+        let _ = self.db.set_agent_setting(&record.agent_id, &setting, &serde_json::Value::Null);
+        let environment = match self.provider_environment(record.provider).await {
+            Ok(environment) => environment,
+            Err(error) => {
+                log::warn!("secrets of {} stay in Secrets Manager: {error}", record.deployment_name);
+                return;
+            }
+        };
+        let lookup = |name: &str| environment.iter().find(|(known, _)| known == name).map(|(_, value)| value.clone());
+        let endpoint = self.secrets_endpoint();
+        let region = record.region.clone().unwrap_or_default();
+        let Ok(manager) = secrets_manager::SecretsManager::new(lookup, &region, endpoint.as_deref()) else { return };
+        for name in names {
+            if let Err(error) = manager.delete(&name).await {
+                log::warn!("secret {name} stays in Secrets Manager: {error:?}");
+            }
+        }
+    }
+
     /// The agent file of `version_label`, the version online, to put online again ("Make a new
     /// key", "Update the server"): the file that went online with it, so today's helpers, limit
     /// and checks do not change what goes. Versions put online before files were kept are made
@@ -2705,6 +3075,12 @@ impl DeployService {
         if action == ManageAction::Status {
             return self.refresh_status_in(agent_id, environment).await;
         }
+        if matches!(
+            action,
+            ManageAction::ListApiKeys | ManageAction::AddApiKey { .. } | ManageAction::RevokeApiKey { .. }
+        ) {
+            return Err(AppError::InvalidInput("Keys with names are managed under Connection details".into()));
+        }
         let output = self.run_manage(&record, &action).await?;
         if let Some(error) =
             self.cli_problem(record.provider, &output, self.cloud_place(&record).as_ref(), record.region.as_deref())
@@ -2744,6 +3120,8 @@ impl DeployService {
                 self.db.delete_deployment_in(agent_id, environment)?;
                 self.forget_shipped_files_in(agent_id, environment);
                 self.credentials.delete_deploy_secret(&environment.scoped(&format!("key:{agent_id}")))?;
+                self.forget_named_keys(agent_id, environment);
+                self.delete_secret_references(&record, environment).await;
                 self.db.set_agent_setting(agent_id, &environment.scoped(DEPLOY_HISTORY_KEY), &serde_json::json!([]))?;
                 let other = match environment {
                     DeployEnvironment::Dev => DeployEnvironment::Prod,
@@ -2763,7 +3141,11 @@ impl DeployService {
                 log::info!("took agent {agent_id} offline in {}", environment.key());
                 return Ok(None);
             }
-            ManageAction::Status | ManageAction::ListVersions => {}
+            ManageAction::Status
+            | ManageAction::ListVersions
+            | ManageAction::ListApiKeys
+            | ManageAction::AddApiKey { .. }
+            | ManageAction::RevokeApiKey { .. } => {}
         }
         self.view_in(agent_id, environment)
     }

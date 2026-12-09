@@ -81,10 +81,22 @@ pub struct DeployRequest {
 pub enum ManageAction {
     Status,
     ListVersions,
-    Rollback { version: String },
+    Rollback {
+        version: String,
+    },
     Pause,
     Resume,
     Remove,
+    /// `list-api-keys` (Lambda): the names of the deployment's API keys.
+    ListApiKeys,
+    /// `add-api-key NAME` (Lambda): a new named key, in the result once.
+    AddApiKey {
+        name: String,
+    },
+    /// `revoke-api-key NAME` (Lambda): the key stops working, the others do not.
+    RevokeApiKey {
+        name: String,
+    },
 }
 
 /// The `--target` value.
@@ -158,6 +170,9 @@ pub fn manage_arguments(
         ManageAction::Pause => arguments.push("pause".into()),
         ManageAction::Resume => arguments.push("resume".into()),
         ManageAction::Remove => arguments.push("remove".into()),
+        ManageAction::ListApiKeys => arguments.push("list-api-keys".into()),
+        ManageAction::AddApiKey { name } => arguments.extend(["add-api-key".into(), name.clone()]),
+        ManageAction::RevokeApiKey { name } => arguments.extend(["revoke-api-key".into(), name.clone()]),
     }
     arguments.extend([
         "--target".into(),
@@ -254,6 +269,12 @@ pub struct DeclaredTargets {
     /// `model_fallbacks: true`: a server asks a model step's backup models when its provider
     /// is down (`model.fallbacks`); older tools do not read the list.
     pub model_fallbacks: bool,
+    /// `targets[lambda].named_api_keys`: a Lambda deployment holds several named API keys that
+    /// `add-api-key`, `revoke-api-key` and `list-api-keys` manage (graphrt 0.13.0).
+    pub named_api_keys: bool,
+    /// `targets[lambda].secret_refs`: `--secret NAME=arn:aws:secretsmanager:...` is read by the
+    /// online copy when it starts, so its value is never kept in the function (graphrt 0.13.0).
+    pub secret_refs: bool,
 }
 
 /// Whether each direct target keeps long term memory between instances (`targets[].memory.kept`).
@@ -361,6 +382,9 @@ pub fn declared_targets(capabilities: &serde_json::Value) -> DeclaredTargets {
             })
             .unwrap_or_default(),
         model_fallbacks: capabilities.get("model_fallbacks").and_then(serde_json::Value::as_bool).unwrap_or(false),
+        named_api_keys: entry("lambda")
+            .is_some_and(|lambda| lambda.get("named_api_keys").is_some_and(|v| v.is_object())),
+        secret_refs: entry("lambda").is_some_and(|lambda| lambda.get("secret_refs").is_some_and(|v| v.is_object())),
     }
 }
 
@@ -407,6 +431,10 @@ pub struct CliAbilities {
     pub env_model_providers: Vec<String>,
     /// See [`DeclaredTargets::model_fallbacks`].
     pub model_fallbacks: bool,
+    /// See [`DeclaredTargets::named_api_keys`].
+    pub named_api_keys: bool,
+    /// See [`DeclaredTargets::secret_refs`].
+    pub secret_refs: bool,
     /// The tools list `deploy capabilities` but its answer could not be read: what it would
     /// say is unknown (not "older tools"), so it is asked again next time.
     pub capabilities_unread: bool,
@@ -472,6 +500,8 @@ pub fn abilities(executable: &Path) -> CliAbilities {
                 memory: declared.memory,
                 env_model_providers: declared.env_model_providers,
                 model_fallbacks: declared.model_fallbacks,
+                named_api_keys: declared.named_api_keys,
+                secret_refs: declared.secret_refs,
                 capabilities_unread,
                 not_installed: false,
                 capabilities_newer,

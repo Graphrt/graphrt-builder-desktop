@@ -9,6 +9,13 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+The app and Put it online run graphrt 0.14.0.
+
+### Added
+
+- **Several access keys for an agent online on AWS**: under Connection details, **Access keys** lists the keys of the agent by name. **Add a key** makes one for a person or an app (shown once, kept encrypted in Graphrt Studio or on this computer), and **Turn off** stops one key without touching the others. The last key cannot be turned off. Needs graphrt 0.14.0 (graphrt#338). **Make a new key** still replaces the key called default.
+- **Secrets of an agent on AWS are kept in AWS Secrets Manager**: when the agent goes online on AWS Lambda, each key it needs (model keys, channel tokens) is saved as a secret of your AWS account named graphrt/<agent>/<NAME> and the online copy reads it when it starts. The value is not stored in the function and never passes your browser. A secret costs about US$0.40 a month and is deleted when the agent goes offline. Where the AWS user may not use Secrets Manager yet, the key goes the old way. Needs graphrt 0.14.0.
+
 ### Changed
 
 - **Put it online uses the graphrt CLI 0.14.0** (was 0.12.1): the command line tool the app downloads for a deploy is the 0.14.0 release, which can run an AWS Lambda agent on a schedule (`--schedule`, graphrt#337) and prints the new key of `add-api-key` (graphrt#343). The runtime inside the app is unchanged.

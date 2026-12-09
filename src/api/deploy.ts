@@ -27,6 +27,8 @@ import type {
   OwnServerInstructions,
   OwnServerView,
   PairedDevice,
+  NamedApiKeys,
+  NewNamedApiKey,
   RotatedApiKey,
   RuntimeUpdatePlan,
   RuntimeUpdateResult,
@@ -182,6 +184,29 @@ export function listEnvironmentKeys(agentId: string): Promise<EnvironmentKey[]> 
 /** Gives a key a value of its own in dev or prod; a null value takes it away (the team's value is used again). Returns the keys as they are now. */
 export function setEnvironmentKey(agentId: string, environment: DeployEnvironment, envName: string, value: string | null): Promise<EnvironmentKey[]> {
   return useSample() ? sampleDeployBackend.setEnvironmentKey(agentId, environment, envName, value) : callBackend('set_environment_key', { agentId, environment, envName, value })
+}
+
+/** The API keys of an agent online on AWS, by name. `supported` is false for one key only. */
+export function listDeploymentApiKeys(agentId: string, environment?: DeployEnvironment): Promise<NamedApiKeys> {
+  return useSample() ? sampleDeployBackend.listDeploymentApiKeys(agentId, environment) : callBackend('list_deployment_api_keys', { agentId, environment })
+}
+
+/**
+ * "Add a key": a key with a name, shown once and kept encrypted. The other keys keep working.
+ *
+ * @throws BackendError - with a plain sentence for a name that is taken or not allowed
+ */
+export function addDeploymentApiKey(agentId: string, name: string, environment?: DeployEnvironment): Promise<NewNamedApiKey> {
+  return useSample() ? sampleDeployBackend.addDeploymentApiKey(agentId, name, environment) : callBackend('add_deployment_api_key', { agentId, name, environment })
+}
+
+/**
+ * "Turn off" one key by name: it stops working, the others keep working.
+ *
+ * @throws BackendError - with a plain sentence (the last key cannot be turned off)
+ */
+export function revokeDeploymentApiKey(agentId: string, name: string, environment?: DeployEnvironment): Promise<NamedApiKeys> {
+  return useSample() ? sampleDeployBackend.revokeDeploymentApiKey(agentId, name, environment) : callBackend('revoke_deployment_api_key', { agentId, name, environment })
 }
 
 /** What "Update" would do for an online agent: the graphrt it moves to and what changes for it. */

@@ -15,8 +15,8 @@ use crate::deploy::phone::{DevicePairing, LiveFeatures, OnlineTarget, PairedDevi
 use crate::deploy::providers::{DeployAccountInput, DeployProvider};
 use crate::deploy::runtime_update::{RuntimeUpdatePlan, RuntimeUpdateResult};
 use crate::deploy::{
-    CliInfo, DeployAccount, DeployOptions, DeployOutcome, DeployReview, DeployedVersion, DeploymentView, OnlineRuns,
-    OwnServerView, RotatedApiKey,
+    CliInfo, DeployAccount, DeployOptions, DeployOutcome, DeployReview, DeployedVersion, DeploymentView, NamedApiKeys,
+    NewNamedApiKey, OnlineRuns, OwnServerView, RotatedApiKey,
 };
 use crate::error::{AppError, AppResult};
 use crate::plugins::requirements::PluginRequirement;
@@ -269,6 +269,39 @@ pub fn set_environment_key(
         None => state.deploy.clear_environment_secret(&agent, &requirements, environment, env_name.trim())?,
     }
     state.deploy.environment_keys(&agent, &requirements)
+}
+
+/// The API keys of an agent online on AWS, by name (never the keys). `supported` is false when
+/// the agent has one key only.
+#[crate::host::command]
+pub async fn list_deployment_api_keys(
+    state: State<'_, AppState>,
+    agent_id: String,
+    environment: Option<DeployEnvironment>,
+) -> AppResult<NamedApiKeys> {
+    state.deploy.list_named_api_keys_in(agent_id.trim(), environment.unwrap_or_default()).await
+}
+
+/// "Add a key": a key with a name, shown once. The other keys keep working.
+#[crate::host::command]
+pub async fn add_deployment_api_key(
+    state: State<'_, AppState>,
+    agent_id: String,
+    name: String,
+    environment: Option<DeployEnvironment>,
+) -> AppResult<NewNamedApiKey> {
+    state.deploy.add_named_api_key_in(agent_id.trim(), environment.unwrap_or_default(), &name).await
+}
+
+/// "Turn off" one key by name: it stops working, the others keep working.
+#[crate::host::command]
+pub async fn revoke_deployment_api_key(
+    state: State<'_, AppState>,
+    agent_id: String,
+    name: String,
+    environment: Option<DeployEnvironment>,
+) -> AppResult<NamedApiKeys> {
+    state.deploy.revoke_named_api_key_in(agent_id.trim(), environment.unwrap_or_default(), &name).await
 }
 
 /// The plugin tools that declare `send` or `pay`, by plugin name.
