@@ -215,3 +215,21 @@ async fn a_request_for_a_qc_report_and_a_reference_narrative_gets_both_files_wit
         "{explanation}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_the_app_asks_from_the_file_is_not_asked_a_second_time_by_the_builder() {
+    // Round 20, first reply: the app asked which currency each market's money is in, and the builder did too.
+    let money = format!(
+        "SELECT Country AS country, count(DISTINCT order_id) AS orders, round(sum(GMV), 2) AS gmv_local FROM sales {MONTH} GROUP BY Country"
+    );
+    let asked = ["[currency] Which currency do the sales in the transactions file use?", "[source] Which account?"];
+    let (_, _, explanation) = build(vec![reply(&money, COUNTRIES, &asked)], JOB).await;
+
+    let about_currency = explanation.lines().filter(|line| line.to_lowercase().contains("currenc")).count();
+    assert_eq!(about_currency, 1, "one question about the money, the app's: {explanation}");
+    assert!(
+        !explanation.contains("[currency]") && !explanation.contains("[source]"),
+        "the marks are not shown: {explanation}"
+    );
+    assert!(explanation.contains("Which account?"), "a subject the app did not ask about stays: {explanation}");
+}

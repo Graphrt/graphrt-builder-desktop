@@ -1,0 +1,10 @@
+# The subjects of the questions the app asks itself (a model's question about the same subject is not asked again).
+# A model marks the subject of its question by starting it with the word in brackets, `[currency] Which ...`; the
+# app takes the mark off before the person reads it. Words here are the marks; what each means is in the reply format.
+topics:
+  - currency   # which currency each market's money is in
+  - scope      # which brands, stores or period the numbers cover
+  - deck       # which number goes in which slide or table of the deck
+  - channel    # which channel the result is sent through
+  - parts      # which parts of a report the data could give
+  - source     # which account or plugin a source is read from

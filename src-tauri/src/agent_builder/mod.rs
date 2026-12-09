@@ -132,6 +132,7 @@ mod provider_choice;
 #[cfg(test)]
 mod provider_choice_tests;
 mod qc_pack;
+mod question_topics;
 mod repair;
 mod reply_claims;
 mod reply_limits;
@@ -152,6 +153,8 @@ mod rule_none;
 mod rule_stop;
 mod saved_files;
 mod schedule_change;
+#[cfg(test)]
+mod scope_answer_tests;
 #[cfg(test)]
 mod scope_tests;
 mod selector_parts;
@@ -514,31 +517,29 @@ pub(crate) async fn build_agent_in(
             // Only the request goes to the plugin search, never the file names.
             let plugins = crate::plugins::plugin_prompt::for_builder(description, &job, &[]).await;
             let messages = vec![
-                Message::system(prompt::build_system_prompt(
-                    &builder.choice,
-                    &saved_secret_names(db),
-                    &job,
-                    &plugins.guide,
-                )),
-                Message::user(with_notes(
-                    prompt::build_request(
-                        description,
-                        kind,
-                        attached.as_ref().map(|files| files.note.as_str()),
-                        language,
+                Message::system(prompt::build_system_prompt(&builder.choice, &job)),
+                Message::user(with_request_context(
+                    prompt::request_context(&saved_secret_names(db), &TrustedHosts::none(), &plugins.guide),
+                    with_notes(
+                        prompt::build_request(
+                            description,
+                            kind,
+                            attached.as_ref().map(|files| files.note.as_str()),
+                            language,
+                        ),
+                        [
+                            channels::request_note(&channel_choices),
+                            provider_choice::request_note(&provider_choices),
+                            provider_choice::named_note(description, &provider_facts),
+                            no_sending.then(data_source::no_sending_note),
+                            data_source::request_note(source),
+                            schedule_change::drafting_note(description, language),
+                            plugins.note.clone(),
+                            background_note.clone(),
+                            knowledge_note.clone(),
+                            expected_note.clone(),
+                        ],
                     ),
-                    [
-                        channels::request_note(&channel_choices),
-                        provider_choice::request_note(&provider_choices),
-                        provider_choice::named_note(description, &provider_facts),
-                        no_sending.then(data_source::no_sending_note),
-                        data_source::request_note(source),
-                        schedule_change::drafting_note(description, language),
-                        plugins.note.clone(),
-                        background_note.clone(),
-                        knowledge_note.clone(),
-                        expected_note.clone(),
-                    ],
                 )),
             ];
             report(on_progress, BuildStage::Drafting, "Drafting the steps");
@@ -659,6 +660,9 @@ pub(crate) async fn build_agent_in(
     if questions.is_empty() {
         questions = draft.first_reply.as_deref().map(extract::questions).unwrap_or_default();
     }
+    // The builder marks the subject of a question (`[currency] ...`): the marks come off here.
+    let (stripped, subjects) = question_topics::unmarked(questions);
+    questions = stripped;
     // What the example files, their names and the run inputs already answer is not asked.
     let known =
         answered_questions::Known::of(&agent.flow_yaml, file_structure::example_file_names(&request.example_files))
@@ -678,6 +682,10 @@ pub(crate) async fn build_agent_in(
         .as_ref()
         .map(|files| deck_places::questions(&agent.flow_yaml, &files.files, language))
         .unwrap_or_default();
+    let mut asked_by_the_app: Vec<&str> = Vec::new();
+    if !deck_questions.is_empty() {
+        asked_by_the_app.push("deck");
+    }
     questions.splice(0..0, deck_questions);
     // The brands a file holds and the money of its markets: what the numbers cover and which currency
     // they are in is the person's to say, with the values listed from their own file.
@@ -685,14 +693,25 @@ pub(crate) async fn build_agent_in(
         .as_ref()
         .map(|files| {
             let mut asked = period_scope::questions(&agent.flow_yaml, &files.files, description, language);
-            asked.extend(currency::question(&agent.flow_yaml, &files.files, language));
-            asked.extend(deck_stale::question(&agent.flow_yaml, &files.files, language));
+            let scope_asked = !asked.is_empty();
+            let money = currency::question(&agent.flow_yaml, &files.files, language);
+            let money_asked = money.is_some();
+            asked.extend(money);
+            let stale = deck_stale::question(&agent.flow_yaml, &files.files, language);
+            let stale_asked = stale.is_some();
+            asked.extend(stale);
             // The parts of a report the data can give and the request did not name.
-            asked.extend(report_parts::question(&agent.flow_yaml, &files.files, description, language));
-            asked
+            let parts = report_parts::question(&agent.flow_yaml, &files.files, description, language);
+            let parts_asked = parts.is_some();
+            asked.extend(parts);
+            (asked, [("scope", scope_asked), ("currency", money_asked), ("deck", stale_asked), ("parts", parts_asked)])
         })
         .unwrap_or_default();
+    let (data_questions, data_topics) = data_questions;
+    asked_by_the_app.extend(data_topics.iter().filter(|(_, asked)| *asked).map(|(topic, _)| *topic));
     questions.splice(0..0, data_questions);
+    // A question of the builder about a subject the app asked about is not asked twice.
+    questions = question_topics::without_asked(questions, &subjects, &asked_by_the_app);
     // A file the person asked for that the agent does not make is asked about, not left unsaid.
     // (once: not again when the builder asked about that file in its own words)
     if !questions.iter().any(|question| output_file::asks_about_the_file(question)) {
@@ -709,6 +728,11 @@ pub(crate) async fn build_agent_in(
 
 /// Most questions the builder's first reply asks: its own, then the app's.
 const MAX_CHAT_QUESTIONS: usize = 4;
+
+/// `request` after the lines that are true of this request only ([`prompt::request_context`]).
+fn with_request_context(context: String, request: String) -> String {
+    format!("{context}\n\n{request}")
+}
 
 /// `request` followed by each of the `notes` that there is.
 fn with_notes(request: String, notes: impl IntoIterator<Item = Option<String>>) -> String {
@@ -916,36 +940,38 @@ pub(crate) async fn revise_agent_with_extras(
             )
             .await;
             let mut messages = vec![
+                // The system prompt depends on the agent, not on the message: the same text every turn is read
+                // from the provider's prompt cache (the guides a message's words would pick come with the request).
                 Message::system(prompt::revision_system_prompt(
                     &builder.choice,
-                    &saved_secret_names(db),
-                    &trusted_hosts,
-                    job.trim_end(),
+                    format!("{}\n{file_names}", agent.description).trim_end(),
                     &agent.flow_yaml,
-                    &plugins.guide,
                 )),
-                extras.user_message(with_notes(
-                    prompt::revision_request(
-                        &agent.flow_yaml,
-                        instruction,
-                        files.as_ref().map(|files| files.note.as_str()),
-                        change_language,
-                    ),
-                    [
-                        extras.note(),
-                        brief.prompt_note(&agent.description, true),
-                        kept.prompt_note(),
-                        recent_chat.clone(),
-                        data_source::answer_note(answered_source),
-                        provider_note.clone(),
-                        schedule_change::drafting_note(instruction, change_language),
-                        plugins.note.clone(),
-                        sql_help::repair_note(
-                            instruction,
+                extras.user_message(with_request_context(
+                    prompt::request_context(&saved_secret_names(db), &trusted_hosts, &plugins.guide),
+                    with_notes(
+                        prompt::revision_request(
                             &agent.flow_yaml,
-                            files.as_ref().map(|files| files.files.as_slice()).unwrap_or_default(),
+                            instruction,
+                            files.as_ref().map(|files| files.note.as_str()),
+                            change_language,
                         ),
-                    ],
+                        [
+                            extras.note(),
+                            brief.prompt_note(&agent.description, true),
+                            kept.prompt_note(),
+                            recent_chat.clone(),
+                            data_source::answer_note(answered_source),
+                            provider_note.clone(),
+                            schedule_change::drafting_note(instruction, change_language),
+                            plugins.note.clone(),
+                            sql_help::repair_note(
+                                instruction,
+                                &agent.flow_yaml,
+                                files.as_ref().map(|files| files.files.as_slice()).unwrap_or_default(),
+                            ),
+                        ],
+                    ),
                 )),
             ];
             report(on_progress, BuildStage::Drafting, "Updating the steps");
@@ -1353,6 +1379,8 @@ async fn draft_keeping_last(
         let flow_yaml = use_available_models(written, builder);
         // A model step that reads a guessed path into a response gets the whole response instead.
         let flow_yaml = whole_response::read_whole_responses(flow_yaml);
+        // A template map written as a text (`map: |`) is a map: an object, as the guide says, checked against the deck.
+        let flow_yaml = crate::deck_map::maps_as_objects(&flow_yaml);
         // An index in a selector (`rows, 0, facts`) is a text to graphrt.
         let flow_yaml = selector_parts::quote_indexes(flow_yaml);
         // A step no edge touches can never run: it is taken out, and the person is told.

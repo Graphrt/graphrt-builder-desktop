@@ -81,6 +81,11 @@ fn cafe_flow_as_built() -> String {
     )
 }
 
+/// What the model reads before the request itself: the system prompt and the lines true of this request only.
+fn system_and_context(request: &ChatRequest) -> String {
+    format!("{}\n{}", request.messages[0].text(), request.messages[1].text())
+}
+
 fn message_text(request: &ChatRequest, index: usize) -> String {
     request.messages[index].text()
 }
@@ -190,7 +195,7 @@ async fn system_prompt_offers_saved_secret_names_but_never_values() {
 
     build_agent_with_model(&db, &builder, request("Post to my server with my API token", None), &|_| {}).await.unwrap();
 
-    let system_prompt = message_text(&mock.requests()[0], 0);
+    let system_prompt = system_and_context(&mock.requests()[0]);
     assert!(system_prompt.contains("Secrets the user already saved in the app"), "{system_prompt}");
     assert!(system_prompt.contains("`MY_SERVER_TOKEN`"));
     assert!(system_prompt.contains("{{#env.MY_SERVER_TOKEN#}}"));
@@ -925,7 +930,7 @@ async fn the_maps_whatsapp_template_builds_with_the_real_plugin_kinds() {
     let agent = built.unwrap();
     assert_eq!(agent.flow_yaml.trim(), narrative_check::add_schema_retry(MAPS_WHATSAPP_OUTREACH.to_owned()).trim());
     assert_eq!(mock.requests().len(), 1, "the fixture is accepted without a repair round");
-    let system_prompt = message_text(&mock.requests()[0], 0);
+    let system_prompt = system_and_context(&mock.requests()[0]);
     assert!(system_prompt.contains("`google-maps-scraper.search`"), "{system_prompt}");
     assert!(system_prompt.contains("`whatsapp-web.send_message`"), "{system_prompt}");
     let request_text = message_text(&mock.requests()[0], 1);
@@ -1055,7 +1060,7 @@ async fn a_report_job_is_drafted_in_full_with_the_report_guide_and_its_questions
     let requests = mock.requests();
     assert_eq!(requests.len(), 1, "no plan call and no repair round");
     assert!(requests[0].response_format.is_none());
-    let system_prompt = message_text(&requests[0], 0);
+    let system_prompt = system_and_context(&requests[0]);
     // The report guide and its example come only where this app's graphrt runs the pattern.
     assert_eq!(system_prompt.contains("# Example: a monthly report from data files"), pattern);
     assert_eq!(system_prompt.contains("Compute every number with `duckdb.query`"), pattern);
@@ -1342,7 +1347,7 @@ async fn revision_prompt_lists_the_agents_trusted_hosts_and_lookups_on_them_pass
     let result = revise_agent_with_model(&db, &builder, &agent.id, "Look up the weather instead", &|_| {}).await;
 
     assert!(result.is_ok(), "{result:?}");
-    let system_prompt = message_text(&mock.requests()[0], 0);
+    let system_prompt = system_and_context(&mock.requests()[0]);
     assert!(system_prompt.contains("Hosts the user trusts for this agent's read-only lookups: `api.open-meteo.com`"));
     assert!(system_prompt.contains("Trust <host> for lookups"), "the guide teaches proposals");
 }
@@ -1848,7 +1853,12 @@ async fn a_new_agent_asked_for_the_3rd_gets_the_3rd_and_one_for_a_working_day_ge
 
 /// The system prompt for `job` with the plugin section the local matcher gives (no service).
 fn build_prompt(choice: &ModelChoice, secrets: &[String], job: &str) -> String {
-    prompt::build_system_prompt(choice, secrets, job, &crate::plugins::installed_plugins_guide(job))
+    // The system prompt and what is true of this request only, as the model reads them together.
+    format!(
+        "{}\n\n{}",
+        prompt::build_system_prompt(choice, job),
+        prompt::request_context(secrets, &TrustedHosts::none(), &crate::plugins::installed_plugins_guide(job))
+    )
 }
 
 /// [`build_prompt`] for a change: the plugins the document uses count as job words.
@@ -1860,13 +1870,10 @@ fn revision_prompt(
     flow_yaml: &str,
 ) -> String {
     let words = format!("{job} {}", prompt::plugin_names_in(flow_yaml).join(" "));
-    prompt::revision_system_prompt(
-        choice,
-        secrets,
-        hosts,
-        job,
-        flow_yaml,
-        &crate::plugins::installed_plugins_guide(&words),
+    format!(
+        "{}\n\n{}",
+        prompt::revision_system_prompt(choice, job, flow_yaml),
+        prompt::request_context(secrets, hosts, &crate::plugins::installed_plugins_guide(&words))
     )
 }
 
@@ -1883,7 +1890,7 @@ async fn a_build_lists_the_plugins_the_marketplace_search_suggests_as_candidates
 
     built.unwrap();
     let messages = mock.requests()[0].messages.clone();
-    let system = messages[0].text();
+    let system = system_and_context(&mock.requests()[0]);
     let user = messages[1].text();
     assert!(system.contains("Plugin `fixture-echo` (not installed yet)"), "{system}");
     assert!(system.contains("candidates"), "{system}");
@@ -1910,7 +1917,7 @@ async fn a_build_when_the_search_is_down_uses_the_word_matcher_without_an_error(
 
     built.unwrap();
     let messages = mock.requests()[0].messages.clone();
-    assert!(messages[0].text().contains("Plugin `fixture-mail` (not installed yet)"), "{}", messages[0].text());
+    assert!(system_and_context(&mock.requests()[0]).contains("Plugin `fixture-mail` (not installed yet)"));
     assert!(messages[1].text().contains("matched by words only"), "{}", messages[1].text());
     let asked = crate::plugins::tests::plugin_search::asked_sentences(&fixture);
     assert!(asked.iter().filter(|sentence| sentence.as_str() == "Send an offer by mail").count() <= 1, "{asked:?}");

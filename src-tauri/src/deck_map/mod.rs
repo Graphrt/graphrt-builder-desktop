@@ -19,6 +19,75 @@ pub const MAPS_DIR: &str = "deck-maps";
 /// The step kinds that take a `map`.
 const KINDS: &[&str] = &["pptx-template.fill", "pptx-template.read"];
 
+/// The template map a deck step's `map` holds, when it holds one and not a path: the object itself, or a text of
+/// several lines that is YAML (a model writes `map: |` with the map in it; the plugin would read that
+/// text as the path of a file and fail with "No file at ...", which is what the runs of round 20 did).
+pub fn inline_map(value: &Json) -> Option<Json> {
+    match value {
+        Json::Object(_) => Some(value.clone()),
+        Json::String(text) if text.contains('\n') => {
+            // A text of several lines is never a path: it is the map, right or wrong (a wrong one is sent back by
+            // the builder, which checks its shape).
+            let parsed = serde_saphyr::from_str::<Json>(text).ok()?;
+            (parsed.is_object() || parsed.is_array()).then_some(parsed)
+        }
+        _ => None,
+    }
+}
+
+/// `flow_yaml` with each inline map of a deck step as an object (a text that holds one is read), so the map is
+/// checked against the deck and kept in the document as the guide says. Returned as it is when no step has a text map.
+pub fn maps_as_objects(flow_yaml: &str) -> String {
+    if !flow_yaml.contains("pptx-template") {
+        return flow_yaml.to_owned();
+    }
+    let Ok(mut document) = serde_saphyr::from_str::<Json>(flow_yaml) else { return flow_yaml.to_owned() };
+    let Some(nodes) = document.pointer_mut("/graph/nodes").and_then(Json::as_array_mut) else {
+        return flow_yaml.to_owned();
+    };
+    let mut changed = 0;
+    for node in nodes.iter_mut() {
+        let kind = node.get("type").and_then(Json::as_str).unwrap_or_default();
+        if !KINDS.contains(&kind) || !node.get("map").is_some_and(Json::is_string) {
+            continue;
+        }
+        if let Some(map) = node.get("map").and_then(inline_map) {
+            node["map"] = map;
+            changed += 1;
+        }
+    }
+    if changed == 0 {
+        return flow_yaml.to_owned();
+    }
+    serde_saphyr::to_string(&document).unwrap_or_else(|_| flow_yaml.to_owned())
+}
+
+/// `flow_yaml` with each inline map of a deck step replaced by the path it will have in a run, for compiling: the
+/// plugin's schema says `map` is text, and a document is checked before there is a run to write the file for.
+pub fn with_placeholder_paths(flow_yaml: &str) -> std::borrow::Cow<'_, str> {
+    if !flow_yaml.contains("pptx-template") {
+        return std::borrow::Cow::Borrowed(flow_yaml);
+    }
+    let Ok(mut document) = serde_saphyr::from_str::<Json>(flow_yaml) else {
+        return std::borrow::Cow::Borrowed(flow_yaml);
+    };
+    let Some(nodes) = document.pointer_mut("/graph/nodes").and_then(Json::as_array_mut) else {
+        return std::borrow::Cow::Borrowed(flow_yaml);
+    };
+    let mut changed = false;
+    for node in nodes.iter_mut() {
+        let kind = node.get("type").and_then(Json::as_str).unwrap_or_default();
+        if KINDS.contains(&kind) && node.get("map").and_then(inline_map).is_some() {
+            node["map"] = Json::String(format!("{MAPS_DIR}/map.yaml"));
+            changed = true;
+        }
+    }
+    match changed.then(|| serde_saphyr::to_string(&document).ok()).flatten() {
+        Some(text) => std::borrow::Cow::Owned(text),
+        None => std::borrow::Cow::Borrowed(flow_yaml),
+    }
+}
+
 /// `flow_yaml` with each map object of a deck step written to a file below `folder` and replaced
 /// by its path. The document is returned as it is when no step has one.
 ///
@@ -35,12 +104,12 @@ pub fn materialize(flow_yaml: &str, folder: &Path) -> AppResult<String> {
     let mut written = 0;
     for node in nodes.iter_mut() {
         let kind = node.get("type").and_then(Json::as_str).unwrap_or_default().to_owned();
-        if !KINDS.contains(&kind.as_str()) || !node.get("map").is_some_and(Json::is_object) {
+        let Some(map) = node.get("map").and_then(inline_map).filter(|_| KINDS.contains(&kind.as_str())) else {
             continue;
-        }
+        };
         let id = node.get("id").and_then(Json::as_str).unwrap_or("deck").to_owned();
         let file_name = format!("{}.yaml", safe_name(&id));
-        let text = serde_saphyr::to_string(&node["map"])
+        let text = serde_saphyr::to_string(&map)
             .map_err(|error| AppError::Internal(format!("could not write the template map of step {id}: {error}")))?;
         std::fs::create_dir_all(folder.join(MAPS_DIR))
             .and_then(|()| std::fs::write(folder.join(MAPS_DIR).join(&file_name), text))
@@ -97,5 +166,35 @@ mod tests {
         assert_eq!(materialize(other, folder.path()).unwrap(), other);
         assert_eq!(materialize("not: [yaml", folder.path()).unwrap(), "not: [yaml");
         assert!(!folder.path().join("deck-maps").exists());
+    }
+
+    #[test]
+    fn a_map_written_as_a_text_is_a_map_and_a_path_is_not() {
+        let text = "version: 1\nslides:\n  - match: { index: 1 }\n";
+        assert!(inline_map(&Json::String(text.into())).is_some());
+        assert!(inline_map(&Json::String("maps/deck.yaml".into())).is_none());
+        assert!(
+            inline_map(&Json::String("just words\nover two lines".into())).is_none(),
+            "a text that is no YAML mapping or list"
+        );
+        assert!(
+            inline_map(&Json::String("- find: x\n  text: y\n".into())).is_some(),
+            "a list is a wrong map, not a path"
+        );
+    }
+
+    #[test]
+    fn a_text_map_becomes_an_object_then_a_file_for_the_run_and_a_placeholder_for_compiling() {
+        // Round 20's fill step: the map came as a text, the plugin read it as the path of a file and the run failed.
+        let flow = "graph:\n  nodes:\n    - id: fill\n      type: pptx-template.fill\n      template: uploads/a.pptx\n      map: |\n        version: 1\n        slides:\n          - match: { index: 1 }\n";
+        let as_object = maps_as_objects(flow);
+        let document: Json = serde_saphyr::from_str(&as_object).unwrap();
+        assert!(document["graph"]["nodes"][0]["map"].is_object(), "{as_object}");
+
+        assert!(with_placeholder_paths(&as_object).contains("map: deck-maps/map.yaml"));
+        let folder = tempfile::tempdir().unwrap();
+        let run = materialize(flow, folder.path()).unwrap();
+        assert!(run.contains("map: deck-maps/fill.yaml"), "{run}");
+        assert!(folder.path().join("deck-maps/fill.yaml").is_file());
     }
 }

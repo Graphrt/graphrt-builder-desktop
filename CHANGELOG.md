@@ -20,6 +20,7 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 - **The install card no longer lists plain settings as secrets**: limits, versions and switches (`GOOGLE_MAPS_TOOL_MAX_MATRIX_ELEMENTS`, `WHATSAPP_GRAPH_VERSION`, `WHATSAPP_TOOL_ALLOW_SEND`) were listed under "Asks for secrets or tokens". Only keys, tokens and passwords are listed there now; the rest is under **Settings**.
 - **The builder's summary shows once while it builds**: when a repair round wrote the same summary again, the build screen showed the paragraph twice.
 - **The builder answers in the language you wrote in with Claude Code**: a Claude Code set to always answer in one language (`"language"` in its settings) answered an English request in that language, whatever the builder asked for. The app now clears that one setting for its own calls.
+- **Agents built for a plugin event use the event's field names**: the builder was never told what an event carries, so for "when a new release is published" it invented inputs (`git_repo`, `release_tag`) and every run the GitHub trigger started stopped with `input git_repo is required`. The builder's plugin list now names each installed trigger and the exact names of its event fields (`repo`, `tag`, `name`, `notes` for GitHub releases) and is told to use them and not to poll the service itself. The schedule dialog lists what the chosen event fills in and warns about required inputs it does not fill, and hides the per-run inputs while the agent runs by hand.
 
 ## [0.4.6] - 2026-12-09
 

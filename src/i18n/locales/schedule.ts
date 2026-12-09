@@ -94,6 +94,8 @@ export const schedule = defineMessages(
     alsoRunOnAnEvent: 'Also run on an event',
     noEvent: 'No event',
     eachEventStartsARun: 'Each event starts one run, with the event as its input',
+    eventFillsIn: (fields: string) => `The event fills in: ${fields}`,
+    eventLeavesInputsEmpty: (names: string) => `Not filled in by this event, so a run it starts stops with a missing input: ${names}. Ask the builder to name these inputs like the event fields above.`,
     // en:end
   },
   {
@@ -188,6 +190,8 @@ export const schedule = defineMessages(
     alsoRunOnAnEvent: 'Jalankan juga saat ada kejadian',
     noEvent: 'Tidak ada',
     eachEventStartsARun: 'Setiap kejadian memulai satu run, dengan kejadian itu sebagai input',
+    eventFillsIn: (fields: string) => `Kejadian ini mengisi ${fields}`,
+    eventLeavesInputsEmpty: (names: string) => `Input ${names} tidak diisi oleh kejadian ini, jadi run yang dimulainya berhenti karena input kosong. Minta builder menamai input ini seperti kolom kejadian di atas.`,
     // id:end
   },
 )

@@ -132,7 +132,10 @@ Questions:
 - <only when the job leaves out something the agent needs or you have a suggestion about it (which channel to \
 send through, which of two plugins, a key or account a step needs and where to get it, which file holds which \
 data, which template or deck, the narrative's rules or language, which brands, stores or period): at most 3 \
-short questions in the person's language, one per line. Still build the whole agent with sensible defaults and \
+short questions in the person's language, one per line; start a question with its subject in brackets when it is \
+one of [currency] (which currency the money is in), [scope] (which brands, stores or period), [deck] (which \
+number goes in which slide), [channel], [parts] (which parts of a report), [source] (which account): the app \
+asks those itself from the files, so yours is left out, and the mark is not shown. Still build the whole agent with sensible defaults and \
 say in the sentences above that they can answer here to adjust it. Never ask what the attached example files \
 already show (sheets, columns, marks, which file is the summary and which the export: their names and \
 columns say, decide yourself and write it in the opening sentences) or what the person types at each run \
@@ -166,29 +169,34 @@ sentences that answer it, or ask what they meant, in their language.";
 ///
 /// `description` is the job; `plugin_guide` is the plugin section for it (see
 /// `plugins::plugin_prompt`, empty for none).
-pub(super) fn build_system_prompt(
-    model: &ModelChoice,
-    saved_secret_names: &[String],
-    description: &str,
-    plugin_guide: &str,
-) -> String {
-    system_prompt(model, BUILD_REPLY_FORMAT, saved_secret_names, &TrustedHosts::none(), description, plugin_guide)
+pub(super) fn build_system_prompt(model: &ModelChoice, description: &str) -> String {
+    system_prompt(model, BUILD_REPLY_FORMAT, description)
 }
 
 /// System prompt for revising an existing agent; `trusted_hosts` are the agent's trusted lookup hosts.
 ///
 /// `job` is the agent's description and the change; `flow_yaml` is the document, whose plugin
 /// names count as job words. `plugin_guide` is the plugin section (see `plugins::plugin_prompt`).
-pub(super) fn revision_system_prompt(
-    model: &ModelChoice,
+pub(super) fn revision_system_prompt(model: &ModelChoice, job: &str, flow_yaml: &str) -> String {
+    let job = format!("{job} {}", plugin_names_in(flow_yaml).join(" "));
+    system_prompt(model, REVISION_REPLY_FORMAT, &job)
+}
+
+/// What is true of this request only (the plugins the search found, the secrets saved, the hosts trusted, the MCP
+/// servers), as the first lines of the user message. It used to be the end of the system prompt, and the provider's
+/// prompt cache holds a system prompt only when it is the same text the next time: two turns of one agent differed
+/// in these lines and cached nothing across them (round 20: 31 thousand tokens written again at every turn). The
+/// system prompt is now the same for every turn of a job, whatever is asked in it.
+pub(super) fn request_context(
     saved_secret_names: &[String],
     trusted_hosts: &TrustedHosts,
-    job: &str,
-    flow_yaml: &str,
     plugin_guide: &str,
 ) -> String {
-    let job = format!("{job} {}", plugin_names_in(flow_yaml).join(" "));
-    system_prompt(model, REVISION_REPLY_FORMAT, saved_secret_names, trusted_hosts, &job, plugin_guide)
+    let context = append_plugin_guide(String::new(), plugin_guide);
+    let context = append_mcp_guide(context);
+    let context = append_saved_secrets_guide(context, saved_secret_names);
+    let context = append_trusted_hosts_guide(context, trusted_hosts);
+    format!("# About this request\n{}", context.trim())
 }
 
 /// The plugins whose steps a workflow document uses (`email` for `type: email.send_email`).
@@ -207,14 +215,7 @@ pub(super) fn plugin_names_in(flow_yaml: &str) -> Vec<String> {
     names
 }
 
-fn system_prompt(
-    model: &ModelChoice,
-    reply_format: &str,
-    saved_secret_names: &[String],
-    trusted_hosts: &TrustedHosts,
-    job: &str,
-    plugin_guide: &str,
-) -> String {
+fn system_prompt(model: &ModelChoice, reply_format: &str, job: &str) -> String {
     let rules = SHARED_RULES.replace("{provider}", provider_name(model.provider)).replace("{model}", &model.name);
     let rules = append_domain_guides(rules);
     let is_report = super::report_job::is_report_job(job) && super::report_job::report_pattern_available();
@@ -236,10 +237,6 @@ fn system_prompt(
     };
     let with_sources = super::provenance_job::reports_figures(job) && super::provenance_job::sources_available();
     let rules = if with_sources { format!("{rules}\n{}", PROVENANCE_GUIDE.trim()) } else { rules };
-    let rules = append_plugin_guide(rules, plugin_guide);
-    let rules = append_mcp_guide(rules);
-    let rules = append_saved_secrets_guide(rules, saved_secret_names);
-    let rules = append_trusted_hosts_guide(rules, trusted_hosts);
     let rules = append_local_cli_guide(rules, model);
     let report_example = if is_report {
         format!("\n# Example: a monthly report from data files\n```yaml\n{}\n```\n", EXAMPLE_REPORT.trim_end())

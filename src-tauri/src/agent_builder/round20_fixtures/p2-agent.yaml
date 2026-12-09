@@ -1,0 +1,377 @@
+version: "1"
+name: monthly-crm-report
+description: >-
+  Generates a monthly CRM channels report per country and fills it into last
+  month's deck, after you approve the text.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Month (YYYY-MM)
+    - variable: df
+      type: text-input
+      required: true
+      label: Storefront / DF (e.g. Aurora Run)
+    - variable: detail_report
+      type: file
+      required: true
+      label: Detail Report (Excel)
+    - variable: segment_campaign
+      type: file
+      required: true
+      label: Segment Campaign (Excel)
+    - variable: raw_transactions
+      type: file
+      required: true
+      label: Raw Transactions (CSV)
+    - variable: sku_data
+      type: file
+      required: true
+      label: SKU Data (Parquet)
+    - variable: deck
+      type: file
+      required: true
+      label: Last month's deck (PowerPoint)
+  - id: read_uplift
+    type: excel-csv.read
+    title: Read the uplift summary
+    input: uploads/{{#start.segment_campaign#}}
+    sheet: Uplift Summary
+    header_row: 1
+  - id: read_detail
+    type: excel-csv.extract_blocks
+    title: Read the detail report blocks
+    input: uploads/{{#start.detail_report#}}
+    sheet: New Vs Existing
+    name_from: first_value
+    digest: true
+  - id: check_detail_pii
+    type: text-check
+    title: Check detail blocks for personal data
+    text:
+    - read_detail
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: numbers
+    type: duckdb.query
+    title: Compute CRM numbers per country
+    tables:
+      transactions:
+        path: uploads/{{#start.raw_transactions#}}
+        hash_columns:
+        - increment_id
+        - increment_id_1
+        - customer_email
+        drop_columns:
+        - customer_firstname
+        - customer_lastname
+        - telephone
+        - email
+        - coupon_rule_name
+        keep_columns:
+        - ordertime
+        - increment_id
+        - GMV
+        - medium
+        - DF
+        - Country
+        - increment_id_1
+        - customer_email
+        - rfm
+      sku:
+        path: uploads/{{#start.sku_data#}}
+        hash_columns:
+        - increment_id
+        - increment_id_1
+        drop_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - telephone
+        - email
+        - coupon_rule_name
+        keep_columns:
+        - ordertime
+        - increment_id
+        - GMV
+        - medium
+        - DF
+        - Country
+        - gmv_sku
+        - sku_name
+        - increment_id_1
+      uplift:
+        rows: "{{#read_uplift.data.rows#}}"
+    params:
+      month: "{{#start.month#}}"
+      df: "{{#start.df#}}"
+    queries:
+    - name: per_country
+      sql: >-
+        SELECT Country AS country, count(DISTINCT increment_id) AS orders,
+        round(sum(GMV), 2) AS gmv_local FROM transactions  WHERE strftime(CAST(ordertime AS DATE),
+        '%Y-%m') = $month AND DF = $df GROUP BY Country
+    - name: channels
+      sql: >-
+        SELECT Country AS country, medium, count(DISTINCT increment_id) AS orders,
+        round(sum(GMV), 2) AS gmv_local FROM transactions  WHERE strftime(CAST(ordertime AS
+        DATE), '%Y-%m') = $month AND DF = $df GROUP BY Country, medium
+    - name: skus
+      sql: >-
+        SELECT Country AS country, sku_name, round(sum(gmv_sku), 2) AS sku_gmv_local
+        FROM sku WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month AND DF = $df
+        GROUP BY Country, sku_name
+    - name: segments
+      sql: >-
+        SELECT Country AS country, rfm AS segment, count(DISTINCT customer_email) AS
+        customers, count(DISTINCT increment_id) AS orders FROM transactions WHERE
+        strftime(CAST(ordertime AS DATE), '%Y-%m') = $month AND DF = $df GROUP BY Country, rfm
+    - name: campaign_uplift
+      sql: >-
+        SELECT Campaign AS campaign, "Type" AS campaign_type,
+        TRY_CAST("Total Recipients" AS DOUBLE) AS recipients,
+        TRY_CAST("total control" AS DOUBLE) AS control,
+        TRY_CAST("Total TRX" AS DOUBLE) AS trx FROM uplift
+    sql: |-
+      SELECT {
+        'month': $month,
+        'countries': coalesce(list({'country': country, 'orders': orders, 'gmv_local': gmv_local} ORDER BY gmv_local DESC), []),
+        'channels': coalesce((SELECT list({'country': country, 'medium': medium, 'orders': orders, 'gmv_local': gmv_local} ORDER BY gmv_local DESC) FROM channels), []),
+        'skus': coalesce((SELECT list({'country': country, 'sku_name': sku_name, 'sku_gmv_local': sku_gmv_local} ORDER BY sku_gmv_local DESC) FROM skus), []),
+        'segments': coalesce((SELECT list({'country': country, 'segment': segment, 'customers': customers, 'orders': orders} ORDER BY customers DESC) FROM segments), []),
+        'uplift': coalesce((SELECT list({'campaign': campaign, 'campaign_type': campaign_type, 'recipients': recipients, 'control': control, 'trx': trx} ORDER BY recipients DESC) FROM campaign_uplift), [])
+      } AS facts FROM per_country
+  - id: check_numbers_pii
+    type: text-check
+    title: Check numbers for personal data
+    text:
+    - numbers
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: write
+    type: llm
+    title: Write the narrative
+    model:
+      provider: openai
+      name: gpt-4o-mini
+    prompt_template:
+    - role: system
+      text: >-
+        Write the CRM performance report in English. Write one entry for each name in
+        the block names list, in order, none left out, quoting that block's key numbers. 
+        Mention the top channels and SKUs, and the number of customers and orders of the
+        main segments of each country. Add a closing sentence with advice for the next
+        month for each country. Use plain words and no semicolons. State a number only
+        if it appears in the facts or the detail blocks, written as digits exactly as
+        given, and never calculate or estimate a new number. The `uplift` list of the
+        facts has no country: it is for the overall summary only. Use it only in the
+        `summary`, and never in the entry of a country or of a segment. Vietnam is one
+        of the countries of the report: when the facts hold it, write its entry and its
+        segment entries like those of every other country.
+    - role: user
+      text: |-
+        Facts: {{#numbers.data.value#}}
+        Detail blocks: {{#read_detail.data.digest#}}
+        Block names: {{#read_detail.data.names#}}
+
+        Write one entry for each country, none left out. The list of names can hold the blocks of another brand: write an entry only for a name that is a country of the facts, and count the countries from the facts, not from the list of names. Give each entry a title in words (the country spelled out), never a code or a label copied from a sheet. Write the `status` of each entry in plain sentences a manager reads, writing each number as digits exactly as in the facts and naming what it counts in words (never a column name with an underscore). Use the segments of the facts only for the country they belong to: a customer can appear in more than one segment, so do not add segment customers together. The `summary` gives the main findings of the report with their numbers, never a list of the checks that were done. Campaign uplift (the `uplift` list) belongs only in the `summary`.
+
+        Also write one entry for each segment, none left out. Put the entries for the segments of a country right after that country's entry, and name the country in each segment's title.
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+              required:
+              - title
+              - status
+        required:
+        - summary
+        - items
+    grounding:
+      facts:
+      - - numbers
+        - data
+        - value
+      - - read_detail
+        - data
+        - facts
+      check: numbers
+      numbers:
+        tolerance: rounding
+        ratios_as_percent: true
+      attribution:
+        entities:
+        - from:
+          - numbers
+          - data
+          - value
+          - countries
+          label: country
+      on_fail: output
+    revise:
+      max_rounds: 2
+      checks:
+        forbid:
+        - text: ;
+          replace: ". "
+          message: use a full stop instead of a semicolon
+        - pattern: by -\d
+          message: write declined by X%, not by -X%
+        - pattern: "[→←⇒⟶]"
+          message: write the change in words, with no arrow characters
+    pii_guard: block
+  - id: write_not_empty
+    type: rule-check
+    title: Make sure the report text is not empty
+    values:
+      narrative:
+      - write
+      - structured_output
+    rules:
+    - id: no_entries
+      when: narrative.items | length == 0
+      severity: error
+      message: "The report text has no entries: the model was not given the facts, or could not write from them. Nothing is saved."
+    - id: summary_too_short
+      when: narrative.summary | length < 40
+      severity: error
+      message: >-
+        The summary of the report text is empty or too short to say anything. Nothing
+        is saved.
+    on_fail: error
+  - id: qc
+    type: rule-check
+    title: Check the facts
+    values:
+      facts:
+      - numbers
+      - data
+      - value
+    rules:
+    - id: empty_report
+      when: facts.countries | length == 0
+      severity: error
+      message: No countries found for {{ facts.month }} in the transactions data.
+    - id: vietnam_missing
+      when: facts.countries | map(attribute='country') | select('in', ['VN', 'Vietnam', 'Viet Nam']) | list | length == 0
+      severity: warning
+      section: Vietnam
+      message: >-
+        No orders for Vietnam in {{ facts.month }} in the Raw Transactions CSV. Check that
+        the Country column holds Vietnam (VN or Vietnam) for this storefront and month, and
+        export the data again if it is missing.
+    - id: low_orders
+      for_each: facts.countries
+      when: item.orders is number and item.orders == 0
+      severity: warning
+      section: "{{ item.country }}"
+      message: Zero orders recorded for {{ item.country }}.
+    - id: small_control
+      for_each: facts.uplift
+      when: item.control is number and item.control < 30
+      severity: warning
+      section: "{{ item.campaign }}"
+      message: >-
+        The control group of {{ item.campaign }} is very small or empty, so its uplift
+        is not reliable. Check the Uplift Summary sheet.
+    on_fail: error
+  - id: approve_text
+    type: human-input
+    title: Approve the report text
+    prompt: "Approve this report text before the deck is filled and saved?\n\nSummary:\n{{#write.structured_output.summary#}}\n\nEntries:\n{{#write.structured_output.items#}}\n\nCheck flags:\n{{#qc.flags#}}\n\nNumbers that could not be matched to the data:\n{{#write.unsupported#}}"
+    actions:
+    - { id: approve, title: Approve, outcome: approve }
+    - { id: skip, title: Skip, outcome: reject }
+  - id: fill_deck
+    type: pptx-template.fill
+    title: Fill the monthly deck
+    template: uploads/{{#start.deck#}}
+    values:
+      month: "{{#start.month#}}"
+      summary: "{{#write.structured_output.summary#}}"
+    map: |
+      - find: { starts_with: "Month" }
+        text: "{{month}}"
+      - find: { starts_with: "Overall performance:" }
+        paragraphs:
+          - section: "Overall performance:"
+            text: "{{summary}}"
+    output_name: crm-report-{{#start.month#}}.pptx
+    report_unchanged: true
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write
+      - structured_output
+      - summary
+    - variable: items
+      value_selector:
+      - write
+      - structured_output
+      - items
+    - variable: deck
+      value_selector:
+      - fill_deck
+      - data
+      - deck
+    - variable: flags
+      value_selector:
+      - fill_deck
+      - data
+      - flags
+    - variable: qc_flags
+      value_selector:
+      - qc
+      - flags
+    - variable: unsupported
+      value_selector:
+      - write
+      - unsupported
+  edges:
+  - source: start
+    target: read_uplift
+  - source: read_uplift
+    target: read_detail
+  - source: read_detail
+    target: check_detail_pii
+  - source: check_detail_pii
+    target: numbers
+  - source: numbers
+    target: check_numbers_pii
+  - source: check_numbers_pii
+    target: qc
+  - source: qc
+    target: write
+  - source: write
+    target: write_not_empty
+  - source: write_not_empty
+    target: approve_text
+  - source: approve_text
+    target: fill_deck
+    handle: approve
+  - source: fill_deck
+    target: end
