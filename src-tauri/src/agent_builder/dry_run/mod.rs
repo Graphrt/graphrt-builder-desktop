@@ -15,7 +15,7 @@
 //! Only a SQL error that is the draft's own fault is a problem; anything about the computer
 //! (a plugin not trusted, a file it may not read) is a skip, never a refusal.
 
-mod model;
+pub(crate) mod model;
 mod subflow;
 
 use std::sync::OnceLock;
@@ -61,7 +61,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use graphrt_core::{Event, IndexMap, RunInput, Value};
-use serde_json::Value as Json;
+use serde_json::{json, Value as Json};
 
 use super::file_structure::ExampleFileInfo;
 use super::language::Language;
@@ -139,12 +139,22 @@ pub(super) async fn check(
     };
     let mut outputs = StepOutputs::new();
     let limit = Duration::from_secs(config.time_limit_seconds);
-    let mut ended =
-        tokio::time::timeout(limit, run_collecting(samples.db, &subflow, inputs.clone(), &mut outputs)).await;
+    // The rates file the app writes next to a report that converts money: a row for each market and no rate yet.
+    let rates =
+        super::markets::reads_file(flow_yaml).then(|| super::markets::skeleton(&super::currency::market_values(files)));
+    let mut ended = tokio::time::timeout(
+        limit,
+        run_collecting(samples.db, &subflow, inputs.clone(), rates.as_deref(), &mut outputs),
+    )
+    .await;
     if let Ok(Err(Failure::Missing(names))) = &ended {
         if install_missing(names).await {
             outputs.clear();
-            ended = tokio::time::timeout(limit, run_collecting(samples.db, &subflow, inputs, &mut outputs)).await;
+            ended = tokio::time::timeout(
+                limit,
+                run_collecting(samples.db, &subflow, inputs, rates.as_deref(), &mut outputs),
+            )
+            .await;
         }
     }
     // What the steps gave before the run ended is compared with what the later steps read, also
@@ -217,10 +227,12 @@ fn inputs_for(
         .iter()
         .filter_map(|path| Path::new(path.trim()).file_name().map(|name| (name.to_string_lossy().into_owned(), path)))
         .collect();
+    let filtered = filter_inputs(&nodes, files);
     let mut values = IndexMap::new();
     for input in &subflow.inputs {
         if !input.is_file {
-            values.insert(input.name.clone(), Value::from_json(input.sample.clone()));
+            let value = filtered.get(&input.name).cloned().unwrap_or_else(|| input.sample.clone());
+            values.insert(input.name.clone(), Value::from_json(value));
             continue;
         }
         let file = super::input_files::file_of_input(&nodes, &input.name, files)
@@ -237,6 +249,95 @@ fn inputs_for(
         values.insert(input.name.clone(), Value::from(path.trim().to_owned()));
     }
     Ok(values)
+}
+
+/// The text inputs that feed a filter of a brand, store or market column (`params: { brands: "{{#start.brands#}}" }` and
+/// `list_contains(string_split($brands, ','), DF)` or `Country = $country`), each with a value the example file's column
+/// holds: the agent's own default when the column holds every value of it, else the column's first values. A value the
+/// data does not hold would give empty facts and a trial that blames the draft for it (round 24).
+fn filter_inputs(nodes: &[Json], files: &[ExampleFileInfo]) -> HashMap<String, Json> {
+    use super::file_structure::ValueColumn;
+    let columns: Vec<&ValueColumn> = files.iter().flat_map(|file| file.value_columns.iter()).collect();
+    let mut found = HashMap::new();
+    let defaults: HashMap<String, String> = nodes
+        .iter()
+        .find(|node| node.get("type").and_then(Json::as_str) == Some("start"))
+        .and_then(|start| start.get("variables")?.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|variable| {
+            Some((variable.get("variable")?.as_str()?.to_owned(), variable.get("default")?.as_str()?.to_owned()))
+        })
+        .collect();
+    for node in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("duckdb.query")) {
+        let Some(params) = node.get("params").and_then(Json::as_object) else { continue };
+        let sql: String = super::sql_checks::sql_texts(node).join("\n");
+        let lowered = sql.to_lowercase();
+        for (param, source) in params {
+            let Some(input) = source
+                .as_str()
+                .and_then(|text| text.strip_prefix("{{#start."))
+                .and_then(|rest| rest.strip_suffix("#}}"))
+            else {
+                continue;
+            };
+            let marker = format!("${}", param.to_lowercase());
+            let Some(at) = lowered.find(&marker) else { continue };
+            let names: Vec<String> =
+                columns.iter().map(|column| column.column.trim_matches('"').to_lowercase()).collect();
+            let word = |text: &str, name: &str| {
+                regex::Regex::new(&format!(r"\b{}\b", regex::escape(name))).is_ok_and(|regex| regex.is_match(text))
+            };
+            // `DF = $df`, `Country IN ($countries)`: the column compared with the parameter.
+            let compared = regex::Regex::new(&format!(
+                r#"(?i)"?(\w+)"?\s*(?:=|in\b|like\b)\s*\(?\s*{}\b"#,
+                regex::escape(&marker)
+            ))
+            .ok()
+            .and_then(|regex| regex.captures(&lowered).map(|found| found[1].to_owned()))
+            .filter(|name| names.contains(name));
+            // `list_contains(string_split($brands, ','), DF)`, `Country IN (SELECT unnest(split($countries)))`: the
+            // column named in the condition (from the `where` or `and` before the parameter) it belongs to.
+            let tested = || {
+                let before = &lowered[..at];
+                let start = ["where ", " and ", " on "].iter().filter_map(|keyword| before.rfind(keyword)).max()?;
+                if at - start > 300 {
+                    return None;
+                }
+                // The condition ends at the next `and` (or `group by`) after the parameter.
+                let after = &lowered[at..];
+                let end = [" and ", " group by", " order by", " having "]
+                    .iter()
+                    .filter_map(|keyword| after.find(keyword))
+                    .min()
+                    .map_or(lowered.len().min(at + 200), |found| at + found);
+                let span = &lowered[start..end.min(lowered.len())];
+                names
+                    .iter()
+                    .filter(|name| word(span, name))
+                    .min_by_key(|name| {
+                        regex::Regex::new(&format!(r"\b{}\b", regex::escape(name)))
+                            .ok()
+                            .and_then(|regex| regex.find(span).map(|found| found.start()))
+                            .unwrap_or(usize::MAX)
+                    })
+                    .cloned()
+            };
+            let Some(name) = compared.or_else(tested) else { continue };
+            let Some(column) = columns.iter().find(|column| column.column.trim_matches('"').to_lowercase() == name)
+            else {
+                continue;
+            };
+            let default = defaults.get(input).filter(|default| {
+                let tokens: Vec<&str> = default.split(',').map(str::trim).filter(|token| !token.is_empty()).collect();
+                !tokens.is_empty() && tokens.iter().all(|token| column.values.iter().any(|value| value == token))
+            });
+            let value =
+                default.cloned().unwrap_or_else(|| column.values.iter().take(5).cloned().collect::<Vec<_>>().join(","));
+            found.insert(input.to_owned(), json!(value));
+        }
+    }
+    found
 }
 
 /// Why the inputs of the trial could not be made.
@@ -272,7 +373,7 @@ type StepOutputs = HashMap<String, Json>;
 
 #[cfg(test)]
 async fn run(db: &Database, subflow: &subflow::Subflow, inputs: IndexMap<String, Value>) -> Result<(), Failure> {
-    run_collecting(db, subflow, inputs, &mut StepOutputs::new()).await
+    run_collecting(db, subflow, inputs, None, &mut StepOutputs::new()).await
 }
 
 /// Runs the trial; `outputs` gets what each step gave as it succeeds.
@@ -280,6 +381,7 @@ async fn run_collecting(
     db: &Database,
     subflow: &subflow::Subflow,
     mut inputs: IndexMap<String, Value>,
+    rates: Option<&str>,
     outputs: &mut StepOutputs,
 ) -> Result<(), Failure> {
     // The agent's own folder, as a real run has it: the example files are copied to `uploads/`,
@@ -291,6 +393,12 @@ async fn run_collecting(
     std::fs::create_dir_all(root.join("uploads"))
         .and_then(|()| std::fs::create_dir_all(&output))
         .map_err(|error| Failure::NotRun(format!("could not set up a work folder ({error})")))?;
+    if let Some(rates) = rates {
+        let target = root.join(super::markets::PATH);
+        std::fs::create_dir_all(target.parent().unwrap_or(&root))
+            .and_then(|()| std::fs::write(&target, rates))
+            .map_err(|error| Failure::NotRun(format!("could not write the rates file ({error})")))?;
+    }
     for input in subflow.inputs.iter().filter(|input| input.is_file) {
         let Some(Value::String(path)) = inputs.get(&input.name) else { continue };
         let source = Path::new(path.as_ref());
@@ -298,7 +406,9 @@ async fn run_collecting(
         std::fs::copy(source, root.join("uploads").join(name))
             .map_err(|error| Failure::NotRun(format!("could not copy an example file ({error})")))?;
     }
-    let plugins = crate::agent_files::abilities::local_file_plugins(&subflow.yaml);
+    // A deck map written in the document is a file below the folder when the plugin reads it, as in a real run.
+    let yaml = crate::deck_map::materialize(&subflow.yaml, &root).unwrap_or_else(|_| subflow.yaml.clone());
+    let plugins = crate::agent_files::abilities::local_file_plugins(&yaml);
     let plugin_env = RunPluginEnv {
         project: Default::default(),
         defaults: crate::plugins::run_env::folder_defaults(&plugins, &root, &output),
@@ -308,17 +418,10 @@ async fn run_collecting(
     let _ = credentials.set_api_key(crate::credentials::ModelProvider::Openai, "trial-run");
     let trusted_hosts = TrustedHosts::none();
     let scope = RunScope { agent_id: None, trusted_hosts: &trusted_hosts, files: None, plugin_env: Some(&plugin_env) };
-    let (engine, env) = prepare_engine_and_env(
-        &subflow.yaml,
-        &scope,
-        &credentials,
-        db,
-        &TrialModels,
-        graphrt_core::tool::ToolRegistry::new(),
-    )
-    .map_err(not_run)?;
-    crate::engine::attach_chosen_files(&subflow.yaml, &mut inputs)
-        .map_err(|error| Failure::NotRun(error.to_string()))?;
+    let (engine, env) =
+        prepare_engine_and_env(&yaml, &scope, &credentials, db, &TrialModels, graphrt_core::tool::ToolRegistry::new())
+            .map_err(not_run)?;
+    crate::engine::attach_chosen_files(&yaml, &mut inputs).map_err(|error| Failure::NotRun(error.to_string()))?;
     let mut run_input = RunInput::new()
         .sys(crate::engine::PROJECT_WORKFLOW_DIR, root.to_string_lossy().as_ref())
         .sys(crate::engine::PROJECT_RUN_DIR, root.to_string_lossy().as_ref());
@@ -445,6 +548,9 @@ fn sql_hint(error: &str) -> &'static str {
         "A name given in the SELECT list is read inside its own expression, and no table has a column with that \
          name. Read the column the table has (look at its column names) and give the result a name no column \
          has, or group by the column itself and give the alias only in the SELECT list"
+    } else if error.contains("No function matches") && error.contains("VARCHAR") {
+        "A column read from a file as text (an empty column is text, a rate not given yet too) is used as a number: \
+         read it with `TRY_CAST(column AS DOUBLE)`, which gives none where there is no number, and let a rule flag it"
     } else if error.contains("Catalog Error") {
         "A table or function it names does not exist: use the table names the step gives (its inputs) and \
          DuckDB's own function names"

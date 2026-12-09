@@ -28,7 +28,7 @@
     rates the person gave, kept in the project file `config/markets.csv` (header `country,currency,rate_to_usd`; a rate
     is how many USD one unit of the currency is worth; one row for each value of the market column). Declare it as a
     table of the `duckdb.query` step, `tables: { markets: { path: config/markets.csv } }`, and join table `markets`
-    on the country: the SQL cannot read files itself (`read_csv(...)` is refused: "file system operations are
+    on the country, reading the rate as `TRY_CAST(m.rate_to_usd AS DOUBLE)` (a rate not given yet is empty, and an empty column is text): the SQL cannot read files itself (`read_csv(...)` is refused: "file system operations are
     disabled"). Never write a rate in a query, an input or a prompt. A market with no rate gets no converted amount
     and is flagged, not guessed. When the person gives rates in a message, answer with the whole file in one fenced
     block that starts with ```csv (header and one row per market), after the document; the app writes it to the folder.

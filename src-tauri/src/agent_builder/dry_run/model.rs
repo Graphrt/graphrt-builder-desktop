@@ -10,9 +10,12 @@ use graphrt_core::Usage;
 use graphrt_llm::{ChatDelta, ChatModel, ChatRequest, ChatStream, FinishReason, LlmError, ResponseFormat};
 use serde_json::{json, Value as Json};
 
+/// A text long enough to pass a rule on the length of an answer (a report summary is asked to have a few dozen characters).
+const SAMPLE_TEXT: &str = "Sample text from the trial run, long enough for a rule on its length.";
+
 /// Answers every call with a made-up answer of the shape asked for.
 #[derive(Debug, Default)]
-pub(super) struct SyntheticModel;
+pub(crate) struct SyntheticModel;
 
 impl ChatModel for SyntheticModel {
     fn chat(&self, request: ChatRequest) -> BoxFuture<'_, Result<ChatStream, LlmError>> {
@@ -71,7 +74,7 @@ pub(super) fn value_of(schema: &Json, depth: usize) -> Json {
         "integer" | "number" => json!(1),
         "boolean" => json!(true),
         "null" => Json::Null,
-        _ => json!("Sample text"),
+        _ => json!(SAMPLE_TEXT),
     }
 }
 
@@ -93,7 +96,7 @@ mod tests {
         });
         assert_eq!(
             value_of(&schema, 0),
-            json!({ "summary": "Sample text", "items": [{ "code": "Sample text", "n": 1 }], "kind": "a", "flag": true })
+            json!({ "summary": SAMPLE_TEXT, "items": [{ "code": SAMPLE_TEXT, "n": 1 }], "kind": "a", "flag": true })
         );
     }
 
