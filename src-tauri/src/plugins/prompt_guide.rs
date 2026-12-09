@@ -172,12 +172,27 @@ pub(super) fn listing<'a>(
             add_installed(plugin, true);
         }
     }
-    for hit in &outcome.hits {
-        if result.not_installed.len() >= MAX_LISTED_PLUGINS || find_loaded(&hit.name).is_some() {
+    // A plugin the document already uses is listed whether or not it is installed or the search
+    // found it for this message: a change to "also send the file" needs the plugin's other steps
+    // (`whatsapp-web.send_file` next to the `send_message` the document has), and a search for
+    // the words of the change alone does not always return the plugin.
+    let used_from_catalog = used
+        .iter()
+        .filter(|name| find_loaded(name).is_none())
+        .filter_map(|name| catalog.and_then(|catalog| catalog.plugins.iter().find(|entry| &entry.name == name)))
+        .map(|entry| (entry.name.clone(), Some(entry)));
+    let from_hits = outcome.hits.iter().map(|hit| {
+        let from_catalog = catalog.and_then(|catalog| catalog.plugins.iter().find(|entry| entry.name == hit.name));
+        (hit.name.clone(), from_catalog.or(hit.entry.as_ref()))
+    });
+    for (name, entry) in used_from_catalog.chain(from_hits) {
+        if result.not_installed.len() >= MAX_LISTED_PLUGINS
+            || find_loaded(&name).is_some()
+            || result.not_installed.iter().any(|listed| listed.name == name)
+        {
             continue;
         }
-        let from_catalog = catalog.and_then(|catalog| catalog.plugins.iter().find(|entry| entry.name == hit.name));
-        let Some(entry) = from_catalog.or(hit.entry.as_ref()) else { continue };
+        let Some(entry) = entry else { continue };
         let mut entry = entry.clone();
         if entry.nodes.is_empty() {
             entry.nodes = entry.node_kinds.iter().map(super::models::CatalogNodeKind::to_node).collect();
@@ -235,7 +250,9 @@ pub(crate) fn plugin_guide(
             risk::prompt_marker(&entry_risk(entry)).map(bracketed).unwrap_or_default(),
             one_line(&entry.description, MAX_DESCRIPTION_CHARS)
         ));
-        let nodes = steps_for_job(&entry.nodes, |n| (n.kind.clone(), n.title.clone()), &job_words, false);
+        // Every step of a plugin the document already uses, as for an installed one.
+        let every_step = used.contains(&entry.name);
+        let nodes = steps_for_job(&entry.nodes, |n| (n.kind.clone(), n.title.clone()), &job_words, every_step);
         for node in &nodes {
             let descriptor = catalog_descriptor(node, &entry.name);
             section.push_str(&format!(
@@ -609,6 +626,26 @@ mod tests {
     #[test]
     fn a_plugin_without_triggers_adds_nothing() {
         assert_eq!(trigger_lines("github", &[]), "");
+    }
+
+    /// A change to an agent whose plugins are not installed yet: the search for the words of the
+    /// change found nothing, and the plugin the document uses is listed all the same.
+    #[test]
+    fn a_plugin_the_document_uses_is_listed_for_a_change_although_not_installed_and_not_found() {
+        let catalog = crate::plugins::tests::maps_whatsapp_catalog();
+        let nothing_found = crate::plugins::plugin_search::SearchOutcome {
+            hits: Vec::new(),
+            source: crate::plugins::plugin_search::SearchSource::Service,
+        };
+        let used = vec!["whatsapp-web".to_owned()];
+        let guide = plugin_guide(&[], Some(&catalog), "saya mau kirim file juga", &nothing_found, &used);
+        assert!(guide.contains("Plugin `whatsapp-web` (not installed yet)"), "{guide}");
+        assert!(
+            guide.contains("`whatsapp-web.send_message`") && guide.contains("`whatsapp-web.get_status`"),
+            "{guide}"
+        );
+        assert!(!guide.contains("google-maps-scraper"), "only what the document uses: {guide}");
+        assert_eq!(plugin_guide(&[], Some(&catalog), "saya mau kirim file juga", &nothing_found, &[]), "");
     }
 
     /// A catalog the size of the real one: `count` plugins of 12 steps each, plus `wikipedia`.
