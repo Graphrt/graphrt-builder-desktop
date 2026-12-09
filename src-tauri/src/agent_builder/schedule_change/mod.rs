@@ -141,6 +141,14 @@ pub(super) fn requested(text: &str, language: Language) -> Option<Requested> {
     }
 }
 
+/// Whether the text names a day of the month or a working day of it ("tanggal 3", "the 15th of every month",
+/// "the 2nd working day"). A text that only says "monthly" names none: a build reads it as the 1st, which is its
+/// own default and not something the person asked for.
+pub(super) fn names_a_day(text: &str) -> bool {
+    let words = split_words(text);
+    nth_working_day(&words).is_some() || day_of_month(&words).is_some()
+}
+
 /// The hour a bare part of the day stands for ("in the evening"), as a build reads it.
 fn part_of_day_hour(words: &[String]) -> Option<u8> {
     words.iter().find_map(|word| match word.as_str() {
