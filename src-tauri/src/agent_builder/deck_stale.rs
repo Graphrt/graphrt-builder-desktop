@@ -27,7 +27,7 @@ const FILL: &str = "pptx-template.fill";
 const LISTED: usize = 6;
 
 /// A month by its full name (English, Indonesian), or a short one before a year: a text about a period.
-fn names_a_period(text: &str) -> bool {
+pub(super) fn names_a_period(text: &str) -> bool {
     static MONTH: OnceLock<Option<Regex>> = OnceLock::new();
     static YEAR: OnceLock<Option<Regex>> = OnceLock::new();
     let lowered = text.trim().to_lowercase();

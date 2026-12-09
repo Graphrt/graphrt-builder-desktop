@@ -111,3 +111,100 @@ async fn the_agent_of_round_20_runs_to_a_filled_deck_with_inputs_taken_from_the_
     eprintln!("RUN-OUTPUTS {}", outcome.outputs);
     crate::plugins::active::publish(None);
 }
+
+/// The same agent after the app's own rules for the deck are merged into the model's map: the slide of each country
+/// and the tables of the deck, filled from the template workbook, beside the model's rule for the overall paragraph.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_apps_rules_for_the_deck_are_merged_with_the_models_map_and_the_run_fills_more_of_it() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let plugins = ["duckdb", "excel-csv", "local-files", "pptx-template"];
+    let (Some(data), true) =
+        (data_dir_if_set(), plugins.iter().all(|name| plugin_folder(name).join("graphrt-plugin.json").is_file()))
+    else {
+        eprintln!("the dataset or a plugin of the agent is not on this computer: skipped");
+        return;
+    };
+    let paths: Vec<String> = [
+        "template-detail-report.xlsx",
+        "monthly-segment-campaign.xlsx",
+        "raw-transactions.csv",
+        "sku-2026-10.parquet",
+        "aurora-mbr-2026-09.pptx",
+    ]
+    .iter()
+    .map(|name| data.join(name).display().to_string())
+    .collect();
+    let attached = super::super::file_structure::attached_files_note(&paths).await.unwrap().unwrap();
+    let rig = crate::plugins::tests::Fixture::new();
+    for name in plugins {
+        rig.service.link_project_plugin(&plugin_folder(name)).await.unwrap();
+    }
+    rig.service.activate();
+    crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::report_catalog())));
+    let merged = super::super::deck_narrative_map::add_narrative_map(
+        AGENT.to_owned(),
+        &attached.files,
+        super::super::language::Language::English,
+    );
+    let merged = super::super::deck_tables::add_table_fill(merged, &attached.files);
+    crate::plugins::active::publish_catalog(None);
+    assert!(merged.contains("overall performance of each country"), "the app's rule is in the map");
+    assert!(merged.contains("Overall performance:"), "the model's rule stays");
+
+    // The run: the narrative gives an entry per country with the deck's code.
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let credentials = Arc::new(CredentialStore::in_memory());
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, "sk-test").unwrap();
+    let items: Vec<serde_json::Value> = ["ID", "PH", "MY", "SG"]
+        .iter()
+        .map(|code| {
+            serde_json::json!({ "title": format!("Country {code}"), "status": format!("{code} had a good month."), "code": code })
+        })
+        .collect();
+    let answer = serde_json::json!({
+        "summary": "The CRM channels of the month are reported per country below.",
+        "items": items
+    })
+    .to_string();
+    let model = Arc::new(MockModel::new((0..4).map(|_| MockModel::text(&answer)).collect()));
+    let files = tempfile::tempdir().unwrap();
+    let runs = RunManager::new(db.clone(), credentials, Arc::new(Quiet))
+        .with_model_registry_source(Arc::new(Scripted(model)))
+        .with_agent_files(Arc::new(AgentFiles::new(files.path())));
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Round 20 merged".into(),
+            kind: AgentKind::Task,
+            description: "monthly CRM report".into(),
+            flow_yaml: merged,
+        })
+        .unwrap();
+    let inputs = report_inputs(&agent.flow_yaml, &data);
+    let out = tempfile::tempdir().unwrap();
+    let (_, outcome) = run_report(&db, &runs, &rig.service, &agent, inputs, &data, out.path()).await.unwrap();
+    assert_eq!(outcome.status, "succeeded", "{:?}", outcome.error);
+    let flags = outcome.outputs["flags"].as_array().cloned().unwrap_or_default();
+    let unchanged: Vec<String> = flags
+        .iter()
+        .filter(|flag| flag["code"] == "unchanged_text")
+        .map(|flag| format!("slide {}: {}", flag["slide"], flag["message"].as_str().unwrap_or_default()))
+        .collect();
+    // The month of the title slide and the figures of the CRM table of slide 2 (the data this agent has) are filled.
+    assert!(!unchanged.iter().any(|flag| flag.starts_with("slide 1:")), "the month is filled: {unchanged:?}");
+    assert!(!unchanged.iter().any(|flag| flag.contains("\"CRM Table\"")), "the CRM table is filled: {unchanged:?}");
+    // The number format of a cell is the template cell's: read from the deck the run made.
+    let deck_path = outcome.outputs["deck"].as_str().unwrap_or_default().to_owned();
+    let archive = std::fs::File::open(&deck_path).unwrap();
+    let mut zip = zip::ZipArchive::new(archive).unwrap();
+    let mut cells = String::new();
+    {
+        use std::io::Read;
+        let mut slide = zip.by_name("ppt/slides/slide2.xml").unwrap();
+        slide.read_to_string(&mut cells).unwrap();
+    }
+    let texts: Vec<&str> = cells.split("<a:t>").skip(1).filter_map(|part| part.split("</a:t>").next()).collect();
+    eprintln!("SLIDE2-TEXTS {texts:?}");
+    assert!(texts.iter().any(|text| text.ends_with('%') || text.contains(',') || text.starts_with("USD")), "{texts:?}");
+    eprintln!("MERGED-UNCHANGED {} {:?}", unchanged.len(), &unchanged[..unchanged.len().min(4)]);
+    crate::plugins::active::publish(None);
+}
