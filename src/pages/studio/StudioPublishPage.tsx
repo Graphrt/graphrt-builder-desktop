@@ -52,23 +52,6 @@ interface PublishContext {
   isChatbot: boolean
 }
 
-/**
- * The tidy address of a published agent, `https://<team>.studio.graphrt.com/api/<name>`, or null when
- * this page is not served from a team's Studio address (then the Function URL is the address). `<name>`
- * is the deployment name without the team: the front Worker looks the agent up as `<team>-<name>`, or
- * `<team>--<name>` for a tenant of a shared cell (a team's own Studio names it with one dash).
- *
- * @example
- * studioApiAddressOf('https://insignia.studio.graphrt.com', 'insignia', 'insignia-menu-bot') // 'https://insignia.studio.graphrt.com/api/menu-bot'
- * studioApiAddressOf('http://localhost:5173', 'insignia', 'insignia-menu-bot') // null
- */
-export function studioApiAddressOf(origin: string, team: string, deploymentName: string): string | null {
-  const match = /^https:\/\/([a-z0-9-]+)\.studio\.graphrt\.com$/.exec(origin)
-  const name = deploymentName.startsWith(`${team}--`) ? deploymentName.slice(team.length + 2) : deploymentName.startsWith(`${team}-`) ? deploymentName.slice(team.length + 1) : ''
-  if (!match || match[1] !== team || !/^[a-z0-9][a-z0-9-]*$/.test(name)) return null
-  return `${origin}/api/${name}`
-}
-
 /** `POST <url>/v1/workflows/<workflow>/runs`: what an app calls (`url` is the tidy address when there is one). */
 export function runsEndpointOf(outcome: DeployOutcome, tidyAddress: string | null = null): string {
   const url = (tidyAddress ?? outcome.view.deployment.url ?? '').replace(/\/+$/, '')
@@ -242,11 +225,11 @@ function AccessStep({ context, place, sleeps, review, onPublish, onBack }: Acces
 }
 
 /** Card 3, "Done": the address, the key (once) and a `curl` to try it. */
-function DoneStep({ agentId, agentName, team, outcome }: { agentId: string; agentName: string; team: string; outcome: DeployOutcome }) {
+export function DoneStep({ agentId, agentName, apiAddress, outcome }: { agentId: string; agentName: string; apiAddress: string | null; outcome: DeployOutcome }) {
   const t = useT().studio.publish
   const inDev = outcome.view.deployment.environment === 'dev'
-  // Dev keeps its own address: the tidy one belongs to prod.
-  const tidyAddress = inDev ? null : studioApiAddressOf(window.location.origin, team, outcome.view.deployment.deploymentName)
+  // The server names the tidy address (`<team>.studio.graphrt.com/api/<name>`) when a front Worker serves it. Dev keeps its own address: the tidy one belongs to prod.
+  const tidyAddress = inDev ? null : apiAddress
   const functionUrl = (outcome.view.deployment.url ?? '').replace(/\/+$/, '')
   const runsEndpoint = runsEndpointOf(outcome, tidyAddress)
   const { data: flow } = useFlowSummary(agentId)
@@ -434,7 +417,7 @@ export function StudioPublishPage() {
             onRetry={() => void publish()}
           />
         )}
-        {screen === 'done' && deployRun.outcome && context && <DoneStep agentId={agentId} agentName={agentName} team={context.info.team} outcome={deployRun.outcome} />}
+        {screen === 'done' && deployRun.outcome && context && <DoneStep agentId={agentId} agentName={agentName} apiAddress={context.info.apiAddress} outcome={deployRun.outcome} />}
       </PageFrame>
     </AppShell>
   )

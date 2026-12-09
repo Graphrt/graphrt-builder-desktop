@@ -18,6 +18,8 @@ export interface StudioPublishInfo {
   deploymentName: string | null
   /** The Lambda function name (`graphrt-insignia-<agent name>`); with an agent only. */
   functionName: string | null
+  /** The tidy address of the agent (`https://<team>.studio.graphrt.com/api/<name>`) where a front Worker serves it; null otherwise. */
+  apiAddress: string | null
   /** The server can publish: its AWS role for the team's APIs is set up. */
   roleConfigured: boolean
   /**
@@ -70,6 +72,7 @@ const sampleInfo = (agentId: string | undefined): StudioPublishInfo => ({
   region: studioRegion,
   deploymentName: agentId ? `insignia-${agentId}` : null,
   functionName: agentId ? `graphrt-insignia-${agentId}` : null,
+  apiAddress: null,
   roleConfigured: true,
   runsKept: 30,
   maxRequestSeconds: 900,
@@ -107,6 +110,7 @@ export function parseStudioPublishInfo(body: unknown): StudioPublishInfo {
     region: readString(record.region) ?? studioRegion,
     deploymentName: readString(record.deploymentName),
     functionName: readString(record.functionName),
+    apiAddress: readString(record.apiAddress),
     roleConfigured: record.roleConfigured === true,
     runsKept: readRunsKept(record.runsKept),
     maxRequestSeconds: readNumber(record.maxRequestSeconds, 900),
