@@ -10,7 +10,7 @@ import { setHostKindForTests, webHost } from '@/host'
 import { agentRoutePatterns, routePaths, sampleAgentId } from '@/routes'
 import { PutOnlinePage } from '@/pages/PutOnlinePage'
 import { AgentOnlinePanel } from '@/pages/deploy/AgentOnlinePanel'
-import { curlExampleOf, exampleInputsOf, runsEndpointOf, studioApiAddressOf } from './StudioPublishPage'
+import { curlExampleOf, DoneStep, exampleInputsOf, runsEndpointOf } from './StudioPublishPage'
 
 const publishInfo: StudioPublishInfo = {
   team: 'insignia',
@@ -18,6 +18,7 @@ const publishInfo: StudioPublishInfo = {
   region: 'ap-southeast-1',
   deploymentName: 'insignia-maps-leads',
   functionName: 'graphrt-insignia-maps-leads',
+  apiAddress: null,
   roleConfigured: true,
   runsKept: 30,
   maxRequestSeconds: 900,
@@ -137,6 +138,16 @@ describe('Publish as API in Studio', () => {
     expect(screen.getByText('grk_once_1234')).toBeInTheDocument()
     expect(screen.getByText(/Authorization: Bearer grk_once_1234/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Open Runs' })).toHaveAttribute('href', `${routePaths.runs}?where=online`)
+  })
+
+  it('keeps the Function URL for dev, whatever tidy address the server names', async () => {
+    useStudioServer({ info: { apiAddress: 'https://insignia.studio.graphrt.com/api/maps-leads' } })
+    renderWizard()
+    await userEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    await userEvent.click(within(screen.getByRole('region', { name: 'Name and access' })).getByRole('button', { name: 'Publish to dev' }))
+    expect(await screen.findByRole('heading', { name: 'Maps leads to WhatsApp is in dev' })).toBeInTheDocument()
+    expect(screen.getByText('https://abc123.lambda-url.ap-southeast-1.on.aws/v1/workflows/agent/runs')).toBeInTheDocument()
+    expect(screen.queryByText(/studio\.graphrt\.com\/api\//)).not.toBeInTheDocument()
   })
 
   it('hides Publish from someone who may not publish and says who can', async () => {
@@ -381,22 +392,49 @@ describe('studio_publish_info and the curl example', () => {
 })
 
 describe('the tidy address of a published agent', () => {
-  it('is the team address with /api/<name>, the name without the team', () => {
-    expect(studioApiAddressOf('https://insignia.studio.graphrt.com', 'insignia', 'insignia-menu-bot')).toBe('https://insignia.studio.graphrt.com/api/menu-bot')
-    expect(studioApiAddressOf('https://acme-foo.studio.graphrt.com', 'acme-foo', 'acme-foo--bar')).toBe('https://acme-foo.studio.graphrt.com/api/bar')
-    expect(studioApiAddressOf('https://acme.studio.graphrt.com', 'acme', 'acme-maps-leads-1a2b3c')).toBe('https://acme.studio.graphrt.com/api/maps-leads-1a2b3c')
-  })
-
-  it('is left out where the page is not on the team address, so the Function URL stays the address', () => {
-    expect(studioApiAddressOf('http://localhost:5173', 'insignia', 'insignia-menu-bot')).toBeNull()
-    expect(studioApiAddressOf('https://other.studio.graphrt.com', 'insignia', 'insignia-menu-bot')).toBeNull()
-    expect(studioApiAddressOf('https://insignia.studio.graphrt.com', 'insignia', 'other-menu-bot')).toBeNull()
-    expect(studioApiAddressOf('https://insignia.studio.graphrt.com', 'insignia', 'insignia-')).toBeNull()
-  })
-
   it('goes in front of /v1/workflows/<workflow>/runs, the Function URL as before otherwise', () => {
     const outcome = { workflow: 'agent', view: { deployment: { url: 'https://abc123.lambda-url.ap-southeast-1.on.aws/' } } } as Parameters<typeof runsEndpointOf>[0]
     expect(runsEndpointOf(outcome, 'https://insignia.studio.graphrt.com/api/menu-bot')).toBe('https://insignia.studio.graphrt.com/api/menu-bot/v1/workflows/agent/runs')
     expect(runsEndpointOf(outcome)).toBe('https://abc123.lambda-url.ap-southeast-1.on.aws/v1/workflows/agent/runs')
+  })
+
+  it('is read from the server answer, and left out when the server names none', () => {
+    const base = { team: 'insignia' }
+    expect(parseStudioPublishInfo({ ...base, apiAddress: 'https://insignia.studio.graphrt.com/api/menu-bot' }).apiAddress).toBe('https://insignia.studio.graphrt.com/api/menu-bot')
+    expect(parseStudioPublishInfo(base).apiAddress).toBeNull()
+    expect(parseStudioPublishInfo({ ...base, apiAddress: 42 }).apiAddress).toBeNull()
+  })
+})
+
+describe('the Done card of a prod publish', () => {
+  const prodOutcome = (apiKey: string | null) =>
+    ({
+      workflow: 'agent',
+      apiKey,
+      view: { deployment: { url: 'https://abc123.lambda-url.ap-southeast-1.on.aws/', environment: 'prod', deploymentName: 'insignia-maps-leads' } },
+    }) as unknown as Parameters<typeof DoneStep>[0]['outcome']
+
+  it('shows the tidy address first and the Function URL as the direct address', () => {
+    setHostKindForTests(webHost.kind)
+    render(
+      <MemoryRouter>
+        <DoneStep agentId={sampleAgentId} agentName="Maps leads" apiAddress="https://insignia.studio.graphrt.com/api/maps-leads" outcome={prodOutcome('grk_x')} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('https://insignia.studio.graphrt.com/api/maps-leads/v1/workflows/agent/runs')).toBeInTheDocument()
+    expect(screen.getByText('Direct address (also works)')).toBeInTheDocument()
+    expect(screen.getByText('https://abc123.lambda-url.ap-southeast-1.on.aws/v1/workflows/agent/runs')).toBeInTheDocument()
+    expect(screen.getByText(/curl -X POST https:\/\/insignia\.studio\.graphrt\.com\/api\/maps-leads\/v1\/workflows\/agent\/runs/)).toBeInTheDocument()
+  })
+
+  it('shows only the Function URL when the server names no tidy address', () => {
+    setHostKindForTests(webHost.kind)
+    render(
+      <MemoryRouter>
+        <DoneStep agentId={sampleAgentId} agentName="Maps leads" apiAddress={null} outcome={prodOutcome(null)} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('https://abc123.lambda-url.ap-southeast-1.on.aws/v1/workflows/agent/runs')).toBeInTheDocument()
+    expect(screen.queryByText('Direct address (also works)')).not.toBeInTheDocument()
   })
 })
