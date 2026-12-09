@@ -41,8 +41,9 @@ async fn each_build_and_each_change_is_one_conversation_with_all_its_calls_in_it
         fenced(SIMPLE_ANSWER),
         // build 2
         fenced(SIMPLE_ANSWER),
-        // a change of build 2's agent
+        // two changes of build 2's agent
         fenced(SIMPLE_ANSWER),
+        fenced(&SIMPLE_ANSWER.replace("three sentences", "two sentences")),
     ];
     let model = Arc::new(NotingSessions {
         seen: Mutex::new(Vec::new()),
@@ -59,6 +60,7 @@ async fn each_build_and_each_change_is_one_conversation_with_all_its_calls_in_it
     let second =
         build_agent_with_model(&db, &builder, job("Answer my questions about the news"), &|_| {}).await.unwrap();
     let _ = revise_agent_with_model(&db, &builder, &second.id, "Make the answer shorter", &|_| {}).await;
+    let _ = revise_agent_with_model(&db, &builder, &second.id, "Make it even shorter", &|_| {}).await;
 
     let seen: Vec<String> = model
         .seen
@@ -67,8 +69,77 @@ async fn each_build_and_each_change_is_one_conversation_with_all_its_calls_in_it
         .iter()
         .map(|session| session.clone().expect("every call is in a conversation"))
         .collect();
-    assert!(seen.len() >= 4, "{seen:?}");
+    assert!(seen.len() >= 5, "{seen:?}");
     assert_eq!(seen[0], seen[1], "the draft and its repair are one conversation");
     assert_ne!(seen[1], seen[2], "the next build is another");
     assert_ne!(seen[2], seen[3], "a change is another again");
+    assert_eq!(seen[3], seen[4], "the changes of one agent are one conversation: its cache and tier are reused");
+    assert_eq!(seen[3], "agent-".to_owned() + &second.id);
+}
+
+/// What a call is told to the router: the conversation and the tier it is pinned to.
+#[derive(Debug)]
+struct NotingRouterAsks {
+    seen: Mutex<Vec<(Option<String>, Option<&'static str>)>>,
+    inner: MockModel,
+}
+
+impl ChatModel for NotingRouterAsks {
+    fn chat(&self, request: ChatRequest) -> futures::future::BoxFuture<'_, Result<ChatStream, LlmError>> {
+        Box::pin(async move {
+            let asked = (crate::graphrt_credit::current_session(), crate::graphrt_credit::current_pinned_tier());
+            self.seen.lock().unwrap().push(asked);
+            self.inner.chat(request).await
+        })
+    }
+}
+
+/// The owner's decision on Graphrt Credit, in one chat: the first draft of a new agent is the router's to score, every
+/// repair is pinned to `standard`, the first draft and the repair of each change are pinned to `standard`, and the
+/// build and the changes of one agent are two conversations (the changes of that agent are one).
+#[tokio::test]
+async fn on_graphrt_credit_only_the_first_draft_of_a_new_agent_is_unpinned_and_the_changes_of_an_agent_share_a_session()
+{
+    let db = Database::open_in_memory().unwrap();
+    // Each turn: a draft the checks send back, then its repair.
+    let again = |instruction: &str| fenced(&SIMPLE_ANSWER.replace("at most three sentences", instruction));
+    let replies = [
+        fenced(INVALID_REFERENCE),
+        fenced(SIMPLE_ANSWER),
+        fenced(INVALID_REFERENCE),
+        again("at most two sentences"),
+        fenced(INVALID_REFERENCE),
+        again("one sentence"),
+    ];
+    let model = Arc::new(NotingRouterAsks {
+        seen: Mutex::new(Vec::new()),
+        inner: MockModel::new(replies.iter().map(|reply| MockModel::text(reply)).collect()),
+    });
+    let builder = BuilderModel {
+        model: model.clone(),
+        choice: ModelChoice { provider: ModelProvider::Graphrt, name: "graphrt-auto".into() },
+        available_providers: vec!["openai".into(), "graphrt".into()],
+    };
+
+    let request = BuildRequest { description: "Answer my questions about the weather".into(), ..Default::default() };
+    let agent = build_agent_in(&db, &builder.in_new_conversation(), request, &|_| {}, None).await.unwrap();
+    revise_agent_with_model(&db, &builder, &agent.id, "Make the answer shorter", &|_| {}).await.unwrap();
+    revise_agent_with_model(&db, &builder, &agent.id, "Make it shorter still", &|_| {}).await.unwrap();
+
+    let seen = model.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 6, "{seen:?}");
+    let pins: Vec<Option<&str>> = seen.iter().map(|(_, pin)| *pin).collect();
+    assert_eq!(
+        pins,
+        [None, Some("standard"), Some("standard"), Some("standard"), Some("standard"), Some("standard")],
+        "build: draft free, repair pinned; each change: draft and repair pinned"
+    );
+    let sessions: Vec<String> = seen.iter().map(|(session, _)| session.clone().expect("a session")).collect();
+    assert_eq!(sessions[0], sessions[1], "the build is one conversation");
+    assert_ne!(sessions[1], sessions[2], "a change is not the build");
+    assert!(
+        sessions[2..].iter().all(|session| *session == sessions[2]),
+        "every change of the agent shares one: {sessions:?}"
+    );
+    assert_eq!(sessions[2], format!("agent-{}", agent.id));
 }

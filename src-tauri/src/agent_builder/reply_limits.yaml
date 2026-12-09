@@ -18,3 +18,10 @@ providers:
 # the router refuses a request above 32,000 (400 max_tokens_too_large at 32,768).
 after_a_cut:
   graphrt: 32000
+# The tier the builder asks Graphrt Credit for (`x-graphrt-pin-tier`), by kind of call. Empty: the router picks.
+# A new agent's first draft is never pinned. Round 19: the repair rounds pinned to `standard` were served by the
+# standard tier every time; the first draft of each chat change was scored `pro` (Opus, Rp 9 to 12 thousand a turn),
+# so the first draft of a change is pinned too. Set it to "" to leave it to the router.
+tiers:
+  repair: standard
+  first_draft_of_a_change: standard   # owner decision (round 19): only the very first draft of a new agent is left to the router

@@ -1,0 +1,6 @@
+# What a change says when the document did not change although the model wrote a reply about changing it. The
+# sentences the app adds after it (the schedule that was saved, a name that could not be added) follow this one.
+en:
+  nothing_changed: "I did not change any step of the agent for this message."
+id:
+  nothing_changed: "Saya tidak mengubah langkah apa pun dari agen untuk pesan ini."

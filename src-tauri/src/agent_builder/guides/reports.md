@@ -24,7 +24,7 @@
   - Keep the SQL flat: one query per metric that reads its table directly (`FROM <table>`) and selects every column
     a later query needs under that name (an earlier query has only the columns it SELECTs), and a closing `sql`
     that only builds the facts struct from those results, one subquery each:
-    `SELECT {'brands': (SELECT list({'brand': brand, 'gmv': gmv} ORDER BY gmv DESC) FROM per_brand)} AS facts`.
+    `SELECT {'brands': coalesce((SELECT list({'brand': brand, 'gmv': gmv} ORDER BY gmv DESC) FROM per_brand), [])} AS facts` (a list is written `coalesce(list(...), [])`: over no rows `list` is NULL, and a rule that asks for the length of NULL stops the run with an error).
     Name a column as it is written in the attached file's structure; a column in `drop_columns` is gone, so
     drop only personal data the SQL never reads; write `t.column` when two tables share the name.
   - Never pass raw rows to a model. Every `duckdb.query` step a model step reads gets its own `text-check` (its
@@ -135,5 +135,8 @@
     when it is counted or joined, otherwise in `drop_columns` (never both), and only those: a table's hash
     and drop columns must be columns of that table's own file. Plain flags and amounts stay as they are.
     Never invent a sheet, column or mark that is not listed; for a Parquet file, whose columns are not
-    listed, ask in Questions which columns hold what the report needs. A deck without marks needs a template
-    map: ask for one in Questions.
+    listed, ask in Questions which columns hold what the report needs. A deck without marks needs a map of what
+    goes where: write it yourself from the deck's structure lines (the app also writes the part for the slides that
+    repeat per country and for the tables). Never ask the person for a template map, marks or placeholders: they
+    cannot answer it. When something in the deck has no number to fill it, ask in the person's words which number
+    goes in which slide or table ("which figure should the second slide show?").

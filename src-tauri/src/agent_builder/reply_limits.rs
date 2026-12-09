@@ -25,6 +25,17 @@ struct Limits {
     providers: std::collections::BTreeMap<String, u32>,
     #[serde(default)]
     after_a_cut: std::collections::BTreeMap<String, u32>,
+    #[serde(default)]
+    tiers: Tiers,
+}
+
+/// The tier the builder asks Graphrt Credit for, by kind of call (`reply_limits.yaml`, `tiers`); empty is the router's own pick.
+#[derive(Debug, Default, Deserialize)]
+struct Tiers {
+    #[serde(default)]
+    repair: String,
+    #[serde(default)]
+    first_draft_of_a_change: String,
 }
 
 fn limits() -> &'static Limits {
@@ -32,7 +43,12 @@ fn limits() -> &'static Limits {
     PARSED.get_or_init(|| {
         serde_saphyr::from_str::<Limits>(LIMITS).unwrap_or_else(|error| {
             log::error!("reply_limits.yaml is not valid: {error}");
-            Limits { default: 8192, providers: Default::default(), after_a_cut: Default::default() }
+            Limits {
+                default: 8192,
+                providers: Default::default(),
+                after_a_cut: Default::default(),
+                tiers: Tiers::default(),
+            }
         })
     })
 }
@@ -49,12 +65,25 @@ pub(super) fn limit_after_a_cut(choice: &ModelChoice) -> u32 {
     raised.unwrap_or(0).max(limit(choice))
 }
 
-/// The tier the repair rounds are pinned to on Graphrt Credit (`x-graphrt-pin-tier`).
-pub(super) const REPAIR_TIER: &str = "standard";
+/// The tier a call of `stage` is pinned to on Graphrt Credit (`x-graphrt-pin-tier`), from the `tiers` of
+/// `reply_limits.yaml`: the repair rounds, and (when set) the first draft of a change to an agent that exists
+/// (`first_draft_of_a_change`; a new agent's first draft is never pinned). `None` is the router's own pick.
+pub(super) fn pinned_tier(stage: super::BuildStage, change: bool, choice: &ModelChoice) -> Option<&'static str> {
+    if choice.provider != crate::credentials::ModelProvider::Graphrt {
+        return None;
+    }
+    let tiers = &limits().tiers;
+    let wanted = match stage {
+        super::BuildStage::Repairing => &tiers.repair,
+        super::BuildStage::Drafting if change => &tiers.first_draft_of_a_change,
+        _ => return None,
+    };
+    Some(wanted.trim()).filter(|tier| !tier.is_empty())
+}
 
 /// Whether a call of `stage` is a repair round of the builder on Graphrt Credit (a first draft, a question and the
 /// checks are not). Repairs are small and the model has already written the document once, so two things are asked
-/// of the router for them only: the tier is pinned to [`REPAIR_TIER`] (`x-graphrt-pin-tier`; short messages full of
+/// of the router for them only: the tier is pinned ([`pinned_tier`]) (`x-graphrt-pin-tier`; short messages full of
 /// error text are scored unsure and raised a tier), and the output limit is fitted to the balance
 /// (`x-graphrt-fit-output: balance`, so a small balance is not refused for the hold of the whole limit). The first
 /// draft gets neither: its tier is the router's to pick, and a first draft cut by the balance would be half a

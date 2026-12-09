@@ -140,4 +140,31 @@ mod revision {
             revision.explanation
         );
     }
+
+    /// Round 19's p1: an Indonesian job that asks for an English text got "Checks it runs before the report is made".
+    #[tokio::test]
+    async fn the_line_of_the_checks_follows_the_language_of_the_person_not_of_the_text() {
+        let db = Database::open_in_memory().unwrap();
+        let builder = BuilderModel {
+            model: Arc::new(MockModel::new(vec![MockModel::text(&reply(&with_checks(
+                "Check the answer for phone numbers",
+            )))])),
+            choice: ModelChoice { provider: ModelProvider::Anthropic, name: "claude-haiku-4-5".into() },
+            available_providers: vec!["openai".into(), "anthropic".into()],
+        };
+        let job = "Tiap pagi tolong jawab pertanyaan saya tentang cuaca, narasinya Bahasa Inggris dan singkat";
+        let request = BuildRequest { description: job.into(), ..Default::default() };
+
+        let agent = build_agent_with_model(&db, &builder, request, &|_| {}).await.unwrap();
+
+        let said: String = db
+            .list_builder_messages(&agent.id)
+            .unwrap()
+            .iter()
+            .filter_map(|message| message.explanation.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(said.contains("Cek yang dijalankan sebelum laporan jadi: Check the answer for emails"), "{said}");
+        assert!(!said.contains("Checks it runs"), "{said}");
+    }
 }

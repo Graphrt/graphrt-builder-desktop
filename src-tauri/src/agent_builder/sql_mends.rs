@@ -1,4 +1,4 @@
-//! Two spellings in the SQL of a draft that DuckDB refuses when the step runs, mended without a round.
+//! Three spellings in the SQL of a draft that DuckDB refuses when the step runs, mended without a round.
 //!
 //! Both were written by the model in the real-model retests and stopped the first run of the agent:
 //!
@@ -6,6 +6,9 @@
 //!   expected format is (YYYY-MM-DD)". A month is written with its first day before the cast.
 //! - `list(p.*)`: "No function matches the given name and argument types 'list()'". The row of
 //!   a table is the table's name alone (`list(p)`).
+//! - `'countries': list(p)` in the facts object: over no rows `list` is NULL, not an empty list, and a rule that
+//!   asks for the length of it (`facts.countries | length == 0`, the guard the report guide recommends) stops the run
+//!   with an expression error instead of raising its flag (round 19). The list is written `coalesce(list(p), [])`.
 
 use regex::Regex;
 use serde_json::Value as Json;
@@ -22,7 +25,91 @@ fn mended(sql: &str) -> Option<String> {
     let step1 = month.replace_all(sql, first_day).into_owned();
     let step2 = month_colons.replace_all(&step1, first_day).into_owned();
     let step3 = star.replace_all(&step2, "$1($2)").into_owned();
-    (step3 != sql).then_some(step3)
+    let step4 = coalesce_fact_lists(&step3);
+    (step4 != sql).then_some(step4)
+}
+
+/// `sql` with each list of the facts object (`SELECT { 'key': list(...), ... }`) written `coalesce(list(...), [])`.
+fn coalesce_fact_lists(sql: &str) -> String {
+    let Some(open) =
+        Regex::new(r"(?i)\bselect\s*\{").ok().and_then(|pattern| pattern.find(sql)).map(|found| found.end() - 1)
+    else {
+        return sql.to_owned();
+    };
+    let bytes = sql.as_bytes();
+    // The matching `}` and the top-level commas between, outside quotes.
+    let (mut depth, mut quote, mut close) = (0_i32, None::<u8>, None);
+    let mut starts = vec![open + 1];
+    let mut at = open;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        match quote {
+            Some(mark) => {
+                if byte == mark {
+                    quote = None;
+                }
+            }
+            None => match byte {
+                b'\'' | b'"' => quote = Some(byte),
+                b'{' | b'(' | b'[' => depth += 1,
+                b'}' | b')' | b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(at);
+                        break;
+                    }
+                }
+                b',' if depth == 1 => starts.push(at + 1),
+                _ => {}
+            },
+        }
+        at += 1;
+    }
+    let Some(close) = close else { return sql.to_owned() };
+    let mut out = String::with_capacity(sql.len() + 32);
+    out.push_str(&sql[..=open]);
+    for (index, start) in starts.iter().enumerate() {
+        let end = starts.get(index + 1).map_or(close, |next| next - 1);
+        let entry = &sql[*start..end];
+        out.push_str(&coalesced_entry(entry));
+        if index + 1 < starts.len() {
+            out.push(',');
+        }
+    }
+    out.push_str(&sql[close..]);
+    out
+}
+
+/// One `'key': value` entry of the facts object, its value wrapped when it is a list aggregate.
+fn coalesced_entry(entry: &str) -> String {
+    // The first `:` outside quotes ends the key.
+    let mut quote = None::<char>;
+    let mut colon = None;
+    for (at, character) in entry.char_indices() {
+        match quote {
+            Some(mark) if character == mark => quote = None,
+            Some(_) => {}
+            None if character == '\'' || character == '"' => quote = Some(character),
+            None if character == ':' => {
+                colon = Some(at);
+                break;
+            }
+            None => {}
+        }
+    }
+    let Some(colon) = colon else { return entry.to_owned() };
+    let value = &entry[colon + 1..];
+    let trimmed = value.trim();
+    let lowered = trimmed.to_lowercase();
+    let squeezed: String = lowered.split_whitespace().collect::<Vec<_>>().join(" ");
+    let is_list =
+        ["list(", "array_agg(", "(select list(", "(select array_agg("].iter().any(|head| squeezed.starts_with(head));
+    if !is_list {
+        return entry.to_owned();
+    }
+    let lead = &value[..value.len() - value.trim_start().len()];
+    let tail = &value[value.trim_end().len()..];
+    format!("{}:{lead}coalesce({trimmed}, []){tail}", &entry[..colon])
 }
 
 /// `flow_yaml` with the spellings mended in the SQL of every `duckdb.query` step; returned as it is when
@@ -168,7 +255,7 @@ mod tests {
     fn the_row_of_a_table_is_its_name_not_a_star() {
         assert_eq!(
             mended("SELECT {'rows': list(p.*)} AS value FROM passthrough p").unwrap(),
-            "SELECT {'rows': list(p)} AS value FROM passthrough p"
+            "SELECT {'rows': coalesce(list(p), [])} AS value FROM passthrough p"
         );
         assert_eq!(mended("SELECT list(p) FROM t p"), None);
         assert_eq!(mended("SELECT count(*) FROM t"), None);
@@ -181,5 +268,29 @@ mod tests {
         assert!(out.contains("list(a)") && out.contains("|| '-01'"), "{out}");
         assert_eq!(mend_sql(out.clone()), out);
         assert_eq!(mend_sql("not: [yaml".to_owned()), "not: [yaml");
+    }
+
+    #[test]
+    fn a_list_of_the_facts_object_is_an_empty_list_over_no_rows() {
+        // Round 19's p1: `list(p ORDER BY ...)` is NULL over no rows, and `facts.countries | length == 0` raised an error.
+        let sql = "SELECT {\n  'month': $month,\n  'countries': list(p ORDER BY p.gmv_local DESC),\n  'skus': (SELECT list(k) FROM skus k),\n  'note': 'a, list(x)',\n  'n': count(*)\n} AS facts FROM per_country p";
+        let mended = mended(sql).expect("mended");
+
+        assert!(mended.contains("'countries': coalesce(list(p ORDER BY p.gmv_local DESC), [])"), "{mended}");
+        assert!(mended.contains("'skus': coalesce((SELECT list(k) FROM skus k), [])"), "{mended}");
+        assert!(mended.contains("'month': $month,") && mended.contains("'n': count(*)\n}"), "{mended}");
+        assert!(mended.contains("'note': 'a, list(x)'"), "a text is no list: {mended}");
+        assert!(mended.ends_with("AS facts FROM per_country p"));
+        assert_eq!(mended_again(&mended), None, "a mended list is not wrapped twice");
+    }
+
+    fn mended_again(sql: &str) -> Option<String> {
+        mended(sql)
+    }
+
+    #[test]
+    fn sql_without_a_facts_object_is_left_alone() {
+        assert_eq!(mended("SELECT list(a) AS names FROM t"), None);
+        assert_eq!(mended("SELECT {'a': list(b)"), None, "an object that never closes is not touched");
     }
 }
