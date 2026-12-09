@@ -27,9 +27,10 @@
   dulu sebelum disimpan"), the document has a `human-input` after the checks and before the step that saves (the deck
   fill, a file write) or sends, showing what will be saved (the text, the flags of the checks) with `approve` and `skip`.
   Say it in your opening sentences. The app sends back a draft that asks for approval and has none.
-- A schedule the app cannot save ("the 2nd working day of the month") is never replaced with another one without a
-  word: say in your opening sentences that it is not saved, and that the person can name a fixed date instead; the app
-  tells them the exact words to reply. Do not add steps to work out that date.
+- The app saves the schedule itself, including "the 2nd working day of every month" (`W#2` in the day-of-month field).
+  Never add steps to work out a date. A schedule it cannot save (the 24th working day, the 31st) is never replaced with
+  another one without a word: say in your opening sentences that it is not saved, and that the person can name a fixed
+  date instead; the app tells them the exact words to reply.
 - The app writes `tests/` (a test for `graphrt eval` with the inputs of the agent) and `deploy/README.md` (how to run
   it without the app) next to the workflow of a report, once. Do not write them as steps or files of the document.
 - Extra files of a report. Understand the request and its meaning, whatever its words: when the person wants to see or keep

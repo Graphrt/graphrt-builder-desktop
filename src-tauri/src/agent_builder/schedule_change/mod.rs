@@ -16,6 +16,8 @@ use crate::scheduler;
 use crate::storage::models::{MissedRunPolicy, NewTrigger, Trigger};
 use crate::storage::Database;
 
+/// The most working days a month has: `W#N` goes to 23.
+const MAX_WORKING_DAY: u8 = 23;
 /// The last day of the month a fixed date may be: later dates are skipped by shorter months.
 const LAST_SAFE_DAY: u8 = 28;
 /// Words that make a bare hour ("at 9") a schedule change when the agent has a schedule.
@@ -80,6 +82,10 @@ pub(super) fn requested(text: &str, language: Language) -> Option<Requested> {
             Language::Indonesian => format!("hari kerja ke-{number} setiap bulan pukul {hour:02}:00"),
             _ => format!("on working day {number} of every month at {hour:02}:00"),
         };
+        // The scheduler holds it: `W#N` in the day-of-month field is the Nth Monday-to-Friday day of the month.
+        if (1..=MAX_WORKING_DAY).contains(&number) {
+            return Some(Requested::Cron { cron: format!("0 0 {hour} W#{number} * *"), words });
+        }
         let suggestion = Suggestion { day: number.min(LAST_SAFE_DAY), hour, weekend_possible: true };
         return Some(Requested::Unsupported { words, suggestion });
     }
