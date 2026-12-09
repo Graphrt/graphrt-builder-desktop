@@ -193,6 +193,7 @@ async fn live_put_online_passes_the_choices() {
     assert!(tools.online_features, "this graphrt is older than the chat page and the phone page");
     let report = CompatibilityReport { ready: true, items: Vec::new() };
     let options = |features: OnlineFeatures| DeployOptions {
+        environment: Default::default(),
         provider: DeployProvider::Fly,
         mode: DeployMode::ScaleToZero,
         area: ServerArea::Asia,
@@ -501,6 +502,7 @@ async fn live_online_copy_answers_only_from_the_owners_facts() {
     credentials.set_deploy_secret("account:fly", &token).unwrap();
     let report = CompatibilityReport { ready: true, items: Vec::new() };
     let options = DeployOptions {
+        environment: Default::default(),
         provider: DeployProvider::Fly,
         mode: DeployMode::ScaleToZero,
         area: ServerArea::Asia,
@@ -614,6 +616,7 @@ async fn live_online_copy_answers_only_from_its_knowledge() {
     credentials.set_deploy_secret("account:fly", &token).unwrap();
     let report = CompatibilityReport { ready: true, items: Vec::new() };
     let options = DeployOptions {
+        environment: Default::default(),
         provider: DeployProvider::Fly,
         mode: DeployMode::ScaleToZero,
         area: ServerArea::Asia,
@@ -787,6 +790,7 @@ async fn live_online_copy_fails_over_to_azure_and_gemini_and_writes_with_both() 
     assert!(report.items.iter().all(|item| !["model:fallbacks", "model:azure-openai"].contains(&item.id.as_str())));
 
     let options = DeployOptions {
+        environment: Default::default(),
         provider: DeployProvider::Fly,
         mode: DeployMode::ScaleToZero,
         area: ServerArea::Asia,
@@ -965,6 +969,7 @@ async fn live_online_copy_fails_over_to_gemini_after_openais_tool_call() {
     let report = service.check_compatibility(&agent, &[], false).unwrap();
     assert!(report.ready, "{:?}", report.items);
     let options = DeployOptions {
+        environment: Default::default(),
         provider: DeployProvider::Fly,
         mode: DeployMode::ScaleToZero,
         area: ServerArea::Asia,
@@ -1152,6 +1157,7 @@ async fn live_online_copy_fails_over_to_claude_on_bedrock_after_openais_tool_cal
     assert!(report.ready, "{:?}", report.items);
     assert!(report.items.iter().all(|item| item.id != "model:fallbacks"), "the Bedrock backup goes online");
     let options = DeployOptions {
+        environment: Default::default(),
         provider: DeployProvider::Fly,
         mode: DeployMode::ScaleToZero,
         area: ServerArea::Asia,
@@ -1164,7 +1170,12 @@ async fn live_online_copy_fails_over_to_claude_on_bedrock_after_openais_tool_cal
     let lambda = service
         .deploy(
             &agent.id,
-            DeployOptions { provider: DeployProvider::Aws, region: Some("us-east-1".into()), ..options.clone() },
+            DeployOptions {
+                environment: Default::default(),
+                provider: DeployProvider::Aws,
+                region: Some("us-east-1".into()),
+                ..options.clone()
+            },
             &[],
             &report,
         )

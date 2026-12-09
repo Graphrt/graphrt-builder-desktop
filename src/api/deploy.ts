@@ -5,7 +5,9 @@ import type {
   CompatibilityReport,
   DeployAccount,
   DeployAccountInput,
+  DeployEnvironment,
   DeployEvent,
+  EnvironmentKey,
   DeployedVersion,
   DevicePairing,
   AwsProfile,
@@ -127,8 +129,8 @@ export function applyDeployFix(agentId: string, fix: CompatibilityFix): Promise<
   return useSample() ? sampleDeployBackend.applyDeployFix(agentId, fix) : callBackend('apply_deploy_fix', { agentId, fix })
 }
 
-export function getDeployReview(agentId: string, provider: DeployProvider): Promise<DeployReview> {
-  return useSample() ? sampleDeployBackend.getDeployReview(agentId, provider) : callBackend('get_deploy_review', { agentId, provider })
+export function getDeployReview(agentId: string, provider: DeployProvider, environment?: DeployEnvironment): Promise<DeployReview> {
+  return useSample() ? sampleDeployBackend.getDeployReview(agentId, provider) : callBackend('get_deploy_review', { agentId, provider, environment })
 }
 
 /** Puts the agent online (or updates it). Progress arrives through {@link subscribeToDeployEvents}. */
@@ -140,18 +142,18 @@ export function cancelDeploy(agentId: string): Promise<boolean> {
   return useSample() ? sampleDeployBackend.cancelDeploy() : callBackend('cancel_deploy', { agentId })
 }
 
-export function getAgentDeployment(agentId: string): Promise<DeploymentView | null> {
-  return useSample() ? sampleDeployBackend.getAgentDeployment(agentId) : callBackend('get_agent_deployment', { agentId })
+export function getAgentDeployment(agentId: string, environment?: DeployEnvironment): Promise<DeploymentView | null> {
+  return useSample() ? sampleDeployBackend.getAgentDeployment(agentId, environment) : callBackend('get_agent_deployment', { agentId, environment })
 }
 
 /** Checks the online copy (health) and returns its state. */
-export function refreshAgentDeployment(agentId: string): Promise<DeploymentView | null> {
-  return useSample() ? sampleDeployBackend.refreshAgentDeployment(agentId) : callBackend('refresh_agent_deployment', { agentId })
+export function refreshAgentDeployment(agentId: string, environment?: DeployEnvironment): Promise<DeploymentView | null> {
+  return useSample() ? sampleDeployBackend.refreshAgentDeployment(agentId, environment) : callBackend('refresh_agent_deployment', { agentId, environment })
 }
 
 /** Pause, resume, roll back or take offline; null once offline. */
-export function manageAgentDeployment(agentId: string, action: ManageAction): Promise<DeploymentView | null> {
-  return useSample() ? sampleDeployBackend.manageAgentDeployment(agentId, action) : callBackend('manage_agent_deployment', { agentId, action })
+export function manageAgentDeployment(agentId: string, action: ManageAction, environment?: DeployEnvironment): Promise<DeploymentView | null> {
+  return useSample() ? sampleDeployBackend.manageAgentDeployment(agentId, action, environment) : callBackend('manage_agent_deployment', { agentId, action, environment })
 }
 
 /**
@@ -159,8 +161,27 @@ export function manageAgentDeployment(agentId: string, action: ManageAction): Pr
  *
  * @throws BackendError - with a plain sentence when the provider refused (the old key still works)
  */
-export function rotateDeploymentApiKey(agentId: string): Promise<RotatedApiKey> {
-  return useSample() ? sampleDeployBackend.rotateDeploymentApiKey(agentId) : callBackend('rotate_deployment_api_key', { agentId })
+export function rotateDeploymentApiKey(agentId: string, environment?: DeployEnvironment): Promise<RotatedApiKey> {
+  return useSample() ? sampleDeployBackend.rotateDeploymentApiKey(agentId, environment) : callBackend('rotate_deployment_api_key', { agentId, environment })
+}
+
+/**
+ * "Promote to prod": the agent file that is in dev goes into prod as it is.
+ *
+ * @throws BackendError - `invalid_input` when nothing worked in dev yet
+ */
+export function promoteAgentToProd(agentId: string): Promise<DeployOutcome> {
+  return useSample() ? sampleDeployBackend.promoteAgentToProd(agentId) : callBackend('promote_agent_to_prod', { agentId })
+}
+
+/** The keys the agent needs and where dev and prod each get them from. */
+export function listEnvironmentKeys(agentId: string): Promise<EnvironmentKey[]> {
+  return useSample() ? sampleDeployBackend.listEnvironmentKeys(agentId) : callBackend('list_environment_keys', { agentId })
+}
+
+/** Gives a key a value of its own in dev or prod; a null value takes it away (the team's value is used again). Returns the keys as they are now. */
+export function setEnvironmentKey(agentId: string, environment: DeployEnvironment, envName: string, value: string | null): Promise<EnvironmentKey[]> {
+  return useSample() ? sampleDeployBackend.setEnvironmentKey(agentId, environment, envName, value) : callBackend('set_environment_key', { agentId, environment, envName, value })
 }
 
 /** What "Update" would do for an online agent: the graphrt it moves to and what changes for it. */
@@ -176,8 +197,8 @@ export function updateAgentRuntime(agentId: string): Promise<RuntimeUpdateResult
   return useSample() ? sampleDeployBackend.updateAgentRuntime(agentId) : callBackend('update_agent_runtime', { agentId })
 }
 
-export function listDeployedVersions(agentId: string): Promise<DeployedVersion[]> {
-  return useSample() ? sampleDeployBackend.listDeployedVersions(agentId) : callBackend('list_deployed_versions', { agentId })
+export function listDeployedVersions(agentId: string, environment?: DeployEnvironment): Promise<DeployedVersion[]> {
+  return useSample() ? sampleDeployBackend.listDeployedVersions(agentId, environment) : callBackend('list_deployed_versions', { agentId, environment })
 }
 
 export function listOnlineRuns(limit = 50): Promise<OnlineRuns> {

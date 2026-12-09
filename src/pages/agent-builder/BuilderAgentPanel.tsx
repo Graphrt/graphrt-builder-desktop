@@ -9,6 +9,7 @@ import { joinClassNames } from '@/components/ui'
 import { agentPath, builderAskParam } from '@/routes'
 import { AgentOnlinePanel, RunPlaceBadge } from '@/pages/deploy/AgentOnlinePanel'
 import { useAgentDeployment } from '@/pages/deploy/useAgentDeployment'
+import { StudioEnvironments } from '@/pages/studio/StudioEnvironments'
 import { AgentAbilitiesSection } from './abilities/AgentAbilitiesSection'
 import { AgentIdentityHeader } from './AgentIdentityHeader'
 import { AgentRequirementsList, type BuilderRequirement } from './AgentRequirementsList'
@@ -287,7 +288,7 @@ export function BuilderAgentPanel({
               {onlineView && onlineView.deployment.status !== 'failed' ? `on ${onlineView.providerName}` : messages().builder.startedByHand}
             </span>
           </div>
-          {activeTab === 'steps' && onlineView && <AgentOnlinePanel agentId={agent.id} agentName={agent.name} view={onlineView} onViewChange={deployment.setView} />}
+          {activeTab === 'steps' && onlineView && (getHost().kind === 'web' ? <StudioEnvironments agentId={agent.id} agentName={agent.name} onChange={() => void deployment.reload()} /> : <AgentOnlinePanel agentId={agent.id} agentName={agent.name} view={onlineView} onViewChange={deployment.setView} />)}
           {activeTab === 'steps' && (
             <StepsTabContent
               agentId={agent.id}

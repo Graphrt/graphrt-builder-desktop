@@ -31,7 +31,7 @@ use super::{
 };
 use crate::agent_graph::auto_approve::{can_stop_for_a_person, tools_that_start_asking, SendingTools};
 use crate::error::{AppError, AppResult};
-use crate::storage::deployments::{DeploymentRecord, DeploymentStatus};
+use crate::storage::deployments::{DeployEnvironment, DeploymentRecord, DeploymentStatus};
 use crate::storage::now_rfc3339;
 
 /// The graphrt release whose breaking changes [`upgrade_notices`] knows (graphrt
@@ -322,7 +322,7 @@ impl DeployService {
     /// What the agent file that is online does that a newer graphrt changes. `sending`: the
     /// plugin tools that declare `send` or `pay`.
     fn agent_facts(&self, record: &DeploymentRecord, label: &str, sending: &SendingTools) -> AppResult<AgentFacts> {
-        let workflows = match self.shipped_file(&record.agent_id, label) {
+        let workflows = match self.shipped_file(&record.agent_id, record.environment, label) {
             Some(path) => agent_file::workflows_of(&path)?,
             None => {
                 let mut agent = self.db.get_agent(&record.agent_id)?;
@@ -360,7 +360,7 @@ impl DeployService {
         Ok(RuntimeUpdatePlan {
             notices: upgrade_notices(record.runtime_version.as_deref(), &available, &facts),
             version_label: self.label_after_all(&record)?,
-            made_again: self.shipped_file(agent_id, &label).is_none(),
+            made_again: self.shipped_file(agent_id, DeployEnvironment::Prod, &label).is_none(),
             state,
         })
     }
@@ -438,7 +438,7 @@ impl DeployService {
         let runtime = runtime_of_deploy(image.as_deref(), None, self.deploying_cli_version().as_deref());
         // The new version exists on the provider whatever comes next: its label is never reused.
         self.push_history(&record, &version, &runtime)?;
-        self.keep_shipped_file(agent_id, &version, &agent_file);
+        self.keep_shipped_file(agent_id, DeployEnvironment::Prod, &version, &agent_file);
         let mut answers = Vec::new();
         for attempt in 0..ANSWER_CHECKS {
             if attempt > 0 {

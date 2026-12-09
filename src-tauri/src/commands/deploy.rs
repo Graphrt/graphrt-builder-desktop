@@ -8,6 +8,7 @@ use crate::host::State;
 
 use crate::deploy::cli::ManageAction;
 use crate::deploy::compatibility::{CompatibilityFix, CompatibilityReport, WHATSAPP_CLOUD_PLUGIN};
+use crate::deploy::environments::EnvironmentKey;
 use crate::deploy::google_cloud::{self, ConsolePage, GoogleProject};
 use crate::deploy::online::{OnlineFeatures, OwnServerInstructions};
 use crate::deploy::phone::{DevicePairing, LiveFeatures, OnlineTarget, PairedDevice};
@@ -20,6 +21,7 @@ use crate::deploy::{
 use crate::error::{AppError, AppResult};
 use crate::plugins::requirements::PluginRequirement;
 use crate::state::AppState;
+use crate::storage::deployments::DeployEnvironment;
 use crate::storage::models::Agent;
 
 /// The plugins the agent's online copy needs: its own and its helper agents' (they run in the
@@ -161,10 +163,11 @@ pub fn get_deploy_review(
     state: State<'_, AppState>,
     agent_id: String,
     provider: DeployProvider,
+    environment: Option<DeployEnvironment>,
 ) -> AppResult<DeployReview> {
     let agent = state.db.released_agent(agent_id.trim())?;
     let requirements = plugin_requirements(&state, &agent)?;
-    state.deploy.review(&agent, &requirements, provider)
+    state.deploy.review_in(&agent, &requirements, provider, environment.unwrap_or_default())
 }
 
 /// Puts the agent online, or updates its online copy with the latest version.
@@ -186,8 +189,12 @@ pub fn cancel_deploy(state: State<'_, AppState>, agent_id: String) -> bool {
 }
 
 #[crate::host::command]
-pub fn get_agent_deployment(state: State<'_, AppState>, agent_id: String) -> AppResult<Option<DeploymentView>> {
-    state.deploy.view(agent_id.trim())
+pub fn get_agent_deployment(
+    state: State<'_, AppState>,
+    agent_id: String,
+    environment: Option<DeployEnvironment>,
+) -> AppResult<Option<DeploymentView>> {
+    state.deploy.view_in(agent_id.trim(), environment.unwrap_or_default())
 }
 
 /// Checks the online copy and returns its state.
@@ -195,8 +202,9 @@ pub fn get_agent_deployment(state: State<'_, AppState>, agent_id: String) -> App
 pub async fn refresh_agent_deployment(
     state: State<'_, AppState>,
     agent_id: String,
+    environment: Option<DeployEnvironment>,
 ) -> AppResult<Option<DeploymentView>> {
-    state.deploy.refresh_status(agent_id.trim()).await
+    state.deploy.refresh_status_in(agent_id.trim(), environment.unwrap_or_default()).await
 }
 
 /// Pause, resume, roll back or take offline (`None` once it is offline).
@@ -205,14 +213,55 @@ pub async fn manage_agent_deployment(
     state: State<'_, AppState>,
     agent_id: String,
     action: ManageAction,
+    environment: Option<DeployEnvironment>,
 ) -> AppResult<Option<DeploymentView>> {
-    state.deploy.manage(agent_id.trim(), action).await
+    state.deploy.manage_in(agent_id.trim(), environment.unwrap_or_default(), action).await
 }
 
 /// "Make a new key" (Connection details for developers): the new key, shown once.
 #[crate::host::command]
-pub async fn rotate_deployment_api_key(state: State<'_, AppState>, agent_id: String) -> AppResult<RotatedApiKey> {
-    state.deploy.rotate_api_key(agent_id.trim()).await
+pub async fn rotate_deployment_api_key(
+    state: State<'_, AppState>,
+    agent_id: String,
+    environment: Option<DeployEnvironment>,
+) -> AppResult<RotatedApiKey> {
+    state.deploy.rotate_api_key_in(agent_id.trim(), environment.unwrap_or_default()).await
+}
+
+/// "Promote to prod": the agent file that is in dev goes into prod as it is.
+#[crate::host::command]
+pub async fn promote_agent_to_prod(state: State<'_, AppState>, agent_id: String) -> AppResult<DeployOutcome> {
+    let dev_agent = state.deploy.dev_agent(agent_id.trim())?;
+    let requirements = plugin_requirements(&state, &dev_agent)?;
+    state.deploy.promote(&dev_agent.id, &requirements).await
+}
+
+/// The keys the agent needs and where dev and prod each get them from (no values).
+#[crate::host::command]
+pub fn list_environment_keys(state: State<'_, AppState>, agent_id: String) -> AppResult<Vec<EnvironmentKey>> {
+    let agent = state.db.released_agent(agent_id.trim())?;
+    let requirements = plugin_requirements(&state, &agent)?;
+    state.deploy.environment_keys(&agent, &requirements)
+}
+
+/// Gives a key a value of its own in dev or prod (`None` takes it away: the team's value is used again).
+#[crate::host::command]
+pub fn set_environment_key(
+    state: State<'_, AppState>,
+    agent_id: String,
+    environment: DeployEnvironment,
+    env_name: String,
+    value: Option<String>,
+) -> AppResult<Vec<EnvironmentKey>> {
+    let agent = state.db.released_agent(agent_id.trim())?;
+    let requirements = plugin_requirements(&state, &agent)?;
+    match value {
+        Some(value) => {
+            state.deploy.set_environment_secret(&agent, &requirements, environment, env_name.trim(), &value)?
+        }
+        None => state.deploy.clear_environment_secret(&agent, &requirements, environment, env_name.trim())?,
+    }
+    state.deploy.environment_keys(&agent, &requirements)
 }
 
 /// The plugin tools that declare `send` or `pay`, by plugin name.
@@ -247,8 +296,12 @@ pub async fn update_agent_runtime(state: State<'_, AppState>, agent_id: String) 
 }
 
 #[crate::host::command]
-pub async fn list_deployed_versions(state: State<'_, AppState>, agent_id: String) -> AppResult<Vec<DeployedVersion>> {
-    state.deploy.list_versions(agent_id.trim()).await
+pub async fn list_deployed_versions(
+    state: State<'_, AppState>,
+    agent_id: String,
+    environment: Option<DeployEnvironment>,
+) -> AppResult<Vec<DeployedVersion>> {
+    state.deploy.list_versions_in(agent_id.trim(), environment.unwrap_or_default()).await
 }
 
 /// Runs of every online agent and connected server.

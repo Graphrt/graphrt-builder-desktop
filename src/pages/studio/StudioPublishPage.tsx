@@ -219,7 +219,7 @@ function AccessStep({ context, place, sleeps, review, onPublish, onBack }: Acces
       <div className="flex flex-wrap gap-2">
         {info.canPublish && (
           <Button onClick={onPublish} disabled={blockedReason !== null}>
-            {isUpdate ? t.updateButton : t.publishButton}
+            {isFly ? (isUpdate ? t.updateButton : t.publishButton) : isUpdate ? t.updateToDevButton : t.publishToDevButton}
           </Button>
         )}
         <Button variant="ghost" onClick={onBack}>
@@ -244,7 +244,9 @@ function AccessStep({ context, place, sleeps, review, onPublish, onBack }: Acces
 /** Card 3, "Done": the address, the key (once) and a `curl` to try it. */
 function DoneStep({ agentId, agentName, team, outcome }: { agentId: string; agentName: string; team: string; outcome: DeployOutcome }) {
   const t = useT().studio.publish
-  const tidyAddress = studioApiAddressOf(window.location.origin, team, outcome.view.deployment.deploymentName)
+  const inDev = outcome.view.deployment.environment === 'dev'
+  // Dev keeps its own address: the tidy one belongs to prod.
+  const tidyAddress = inDev ? null : studioApiAddressOf(window.location.origin, team, outcome.view.deployment.deploymentName)
   const functionUrl = (outcome.view.deployment.url ?? '').replace(/\/+$/, '')
   const runsEndpoint = runsEndpointOf(outcome, tidyAddress)
   const { data: flow } = useFlowSummary(agentId)
@@ -255,8 +257,8 @@ function DoneStep({ agentId, agentName, team, outcome }: { agentId: string; agen
           <Icon name="check" size={18} />
         </span>
         <div className="flex flex-col gap-1.5">
-          <h2 className="m-0 text-[20px] font-semibold tracking-[-0.3px] text-ink">{t.doneTitle(agentName)}</h2>
-          <span className="leading-normal text-body">{t.doneBody}</span>
+          <h2 className="m-0 text-[20px] font-semibold tracking-[-0.3px] text-ink">{inDev ? t.doneDevTitle(agentName) : t.doneTitle(agentName)}</h2>
+          <span className="leading-normal text-body">{inDev ? t.doneDevBody : t.doneBody}</span>
         </div>
       </div>
       <Card title={t.address}>
@@ -312,15 +314,15 @@ export function StudioPublishPage() {
   const load = useCallback(async () => {
     setLoadError(null)
     try {
-      const [info, report, view] = await Promise.all([getStudioPublishInfo(agentId), checkDeployCompatibility(agentId), getAgentDeployment(agentId)])
+      const [info, report, view, devView] = await Promise.all([getStudioPublishInfo(agentId), checkDeployCompatibility(agentId), getAgentDeployment(agentId), getAgentDeployment(agentId, 'dev')])
       // The keys card and the chat apps are extra: the wizard works without them.
       const [aws, fly, apps] = await Promise.all([
-        getDeployReview(agentId, 'aws').catch(() => null),
+        getDeployReview(agentId, 'aws', 'dev').catch(() => null),
         info.alwaysOn.available ? getDeployReview(agentId, 'fly').catch(() => null) : Promise.resolve(null),
         info.alwaysOn.available ? getOnlineChatApps(agentId).catch(() => ({ telegram: false, slack: false })) : Promise.resolve({ telegram: false, slack: false }),
       ])
       setChatApps(apps)
-      setContext({ info, report, reviews: { on_demand: aws, always_on: fly }, deployment: view, isUpdate: view !== null && view.deployment.status !== 'failed', chatApps: apps, isChatbot: agentState.data?.kind === 'chatbot' })
+      setContext({ info, report, reviews: { on_demand: aws, always_on: fly }, deployment: view ?? devView, isUpdate: [view, devView].some((copy) => copy !== null && copy.deployment.status !== 'failed'), chatApps: apps, isChatbot: agentState.data?.kind === 'chatbot' })
     } catch (error) {
       showError(error)
     }
@@ -349,6 +351,8 @@ export function StudioPublishPage() {
       cloudPlace: null,
       // The server publishes in its own region whatever is sent; sent for the record.
       region: provider === 'aws' ? info.region : null,
+      // A publish on AWS is tried in dev first. Promoting to prod is a step of its own. Always on has no dev.
+      environment: provider === 'aws' ? 'dev' : undefined,
     })
     if (succeeded) setScreen('done')
   }

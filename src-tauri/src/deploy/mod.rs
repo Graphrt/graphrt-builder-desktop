@@ -26,6 +26,7 @@ pub mod cli;
 pub mod cli_release;
 pub mod compatibility;
 pub mod contract;
+pub mod environments;
 pub mod fixes;
 pub mod google_cloud;
 pub mod http;
@@ -63,7 +64,7 @@ use crate::engine::spending::SpendingLimit;
 use crate::error::{AppError, AppResult};
 use crate::plugins::download::Downloader;
 use crate::plugins::requirements::PluginRequirement;
-use crate::storage::deployments::{DeployMode, DeploymentRecord, DeploymentStatus, OwnServer};
+use crate::storage::deployments::{DeployEnvironment, DeployMode, DeploymentRecord, DeploymentStatus, OwnServer};
 use crate::storage::models::Agent;
 use crate::storage::quality::{Release, SwitchReason};
 use crate::storage::{now_rfc3339, Database};
@@ -546,6 +547,9 @@ pub struct DeployOptions {
     /// AWS: the region (required there, ignored elsewhere).
     #[serde(default)]
     pub region: Option<String>,
+    /// Where it goes: `Dev` to try it, `Prod` for the people who use it (the default).
+    #[serde(default)]
+    pub environment: DeployEnvironment,
 }
 
 /// The agent's online state for the builder.
@@ -813,11 +817,11 @@ impl DeployService {
     }
 
     /// The deployment name of a new deployment of `agent` (with the team prefix in Studio).
-    fn new_deployment_name(&self, agent: &Agent) -> String {
+    fn new_deployment_name(&self, agent: &Agent, environment: DeployEnvironment) -> String {
         let base = deployment_name_for(agent);
         match &self.server {
-            Some(server) => server.deployment_name(&base),
-            None => base,
+            Some(server) => server.deployment_name_ending(&base, environment.name_suffix()),
+            None => format!("{base}{}", environment.name_suffix()),
         }
     }
 
@@ -1278,6 +1282,27 @@ impl DeployService {
 
     /// The keys the online copy needs: the agent's and its helper agents' (they run in the
     /// same online copy and read the same secrets).
+    /// The credential name of the value `env_name` has of its own in `environment`.
+    fn environment_secret_name(agent_id: &str, environment: DeployEnvironment, env_name: &str) -> String {
+        format!("secret:{agent_id}:{}:{}", environment.key(), env_name.to_ascii_lowercase())
+    }
+
+    /// The value `env_name` has of its own in `environment`, if one was set there. Reading
+    /// fails soft: a keychain that cannot be read means "not set", and the deploy then uses the
+    /// team's saved key (or refuses when there is none).
+    fn environment_secret(&self, agent_id: &str, environment: DeployEnvironment, env_name: &str) -> Option<String> {
+        match self.credentials.read_deploy_secret(&Self::environment_secret_name(agent_id, environment, env_name)) {
+            Ok(value) => value.filter(|value| !value.is_empty()),
+            Err(error) => {
+                log::warn!(
+                    "could not read the {} value of {env_name} for agent {agent_id}: {error}",
+                    environment.key()
+                );
+                None
+            }
+        }
+    }
+
     fn keys_for(&self, agent: &Agent, requirements: &[PluginRequirement]) -> AppResult<Vec<KeyToCopy>> {
         let online = self.online_agent(agent)?;
         let mut summary = crate::flow::summarize_flow(&online.flow_yaml)?;
@@ -1524,9 +1549,21 @@ impl DeployService {
         requirements: &[PluginRequirement],
         provider: DeployProvider,
     ) -> AppResult<DeployReview> {
-        let existing = self.db.get_deployment(&agent.id)?;
-        let deployment_name =
-            existing.as_ref().map_or_else(|| self.new_deployment_name(agent), |record| record.deployment_name.clone());
+        self.review_in(agent, requirements, provider, DeployEnvironment::Prod)
+    }
+
+    /// [`Self::review`] for the deployment in `environment`.
+    pub fn review_in(
+        &self,
+        agent: &Agent,
+        requirements: &[PluginRequirement],
+        provider: DeployProvider,
+        environment: DeployEnvironment,
+    ) -> AppResult<DeployReview> {
+        let existing = self.db.get_deployment_in(&agent.id, environment)?;
+        let deployment_name = existing
+            .as_ref()
+            .map_or_else(|| self.new_deployment_name(agent, environment), |record| record.deployment_name.clone());
         let expected_address = existing
             .as_ref()
             .filter(|record| record.provider == provider)
@@ -1821,8 +1858,8 @@ impl DeployService {
             .filter(|image| !image.is_empty()))
     }
 
-    fn save_api_key(&self, agent_id: &str, api_key: &str) -> AppResult<()> {
-        self.credentials.set_deploy_secret(&format!("key:{agent_id}"), api_key)
+    fn save_api_key(&self, agent_id: &str, environment: DeployEnvironment, api_key: &str) -> AppResult<()> {
+        self.credentials.set_deploy_secret(&environment.scoped(&format!("key:{agent_id}")), api_key)
     }
 
     /// Marks a deploy of the agent as running (one at a time); `Conflict` when one already is.
@@ -1892,13 +1929,28 @@ impl DeployService {
         requirements: &[PluginRequirement],
         report: &CompatibilityReport,
     ) -> AppResult<DeployOutcome> {
+        self.deploy_from(agent_id, options, requirements, Some(report), None).await
+    }
+
+    /// [`Self::deploy`], or (with `prebuilt`) puts that agent file online as it is: what is
+    /// promoted from dev to prod is the file that was tried, not one made again. `report` is
+    /// `None` for a promotion: the checklist was passed when the file went to dev.
+    async fn deploy_from(
+        &self,
+        agent_id: &str,
+        options: DeployOptions,
+        requirements: &[PluginRequirement],
+        report: Option<&CompatibilityReport>,
+        prebuilt: Option<OnlineFile>,
+    ) -> AppResult<DeployOutcome> {
+        let environment = options.environment;
         if !self.can_deploy_with(options.provider) {
             return Err(AppError::InvalidInput(format!(
                 "Putting agents online with {} is coming soon",
                 options.provider.display_name()
             )));
         }
-        if !report.ready {
+        if let Some(report) = report.filter(|report| !report.ready) {
             let blockers: Vec<&str> = report
                 .items
                 .iter()
@@ -1910,28 +1962,36 @@ impl DeployService {
                 titles => format!("Fix these first, then put it online: {}.", titles.join(". ")),
             }));
         }
-        let options = DeployOptions {
-            image: checked_image_reference(options.image.as_deref())?,
-            features: options.features.checked()?,
-            ..options
+        let mut features = options.features.checked()?;
+        if environment == DeployEnvironment::Dev {
+            // A trial never answers customers on their own channels.
+            features.whatsapp = false;
+            features.teams = false;
+        }
+        let options = DeployOptions { image: checked_image_reference(options.image.as_deref())?, features, ..options };
+        let agent = match &prebuilt {
+            Some(file) => file.agent.clone(),
+            // Only the release in use goes online, never an unreleased draft.
+            None => self.db.released_agent(agent_id)?,
         };
         // A server image too old for what the agent file carries is refused before anything
         // goes online (it would fail its start and be rolled back).
-        self.refuse_image_too_old(&self.db.released_agent(agent_id)?, options.provider, options.image.as_deref())?;
+        self.refuse_image_too_old(&agent, options.provider, options.image.as_deref())?;
         // Telegram and Slack need a copy that keeps running: said before any token is looked for.
         if options.features.needs_always_on() && options.provider == DeployProvider::Aws {
             return Err(AppError::InvalidInput(CHAT_APPS_NEED_ALWAYS_ON.into()));
         }
         // Before AWS is asked anything: Lambda cannot take the key of an agent's Bedrock models.
         if options.provider == DeployProvider::Aws {
-            let online = self.online_agent(&self.db.released_agent(agent_id)?)?;
+            let online = self.online_agent(&agent)?;
             self.refuse_bedrock_on_lambda(&online, options.provider)?;
         }
         let executable = self.require_cli()?;
-        // Only the release in use goes online, never an unreleased draft.
-        let agent = self.db.released_agent(agent_id)?;
         let keys = self.keys_for(&agent, requirements)?;
-        if let Some(missing) = keys.iter().find(|key| !key.is_saved) {
+        if let Some(missing) = keys
+            .iter()
+            .find(|key| !key.is_saved && self.environment_secret(agent_id, environment, &key.env_name).is_none())
+        {
             return Err(AppError::MissingCredentials(missing.friendly_name.clone()));
         }
         let place = match options.provider {
@@ -1962,8 +2022,12 @@ impl DeployService {
         self.check_same_place(agent_id, &options)?;
         let mut environment_extra = self.provider_environment(options.provider).await?;
         for key in &keys {
-            let value = plan::read_key_value(&self.credentials, key)?
-                .ok_or_else(|| AppError::MissingCredentials(key.friendly_name.clone()))?;
+            // The value this environment has of its own, else the one the team saved.
+            let value = match self.environment_secret(agent_id, environment, &key.env_name) {
+                Some(own) => own,
+                None => plan::read_key_value(&self.credentials, key)?
+                    .ok_or_else(|| AppError::MissingCredentials(key.friendly_name.clone()))?,
+            };
             environment_extra.push((key.env_name.clone(), value));
         }
         let mut keys = keys;
@@ -2004,7 +2068,7 @@ impl DeployService {
         let environment = cli::compose_environment(|name| std::env::var(name).ok(), &environment_extra);
 
         let cancel = self.start_tracking_deploy(agent_id)?;
-        let result = self.run_deploy(&agent, options, &keys, &executable, &environment, cancel).await;
+        let result = self.run_deploy(&agent, options, &keys, &executable, &environment, cancel, prebuilt).await;
         self.stop_tracking_deploy(agent_id);
         if let Err(error) = &result {
             self.forget_refused_token(error).await;
@@ -2018,7 +2082,7 @@ impl DeployService {
     /// # Errors
     /// `Conflict` with a plain sentence when the choice is another place.
     fn check_same_place(&self, agent_id: &str, options: &DeployOptions) -> AppResult<()> {
-        let Some(record) = self.db.get_deployment(agent_id)? else { return Ok(()) };
+        let Some(record) = self.db.get_deployment_in(agent_id, options.environment)? else { return Ok(()) };
         if record.status == DeploymentStatus::Failed && record.deployed_version_label.is_none() {
             return Ok(());
         }
@@ -2057,16 +2121,21 @@ impl DeployService {
         executable: &Path,
         environment: &[(String, String)],
         cancel: Arc<tokio::sync::Notify>,
+        prebuilt: Option<OnlineFile>,
     ) -> AppResult<DeployOutcome> {
+        let target = options.environment;
         // Before anything is written or sent: what cannot go online refuses here.
         self.refuse_what_cannot_go(agent, options.provider)?;
-        let feature_arguments =
-            self.feature_arguments(agent, options.provider, &options.features, self.remembers_online(agent)?)?;
-        let previous = self.db.get_deployment(&agent.id)?;
+        let remembers = match &prebuilt {
+            Some(file) => file.remembers,
+            None => self.remembers_online(agent)?,
+        };
+        let feature_arguments = self.feature_arguments(agent, options.provider, &options.features, remembers)?;
+        let previous = self.db.get_deployment_in(&agent.id, target)?;
         let is_first = previous.as_ref().is_none_or(|record| record.status == DeploymentStatus::Failed);
         // After the highest label ever deployed, not the one serving: after a roll back to v1, v2
         // still exists on the provider, and Lambda never takes a label twice.
-        let history = self.history(&agent.id)?;
+        let history = self.history_in(&agent.id, target)?;
         let version_label = next_version_label(highest_version_label(
             history
                 .iter()
@@ -2075,8 +2144,9 @@ impl DeployService {
         ));
         let mut record = previous.clone().unwrap_or_else(|| DeploymentRecord {
             agent_id: agent.id.clone(),
+            environment: target,
             provider: options.provider,
-            deployment_name: self.new_deployment_name(agent),
+            deployment_name: self.new_deployment_name(agent, target),
             app: None,
             url: None,
             region: None,
@@ -2104,12 +2174,14 @@ impl DeployService {
         // The agent file is made before anything is recorded: when it cannot be made, nothing
         // online changed and no deployment waits in "Deploying".
         let work_dir = crate::scratch::work_folder("graphrt-deploy-")?;
-        let agent_file = self.write_deploy_file(agent, work_dir.path())?;
+        let agent_file = match &prebuilt {
+            Some(file) => file.path.clone(),
+            None => self.write_deploy_file(agent, work_dir.path())?,
+        };
         let agent_file_path = agent_file.clone();
-        // Known before the deploy: nothing after a deploy that worked may fail.
-        let remembers = self.remembers_online(agent)?;
         self.db.save_deployment(&record)?;
-        // Saved before the deploy: a half-made deployment can then still be removed.
+        // Saved before the deploy: a half-made deployment can then still be removed. The place
+        // is the agent's, whichever environment is put online.
         let project = options.cloud_place.as_ref().map(|place| serde_json::json!(place.project));
         self.db.set_agent_setting(&agent.id, DEPLOY_PROJECT_KEY, &project.unwrap_or(serde_json::Value::Null))?;
         let request = DeployRequest {
@@ -2152,7 +2224,7 @@ impl DeployService {
                 });
             if let Some(live_key) = output.api_key_of_failure() {
                 // The key is already live on the provider and cannot be read back: keep it.
-                self.save_api_key(&agent.id, live_key)?;
+                self.save_api_key(&agent.id, target, live_key)?;
                 error = match error {
                     AppError::DeployFailed(mut problem) => {
                         problem.message = failure_with_live_key_message(options.provider, is_first, &problem.message);
@@ -2170,16 +2242,20 @@ impl DeployService {
         };
         // `api_key` is null on every deploy but the first: the saved key stays valid then.
         if let Some(key) = api_key.as_deref() {
-            self.save_api_key(&agent.id, key)?;
+            self.save_api_key(&agent.id, target, key)?;
         }
-        match &options.image {
-            Some(image) => self.db.set_agent_setting(&agent.id, DEPLOY_IMAGE_KEY, &serde_json::json!(image))?,
-            None => self.db.set_agent_setting(&agent.id, DEPLOY_IMAGE_KEY, &serde_json::Value::Null)?,
-        }
-        self.db.set_agent_setting(&agent.id, ONLINE_FEATURES_KEY, &serde_json::to_value(&options.features)?)?;
-        if !options.features.needs_storage() {
-            // The storage with the paired phones is gone: their codes are of no use any more.
-            self.forget_device_codes(&OnlineTarget::Agent { agent_id: agent.id.clone() }, None)?;
+        // The image and the features are the agent's, set by what goes to prod: a trial in dev
+        // never changes what the people who use it get.
+        if target == DeployEnvironment::Prod {
+            match &options.image {
+                Some(image) => self.db.set_agent_setting(&agent.id, DEPLOY_IMAGE_KEY, &serde_json::json!(image))?,
+                None => self.db.set_agent_setting(&agent.id, DEPLOY_IMAGE_KEY, &serde_json::Value::Null)?,
+            }
+            self.db.set_agent_setting(&agent.id, ONLINE_FEATURES_KEY, &serde_json::to_value(&options.features)?)?;
+            if !options.features.needs_storage() {
+                // The storage with the paired phones is gone: their codes are of no use any more.
+                self.forget_device_codes(&OnlineTarget::Agent { agent_id: agent.id.clone() }, None)?;
+            }
         }
         let runtime = runtime_update::runtime_of_deploy(
             image.as_deref(),
@@ -2196,8 +2272,8 @@ impl DeployService {
         record.status_message = None;
         record.status_checked_at = Some(now_rfc3339());
         self.db.save_deployment(&record)?;
-        self.append_history(agent, &version, &runtime)?;
-        self.keep_shipped_file(&agent.id, &version, &agent_file_path);
+        self.append_history(agent, target, &version, &runtime)?;
+        self.keep_shipped_file(&agent.id, target, &version, &agent_file_path);
         let memory_kept = serve.as_ref().and_then(cli::ServeSummary::memory).filter(|_| remembers);
         let memory_unconfirmed = remembers && memory_kept.is_none() && self.cli_abilities().memory.is_known();
         match memory_kept {
@@ -2212,7 +2288,7 @@ impl DeployService {
             _ => {}
         }
         Ok(DeployOutcome {
-            view: self.view(&agent.id)?.ok_or_else(|| AppError::Internal("deployment lost".into()))?,
+            view: self.view_in(&agent.id, target)?.ok_or_else(|| AppError::Internal("deployment lost".into()))?,
             api_key,
             workflow,
             memory_kept,
@@ -2228,7 +2304,12 @@ impl DeployService {
     /// `NotFound` when the agent is not online; `Conflict` while a deploy runs; the CLI's plain
     /// message when the provider refused (the old key then still works).
     pub async fn rotate_api_key(&self, agent_id: &str) -> AppResult<RotatedApiKey> {
-        let record = self.require_deployment(agent_id)?;
+        self.rotate_api_key_in(agent_id, DeployEnvironment::Prod).await
+    }
+
+    /// [`Self::rotate_api_key`] for the deployment in `environment`.
+    pub async fn rotate_api_key_in(&self, agent_id: &str, target: DeployEnvironment) -> AppResult<RotatedApiKey> {
+        let record = self.require_deployment_in(agent_id, target)?;
         let Some(version_label) =
             record.deployed_version_label.clone().filter(|_| record.status != DeploymentStatus::Failed)
         else {
@@ -2245,7 +2326,7 @@ impl DeployService {
             self.online_file(&record, &version_label, work_dir.path())?;
         // Lambda never takes a label twice: the same agent version goes out under the next one.
         let new_label = (record.provider == DeployProvider::Aws).then(|| {
-            let history = self.history(agent_id).unwrap_or_default();
+            let history = self.history_in(agent_id, target).unwrap_or_default();
             next_version_label(highest_version_label(
                 history.iter().map(|entry| entry.label.as_str()).chain(std::iter::once(version_label.as_str())),
             ))
@@ -2303,7 +2384,7 @@ impl DeployService {
                     .unwrap_or_else(|| AppError::Internal("The graphrt tools stopped without saying why".into())))
             }
         };
-        self.save_api_key(agent_id, &api_key)?;
+        self.save_api_key(agent_id, target, &api_key)?;
         // The version went online again with these tools: it runs their graphrt now.
         if let Some(CliEvent::Result { image, .. }) = output.result() {
             let runtime = runtime_update::runtime_of_deploy(
@@ -2311,16 +2392,21 @@ impl DeployService {
                 request.image.as_deref(),
                 self.deploying_cli_version().as_deref(),
             );
-            self.db.set_deployment_runtime(agent_id, runtime.image.as_deref(), runtime.version.as_deref())?;
+            self.db.set_deployment_runtime_in(
+                agent_id,
+                target,
+                runtime.image.as_deref(),
+                runtime.version.as_deref(),
+            )?;
             if let (Some(label), Some(CliEvent::Result { version, .. })) = (&new_label, output.result()) {
-                let mut moved = self.require_deployment(agent_id)?;
+                let mut moved = self.require_deployment_in(agent_id, target)?;
                 moved.deployed_version_label = Some(version.clone());
                 self.db.save_deployment(&moved)?;
-                self.append_history(&agent, label, &runtime)?;
-                self.keep_shipped_file(agent_id, label, &request.agent_file);
+                self.append_history(&agent, target, label, &runtime)?;
+                self.keep_shipped_file(agent_id, target, label, &request.agent_file);
             }
         }
-        let view = self.view(agent_id)?.ok_or_else(|| AppError::Internal("deployment lost".into()))?;
+        let view = self.view_in(agent_id, target)?.ok_or_else(|| AppError::Internal("deployment lost".into()))?;
         // A file made again goes as a deploy would today: say what of the limit stays here.
         let problem = match (problem, rebuilt_note) {
             (Some(problem), Some(note)) => Some(format!("{problem} {note}")),
@@ -2341,14 +2427,15 @@ impl DeployService {
             agent.flow_yaml = self.db.get_agent_version(agent_id, version)?.flow_yaml;
             agent.current_version = version;
         }
-        let kept =
-            self.shipped_file(agent_id, version_label).and_then(|path| match agent_file::file_remembers(&path) {
+        let kept = self.shipped_file(agent_id, record.environment, version_label).and_then(|path| {
+            match agent_file::file_remembers(&path) {
                 Ok(remembers) => Some((path, remembers)),
                 Err(error) => {
                     log::warn!("the kept agent file of {agent_id} {version_label} can't be read ({error}): made again");
                     None
                 }
-            });
+            }
+        });
         match kept {
             Some((path, remembers)) => Ok(OnlineFile { agent, path, remembers, rebuilt_note: None }),
             None => {
@@ -2372,16 +2459,26 @@ impl DeployService {
     }
 
     fn history(&self, agent_id: &str) -> AppResult<Vec<DeployedVersion>> {
+        self.history_in(agent_id, DeployEnvironment::Prod)
+    }
+
+    fn history_in(&self, agent_id: &str, environment: DeployEnvironment) -> AppResult<Vec<DeployedVersion>> {
         Ok(self
             .db
-            .get_agent_setting(agent_id, DEPLOY_HISTORY_KEY)?
+            .get_agent_setting(agent_id, &environment.scoped(DEPLOY_HISTORY_KEY))?
             .map(serde_json::from_value)
             .transpose()?
             .unwrap_or_default())
     }
 
-    fn append_history(&self, agent: &Agent, label: &str, runtime: &runtime_update::Runtime) -> AppResult<()> {
-        let mut history = self.history(&agent.id)?;
+    fn append_history(
+        &self,
+        agent: &Agent,
+        environment: DeployEnvironment,
+        label: &str,
+        runtime: &runtime_update::Runtime,
+    ) -> AppResult<()> {
+        let mut history = self.history_in(&agent.id, environment)?;
         let change_summary = self
             .db
             .get_agent_version(&agent.id, agent.current_version)
@@ -2397,13 +2494,18 @@ impl DeployService {
             runtime_image: runtime.image.clone(),
             runtime_version: runtime.version.clone(),
         });
-        self.db.set_agent_setting(&agent.id, DEPLOY_HISTORY_KEY, &serde_json::to_value(history)?)
+        self.db.set_agent_setting(&agent.id, &environment.scoped(DEPLOY_HISTORY_KEY), &serde_json::to_value(history)?)
     }
 
     // ---- the deployed state ----
 
     pub fn view(&self, agent_id: &str) -> AppResult<Option<DeploymentView>> {
-        let Some(deployment) = self.db.get_deployment(agent_id)? else { return Ok(None) };
+        self.view_in(agent_id, DeployEnvironment::Prod)
+    }
+
+    /// The state of the agent's deployment in `environment`.
+    pub fn view_in(&self, agent_id: &str, environment: DeployEnvironment) -> AppResult<Option<DeploymentView>> {
+        let Some(deployment) = self.db.get_deployment_in(agent_id, environment)? else { return Ok(None) };
         let agent = self.db.get_agent(agent_id)?;
         // "Update the online copy" once another release is in use than the one online.
         let in_use_version = self.db.release_in_use(agent_id)?.map(|release| release.agent_version);
@@ -2420,7 +2522,10 @@ impl DeployService {
                 .filter(|_| deployment.provider == DeployProvider::Fly)
                 .and_then(ServerArea::from_fly_region),
             place: self.cloud_place(&deployment),
-            has_api_key: self.credentials.read_deploy_secret(&format!("key:{agent_id}"))?.is_some(),
+            has_api_key: self
+                .credentials
+                .read_deploy_secret(&environment.scoped(&format!("key:{agent_id}")))?
+                .is_some(),
             features: self.online_features(agent_id)?,
             runtime: self.runtime_state_of(&deployment)?,
             deployment,
@@ -2428,7 +2533,13 @@ impl DeployService {
     }
 
     fn require_deployment(&self, agent_id: &str) -> AppResult<DeploymentRecord> {
-        self.db.get_deployment(agent_id)?.ok_or_else(|| AppError::NotFound("this agent's online copy".into()))
+        self.require_deployment_in(agent_id, DeployEnvironment::Prod)
+    }
+
+    fn require_deployment_in(&self, agent_id: &str, environment: DeployEnvironment) -> AppResult<DeploymentRecord> {
+        self.db
+            .get_deployment_in(agent_id, environment)?
+            .ok_or_else(|| AppError::NotFound("this agent's online copy".into()))
     }
 
     async fn run_manage(&self, record: &DeploymentRecord, action: &ManageAction) -> AppResult<cli::CliOutput> {
@@ -2455,9 +2566,19 @@ impl DeployService {
     /// # Errors
     /// The CLI's plain message when the provider refused.
     pub async fn manage(&self, agent_id: &str, action: ManageAction) -> AppResult<Option<DeploymentView>> {
-        let record = self.require_deployment(agent_id)?;
+        self.manage_in(agent_id, DeployEnvironment::Prod, action).await
+    }
+
+    /// [`Self::manage`] for the deployment in `environment`.
+    pub async fn manage_in(
+        &self,
+        agent_id: &str,
+        environment: DeployEnvironment,
+        action: ManageAction,
+    ) -> AppResult<Option<DeploymentView>> {
+        let record = self.require_deployment_in(agent_id, environment)?;
         if action == ManageAction::Status {
-            return self.refresh_status(agent_id).await;
+            return self.refresh_status_in(agent_id, environment).await;
         }
         let output = self.run_manage(&record, &action).await?;
         if let Some(error) =
@@ -2469,13 +2590,18 @@ impl DeployService {
         output.ensure_success("The change")?;
         match &action {
             ManageAction::Pause => {
-                self.db.set_deployment_status(agent_id, DeploymentStatus::Paused, Some("Paused by you"))?;
+                self.db.set_deployment_status_in(
+                    agent_id,
+                    environment,
+                    DeploymentStatus::Paused,
+                    Some("Paused by you"),
+                )?;
             }
             ManageAction::Resume => {
-                self.db.set_deployment_status(agent_id, DeploymentStatus::Working, None)?;
+                self.db.set_deployment_status_in(agent_id, environment, DeploymentStatus::Working, None)?;
             }
             ManageAction::Rollback { version } => {
-                let history = self.history(agent_id)?;
+                let history = self.history_in(agent_id, environment)?;
                 let mut updated = record.clone();
                 updated.deployed_version_label = Some(version.clone());
                 let entry = history.iter().find(|entry| &entry.label == version);
@@ -2484,26 +2610,37 @@ impl DeployService {
                 updated.runtime_image = entry.and_then(|entry| entry.runtime_image.clone());
                 updated.runtime_version = entry.and_then(|entry| entry.runtime_version.clone());
                 self.db.save_deployment(&updated)?;
-                if let Some(agent_version) = updated.deployed_agent_version {
+                // The release in use follows what prod serves; a trial in dev never moves it.
+                if let (DeployEnvironment::Prod, Some(agent_version)) = (environment, updated.deployed_agent_version) {
                     self.follow_online_version(agent_id, agent_version)?;
                 }
             }
             ManageAction::Remove => {
-                self.db.delete_deployment(agent_id)?;
-                self.forget_shipped_files(agent_id);
-                self.credentials.delete_deploy_secret(&format!("key:{agent_id}"))?;
-                self.db.set_agent_setting(agent_id, DEPLOY_HISTORY_KEY, &serde_json::json!([]))?;
-                self.db.set_agent_setting(agent_id, ONLINE_FEATURES_KEY, &serde_json::Value::Null)?;
-                self.db.set_agent_setting(agent_id, DEPLOY_PROJECT_KEY, &serde_json::Value::Null)?;
-                // A next deploy (maybe with another provider) starts from graphrt's own image.
-                self.db.set_agent_setting(agent_id, DEPLOY_IMAGE_KEY, &serde_json::Value::Null)?;
-                self.forget_device_codes(&OnlineTarget::Agent { agent_id: agent_id.to_owned() }, None)?;
-                log::info!("took agent {agent_id} offline");
+                self.db.delete_deployment_in(agent_id, environment)?;
+                self.forget_shipped_files_in(agent_id, environment);
+                self.credentials.delete_deploy_secret(&environment.scoped(&format!("key:{agent_id}")))?;
+                self.db.set_agent_setting(agent_id, &environment.scoped(DEPLOY_HISTORY_KEY), &serde_json::json!([]))?;
+                let other = match environment {
+                    DeployEnvironment::Dev => DeployEnvironment::Prod,
+                    DeployEnvironment::Prod => DeployEnvironment::Dev,
+                };
+                // The place, image and features are the agent's: they stay while the other
+                // environment is still online.
+                if self.db.get_deployment_in(agent_id, other)?.is_none() {
+                    self.db.set_agent_setting(agent_id, ONLINE_FEATURES_KEY, &serde_json::Value::Null)?;
+                    self.db.set_agent_setting(agent_id, DEPLOY_PROJECT_KEY, &serde_json::Value::Null)?;
+                    // A next deploy (maybe with another provider) starts from graphrt's own image.
+                    self.db.set_agent_setting(agent_id, DEPLOY_IMAGE_KEY, &serde_json::Value::Null)?;
+                }
+                if environment == DeployEnvironment::Prod {
+                    self.forget_device_codes(&OnlineTarget::Agent { agent_id: agent_id.to_owned() }, None)?;
+                }
+                log::info!("took agent {agent_id} offline in {}", environment.key());
                 return Ok(None);
             }
             ManageAction::Status | ManageAction::ListVersions => {}
         }
-        self.view(agent_id)
+        self.view_in(agent_id, environment)
     }
 
     /// After the online copy went back to `agent_version`, the release of that version is the
@@ -2575,8 +2712,17 @@ impl DeployService {
 
     /// Deployed versions, newest first; the CLI's list (when it answers) drops ones it no longer has.
     pub async fn list_versions(&self, agent_id: &str) -> AppResult<Vec<DeployedVersion>> {
-        let record = self.require_deployment(agent_id)?;
-        let mut history = self.history(agent_id)?;
+        self.list_versions_in(agent_id, DeployEnvironment::Prod).await
+    }
+
+    /// [`Self::list_versions`] of the deployment in `environment`.
+    pub async fn list_versions_in(
+        &self,
+        agent_id: &str,
+        environment: DeployEnvironment,
+    ) -> AppResult<Vec<DeployedVersion>> {
+        let record = self.require_deployment_in(agent_id, environment)?;
+        let mut history = self.history_in(agent_id, environment)?;
         if self.installed_cli().is_some() {
             match self.run_manage(&record, &ManageAction::ListVersions).await {
                 Ok(output) if output.exit_success => {
@@ -2600,11 +2746,20 @@ impl DeployService {
     /// Checks the online agent (`GET /healthz`, plus `graphrt deploy status` when the tools are
     /// there) and caches the result. A paused agent stays paused.
     pub async fn refresh_status(&self, agent_id: &str) -> AppResult<Option<DeploymentView>> {
-        let record = self.require_deployment(agent_id)?;
+        self.refresh_status_in(agent_id, DeployEnvironment::Prod).await
+    }
+
+    /// [`Self::refresh_status`] of the deployment in `environment`.
+    pub async fn refresh_status_in(
+        &self,
+        agent_id: &str,
+        environment: DeployEnvironment,
+    ) -> AppResult<Option<DeploymentView>> {
+        let record = self.require_deployment_in(agent_id, environment)?;
         if matches!(record.status, DeploymentStatus::Paused | DeploymentStatus::Deploying | DeploymentStatus::Failed) {
-            return self.view(agent_id);
+            return self.view_in(agent_id, environment);
         }
-        let Some(url) = record.url.clone() else { return self.view(agent_id) };
+        let Some(url) = record.url.clone() else { return self.view_in(agent_id, environment) };
         self.learn_runtime(&record).await;
         // Cloud Run's front end keeps `/healthz` for itself; `graphrt serve` answers `/readyz` too.
         let health_path = if record.provider == DeployProvider::Fly { "healthz" } else { "readyz" };
@@ -2629,8 +2784,8 @@ impl DeployService {
                 None => (DeploymentStatus::NeedsAttention, Some(unreachable)),
             }
         };
-        self.db.set_deployment_status(agent_id, status, message.as_deref())?;
-        self.view(agent_id)
+        self.db.set_deployment_status_in(agent_id, environment, status, message.as_deref())?;
+        self.view_in(agent_id, environment)
     }
 
     // ---- online runs ----
@@ -2725,17 +2880,20 @@ impl DeployService {
 
     /// The folder of the agent files of `agent_id` that went online (`None` for an id that is
     /// no plain name, which never comes from the database).
-    fn shipped_files_of(&self, agent_id: &str) -> Option<PathBuf> {
+    fn shipped_files_of(&self, agent_id: &str, environment: DeployEnvironment) -> Option<PathBuf> {
         let plain = |name: &str| {
             !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
         };
-        plain(agent_id).then(|| self.shipped_dir.join(agent_id))
+        // Prod keeps the folder it always had; dev has its own next to it.
+        plain(agent_id).then(|| self.shipped_dir.join(format!("{agent_id}{}", environment.name_suffix())))
     }
 
     /// Keeps the agent file that went online as `version`, and the files of the few versions
     /// before it. A file that cannot be kept only means a new key makes it again.
-    fn keep_shipped_file(&self, agent_id: &str, version: &str, file: &Path) {
-        let (Some(folder), Some(name)) = (self.shipped_files_of(agent_id), file.file_name()) else { return };
+    fn keep_shipped_file(&self, agent_id: &str, environment: DeployEnvironment, version: &str, file: &Path) {
+        let (Some(folder), Some(name)) = (self.shipped_files_of(agent_id, environment), file.file_name()) else {
+            return;
+        };
         if version.is_empty() || !version.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
             log::warn!("the agent file of {agent_id} is not kept: `{version}` is no plain version label");
             return;
@@ -2760,18 +2918,23 @@ impl DeployService {
     }
 
     /// The agent file that went online as `version` of `agent_id`, when it was kept.
-    fn shipped_file(&self, agent_id: &str, version: &str) -> Option<PathBuf> {
+    fn shipped_file(&self, agent_id: &str, environment: DeployEnvironment, version: &str) -> Option<PathBuf> {
         if version.is_empty() || !version.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
             return None;
         }
-        let folder = self.shipped_files_of(agent_id)?.join(version);
+        let folder = self.shipped_files_of(agent_id, environment)?.join(version);
         ["agent.grt", "agent.yaml"].into_iter().map(|name| folder.join(name)).find(|path| path.is_file())
     }
 
     /// Forgets the agent files of an agent taken offline or deleted (they hold its workflows
     /// and knowledge passages).
     pub fn forget_shipped_files(&self, agent_id: &str) {
-        let Some(folder) = self.shipped_files_of(agent_id) else { return };
+        self.forget_shipped_files_in(agent_id, DeployEnvironment::Prod);
+        self.forget_shipped_files_in(agent_id, DeployEnvironment::Dev);
+    }
+
+    fn forget_shipped_files_in(&self, agent_id: &str, environment: DeployEnvironment) {
+        let Some(folder) = self.shipped_files_of(agent_id, environment) else { return };
         match std::fs::remove_dir_all(&folder) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

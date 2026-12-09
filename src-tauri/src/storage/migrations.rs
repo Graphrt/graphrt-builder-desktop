@@ -419,6 +419,39 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE builder_messages ADD COLUMN attachments_json TEXT;
     "#,
+    // Dev and prod (see `deploy::environments`): an agent has one deployment in each. What was
+    // online before is prod. The table is made again because the key is now (agent, environment).
+    r#"
+    CREATE TABLE deployments_with_environment (
+        agent_id               TEXT NOT NULL REFERENCES agents (id) ON DELETE CASCADE,
+        environment            TEXT NOT NULL DEFAULT 'prod' CHECK (environment IN ('dev', 'prod')),
+        provider               TEXT NOT NULL CHECK (provider IN ('fly', 'google_cloud', 'aws', 'azure', 'kubernetes')),
+        deployment_name        TEXT NOT NULL CHECK (length(deployment_name) > 0),
+        app                    TEXT,
+        url                    TEXT,
+        region                 TEXT,
+        mode                   TEXT NOT NULL CHECK (mode IN ('always_on', 'scale_to_zero')),
+        deployed_version_label TEXT,
+        deployed_agent_version INTEGER,
+        status                 TEXT NOT NULL CHECK (status IN ('deploying', 'working', 'paused', 'needs_attention', 'failed')),
+        status_message         TEXT,
+        status_checked_at      TEXT,
+        created_at             TEXT NOT NULL,
+        updated_at             TEXT NOT NULL,
+        runtime_image          TEXT,
+        runtime_version        TEXT,
+        PRIMARY KEY (agent_id, environment)
+    );
+    INSERT INTO deployments_with_environment (agent_id, environment, provider, deployment_name, app, url, region,
+        mode, deployed_version_label, deployed_agent_version, status, status_message, status_checked_at,
+        created_at, updated_at, runtime_image, runtime_version)
+    SELECT agent_id, 'prod', provider, deployment_name, app, url, region, mode, deployed_version_label,
+        deployed_agent_version, status, status_message, status_checked_at, created_at, updated_at,
+        runtime_image, runtime_version
+    FROM deployments;
+    DROP TABLE deployments;
+    ALTER TABLE deployments_with_environment RENAME TO deployments;
+    "#,
 ];
 
 /// Applies every migration newer than the database's `user_version`.
@@ -529,6 +562,45 @@ mod tests {
             })
             .unwrap();
         assert_eq!((label.as_str(), image, version), ("v2", None, None));
+    }
+
+    #[test]
+    fn what_was_online_before_environments_is_prod_and_dev_can_sit_next_to_it() {
+        let connection = Connection::open_in_memory().unwrap();
+        let before = migration_index("CREATE TABLE deployments_with_environment");
+        for migration in &MIGRATIONS[..before] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", before).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO agents (id, name, kind, description, flow_yaml, status, current_version, created_at, updated_at)
+                 VALUES ('bot', 'Bot', 'chatbot', '', 'f', 'draft', 1, 't', 't');
+                 INSERT INTO deployments (agent_id, provider, deployment_name, mode, deployed_version_label, status,
+                    runtime_version, created_at, updated_at)
+                 VALUES ('bot', 'aws', 'team-bot-1', 'scale_to_zero', 'v4', 'working', '0.9.0', 't', 't');",
+            )
+            .unwrap();
+        apply(&connection).unwrap();
+        let (environment, label, runtime): (String, String, Option<String>) = connection
+            .query_row("SELECT environment, deployed_version_label, runtime_version FROM deployments", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .unwrap();
+        assert_eq!((environment.as_str(), label.as_str(), runtime.as_deref()), ("prod", "v4", Some("0.9.0")));
+        connection
+            .execute(
+                "INSERT INTO deployments (agent_id, environment, provider, deployment_name, mode, status, created_at,
+                    updated_at) VALUES ('bot', 'dev', 'aws', 'team-bot-1-dev', 'scale_to_zero', 'working', 't', 't')",
+                [],
+            )
+            .unwrap();
+        let second_dev = connection.execute(
+            "INSERT INTO deployments (agent_id, environment, provider, deployment_name, mode, status, created_at,
+                updated_at) VALUES ('bot', 'dev', 'aws', 'other', 'scale_to_zero', 'working', 't', 't')",
+            [],
+        );
+        assert!(second_dev.is_err(), "one deployment per environment");
     }
 
     #[test]
