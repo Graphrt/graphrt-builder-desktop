@@ -210,7 +210,14 @@ fn block_layout_note(
 /// is wider than one column), and nearly all of it is words, not numbers or dates.
 fn looks_like_header(row: &[Data], width: usize) -> bool {
     let filled: Vec<&Data> = row.iter().filter(|cell| !matches!(cell, Data::Empty)).collect();
-    let words = filled.iter().filter(|cell| kind_of_cell(cell) == Some(ValueKind::Text)).count();
+    // A header word may read as a yes or no (`No`, the numbering column of a table): round 22 found no header in
+    // the Uplift sheet because of it. A cell that is text and not a number or a date is a word.
+    let words = filled
+        .iter()
+        .filter(|cell| {
+            matches!(cell, Data::String(_)) && matches!(kind_of_cell(cell), Some(ValueKind::Text | ValueKind::Boolean))
+        })
+        .count();
     filled.len() >= width.min(2) && filled.len() * 2 >= width && words > 0 && words * 10 >= filled.len() * 9
 }
 
