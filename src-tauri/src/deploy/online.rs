@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::conversations::channels::chat_apps_online;
 use crate::error::{AppError, AppResult};
 
 /// `agent_settings` key of the features of the agent's online copy ([`OnlineFeatures`]).
@@ -63,18 +64,38 @@ pub struct OnlineFeatures {
     /// People talk to the chatbot in Microsoft Teams (`--channel teams`). The Azure Bot's
     /// three values are copied from the credential store as secrets of the online copy.
     pub teams: bool,
+    /// People talk to the chatbot on Telegram (`--channel telegram`). The bot token is copied
+    /// from the credential store as a secret of the online copy, which then keeps asking Telegram
+    /// for messages: it needs a copy that stays running, so not AWS Lambda.
+    pub telegram: bool,
+    /// People talk to the chatbot in Slack (`--channel slack`, Socket Mode). The bot and app
+    /// tokens are copied as secrets; the online copy keeps its socket open, so it stays running.
+    pub slack: bool,
 }
 
 impl OnlineFeatures {
     /// Whether anything is on.
     pub fn any(&self) -> bool {
-        self.chat || self.phone || self.notifications || self.answer_when_time_runs_out || self.whatsapp || self.teams
+        self.chat
+            || self.phone
+            || self.notifications
+            || self.answer_when_time_runs_out
+            || self.whatsapp
+            || self.teams
+            || self.telegram
+            || self.slack
+    }
+
+    /// Whether a channel is on that only works while the online copy keeps running: Telegram
+    /// asks for messages and Slack keeps a socket open, so neither can wait for a request.
+    pub fn needs_always_on(&self) -> bool {
+        self.telegram || self.slack
     }
 
     /// Whether the online copy keeps paired phones and notification sign-ups, which needs a
     /// small storage volume with the provider (billed by the provider).
     pub fn needs_storage(&self) -> bool {
-        self.phone || self.notifications || self.whatsapp || self.teams
+        self.phone || self.notifications || self.whatsapp || self.teams || self.telegram || self.slack
     }
 
     /// The choices as they are saved and deployed: the website as an origin, options of a
@@ -109,6 +130,8 @@ impl OnlineFeatures {
             answer_when_time_runs_out: self.answer_when_time_runs_out,
             whatsapp: self.whatsapp,
             teams: self.teams,
+            telegram: self.telegram,
+            slack: self.slack,
         })
     }
 
@@ -147,6 +170,12 @@ impl OnlineFeatures {
         }
         if self.teams {
             arguments.extend(["--channel".to_owned(), "teams".to_owned()]);
+        }
+        if self.telegram {
+            arguments.extend(["--channel".to_owned(), "telegram".to_owned()]);
+        }
+        if self.slack {
+            arguments.extend(["--channel".to_owned(), "slack".to_owned()]);
         }
         if !self.needs_storage() {
             arguments.push("--drop-store".to_owned());
@@ -363,17 +392,30 @@ pub fn own_server_instructions(
             lines.push(format!("  -e {name}=<from the Teams step> \\"));
         }
     }
+    if features.telegram {
+        lines.push(format!("  -e {}=<the bot token from BotFather> \\", chat_apps_online::TELEGRAM_ENV));
+    }
+    if features.slack {
+        for name in chat_apps_online::SLACK_ENV_NAMES {
+            lines.push(format!("  -e {name}=<from your Slack app> \\"));
+        }
+    }
     let needs_newer = features.any();
     let image = if needs_newer {
         format!("  {GRAPHRT_IMAGE}:{}", image_tag_with_online_features(crate::deploy::cli_release::GRAPHRT_CLI_VERSION))
     } else {
         GRAPHRT_IMAGE.to_owned()
     };
-    let mut flags: Vec<String> = [("whatsapp", features.whatsapp), ("teams", features.teams)]
-        .iter()
-        .filter(|(_, on)| *on)
-        .map(|(kind, _)| format!(" --channel {kind}={file_name}"))
-        .collect();
+    let mut flags: Vec<String> = [
+        ("whatsapp", features.whatsapp),
+        ("teams", features.teams),
+        ("telegram", features.telegram),
+        ("slack", features.slack),
+    ]
+    .iter()
+    .filter(|(_, on)| *on)
+    .map(|(kind, _)| format!(" --channel {kind}={file_name}"))
+    .collect();
     flags.extend(bundle_env_credentials.iter().map(|name| format!(" --bundle-env-allow-credential {name}")));
     lines.push(if flags.is_empty() {
         image
@@ -438,6 +480,8 @@ mod tests {
             answer_when_time_runs_out: true,
             whatsapp: false,
             teams: false,
+            telegram: false,
+            slack: false,
         }
     }
 

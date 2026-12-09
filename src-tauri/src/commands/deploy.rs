@@ -69,6 +69,18 @@ pub async fn connect_deploy_account(
     state.deploy.connect_account(&account).await
 }
 
+/// Graphrt Studio: connects the team's Fly.io account (the access key is checked with Fly.io and kept
+/// sealed on the server, never sent back). `org` is the organization to make apps in, empty for the
+/// personal one.
+#[crate::host::command]
+pub async fn connect_fly_account(
+    state: State<'_, AppState>,
+    access_token: String,
+    org: Option<String>,
+) -> AppResult<DeployAccount> {
+    state.deploy.connect_fly(&access_token, org.as_deref()).await
+}
+
 /// Forgets an online account (a Google sign in is also revoked at Google).
 #[crate::host::command]
 pub async fn disconnect_deploy_account(state: State<'_, AppState>, provider: DeployProvider) -> AppResult<()> {

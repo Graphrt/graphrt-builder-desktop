@@ -222,6 +222,11 @@ pub const LAMBDA_NEEDS_STORE: &str = "Following the agent from your phone, notif
 pub const WHATSAPP_NEEDS_NEWER_TOOLS: &str = "Answering customers on WhatsApp Business online needs newer graphrt \
      tools than this version of the app can download. It comes with an app update. Turn WhatsApp Business off to put \
      the agent online now.";
+/// Why Telegram and Slack cannot go to AWS Lambda: they need a copy that keeps running.
+pub const CHAT_APPS_NEED_ALWAYS_ON: &str = "Telegram and Slack need a copy that keeps running, and AWS Lambda only \
+     wakes up for a request and stops after 15 minutes. Put this agent online on Fly.io to answer on them.";
+/// Settings key of the Fly.io organization agents are put online in (absent: the personal one).
+const FLY_ORG_SETTING_KEY: &str = "deploy_fly_org";
 /// Settings key prefix of an account's non-secret summary.
 const ACCOUNT_SUMMARY_SETTING_PREFIX: &str = "deploy_account_summary:";
 const CLI_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -696,6 +701,24 @@ impl std::fmt::Debug for DeployService {
     }
 }
 
+/// A Fly.io organization slug: lowercase letters, digits and dashes, at most 63 characters.
+///
+/// # Errors
+/// `InvalidInput` with a plain sentence for anything else.
+pub(crate) fn checked_fly_org(org: Option<&str>) -> AppResult<Option<String>> {
+    let Some(org) = org.map(str::trim).filter(|org| !org.is_empty()) else { return Ok(None) };
+    let valid = org.len() <= 63
+        && !org.starts_with('-')
+        && org.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    if valid {
+        Ok(Some(org.to_owned()))
+    } else {
+        Err(AppError::InvalidInput(
+            "The organization name looks wrong. Use the short name from your Fly.io address, like acme-team".into(),
+        ))
+    }
+}
+
 /// `menu-questions-chatbot-1a2b3c`: lowercase letters, digits and dashes, at most 48 characters.
 /// Largest agent file graphrt tools that predate large agents ship: the file travels
 /// inside the Machine's configuration. Newer tools upload larger agents onto a Fly volume
@@ -1055,6 +1078,40 @@ impl DeployService {
             .into_iter()
             .find(|account| account.provider == checked.provider)
             .ok_or_else(|| AppError::Internal("the account was not saved".into()))
+    }
+
+    /// Connects the team's Fly.io account for agents that stay running (Graphrt Studio): the
+    /// access key is checked with Fly.io and kept in the credential store, and `org` is the
+    /// organization the apps are made in (empty: the personal one).
+    ///
+    /// # Errors
+    /// `InvalidInput` with a plain sentence when the key or the organization cannot be used.
+    pub async fn connect_fly(&self, access_token: &str, org: Option<&str>) -> AppResult<DeployAccount> {
+        let org = checked_fly_org(org)?;
+        let account = self.connect_account(&DeployAccountInput::Fly { access_token: access_token.to_owned() }).await?;
+        match &org {
+            Some(org) => self.db.set_setting(FLY_ORG_SETTING_KEY, org)?,
+            None => {
+                self.db.lock()?.execute("DELETE FROM settings WHERE key = ?1", [FLY_ORG_SETTING_KEY]).map(|_| ())?
+            }
+        }
+        Ok(account)
+    }
+
+    /// The Fly.io organization new apps are made in; `None` is graphrt's default, the personal one.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn fly_org(&self) -> AppResult<Option<String>> {
+        self.db.get_setting(FLY_ORG_SETTING_KEY)
+    }
+
+    /// The Fly.io account as people see it: whether a key is saved, and its organization.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn fly_account(&self) -> AppResult<Option<(String, Option<String>)>> {
+        Ok(self.account_summary(DeployProvider::Fly)?.map(|summary| (summary, self.fly_org().ok().flatten())))
     }
 
     fn save_account(&self, checked: &providers::CheckedAccount) -> AppResult<()> {
@@ -1648,13 +1705,18 @@ impl DeployService {
         features: &OnlineFeatures,
         remembers: bool,
     ) -> AppResult<Vec<String>> {
-        let Some(server) = self.server.as_ref().filter(|_| provider == DeployProvider::Aws) else {
+        let Some(server) =
+            self.server.as_ref().filter(|_| matches!(provider, DeployProvider::Aws | DeployProvider::Fly))
+        else {
             return self.chosen_feature_arguments(agent, provider, features, remembers);
         };
         // Studio: runs made through the API are always kept, so Runs lists them.
         let features = OnlineFeatures { phone: true, ..features.clone() };
         let mut arguments = self.chosen_feature_arguments(agent, provider, &features, remembers)?;
-        arguments.extend(server.extra_arguments());
+        if provider == DeployProvider::Aws {
+            // The role of the team's functions only exists on AWS.
+            arguments.extend(server.extra_arguments());
+        }
         Ok(arguments)
     }
 
@@ -1670,7 +1732,10 @@ impl DeployService {
         if !has_store && features.needs_storage() {
             return Err(AppError::InvalidInput(LAMBDA_NEEDS_STORE.into()));
         }
-        if (features.whatsapp || features.teams) && !self.cli_knows_channels() {
+        if features.needs_always_on() && provider == DeployProvider::Aws {
+            return Err(AppError::InvalidInput(CHAT_APPS_NEED_ALWAYS_ON.into()));
+        }
+        if (features.whatsapp || features.teams || features.telegram || features.slack) && !self.cli_knows_channels() {
             return Err(AppError::InvalidInput(WHATSAPP_NEEDS_NEWER_TOOLS.into()));
         }
         if self.cli_knows_online_features() {
@@ -1853,6 +1918,10 @@ impl DeployService {
         // A server image too old for what the agent file carries is refused before anything
         // goes online (it would fail its start and be rolled back).
         self.refuse_image_too_old(&self.db.released_agent(agent_id)?, options.provider, options.image.as_deref())?;
+        // Telegram and Slack need a copy that keeps running: said before any token is looked for.
+        if options.features.needs_always_on() && options.provider == DeployProvider::Aws {
+            return Err(AppError::InvalidInput(CHAT_APPS_NEED_ALWAYS_ON.into()));
+        }
         // Before AWS is asked anything: Lambda cannot take the key of an agent's Bedrock models.
         if options.provider == DeployProvider::Aws {
             let online = self.online_agent(&self.db.released_agent(agent_id)?)?;
@@ -1883,7 +1952,12 @@ impl DeployService {
             _ => None,
         };
         // Lambda only scales to zero: nothing runs (or is billed) while idle.
-        let mode = if options.provider == DeployProvider::Aws { DeployMode::ScaleToZero } else { options.mode };
+        let mode = match options.provider {
+            DeployProvider::Aws => DeployMode::ScaleToZero,
+            // Telegram asks for messages and Slack keeps a socket open: a copy that sleeps misses them.
+            _ if options.features.needs_always_on() => DeployMode::AlwaysOn,
+            _ => options.mode,
+        };
         let options = DeployOptions { cloud_place: place, region, mode, ..options };
         self.check_same_place(agent_id, &options)?;
         let mut environment_extra = self.provider_environment(options.provider).await?;
@@ -1907,6 +1981,24 @@ impl DeployService {
             for (env_name, credential_name, value) in secrets {
                 keys.push(KeyToCopy::channel_secret(env_name, &credential_name));
                 environment_extra.push((env_name.to_owned(), value));
+            }
+        }
+        if options.features.telegram || options.features.slack {
+            // The bot and app tokens become secrets of the online copy too.
+            let secrets = crate::conversations::channels::chat_apps_online::deploy_secrets(
+                &self.credentials,
+                agent_id,
+                options.features.telegram,
+                options.features.slack,
+            )?;
+            for secret in secrets {
+                keys.push(KeyToCopy::named_channel_secret(
+                    secret.env_name,
+                    &secret.credential_name,
+                    secret.friendly_name,
+                    secret.purpose,
+                ));
+                environment_extra.push((secret.env_name.to_owned(), secret.value));
             }
         }
         let environment = cli::compose_environment(|name| std::env::var(name).ok(), &environment_extra);
@@ -2027,7 +2119,7 @@ impl DeployService {
             region: record.region.clone(),
             project: options.cloud_place.as_ref().map(|place| place.project.clone()),
             mode: options.mode,
-            org: None,
+            org: if options.provider == DeployProvider::Fly { self.fly_org()? } else { None },
             secret_names: keys.iter().map(|key| key.env_name.clone()).collect(),
             image: options.image.clone(),
             rotate_api_key: false,
@@ -2165,7 +2257,7 @@ impl DeployService {
             region: record.region.clone(),
             project: place.as_ref().map(|place| place.project.clone()),
             mode: record.mode,
-            org: None,
+            org: if record.provider == DeployProvider::Fly { self.fly_org()? } else { None },
             secret_names: Vec::new(),
             image: self.deploy_image(agent_id)?,
             rotate_api_key: true,
