@@ -195,6 +195,7 @@ mod unused_tables;
 mod value_reads;
 mod waivers;
 mod whole_response;
+mod workbook_digests;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -1483,6 +1484,13 @@ async fn draft_keeping_last(
         let flow_yaml = input_files::mend_sheet_inputs(flow_yaml, files);
         let flow_yaml = block_queries::set_header_rows(flow_yaml, files);
         let flow_yaml = block_queries::add_block_queries(flow_yaml, files);
+        // The tabs of the workbooks the narrative does not read yet are given to it and to the check of its numbers.
+        let (flow_yaml, digests) = workbook_digests::add(flow_yaml, files);
+        if let Some(note) = workbook_digests::note(&digests, language) {
+            if !stuck_notes.contains(&note) {
+                stuck_notes.push(note);
+            }
+        }
         // The check for emails and phone numbers before a model reads the person's cells is always the same.
         let flow_yaml = block_checks::add_personal_data_checks(flow_yaml);
         // Files that hold personal data: the model steps get graphrt's `pii_guard`, and `pii-mask` where it fits.
