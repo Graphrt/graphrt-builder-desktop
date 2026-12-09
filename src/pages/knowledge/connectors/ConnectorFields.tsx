@@ -4,6 +4,7 @@ import type { ConnectorSignInSetup, OAuthProvider } from '@/api/knowledgeTypes'
 import { joinClassNames, Select } from '@/components/ui'
 import { toError } from '@/lib/errors'
 import { useT } from '@/i18n'
+import { getHost } from '@/host'
 import { compactButtonClassNames, fieldControlClassNames, LabeledField } from '../FormControls'
 import type { ApiAuthType, ApiPagination, ConnectorDraft, ScheduleMode, WebsiteMode } from './connectorDraft'
 
@@ -214,7 +215,7 @@ function BrowserSignIn({ provider, draft, update }: { provider: OAuthProvider; d
       {needsOwnClient && (
         <>
           <span className="text-[13px] font-medium">{t.ownClientTitle}</span>
-          <Note>{t.ownClientHint(setup.redirectUri)}</Note>
+          <Note>{getHost().kind === 'web' ? t.ownClientHintWeb(setup.redirectUri) : t.ownClientHint(setup.redirectUri)}</Note>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <LabeledField label={t.clientId}>
               <input type="text" value={clientId} onChange={(event) => setClientId(event.target.value)} className={inputClassNames} />

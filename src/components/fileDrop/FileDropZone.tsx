@@ -23,6 +23,8 @@ export interface FileDropZoneProps {
   disabled?: boolean
   /** Smaller padding for zones inside forms. */
   compact?: boolean
+  /** Studio: dropped files go up in pieces that continue after a lost connection. */
+  resumableUploads?: boolean
   /** Lets the zone take pasted text (the Knowledge page takes links). */
   onPaste?: ClipboardEventHandler<HTMLDivElement>
   className?: string
@@ -72,12 +74,13 @@ export function FileDropZone({
   hint,
   disabled = false,
   compact = false,
+  resumableUploads = false,
   onPaste,
   className,
   children,
 }: FileDropZoneProps) {
   const hintId = useId()
-  const { zoneRef, dragState, rejection, clearRejection, browserDropHandlers } = useFileDropZone({ accept, multiple, onDrop, disabled })
+  const { zoneRef, dragState, rejection, clearRejection, browserDropHandlers } = useFileDropZone({ accept, multiple, onDrop, disabled, resumable: resumableUploads })
   const t = useT().shell.fileDrop
   const statusText = rejection ?? (dragState === 'accepting' ? t.dropToAdd : '')
 

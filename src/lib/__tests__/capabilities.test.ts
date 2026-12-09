@@ -12,9 +12,9 @@ describe('capabilities', () => {
     expect(capabilityTabs().map((tab) => tab.path)).toEqual([routePaths.plugins, routePaths.skills, routePaths.knowledge, '/connections/models'])
   })
 
-  it('has no Knowledge tab in Studio, which has no knowledge bases yet', () => {
+  it('has the Knowledge tab in Studio too, which keeps the team\'s knowledge on its server', () => {
     setHostKindForTests('web')
-    expect(capabilityTabs().map((tab) => tab.key)).toEqual(['plugins', 'skills', 'connections'])
+    expect(capabilityTabs().map((tab) => tab.key)).toEqual(['plugins', 'skills', 'knowledge', 'connections'])
   })
 
   it('opens Plugins at first and the last tab used after that', () => {
@@ -23,8 +23,8 @@ describe('capabilities', () => {
     expect(capabilityLandingPath()).toBe('/connections/models')
     rememberCapability('knowledge')
     setHostKindForTests('web')
-    // Studio has no Knowledge tab, so the first tab opens instead of a page it does not have.
-    expect(capabilityLandingPath()).toBe(routePaths.plugins)
+    // Studio has the Knowledge tab, so the page last used opens there as well.
+    expect(capabilityLandingPath()).toBe(routePaths.knowledge)
   })
 
   it('knows which sidebar items belong to the area', () => {

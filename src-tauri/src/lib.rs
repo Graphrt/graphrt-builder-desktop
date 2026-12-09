@@ -308,6 +308,8 @@ macro_rules! for_each_command {
             commands::knowledge::sync_knowledge_source,
             commands::knowledge::knowledge_connector_sign_in_setup,
             commands::knowledge::sign_in_knowledge_connector,
+            commands::knowledge::start_knowledge_connector_web_sign_in,
+            commands::knowledge::wait_knowledge_connector_web_sign_in,
             commands::knowledge::list_knowledge_documents,
             commands::knowledge::list_knowledge_chunks,
             commands::knowledge::preview_knowledge_retrieval,

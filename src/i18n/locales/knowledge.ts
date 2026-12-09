@@ -91,6 +91,10 @@ export const knowledge = defineMessages(
     testQuestionPlaceholder: 'What would a customer ask?',
     nothingAnswers: 'Nothing in this knowledge base answers that yet',
     dropHint: 'PDF, Word, Excel, CSV, Markdown, text and more',
+    uploadedFilesName: 'Uploaded files',
+    uploadingFile: (fileName: string, fileNumber: number, fileCount: number, percent: number) =>
+      fileCount > 1 ? `Uploading ${fileName} (${fileNumber} of ${fileCount}), ${percent}%` : `Uploading ${fileName}, ${percent}%`,
+    uploadKeepOpen: 'Keep this page open. If the connection drops, choose the same files again and the upload continues where it stopped.',
     // en:end
   },
   {
@@ -182,6 +186,10 @@ export const knowledge = defineMessages(
     testQuestionPlaceholder: 'Apa yang biasanya ditanyakan pelanggan?',
     nothingAnswers: 'Belum ada isi basis pengetahuan ini yang menjawab pertanyaan itu',
     dropHint: 'PDF, Word, Excel, CSV, Markdown, teks, dan lainnya',
+    uploadedFilesName: 'File yang diunggah',
+    uploadingFile: (fileName, fileNumber, fileCount, percent) =>
+      fileCount > 1 ? `Mengunggah ${fileName} (${fileNumber} dari ${fileCount}), ${percent}%` : `Mengunggah ${fileName}, ${percent}%`,
+    uploadKeepOpen: 'Biarkan halaman ini terbuka. Kalau koneksi putus, pilih file yang sama lagi dan unggahan lanjut dari bagian yang terhenti.',
     // id:end
   },
 )
