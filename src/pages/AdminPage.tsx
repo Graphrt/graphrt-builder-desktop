@@ -5,6 +5,7 @@ import { adminTabPath, adminTabs, routePaths, type AdminTab } from '@/routes'
 import { useT } from '@/i18n'
 import { AdminTabBar } from './admin/AdminParts'
 import { AuditTab } from './admin/AuditTab'
+import { ChangesCard } from './admin/ChangesCard'
 import { MembersTab } from './admin/MembersTab'
 import { OverviewTab } from './admin/OverviewTab'
 
@@ -36,7 +37,12 @@ export function AdminTabPage() {
         {access.status === 'loading' && <p className="m-0 text-muted">{t.loading}</p>}
         {access.status === 'owner' && adminTab === 'overview' && <OverviewTab />}
         {access.status === 'owner' && adminTab === 'members' && <MembersTab />}
-        {access.status === 'owner' && adminTab === 'audit' && <AuditTab />}
+        {access.status === 'owner' && adminTab === 'audit' && (
+          <>
+            <AuditTab />
+            <ChangesCard />
+          </>
+        )}
       </PageFrame>
     </AppShell>
   )
