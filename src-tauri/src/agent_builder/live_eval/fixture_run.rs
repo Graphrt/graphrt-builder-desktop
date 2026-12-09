@@ -629,6 +629,11 @@ async fn the_round_24_agent_is_repaired_by_the_build_and_runs_to_the_deck() {
     crate::plugins::active::publish_catalog(None);
     assert!(mock.requests().len() >= 2, "the first reply was sent back");
     assert!(!agent.flow_yaml.contains("countries.split("), "the repaired rule is kept");
+    // The tabs of the workbooks the text could not quote in round 24 are read by it now, behind the personal data check.
+    for tab in ["New Vs Existing tab:", "Uplift tab:", "Segment Summary Collab tab:", "Uplift Summary tab:"] {
+        assert!(agent.flow_yaml.contains(tab), "the narrative reads {tab}");
+    }
+    assert!(agent.flow_yaml.contains("_personal_data_check"), "a check for emails and phones stands before the model");
 
     // The repaired agent runs to the deck (a scripted model for the narrative, the rates the person gave).
     let credentials = Arc::new(CredentialStore::in_memory());
@@ -664,5 +669,139 @@ async fn the_round_24_agent_is_repaired_by_the_build_and_runs_to_the_deck() {
     eprintln!("R24-RUN status {} error {:?}", outcome.status, outcome.error);
     assert_eq!(outcome.status, "succeeded", "{:?} {:?}", outcome.error, outcome.questions);
     assert!(outcome.outputs["deck"].to_string().contains(".pptx"), "{}", outcome.outputs);
+    crate::plugins::active::publish(None);
+}
+
+/// A workbook of one tab, written by hand (a zip of five small files), with `rows` as text cells.
+fn tiny_workbook(path: &std::path::Path, sheet: &str, rows: &[&[&str]]) {
+    use std::io::Write;
+    let file = std::fs::File::create(path).unwrap();
+    let mut zip = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default();
+    let mut put = |name: &str, text: &str| {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    };
+    put(
+        "[Content_Types].xml",
+        r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#,
+    );
+    put(
+        "_rels/.rels",
+        r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+    );
+    put(
+        "xl/workbook.xml",
+        &format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="{sheet}" sheetId="1" r:id="rId1"/></sheets></workbook>"#
+        ),
+    );
+    put(
+        "xl/_rels/workbook.xml.rels",
+        r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+    );
+    let body: String = rows
+        .iter()
+        .enumerate()
+        .map(|(row, cells)| {
+            let cells: String = cells
+                .iter()
+                .enumerate()
+                .map(|(column, text)| {
+                    let letter = char::from(b'A' + u8::try_from(column).unwrap());
+                    format!(r#"<c r="{letter}{}" t="inlineStr"><is><t>{text}</t></is></c>"#, row + 1)
+                })
+                .collect();
+            format!(r#"<row r="{}">{cells}</row>"#, row + 1)
+        })
+        .collect();
+    put(
+        "xl/worksheets/sheet1.xml",
+        &format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{body}</sheetData></worksheet>"#
+        ),
+    );
+    zip.finish().unwrap();
+}
+
+/// A tab of a workbook that holds an email and a phone number is stopped by the check the app puts before the model
+/// that reads it: the run fails there, naming the types and never the values, and the model is not called.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tab_with_an_email_and_a_phone_number_does_not_reach_the_model() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let plugins = ["excel-csv"];
+    let (Some(_), true) =
+        (data_dir_if_set(), plugins.iter().all(|name| plugin_folder(name).join("graphrt-plugin.json").is_file()))
+    else {
+        eprintln!("the dataset or the excel-csv plugin is not on this computer: skipped");
+        return;
+    };
+    if std::process::Command::new("node").arg("--version").output().is_err() {
+        eprintln!("node is not installed here: skipped");
+        return;
+    }
+    let rig = crate::plugins::tests::Fixture::new();
+    rig.service.link_project_plugin(&plugin_folder("excel-csv")).await.unwrap();
+    rig.service.activate();
+    let folder = tempfile::tempdir().unwrap();
+    let workbook = folder.path().join("contacts.xlsx");
+    tiny_workbook(
+        &workbook,
+        "Contacts",
+        &[&["Name", "Email", "Phone", "Sales"], &["Budi", "budi@example.test", "+62 812-5550-1234", "120"]],
+    );
+    let flow = r#"version: "1"
+name: contacts
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: contacts, type: file, required: true, label: Contacts workbook }
+    - id: read_contacts
+      type: excel-csv.read
+      input: "uploads/{{#start.contacts#}}"
+      sheet: Contacts
+    - id: write
+      type: llm
+      model: { provider: openai, name: gpt-4o-mini }
+      prompt_template:
+        - { role: user, text: "Contacts:\n{{#read_contacts.data.rows#}}" }
+    - id: end
+      type: end
+      outputs:
+        - { variable: text, value_selector: [write, text] }
+  edges:
+    - { source: start, target: read_contacts }
+    - { source: read_contacts, target: write }
+    - { source: write, target: end }
+"#;
+    let flow = super::super::block_checks::add_personal_data_checks(flow.to_owned());
+    assert!(flow.contains("read_contacts_personal_data_check"), "the app puts the check in: {flow}");
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let credentials = Arc::new(CredentialStore::in_memory());
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, "sk-test").unwrap();
+    let model = Arc::new(MockModel::new(Vec::new()));
+    let files = tempfile::tempdir().unwrap();
+    let runs = RunManager::new(db.clone(), credentials, Arc::new(Quiet))
+        .with_model_registry_source(Arc::new(Scripted(model.clone())))
+        .with_agent_files(Arc::new(AgentFiles::new(files.path())));
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Contacts".into(),
+            kind: AgentKind::Task,
+            description: "x".into(),
+            flow_yaml: flow,
+        })
+        .unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let inputs = serde_json::json!({ "contacts": workbook.display().to_string() });
+    let (_, outcome) = run_report(&db, &runs, &rig.service, &agent, inputs, folder.path(), out.path()).await.unwrap();
+    eprintln!("CONTACTS-RUN {} {:?}", outcome.status, outcome.error);
+    assert_eq!(outcome.status, "failed", "{:?}", outcome.error);
+    let error = outcome.error.unwrap_or_default();
+    assert!(error.contains("email") && error.contains("phone"), "{error}");
+    assert!(!error.contains("budi@example.test") && !error.contains("5550"), "never the values: {error}");
+    assert!(model.requests().is_empty(), "the model was not called");
     crate::plugins::active::publish(None);
 }
