@@ -1,22 +1,20 @@
-# Mencari usaha di Google Maps, menganalisis tiap usaha yang punya nomor telepon, menulis satu pesan WhatsApp singkat
-# yang disesuaikan dengan kondisi usahanya, dan mengirimnya hanya setelah kamu menyetujui setiap pesan.
-# Setelah pesan, gambar dan file promo ikut dikirim.
 version: "1"
-name: business-whatsapp-offers
-description: Cari usaha di Google Maps, analisis kondisi tiap usaha, dan kirim pesan WhatsApp promosi yang hangat setelah saya setujui, lengkap dengan gambar dan file promo.
+name: promo-whatsapp-google-maps
+description: Cari bisnis di Google Maps dan kirim pesan WhatsApp singkat dan personal ke tiap bisnis, setelah saya setujui setiap pesan.
 graph:
   nodes:
     - id: start
       type: start
       variables:
-        - { variable: area, type: text-input, required: true, label: Area yang dicari }
-        - { variable: business_type, type: text-input, required: true, label: Jenis usaha (misalnya cafe) }
-        - { variable: offer, type: paragraph, required: true, label: Penawaran yang saya tawarkan }
-        - { variable: promo_image, type: file, required: true, label: Gambar promo }
-        - { variable: promo_file, type: file, required: true, label: File promo }
-        - { variable: max_businesses, type: number, required: false, default: 10, label: Jumlah usaha paling banyak yang dihubungi (maks. 20) }
+        - { variable: area, type: text-input, required: true, label: "Area yang dicari (contoh: Bandar Lampung)" }
+        - { variable: business_type, type: text-input, required: true, label: "Jenis bisnis (contoh: cafe)" }
+        - { variable: offer, type: paragraph, required: true, label: "Penawaran yang Anda tawarkan" }
+        - { variable: max_businesses, type: number, required: false, default: 10, label: "Jumlah bisnis maksimal yang dihubungi (maks. 20)" }
+        - { variable: country_code, type: text-input, required: false, default: "62", label: "Kode negara nomor telepon (62 untuk Indonesia)" }
+        - { variable: promo_image_url, type: text-input, required: false, label: "Link gambar promo (https, opsional)" }
+        - { variable: promo_file_url, type: text-input, required: false, label: "Link file promo (https, opsional)" }
 
-    # "Paling banyak 20" adalah hitungan: langkah code yang mengembalikan angka yang sudah dibatasi.
+    # "At most 20" is arithmetic: a code step, not a model.
     - id: limit
       type: code
       title: Batasi jumlah antara 1 dan 20
@@ -31,43 +29,45 @@ graph:
       outputs:
         count: { type: number }
 
-    - id: find_businesses
+    - id: find_places
       type: google-maps-scraper.search
       title: Cari di Google Maps
       query: "{{#start.business_type#}} di {{#start.area#}}"
       max_results: "{{#limit.count#}}"
 
-    # Hanya usaha yang punya nomor telepon, ditulis dalam bentuk internasional (digit, kode negara di depan).
-    - id: prepare_list
+    # Skip businesses without a phone number: a filter, not a model.
+    - id: with_phone
+      type: list-operator
+      title: Simpan bisnis yang punya nomor telepon
+      variable: [find_places, results]
+      filter_by: { enabled: true, conditions: [{ key: phone, comparison_operator: not empty }] }
+
+    # Phone numbers get the country code and digits only, every other field is kept.
+    - id: normalize_phones
       type: code
-      title: Ambil usaha yang punya nomor telepon
+      title: Tulis nomor telepon dengan kode negara
       code_language: javascript
       variables:
-        - { variable: places, value_selector: [find_businesses, results] }
+        - { variable: cafes, value_selector: [with_phone, result] }
+        - { variable: country, value_selector: [start, country_code] }
       code: |
-        function main({ places }) {
-          const COUNTRY_CODE = "62";
-          const list = Array.isArray(places) ? places : [];
-          const withPhone = [];
-          for (const place of list) {
-            let digits = String(place.phone || "").replace(/\D/g, "");
-            if (!digits) continue;
-            if (digits.startsWith("00")) digits = digits.slice(2);
-            else if (digits.startsWith("0")) digits = COUNTRY_CODE + digits.slice(1);
-            else if (!digits.startsWith(COUNTRY_CODE)) digits = COUNTRY_CODE + digits;
-            withPhone.push({ name: place.name || "", phone: digits, address: place.address || "", category: place.category || "" });
-          }
-          return { with_phone: withPhone, without_phone: list.length - withPhone.length, places_found: list.length };
+        function main({ cafes, country }) {
+          const code = String(country || "62").replace(/\D/g, "");
+          const businesses = (Array.isArray(cafes) ? cafes : []).map((business) => {
+            let digits = String(business.phone || "").replace(/\D/g, "");
+            if (digits.startsWith("0")) digits = code + digits.slice(1);
+            else if (!digits.startsWith(code)) digits = code + digits;
+            return { ...business, phone: "+" + digits };
+          });
+          return { businesses };
         }
       outputs:
-        with_phone: { type: any }
-        without_phone: { type: number }
-        places_found: { type: number }
+        businesses: { type: any }
 
     - id: each_business
       type: iteration
-      title: Untuk setiap usaha
-      iterator_selector: [prepare_list, with_phone]
+      title: Untuk setiap bisnis
+      iterator_selector: [normalize_phones, businesses]
       output_selector: [item_status, output]
       is_parallel: false
       error_handle_mode: continue-on-error
@@ -76,10 +76,10 @@ graph:
       type: iteration-start
       parent: each_business
 
-    # Analisis dulu kondisi usahanya, supaya pesan sesuai dengan keadaan bisnis itu.
+    # Reads the business first: what it is and which heavy, high-impact process it may have.
     - id: analyze_business
       type: llm
-      title: Analisis kondisi usaha
+      title: Analisis bisnis dulu
       parent: each_business
       model: { provider: anthropic, name: claude-haiku-5-5 }
       structured_output_enabled: true
@@ -87,15 +87,15 @@ graph:
         schema:
           type: object
           properties:
-            business_type: { type: string }
+            business_kind: { type: string }
             likely_heavy_process: { type: string }
-            angle: { type: string }
-          required: [business_type, likely_heavy_process, angle]
+            impact_angle: { type: string }
+            opening_question: { type: string }
       prompt_template:
         - role: system
-          text: "Kamu menganalisis satu usaha kecil dalam Bahasa Indonesia sebelum pesan ditulis. Gunakan hanya fakta yang diberikan tentang usaha itu (nama, kategori, alamat dan data lain yang ada); jangan mengarang. Jika fakta tidak cukup, tulis itu apa adanya. Isi business_type dengan jenis usahanya, likely_heavy_process dengan satu proses yang kemungkinan berat dan berdampak besar bagi usaha seperti itu (misalnya pencatatan pesanan, pengelolaan stok, reservasi, pembukuan atau pengelolaan ulasan), dan angle dengan sudut pendekatan yang sopan dan hangat untuk usaha itu."
+          text: "Anda menganalisis sebuah bisnis lokal dari data yang diberikan saja. Jangan mengarang fakta apa pun tentang bisnis itu. Isi empat bidang dalam Bahasa Indonesia: business_kind (jenis usaha dan kesan singkat dari namanya dan kategorinya), likely_heavy_process (satu proses operasional yang kemungkinan berat dan memakan waktu bagi usaha seperti ini, misalnya pencatatan stok, pemesanan manual, atau pembukuan), impact_angle (mengapa proses itu berdampak besar bagi usahanya), opening_question (satu pertanyaan terbuka dan hangat tentang proses itu, tanpa menjual). Jika data tidak cukup, tulis hal yang paling masuk akal dan tandai dengan kata \"kemungkinan\"."
         - role: user
-          text: "Usahanya: {{#each_business.item#}}\n\nPenawaran saya: {{#start.offer#}}"
+          text: "Bisnisnya: {{#each_business.item#}}"
 
     - id: draft_message
       type: llm
@@ -104,15 +104,15 @@ graph:
       model: { provider: anthropic, name: claude-haiku-5-5 }
       prompt_template:
         - role: system
-          text: "Kamu menulis pesan WhatsApp singkat dalam Bahasa Indonesia untuk pemilik usaha kecil, atas nama Saya Bima dari Catalyst Labs. Ini pesan pertama dari pengirim yang belum dikenal penerimanya, jadi buka dengan sopan dan perkenalkan diri secara singkat dengan kata-kata 'Saya Bima dari Catalyst Labs'. Nadanya hangat dan menawarkan solusi, bukan langsung menjual. Pakai analisis usaha yang diberikan untuk memilih sudut pandang: sebut satu proses yang kemungkinan berat dan berdampak besar bagi usaha itu, tawarkan bagaimana kami bisa membantu, lalu akhiri dengan satu pertanyaan terbuka untuk membuka diskusi, misalnya apakah proses itu memang terasa berat sekarang. Sapa dengan 'Halo, tim' diikuti nama usaha dari data, atau dengan 'Selamat pagi/siang/sore' sesuai kebutuhan; jangan memakai nama orang yang tidak kamu ketahui. Sebutkan penawaran yang diberikan. Sertakan dengan kata-kata persis ini: website https://catalystlabs.id dan email partnership@catalystlabs.id. Batas 60 kata berlaku untuk bagian lain; website dan email tetap ditulis lengkap. Gunakan hanya fakta tentang usaha yang diberikan dan analisisnya, dan jangan mengarang detail. Tulis dengan kalimat wajar, tanpa emoji, tanpa tanda bintang, tanpa tanda pisah panjang, dan tanpa kata pembuka klise seperti 'Tentu', 'Tentu saja', 'Berikut', 'Luar biasa' atau 'Kami yakin'. Tulis hanya teks pesannya, tanpa tanda kutip dan tanpa baris subjek."
+          text: "Tulis satu pesan WhatsApp dalam Bahasa Indonesia kepada sebuah bisnis lokal yang belum pernah mengenal pengirimnya. Ini adalah pesan pertama dan satu-satunya, tanpa tindak lanjut.\n\nPerkenalkan diri persis sebagai Bima dari Catalyst Labs. Jangan menyebut nama orang lain.\n\nGaya bahasa: hangat, sopan, dan membantu, seperti sapaan dari kenalan yang peduli. Sapa bisnis dengan namanya, misalnya \"Halo, tim [nama usaha].\" Tawarkan solusi yang relevan dengan kondisi bisnis itu, dan buka diskusi dengan satu pertanyaan terbuka tentang proses yang berat dan berdampak besar, sesuai analisis di bawah. Sebut penawaran dengan kalimat yang wajar, tidak memaksa.\n\nHindari gaya bahasa khas AI dan kalimat promosi yang berlebihan: jangan pakai \"Tentu saja\", \"Luar biasa\", \"Kami sangat antusias\", \"game changer\", kalimat berbunga-bunga, tanda seru berulang, emoji, atau tanda hubung panjang. Jangan menekan pembaca.\n\nWajib memuat, persis seperti ini: website https://catalystlabs.id dan email partnership@catalystlabs.id. Batas 60 kata berlaku untuk sisa pesan; link dan email tidak dihitung dan tidak boleh dihilangkan.\n\nGunakan hanya fakta tentang bisnis yang diberikan; jangan mengarang detail apa pun. Tulis hanya isi pesannya, tanpa penjelasan tambahan."
         - role: user
-          text: "Usahanya: {{#each_business.item#}}\n\nAnalisis usahanya: {{#analyze_business.structured_output#}}\n\nPenawaran yang disebut: {{#start.offer#}}"
+          text: "Bisnisnya: {{#each_business.item#}}\n\nAnalisis bisnis: {{#analyze_business.structured_output#}}\n\nPenawaran: {{#start.offer#}}"
 
     - id: approve_message
       type: human-input
-      title: Minta persetujuan saya sebelum kirim
+      title: Tanya saya sebelum mengirim
       parent: each_business
-      prompt: "Kirim pesan WhatsApp ini ke {{#each_business.item.name#}} (+{{#each_business.item.phone#}}), lalu gambar {{#start.promo_image#}} dan file {{#start.promo_file#}}? Kamu bisa mengubah pesannya dulu."
+      prompt: "Kirim pesan WhatsApp ini ke {{#each_business.item.name#}} ({{#each_business.item.phone#}})? Lampiran jika diisi: gambar {{#start.promo_image_url#}}, file {{#start.promo_file_url#}}. Anda bisa mengubah pesannya dulu."
       form:
         fields:
           - { name: message, label: Pesan, type: paragraph, required: false, default: "{{#draft_message.text#}}" }
@@ -124,24 +124,40 @@ graph:
       type: whatsapp-web.send_message
       title: Kirim pesan WhatsApp
       parent: each_business
-      phone: "+{{#each_business.item.phone#}}"
+      phone: "{{#each_business.item.phone#}}"
       text: "{{#approve_message.message#}}"
+
+    - id: check_image
+      type: if-else
+      title: Ada gambar promo?
+      parent: each_business
+      cases:
+        - case_id: has_image
+          logical_operator: and
+          conditions: [{ variable_selector: [start, promo_image_url], comparison_operator: "not empty", value: "" }]
 
     - id: send_image
       type: whatsapp-web.send_file
       title: Kirim gambar promo
       parent: each_business
-      phone: "+{{#each_business.item.phone#}}"
-      file: "{{#start.promo_image#}}"
-      as_document: false
+      phone: "{{#each_business.item.phone#}}"
+      file: "{{#start.promo_image_url#}}"
+
+    - id: check_file
+      type: if-else
+      title: Ada file promo?
+      parent: each_business
+      cases:
+        - case_id: has_file
+          logical_operator: and
+          conditions: [{ variable_selector: [start, promo_file_url], comparison_operator: "not empty", value: "" }]
 
     - id: send_file
       type: whatsapp-web.send_file
       title: Kirim file promo
       parent: each_business
-      phone: "+{{#each_business.item.phone#}}"
-      file: "{{#start.promo_file#}}"
-      as_document: true
+      phone: "{{#each_business.item.phone#}}"
+      file: "{{#start.promo_file_url#}}"
 
     - id: mark_sent
       type: template-transform
@@ -157,10 +173,10 @@ graph:
       template: "skipped"
       variables: []
 
-    # Satu status per usaha; usaha yang gagal dikirim tidak punya status (continue-on-error memberi null).
+    # One status per business; a failed send gives null and counts as failed.
     - id: item_status
       type: variable-aggregator
-      title: Status usaha ini
+      title: Status bisnis ini
       parent: each_business
       variables:
         - [mark_sent, output]
@@ -171,28 +187,30 @@ graph:
       title: Hitung hasilnya
       code_language: javascript
       variables:
-        - { variable: businesses, value_selector: [prepare_list, with_phone] }
+        - { variable: found, value_selector: [find_places, results] }
+        - { variable: kept, value_selector: [with_phone, result] }
+        - { variable: businesses, value_selector: [normalize_phones, businesses] }
         - { variable: statuses, value_selector: [each_business, output] }
-        - { variable: found, value_selector: [prepare_list, places_found] }
-        - { variable: no_phone, value_selector: [prepare_list, without_phone] }
       code: |
-        function main({ businesses, statuses, found, no_phone }) {
-          const list = businesses || [];
-          const items = list.map((b, i) => ({
-            name: b.name,
-            phone: b.phone,
-            status: (statuses || [])[i] || "failed",
+        function main({ found, kept, businesses, statuses }) {
+          const list = Array.isArray(businesses) ? businesses : [];
+          const items = list.map((business, index) => ({
+            name: business.name,
+            phone: business.phone,
+            status: (statuses || [])[index] || "failed",
           }));
-          const count = (s) => items.filter((x) => x.status === s).length;
+          const count = (status) => items.filter((item) => item.status === status).length;
+          const found_count = Array.isArray(found) ? found.length : 0;
+          const kept_count = Array.isArray(kept) ? kept.length : 0;
           const sent = count("sent");
           return {
             items,
-            places_found: found || 0,
-            without_phone: no_phone || 0,
+            places_found: found_count,
+            without_phone: found_count - kept_count,
             messages_sent: sent,
             messages_skipped: count("skipped"),
             messages_failed: count("failed"),
-            summary: "Terkirim " + sent + " pesan WhatsApp dari " + items.length + " usaha yang punya nomor telepon; " + count("skipped") + " dilewati, " + count("failed") + " gagal.",
+            summary: "Sudah mengirim " + sent + " pesan dari " + items.length + " bisnis yang punya nomor telepon, dari " + found_count + " tempat yang ditemukan.",
           };
         }
       outputs:
@@ -217,16 +235,21 @@ graph:
 
   edges:
     - { source: start, target: limit }
-    - { source: limit, target: find_businesses }
-    - { source: find_businesses, target: prepare_list }
-    - { source: prepare_list, target: each_business }
+    - { source: limit, target: find_places }
+    - { source: find_places, target: with_phone }
+    - { source: with_phone, target: normalize_phones }
+    - { source: normalize_phones, target: each_business }
     - { source: each_business_start, target: analyze_business }
     - { source: analyze_business, target: draft_message }
     - { source: draft_message, target: approve_message }
     - { source: approve_message, target: send_message, handle: send }
     - { source: approve_message, target: mark_skipped, handle: skip }
-    - { source: send_message, target: send_image }
-    - { source: send_image, target: send_file }
+    - { source: send_message, target: check_image }
+    - { source: check_image, target: send_image, handle: has_image }
+    - { source: check_image, target: check_file, handle: "false" }
+    - { source: send_image, target: check_file }
+    - { source: check_file, target: send_file, handle: has_file }
+    - { source: check_file, target: mark_sent, handle: "false" }
     - { source: send_file, target: mark_sent }
     - { source: mark_sent, target: item_status }
     - { source: mark_skipped, target: item_status }
