@@ -112,6 +112,7 @@ mod live_eval;
 #[cfg(test)]
 mod loop1_tests;
 mod loop_scope;
+pub(crate) mod markets;
 pub(crate) mod model_choice;
 mod narrative_check;
 mod narrative_lines;
@@ -610,6 +611,15 @@ pub(crate) async fn build_agent_in(
         let file_names = file_structure::example_file_names(&request.example_files);
         if let Err(error) = saved_files::save(db, &agent.id, files, file_names, &request.example_files) {
             log::warn!("could not keep the example file structure of agent {}: {error}", agent.id);
+        }
+    }
+    // The rates of a report that converts money: the file of the project folder, from the reply or a row for each market.
+    if markets::reads_file(&agent.flow_yaml) {
+        let csv = markets::from_reply(&draft.reply).unwrap_or_else(|| {
+            markets::skeleton(&attached.as_ref().map(|files| currency::market_values(&files.files)).unwrap_or_default())
+        });
+        if let Err(error) = crate::projects::built::save_markets(db, &agent.id, &csv) {
+            log::warn!("could not keep the rates of agent {}: {error}", agent.id);
         }
     }
     // Long SQL and long instructions go to a project folder; a small agent stays one document.
@@ -1246,6 +1256,12 @@ pub(crate) async fn revise_agent_with_extras(
         Some(line) => format!("{} {line}", as_sentence(&explanation)),
         None => explanation,
     };
+    // Rates the person gave in this message: the file of the project folder is replaced.
+    if let Some(csv) = markets::from_reply(&draft.reply) {
+        if let Err(error) = crate::projects::built::save_markets(db, agent_id, &csv) {
+            log::warn!("could not keep the rates of agent {agent_id}: {error}");
+        }
+    }
     report(on_progress, BuildStage::Done, &with_plugin_note("Your change is ready", &draft.flow_yaml));
     // A saved schedule that is not the one asked for is said out loud, never silently kept.
     let schedule_request = format!("{instruction}\n{}", agent.description);

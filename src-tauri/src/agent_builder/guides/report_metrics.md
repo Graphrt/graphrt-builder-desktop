@@ -24,3 +24,10 @@
     often with a space after each comma: split it and trim each value (`list_transform(string_split($brands, ','),
     x -> trim(x))`), then compare. Without the trim only the first value matches and the run stops on "only 1 of 5
     countries" (round 22).
+  - Money of several markets (a `Country` column and an amount in each country's own currency) is converted with the
+    rates the person gave, kept in the project file `config/markets.csv` (header `country,currency,rate_to_usd`; a rate
+    is how many USD one unit of the currency is worth; one row for each value of the market column). Read it in the
+    `duckdb.query` step with `read_csv('config/markets.csv', header = true)` and join it on the country; never write
+    a rate in a query, an input or a prompt. A market with no rate gets no converted amount and is flagged, not
+    guessed. When the person gives rates in a message, answer with the whole file in one fenced block that starts
+    with ```csv (header and one row per market), after the document; the app writes it to the folder.

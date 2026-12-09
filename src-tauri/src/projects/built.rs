@@ -38,6 +38,8 @@ use crate::storage::Database;
 pub const BUILT_PROJECTS_DIR: &str = "built";
 /// Agent setting key of the [`PathMap`].
 const PATHS_KEY: &str = "built_paths";
+/// Agent setting key of the text of `config/markets.csv` the builder made (what the folder gets when it has no file yet).
+const MARKETS_KEY: &str = "markets_csv";
 const CONFIG_FILE: &str = "graphrt.yaml";
 const README_FILE: &str = "README.md";
 
@@ -163,7 +165,8 @@ fn same_document(left: &str, right: &str) -> bool {
 /// Storage and disk errors; the caller keeps the one document (nothing is left half-made).
 pub fn attach(db: &Database, data_dir: &Path, agent: &Agent) -> AppResult<Option<Vec<String>>> {
     let rendered = render(&agent.flow_yaml, &agent.name, &PathMap::default(), None)?;
-    if rendered.layout == Layout::Single {
+    // A document that reads `config/markets.csv` needs its folder whatever its size: the file is next to the workflow.
+    if rendered.layout == Layout::Single && !crate::agent_builder::markets::reads_file(&agent.flow_yaml) {
         return Ok(None);
     }
     let root = data_dir.join("projects").join(BUILT_PROJECTS_DIR).join(&agent.id);
@@ -171,6 +174,7 @@ pub fn attach(db: &Database, data_dir: &Path, agent: &Agent) -> AppResult<Option
         std::fs::create_dir_all(&root).map_err(invalid)?;
         let root = std::fs::canonicalize(&root).map_err(invalid)?;
         write(&root, &rendered, &[])?;
+        write_markets_once(db, agent, &root);
         // A report also gets a test and the recipe to run it elsewhere, once (a hand edit is never overwritten).
         extras::write_once(
             &root,
@@ -274,12 +278,50 @@ fn write_current(db: &Database, agent: &Agent, record: &mut ProjectRecord) -> Ap
     let previous = load_map(db, &agent.id)?;
     let rendered = render(&agent.flow_yaml, &agent.name, &previous, Some(&record.main))?;
     write(&record.folder, &rendered, &owned(&previous, &record.main))?;
+    write_markets_once(db, agent, &record.folder);
     let read = read_back(&record.folder, &record.main)?;
     record.copies.insert(agent.current_version, read.fingerprint.clone());
     record.fingerprint = read.fingerprint;
     record.read_at = crate::storage::now_rfc3339();
     store::save(db, &agent.id, record)?;
     save_map(db, &agent.id, &rendered.path_map)
+}
+
+/// Writes `config/markets.csv` of the agent when its document reads it and the folder has no such file yet (a file
+/// the person edited is never overwritten). A failure is logged: the report then flags the markets with no rate.
+fn write_markets_once(db: &Database, agent: &Agent, root: &Path) {
+    use crate::agent_builder::markets;
+    if !markets::reads_file(&agent.flow_yaml) || root.join(markets::PATH).exists() {
+        return;
+    }
+    let Ok(Some(Json::String(text))) = db.get_agent_setting(&agent.id, MARKETS_KEY) else { return };
+    extras::write_once(root, &[(markets::PATH.to_owned(), text)]);
+}
+
+/// Keeps the text of `config/markets.csv` the builder made for the agent, and (when the agent has a folder) writes it
+/// there, replacing the file: the person gave new rates in a message. The folder's record is refreshed so the file is
+/// not taken for a hand edit.
+///
+/// # Errors
+/// Storage and disk errors.
+pub fn save_markets(db: &Database, agent_id: &str, csv: &str) -> AppResult<()> {
+    db.set_agent_setting(agent_id, MARKETS_KEY, &Json::String(csv.to_owned()))?;
+    let Some(mut record) = built_record(db, agent_id)? else { return Ok(()) };
+    let _guard = locked();
+    if !record.folder.is_dir() {
+        return Ok(());
+    }
+    let target = record.folder.join(crate::agent_builder::markets::PATH);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(invalid)?;
+    }
+    std::fs::write(&target, csv).map_err(invalid)?;
+    let read = read_back(&record.folder, &record.main)?;
+    let agent = db.get_agent(agent_id)?;
+    record.copies.insert(agent.current_version, read.fingerprint.clone());
+    record.fingerprint = read.fingerprint;
+    record.read_at = crate::storage::now_rfc3339();
+    store::save(db, agent_id, &record)
 }
 
 /// What happened to the folder when a new version was saved.
@@ -1062,5 +1104,76 @@ mod tests {
         // Something small has nothing to split, and an imported project is not the builder's to take apart.
         let small = make_agent(&db, &small_yaml());
         assert_eq!(convert(&db, data.path(), &small).unwrap(), Conversion::NothingToSplit);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod markets_tests {
+    use super::*;
+    use crate::agent_builder::markets;
+    use crate::storage::models::{AgentKind, NewAgent};
+
+    const READS_RATES: &str = r#"version: "1"
+name: converted
+graph:
+  nodes:
+    - { id: start, type: start }
+    - id: numbers
+      type: duckdb.query
+      sql: "SELECT t.country, sum(t.gmv * m.rate_to_usd) AS gmv_usd FROM tx t JOIN read_csv('config/markets.csv', header = true) m ON m.country = t.country GROUP BY 1"
+    - { id: end, type: end }
+  edges:
+    - { source: start, target: numbers }
+    - { source: numbers, target: end }
+"#;
+
+    fn agent(db: &Database) -> Agent {
+        db.create_agent(NewAgent {
+            name: "Converted".into(),
+            kind: AgentKind::Task,
+            description: String::new(),
+            flow_yaml: READS_RATES.into(),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_report_that_reads_the_rates_file_gets_a_folder_with_it_and_a_hand_edit_stays() {
+        let db = Database::open_in_memory().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let agent = agent(&db);
+        let first = markets::skeleton(&["Indonesia".to_owned(), "Vietnam".to_owned()]);
+        save_markets(&db, &agent.id, &first).unwrap();
+        assert!(attach(&db, data.path(), &agent).unwrap().is_some(), "the file makes it a project though it is small");
+        let file = built_record(&db, &agent.id).unwrap().unwrap().folder.join(markets::PATH);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), first);
+
+        // The person edits it; a later save of the agent does not write over it.
+        std::fs::write(&file, "country,currency,rate_to_usd\nIndonesia,IDR,0.00006\n").unwrap();
+        assert!(matches!(sync_after_save(&db, &agent), Sync::Written | Sync::Conflict));
+        assert!(std::fs::read_to_string(&file).unwrap().contains("0.00006"));
+    }
+
+    #[test]
+    fn rates_given_in_a_message_replace_the_file_and_are_not_taken_for_a_hand_edit() {
+        let db = Database::open_in_memory().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let agent = agent(&db);
+        save_markets(&db, &agent.id, &markets::skeleton(&["Indonesia".to_owned()])).unwrap();
+        attach(&db, data.path(), &agent).unwrap().unwrap();
+        let given = "country,currency,rate_to_usd\nIndonesia,IDR,0.000061\n";
+        save_markets(&db, &agent.id, given).unwrap();
+        let file = built_record(&db, &agent.id).unwrap().unwrap().folder.join(markets::PATH);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), given);
+        assert_eq!(sync_after_save(&db, &agent), Sync::Written, "the folder was in step with the agent");
+    }
+
+    #[test]
+    fn an_agent_with_no_folder_only_keeps_the_text() {
+        let db = Database::open_in_memory().unwrap();
+        let agent = agent(&db);
+        save_markets(&db, &agent.id, "country,currency,rate_to_usd\nIndonesia,IDR,0.1\n").unwrap();
+        assert!(db.get_agent_setting(&agent.id, MARKETS_KEY).unwrap().is_some());
     }
 }
