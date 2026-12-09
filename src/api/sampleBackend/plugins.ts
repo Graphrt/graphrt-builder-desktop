@@ -487,7 +487,8 @@ function toPluginRequirement(seed: SamplePluginSeed, usedBySteps: string[]): Plu
     displayName: seed.displayName,
     description: seed.description,
     usedBySteps,
-    permissions: { ...seed.permissions, env: [...seed.permissions.env] },
+    // By name, like the desktop backend: a setting that is not tuning is a key or a token.
+    permissions: { ...seed.permissions, env: [...seed.permissions.env], secretEnv: seed.permissions.env.filter((variable) => !isOptionalSampleSetting(variable)) },
     needsBrowser: seed.needsBrowser,
     warning: seed.warning,
     experimental: seed.status === 'experimental',
