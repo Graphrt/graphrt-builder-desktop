@@ -293,10 +293,11 @@ impl RunManager {
             plugin_env.defaults = self.project_folder_defaults(agent_id, flow_yaml, project)?;
             return Ok(RunFolders { plugin_env, agent_folder: None });
         }
-        let plugins = crate::agent_files::abilities::local_file_plugins(flow_yaml);
+        let plugins = crate::agent_files::abilities::file_reading_plugins(flow_yaml);
         let Some(files) = self.agent_files.as_ref().filter(|_| !plugins.is_empty()) else {
             return Ok(RunFolders::default());
         };
+        let plugins: Vec<&str> = plugins.iter().map(String::as_str).collect();
         let root = files.agent_folder(agent_id)?;
         let output = root.join(crate::agent_files::REPORTS_DIR);
         let defaults = crate::plugins::run_env::folder_defaults(&plugins, &root, &output);

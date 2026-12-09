@@ -77,7 +77,8 @@ fn the_values_a_message_gives_are_read_as_written() {
 #[test]
 fn a_name_the_person_gives_that_the_document_does_not_hold_is_asked_for_again() {
     // The pasted document has the link and the address, and nowhere the sender's name.
-    assert_eq!(of_change_from(LINK_AND_EMAIL, Some(OWNER_DRAFT), OWNER_DRAFT), []);
+    // (the same message also asks to send a file, which no step of the pasted document does)
+    assert_eq!(of_change_from(LINK_AND_EMAIL, Some(OWNER_DRAFT), OWNER_DRAFT), [Unmet::SendFile]);
     assert_eq!(of_change_from(SENDER, Some(OWNER_DRAFT), OWNER_DRAFT), [Unmet::GivenValue]);
     let with_the_name = OWNER_DRAFT.replace("Kamu menulis pesan", "Pengirimnya Bima. Kamu menulis pesan");
     assert_eq!(of_change_from(SENDER, Some(OWNER_DRAFT), &with_the_name), []);
@@ -101,4 +102,19 @@ fn an_input_asked_for_while_the_inputs_stay_the_same_is_asked_for_again() {
         sentence(Unmet::NewInput, English),
         "The inputs of the run form are the same as before: I did not add a new one."
     );
+}
+
+/// gpt-5.4-mini answered this with an `agent` step that read the promo files; nothing sent them.
+#[test]
+fn a_file_asked_to_be_sent_needs_a_step_that_sends_files() {
+    let asked = "saya mau kirim file juga untuk promo nya, dan gambar promo juga";
+    assert!(of_change_from(asked, None, OWNER_DRAFT).contains(&Unmet::SendFile));
+    assert!(of_change_from("Also send the brochure as a PDF", None, OWNER_DRAFT).contains(&Unmet::SendFile));
+    let sends = OWNER_DRAFT.replace("type: whatsapp-web.send_message", "type: whatsapp-web.send_file");
+    assert!(!of_change_from(asked, None, &sends).contains(&Unmet::SendFile));
+    // Reading a file, or sending a message, is not sending a file; nor is a message that sends none.
+    assert!(!of_change_from("jangan kirim file apa pun", None, OWNER_DRAFT).contains(&Unmet::SendFile));
+    assert!(!of_change_from("kirim pesannya lebih singkat", None, OWNER_DRAFT).contains(&Unmet::SendFile));
+    assert!(request(&[Unmet::SendFile]).contains("a model step that reads a file does not send it"));
+    assert!(sentence(Unmet::SendFile, Indonesian).contains("belum ada langkah pengirim file"));
 }

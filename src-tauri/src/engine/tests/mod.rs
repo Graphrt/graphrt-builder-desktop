@@ -10,6 +10,8 @@ mod live_bedrock;
 #[cfg(unix)]
 mod local_file_plugins;
 mod outreach_loop;
+#[cfg(unix)]
+mod picked_files_to_plugins;
 mod pii_guard;
 // Runs the project's Python plugin with `python3` (Linux and macOS runners have it).
 #[cfg(unix)]

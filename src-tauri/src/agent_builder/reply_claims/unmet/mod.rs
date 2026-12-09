@@ -6,11 +6,13 @@
 //! the agent still had no approval step and nothing against semicolons. A requirement that is only
 //! noted is not a requirement the agent keeps, and the person was not told.
 //!
-//! Four requests can be told from the document: an approval (a `human-input` step), no
+//! Five requests can be told from the document: an approval (a `human-input` step), no
 //! semicolons (a `forbid` check of a model step's `revise`, or the word in the step's own
 //! instruction), a value the message gives for the text (a link, an email address, "my name is
-//! Bima": the document holds it or it does not), and an input for the run form (the `start`
-//! inputs changed or they did not). The last two come from an outreach agent whose builder
+//! Bima": the document holds it or it does not), an input for the run form (the `start`
+//! inputs changed or they did not), and a file to send (a step of a plugin that sends files is
+//! there or it is not: gpt-5.4-mini answered "kirim file dan gambar" with a model step that
+//! read the files). The last two come from an outreach agent whose builder
 //! answered "I split it into two inputs" and "requirements updated" three times over a document
 //! that had not changed. When the new document lacks one, the model is asked once more
 //! ([`request`]); what is still lacking is said in the reply, apart from what was done
@@ -56,6 +58,58 @@ pub(in crate::agent_builder) enum Unmet {
     GivenValue,
     /// An input for the run form, while the `start` inputs are the ones the agent had.
     NewInput,
+    /// A file or picture to send, while no step of a plugin that sends files is in the document.
+    SendFile,
+}
+
+/// Words that ask to send something.
+const SEND_WORDS: &[&str] = &["kirim", "kirimkan", "kirimin", "mengirim", "send", "sends", "attach", "lampirkan"];
+
+/// Words for a file or a picture.
+const FILE_WORDS: &[&str] = &[
+    "file",
+    "files",
+    "berkas",
+    "gambar",
+    "foto",
+    "image",
+    "images",
+    "picture",
+    "pictures",
+    "photo",
+    "pdf",
+    "lampiran",
+    "attachment",
+    "dokumen",
+    "document",
+    "brosur",
+    "brochure",
+];
+
+/// Parts of a plugin step's name that say it sends a file (`whatsapp-web.send_file`,
+/// `telegram-bot.send_document`, `x.send_photo`).
+const FILE_STEP_WORDS: &[&str] = &["file", "document", "photo", "image", "media", "attachment", "video"];
+
+/// Whether the message asks to send a file or a picture ("saya mau kirim file juga, dan gambar
+/// promo", "also send the brochure as a PDF").
+fn asks_to_send_a_file(instruction: &str) -> bool {
+    sentences(instruction).iter().any(|sentence| {
+        let words = words(sentence);
+        words.iter().any(|word| SEND_WORDS.contains(word))
+            && words.iter().any(|word| FILE_WORDS.contains(word))
+            && !words.iter().any(|word| REMOVAL_WORDS.contains(word))
+    })
+}
+
+/// Whether a plugin step of the document sends a file, by its name.
+fn sends_a_file(nodes: &[Json]) -> bool {
+    nodes.iter().filter_map(|node| node.get("type").and_then(Json::as_str)).any(|kind| {
+        kind.split_once('.').is_some_and(|(_, operation)| {
+            let parts: Vec<&str> = operation.split(['_', '-']).collect();
+            parts.first().is_some_and(|verb| matches!(*verb, "send" | "post" | "upload" | "share"))
+                && parts.iter().any(|part| FILE_STEP_WORDS.contains(part))
+        })
+    })
 }
 
 /// The links, email addresses and the name ("nama saya Bima", "my name is Bima") a message gives,
@@ -208,6 +262,9 @@ pub(in crate::agent_builder) fn of_change_from(
     if same_inputs && asks_for_an_input(instruction) {
         unmet.push(Unmet::NewInput);
     }
+    if asks_to_send_a_file(instruction) && !sends_a_file(&nodes) {
+        unmet.push(Unmet::SendFile);
+    }
     if asks_for_approval(instruction) && !has_approval_step(&nodes) {
         unmet.push(Unmet::Approval);
     }
@@ -235,6 +292,15 @@ pub(in crate::agent_builder) fn request(unmet: &[Unmet]) -> String {
             }
             Unmet::GivenValue => {
                 "The message gives values the text must carry (a link, an email address, the person's name), and the                  new document does not hold them. Write each of them, word for word, into the prompt of the step that                  writes the text (who the sender is, the link and the address to end with), not only into the                  requirements"
+            }
+            Unmet::SendFile => {
+                "The message asks to send a file or a picture, and no step of the new document sends one: a model \
+                 step that reads a file does not send it. After the approval, add the sending plugin's step that \
+                 takes a file (for example `whatsapp-web.send_file`), one step per file, each behind an `if-else` \
+                 when the file is optional, and give it the picked file as its line says \
+                 (`{{#sys.run_dir#}}/uploads/{{#start.<input>#}}` for a plugin with a folder setting). Remove a step \
+                 that only reads the file for the model. When no listed plugin has a step that sends a file, reply \
+                 with `No change:` and say plainly that the agent cannot send files"
             }
             Unmet::NewInput => {
                 "The message is about an input of the run form, and the new document has the same `start` inputs as                  before. Add the input it asks for (a `file` input for a file or a picture, one input per thing) and                  the step that uses it, or, when no listed step can use it, reply with `No change:` and say plainly                  what the agent cannot do. Never say an input was added or split when the `start` inputs are the same"
@@ -266,6 +332,12 @@ pub(in crate::agent_builder) fn sentence(item: Unmet, language: Language) -> Str
             .to_owned(),
         (Unmet::GivenValue, false) => "The name, link or email address you gave is not written into the step that \
                                        writes the text yet, so the result may not carry it."
+            .to_owned(),
+        (Unmet::SendFile, true) => "File atau gambar yang Anda minta dikirim belum dikirim oleh langkah mana pun: \
+                                    belum ada langkah pengirim file di agen ini."
+            .to_owned(),
+        (Unmet::SendFile, false) => "No step sends the file or picture you asked to send: the agent has no step that \
+                                     sends a file yet."
             .to_owned(),
         (Unmet::NewInput, true) => "Input di formulir run masih sama seperti sebelumnya: belum ada input baru yang \
                                     saya tambahkan."

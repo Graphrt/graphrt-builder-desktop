@@ -144,44 +144,91 @@ fn reads_input(node: &Json, input: &str) -> bool {
         || text.contains(&format!("[\"start\",\"{input}\""))
 }
 
+/// How a step of a plugin that sends or reads files from its own folders is given a picked file:
+/// the absolute path of its copy in the agent's folder.
+fn picked_file_path(input: &str) -> String {
+    format!("{{{{#sys.run_dir#}}}}/uploads/{{{{#start.{input}#}}}}")
+}
+
+/// Whether every read of the picked file `input` in `node` is [`picked_file_path`].
+fn reads_the_copy(node: &Json, input: &str) -> bool {
+    let text = node.to_string();
+    let reads =
+        text.matches(&format!("{{{{#start.{input}")).count() + text.matches(&format!("[\"start\",\"{input}\"")).count();
+    reads > 0 && reads == text.matches(&picked_file_path(input)).count()
+}
+
 /// The problem to send back when a file the person picks on the run form is handed to a plugin
-/// step the app cannot give files to; `None` otherwise.
+/// step in a way that cannot work; `None` otherwise.
 ///
-/// A picked file is copied into the agent's own folder (`uploads/<name>`), and only the file tools
-/// and the plugins that work in that folder (`agent_files::abilities::LOCAL_FILE_PLUGINS`) see it.
-/// Any other plugin step would get a file name it cannot open: `whatsapp-web.send_file` wants a
-/// path inside the folders its own setting allows, or an https link. Until the app can hand a
-/// picked file to such a plugin, the draft must not look as if it does.
+/// A picked file is copied into the agent's own folder (`uploads/<name>`). The file tools and the
+/// data plugins (`agent_files::abilities::LOCAL_FILE_PLUGINS`) read it there as `uploads/<name>`.
+/// A plugin that reads files only from folders its own setting lists (`whatsapp-web.send_file`
+/// and `WHATSAPP_WEB_ALLOWED_FILE_DIRS`) gets the agent's folder as that setting for the run and
+/// wants the absolute path, [`picked_file_path`]: the bare input is only a file name. Any other
+/// plugin cannot open a picked file at all, and the draft must not look as if it does.
 ///
-/// @example `file: "{{#start.promo_image#}}"` on `whatsapp-web.send_file`, where `promo_image` is
-/// a `file` input, is a problem; the same input read by `excel-csv.read` is not.
+/// @example `file: "{{#start.promo_image#}}"` on `whatsapp-web.send_file` is a problem;
+/// `file: "{{#sys.run_dir#}}/uploads/{{#start.promo_image#}}"` is not.
 pub(super) fn picked_files_for_other_plugins(flow_yaml: &str) -> Option<String> {
     let nodes = nodes_of(flow_yaml)?;
-    let file_inputs: Vec<&str> = nodes
+    let file_variables: Vec<&Json> = nodes
         .iter()
         .filter(|node| kind_of(node) == "start")
         .filter_map(|node| node.get("variables").and_then(Json::as_array))
         .flatten()
         .filter(|variable| matches!(variable.get("type").and_then(Json::as_str), Some("file" | "file-list")))
-        .filter_map(|variable| variable.get("variable").and_then(Json::as_str))
         .collect();
-    let mut problems = Vec::new();
+    let file_inputs: Vec<&str> =
+        file_variables.iter().filter_map(|variable| variable.get("variable").and_then(Json::as_str)).collect();
+    // A file the person may leave out is sent only when it was picked: a branch reads the input.
+    let is_optional = |input: &str| {
+        file_variables.iter().any(|variable| {
+            variable.get("variable").and_then(Json::as_str) == Some(input)
+                && variable.get("required").and_then(Json::as_bool) != Some(true)
+        })
+    };
+    let has_a_branch = |input: &str| nodes.iter().any(|node| kind_of(node) == "if-else" && reads_input(node, input));
+    let mut by_path = Vec::new();
+    let mut cannot = Vec::new();
     for node in &nodes {
         let Some((plugin, _)) = kind_of(node).split_once('.') else { continue };
         if crate::agent_files::abilities::LOCAL_FILE_PLUGINS.contains(&plugin) {
             continue;
         }
         for input in file_inputs.iter().filter(|input| reads_input(node, input)) {
-            problems.push(format!("step `{}` (`{}`) is given the picked file `{input}`", id_of(node), kind_of(node)));
+            let step = format!("step `{}` (`{}`) is given the picked file `{input}`", id_of(node), kind_of(node));
+            if !crate::plugins::run_env::reads_from_listed_folders(plugin) {
+                cannot.push(step);
+            } else if !reads_the_copy(node, input) {
+                by_path.push(format!("{step}; write it as `{}`", picked_file_path(input)));
+            } else if is_optional(input) && !has_a_branch(input) {
+                by_path.push(format!(
+                    "{step}, which the person may leave out; put an `if-else` on `[start, {input}]` (`not empty`) \
+                     before the step so it runs only when a file was picked, or make the input `required: true`"
+                ));
+            }
         }
     }
-    if problems.is_empty() {
-        return None;
+    let mut problems = Vec::new();
+    if !by_path.is_empty() {
+        problems.push(format!(
+            "{}. A picked file in a template is only its name. The app copies it into the agent's own folder and \
+             lets this plugin read that folder for the run, and the plugin takes the absolute path of the copy: \
+             `{{{{#sys.run_dir#}}}}/uploads/` and then the input",
+            by_path.join("; ")
+        ));
     }
-    Some(format!(
-        "{}, but the app cannot hand a file picked on the run form to that plugin yet: the file is copied into the agent's own folder, which only the file tools and the data plugins (duckdb, excel-csv, pptx-template, local-files) read. Give the step what its field says it takes instead (when it takes an https link, make the input a `text-input` for the link to the file or picture), or leave the step and the input out. Say plainly in your opening sentences what the agent cannot send yet and what the person can do instead; never say a picked file will be sent",
-        problems.join("; ")
-    ))
+    if !cannot.is_empty() {
+        problems.push(format!(
+            "{}, but the app cannot hand a file picked on the run form to that plugin: it has no setting for the \
+             folders it may read. Give the step what its field says it takes instead (when it takes an https link, \
+             make the input a `text-input` for the link), or leave the step and the input out, and say plainly in \
+             your opening sentences what the agent cannot send; never say a picked file will be sent",
+            cannot.join("; ")
+        ));
+    }
+    (!problems.is_empty()).then(|| problems.join(". Also: "))
 }
 
 /// The problem to send back when the run asks for an input that no step uses: a choice (`select`),
@@ -303,26 +350,69 @@ mod tests {
         assert!(!problem.contains("`area`") && !problem.contains("`offer`"), "{problem}");
     }
 
-    /// The retest's draft sent the picked picture with `whatsapp-web.send_file`, which would get
-    /// a file name it cannot open.
-    #[test]
-    fn a_picked_file_handed_to_a_plugin_that_cannot_open_it_is_sent_back() {
-        let sends_the_file = OWNER_DRAFT.replace(
+    fn sending_the_picture(file: &str) -> String {
+        let sends = OWNER_DRAFT.replace(
             "    text: \"{{#draft_message.text#}}\"\n    phone: \"{{#each_place.item.phone#}}\"\n",
-            "    text: \"{{#draft_message.text#}}\"\n    phone: \"{{#each_place.item.phone#}}\"\n  - id: send_image\n    \
-             type: whatsapp-web.send_file\n    parent: each_place\n    file: \"{{#start.promo_image#}}\"\n",
+            &format!(
+                "    text: \"{{{{#draft_message.text#}}}}\"\n    phone: \"{{{{#each_place.item.phone#}}}}\"\n  - id: send_image\n    \
+                 type: whatsapp-web.send_file\n    parent: each_place\n    file: \"{file}\"\n"
+            ),
         );
-        assert_ne!(sends_the_file, OWNER_DRAFT);
-        let problem = picked_files_for_other_plugins(&sends_the_file).expect("a picked file goes to whatsapp-web");
+        assert_ne!(sends, OWNER_DRAFT);
+        sends
+    }
+
+    /// `whatsapp-web` sends files from the folders `WHATSAPP_WEB_ALLOWED_FILE_DIRS` lists: a picked
+    /// file reaches it as the absolute path of its copy in the agent's folder, not as a bare name.
+    #[tokio::test]
+    #[cfg_attr(
+        not(feature = "desktop"),
+        ignore = "Graphrt Studio leaves whatsapp-web out: it only runs in the desktop app"
+    )]
+    async fn a_picked_file_goes_to_a_plugin_with_a_folder_setting_by_its_path_in_the_agent_folder() {
+        let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+        crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(
+            crate::plugins::tests::maps_whatsapp_catalog(),
+        )));
+        let bare = picked_files_for_other_plugins(&sending_the_picture("{{#start.promo_image#}}"));
+        let by_path =
+            picked_files_for_other_plugins(&sending_the_picture("{{#sys.run_dir#}}/uploads/{{#start.promo_image#}}"));
+        let only_shown = picked_files_for_other_plugins(OWNER_DRAFT);
+        let required = sending_the_picture("{{#sys.run_dir#}}/uploads/{{#start.promo_image#}}").replace(
+            "{variable: promo_image, type: file, required: false",
+            "{variable: promo_image, type: file, required: true",
+        );
+        let required = picked_files_for_other_plugins(&required);
+        crate::plugins::active::publish_catalog(None);
+        assert_eq!(required, None, "a required file by its path in the agent's folder is fine");
+
+        let problem = bare.expect("a bare file name cannot be opened");
         assert!(
-            problem.starts_with("step `send_image` (`whatsapp-web.send_file`) is given the picked file `promo_image`"),
+            problem.starts_with(
+                "step `send_image` (`whatsapp-web.send_file`) is given the picked file `promo_image`; write it as \
+                 `{{#sys.run_dir#}}/uploads/{{#start.promo_image#}}`"
+            ),
             "{problem}"
         );
+        // `promo_image` is optional in that document: sending it needs a branch on the input.
+        let by_path = by_path.expect("an optional file is sent without a branch");
+        assert!(by_path.contains("put an `if-else` on `[start, promo_image]`"), "{by_path}");
+        assert_eq!(only_shown, None, "only shown in the approval: another check");
+    }
+
+    /// A plugin with no setting for folders cannot open a picked file at all.
+    #[tokio::test]
+    async fn a_picked_file_handed_to_a_plugin_without_a_folder_setting_is_sent_back() {
+        // No catalog: nothing says `whatsapp-web` reads from listed folders.
+        let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+        crate::plugins::active::publish_catalog(None);
+        let problem = picked_files_for_other_plugins(&sending_the_picture("{{#start.promo_image#}}"))
+            .expect("a picked file goes to a plugin that cannot open it");
+        assert!(problem.contains("the app cannot hand a file picked on the run form to that plugin"), "{problem}");
         assert!(
             problem.contains("an https link") && problem.contains("never say a picked file will be sent"),
             "{problem}"
         );
-        assert_eq!(picked_files_for_other_plugins(OWNER_DRAFT), None, "only shown in the approval: another check");
         let report = include_str!("../../fixtures/flows/report_from_data.yaml");
         assert_eq!(picked_files_for_other_plugins(report), None, "the data plugins read picked files");
     }

@@ -25,7 +25,7 @@ use graphrt_core::file::{ChainResolver, FileBytes, FileError, FileResolver};
 use graphrt_core::value::{File, FileKind, FileTransfer};
 use graphrt_core::{IndexMap, Value};
 
-use crate::agent_files::abilities::{local_file_plugins, FlowFileUse};
+use crate::agent_files::abilities::{file_reading_plugins, other_folder_plugins, FlowFileUse};
 use crate::agent_files::{FileAbilities, FileAccess};
 use crate::error::{AppError, AppResult};
 use crate::flow;
@@ -184,7 +184,7 @@ fn kind_and_mime_type(extension: &str) -> (FileKind, Option<&'static str>) {
 
 /// Copies the files chosen for the flow's file inputs into the agent's workspace, when a
 /// step of the flow works on files with tools (`files/*`, `image/*`) or with a plugin that
-/// reads local files (`agent_files::abilities::LOCAL_FILE_PLUGINS`): those only see the
+/// reads local files (`agent_files::abilities::file_reading_plugins`): those only see the
 /// workspace, never a path on this computer. Each chosen file is stored as
 /// `uploads/<name>` with the checks of a chat attachment (`crate::agent_files`), and the
 /// input becomes that workspace file, so `uploads/{{#start.<input>#}}` is the path the
@@ -199,13 +199,15 @@ pub(super) async fn copy_file_inputs_to_workspace(
     inputs: &mut IndexMap<String, Value>,
 ) -> AppResult<()> {
     let file_use = FlowFileUse::of(flow_yaml);
-    let plugin_files = !local_file_plugins(flow_yaml).is_empty();
+    let plugin_files = !file_reading_plugins(flow_yaml).is_empty();
     if !(file_use.file_tools || file_use.image_tools || plugin_files) {
         return Ok(());
     }
     let mut abilities = file_use.abilities();
     // Plugin steps read documents and data files (CSV, Excel, Parquet, PowerPoint templates).
     abilities.reads_files |= plugin_files;
+    // A plugin that sends files from its own folders (WhatsApp Web) takes a picture too.
+    abilities.sees_pictures |= !other_folder_plugins(flow_yaml).is_empty();
     for flow_input in flow::summarize_flow(flow_yaml)?.inputs {
         if file_input_kind(&flow_input.input_type).is_none() {
             continue;

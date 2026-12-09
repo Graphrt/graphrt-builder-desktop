@@ -1,0 +1,28 @@
+{
+  "name": "file-sender",
+  "version": "0.0.1",
+  "description": "Stands in for a plugin that sends files from folders its own setting lists (whatsapp-web.send_file) in tests",
+  "protocol_version": 1,
+  "runtime": "process",
+  "command": "python3",
+  "args": ["-u", "plugin.py"],
+  "permissions": {
+    "network": false,
+    "secrets": false,
+    "env": ["FILE_SENDER_ALLOWED_FILE_DIRS"]
+  },
+  "nodes": [
+    {
+      "kind": "file-sender.send_file",
+      "title": "Send a file",
+      "description": "Reads the file it is given, as whatsapp-web does: an absolute path inside the allowed folders.",
+      "category": "integration",
+      "config_schema": {
+        "type": "object",
+        "properties": { "file": { "type": "string" } },
+        "required": ["file"]
+      },
+      "outputs": [{ "name": "data", "type": "object" }]
+    }
+  ]
+}

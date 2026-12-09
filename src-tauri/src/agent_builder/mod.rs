@@ -111,6 +111,7 @@ mod live;
 mod live_eval;
 #[cfg(test)]
 mod loop1_tests;
+mod loop_scope;
 pub(crate) mod model_choice;
 mod narrative_check;
 mod narrative_lines;
@@ -560,6 +561,7 @@ pub(crate) async fn build_agent_in(
                 job: description,
                 kept_approvals: &[],
                 language,
+                reply_language: language,
                 unchanged: None,
                 change: None,
                 samples: attached.as_ref().map(|_| dry_run::Samples { db, paths: &request.example_files }),
@@ -807,7 +809,7 @@ pub(crate) async fn revise_agent_with_extras(
     let mut brief = agent_brief(db, &agent)?;
     let brief_before = brief.clone();
     let mut brief_changes = Vec::new();
-    let change_language = match brief::explicit_language(instruction) {
+    let agent_language = match brief::explicit_language(instruction) {
         Some(named) if named != brief.language() => {
             brief_changes.push(brief::BriefChange { key: "language".into(), text: named.name().map(str::to_owned) });
             named
@@ -818,6 +820,14 @@ pub(crate) async fn revise_agent_with_extras(
             brief.language = detected.code().to_owned();
             detected
         }
+    };
+    // The reply is in the language the person wrote this message in; the agent keeps its own. A person
+    // who started from an English starter and writes in Indonesian was answered in English, and the
+    // model "changed the opening words to English" on its own. A short message ("ok", "10") says
+    // nothing, and the reply stays in the agent's language.
+    let change_language = match language::detect(instruction) {
+        language::Language::Unknown => agent_language,
+        written => written,
     };
     // A question or a complaint is answered; the agent stays as it is until the person says what to change.
     let message_intent = intent::classify(instruction);
@@ -925,7 +935,7 @@ pub(crate) async fn revise_agent_with_extras(
     .collect();
     let guided_draft = if files.is_none() && extras.is_empty() && guided::takes_guided_path(&builder.choice, agent.kind)
     {
-        guided::revise(builder, &agent, instruction, &trusted_hosts, change_language, &standing_notes, on_progress)
+        guided::revise(builder, &agent, instruction, &trusted_hosts, agent_language, &standing_notes, on_progress)
             .await?
     } else {
         None
@@ -959,6 +969,7 @@ pub(crate) async fn revise_agent_with_extras(
                             &agent.flow_yaml,
                             instruction,
                             files.as_ref().map(|files| files.note.as_str()),
+                            agent_language,
                             change_language,
                         ),
                         [
@@ -993,7 +1004,8 @@ pub(crate) async fn revise_agent_with_extras(
                 files: example_files,
                 job: &whole_job,
                 kept_approvals: &kept_approvals,
-                language: change_language,
+                language: agent_language,
+                reply_language: change_language,
                 unchanged: Some(&agent.flow_yaml),
                 change: Some(instruction),
                 samples: files
@@ -1012,6 +1024,19 @@ pub(crate) async fn revise_agent_with_extras(
                 &attached_names(files.as_ref().map(|saved| saved.files.as_slice()).unwrap_or_default()),
             )
             .await?;
+            // An order answered with "if you want, I can change it" is asked for once more: the
+            // person already said what they want.
+            if draft.answer.is_some() && intent::gives_an_order(instruction) {
+                messages.push(Message::assistant(draft.reply.clone()));
+                messages.push(Message::user(intent::do_it_request().to_owned()));
+                report(on_progress, BuildStage::Repairing, "Making the change that was asked");
+                if let Ok(made) =
+                    draft_until_valid(builder, messages.clone(), on_progress, "Updating the steps", context).await
+                {
+                    draft = made;
+                }
+                messages.truncate(messages.len().saturating_sub(2));
+            }
             // An approval or an input the message did not ask to remove is put back, once.
             let dropped = keep::dropped_without_being_asked(&kept, &draft.summary, instruction);
             if draft.answer.is_none() && !dropped.is_empty() {
@@ -1036,8 +1061,11 @@ pub(crate) async fn revise_agent_with_extras(
                 if let Ok(added) =
                     draft_until_valid(builder, messages.clone(), on_progress, "Updating the steps", context).await
                 {
-                    // Only a draft that still keeps what the person had replaces the first one.
-                    if keep::dropped_without_being_asked(&kept, &added.summary, instruction).is_empty() {
+                    // Only a draft that still keeps what the person had replaces the first one, and
+                    // never an answer without a document: the first draft is a change that was made.
+                    if added.answer.is_none()
+                        && keep::dropped_without_being_asked(&kept, &added.summary, instruction).is_empty()
+                    {
                         draft = added;
                     }
                 }
@@ -1053,7 +1081,11 @@ pub(crate) async fn revise_agent_with_extras(
                 if let Ok(added) =
                     draft_until_valid(builder, messages, on_progress, "Updating the steps", context).await
                 {
-                    if keep::dropped_without_being_asked(&kept, &added.summary, instruction).is_empty() {
+                    // gpt-5.4-mini answered this ask with one sentence and no document, and the change
+                    // it had just made was thrown away with it.
+                    if added.answer.is_none()
+                        && keep::dropped_without_being_asked(&kept, &added.summary, instruction).is_empty()
+                    {
                         draft = added;
                     }
                 }
@@ -1341,6 +1373,7 @@ async fn draft_keeping_last(
         job,
         kept_approvals,
         language,
+        reply_language,
         unchanged,
         change,
         samples,
@@ -1389,6 +1422,8 @@ async fn draft_keeping_last(
         // An index in a selector (`rows, 0, facts`) is a text to graphrt.
         let flow_yaml = selector_parts::quote_indexes(flow_yaml);
         // A step no edge touches can never run: it is taken out, and the person is told.
+        // A step written inside a loop without `parent` is put into it (the edges say where it is).
+        let flow_yaml = loop_scope::adopt_into_loops(loop_scope::drop_reply_parts(flow_yaml));
         let flow_yaml = match broken_check::drop_unconnected(&flow_yaml, language) {
             Some((mended, note)) => {
                 log::info!("a step no edge touches was taken out");
@@ -1584,7 +1619,7 @@ async fn draft_keeping_last(
             (Ok(summary), Some(samples)) => match dry_run::check(&flow_yaml, files, samples, language).await {
                 dry_run::Outcome::Problem(problem) if repair_attempts < max_repairs => Err(problem),
                 dry_run::Outcome::Problem(problem) => {
-                    trial_note = Some(dry_run::unresolved_sentence(&problem, language));
+                    trial_note = Some(dry_run::unresolved_sentence(&problem, reply_language));
                     Ok(summary)
                 }
                 dry_run::Outcome::Skipped(note) => {
@@ -1602,15 +1637,16 @@ async fn draft_keeping_last(
         let problem = match validated {
             Ok(summary) if repair_attempts == 0 => {
                 // A reply of a change that left the document as it was does not claim a change.
-                let explanation = reply_text::clean(&explanation, unchanged, &flow_yaml, &reply, change, language);
+                let explanation =
+                    reply_text::clean(&explanation, unchanged, &flow_yaml, &reply, change, reply_language);
                 // What the app took out or changed itself on the first pass is said too.
                 let explanation = with_app_notes(explanation, &stuck_notes);
                 // Checks given up in an earlier turn that still fire: one short reminder, not the old note again.
-                let explanation = match waivers::combined_note(&given_up, &still_open, language) {
+                let explanation = match waivers::combined_note(&given_up, &still_open, reply_language) {
                     Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
                     None => explanation,
                 };
-                let explanation = match end_outputs::combined_note(&dropped_outputs, language) {
+                let explanation = match end_outputs::combined_note(&dropped_outputs, reply_language) {
                     Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
                     None => explanation,
                 };
@@ -1618,13 +1654,14 @@ async fn draft_keeping_last(
             }
             Ok(summary) => {
                 let explanation = explanation_after_repairs(&live::opening_text(&first_reply), &explanation);
-                let explanation = reply_text::clean(&explanation, unchanged, &flow_yaml, &reply, change, language);
+                let explanation =
+                    reply_text::clean(&explanation, unchanged, &flow_yaml, &reply, change, reply_language);
                 let explanation = with_app_notes(explanation, &stuck_notes);
-                let explanation = match end_outputs::combined_note(&dropped_outputs, language) {
+                let explanation = match end_outputs::combined_note(&dropped_outputs, reply_language) {
                     Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
                     None => explanation,
                 };
-                let explanation = match waivers::combined_note(&given_up, &still_open, language) {
+                let explanation = match waivers::combined_note(&given_up, &still_open, reply_language) {
                     Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
                     None => explanation,
                 };
@@ -1742,8 +1779,10 @@ struct DraftContext<'a> {
     /// Approvals the agent already has (none for a new agent): a change never drops them,
     /// they may be the person's own; only questions the draft added before a lookup go.
     kept_approvals: &'a [String],
-    /// The language of the job (for a change: of the change, else the agent's).
+    /// The language of the agent's own texts (the job's; for a change, the agent's).
     language: language::Language,
+    /// The language the person is answered in (for a change: the one they wrote the message in).
+    reply_language: language::Language,
     /// The agent's current document when the draft is a change: the model may then answer
     /// `No change:` instead of writing a document. `None` for a new agent.
     unchanged: Option<&'a str>,

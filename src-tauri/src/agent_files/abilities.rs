@@ -48,6 +48,35 @@ pub fn local_file_plugins(flow_yaml: &str) -> Vec<&'static str> {
     LOCAL_FILE_PLUGINS.iter().copied().filter(|plugin| used.contains(plugin)).collect()
 }
 
+/// The plugins whose steps in `flow_yaml` work on files of the agent's folder: the
+/// [`LOCAL_FILE_PLUGINS`] it uses, and any other plugin with a step in it that reads files only
+/// from folders its own setting lists (`plugins::run_env::reads_from_listed_folders`:
+/// `whatsapp-web` sends files from `WHATSAPP_WEB_ALLOWED_FILE_DIRS`). For a run each gets the
+/// agent's folder as that setting, unless the person set it, and the files picked on the run
+/// form are copied to `uploads/` of that folder.
+pub fn file_reading_plugins(flow_yaml: &str) -> Vec<String> {
+    let mut plugins: Vec<String> = local_file_plugins(flow_yaml).into_iter().map(str::to_owned).collect();
+    plugins.extend(other_folder_plugins(flow_yaml));
+    plugins
+}
+
+/// The plugins of [`file_reading_plugins`] that are not [`LOCAL_FILE_PLUGINS`]: they take a
+/// file of any kind the app stores (a picture to send, a document), not only data files.
+pub fn other_folder_plugins(flow_yaml: &str) -> Vec<String> {
+    let Ok(workflow) = Workflow::parse(flow_yaml) else { return Vec::new() };
+    let mut plugins: Vec<String> = Vec::new();
+    for node in &workflow.graph.nodes {
+        let Some((plugin, _)) = node.kind.split_once('.') else { continue };
+        if LOCAL_FILE_PLUGINS.contains(&plugin) || plugins.iter().any(|known| known == plugin) {
+            continue;
+        }
+        if crate::plugins::run_env::reads_from_listed_folders(plugin) {
+            plugins.push(plugin.to_owned());
+        }
+    }
+    plugins
+}
+
 /// Whether `provider` is one of the tool providers that only touch the agent's own files.
 pub fn is_file_tool_provider(provider: &str) -> bool {
     matches!(provider.trim(), FILES_PROVIDER | DOCUMENTS_PROVIDER | IMAGE_PROVIDER)

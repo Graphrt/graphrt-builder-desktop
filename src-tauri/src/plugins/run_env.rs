@@ -148,8 +148,27 @@ fn with_values(
     Ok(changed.then_some(manifest))
 }
 
-/// Endings of the folder settings of local-file plugins that list the folders read from.
-const INPUT_FOLDER_SUFFIXES: &[&str] = &["_ALLOWED_DIRS", "_INPUT_DIRS"];
+/// Endings of the folder settings of local-file plugins that list the folders read from
+/// (`WHATSAPP_WEB_ALLOWED_FILE_DIRS`: the folders `send_file` may send from).
+const INPUT_FOLDER_SUFFIXES: &[&str] = &["_ALLOWED_DIRS", "_INPUT_DIRS", "_ALLOWED_FILE_DIRS"];
+
+/// Whether a setting name lists folders a plugin may read files from.
+pub(crate) fn is_read_folder_setting(variable: &str) -> bool {
+    INPUT_FOLDER_SUFFIXES.iter().any(|suffix| variable.ends_with(suffix))
+}
+
+/// Whether the plugin `name` reads files only from folders a setting of its own lists, by what
+/// it asks for: the loaded plugin's, else the catalog entry's. Such a plugin can be given the
+/// agent's own folder for a run, and with it the files a person picks on the run form.
+pub(crate) fn reads_from_listed_folders(name: &str) -> bool {
+    let loaded = super::active::current()
+        .and_then(|snapshot| snapshot.plugin(name).map(|plugin| plugin.permissions.env.clone()));
+    let asked = loaded.or_else(|| {
+        let catalog = super::active::current_catalog()?;
+        catalog.plugins.iter().find(|entry| entry.name == name).map(|entry| entry.permissions.env.clone())
+    });
+    asked.is_some_and(|variables| variables.iter().any(|variable| is_read_folder_setting(variable)))
+}
 /// Ending of the folder setting that local-file plugins save their files to.
 const OUTPUT_FOLDER_SUFFIX: &str = "_OUTPUT_DIR";
 
@@ -172,7 +191,7 @@ pub(super) fn folder_defaults_of(snapshot: &PluginSnapshot, plugins: &[&str], ro
         };
         let mut values = BTreeMap::new();
         for variable in plugin.permissions.env.iter().filter(|variable| !is_set(variable)) {
-            if INPUT_FOLDER_SUFFIXES.iter().any(|suffix| variable.ends_with(suffix)) {
+            if is_read_folder_setting(variable) {
                 values.insert(variable.clone(), root.to_string_lossy().into_owned());
             } else if variable.ends_with(OUTPUT_FOLDER_SUFFIX) {
                 values.insert(variable.clone(), output.to_string_lossy().into_owned());

@@ -20,10 +20,14 @@
   (what the business is, what it probably needs, the angle to take), and the writing step reads both.
 - Every `start` input is read by a step that acts on it. An input that no step reads, or that is only shown
   in a question, is not built yet: build the step that uses it or leave the input out and say so. A file the
-  person picks on the run form is only readable by the file tools and the data plugins (duckdb, excel-csv,
-  pptx-template, local-files). Another plugin's step cannot open it: when its field takes an https link, ask for
-  the link as a `text-input`; else say plainly that the agent cannot send a picked file yet. Never ask at every run for what the job already
-  settled (the channel it named, a name, a link): write that into the step.
+  person picks on the run form (`type: file`) is copied into the agent's own folder. The file tools and the data
+  plugins (duckdb, excel-csv, pptx-template, local-files) read it as `uploads/{{#start.<input>#}}`. A plugin step
+  that sends or reads a file from folders its own setting lists (its line names a setting ending in
+  `_ALLOWED_FILE_DIRS` or `_ALLOWED_DIRS`, or its field asks for an absolute path) takes
+  `{{#sys.run_dir#}}/uploads/{{#start.<input>#}}`, the absolute path of that copy. An optional file is sent only
+  when it was picked: an `if-else` on the input (`not empty`) before the step. Any other plugin step cannot open
+  a picked file: when its field takes an https link, ask for the link as a `text-input`; else say plainly that the
+  agent cannot send a picked file.
 - When the person gives facts the text must carry (their name, their company, a link, an email address), write
   them into the prompt of the step that writes, word for word. When limits collide (60 words, and a link and an
   email that must be there), say which wins in the prompt: the words the person asked for stay, and the count
