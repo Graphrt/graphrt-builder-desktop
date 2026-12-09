@@ -34,7 +34,7 @@ import type {
 import { sampleDeployBackend, subscribeToSampleDeployEvents } from './sampleBackend/deploy'
 import { samplePhoneAccessBackend } from './sampleBackend/phoneAccess'
 import type { Agent } from './types'
-import { getHost } from '@/host'
+import { getHost, hostCan } from '@/host'
 import { messages } from '@/i18n'
 
 /**
@@ -219,8 +219,12 @@ export function removeOwnServer(serverId: string): Promise<void> {
 }
 
 /** Saves the agent file for an IT team at `path` (`.grt`, or `.yaml`). */
-export function exportAgentFile(agentId: string, path: string): Promise<string> {
-  return useSample() ? sampleDeployBackend.exportAgentFile(agentId, path) : callBackend('export_agent_file', { agentId, path })
+export async function exportAgentFile(agentId: string, path: string): Promise<string> {
+  if (useSample()) return sampleDeployBackend.exportAgentFile(agentId, path)
+  const written = await callBackend<string>('export_agent_file', { agentId, path })
+  // Graphrt Studio writes the file in the person's download folder on the server; the browser then saves it.
+  if (hostCan('fileUploads')) await getHost().files.download(written)
+  return written
 }
 
 /**
@@ -264,6 +268,8 @@ export function revokePairedDevice(target: OnlineTarget, deviceId: string): Prom
 export async function pickAgentFileSavePath(suggestedName: string): Promise<string | null> {
   if (useSample()) return `~/Downloads/${suggestedName}.grt`
   const host = getHost()
+  // A browser has no save dialog: the file goes to the download folder of the session and then to the browser.
+  if (hostCan('fileUploads')) return host.paths.inDownloads(`${suggestedName}.grt`)
   return host.dialogs.save({
     title: messages().lib.saveAgentFile,
     defaultPath: await host.paths.inDownloads(`${suggestedName}.grt`),

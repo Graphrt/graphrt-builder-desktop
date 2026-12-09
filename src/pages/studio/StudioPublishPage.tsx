@@ -2,9 +2,9 @@ import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { isBackendErrorWithCode } from '@/api/client'
 import { checkDeployCompatibility, getAgentDeployment, getDeployReview } from '@/api/deploy'
-import { noOnlineFeatures, type CompatibilityReport, type DeployOutcome, type DeployReview, type DeploymentView } from '@/api/deployTypes'
+import { noOnlineFeatures, type CloudPlace, type CompatibilityReport, type DeployOutcome, type DeployProvider, type DeployReview, type DeploymentView } from '@/api/deployTypes'
 import type { FlowInput } from '@/api/types'
-import { getOnlineChatApps, getStudioPublishInfo, type ChatAppsStatus, type StudioPlace, type StudioPublishInfo } from '@/api/studioPublish'
+import { getOnlineChatApps, getStudioPublishInfo, type AlwaysOnTarget, type ChatAppsStatus, type StudioPlace, type StudioPublishInfo } from '@/api/studioPublish'
 import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
 import { Button, Icon, LinkButton } from '@/components/ui'
 import { useAgent } from '@/hooks/useAgent'
@@ -29,13 +29,26 @@ export type StudioPublishScreen = 'check' | 'place' | 'access' | 'publishing' | 
 /** The place of an agent that is already online, else the place chosen so far. */
 export function placeOf(deployment: DeploymentView | null, chosen: StudioPlace): StudioPlace {
   if (deployment === null || deployment.deployment.status === 'failed') return chosen
-  return deployment.deployment.provider === 'fly' ? 'always_on' : 'on_demand'
+  return deployment.deployment.provider === 'aws' ? 'on_demand' : 'always_on'
 }
 
-/** What `deployAgent` is sent for a place: Lambda sleeps by itself, Fly.io keeps running unless told to sleep, and a chat app needs it running. */
-export function deployChoiceOf(place: StudioPlace, style: AlwaysOnStyle, chatApps: ChatAppsStatus): { provider: 'aws' | 'fly'; mode: 'always_on' | 'scale_to_zero' } {
-  if (place === 'on_demand') return { provider: 'aws', mode: 'scale_to_zero' }
-  return { provider: 'fly', mode: chatApps.telegram || chatApps.slack ? 'always_on' : style }
+/** The always-on target of an agent that is already online, else the target chosen so far. */
+export function targetOf(deployment: DeploymentView | null, chosen: AlwaysOnTarget): AlwaysOnTarget {
+  if (deployment === null || deployment.deployment.status === 'failed') return chosen
+  return deployment.deployment.provider === 'google_cloud' ? 'google_cloud' : 'fly'
+}
+
+/** The provider of a place and a target, as `deployAgent` names it. */
+export function providerOf(place: StudioPlace, target: AlwaysOnTarget): 'aws' | 'fly' | 'google_cloud' {
+  if (place === 'on_demand') return 'aws'
+  return target === 'google_cloud' ? 'google_cloud' : 'fly'
+}
+
+/** What `deployAgent` is sent for a place: Lambda sleeps by itself, an always-on cloud keeps running unless told to sleep, and a chat app needs it running. */
+export function deployChoiceOf(place: StudioPlace, target: AlwaysOnTarget, style: AlwaysOnStyle, chatApps: ChatAppsStatus): { provider: 'aws' | 'fly' | 'google_cloud'; mode: 'always_on' | 'scale_to_zero' } {
+  const provider = providerOf(place, target)
+  if (provider === 'aws') return { provider, mode: 'scale_to_zero' }
+  return { provider, mode: chatApps.telegram || chatApps.slack ? 'always_on' : style }
 }
 
 /** What the wizard reads before its first card. */
@@ -43,7 +56,7 @@ interface PublishContext {
   info: StudioPublishInfo
   report: CompatibilityReport
   /** The keys and abilities that go along, per place; null when the server could not say (the card is left out). */
-  reviews: Record<StudioPlace, DeployReview | null>
+  reviews: Partial<Record<DeployProvider, DeployReview | null>>
   /** The agent's online copy, if it has one. */
   deployment: DeploymentView | null
   isUpdate: boolean
@@ -156,6 +169,9 @@ function CopyableValue({ label, value, note, block = false }: { label?: string; 
 interface AccessStepProps {
   context: PublishContext
   place: StudioPlace
+  target: AlwaysOnTarget
+  /** The Google Cloud region it will run in. */
+  cloudRegion: string | null
   /** Always-on copies sleep when idle (no chat app is on). */
   sleeps: boolean
   review: DeployReview | null
@@ -164,12 +180,14 @@ interface AccessStepProps {
 }
 
 /** Card 2, "Name and access": the API's name, who can call it, where it runs, its limits and the keys it takes along. */
-function AccessStep({ context, place, sleeps, review, onPublish, onBack }: AccessStepProps) {
+function AccessStep({ context, place, target, cloudRegion, sleeps, review, onPublish, onBack }: AccessStepProps) {
   const words = useT()
   const t = words.studio.publish
   const { info, isUpdate, chatApps } = context
-  const isFly = place === 'always_on'
-  const notSetUp = isFly ? !info.alwaysOn.available || !info.alwaysOn.connected : !info.roleConfigured
+  const isAlwaysOn = place === 'always_on'
+  const isGoogle = isAlwaysOn && target === 'google_cloud'
+  const connected = target === 'google_cloud' ? info.alwaysOn.googleCloud.connected : info.alwaysOn.fly.connected
+  const notSetUp = isAlwaysOn ? !info.alwaysOn.available || !connected : !info.roleConfigured
   const blockedReason = !info.canPublish ? t.cannotPublish : notSetUp ? t.notSetUp : review && memoryRefused(review.goesWith) ? words.abilities.online.memoryRefusedReason : null
   const chatAppNames = [chatApps.telegram ? 'Telegram' : null, chatApps.slack ? 'Slack' : null].filter((name): name is string => name !== null)
   const minutes = Math.max(1, Math.round(info.maxRequestSeconds / 60))
@@ -184,13 +202,13 @@ function AccessStep({ context, place, sleeps, review, onPublish, onBack }: Acces
           <span className="text-[13px] leading-normal text-body">{t.whoCanCallDetail}</span>
         </Card>
         <Card title={t.whereItRuns}>
-          <span className="text-[13px] leading-normal text-body">{isFly ? (sleeps ? t.whereAlwaysOnSleepsDetail : t.whereAlwaysOnDetail) : t.whereItRunsDetail(awsRegionLabel(info.region))}</span>
+          <span className="text-[13px] leading-normal text-body">{isGoogle ? (sleeps ? t.whereGoogleSleepsDetail(cloudRegion ?? '') : t.whereGoogleDetail(cloudRegion ?? '')) : isAlwaysOn ? (sleeps ? t.whereAlwaysOnSleepsDetail : t.whereAlwaysOnDetail) : t.whereItRunsDetail(awsRegionLabel(info.region))}</span>
         </Card>
         <Card title={t.limits}>
           <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-[13px] leading-normal text-body">
-            <li>{isFly ? t.noTimeLimit : t.maxRequest(minutes)}</li>
+            <li>{isAlwaysOn ? t.noTimeLimit : t.maxRequest(minutes)}</li>
             {info.runsKept !== null && <li>{t.runsKept(info.runsKept)}</li>}
-            {isFly ? chatAppNames.length > 0 && <li>{t.chatAppsOn(chatAppNames.join(', '))}</li> : <li>{t.noChatApps}</li>}
+            {isAlwaysOn ? chatAppNames.length > 0 && <li>{t.chatAppsOn(chatAppNames.join(', '))}</li> : <li>{t.noChatApps}</li>}
           </ul>
         </Card>
         {review && (
@@ -219,7 +237,7 @@ function AccessStep({ context, place, sleeps, review, onPublish, onBack }: Acces
       <div className="flex flex-wrap gap-2">
         {info.canPublish && (
           <Button onClick={onPublish} disabled={blockedReason !== null}>
-            {isFly ? (isUpdate ? t.updateButton : t.publishButton) : isUpdate ? t.updateToDevButton : t.publishToDevButton}
+            {isAlwaysOn ? (isUpdate ? t.updateButton : t.publishButton) : isUpdate ? t.updateToDevButton : t.publishToDevButton}
           </Button>
         )}
         <Button variant="ghost" onClick={onBack}>
@@ -227,9 +245,9 @@ function AccessStep({ context, place, sleeps, review, onPublish, onBack }: Acces
         </Button>
       </div>
       <DevelopersDetails>
-        {isFly ? (
+        {isAlwaysOn ? (
           <span>
-            Fly.io <code>{info.deploymentName ?? '…'}</code> · <code>sin</code>
+            {isGoogle ? 'Google Cloud Run' : 'Fly.io'} <code>{info.deploymentName ?? '…'}</code> · <code>{isGoogle ? (cloudRegion ?? '') : 'sin'}</code>
           </span>
         ) : (
           <span>
@@ -300,6 +318,9 @@ export function StudioPublishPage() {
   const [screen, setScreen] = useState<StudioPublishScreen>(searchParams.get('screen') === 'review' ? 'access' : 'check')
   const [chosenPlace, setChosenPlace] = useState<StudioPlace>('on_demand')
   const [style, setStyle] = useState<AlwaysOnStyle>('always_on')
+  const [chosenTarget, setChosenTarget] = useState<AlwaysOnTarget>('fly')
+  const [cloudPlace, setCloudPlace] = useState<CloudPlace | null>(null)
+  const [googleConnectedNow, setGoogleConnectedNow] = useState(false)
   const [chatApps, setChatApps] = useState<ChatAppsStatus>({ telegram: false, slack: false })
   const [flyConnectedNow, setFlyConnectedNow] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -316,13 +337,14 @@ export function StudioPublishPage() {
     try {
       const [info, report, view, devView] = await Promise.all([getStudioPublishInfo(agentId), checkDeployCompatibility(agentId), getAgentDeployment(agentId), getAgentDeployment(agentId, 'dev')])
       // The keys card and the chat apps are extra: the wizard works without them.
-      const [aws, fly, apps] = await Promise.all([
+      const [aws, fly, google, apps] = await Promise.all([
         getDeployReview(agentId, 'aws', 'dev').catch(() => null),
         info.alwaysOn.available ? getDeployReview(agentId, 'fly').catch(() => null) : Promise.resolve(null),
+        info.alwaysOn.available ? getDeployReview(agentId, 'google_cloud').catch(() => null) : Promise.resolve(null),
         info.alwaysOn.available ? getOnlineChatApps(agentId).catch(() => ({ telegram: false, slack: false })) : Promise.resolve({ telegram: false, slack: false }),
       ])
       setChatApps(apps)
-      setContext({ info, report, reviews: { on_demand: aws, always_on: fly }, deployment: view ?? devView, isUpdate: [view, devView].some((copy) => copy !== null && copy.deployment.status !== 'failed'), chatApps: apps, isChatbot: agentState.data?.kind === 'chatbot' })
+      setContext({ info, report, reviews: { aws, fly, google_cloud: google }, deployment: view ?? devView, isUpdate: [view, devView].some((copy) => copy !== null && copy.deployment.status !== 'failed'), chatApps: apps, isChatbot: agentState.data?.kind === 'chatbot' })
     } catch (error) {
       showError(error)
     }
@@ -333,22 +355,26 @@ export function StudioPublishPage() {
   }, [load])
 
   const place = context ? placeOf(context.deployment, chosenPlace) : chosenPlace
+  const target = context ? targetOf(context.deployment, chosenTarget) : chosenTarget
   const offersPlace = context !== null && context.info.alwaysOn.available && !context.isUpdate
-  const review = context?.reviews[place] ?? null
+  const review = context?.reviews[providerOf(place, target)] ?? null
+  // An update keeps the project and region it went online in.
+  const deployedPlace = context?.deployment?.place ?? null
+  const cloudPlaceInUse = target === 'google_cloud' ? (context?.isUpdate ? deployedPlace : cloudPlace) : null
 
   async function publish() {
     if (!context) return
     setScreen('publishing')
     const { info } = context
-    const { provider, mode } = deployChoiceOf(place, style, chatApps)
+    const { provider, mode } = deployChoiceOf(place, target, style, chatApps)
     const base = review?.features ?? noOnlineFeatures
     const succeeded = await deployRun.start(provider, {
       mode,
       area: 'asia',
       image: null,
       // An update keeps the chat page and the rest as they were; a first publish starts with none.
-      features: provider === 'fly' ? { ...base, telegram: chatApps.telegram, slack: chatApps.slack } : base,
-      cloudPlace: null,
+      features: provider === 'aws' ? base : { ...base, telegram: chatApps.telegram, slack: chatApps.slack },
+      cloudPlace: provider === 'google_cloud' ? cloudPlaceInUse : null,
       // The server publishes in its own region whatever is sent; sent for the record.
       region: provider === 'aws' ? info.region : null,
       // A publish on AWS is tried in dev first. Promoting to prod is a step of its own. Always on has no dev.
@@ -365,6 +391,7 @@ export function StudioPublishPage() {
     return Math.max(0, order.indexOf(screen === 'publishing' ? 'done' : screen))
   })()
   const sleeps = place === 'always_on' && style === 'scale_to_zero' && !chatApps.telegram && !chatApps.slack
+  const goesToOwnServer = place === 'always_on' && target === 'own_server' && !context?.isUpdate
   const accessContext = context ? { ...context, chatApps: place === 'always_on' ? chatApps : { telegram: false, slack: false } } : null
 
   return (
@@ -401,6 +428,10 @@ export function StudioPublishPage() {
             onPlace={setChosenPlace}
             style={style}
             onStyle={setStyle}
+            target={chosenTarget}
+            onTarget={setChosenTarget}
+            cloudPlace={cloudPlace}
+            onCloudPlace={setCloudPlace}
             isChatbot={context.isChatbot}
             chatApps={chatApps}
             onChatApps={setChatApps}
@@ -409,14 +440,31 @@ export function StudioPublishPage() {
               setFlyConnectedNow(true)
               void load()
             }}
-            onContinue={() => setScreen('access')}
+            googleConnectedNow={googleConnectedNow}
+            onGoogleConnected={() => {
+              setGoogleConnectedNow(true)
+              void load()
+            }}
+            onContinue={() => (goesToOwnServer ? navigate(agentPath('ownServer', agentId)) : setScreen('access'))}
             onBack={() => setScreen('check')}
           />
         )}
         {accessContext && screen === 'access' && (
           <AccessStep
-            context={{ ...accessContext, info: flyConnectedNow ? { ...accessContext.info, alwaysOn: { ...accessContext.info.alwaysOn, connected: true } } : accessContext.info }}
+            context={{
+              ...accessContext,
+              info: {
+                ...accessContext.info,
+                alwaysOn: {
+                  ...accessContext.info.alwaysOn,
+                  fly: { ...accessContext.info.alwaysOn.fly, connected: accessContext.info.alwaysOn.fly.connected || flyConnectedNow },
+                  googleCloud: { ...accessContext.info.alwaysOn.googleCloud, connected: accessContext.info.alwaysOn.googleCloud.connected || googleConnectedNow },
+                },
+              },
+            }}
             place={place}
+            target={target}
+            cloudRegion={cloudPlaceInUse?.region ?? null}
             sleeps={sleeps}
             review={review}
             onPublish={() => void publish()}

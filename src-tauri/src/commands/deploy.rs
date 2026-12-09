@@ -83,6 +83,13 @@ pub async fn connect_fly_account(
     state.deploy.connect_fly(&access_token, org.as_deref()).await
 }
 
+/// Graphrt Studio: connects Google Cloud with the JSON key file of a service account (checked with Google,
+/// kept sealed on the server, never shown again).
+#[crate::host::command]
+pub async fn connect_google_service_account(state: State<'_, AppState>, key_file: String) -> AppResult<DeployAccount> {
+    state.deploy.connect_google_service_account(&key_file).await
+}
+
 /// Forgets an online account (a Google sign in is also revoked at Google).
 #[crate::host::command]
 pub async fn disconnect_deploy_account(state: State<'_, AppState>, provider: DeployProvider) -> AppResult<()> {

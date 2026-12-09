@@ -37,13 +37,16 @@ export interface StudioPublishInfo {
 export interface AlwaysOnInfo {
   /** The server can put agents there (the graphrt tools can). */
   available: boolean
-  /** The team saved a Fly.io access key. */
-  connected: boolean
-  /** The Fly.io organization agents are made in; null: the personal one. */
-  org: string | null
-  /** The signed-in person may save or replace the access key (the owner of the team). */
+  /** The signed-in person may save or replace an access key (the owner of the team). */
   canConnect: boolean
+  /** Fly.io: the team saved an access key, and the organization agents are made in (null: the personal one). */
+  fly: { connected: boolean; org: string | null }
+  /** Google Cloud (Cloud Run): the team saved a service account key; `summary` names the account. */
+  googleCloud: { connected: boolean; summary: string | null }
 }
+
+/** Where an always-on agent runs: a cloud account of the team, or a machine of its own. */
+export type AlwaysOnTarget = 'fly' | 'google_cloud' | 'own_server'
 
 /** Where an agent is published: `on_demand` is AWS Lambda, `always_on` is Fly.io. */
 export type StudioPlace = 'on_demand' | 'always_on'
@@ -74,7 +77,7 @@ const sampleInfo = (agentId: string | undefined): StudioPublishInfo => ({
   runsKept: 30,
   maxRequestSeconds: 900,
   canPublish: true,
-  alwaysOn: { available: true, connected: false, org: null, canConnect: true },
+  alwaysOn: { available: true, canConnect: true, fly: { connected: false, org: null }, googleCloud: { connected: false, summary: null } },
 })
 
 function readString(value: unknown): string | null {
@@ -117,8 +120,19 @@ export function parseStudioPublishInfo(body: unknown): StudioPublishInfo {
 
 /** The always-on part of the answer; a server that does not know it offers no second place. */
 function parseAlwaysOn(value: unknown): AlwaysOnInfo {
-  const record = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
-  return { available: record.available === true, connected: record.connected === true, org: readString(record.org), canConnect: record.canConnect === true }
+  const record = asRecord(value)
+  const fly = asRecord(record.fly)
+  const googleCloud = asRecord(record.googleCloud)
+  return {
+    available: record.available === true,
+    canConnect: record.canConnect === true,
+    fly: { connected: fly.connected === true, org: readString(fly.org) },
+    googleCloud: { connected: googleCloud.connected === true, summary: readString(googleCloud.summary) },
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
 }
 
 /** Where `agentId` would be published and whether the signed-in person may do it. */
@@ -137,6 +151,12 @@ export async function connectFlyAccount(accessToken: string, org: string): Promi
     return respondWith(() => undefined)
   }
   await callBackend<unknown>('connect_fly_account', { accessToken, org: org.trim() || null })
+}
+
+/** Saves the team's Google Cloud service account key (the owner only); the server checks it with Google. */
+export async function connectGoogleServiceAccount(keyFile: string): Promise<void> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return respondWith(() => undefined)
+  await callBackend<unknown>('connect_google_service_account', { keyFile })
 }
 
 /** Whether the sample Fly.io account is connected (tests and the sample backend). */

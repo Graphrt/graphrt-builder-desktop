@@ -3040,6 +3040,41 @@ fn chat_apps_turn_into_channel_flags_and_need_storage() {
     assert!(!OnlineFeatures { whatsapp: true, ..OnlineFeatures::default() }.needs_always_on());
 }
 
+#[cfg(feature = "studio")]
+#[tokio::test]
+async fn a_service_account_key_signs_a_studio_server_in_to_google_cloud() {
+    use super::google_service_account::test_key_file;
+    let accepting = harness(FLOW);
+    accepting.http.answer(
+        &format!("POST {}", super::google_cloud::TOKEN_URL),
+        200,
+        r#"{"access_token":"ya29.studio","expires_in":3600}"#,
+    );
+
+    let account = accepting
+        .service
+        .connect_google_service_account(&test_key_file("graphrt@acme.iam.gserviceaccount.com"))
+        .await
+        .unwrap();
+    assert_eq!(account.provider, DeployProvider::GoogleCloud);
+    assert_eq!(account.summary.as_deref(), Some("Service account graphrt@acme.iam.gserviceaccount.com"));
+    let environment = accepting.service.provider_environment(DeployProvider::GoogleCloud).await.unwrap();
+    assert_eq!(environment, vec![("GOOGLE_OAUTH_ACCESS_TOKEN".to_owned(), "ya29.studio".to_owned())]);
+    let stored = accepting.credentials.read_deploy_secret("account:google_cloud").unwrap().unwrap();
+    assert!(stored.contains("google_service_account"), "kept as a service account, not a person's sign in");
+
+    // A file Google refuses is not kept.
+    let refusing = harness(FLOW);
+    refusing.http.answer(&format!("POST {}", super::google_cloud::TOKEN_URL), 400, r#"{"error":"invalid_grant"}"#);
+    let error = refusing
+        .service
+        .connect_google_service_account(&test_key_file("graphrt@acme.iam.gserviceaccount.com"))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("no longer accepts"), "{error}");
+    assert!(refusing.credentials.read_deploy_secret("account:google_cloud").unwrap().is_none(), "nothing kept");
+}
+
 /// `duckdb.query` known as a catalog plugin (as the app knows it), for as long as the guard lives.
 async fn duckdb_in_the_catalog() -> impl Drop {
     struct Unpublish(#[allow(dead_code)] tokio::sync::MutexGuard<'static, ()>);
