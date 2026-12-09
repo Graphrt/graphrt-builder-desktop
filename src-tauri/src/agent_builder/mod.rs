@@ -176,6 +176,7 @@ mod sql_checks;
 mod sql_cross_join;
 mod sql_help;
 mod sql_mends;
+mod sql_params;
 mod step_outputs;
 pub mod stop;
 mod stuck_fixes;
@@ -2065,6 +2066,7 @@ fn validate_draft_waiving(
         gate(waivers::APPROVAL, approval_order::approval_problem(flow_yaml, trust.request)),
         gate(waivers::PARTS, report_parts::unread_problem(flow_yaml, trust.files, trust.request)),
         unused_tables::unused_tables_problem(flow_yaml),
+        sql_params::unbound_params_problem(flow_yaml),
         keep_columns::listed_columns_problem(flow_yaml, trust.files),
         gate(waivers::PERIOD, period_scope::period_problem(flow_yaml, trust.files)),
         gate(waivers::BRANDS, period_scope::scope_problem(flow_yaml, trust.files)),

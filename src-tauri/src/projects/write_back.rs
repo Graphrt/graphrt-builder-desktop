@@ -219,7 +219,7 @@ pub(crate) mod tests {
 
     const WORKFLOW: &str = "# the shop's own comment, which a rewrite would lose\nversion: \"1\"\nname: shop\n\
         graph:\n  nodes:\n    - id: start\n      type: start\n      variables:\n        - { variable: month, type: text-input, required: true, label: Month }\n\
-        \x20   - id: numbers\n      type: duckdb.query\n      tables:\n        sales: data/sales.csv\n      file: metrics/totals.sql\n\
+        \x20   - id: numbers\n      type: duckdb.query\n      tables:\n        sales: data/sales.csv\n      params: { month: \"{{#start.month#}}\" }\n      file: metrics/totals.sql\n\
         \x20   - id: pii\n      type: text-check\n      text: [numbers, data]\n      forbid: [{ detect: email }, { detect: phone }]\n      on_fail: error\n\
         \x20   - id: check\n      type: rule-check\n      values:\n        facts: [numbers, data, value]\n      rules:\n        - { id: empty, when: \"facts.total == 0\", severity: error, message: \"No sales\" }\n      on_fail: output\n\
         \x20   - id: write\n      type: llm\n      model: { provider: anthropic, name: claude-haiku-4-5 }\n      prompt_template:\n\
