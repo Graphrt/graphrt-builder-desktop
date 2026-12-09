@@ -28,6 +28,12 @@ const AGENT_AS_SAVED: &str = include_str!("../round20_fixtures/p2-agent.yaml");
 const AGENT: &str = include_str!("../round20_fixtures/p2-agent-repaired.yaml");
 /// The final document of round 21's p2 (five turns), which stopped at `pii_detected: 1 card`: the numbers hold floats
 /// such as 0.08960000000000001 that pass the Luhn check.
+/// The final document of round 23b's p2 with the repairs the builder makes now: its map (a list written as text) is taken
+/// out and the app writes the deck's rules, its rates are read as a table of the step (not `read_csv`).
+const AGENT_ROUND23B: &str = include_str!("../round23_fixtures/p2-agent.yaml");
+/// The final document of round 23's p1 (Indonesian, one turn) with the repair the build asks for now: the `params` its
+/// queries read (it had none), rates in the setting `FX_RATES_TO_USD`.
+const AGENT_ROUND23_P1: &str = include_str!("../round23_fixtures/p1-agent.yaml");
 const AGENT_ROUND21: &str = include_str!("../round21_fixtures/p2-agent.yaml");
 
 #[derive(Debug)]
@@ -278,6 +284,195 @@ async fn the_agent_of_round_21_is_no_longer_stopped_by_a_float_taken_for_a_card(
     assert_ne!(outcome.error.as_deref().map(|error| error.contains("pii_detected")), Some(true), "{:?}", outcome.error);
     eprintln!("R21-RUN status {} error {:?} questions {:?}", outcome.status, outcome.error, outcome.questions);
     eprintln!("R21-OUTPUTS {}", outcome.outputs);
+    assert_eq!(outcome.status, "succeeded", "{:?} {:?}", outcome.error, outcome.questions);
+    assert!(outcome.outputs["deck"].to_string().contains(".pptx"), "{}", outcome.outputs);
+    crate::plugins::active::publish(None);
+}
+
+/// The agent round 23b built, run to the end with the repairs applied: the rates file kept by the app in the project
+/// folder and put in the run's folder, the deck map written by the app (the model's list is sent back and taken out),
+/// a scripted model for the narrative. The deck is made and the tables of New vs Existing and Uplift are filled.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agent_of_round_23b_runs_to_a_filled_deck_with_its_rates_file() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let plugins = ["duckdb", "excel-csv", "local-files", "pptx-template"];
+    let (Some(data), true) =
+        (data_dir_if_set(), plugins.iter().all(|name| plugin_folder(name).join("graphrt-plugin.json").is_file()))
+    else {
+        eprintln!("the dataset or a plugin of the agent is not on this computer: skipped");
+        return;
+    };
+    if std::process::Command::new("node").arg("--version").output().is_err() {
+        eprintln!("node is not installed here: skipped");
+        return;
+    }
+    let paths: Vec<String> = [
+        "template-detail-report.xlsx",
+        "monthly-segment-campaign.xlsx",
+        "raw-transactions.csv",
+        "sku-2026-10.parquet",
+        "aurora-mbr-2026-09.pptx",
+    ]
+    .iter()
+    .map(|name| data.join(name).display().to_string())
+    .collect();
+    let _ = paths;
+    let rig = crate::plugins::tests::Fixture::new();
+    for name in plugins {
+        rig.service.link_project_plugin(&plugin_folder(name)).await.unwrap();
+    }
+    rig.service.activate();
+    crate::plugins::active::publish_catalog(None);
+    let merged = AGENT_ROUND23B
+        .replace("provider: graphrt", "provider: openai")
+        .replace("name: graphrt-auto", "name: gpt-4o-mini");
+    assert!(merged.contains("deck_tables"), "the app wrote the table rules");
+
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let credentials = Arc::new(CredentialStore::in_memory());
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, "sk-test").unwrap();
+    let items: Vec<serde_json::Value> = ["ID", "PH", "MY", "SG", "VN"]
+        .iter()
+        .map(|code| {
+            serde_json::json!({ "title": format!("Country {code}"), "code": code, "status": format!("{code} had a good month."),
+                "overall": format!("{code} had a good month."), "campaign": "", "segment": "", "sku": "" })
+        })
+        .collect();
+    let answer = serde_json::json!({ "summary": "The CRM channels of the month are reported per country below.", "items": items }).to_string();
+    let model = Arc::new(MockModel::new((0..4).map(|_| MockModel::text(&answer)).collect()));
+    let files = tempfile::tempdir().unwrap();
+    let app_data = tempfile::tempdir().unwrap();
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Round 23b".into(),
+            kind: AgentKind::Task,
+            description: "monthly CRM report".into(),
+            flow_yaml: merged,
+        })
+        .unwrap();
+    // The rates the person gave, in the project folder the builder made.
+    let rates =
+        "country,currency,rate_to_usd\nID,IDR,0.000061\nPH,PHP,0.017\nMY,MYR,0.21\nSG,SGD,0.75\nVN,VND,0.00004\n";
+    crate::projects::built::save_markets(&db, &agent.id, rates).unwrap();
+    assert!(crate::projects::built::attach(&db, app_data.path(), &agent).unwrap().is_some());
+    let runs = RunManager::new(db.clone(), credentials, Arc::new(Quiet))
+        .with_model_registry_source(Arc::new(Scripted(model)))
+        .with_agent_files(Arc::new(AgentFiles::new(files.path())));
+    let mut inputs = report_inputs(&agent.flow_yaml, &data);
+    inputs["countries"] = serde_json::json!("ID, PH, MY, SG, VN");
+    inputs["brands"] = serde_json::json!("AuroraRun.id, AuroraRun.ph, AuroraRun.my, AuroraRun.sg, AuroraRun.vn");
+    let out = tempfile::tempdir().unwrap();
+    let (_, outcome) = run_report(&db, &runs, &rig.service, &agent, inputs, &data, out.path()).await.unwrap();
+    eprintln!("R23B-RUN status {} error {:?}", outcome.status, outcome.error);
+    assert_eq!(outcome.status, "succeeded", "{:?} {:?}", outcome.error, outcome.questions);
+    let deck = outcome.outputs["deck"].to_string();
+    assert!(deck.contains(".pptx"), "the run made a deck: {}", outcome.outputs);
+    let flags = outcome.outputs["deck_flags"].as_array().cloned().unwrap_or_default();
+    let unchanged: Vec<String> = flags
+        .iter()
+        .filter(|flag| flag["code"] == "unchanged_text")
+        .map(|flag| format!("slide {}: {}", flag["slide"], flag["message"].as_str().unwrap_or_default()))
+        .collect();
+    eprintln!("R23B-UNCHANGED {} {:?}", unchanged.len(), &unchanged[..unchanged.len().min(30)]);
+    assert!(!unchanged.iter().any(|flag| flag.contains("\"New vs Existing\"")), "New vs Existing: {unchanged:?}");
+    assert!(
+        !unchanged.iter().any(|flag| flag.starts_with("slide 2:") && flag.contains("218359.08")),
+        "Uplift: {unchanged:?}"
+    );
+    crate::plugins::active::publish(None);
+}
+
+/// Round 23's p1 stopped at its first query (`$month` with no `params`); with the params the build asks for now it runs
+/// to the approval and makes the deck.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agent_of_round_23_p1_runs_to_a_filled_deck_with_its_params() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let plugins = ["duckdb", "excel-csv", "local-files", "pptx-template"];
+    let (Some(data), true) =
+        (data_dir_if_set(), plugins.iter().all(|name| plugin_folder(name).join("graphrt-plugin.json").is_file()))
+    else {
+        eprintln!("the dataset or a plugin of the agent is not on this computer: skipped");
+        return;
+    };
+    if std::process::Command::new("node").arg("--version").output().is_err() {
+        eprintln!("node is not installed here: skipped");
+        return;
+    }
+    let rig = crate::plugins::tests::Fixture::new();
+    for name in plugins {
+        rig.service.link_project_plugin(&plugin_folder(name)).await.unwrap();
+    }
+    rig.service.activate();
+    crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::report_catalog())));
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let credentials = Arc::new(CredentialStore::in_memory());
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, "sk-test").unwrap();
+    // The findings file is written by a plugin this computer does not have (`text-compare`): the deck does not depend on it.
+    let flow = {
+        let mut document: serde_json::Value = serde_saphyr::from_str(AGENT_ROUND23_P1).unwrap();
+        let mut gone = Vec::new();
+        for node in document.pointer_mut("/graph/nodes").and_then(|nodes| nodes.as_array_mut()).unwrap() {
+            if node["type"] == "end" {
+                if let Some(outputs) = node.get_mut("outputs").and_then(|outputs| outputs.as_array_mut()) {
+                    outputs.retain(|output| output["variable"] != "qc_report_file");
+                }
+            }
+        }
+        document["graph"]["nodes"].as_array_mut().unwrap().retain(|node| {
+            let drop = node["type"] == "text-compare.render_report" || node["id"] == "save_qc_report";
+            if drop {
+                gone.push(node["id"].as_str().unwrap().to_owned());
+            }
+            !drop
+        });
+        document["graph"]["edges"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|edge| !gone.iter().any(|id| edge["source"] == id.as_str() || edge["target"] == id.as_str()));
+        document["graph"]["edges"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({ "source": "fill_deck", "target": "end" }));
+        serde_saphyr::to_string(&document).unwrap()
+    }
+    .replace("provider: graphrt", "provider: openai")
+    .replace("name: graphrt-auto", "name: gpt-4o-mini");
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Round 23 p1".into(),
+            kind: AgentKind::Task,
+            description: "laporan CRM".into(),
+            flow_yaml: flow,
+        })
+        .unwrap();
+    let items: Vec<serde_json::Value> = ["ID"]
+        .iter()
+        .map(|code| serde_json::json!({ "title": format!("Country {code}"), "code": code, "status": format!("{code} had a good month.") }))
+        .collect();
+    let countries: Vec<serde_json::Value> = ["ID"]
+        .iter()
+        .map(|code| {
+            serde_json::json!({ "code": code, "name": format!("Country {code}"), "overall": format!("{code} had a good month."),
+                "campaign": "", "segment": "", "sku": "" })
+        })
+        .collect();
+    let answer =
+        serde_json::json!({ "summary": "The CRM channels of the month are reported per country below.", "items": items,
+        "countries": countries, "segments": [{ "segment": "All", "text": "Customers are steady." }] })
+        .to_string();
+    let model = Arc::new(MockModel::new((0..4).map(|_| MockModel::text(&answer)).collect()));
+    let files = tempfile::tempdir().unwrap();
+    let runs = RunManager::new(db.clone(), credentials, Arc::new(Quiet))
+        .with_model_registry_source(Arc::new(Scripted(model)))
+        .with_agent_files(Arc::new(AgentFiles::new(files.path())));
+    let mut inputs = report_inputs(&agent.flow_yaml, &data);
+    inputs["month"] = serde_json::json!("2026-10");
+    // The agent filters `DF = $brand` with one value for five countries: one country is what its own check accepts.
+    inputs["countries"] = serde_json::json!("ID");
+    inputs["brand"] = serde_json::json!("AuroraRun.id");
+    let out = tempfile::tempdir().unwrap();
+    let (_, outcome) = run_report(&db, &runs, &rig.service, &agent, inputs, &data, out.path()).await.unwrap();
+    eprintln!("R23P1-RUN status {} error {:?}", outcome.status, outcome.error);
     assert_eq!(outcome.status, "succeeded", "{:?} {:?}", outcome.error, outcome.questions);
     assert!(outcome.outputs["deck"].to_string().contains(".pptx"), "{}", outcome.outputs);
     crate::plugins::active::publish(None);
