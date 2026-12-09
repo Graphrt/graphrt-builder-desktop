@@ -210,7 +210,10 @@ pub(super) fn file_inputs_unread_with(flow_yaml: &str, with_examples: bool) -> O
     Some(format!(
         "{}. A file in a template is only its name: read each file in an `agent` step with `tools: [files/*]` \
          (it reads CSV, Excel, PDF, Word and PowerPoint) whose instruction says to read `uploads/{{{{#start.<input>#}}}}` \
-         with the file tools, and pass that step's `text` on.{data_steps}",
+         with the file tools, and pass that step's `text` on.{data_steps} That is for a file the agent must read. A \
+         file or picture the job only sends on to someone is not read by any model step: give it to the sending \
+         plugin's own file step after the approval (for example `whatsapp-web.send_file` with \
+         `file: \"{{{{#sys.run_dir#}}}}/uploads/{{{{#start.<input>#}}}}\"`), and take the input out of the model steps",
         problems.join("; ")
     ))
 }
