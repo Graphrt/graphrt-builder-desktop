@@ -41,6 +41,7 @@ pub(super) struct Subflow {
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Mode<'a> {
     /// The steps that need no model (the old trial, and what the unit tests of it read).
+    #[cfg_attr(not(test), allow(dead_code))]
     ModelFree,
     /// A run of the whole draft with a made-up model and the approvals passed: the model steps stay (their provider is
     /// swapped for the trial's), an approval is a step that approves, the plugin steps of the config stay when they
@@ -73,6 +74,7 @@ fn is_kept_kind(kind: &str) -> bool {
 
 /// The trial document of `flow_yaml`, or `None` when it has no `duckdb.query` step to try or
 /// cannot be read.
+#[cfg(test)]
 pub(super) fn deterministic(flow_yaml: &str) -> Option<Subflow> {
     select(flow_yaml, Mode::ModelFree, &[])
 }

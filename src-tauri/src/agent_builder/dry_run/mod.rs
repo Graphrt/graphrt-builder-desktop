@@ -185,7 +185,7 @@ async fn install_missing(names: &[String]) -> bool {
         let catalog = service.catalog(false).await.ok()?;
         for name in names {
             let entry = catalog.plugins.iter().find(|entry| &entry.name == name)?;
-            service.install(name, &entry.permissions.clone().into()).await.ok()?;
+            service.install(name, &entry.permissions.clone()).await.ok()?;
         }
         Some(())
     };
@@ -252,16 +252,6 @@ impl std::fmt::Display for InputsError {
         match self {
             InputsError::NoExample(name) => write!(formatter, "it has no example file for `{name}`"),
             InputsError::Other(reason) => formatter.write_str(reason),
-        }
-    }
-}
-
-impl subflow::StartInput {
-    fn label_or_name(&self) -> &str {
-        if self.label.is_empty() {
-            &self.name
-        } else {
-            &self.label
         }
     }
 }
