@@ -6,7 +6,9 @@
 #   `list-operator`), never by a model;
 # - the writing step gets every field of the item it writes about;
 # - the person can change the message in the approval, and what is sent is that text;
-# - every item ends with a status (sent, skipped, failed), so the run report is counted.
+# - every item ends with a status (sent, skipped, failed), so the run report is counted;
+# - the model step sets no `max_tokens`: a small cap copied from an example is spent by the
+#   thinking of newer models and the message comes back empty.
 version: "1"
 name: cafe-whatsapp-offers
 description: Find cafes on Google Maps and send each a WhatsApp offer, asking me before each message.
@@ -77,7 +79,7 @@ graph:
       model:
         provider: anthropic
         name: claude-haiku-4-5
-        completion_params: { temperature: 0.7, max_tokens: 300 }
+        completion_params: { temperature: 0.7 }
       prompt_template:
         - role: system
           text: "You write short, friendly WhatsApp messages to small businesses. No more than 60 words. Use only what is known about the cafe below; never invent a detail about it."

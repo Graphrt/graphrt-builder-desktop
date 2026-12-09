@@ -1,8 +1,9 @@
 # What the builder should produce for the "Find businesses on Maps and message
-# them on WhatsApp" template (src/data/mapsWhatsAppTemplate.json): a Google Maps
-# search with the google-maps-scraper plugin, one short message per business,
-# an approval before each send, sending through the personal WhatsApp
-# (whatsapp-web plugin), and a run report.
+# them on WhatsApp" template (src/pages/new-agent/mapsWhatsAppTemplate.json), written by hand
+# as the reference: a Google Maps search with the google-maps-scraper plugin, one short message
+# per business that has a phone number, an approval before each send in which the message can be
+# changed, sending through the personal WhatsApp (whatsapp-web plugin), and a run report that
+# is counted. The only model step writes the message.
 version: "1"
 name: maps-whatsapp-outreach
 description: Find businesses on Google Maps and send each a short WhatsApp message, asking me before each one.
@@ -16,17 +17,57 @@ graph:
         - { variable: offer, type: paragraph, required: true, label: What you offer }
         - { variable: max_results, type: number, required: false, default: 10, label: Most businesses to contact (up to 20) }
 
+    - id: limit
+      type: code
+      title: Keep the number between 1 and 20
+      code_language: javascript
+      variables:
+        - { variable: asked, value_selector: [start, max_results] }
+      code: |
+        function main({ asked }) {
+          const wanted = Math.round(Number(asked) || 10);
+          return { count: Math.min(20, Math.max(1, wanted)) };
+        }
+      outputs:
+        count: { type: number }
+
     - id: search_maps
       type: google-maps-scraper.search
       title: Find businesses on Google Maps
       query: "{{#start.business_type#}} in {{#start.area#}}"
-      max_results: "{{#start.max_results#}}"
+      max_results: "{{#limit.count#}}"
+
+    # Businesses without a phone number are left out, and each number gets its country code
+    # (whatsapp-web refuses a national number such as 0812...). Every other field is kept.
+    - id: with_phone
+      type: code
+      title: Keep businesses with a phone number
+      code_language: javascript
+      variables:
+        - { variable: places, value_selector: [search_maps, results] }
+      code: |
+        function main({ places }) {
+          const found = Array.isArray(places) ? places : [];
+          const businesses = [];
+          for (const place of found) {
+            let digits = String(place.phone || "").replace(/\D/g, "");
+            if (!digits) continue;
+            if (digits.startsWith("00")) digits = digits.slice(2);
+            else if (digits.startsWith("0")) digits = "62" + digits.slice(1);
+            businesses.push({ ...place, phone: "+" + digits });
+          }
+          return { businesses, places_found: found.length, without_phone: found.length - businesses.length };
+        }
+      outputs:
+        businesses: { type: any }
+        places_found: { type: number }
+        without_phone: { type: number }
 
     - id: each_place
       type: iteration
       title: For each business
-      iterator_selector: [search_maps, results]
-      output_selector: [send_message, data]
+      iterator_selector: [with_phone, businesses]
+      output_selector: [item_status, output]
       is_parallel: false
       error_handle_mode: continue-on-error
 
@@ -41,21 +82,21 @@ graph:
       model:
         provider: openai
         name: gpt-4o-mini
-        completion_params: { temperature: 0.7, max_tokens: 300 }
+        completion_params: { temperature: 0.7 }
       prompt_template:
         - role: system
-          text: "You write short, friendly, personal WhatsApp messages to small businesses. Greet the business by name, no more than 60 words, no pressure and no follow-up promises."
+          text: "You write short, friendly, personal WhatsApp messages to small businesses. Greet the business by name, no more than 60 words, no pressure and no follow-up promises. Use only what is known about the business below; never invent a detail about it."
         - role: user
-          text: "Write a message to {{#each_place.item.name#}} ({{#each_place.item.address#}}) about this offer: {{#start.offer#}}"
+          text: "What is known about the business: {{#each_place.item#}}\n\nWrite a message to it about this offer: {{#start.offer#}}"
 
     - id: approve_message
       type: human-input
       title: Ask me before sending
       parent: each_place
-      prompt: "Send this message to {{#each_place.item.name#}} ({{#each_place.item.phone#}})? You can change the message before it goes."
+      prompt: "Send this message to {{#each_place.item.name#}} ({{#each_place.item.phone#}})? You can change it first."
       form:
         fields:
-          - { name: draft_message, label: Message, type: paragraph, required: false, default: "{{#draft_message.text#}}" }
+          - { name: message, label: Message, type: paragraph, required: false, default: "{{#draft_message.text#}}" }
       actions:
         - { id: send, title: Send, outcome: approve }
         - { id: skip, title: Skip, outcome: reject }
@@ -65,54 +106,90 @@ graph:
       title: Send it on WhatsApp
       parent: each_place
       phone: "{{#each_place.item.phone#}}"
-      text: "{{#approve_message.draft_message#}}"
+      text: "{{#approve_message.message#}}"
 
-    - id: write_report
-      type: llm
-      title: Write the run report
-      model:
-        provider: openai
-        name: gpt-4o-mini
-        completion_params: { temperature: 0, max_tokens: 800 }
-      prompt_template:
-        - role: system
-          text: "You report what an automation run did, in plain words. A send result with data means the message was sent; an empty result means the person skipped it."
-        - role: user
-          text: "Businesses found: {{#search_maps.results#}}\n\nSend result per business, in the same order: {{#each_place.output#}}"
-      structured_output_enabled: true
-      structured_output:
-        schema:
-          type: object
-          properties:
-            summary: { type: string, description: "One plain sentence, e.g. Sent the offer to 4 of 6 cafes in Rajabasa." }
-            items:
-              type: array
-              items:
-                type: object
-                properties:
-                  name: { type: string }
-                  phone: { type: string }
-                  status: { type: string, enum: [sent, skipped, failed] }
-            places_found: { type: number }
-            messages_sent: { type: number }
-            messages_skipped: { type: number }
-            messages_failed: { type: number }
+    - id: mark_sent
+      type: template-transform
+      title: Note that it was sent
+      parent: each_place
+      template: "sent"
+      variables: [{ variable: result, value_selector: [send_message, data] }]
+
+    - id: mark_skipped
+      type: template-transform
+      title: Note that it was skipped
+      parent: each_place
+      template: "skipped"
+      variables: []
+
+    # One status per business; a business whose send failed has none (continue-on-error gives null).
+    - id: item_status
+      type: variable-aggregator
+      title: Status of this business
+      parent: each_place
+      variables:
+        - [mark_sent, output]
+        - [mark_skipped, output]
+
+    - id: count_results
+      type: code
+      title: Count the results
+      code_language: javascript
+      variables:
+        - { variable: businesses, value_selector: [with_phone, businesses] }
+        - { variable: places_found, value_selector: [with_phone, places_found] }
+        - { variable: without_phone, value_selector: [with_phone, without_phone] }
+        - { variable: statuses, value_selector: [each_place, output] }
+      code: |
+        function main({ businesses, places_found, without_phone, statuses }) {
+          const items = (businesses || []).map((business, index) => ({
+            name: business.name,
+            phone: business.phone,
+            status: (statuses || [])[index] || "failed",
+          }));
+          const count = (status) => items.filter((item) => item.status === status).length;
+          const sent = count("sent");
+          return {
+            items,
+            places_found,
+            without_phone,
+            messages_sent: sent,
+            messages_skipped: count("skipped"),
+            messages_failed: count("failed"),
+            summary: "Sent the offer to " + sent + " of " + items.length + " businesses with a phone number.",
+          };
+        }
+      outputs:
+        items: { type: any }
+        places_found: { type: number }
+        without_phone: { type: number }
+        messages_sent: { type: number }
+        messages_skipped: { type: number }
+        messages_failed: { type: number }
+        summary: { type: string }
 
     - id: end
       type: end
       outputs:
-        - { variable: summary, value_selector: [write_report, structured_output, summary] }
-        - { variable: items, value_selector: [write_report, structured_output, items] }
-        - { variable: places_found, value_selector: [write_report, structured_output, places_found] }
-        - { variable: messages_sent, value_selector: [write_report, structured_output, messages_sent] }
-        - { variable: messages_skipped, value_selector: [write_report, structured_output, messages_skipped] }
-        - { variable: messages_failed, value_selector: [write_report, structured_output, messages_failed] }
+        - { variable: summary, value_selector: [count_results, summary] }
+        - { variable: items, value_selector: [count_results, items] }
+        - { variable: places_found, value_selector: [count_results, places_found] }
+        - { variable: without_phone, value_selector: [count_results, without_phone] }
+        - { variable: messages_sent, value_selector: [count_results, messages_sent] }
+        - { variable: messages_skipped, value_selector: [count_results, messages_skipped] }
+        - { variable: messages_failed, value_selector: [count_results, messages_failed] }
 
   edges:
-    - { source: start, target: search_maps }
-    - { source: search_maps, target: each_place }
+    - { source: start, target: limit }
+    - { source: limit, target: search_maps }
+    - { source: search_maps, target: with_phone }
+    - { source: with_phone, target: each_place }
     - { source: each_place_start, target: draft_message }
     - { source: draft_message, target: approve_message }
     - { source: approve_message, target: send_message, handle: send }
-    - { source: each_place, target: write_report }
-    - { source: write_report, target: end }
+    - { source: approve_message, target: mark_skipped, handle: skip }
+    - { source: send_message, target: mark_sent }
+    - { source: mark_sent, target: item_status }
+    - { source: mark_skipped, target: item_status }
+    - { source: each_place, target: count_results }
+    - { source: count_results, target: end }
