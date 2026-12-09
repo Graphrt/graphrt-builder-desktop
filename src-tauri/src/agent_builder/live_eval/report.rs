@@ -201,15 +201,27 @@ fn start_default(nodes: &[serde_json::Value], input: &str) -> Option<String> {
 /// The column of one of the data files that `sql` names within a short distance of `$param`: the one a list typed in the
 /// input is tested against.
 fn list_filter_column(sql: &str, param: &str, files: &[PathBuf]) -> Option<String> {
-    let at = sql.find(&format!("${param}"))?;
-    let from = sql[..at].char_indices().rev().nth(200).map_or(0, |(index, _)| index);
-    let window = &sql[from..sql.len().min(at + 200)];
+    let sql = sql.to_lowercase();
+    let at = sql.find(&format!("${}", param.to_lowercase()))?;
+    // The condition the parameter is in: from the `where` or `and` before it to the `and` after it. Only a parameter
+    // that is split into a list there is a list typed by the person (a month compared with `=` is not).
+    let start = ["where ", " and ", " on "].iter().filter_map(|keyword| sql[..at].rfind(keyword)).max()?;
+    let end = [" and ", " group by", " order by", " having "]
+        .iter()
+        .filter_map(|keyword| sql[at..].find(keyword))
+        .min()
+        .map_or(sql.len(), |found| at + found);
+    let span = &sql[start..end];
+    if !["list_contains", "string_split", "unnest", "split_to_array"].iter().any(|function| span.contains(function)) {
+        return None;
+    }
     files.iter().find_map(|file| {
         let mut reader = std::fs::read_to_string(file).ok()?;
         reader.truncate(reader.find('\n').unwrap_or(reader.len()));
         reader.split(',').map(|name| name.trim().trim_matches('"').to_owned()).find(|name| {
             !name.is_empty()
-                && regex::Regex::new(&format!(r"\b{}\b", regex::escape(name))).is_ok_and(|regex| regex.is_match(window))
+                && regex::Regex::new(&format!(r"\b{}\b", regex::escape(&name.to_lowercase())))
+                    .is_ok_and(|regex| regex.is_match(span))
         })
     })
 }
