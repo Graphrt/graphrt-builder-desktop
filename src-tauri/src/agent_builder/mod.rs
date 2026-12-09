@@ -153,6 +153,7 @@ mod round14_questions_tests;
 mod round14_tests;
 #[cfg(test)]
 mod round15_tests;
+mod rule_expressions;
 mod rule_facts;
 mod rule_none;
 mod rule_stop;
@@ -2056,6 +2057,7 @@ fn validate_draft_waiving(
         step_outputs::reads_of_missing_sql_output(flow_yaml),
         rule_stop::mixed_error_rules_problem(flow_yaml),
         rule_facts::rule_reads_missing_fact(flow_yaml),
+        rule_expressions::unknown_call_problem(flow_yaml),
         rule_none::rule_fails_on_empty_facts(flow_yaml),
         cross_source::rule_compares_one_source(flow_yaml),
         gate(waivers::CUSTOMER_COUNT, customer_count::customers_counted_by_order(flow_yaml, trust.files)),
