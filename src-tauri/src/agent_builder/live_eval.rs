@@ -614,6 +614,7 @@ async fn full_document_build(db: &Database, builder: &BuilderModel, request: Bui
         job: &request.description,
         kept_approvals: &[],
         language: crate::agent_builder::language::detect(&request.description),
+        reply_language: crate::agent_builder::language::detect(&request.description),
         unchanged: None,
         change: None,
         samples: None,

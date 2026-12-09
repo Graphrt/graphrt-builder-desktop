@@ -171,6 +171,32 @@ pub(super) fn classify(message: &str) -> Intent {
     Intent::Change
 }
 
+/// Words that say how something must be, in a message that is not a question: "harus warm",
+/// "selalu kasih link", "must be polite".
+const REQUIREMENT_WORDS: &[&str] = &["harus", "wajib", "selalu", "pake", "must", "should", "always", "mau", "want"];
+
+/// Whether `message` plainly tells the builder to change the agent: it is read as a change and
+/// carries an order or a requirement word ("tambahkan ...", "pesannya harus warm", "saya mau kirim
+/// file juga"). A model that answers such a message with "if you want, I can change it" is
+/// asked once more to make the change ([`do_it_request`]). A bare "ya" or "10" is not one.
+///
+/// @example `gives_an_order("pesan nya harus warm dan profesional dong") == true`
+/// @example `gives_an_order("ok") == false`
+pub(super) fn gives_an_order(message: &str) -> bool {
+    classify(message) == Intent::Change
+        && words(message)
+            .iter()
+            .any(|word| ORDER_WORDS.contains(&word.as_str()) || REQUIREMENT_WORDS.contains(&word.as_str()))
+}
+
+/// The message that asks the model once more to make a change it only offered to make.
+pub(super) fn do_it_request() -> &'static str {
+    "The person's message is an order to change the agent, not a question. Do not ask whether to do it and do not \
+     offer to do it: make the change now and answer with your opening sentences and the whole workflow document. \
+     Answer `No change:` again only when the document already does everything the message says, or a part of it \
+     cannot be done, and then say exactly which part and why."
+}
+
 /// The last messages of the chat, for the model to read a short message ("ya", "yang itu")
 /// against. `None` for a chat that has not started. It is context, not instructions.
 pub(super) fn recent_chat_note(messages: &[BuilderMessage]) -> Option<String> {
@@ -283,6 +309,25 @@ pub(super) fn is_no_change(reply: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The owner's follow-ups to the outreach agent (2026-12-09): gpt-5.4-mini answered the first
+    /// with "if you want, I can change the workflow".
+    #[test]
+    fn a_message_that_says_how_it_must_be_is_an_order_and_a_short_answer_is_not() {
+        for order in [
+            "Pesan nya pake bahasa indonesia ya, bahasa nya jangan AI slop dan harus sopan",
+            "pesan nya harus warm dan profesional dong, selalu kasih link website https://catalystlabs.id",
+            "saya mau kirim file juga untuk promo nya",
+            "Add the phone number to the result",
+            "The message must always include the link",
+        ] {
+            assert!(gives_an_order(order), "{order}");
+        }
+        for other in ["ok", "ya", "10", "kok sapaannya gini", "ini buat apa?", "upload gambar nya dimana?"] {
+            assert!(!gives_an_order(other), "{other}");
+        }
+        assert!(do_it_request().contains("make the change now"));
+    }
 
     #[test]
     fn the_owners_complaint_and_question_are_not_orders() {

@@ -183,13 +183,73 @@ async fn the_language_stays_through_short_english_messages_and_changes_only_when
         user_message(&mock, 2)
     );
     assert_eq!(saved_brief(&db, &agent.id).language(), Language::English);
-    assert!(result.explanation.contains("Agent requirements updated: language = English"), "{}", result.explanation);
+    // The reply is in the language of the message (Indonesian), about an agent that is English now.
+    assert!(result.explanation.contains("Syarat agent diperbarui: bahasa = English"), "{}", result.explanation);
 
     revise_agent_with_model(&db, &builder, &agent.id, "ubah judulnya jadi Nomor telepon", &|_| {}).await.unwrap();
     assert!(
         user_message(&mock, 3).contains("in English, the language the person wrote in"),
         "Indonesian text does not switch it back"
     );
+}
+
+/// gpt-5.4-mini answered the owner's "pesannya harus warm dan profesional" with "Jika Anda mau, saya
+/// bisa ubah". An order is not offered back: the model is asked once more and its change is saved.
+#[tokio::test]
+async fn an_order_answered_with_an_offer_is_asked_for_once_more_and_then_made() {
+    let db = Database::open_in_memory().unwrap();
+    let offer = "No change: Jika Anda mau, saya bisa ubah workflow ini agar pesannya lebih hangat.".to_owned();
+    let (mock, builder) = builder_replaying(vec![build_reply(), offer, revision_reply("Sapaan hangat")]);
+    let agent = built_agent(&db, &builder).await;
+
+    let result =
+        revise_agent_with_model(&db, &builder, &agent.id, "pesan nya harus warm dan profesional dong", &|_| {})
+            .await
+            .unwrap();
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 3, "the build, the offer and one more ask");
+    let again = requests[2].messages.last().unwrap().text();
+    assert!(again.contains("is an order to change the agent") && again.contains("make the change now"), "{again}");
+    assert_eq!(result.agent.current_version, 2, "the change was made");
+    assert!(result.agent.flow_yaml.contains("Sapaan hangat"));
+    assert!(!result.explanation.contains("Jika Anda mau"), "{}", result.explanation);
+}
+
+/// A question stays a question: nothing asks the model to change the agent for it.
+#[tokio::test]
+async fn a_short_answer_that_changes_nothing_is_not_asked_for_again() {
+    let db = Database::open_in_memory().unwrap();
+    let unclear = "No change: Bagian mana yang mau diubah?".to_owned();
+    let (mock, builder) = builder_replaying(vec![build_reply(), unclear]);
+    let agent = built_agent(&db, &builder).await;
+
+    let result = revise_agent_with_model(&db, &builder, &agent.id, "yang itu", &|_| {}).await.unwrap();
+
+    assert_eq!(mock.requests().len(), 2, "no second ask");
+    assert_eq!(result.agent.current_version, 1);
+}
+
+/// A person who writes in another language than the agent's is answered in theirs, and the agent
+/// keeps its own.
+#[tokio::test]
+async fn a_message_in_another_language_is_answered_in_it_and_the_agent_keeps_its_language() {
+    let db = Database::open_in_memory().unwrap();
+    let (mock, builder) = builder_replaying(vec![build_reply(), revision_reply("Phone number")]);
+    let agent = built_agent(&db, &builder).await;
+
+    revise_agent_with_model(&db, &builder, &agent.id, "Also add the phone number to the final result", &|_| {})
+        .await
+        .unwrap();
+
+    let request = user_message(&mock, 1);
+    assert!(request.contains("in Indonesian, the language the person wrote in"), "{request}");
+    assert!(
+        request.contains("This message is written in English: write your opening sentences and questions in English"),
+        "{request}"
+    );
+    assert!(request.contains("never translate them on your own"), "{request}");
+    assert_eq!(saved_brief(&db, &agent.id).language(), Language::Indonesian);
 }
 
 #[tokio::test]
@@ -506,9 +566,10 @@ async fn an_approval_that_was_only_noted_is_asked_for_once_and_then_told_apart_f
     assert_eq!(requests.len(), 3, "the build, the change and one more ask");
     let again = requests[2].messages.last().unwrap().text();
     assert!(again.contains("`human-input`") && again.contains("Answer with the whole workflow document"), "{again}");
-    // The reply (in the agent's language) says it only noted the approval, and the agent still has no
-    // approval step; the requirement line stays, after it.
-    assert!(result.explanation.contains("Persetujuan hanya saya catat sebagai persyaratan"), "{}", result.explanation);
+    // The reply (in the language of the message, English, for an Indonesian agent) says it only noted the
+    // approval, and the agent still has no approval step; the requirement line stays, after it.
+    assert!(result.explanation.contains("I only noted the approval as a requirement"), "{}", result.explanation);
     assert!(!result.explanation.contains("I will ask for your approval"), "{}", result.explanation);
-    assert!(result.explanation.contains("Syarat agent diperbarui"), "{}", result.explanation);
+    assert!(result.explanation.contains("Agent requirements updated"), "{}", result.explanation);
+    assert!(!result.explanation.contains("Saya"), "one language in a reply: {}", result.explanation);
 }

@@ -146,6 +146,9 @@ markdown); when the change leaves something open (which channel, a key a step ne
 Keep the ids of steps you do not change, and change only what the request needs: do not rewrite, rename, translate \
 or reorder anything the person did not mention, and keep their language settings as they are. Existing model nodes keep their model unless \
 the request is about the model; new model nodes follow the model rule above.\n\
+A message that says how something must be (\"the message must be warm\", \"pakai bahasa Indonesia ya\", \
+\"always include the link\", \"I also want to send a file\") is an order: make the change. Never ask whether to make \
+it and never offer to make it.\n\
 If the message is not an order to change the agent (a question, a complaint, or too unclear to tell what to \
 change), do not write a workflow document and change nothing: reply with `No change:` and then one to three short \
 sentences that answer it, or ask what they meant, in their language.";
@@ -457,11 +460,21 @@ pub(super) fn revision_request(
     instruction: &str,
     files_note: Option<&str>,
     language: Language,
+    reply_language: Language,
 ) -> String {
     let current_yaml = current_yaml.trim_end();
+    // The agent keeps its language; the answer is in the language of this message when it differs.
+    let reply_line = match (reply_language.name(), language.name()) {
+        (Some(reply), Some(own)) if reply != own => format!(
+            " This message is written in {reply}: write your opening sentences and questions in {reply}. The \
+             agent's own texts (name, titles, labels, prompts) stay in {own} unless the message asks to change \
+             their language; never translate them on your own."
+        ),
+        _ => String::new(),
+    };
     let request = format!(
         "Here is the agent's current workflow document:\n```yaml\n{current_yaml}\n```\n\n\
-         Change it as follows:\n<<<\n{instruction}\n>>>\n\n{}",
+         Change it as follows:\n<<<\n{instruction}\n>>>\n\n{}{reply_line}",
         language.request_line_for(super::language::text_language(instruction))
     );
     with_files_note(request, files_note)
