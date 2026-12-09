@@ -82,7 +82,7 @@ impl ChangeFacts {
             steps_removed: steps_before.difference(&steps_after).count(),
             missing_names: names_not_added(instruction, before_yaml, after_yaml),
             already_counted: super::filter_change::limits_nothing(before_yaml),
-            unmet: unmet::of_change(instruction, after_yaml),
+            unmet: unmet::of_change_from(instruction, Some(before_yaml), after_yaml),
             is_change: true,
             files: None,
             document: None,

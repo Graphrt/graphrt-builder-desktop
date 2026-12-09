@@ -56,3 +56,49 @@ fn the_request_names_the_step_and_the_check_and_the_sentences_say_noted_not_made
     assert!(sentence(Unmet::Approval, English).contains("only noted the approval"));
     assert!(sentence(Unmet::NoSemicolons, Indonesian).contains("hanya saya catat"));
 }
+
+/// The owner's messages to the builder of the outreach agent (2026-12-09), as typed.
+const LINK_AND_EMAIL: &str = "pesan nya harus warm dan profesional dong, saya mau kirim file juga untuk promo nya selalu kasih link website https://catalystlabs.id dan email partnership@catalystlabs.id";
+const SENDER: &str = "Nama saya Bima, harus warm dan menawarkan solusi ya. Jadi better kayak tanya apakah ada proses yang berat dan impact nya besar, biar langsung ada open diskusi";
+const TWO_INPUTS: &str = "file sama gambar kan beda, ini bikin 2 input aja seharusnya";
+const STILL_NO_INPUT: &str = "masih belum ada nih input gambar nya";
+
+const OWNER_DRAFT: &str = include_str!("../../exact_work/fixtures/maps_whatsapp_before.yaml");
+
+#[test]
+fn the_values_a_message_gives_are_read_as_written() {
+    assert_eq!(given_values(LINK_AND_EMAIL), ["https://catalystlabs.id", "partnership@catalystlabs.id"]);
+    assert_eq!(given_values(SENDER), ["Bima"]);
+    assert_eq!(given_values("My name is Ana. Link: https://shop.test/promo."), ["Ana", "https://shop.test/promo"]);
+    assert!(given_values("hapus link https://catalystlabs.id dari pesannya").is_empty());
+    assert!(given_values("pesannya lebih singkat ya").is_empty());
+}
+
+#[test]
+fn a_name_the_person_gives_that_the_document_does_not_hold_is_asked_for_again() {
+    // The pasted document has the link and the address, and nowhere the sender's name.
+    assert_eq!(of_change_from(LINK_AND_EMAIL, Some(OWNER_DRAFT), OWNER_DRAFT), []);
+    assert_eq!(of_change_from(SENDER, Some(OWNER_DRAFT), OWNER_DRAFT), [Unmet::GivenValue]);
+    let with_the_name = OWNER_DRAFT.replace("Kamu menulis pesan", "Pengirimnya Bima. Kamu menulis pesan");
+    assert_eq!(of_change_from(SENDER, Some(OWNER_DRAFT), &with_the_name), []);
+    assert!(request(&[Unmet::GivenValue]).contains("word for word, into the prompt of the step that"));
+    assert!(sentence(Unmet::GivenValue, Indonesian).contains("belum saya tulis ke langkah yang menulis"));
+}
+
+#[test]
+fn an_input_asked_for_while_the_inputs_stay_the_same_is_asked_for_again() {
+    for message in [TWO_INPUTS, STILL_NO_INPUT, "Add an input for the promo picture"] {
+        assert_eq!(of_change_from(message, Some(OWNER_DRAFT), OWNER_DRAFT), [Unmet::NewInput], "{message}");
+    }
+    // The inputs changed: whatever was made of the message, the form is not the one before.
+    let with_another = OWNER_DRAFT.replace("variable: promo_image", "variable: promo_picture");
+    assert_eq!(of_change_from(TWO_INPUTS, Some(OWNER_DRAFT), &with_another), []);
+    assert_eq!(of_change_from("hapus input gambar", Some(OWNER_DRAFT), OWNER_DRAFT), []);
+    // Without a document before (a new agent) there is nothing to compare.
+    assert_eq!(of_change_from(TWO_INPUTS, None, OWNER_DRAFT), []);
+    assert!(request(&[Unmet::NewInput]).contains("Never say an input was added or split"));
+    assert_eq!(
+        sentence(Unmet::NewInput, English),
+        "The inputs of the run form are the same as before: I did not add a new one."
+    );
+}

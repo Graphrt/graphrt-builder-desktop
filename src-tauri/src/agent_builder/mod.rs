@@ -1044,7 +1044,7 @@ pub(crate) async fn revise_agent_with_extras(
             }
             // An approval or a rule the message asked for that the document does not hold is asked
             // for once more; what still is missing is told apart from what was made.
-            let unmet = reply_claims::unmet::of_change(instruction, &draft.flow_yaml);
+            let unmet = reply_claims::unmet::of_change_from(instruction, Some(&agent.flow_yaml), &draft.flow_yaml);
             if draft.answer.is_none() && !unmet.is_empty() {
                 messages.push(Message::assistant(draft.reply.clone()));
                 messages.push(Message::user(reply_claims::unmet::request(&unmet)));
