@@ -1,0 +1,199 @@
+# The builder's worked example of a job that finds things and messages each one: cafes in an
+# area, one WhatsApp offer per cafe, an approval before every message.
+#
+# What it shows, because models copy it:
+# - numbers are bounded, lists filtered and results counted by steps that compute (`code`,
+#   `list-operator`), never by a model;
+# - the writing step gets every field of the item it writes about;
+# - the person can change the message in the approval, and what is sent is that text;
+# - every item ends with a status (sent, skipped, failed), so the run report is counted;
+# - the model step sets no `max_tokens`: a small cap copied from an example is spent by the
+#   thinking of newer models and the message comes back empty.
+version: "1"
+name: cafe-whatsapp-offers
+description: Find cafes on Google Maps and send each a WhatsApp offer, asking me before each message.
+env:
+  - { name: MAPS_API_KEY, type: secret }
+  - { name: WHATSAPP_TOKEN, type: secret }
+  - { name: WHATSAPP_PHONE_NUMBER_ID, type: string }
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: area, type: text-input, required: true, label: Area to search }
+        - { variable: offer, type: paragraph, required: true, label: Offer to send }
+        - { variable: max_cafes, type: number, required: false, default: 10, label: Most cafes to contact (up to 20) }
+
+    # "At most 20" is arithmetic: a code step, not a model and not a chain of branches.
+    - id: limit
+      type: code
+      title: Keep the number between 1 and 20
+      code_language: javascript
+      variables:
+        - { variable: asked, value_selector: [start, max_cafes] }
+      code: |
+        function main({ asked }) {
+          const wanted = Math.round(Number(asked) || 10);
+          return { count: Math.min(20, Math.max(1, wanted)) };
+        }
+      outputs:
+        count: { type: number }
+
+    - id: find_cafes
+      type: http-request
+      title: Find cafes on Google Maps
+      method: get
+      url: "https://maps.googleapis.com/maps/api/place/textsearch/json"
+      params:
+        - { key: query, value: "cafes in {{#start.area#}}" }
+        - { key: limit, value: "{{#limit.count#}}" }
+        - { key: key, value: "{{#env.MAPS_API_KEY#}}" }
+      headers: "Accept: application/json"
+      timeout: { connect: 5, read: 30 }
+      retry: { max_retries: 2, interval_ms: 1000, backoff: 2.0 }
+
+    # "Skip cafes without a phone number" is a filter.
+    - id: with_phone
+      type: list-operator
+      title: Keep cafes with a phone number
+      variable: [find_cafes, json, results]
+      filter_by: { enabled: true, conditions: [{ key: phone, comparison_operator: not empty }] }
+
+    - id: each_cafe
+      type: iteration
+      title: For each cafe
+      iterator_selector: [with_phone, result]
+      output_selector: [item_status, output]
+      is_parallel: false
+      error_handle_mode: continue-on-error
+
+    - id: each_cafe_start
+      type: iteration-start
+      parent: each_cafe
+
+    - id: draft_message
+      type: llm
+      title: Write a short message
+      parent: each_cafe
+      model:
+        provider: anthropic
+        name: claude-haiku-4-5
+        completion_params: { temperature: 0.7 }
+      prompt_template:
+        - role: system
+          text: "You write short, friendly WhatsApp messages to small businesses. No more than 60 words. Use only what is known about the cafe below; never invent a detail about it."
+        - role: user
+          text: "What is known about the cafe: {{#each_cafe.item#}}\n\nWrite a message to it presenting this offer: {{#start.offer#}}"
+
+    - id: approve_message
+      type: human-input
+      title: Ask me before sending
+      parent: each_cafe
+      prompt: "Send this message to {{#each_cafe.item.name#}} ({{#each_cafe.item.phone#}})? You can change it first."
+      form:
+        fields:
+          - { name: message, label: Message, type: paragraph, required: false, default: "{{#draft_message.text#}}" }
+      actions:
+        - { id: send, title: Send, outcome: approve }
+        - { id: skip, title: Skip, outcome: reject }
+
+    - id: send_message
+      type: http-request
+      title: Send the WhatsApp message
+      parent: each_cafe
+      method: post
+      url: "https://graph.facebook.com/v21.0/{{#env.WHATSAPP_PHONE_NUMBER_ID#}}/messages"
+      authorization:
+        type: api-key
+        config: { type: bearer, api_key: "{{#env.WHATSAPP_TOKEN#}}" }
+      body:
+        type: json
+        data: '{"to": "{{#each_cafe.item.phone#}}", "type": "text", "text": {"body": "{{#approve_message.message#}}"}}'
+      timeout: { connect: 5, read: 30 }
+
+    - id: mark_sent
+      type: template-transform
+      title: Note that it was sent
+      parent: each_cafe
+      template: "sent"
+      variables: [{ variable: status_code, value_selector: [send_message, status_code] }]
+
+    - id: mark_skipped
+      type: template-transform
+      title: Note that it was skipped
+      parent: each_cafe
+      template: "skipped"
+      variables: []
+
+    # One status per cafe; a cafe whose send failed has none (continue-on-error gives null).
+    - id: item_status
+      type: variable-aggregator
+      title: Status of this cafe
+      parent: each_cafe
+      variables:
+        - [mark_sent, output]
+        - [mark_skipped, output]
+
+    # The run report is counted, not written by a model.
+    - id: count_results
+      type: code
+      title: Count the results
+      code_language: javascript
+      variables:
+        - { variable: found, value_selector: [find_cafes, json, results] }
+        - { variable: cafes, value_selector: [with_phone, result] }
+        - { variable: statuses, value_selector: [each_cafe, output] }
+      code: |
+        function main({ found, cafes, statuses }) {
+          const items = (cafes || []).map((cafe, index) => ({
+            name: cafe.name,
+            phone: cafe.phone,
+            status: (statuses || [])[index] || "failed",
+          }));
+          const count = (status) => items.filter((item) => item.status === status).length;
+          const sent = count("sent");
+          return {
+            items,
+            places_found: (found || []).length,
+            without_phone: (found || []).length - items.length,
+            messages_sent: sent,
+            messages_skipped: count("skipped"),
+            messages_failed: count("failed"),
+            summary: "Sent the offer to " + sent + " of " + items.length + " cafes with a phone number.",
+          };
+        }
+      outputs:
+        items: { type: any }
+        places_found: { type: number }
+        without_phone: { type: number }
+        messages_sent: { type: number }
+        messages_skipped: { type: number }
+        messages_failed: { type: number }
+        summary: { type: string }
+
+    - id: end
+      type: end
+      outputs:
+        - { variable: summary, value_selector: [count_results, summary] }
+        - { variable: items, value_selector: [count_results, items] }
+        - { variable: places_found, value_selector: [count_results, places_found] }
+        - { variable: without_phone, value_selector: [count_results, without_phone] }
+        - { variable: messages_sent, value_selector: [count_results, messages_sent] }
+        - { variable: messages_skipped, value_selector: [count_results, messages_skipped] }
+        - { variable: messages_failed, value_selector: [count_results, messages_failed] }
+
+  edges:
+    - { source: start, target: limit }
+    - { source: limit, target: find_cafes }
+    - { source: find_cafes, target: with_phone }
+    - { source: with_phone, target: each_cafe }
+    - { source: each_cafe_start, target: draft_message }
+    - { source: draft_message, target: approve_message }
+    - { source: approve_message, target: send_message, handle: send }
+    - { source: approve_message, target: mark_skipped, handle: skip }
+    - { source: send_message, target: mark_sent }
+    - { source: mark_sent, target: item_status }
+    - { source: mark_skipped, target: item_status }
+    - { source: each_cafe, target: count_results }
+    - { source: count_results, target: end }

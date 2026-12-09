@@ -6,9 +6,13 @@
 //! the agent still had no approval step and nothing against semicolons. A requirement that is only
 //! noted is not a requirement the agent keeps, and the person was not told.
 //!
-//! Two requests can be told from the document: an approval (a `human-input` step) and no
+//! Four requests can be told from the document: an approval (a `human-input` step), no
 //! semicolons (a `forbid` check of a model step's `revise`, or the word in the step's own
-//! instruction). When the new document lacks one, the model is asked once more
+//! instruction), a value the message gives for the text (a link, an email address, "my name is
+//! Bima": the document holds it or it does not), and an input for the run form (the `start`
+//! inputs changed or they did not). The last two come from an outreach agent whose builder
+//! answered "I split it into two inputs" and "requirements updated" three times over a document
+//! that had not changed. When the new document lacks one, the model is asked once more
 //! ([`request`]); what is still lacking is said in the reply, apart from what was done
 //! ([`sentence`]), so "noted" is never mistaken for "made".
 
@@ -48,6 +52,77 @@ pub(in crate::agent_builder) enum Unmet {
     Approval,
     /// A rule that keeps semicolons out of the text the model writes.
     NoSemicolons,
+    /// A link, an email address or the person's name the message gives, which the document does not hold.
+    GivenValue,
+    /// An input for the run form, while the `start` inputs are the ones the agent had.
+    NewInput,
+}
+
+/// The links, email addresses and the name ("nama saya Bima", "my name is Bima") a message gives,
+/// as written. A clause that takes something out ("hapus link ...") gives nothing.
+///
+/// @example "Nama saya Bima, selalu kasih link https://catalystlabs.id" gives
+/// `["https://catalystlabs.id", "Bima"]`.
+pub(in crate::agent_builder) fn given_values(instruction: &str) -> Vec<String> {
+    use std::sync::OnceLock;
+    static LINK: OnceLock<regex::Regex> = OnceLock::new();
+    static EMAIL: OnceLock<regex::Regex> = OnceLock::new();
+    static NAME: OnceLock<regex::Regex> = OnceLock::new();
+    let link = LINK.get_or_init(|| regex::Regex::new(r#"https?://[^\s,;)"'<>]+"#).expect("link pattern is valid"));
+    let email =
+        EMAIL.get_or_init(|| regex::Regex::new(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+").expect("email pattern is valid"));
+    let name = NAME.get_or_init(|| {
+        regex::Regex::new(r"(?i)\b(?:nama saya|nama aku|nama gue|my name is)\s+(\p{Lu}[\p{L}'-]+)")
+            .expect("name pattern is valid")
+    });
+    let mut values: Vec<String> = Vec::new();
+    for clause in instruction.split(['\n', '!', '?', ';']).flat_map(|line| line.split(". ")) {
+        let lowered = clause.to_lowercase();
+        if words(&lowered).iter().any(|word| TAKE_OUT_WORDS.contains(word)) {
+            continue;
+        }
+        let found = link
+            .find_iter(clause)
+            .map(|found| found.as_str().trim_end_matches(['.', ',']).to_owned())
+            .chain(email.find_iter(clause).map(|found| found.as_str().trim_end_matches('.').to_owned()))
+            .chain(name.captures_iter(clause).map(|captures| captures[1].to_owned()));
+        for value in found {
+            if !values.contains(&value) {
+                values.push(value);
+            }
+        }
+    }
+    values
+}
+
+/// Words that say something is taken out of the text.
+const TAKE_OUT_WORDS: &[&str] = &["remove", "delete", "drop", "hapus", "hilangkan", "buang"];
+
+/// The values of [`given_values`] the document does not hold anywhere.
+fn values_not_in(instruction: &str, after_yaml: &str) -> Vec<String> {
+    let document = after_yaml.to_lowercase();
+    given_values(instruction).into_iter().filter(|value| !document.contains(&value.to_lowercase())).collect()
+}
+
+/// The names of the `start` inputs.
+fn input_names(nodes: &[Json]) -> Vec<String> {
+    nodes
+        .iter()
+        .filter(|node| node.get("type").and_then(Json::as_str) == Some("start"))
+        .filter_map(|node| node.get("variables").and_then(Json::as_array))
+        .flatten()
+        .filter_map(|variable| variable.get("variable").and_then(Json::as_str).map(str::to_owned))
+        .collect()
+}
+
+/// Whether the message talks about an input of the run form without asking to take one out
+/// ("bikin 2 input aja", "masih belum ada input gambarnya", "add an input for the picture").
+fn asks_for_an_input(instruction: &str) -> bool {
+    sentences(instruction).iter().any(|sentence| {
+        let words = words(sentence);
+        words.iter().any(|word| matches!(*word, "input" | "inputs" | "inputnya" | "inputan"))
+            && !words.iter().any(|word| TAKE_OUT_WORDS.contains(word))
+    })
 }
 
 /// The clauses of a message: a "no" in one ("no semicolons") is not about the next ("approve the text").
@@ -109,12 +184,30 @@ fn keeps_semicolons_out(nodes: &[Json]) -> bool {
 
 /// What `instruction` asks for that `after_yaml` does not do; what `before_yaml` already did is
 /// not asked again. Empty when the message asks for neither or the document cannot be read.
+#[cfg(test)]
 pub(in crate::agent_builder) fn of_change(instruction: &str, after_yaml: &str) -> Vec<Unmet> {
+    of_change_from(instruction, None, after_yaml)
+}
+
+/// [`of_change`] with the document before the change, when there is one: an input the message
+/// asks for counts as missing only when the inputs are the ones the agent had.
+pub(in crate::agent_builder) fn of_change_from(
+    instruction: &str,
+    before_yaml: Option<&str>,
+    after_yaml: &str,
+) -> Vec<Unmet> {
     let nodes = nodes(after_yaml);
     if nodes.is_empty() {
         return Vec::new();
     }
     let mut unmet = Vec::new();
+    if !values_not_in(instruction, after_yaml).is_empty() {
+        unmet.push(Unmet::GivenValue);
+    }
+    let same_inputs = before_yaml.is_some_and(|before| input_names(&self::nodes(before)) == input_names(&nodes));
+    if same_inputs && asks_for_an_input(instruction) {
+        unmet.push(Unmet::NewInput);
+    }
     if asks_for_approval(instruction) && !has_approval_step(&nodes) {
         unmet.push(Unmet::Approval);
     }
@@ -140,6 +233,12 @@ pub(in crate::agent_builder) fn request(unmet: &[Unmet]) -> String {
                  writes the text add `revise: { max_rounds: 2, checks: { forbid: [{ name: semicolon, text: \";\", message: \
                  \"split the sentence with a full stop\" }] } }`, and say it in the step's instruction too"
             }
+            Unmet::GivenValue => {
+                "The message gives values the text must carry (a link, an email address, the person's name), and the                  new document does not hold them. Write each of them, word for word, into the prompt of the step that                  writes the text (who the sender is, the link and the address to end with), not only into the                  requirements"
+            }
+            Unmet::NewInput => {
+                "The message is about an input of the run form, and the new document has the same `start` inputs as                  before. Add the input it asks for (a `file` input for a file or a picture, one input per thing) and                  the step that uses it, or, when no listed step can use it, reply with `No change:` and say plainly                  what the agent cannot do. Never say an input was added or split when the `start` inputs are the same"
+            }
         });
     }
     format!("{}. Answer with the whole workflow document again.", asks.join(". Also: "))
@@ -162,6 +261,18 @@ pub(in crate::agent_builder) fn sentence(item: Unmet, language: Language) -> Str
         (Unmet::NoSemicolons, false) => "I only noted the rule against semicolons and made no check for it: the text \
                                          can still contain them."
             .to_owned(),
+        (Unmet::GivenValue, true) => "Nama, link, atau alamat email yang Anda sebut belum saya tulis ke langkah yang \
+                                      menulis teksnya, jadi belum tentu muncul di hasilnya."
+            .to_owned(),
+        (Unmet::GivenValue, false) => "The name, link or email address you gave is not written into the step that \
+                                       writes the text yet, so the result may not carry it."
+            .to_owned(),
+        (Unmet::NewInput, true) => "Input di formulir run masih sama seperti sebelumnya: belum ada input baru yang \
+                                    saya tambahkan."
+            .to_owned(),
+        (Unmet::NewInput, false) => {
+            "The inputs of the run form are the same as before: I did not add a new one.".to_owned()
+        }
     }
 }
 

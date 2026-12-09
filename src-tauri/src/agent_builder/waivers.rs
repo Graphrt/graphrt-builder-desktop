@@ -59,6 +59,14 @@ pub(super) const ENTITY_QC: &str = "entity_qc";
 /// A request for approval before saving and a step that saves with none before it ([`super::approval_order`]).
 pub(super) const APPROVAL: &str = "approval";
 
+/// A plugin's number field filled from a model's text ([`super::exact_work`]).
+pub(super) const NUMBER_FIELD: &str = "number_field";
+/// A run input that no step uses ([`super::exact_work`]).
+pub(super) const UNUSED_INPUT: &str = "unused_input";
+
+/// A picked file handed to a plugin the app cannot give files to ([`super::exact_work`]).
+pub(super) const PICKED_FILE: &str = "picked_file";
+
 /// Each waivable check, the words its message always has, and what the person is told.
 const WAIVERS: &[(&str, &str)] = &[
     (TABLE_AS_COLUMN, "is read as a column, but"),
@@ -80,6 +88,9 @@ const WAIVERS: &[(&str, &str)] = &[
     (TEXT_CELLS, "write numbers as text for a deck table"),
     (ENTITY_QC, "no rule of the report's `rule-check` runs for each of them"),
     (APPROVAL, "The request asks for approval before the result is saved"),
+    (NUMBER_FIELD, "takes a number and reads the text of step"),
+    (UNUSED_INPUT, "An input the run asks for must be used by a step that acts on it"),
+    (PICKED_FILE, "the app cannot hand a file picked on the run form to that plugin yet"),
 ];
 
 /// Whether a check is about what the numbers cover and not about a draft that breaks: it is sent back
@@ -164,6 +175,18 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
         APPROVAL => (
             "Anda minta persetujuan sebelum hasil disimpan, tetapi belum ada langkah persetujuan sebelum langkah yang menyimpan",
             "you asked for your approval before the result is saved, but no approval step comes before the step that saves",
+        ),
+        NUMBER_FIELD => (
+            "sebuah isian angka dibaca dari teks model, jadi langkah itu bisa gagal saat dijalankan",
+            "a number field reads a model's text, so that step can fail when it runs",
+        ),
+        UNUSED_INPUT => (
+            "ada input yang diminta saat run tetapi belum dipakai langkah mana pun",
+            "the run asks for an input that no step uses yet",
+        ),
+        PICKED_FILE => (
+            "file yang dipilih saat run diberikan ke plugin yang belum bisa membukanya, jadi langkah itu akan gagal",
+            "a file picked for the run is handed to a plugin that cannot open it yet, so that step will fail",
         ),
         BRAND_VALUES => (
             "filter brand atau toko memakai teks yang tidak ada di kolomnya, jadi angkanya bisa kosong",

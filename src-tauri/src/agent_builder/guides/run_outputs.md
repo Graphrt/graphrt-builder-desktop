@@ -4,6 +4,11 @@
   counters with snake_case names for what this run counted (an outreach job: `messages_sent`; a lookup job:
   `places_found`; a report: what it covers, such as `countries_found`). Never a counter of something the job
   does not do: a report that sends nothing has no `messages_sent`.
-- When the flow loops over things, add a last `llm` step titled "Write the run report" with `structured_output`
-  that returns `summary`, `items` and the counters, and point the `end` outputs at its fields, e.g.
-  `value_selector: [write_report, structured_output, summary]`.
+- When the flow loops over things, the report is counted, not written by a model. Every item ends with a
+  status the loop outputs (`sent`, `skipped`, `failed`: a `template-transform` per branch and a
+  `variable-aggregator` as the loop's `output_selector`, as in the cafe example; an item whose step failed
+  gives `null`). After the loop one `code` step titled "Count the results" (in the person's language) builds
+  `items`, the counters and the `summary` sentence from the list and those statuses, and the `end` outputs
+  point at its fields, e.g. `value_selector: [count_results, messages_sent]`. Items the filter left out are a
+  counter too (`without_phone`). Add a model step after it only when the job asks for a written report, and
+  give it the counted numbers: it words them, it never counts.

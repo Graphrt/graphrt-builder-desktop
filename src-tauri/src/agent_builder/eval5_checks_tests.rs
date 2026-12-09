@@ -32,13 +32,21 @@ fn without_the_rule(flow: &str) -> String {
     format!("{}{}", &flow[..start], &flow[end..])
 }
 
+/// The repaired draft: without the rule, and without the "Saluran kirim" choice the recorded draft
+/// asked at every run and no step read (`exact_work::unused_inputs` sends that back on its own).
+fn repaired(flow: &str) -> String {
+    let flow = without_the_rule(flow);
+    let start = flow.find("    - variable: send_channel").unwrap();
+    let end = flow[start..].find("  - id: read_crm_summary").unwrap() + start;
+    format!("{}{}", &flow[..start], &flow[end..])
+}
+
 #[tokio::test]
 async fn a_part_against_a_part_goes_back_and_the_person_is_asked_for_the_file_and_not_for_the_deck() {
     let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
     crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::report_catalog())));
     let db = Database::open_in_memory().unwrap();
-    let mock =
-        Arc::new(MockModel::new(vec![MockModel::text(&reply(P1)), MockModel::text(&reply(&without_the_rule(P1)))]));
+    let mock = Arc::new(MockModel::new(vec![MockModel::text(&reply(P1)), MockModel::text(&reply(&repaired(P1)))]));
     let builder = BuilderModel {
         model: mock.clone(),
         choice: ModelChoice { provider: ModelProvider::Anthropic, name: "claude-haiku-4-5".into() },

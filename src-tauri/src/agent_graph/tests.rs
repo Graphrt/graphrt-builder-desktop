@@ -251,7 +251,7 @@ async fn the_maps_fixture_becomes_a_graph_with_ports_containers_and_inputs() {
 
     let send_edge = graph.edges.iter().find(|edge| edge.target == "send_message").unwrap();
     assert_eq!((send_edge.source_handle.as_str(), send_edge.unused), ("send", false));
-    assert_eq!(send_edge.id, "approve_message-send_message-4");
+    assert_eq!(send_edge.id, "approve_message-send_message-6");
     assert_eq!(send_edge.document_id, None);
     let plain_edge = graph.edges.iter().find(|edge| edge.source == "start").unwrap();
     assert_eq!(plain_edge.source_handle, "source");

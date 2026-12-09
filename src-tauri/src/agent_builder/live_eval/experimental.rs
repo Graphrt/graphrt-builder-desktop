@@ -142,3 +142,99 @@ async fn live_eval_experimental_plugins() {
     assert!(lowered.contains("experimental"), "the reply does not say the plugins are experimental: {reply}");
     assert!(!lowered.contains("not in the list") && !lowered.contains("not available"), "{reply}");
 }
+
+/// The owner's follow-ups to the outreach agent (2026-12-09), as typed, joined where they asked
+/// for the same thing twice.
+const OUTREACH_FOLLOW_UPS: &[&str] = &[
+    "Pesan nya pake bahasa indonesia ya, bahasa nya jangan AI slop dan harus sopan karna ini promo ke orang yang \
+     tidak tau siapa nama nya. pesan nya harus warm dan profesional dong, selalu kasih link website \
+     https://catalystlabs.id dan email partnership@catalystlabs.id",
+    "saya mau kirim file juga untuk promo nya, dan gambar promo juga. file sama gambar kan beda, ini bikin 2 input \
+     aja seharusnya",
+    "Nama saya Bima dari Catalyst Labs, harus warm dan menawarkan solusi ya. Jadi better kayak tanya apakah ada \
+     proses yang berat dan impact nya besar, biar langsung ada open diskusi. Masih terlalu direct, seperti nya harus \
+     analisa dulu juga sih dari sisi bisnis nya. Jadi copywriting nya sesuai kondisi bisnis",
+];
+
+/// The same template, then the owner's follow-ups, one after the other; the document after each
+/// is written to `GRAPHRT_EVAL_OUT` (a folder) and what the builder answered is printed. Judged by
+/// reading, with the checks a document can answer: no model step feeds a number field, every
+/// choice and file the run asks for is used, the sender's name, the link and the address are in
+/// the document, and the report is not counted by a model.
+///
+/// ```sh
+/// set -a; . ~/.config/graphrt-secrets/anthropic-test.env; set +a
+/// GRAPHRT_EVAL_OUT=/tmp/outreach GRAPHRT_EVAL_PROVIDER=anthropic GRAPHRT_EVAL_MODEL=claude-haiku-5-5 \
+///   cargo test --lib agent_builder::live_eval::experimental::live_eval_outreach_follow_ups -- --ignored --exact --nocapture
+/// ```
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a real model (ANTHROPIC_API_KEY or OPENAI_API_KEY) and the network"]
+async fn live_eval_outreach_follow_ups() {
+    let _ = log::set_logger(&PrintLogger).map(|()| log::set_max_level(log::LevelFilter::Info));
+    let model_name = env_or("GRAPHRT_EVAL_MODEL", "claude-haiku-5-5");
+    let out_dir =
+        std::path::PathBuf::from(std::env::var("GRAPHRT_EVAL_OUT").expect("set GRAPHRT_EVAL_OUT to a folder"));
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let EvalSetup { builder, ollama_base_url, credentials, .. } = eval_setup(&model_name);
+    let counting = Arc::new(Counting { inner: builder.model.clone(), calls: AtomicUsize::new(0) });
+    let builder = BuilderModel { model: counting.clone(), ..builder };
+    let app_data_dir = tempfile::tempdir().unwrap();
+    let plugins = PluginService::new(PluginServiceConfig {
+        app_data_dir: app_data_dir.path().to_path_buf(),
+        catalog_url: crate::plugins::DEFAULT_CATALOG_URL.to_owned(),
+        db: Arc::new(Database::open_in_memory().unwrap()),
+        credentials,
+        node_runtime: Arc::new(crate::node_runtime::NodeRuntime::new(app_data_dir.path().to_path_buf())),
+        downloader: Arc::new(HttpsDownloader::for_official_catalog().unwrap()),
+        events: Arc::new(QuietSink),
+    })
+    .with_marketplace(crate::plugins::DEFAULT_MARKETPLACE_URL);
+    plugins.catalog(true).await.unwrap();
+    let plugins = Arc::new(plugins);
+    plugins.activate();
+    crate::plugins::active::publish_search(Some(plugins.clone()));
+
+    let template: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../src/pages/new-agent/mapsWhatsAppTemplate.json")).unwrap();
+    let db = Database::open_in_memory().unwrap();
+    db.set_setting(crate::credentials::SETTING_OLLAMA_BASE_URL, &ollama_base_url).unwrap();
+    let on_progress = |_progress: BuildProgress| {};
+    let request = BuildRequest {
+        description: template["prompt"].as_str().unwrap().into(),
+        kind: Some(AgentKind::Task),
+        ..Default::default()
+    };
+    let mut agent = build_agent_with_model(&db, &builder, request, &on_progress).await.unwrap();
+    println!("\n===== built, {} model call(s) =====", counting.calls.load(Ordering::SeqCst));
+    print_agent(&db, &agent);
+    std::fs::write(out_dir.join("0-built.yaml"), &agent.flow_yaml).unwrap();
+    for (index, message) in OUTREACH_FOLLOW_UPS.iter().enumerate() {
+        match revise_agent_with_model(&db, &builder, &agent.id, message, &on_progress).await {
+            Ok(revision) => {
+                println!(
+                    "\n--- follow-up {}: {message}\nREPLY: {}\nSUMMARY: {}",
+                    index + 1,
+                    revision.explanation,
+                    revision.summary
+                );
+                agent = revision.agent;
+            }
+            Err(error) => {
+                println!("\n--- follow-up {}: {message}\nNOT CHANGED: {}", index + 1, first_line(&error.to_string()))
+            }
+        }
+        println!("({} model call(s) in all)", counting.calls.load(Ordering::SeqCst));
+        std::fs::write(out_dir.join(format!("{}-after-follow-up.yaml", index + 1)), &agent.flow_yaml).unwrap();
+    }
+    crate::plugins::active::publish_search(None);
+
+    let document = agent.flow_yaml.clone();
+    println!("PLUGINS: {:?}", plugins_used(&document));
+    assert_eq!(crate::agent_builder::exact_work::number_fields_fed_text(&document), None);
+    assert_eq!(crate::agent_builder::exact_work::unused_inputs(&document), None);
+    for value in ["Bima", "https://catalystlabs.id", "partnership@catalystlabs.id"] {
+        assert!(document.contains(value), "{value} is not in the document");
+    }
+    let model_steps = document.matches("type: llm").count();
+    println!("MODEL STEPS: {model_steps}");
+}

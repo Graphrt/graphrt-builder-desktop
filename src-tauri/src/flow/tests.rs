@@ -196,8 +196,9 @@ fn format_guide_is_compact_and_covers_key_nodes() {
     let guide = workflow_format_guide();
     // Feature-specific rules live in `agent_builder/guides/`; this cheat-sheet only
     // lists node types. The cap keeps the builder's system prompt small.
-    assert!(guide.lines().count() <= 195, "{} lines", guide.lines().count());
-    for needle in ["human-input", "http-request", "iteration-start", "{{#", "handle", "llm", "text-check"] {
+    // (215 since the `code` node is listed: without it a model was asked to round a number.)
+    assert!(guide.lines().count() <= 215, "{} lines", guide.lines().count());
+    for needle in ["human-input", "http-request", "iteration-start", "{{#", "handle", "llm", "text-check", "`code`"] {
         assert!(guide.contains(needle), "missing {needle}");
     }
     // `rule-check` is shown only when this app's graphrt has the node (graphrt 0.10 and later).
