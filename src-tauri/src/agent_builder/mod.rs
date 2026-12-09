@@ -111,6 +111,7 @@ mod live;
 mod live_eval;
 #[cfg(test)]
 mod loop1_tests;
+mod loop_scope;
 pub(crate) mod model_choice;
 mod narrative_check;
 mod narrative_lines;
@@ -1413,6 +1414,8 @@ async fn draft_keeping_last(
         // An index in a selector (`rows, 0, facts`) is a text to graphrt.
         let flow_yaml = selector_parts::quote_indexes(flow_yaml);
         // A step no edge touches can never run: it is taken out, and the person is told.
+        // A step written inside a loop without `parent` is put into it (the edges say where it is).
+        let flow_yaml = loop_scope::adopt_into_loops(flow_yaml);
         let flow_yaml = match broken_check::drop_unconnected(&flow_yaml, language) {
             Some((mended, note)) => {
                 log::info!("a step no edge touches was taken out");
