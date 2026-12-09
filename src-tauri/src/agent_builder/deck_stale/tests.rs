@@ -95,8 +95,9 @@ fn a_period_is_a_month_or_a_year_and_not_a_notice() {
 fn the_slides_a_map_does_not_reach_are_asked_about_with_their_titles() {
     let asked = question(&flow(partial_map()), &[aurora()], Language::English).unwrap();
 
-    assert!(asked.starts_with("Slides 1, 4, 7, 10, 13, 16"), "{asked}");
-    assert!(asked.contains("\"Concept Level - Aurora Run ID: CRM Campaigns\""), "{asked}");
+    // The slides of the best and the worst campaign have a question of their own (`deck_campaigns`).
+    assert!(asked.starts_with("Slides 1, 18"), "{asked}");
+    assert!(!asked.contains("CRM Campaigns"), "{asked}");
     assert!(asked.contains("keep last month's text and figures"), "{asked}");
     assert!(!asked.contains("Thank You"), "a closing slide has nothing to fill: {asked}");
     let id = question(&flow(partial_map()), &[aurora()], Language::Indonesian).unwrap();

@@ -1,0 +1,84 @@
+use super::*;
+
+fn aurora() -> DeckFacts {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/example-files/aurora-mbr-2026-09.pptx");
+    super::super::file_structure::deck_facts_of(&path).unwrap()
+}
+
+fn files() -> Vec<ExampleFileInfo> {
+    vec![
+        ExampleFileInfo {
+            name: "aurora-mbr-2026-09.pptx".into(),
+            deck_facts: Some(aurora()),
+            deck_marks: Some(Vec::new()),
+            ..ExampleFileInfo::default()
+        },
+        ExampleFileInfo {
+            name: "template-detail-report.xlsx".into(),
+            sheet_columns: vec![crate::agent_builder::file_structure::SheetColumns {
+                sheet: "campaign_detail".into(),
+                columns: ["Name", "Send Date", "Total Recipients", "Open Rate", "CTR", "Subject", "Preview Text"]
+                    .map(String::from)
+                    .to_vec(),
+            }],
+            ..ExampleFileInfo::default()
+        },
+    ]
+}
+
+#[test]
+fn the_slides_of_the_best_and_the_worst_campaign_are_found_by_their_labels() {
+    let slides = slides_of(&aurora()).unwrap();
+    assert_eq!(slides.title, "Concept Level - Aurora Run {{code}}: CRM Campaigns");
+    assert_eq!(slides.numbers[..2], [4, 7]);
+    assert_eq!(slides.best_label, "MOST PERFORMING CAMPAIGN");
+    assert_eq!(slides.worst_label, "LEAST PERFORMING CAMPAIGN");
+    assert_eq!(slides.heading, "Campaign Information:");
+    assert_eq!(slides.lines, ["Topic", "Open rate", "CTR", "Conversion"]);
+    assert_eq!(slides.name_pattern, "^\\d{8}");
+    assert_eq!(key_of("Open rate"), "open_rate");
+}
+
+#[test]
+fn the_person_is_asked_which_figure_orders_the_campaigns_and_which_column_is_the_topic() {
+    let asked = question("graph: { nodes: [] }", &files(), Language::English).unwrap();
+    assert!(asked.contains("Slides 4, 7") && asked.contains("best and the worst campaign"), "{asked}");
+    assert!(asked.contains("`Open Rate`") && asked.contains("`Subject`") && !asked.contains("`Name`"), "{asked}");
+    assert!(asked.contains("keep last month's text") && asked.contains("not fill them with a guess"), "{asked}");
+    let indonesian = question("graph: { nodes: [] }", &files(), Language::Indonesian).unwrap();
+    assert!(indonesian.contains("kampanye terbaik dan terburuk") && indonesian.contains("`Subject`"), "{indonesian}");
+}
+
+#[test]
+fn no_question_for_a_deck_without_such_slides_or_when_the_draft_has_the_step() {
+    let no_deck = vec![ExampleFileInfo { name: "x.xlsx".into(), ..ExampleFileInfo::default() }];
+    assert_eq!(question("graph: { nodes: [] }", &no_deck, Language::English), None);
+    let answered = "graph:\n  nodes:\n    - { id: campaign_slides, type: duckdb.query }\n";
+    assert_eq!(question(answered, &files(), Language::English), None);
+    assert!(slide_numbers(&files()).contains(&4));
+}
+
+#[test]
+fn once_the_step_is_there_the_map_fills_the_boxes_from_its_lists() {
+    let flow = "graph:\n  nodes:\n    - { id: campaign_slides, type: duckdb.query }\n    - id: fill\n      type: pptx-template.fill\n      values: {}\n      map: { version: 1, slides: [] }\n";
+    let done = add_campaign_rule(flow.to_owned(), &files());
+    let document: Json = serde_saphyr::from_str(&done).unwrap();
+    let step = document["graph"]["nodes"][1].clone();
+    let rule = &step["map"]["slides"][0];
+    assert_eq!(rule["for_each"], "campaign_slides");
+    assert_eq!(rule["match"]["title"], "Concept Level - Aurora Run {{code}}: CRM Campaigns");
+    let shapes = rule["shapes"].as_array().unwrap();
+    assert_eq!(shapes.len(), 4);
+    assert_eq!(shapes[0]["text"], "{{best.name}}");
+    assert_eq!(shapes[0]["find"]["near"]["starts_with"], "MOST PERFORMING CAMPAIGN");
+    assert_eq!(
+        shapes[1]["paragraphs"][1],
+        json!({ "after": "Open rate:", "text": "{{best.open_rate}}", "optional": true })
+    );
+    assert_eq!(shapes[3]["paragraphs"][3]["text"], "{{worst.conversion}}");
+    assert_eq!(step["values"]["campaign_slides"], "{{#campaign_slides.data.value.campaign_slides#}}");
+    // Once is enough.
+    assert_eq!(add_campaign_rule(done.clone(), &files()), done);
+    // Without the step the map is left as it is.
+    assert_eq!(add_campaign_rule("graph: { nodes: [] }".into(), &files()), "graph: { nodes: [] }");
+}
