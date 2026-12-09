@@ -151,22 +151,67 @@ fn filter_values(flow_yaml: &str, data: &Path) -> serde_json::Map<String, serde_
                 continue;
             };
             let pattern = format!(r#"(?i)"?(\w+)"?\s*(?:=|in\b|like\b)\s*\(?\s*\${}\b"#, regex::escape(param));
-            let Some(column) = regex::Regex::new(&pattern)
+            let by_comparison = regex::Regex::new(&pattern)
                 .ok()
-                .and_then(|regex| regex.captures(&sql).map(|found| found[1].to_owned()))
+                .and_then(|regex| regex.captures(&sql).map(|found| found[1].to_owned()));
+            // A list the person types, split and tested in a function (`list_contains(string_split($brands, ','), DF)`):
+            // the column is the one the data folder's files have that the SQL names next to the parameter.
+            let by_list = || list_filter_column(&sql, param, &files);
+            let Some((column, is_list)) =
+                by_comparison.map(|column| (column, false)).or_else(|| by_list().map(|column| (column, true)))
             else {
                 continue;
             };
-            let best = files.iter().find_map(|file| match super::super::file_structure::column_values(file, &column) {
-                Some(super::super::file_structure::ColumnValues::Few(values)) => values.into_iter().next(),
-                _ => None,
+            let values =
+                files.iter().find_map(|file| match super::super::file_structure::column_values(file, &column) {
+                    Some(super::super::file_structure::ColumnValues::Few(values)) => Some(values),
+                    _ => None,
+                });
+            let Some(values) = values else { continue };
+            // The agent's own default, when the column holds every value of it, is what the person would run.
+            let default = start_default(nodes, input).filter(|default| {
+                let tokens: Vec<&str> = default.split(',').map(str::trim).filter(|token| !token.is_empty()).collect();
+                !tokens.is_empty() && tokens.iter().all(|token| values.iter().any(|value| value == token))
             });
-            if let Some(value) = best {
-                found.insert(input.to_owned(), json!(value));
-            }
+            let value = match (default, is_list) {
+                (Some(default), _) => default,
+                (None, true) => values.iter().take(5).cloned().collect::<Vec<_>>().join(","),
+                (None, false) => values.first().cloned().unwrap_or_default(),
+            };
+            found.insert(input.to_owned(), json!(value));
         }
     }
     found
+}
+
+/// The default of the start input `input`, when it has a text one.
+fn start_default(nodes: &[serde_json::Value], input: &str) -> Option<String> {
+    nodes
+        .iter()
+        .find(|node| node["type"] == "start")?
+        .get("variables")?
+        .as_array()?
+        .iter()
+        .find(|variable| variable["variable"] == input)?
+        .get("default")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// The column of one of the data files that `sql` names within a short distance of `$param`: the one a list typed in the
+/// input is tested against.
+fn list_filter_column(sql: &str, param: &str, files: &[PathBuf]) -> Option<String> {
+    let at = sql.find(&format!("${param}"))?;
+    let from = sql[..at].char_indices().rev().nth(200).map_or(0, |(index, _)| index);
+    let window = &sql[from..sql.len().min(at + 200)];
+    files.iter().find_map(|file| {
+        let mut reader = std::fs::read_to_string(file).ok()?;
+        reader.truncate(reader.find('\n').unwrap_or(reader.len()));
+        reader.split(',').map(|name| name.trim().trim_matches('"').to_owned()).find(|name| {
+            !name.is_empty()
+                && regex::Regex::new(&format!(r"\b{}\b", regex::escape(name))).is_ok_and(|regex| regex.is_match(window))
+        })
+    })
 }
 
 /// A value for each start input of the draft, as the person would fill the Test form.
@@ -274,8 +319,27 @@ async fn install_needed(plugins: &PluginService, names: &[String], data: &Path, 
             .iter()
             .find(|entry| &entry.name == name)
             .ok_or_else(|| format!("the agent needs `{name}`, which is not in the catalog"))?;
-        let installed =
-            plugins.install(name, &entry.permissions).await.map_err(|error| format!("install {name}: {error}"))?;
+        // A plugin this computer has installed in the app is linked as it is (a cache): the download from GitHub timed out
+        // in round 24. Otherwise the download is tried three times.
+        let local = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+            .join(".local/share/com.graphrt.desktop/plugins")
+            .join(name);
+        if local.join("graphrt-plugin.json").is_file() && plugins.link_project_plugin(&local).await.is_ok() {
+            plugins.activate();
+            continue;
+        }
+        let mut attempt = 0;
+        let installed = loop {
+            attempt += 1;
+            match plugins.install(name, &entry.permissions).await {
+                Ok(installed) => break installed,
+                Err(error) if attempt < 3 => {
+                    eprintln!("install {name}: {error}: trying again ({attempt}/3)");
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                }
+                Err(error) => return Err(format!("install {name}: {error}")),
+            }
+        };
         if let Some(problem) = installed.load_error {
             return Err(format!("{name} does not load: {problem}"));
         }
@@ -563,6 +627,31 @@ mod file_for_tests {
     use std::path::Path;
 
     use super::file_for;
+
+    #[test]
+    fn a_filter_the_person_types_as_a_list_gets_the_agents_default_when_the_data_holds_it() {
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(
+            data.path().join("raw.csv"),
+            "Country,DF,GMV\nID,AuroraRun.id,1\nPH,AuroraRun.ph,2\nVN,Pinewood.vn,3\n",
+        )
+        .unwrap();
+        let flow = |default: &str| {
+            format!(
+            "graph:\n  nodes:\n    - id: start\n      type: start\n      variables:\n        - {{ variable: brands, type: text-input, default: \"{default}\" }}\n    - id: numbers\n      type: duckdb.query\n      params: {{ brands: \"{{{{#start.brands#}}}}\" }}\n      sql: \"SELECT count(*) FROM raw WHERE list_contains(string_split(replace($brands, ' ', ''), ','), replace(DF, ' ', ''))\"\n"
+        )
+        };
+        let with_default = super::filter_values(&flow("AuroraRun.id, AuroraRun.ph"), data.path());
+        assert_eq!(
+            with_default["brands"], "AuroraRun.id, AuroraRun.ph",
+            "the agent's own default, the data holds both"
+        );
+        let wrong_default = super::filter_values(&flow("Aurora Run"), data.path());
+        assert_eq!(
+            wrong_default["brands"], "AuroraRun.id,AuroraRun.ph,Pinewood.vn",
+            "values the column holds, not the brand's name"
+        );
+    }
 
     #[test]
     fn an_input_named_for_the_sku_file_gets_the_parquet_not_the_transactions_csv() {
