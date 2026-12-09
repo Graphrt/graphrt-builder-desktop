@@ -71,8 +71,8 @@ function useStudioServer({ info = {}, deployment = null, chatApps = { telegram: 
       case 'deploy_agent': {
         deployCalls.push({ agentId, options: commandArguments.options as DeployOptions })
         const options = commandArguments.options as DeployOptions
-        seedSampleDeployment(agentId, options.provider === 'fly' ? { provider: 'fly', url: 'https://insignia-maps-leads.fly.dev/', region: 'sin' } : { provider: 'aws', url: 'https://abc123.lambda-url.ap-southeast-1.on.aws/', region: 'ap-southeast-1' })
-        const view = await sampleDeployBackend.getAgentDeployment(agentId)
+        seedSampleDeployment(agentId, options.provider === 'fly' ? { provider: 'fly', url: 'https://insignia-maps-leads.fly.dev/', region: 'sin' } : { provider: 'aws', url: 'https://abc123.lambda-url.ap-southeast-1.on.aws/', region: 'ap-southeast-1' }, false, undefined, options.environment ?? 'prod')
+        const view = await sampleDeployBackend.getAgentDeployment(agentId, options.environment)
         return { view, apiKey: 'grk_once_1234', workflow: 'agent', memoryKept: null, memoryUnconfirmed: false }
       }
       default:

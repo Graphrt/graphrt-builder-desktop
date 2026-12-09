@@ -280,6 +280,10 @@ export function StudioEnvironments({ agentId, agentName, onChange }: StudioEnvir
     setViews((current) => (current ? { ...current, [environment]: view } : current))
     onChange?.()
   }
+  // Always on (a copy that keeps running on Fly.io) has no dev: it is published to straight.
+  if (!views.dev && views.prod?.deployment.provider === 'fly') {
+    return <AgentOnlinePanel agentId={agentId} agentName={agentName} view={views.prod} onViewChange={setView('prod')} environment="prod" />
+  }
   const shown = views[selected]
   const state = promotionState(views.dev, views.prod)
   return (
