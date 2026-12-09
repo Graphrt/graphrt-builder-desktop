@@ -132,3 +132,15 @@ fn a_model_that_rewrote_the_narrative_rule_in_its_own_words_gets_the_apps_and_th
     assert_eq!(step_of(&mended, "fill_deck")["map"]["slides"][0]["name"], "overall performance of each country");
     assert_eq!(step_of(&mended, "fill_deck")["map"]["slides"][0]["required"], false);
 }
+
+#[test]
+fn the_sentence_of_each_countrys_table_slide_is_filled_from_its_entry() {
+    // Round 24: `CRM converted 486 customers (...) and drove USD 53,088 in sales.` stayed last month's on every country.
+    let aurora = aurora();
+    let family = family_of(&aurora).unwrap();
+    let rule = insight_rule(&aurora, &family, "items").unwrap();
+    assert_eq!(rule["for_each"], "items");
+    assert_eq!(rule["match"]["has_table"], true);
+    assert_eq!(rule["shapes"][0]["find"]["starts_with"], "CRM converted");
+    assert_eq!(rule["shapes"][0]["text"], "{{status}}");
+}
