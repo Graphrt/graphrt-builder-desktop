@@ -33,6 +33,7 @@ The app and Put it online run graphrt 0.12.1 (unchanged).
 - **Builder, rounds 19 and 20**: empty facts, a filter question asked when nothing filters, claims in the reply the document did not hold, the language of a change, the template map of a deck, and the session and tier of a change (#417); a run goes on to the deck, text template maps, a system prompt that stays the same across turns so the provider's cache holds, and one question per subject (#422).
 - **Graphrt Credit**: a provider behind Graphrt Credit that refuses a call is reported as a trouble of the service, not as your balance (#425).
 - **Push to GitHub from Studio**: an installation token whose repository permissions are all false no longer counts as read-only, so a push to a new repository works (#423).
+- **Drafts in an approval step can be edited, and the edit is what goes on**: when the builder made an agent that shows drafts and asks you to edit or approve, the drafts were only text in the question, the form held a note field, and the steps after it (and the run's results) still used the model's original text, so nothing you wrote reached the result. A draft shown in a question is now an editable box filled with the model's text, and everything after the question reads what you left in the box. The example agents the builder learns from use the same shape, so a message you changed is the message that is sent.
 
 ## [0.4.6] - 2026-12-09
 

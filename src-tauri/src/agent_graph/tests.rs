@@ -500,10 +500,17 @@ fn saving_waits_while_the_builder_changes_the_agent() {
     assert!(save_agent_graph(&db, &agent_id, 1, &edit, &context).unwrap().saved, "saves once the builder is done");
 }
 
+/// The cafe flow with the send step reading the model's message, so that removing the approval
+/// leaves only the missing approval to report (and not a read of a step that is gone).
+fn without_edited_message(flow_yaml: &str) -> String {
+    flow_yaml.replace("{{#approve_message.draft_message#}}", "{{#draft_message.text#}}")
+}
+
 #[test]
 fn an_edit_with_blocking_problems_is_refused_with_them() {
     let db = Database::open_in_memory().unwrap();
-    let agent_id = create_agent(&db, &flow::test_fixtures::without_search_confirmation(APPROVAL_LOOP));
+    let agent_id =
+        create_agent(&db, &without_edited_message(&flow::test_fixtures::without_search_confirmation(APPROVAL_LOOP)));
     let registry = flow::builtin_node_registry();
     let context = GraphContext::new(&registry);
     let mut edit = edit_of(&load_agent_graph(&db, &agent_id, None, &context).unwrap());
@@ -531,7 +538,8 @@ fn an_edit_with_blocking_problems_is_refused_with_them() {
 #[test]
 fn validating_an_edit_reports_its_problems_and_saves_nothing() {
     let db = Database::open_in_memory().unwrap();
-    let agent_id = create_agent(&db, &flow::test_fixtures::without_search_confirmation(APPROVAL_LOOP));
+    let agent_id =
+        create_agent(&db, &without_edited_message(&flow::test_fixtures::without_search_confirmation(APPROVAL_LOOP)));
     let registry = flow::builtin_node_registry();
     let context = GraphContext::new(&registry);
     let graph = load_agent_graph(&db, &agent_id, None, &context).unwrap();
