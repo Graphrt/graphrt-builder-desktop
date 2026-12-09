@@ -75,6 +75,69 @@ pub(super) fn unbound_params_problem(flow_yaml: &str) -> Option<String> {
     })
 }
 
+static FILE_FUNCTION: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(read_csv(?:_auto)?|read_parquet|read_json(?:_auto)?|read_text|read_blob|glob)\s*\(").ok()
+});
+
+/// The message for the model when the SQL of a `duckdb.query` step calls a function that reads a file: the plugin
+/// refuses them ("file system operations are disabled by configuration", round 23b: `read_csv('config/markets.csv')`)
+/// and reads only the files a step declares as `tables`.
+pub(super) fn file_function_problem(flow_yaml: &str) -> Option<String> {
+    let document = serde_saphyr::from_str::<Json>(flow_yaml).ok()?;
+    let nodes = document.get("graph")?.get("nodes")?.as_array()?;
+    let function = FILE_FUNCTION.as_ref()?;
+    let mut found = Vec::new();
+    for node in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some("duckdb.query")) {
+        let id = node.get("id").and_then(Json::as_str).unwrap_or("?");
+        let mut texts: Vec<&str> = node.get("sql").and_then(Json::as_str).into_iter().collect();
+        if let Some(queries) = node.get("queries").and_then(Json::as_array) {
+            texts.extend(queries.iter().filter_map(|query| query.get("sql").and_then(Json::as_str)));
+        }
+        // The quoted text is not a call: `'read_csv('` in a string. The path inside the call is quoted, so look at the
+        // text with only its string contents cut.
+        let called: Vec<String> = texts
+            .iter()
+            .flat_map(|sql| {
+                function
+                    .captures_iter(&without_quoted_contents(sql))
+                    .map(|found| found[1].to_lowercase())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        if let Some(first) = called.first() {
+            found.push(format!("step `{id}` calls `{first}(...)` in its SQL"));
+        }
+    }
+    (!found.is_empty()).then(|| {
+        format!(
+            "{}: the plugin refuses functions that read a file (\"file system operations are disabled\"). Declare the \
+             file as a table of the step, `tables: {{ name: {{ path: <the path> }} }}`, and select from that table",
+            found.join("; ")
+        )
+    })
+}
+
+/// The SQL with the text inside quotes emptied (`'a b'` becomes `''`), so a quoted word is not a call.
+fn without_quoted_contents(sql: &str) -> String {
+    let mut out = String::with_capacity(sql.len());
+    let mut quote: Option<char> = None;
+    for character in sql.chars() {
+        match (quote, character) {
+            (None, '\'' | '"') => {
+                quote = Some(character);
+                out.push(character);
+            }
+            (Some(open), close) if open == close => {
+                quote = None;
+                out.push(character);
+            }
+            (Some(_), _) => {}
+            (None, other) => out.push(other),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +159,23 @@ mod tests {
             "{problem}"
         );
         assert!(problem.contains("step `scope`") && problem.contains("params"), "{problem}");
+    }
+
+    #[test]
+    fn a_function_that_reads_a_file_goes_back_to_the_model() {
+        let step = r#"    - id: rates
+      type: duckdb.query
+      sql: "SELECT * FROM read_csv('config/markets.csv', header = true)""#;
+        let problem = file_function_problem(&flow(step)).unwrap();
+        assert!(
+            problem.contains("step `rates`") && problem.contains("read_csv") && problem.contains("tables"),
+            "{problem}"
+        );
+        let table = r#"    - id: rates
+      type: duckdb.query
+      tables: { markets: { path: config/markets.csv } }
+      sql: "SELECT 'read_csv(' AS word FROM markets""#;
+        assert_eq!(file_function_problem(&flow(table)), None, "a table and a quoted word are fine");
     }
 
     #[test]

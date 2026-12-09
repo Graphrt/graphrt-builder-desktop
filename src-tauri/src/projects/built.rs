@@ -1121,7 +1121,8 @@ graph:
     - { id: start, type: start }
     - id: numbers
       type: duckdb.query
-      sql: "SELECT t.country, sum(t.gmv * m.rate_to_usd) AS gmv_usd FROM tx t JOIN read_csv('config/markets.csv', header = true) m ON m.country = t.country GROUP BY 1"
+      tables: { markets: { path: config/markets.csv } }
+      sql: "SELECT t.country, sum(t.gmv * m.rate_to_usd) AS gmv_usd FROM tx t JOIN markets m ON m.country = t.country GROUP BY 1"
     - { id: end, type: end }
   edges:
     - { source: start, target: numbers }

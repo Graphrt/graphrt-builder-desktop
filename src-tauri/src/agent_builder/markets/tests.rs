@@ -29,6 +29,6 @@ fn a_skeleton_has_a_row_for_each_market_and_no_rate() {
 
 #[test]
 fn a_document_that_names_the_file_reads_it() {
-    assert!(reads_file("sql: SELECT * FROM read_csv('config/markets.csv', header = true)"));
+    assert!(reads_file("tables: { markets: { path: config/markets.csv } }"));
     assert!(!reads_file("sql: SELECT 1"));
 }

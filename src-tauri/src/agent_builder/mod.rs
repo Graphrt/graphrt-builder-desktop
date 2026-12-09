@@ -2069,6 +2069,7 @@ fn validate_draft_waiving(
         gate(waivers::PARTS, report_parts::unread_problem(flow_yaml, trust.files, trust.request)),
         unused_tables::unused_tables_problem(flow_yaml),
         sql_params::unbound_params_problem(flow_yaml),
+        sql_params::file_function_problem(flow_yaml),
         keep_columns::listed_columns_problem(flow_yaml, trust.files),
         gate(waivers::PERIOD, period_scope::period_problem(flow_yaml, trust.files)),
         gate(waivers::BRANDS, period_scope::scope_problem(flow_yaml, trust.files)),
