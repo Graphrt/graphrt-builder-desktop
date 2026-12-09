@@ -464,6 +464,8 @@ macro_rules! for_each_command {
             commands::projects::set_builder_writes,
             commands::projects::save_project_file,
             commands::projects::export_agent_project,
+            commands::projects::plan_sample_check,
+            commands::projects::write_sample_check,
             commands::projects::github_push_status,
             commands::projects::github_push_repositories,
             commands::projects::github_push_preview,

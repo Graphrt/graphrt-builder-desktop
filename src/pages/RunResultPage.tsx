@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { hostCan } from '@/host'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getRunInputs } from '@/api/runReview'
@@ -7,6 +7,8 @@ import { getRunProvenance } from '@/api/runProvenance'
 import type { RunProvenance } from '@/api/runProvenanceTypes'
 import { getRun, listRuns, startRun } from '@/api/runs'
 import { getRunSummary } from '@/api/runSummary'
+import { planSampleCheck, writeSampleCheck } from '@/api/sampleCheck'
+import type { SamplePlan } from '@/api/sampleCheck'
 import { RunFileList } from '@/components/files/RunFileList'
 import { RunVisualList } from '@/components/visuals/RunVisualList'
 import type { RunSummary } from '@/api/runSummaryTypes'
@@ -36,10 +38,92 @@ const latestTestSearchLimit = 50
 const finishedStatuses = new Set<Run['status']>(['succeeded', 'failed', 'aborted'])
 
 /**
+ * "Check the agent with sample data": a test of the agent from this run, written into its project folder. A run
+ * whose data is reduced to what the workflow keeps needs no question; a copy kept whole asks first.
+ */
+function SampleCheckButton({ runId, status }: { runId: string; status: string }) {
+  const [plan, setPlan] = useState<SamplePlan | null>(null)
+  const [asking, setAsking] = useState(false)
+  const [written, setWritten] = useState<string | null>(null)
+  const [failure, setFailure] = useState<Error | null>(null)
+  const [isWriting, setIsWriting] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    if (status !== 'succeeded') return
+    void planSampleCheck(runId).then((found) => {
+      if (!cancelled) setPlan(found)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [runId, status])
+
+  if (!plan) return null
+
+  const write = async (consent: boolean) => {
+    setIsWriting(true)
+    setFailure(null)
+    try {
+      const done = await writeSampleCheck(runId, consent)
+      setWritten(done.paths.find((path) => path.endsWith('.eval.yaml')) ?? plan.evalPath)
+      setAsking(false)
+    } catch (writeFailure) {
+      setFailure(toError(writeFailure))
+    } finally {
+      setIsWriting(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      {failure && <RunErrorNotice title={messages().agentRun.sampleCheckFailed} error={failure} />}
+      {written && <p className="m-0 text-[13px] text-ink-2">{messages().agentRun.sampleCheckDone(written)}</p>}
+      {asking ? (
+        <div className="flex flex-col gap-2 rounded-[10px] border border-line p-3 text-[13px]">
+          <span>{messages().agentRun.sampleCheckConsent}</span>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={isWriting}
+              onClick={() => void write(true)}
+              className="h-9 cursor-pointer rounded-[9px] border-0 bg-ink px-3 text-[13px] font-semibold text-inverse hover:bg-ink-2 disabled:opacity-50"
+            >
+              {messages().agentRun.sampleCheckKeep}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAsking(false)}
+              className="h-9 cursor-pointer rounded-[9px] border border-line-strong bg-surface px-3 text-[13px] text-ink hover:bg-subtle"
+            >
+              {messages().agentRun.sampleCheckNotNow}
+            </button>
+          </div>
+        </div>
+      ) : (
+        !written && (
+          <>
+            <button
+              type="button"
+              disabled={isWriting}
+              onClick={() => (plan.needsConsent ? setAsking(true) : void write(false))}
+              className="h-11 cursor-pointer rounded-[10px] border border-line-strong bg-surface px-3.5 text-left text-[14px] font-medium text-ink hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {messages().agentRun.checkWithSampleData}
+            </button>
+            {!plan.needsConsent && <p className="m-0 text-[12px] text-ink-2">{messages().agentRun.sampleCheckReduced}</p>}
+          </>
+        )
+      )}
+    </div>
+  )
+}
+
+/**
  * "What next?": run the agent now with the same inputs (then review its questions, screen 19)
  * or put it on a schedule (08). "Run it now" is offered only when the run's inputs are known.
  */
-function WhatNextCard({ agentId, runInputs }: { agentId: string; runInputs: RunInputs | null }) {
+function WhatNextCard({ agentId, runInputs, runId, status }: { agentId: string; runInputs: RunInputs | null; runId: string; status: string }) {
   const navigate = useNavigate()
   const [startError, setStartError] = useState<Error | null>(null)
   const [isStarting, setIsStarting] = useState(false)
@@ -80,6 +164,7 @@ function WhatNextCard({ agentId, runInputs }: { agentId: string; runInputs: RunI
             {messages().agentRun.putItOnASchedule}
           </button>
         )}
+        <SampleCheckButton runId={runId} status={status} />
       </div>
     </div>
   )
@@ -219,7 +304,7 @@ export function RunResultPage() {
           {view && <BuilderReply>{view.builderReply}</BuilderReply>}
           {resultRun?.answer && <RunAnswerCard answer={resultRun.answer} provenance={resultRun.provenance} agentId={resultRun.summary.agentId} />}
           {resultRun && finishedStatuses.has(resultRun.summary.status) && <RunFeedbackCard key={resultRun.summary.runId} agentId={agentId} runId={resultRun.summary.runId} />}
-          {resultRun && <WhatNextCard agentId={agentId} runInputs={resultRun.inputs} />}
+          {resultRun && <WhatNextCard agentId={agentId} runInputs={resultRun.inputs} runId={resultRun.summary.runId} status={resultRun.summary.status} />}
         </BuildChatPanel>
 
         <RunPanel
