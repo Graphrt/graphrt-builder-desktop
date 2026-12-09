@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Changed
+
+- **New agent says what each kind of agent is, and uses the full width of the page**: under Advanced options, every choice of "Kind of agent" (Let Graphrt decide, Do a task, Answer customers, Chain agents, Agent team) shows a short hint with an example when you point at it, reach it with the keyboard or tap it. The description box, Advanced options and the templates are now as wide as Home and Runs, not a narrow column in the middle.
+
 ## [0.4.8] - 2026-12-09
 
 The app and Put it online run graphrt 0.12.1 (unchanged).

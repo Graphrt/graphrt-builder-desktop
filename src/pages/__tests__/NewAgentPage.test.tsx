@@ -71,6 +71,45 @@ describe('NewAgentPage', () => {
     expect(await screen.findByRole('combobox', { name: 'Model for new agents' })).toHaveTextContent('gpt-4o-mini')
   })
 
+  it('explains every kind of agent in a hint on hover, on keyboard focus and after a tap', async () => {
+    renderNewAgentPage()
+    const kinds = ['Let Graphrt decide', 'Do a task', 'Answer customers', 'Chain agents', 'Agent team']
+    // Closed until asked for, yet every choice is described by its own hint for screen readers.
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    for (const kind of kinds) {
+      expect(screen.getByRole('radio', { name: kind }).getAttribute('aria-describedby')).toBeTruthy()
+    }
+    const hintOf = (kind: string) => document.getElementById(screen.getByRole('radio', { name: kind }).getAttribute('aria-describedby') ?? '')
+
+    // Pointer over a choice shows its hint; leaving hides it.
+    const chainLabel = screen.getByText('Chain agents')
+    fireEvent.mouseEnter(chainLabel)
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Does the job in stages')
+    expect(screen.getByRole('tooltip')).toBe(hintOf('Chain agents'))
+    fireEvent.mouseLeave(chainLabel)
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    // Keyboard focus shows it, Escape closes it, and it stays closed until focus moves.
+    fireEvent.focus(screen.getByRole('radio', { name: 'Agent team' }))
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Splits the job between several agents')
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Agent team' }), { key: 'Escape' })
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    // A tap picks the choice and shows its hint; a press outside the choices closes it.
+    fireEvent.click(screen.getByRole('radio', { name: 'Answer customers' }))
+    expect(screen.getByRole('radio', { name: 'Answer customers' })).toBeChecked()
+    expect(screen.getByRole('tooltip')).toHaveTextContent('A chatbot that replies to each message')
+    fireEvent.pointerDown(screen.getByRole('heading', { name: 'What should your agent do?' }))
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    // Each hint is its own text.
+    const texts = kinds.map((kind) => hintOf(kind)?.textContent ?? '')
+    expect(new Set(texts).size).toBe(kinds.length)
+    expect(texts.every((text) => text.length > 0)).toBe(true)
+    // Let the page finish loading (model, plugin templates) before the test ends.
+    expect(await screen.findByRole('combobox', { name: 'Model for new agents' })).toBeInTheDocument()
+  })
+
   it('says where the agent runs: this computer in the app, the team server in Studio', () => {
     renderNewAgentPage()
     expect(screen.getByText('Runs on this computer')).toBeInTheDocument()
@@ -195,6 +234,8 @@ describe('NewAgentPage', () => {
     expect(screen.queryByRole('button', { name: /Make a short video with 3D layers/ })).not.toBeInTheDocument()
 
     // The Plugins page's own install: first the approval, then the install.
+    // The button waits for the plugin catalog (it says what the plugin asks for), so wait for it too.
+    await waitFor(() => expect(within(card).getByRole('button', { name: 'Install Telegram Bot' })).toBeEnabled())
     fireEvent.click(within(card).getByRole('button', { name: 'Install Telegram Bot' }))
     expect(within(card).getByRole('group', { name: 'Install Telegram Bot?' })).toBeInTheDocument()
     fireEvent.click(within(card).getByRole('button', { name: 'Confirm install Telegram Bot' }))
