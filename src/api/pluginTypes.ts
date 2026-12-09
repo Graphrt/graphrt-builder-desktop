@@ -109,6 +109,12 @@ export interface PluginCatalogEntry {
    * updated to that version) until the app is updated. Null or missing when the app is new enough.
    */
   needsNewerApp?: NewerAppNeeded | null
+  /**
+   * The plugin needs the person's own computer, so it only runs in the desktop app: one plain sentence
+   * that says why, or null (missing) for a plugin that runs everywhere. Sent on every host; Graphrt Studio
+   * shows it and offers no install (see `lib/desktopOnly.ts`), the desktop app ignores it.
+   */
+  desktopOnly?: string | null
   /** Why the marketplace deprecated the plugin, when it did. */
   deprecated?: string | null
   /** Why the marketplace withdrew (yanked) the installed version, when it did. */

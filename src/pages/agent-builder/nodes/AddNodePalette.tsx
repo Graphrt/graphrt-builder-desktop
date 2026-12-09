@@ -13,6 +13,7 @@ import { PluginInstallPrompt } from './palette/PluginInstallPrompt'
 import { usePaletteInstall, type PaletteInstallState } from './palette/usePaletteInstall'
 import { usePaletteNavigation } from './palette/usePaletteNavigation'
 import { usePaletteUsage } from './palette/usePaletteUsage'
+import { desktopOnlyReasonHere } from '@/lib/desktopOnly'
 import { messages } from '@/i18n'
 
 /** Width of the floating palette (spec 34: 300px); the canvas fits clear of it. */
@@ -67,7 +68,8 @@ function AddNodePalettePanel({
 }: AddNodePaletteProps & { install: PaletteInstallState }) {
   const plugins = usePlugins()
   const usageByKind = usePaletteUsage()
-  const catalogEntries = plugins.data?.catalog?.plugins
+  // On Studio the catalog still lists plugins that need the person's own computer: they are not offered.
+  const catalogEntries = useMemo(() => plugins.data?.catalog?.plugins.filter((entry) => !desktopOnlyReasonHere(entry)), [plugins.data?.catalog])
   const library = useMemo(
     () => buildPaletteLibrary(nodeKinds, { graph, usageByKind, catalogEntries, installedPluginNames: install.installedPluginNames }),
     [nodeKinds, graph, usageByKind, catalogEntries, install.installedPluginNames],

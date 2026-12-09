@@ -26,6 +26,7 @@ import {
 import { buildPluginListItems, describeCommunityInstallNote, pluginInstallTrustNote, describeMaturity, describePluginSource, describePluginStatus, type PluginListItem } from './plugins/pluginDisplay'
 import { PluginIcon } from './plugins/PluginIcon'
 import { PluginMarketplaceNotice, PluginVersionsSection } from './plugins/PluginMarketplaceSections'
+import { PluginDesktopOnlyNotice } from './plugins/PluginDesktopOnlyNotice'
 import { PluginNewerAppNotice } from './plugins/PluginNewerAppNotice'
 import { PluginToolApprovalsSection } from './plugins/PluginToolApprovals'
 import { pluginRuntimeInstallNote } from './plugins/PluginRuntimeCard'
@@ -47,6 +48,14 @@ function BackLink() {
 
 function HeaderActions({ item, plugins, pluginRuntime }: { item: PluginListItem; plugins: PluginsState; pluginRuntime: PluginRuntimeState }) {
   const newerAppNoticeId = useId()
+  if (!item.installed && item.desktopOnlyHere) {
+    return (
+      <div className="ml-auto flex max-w-[300px] flex-col items-end gap-2">
+        <PluginInstallButton item={item} plugins={plugins} size="md" describedBy={newerAppNoticeId} />
+        <PluginDesktopOnlyNotice id={newerAppNoticeId} pluginLabel={item.displayName} reason={item.desktopOnlyHere} align="end" />
+      </div>
+    )
+  }
   if (!item.installed && item.needsNewerApp) {
     return (
       <div className="ml-auto flex max-w-[300px] flex-col items-end gap-2">

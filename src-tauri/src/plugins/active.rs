@@ -52,7 +52,11 @@ pub fn add_plugin_tools(tools: &mut ToolRegistry) {
 }
 
 /// Replaces the published catalog (`None` clears it).
+///
+/// On Graphrt Studio the published catalog leaves out the plugins that only run in the desktop app
+/// (see `desktop_only`), so the builder, the step palette and the plugin search never offer one.
 pub(crate) fn publish_catalog(catalog: Option<Arc<CatalogIndex>>) {
+    let catalog = catalog.map(super::desktop_only::for_this_host);
     match ACTIVE_CATALOG.write() {
         Ok(mut slot) => *slot = catalog,
         Err(poisoned) => *poisoned.into_inner() = catalog,

@@ -28,6 +28,7 @@ pub mod auto_update;
 mod catalog;
 mod catalog_fetch;
 mod catalog_signature;
+mod desktop_only;
 mod details;
 pub(crate) mod display_name;
 pub mod download;
@@ -1016,6 +1017,7 @@ impl PluginService {
             );
             return Err(needed.into_error());
         }
+        desktop_only::refuse_on_studio(&entry)?;
         let artifact = platforms::install_artifact(&entry, &platforms::current_platform_key())?;
         require_https(artifact.tarball_url)?;
         self.cache_detail_for_install(&entry).await;
