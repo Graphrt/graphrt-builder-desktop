@@ -22,6 +22,8 @@ interface StudioState {
   /** Calls of the admin API, `METHOD path` with the JSON body when there is one. */
   admin: Array<{ request: string; body: unknown }>
   fetched: string[]
+  /** What `/api/admin/changes` answers; without it that route is not there (an older Studio). */
+  changes?: unknown[]
 }
 
 /** Graphrt Studio in tests: the web host answered by hand, plus the activity log over fetch. */
@@ -65,6 +67,7 @@ function useStudio({ role = 'owner' as CollabRole, members }: { role?: CollabRol
       const json = (answer: unknown, status = 200) => new Response(JSON.stringify(answer), { status })
       if (path === '/session') return json({ signedIn: true, csrfToken: 'tok', role: state.role, team: 'insignia', loginUrl: '/auth/login' })
       if (state.role !== 'owner') return json({ code: 'forbidden', message: 'Only owners' }, 403)
+      if (path === '/api/admin/changes') return state.changes ? json({ changes: state.changes }) : json({ code: 'not_found', message: path }, 404)
       if (path.startsWith('/api/admin/audit')) {
         const cursor = new URL(url, 'http://studio.test').searchParams.get('cursor')
         const entries = cursor
@@ -267,6 +270,27 @@ describe('Admin activity log', () => {
     await waitFor(() => expect(studio.fetched.at(-1)).toMatch(/action=secret\.&outcome=denied|outcome=denied&.*action=secret\./))
     expect(studio.fetched.at(-1)).not.toContain('cursor=')
     expect(screen.getByRole('link', { name: 'Export' }).getAttribute('href')).toContain('outcome=denied')
+  })
+
+  it('lists the keys, secrets and publishing changed in Studio, names only', async () => {
+    const studio = useStudio()
+    studio.changes = [
+      { at_ms: 1_764_700_000_000, actor_id: 'acct_ana', actor_name: 'Ana', action: 'secret.set', target: 'CRM_TOKEN', outcome: 'ok' },
+      { at_ms: 1_764_650_000_000, actor_id: 'acct_budi', actor_name: 'Budi', action: 'key.set', target: 'anthropic', outcome: 'denied' },
+    ]
+    renderAdmin(adminTabPath('audit'))
+    expect(await screen.findByText('Keys, secrets and publishing')).toBeInTheDocument()
+    expect(await screen.findByText('Saved a secret')).toBeInTheDocument()
+    expect(screen.getByText('CRM_TOKEN')).toBeInTheDocument()
+    expect(screen.getByText('Saved a model key')).toBeInTheDocument()
+    expect(studio.fetched.some((url) => url.startsWith('/api/admin/changes'))).toBe(true)
+  })
+
+  it('shows no changes card on a Studio that does not have the list yet', async () => {
+    useStudio()
+    renderAdmin(adminTabPath('audit'))
+    await screen.findByRole('table')
+    expect(screen.queryByText('Keys, secrets and publishing')).not.toBeInTheDocument()
   })
 
   it('says so when this Studio has no activity log yet', async () => {
