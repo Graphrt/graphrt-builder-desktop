@@ -1415,7 +1415,7 @@ async fn draft_keeping_last(
         let flow_yaml = selector_parts::quote_indexes(flow_yaml);
         // A step no edge touches can never run: it is taken out, and the person is told.
         // A step written inside a loop without `parent` is put into it (the edges say where it is).
-        let flow_yaml = loop_scope::adopt_into_loops(flow_yaml);
+        let flow_yaml = loop_scope::adopt_into_loops(loop_scope::drop_reply_parts(flow_yaml));
         let flow_yaml = match broken_check::drop_unconnected(&flow_yaml, language) {
             Some((mended, note)) => {
                 log::info!("a step no edge touches was taken out");

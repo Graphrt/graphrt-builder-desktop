@@ -1,4 +1,5 @@
-//! A step written inside a loop without saying so is put into the loop.
+//! Slips of a draft's structure the app mends itself: a step written inside a loop without
+//! saying so is put into the loop, and parts of the reply written into the document are taken out.
 //!
 //! Every step of a loop's body names the loop as its `parent`. Models forget it on the steps a
 //! change adds: the owner's outreach agent failed its first test run with "edge
@@ -109,6 +110,26 @@ pub(super) fn adopt_into_loops(flow_yaml: String) -> String {
     }
 }
 
+/// Parts of the reply a model sometimes writes inside the document: they belong after the fence.
+const REPLY_PARTS: &[&str] = &["Brief", "brief", "Questions", "questions", "Agent name"];
+
+/// `flow_yaml` without the parts of the reply written into it as top-level keys (`Brief:` with
+/// its lines, inside the YAML fence): graphrt refuses the unknown field and a repair round went
+/// on telling the model so. The brief itself is still read from the reply's text. Returned as it
+/// is when it has none or cannot be read.
+pub(super) fn drop_reply_parts(flow_yaml: String) -> String {
+    if !REPLY_PARTS.iter().any(|part| flow_yaml.contains(&format!("\n{part}:"))) {
+        return flow_yaml;
+    }
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let before = document.len();
+    document.retain(|key, _| !REPLY_PARTS.contains(&key.as_str()));
+    if document.len() == before {
+        return flow_yaml;
+    }
+    serde_saphyr::to_string(&Json::Object(document)).unwrap_or(flow_yaml)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +166,17 @@ mod tests {
         assert_eq!(parent_of(&mended, "send_message").as_deref(), Some("each_cafe"));
         assert_eq!(parent_of(&mended, "mark_sent").as_deref(), Some("each_cafe"));
         crate::flow::summarize_flow(&mended).expect("the mended document compiles");
+    }
+
+    /// gpt-5.4-mini wrote its `Brief:` lines inside the fence; "unknown field `Brief`" cost a round.
+    #[test]
+    fn the_brief_written_inside_the_document_is_taken_out_of_it() {
+        let with_brief = format!("{OUTREACH}Brief:\n  - amount: at most 20\n  - channel: whatsapp-web\n");
+        assert!(crate::flow::summarize_flow(&with_brief).is_err());
+        let mended = drop_reply_parts(with_brief);
+        assert!(!mended.contains("Brief"), "{mended}");
+        crate::flow::summarize_flow(&mended).expect("the document compiles without it");
+        assert_eq!(drop_reply_parts(OUTREACH.to_owned()), OUTREACH);
     }
 
     #[test]
