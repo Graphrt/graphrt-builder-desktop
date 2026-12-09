@@ -68,54 +68,57 @@ minijinja = { version = "3", default-features = false, features = ["builtins", "
 # (all graphrt crates share the same tag; a commit of main with `rev` between releases)
 # `budgets`: token and cost limits per run and checkpoints of the agent loop; `memory` and
 # `subagents`: long term memory and agents that ask other agents for help.
-graphrt-core = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885", features = ["budgets", "memory", "subagents", "text-check", "rule-check", "fact-set", "compare-numbers"] }
-graphrt-llm = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885", default-features = false, features = ["openai", "anthropic", "gemini", "bedrock", "mock", "skills", "learning", "text-model", "tool-files", "vision-preparer", "context", "memory", "memory-graph", "subagents", "revise", "grounding-attribution", "provenance", "pii-guard"] }
-graphrt-http = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885" }
+graphrt-core = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0", features = ["budgets", "memory", "subagents", "text-check", "rule-check", "fact-set", "compare-numbers"] }
+graphrt-llm = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0", default-features = false, features = ["openai", "anthropic", "gemini", "bedrock", "mock", "skills", "learning", "text-model", "tool-files", "vision-preparer", "context", "memory", "memory-graph", "subagents", "revise", "grounding-attribution", "provenance", "pii-guard"] }
+graphrt-http = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0" }
 # Recordings of runs (save a run, play it again without calling a model, compare two) and the
 # healing of a failed run (a proposed YAML edit, proved against recordings, approved by a person).
-graphrt-record = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885", features = ["llm"] }
-graphrt-heal = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885" }
+graphrt-record = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0", features = ["llm"] }
+graphrt-heal = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0" }
 # `code` steps in JavaScript (embedded QuickJS: no files, network or processes, memory and time
 # limits), as workflows written for the graphrt CLI use them (imported projects).
-graphrt-code = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885", default-features = false, features = ["js"] }
+graphrt-code = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0", default-features = false, features = ["js"] }
 # Knowledge bases: SQLite vector store, document extractors and OpenAI-compatible embeddings
-graphrt-rag = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885", default-features = false, features = ["sqlite", "doc", "http", "regex"] }
+graphrt-rag = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0", default-features = false, features = ["sqlite", "doc", "http", "regex"] }
 # Knowledge connectors: web sites, REST APIs, Google Drive, Notion and SharePoint, synced on a schedule
 # (sync state and lock shared with `graphrt serve`). Documents go through the app's own indexing.
-graphrt-connect = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885", default-features = false, features = ["web", "api", "google-drive", "notion", "sharepoint", "sqlite"] }
+graphrt-connect = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0", default-features = false, features = ["web", "api", "google-drive", "notion", "sharepoint", "sqlite"] }
 # Plugins: node kinds and tools from external processes (graphrt-plugins catalog)
-graphrt-plugin = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885", default-features = false, features = ["process", "http", "yaml", "mcp-presets", "timeout-diagnosis", "environments", "catalog-signature", "sandbox"] }
+graphrt-plugin = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0", default-features = false, features = ["process", "http", "yaml", "mcp-presets", "timeout-diagnosis", "environments", "catalog-signature", "sandbox"] }
 # MCP servers configured in Connections > Advanced: their tools for `tool` / `agent` nodes (stdio and Streamable HTTP)
-graphrt-mcp = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885" }
+graphrt-mcp = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0" }
 # "My own server": exporting an agent as a portable .grt bundle for `graphrt serve` (no WebAssembly plugins)
-graphrt-bundle = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885", default-features = false }
+graphrt-bundle = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0", default-features = false }
 # UI blocks (cards, charts, tables, KPI tiles, diagrams): validation before a screen renders them, and their
 # text / PNG form for chat channels that cannot draw them (`png`: charts as images)
-graphrt-ui = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885", features = ["png"] }
+graphrt-ui = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0", features = ["png"] }
+# AWS Secrets Manager for the secrets of an agent online on Lambda: the credential chain (keys, or the
+# role of the server's container) and the signed JSON client. Only these two pieces, no deploy driver.
+graphrt-provider-aws = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0", default-features = false, features = ["auth-aws"] }
 # Agent skills: SKILL.md packages pinned and checked at install, loaded by `agent` nodes on demand
-graphrt-skill = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885" }
+graphrt-skill = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0" }
 # Self learning: lessons a person approves, read by `agent` nodes; feedback becomes proposals
-graphrt-learn = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885" }
+graphrt-learn = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0" }
 # Long term memory: notes an agent keeps per customer (and its memory graph), owned and erased by the owner
-graphrt-memory = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885", features = ["graph"] }
+graphrt-memory = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0", features = ["graph"] }
 # Tests and release checks: graphrt's eval harness (cases, LLM judges, pass rate, comparison with the last check).
-graphrt-eval = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885" }
+graphrt-eval = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0" }
 # Files and images for agents that use them (`agent_files`): a workspace per agent with the
 # `files`, `documents` and `image` tools, and the gate every image passes before a model sees it.
-graphrt-files = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885" }
-graphrt-image = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885" }
-graphrt-docgen = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885" }
+graphrt-files = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0" }
+graphrt-image = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0" }
+graphrt-docgen = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0" }
 # Telegram, WhatsApp, Slack and Microsoft Teams for chatbots: parsing, signatures, tokens, sending (docs/channels.md and docs/slack-teams.md of graphrt).
-graphrt-channel = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885", features = ["telegram", "whatsapp", "slack", "socket-mode", "teams", "client"] }
+graphrt-channel = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0", features = ["telegram", "whatsapp", "slack", "socket-mode", "teams", "client"] }
 # Teams: share an agent with a team server (graphrt collab, hosted by Graphrt or a company's own),
 # edit it together live, see who is there. Off until someone chooses a server and signs in.
-graphrt-collab = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885", features = ["client"] }
+graphrt-collab = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0", features = ["client"] }
 # Phone access (feature `phone-access`): the device tokens, the approvals inbox and the Web Push
 # notifier of `graphrt serve` (graphrt#136), reused for agents that run on this computer; and the
 # Python environments of project plugins (`plugin-env`, graphrt#233/#239: a pinned `uv` prepares
 # the interpreter and locked packages). Only those features: no workflow runner of the CLI and
 # none of its `serve` routes are used.
-graphrt-cli = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885", default-features = false, features = ["web-push", "approvals", "plugin-env"] }
+graphrt-cli = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0", default-features = false, features = ["web-push", "approvals", "plugin-env"] }
 # The small HTTP server of Phone access (the same axum version graphrt serve uses).
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"], optional = true }
 # Graphrt Studio: AES-256-GCM / HKDF for the server's secret store (ring, as rustls and
@@ -200,8 +203,8 @@ windows-sys = { version = "0.61", features = ["Win32_System_Power"], optional = 
 [dev-dependencies]
 minisign = "0.10.0"
 # Teams tests run a real team server in the test process (the same rev as the client).
-graphrt-collab = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885", features = ["client", "server"] }
-graphrt-console = { git = "https://github.com/Graphrt/graphrt", rev = "c25626adddd929a8f757c415553fe4c6b29c9885" }
+graphrt-collab = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0", features = ["client", "server"] }
+graphrt-console = { git = "https://github.com/Graphrt/graphrt", tag = "v0.14.0" }
 # Tests build .tar.xz fixtures of the Node runtime archive.
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz", "encoder"] }
 # Tests encode a large photo to check that attaching it does not block (the version graphrt-image uses).

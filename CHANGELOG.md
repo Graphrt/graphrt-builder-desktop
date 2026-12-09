@@ -9,6 +9,13 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+The app and Put it online run graphrt 0.14.0.
+
+### Added
+
+- **Several access keys for an agent online on AWS**: under Connection details, **Access keys** lists the keys of the agent by name. **Add a key** makes one for a person or an app (shown once, kept encrypted in Graphrt Studio or on this computer), and **Turn off** stops one key without touching the others. The last key cannot be turned off. Needs graphrt 0.14.0 (graphrt#338). **Make a new key** still replaces the key called default.
+- **Secrets of an agent on AWS are kept in AWS Secrets Manager**: when the agent goes online on AWS Lambda, each key it needs (model keys, channel tokens) is saved as a secret of your AWS account named graphrt/<agent>/<NAME> and the online copy reads it when it starts. The value is not stored in the function and never passes your browser. A secret costs about US$0.40 a month and is deleted when the agent goes offline. Where the AWS user may not use Secrets Manager yet, the key goes the old way. Needs graphrt 0.14.0.
+
 ### Changed
 
 - **New agent says what each kind of agent is, and uses the full width of the page**: under Advanced options, every choice of "Kind of agent" (Let Graphrt decide, Do a task, Answer customers, Chain agents, Agent team) shows a short hint with an example when you point at it, reach it with the keyboard or tap it. The description box, Advanced options and the templates are now as wide as Home and Runs, not a narrow column in the middle.

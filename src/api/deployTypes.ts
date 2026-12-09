@@ -426,6 +426,28 @@ export interface RotatedApiKey {
   problem: string | null
 }
 
+/** One API key of an online agent: its name, never the key. */
+export interface NamedApiKey {
+  name: string
+  /** The key of an agent put online before keys had names (called `default`). */
+  legacy: boolean
+  /** This app still has the key, so Runs can use it. */
+  saved: boolean
+}
+
+/** The keys of an online agent. `supported` is false when it can have one key only. */
+export interface NamedApiKeys {
+  supported: boolean
+  keys: NamedApiKey[]
+}
+
+/** "Add a key": shown once. */
+export interface NewNamedApiKey {
+  name: string
+  apiKey: string
+  keys: NamedApiKey[]
+}
+
 export interface DeployedVersion {
   label: string
   agentVersion: number

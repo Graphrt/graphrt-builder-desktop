@@ -3430,3 +3430,182 @@ async fn live_always_on_on_fly_with_telegram_and_a_run_longer_than_fifteen_minut
     result.unwrap();
     removed.unwrap();
 }
+
+/// A fake Secrets Manager: records `(target, body)` and answers with an ARN, or `AccessDenied`.
+#[cfg(all(unix, feature = "phone-access"))]
+async fn fake_secrets_manager(deny: bool) -> (String, Arc<Mutex<Vec<(String, serde_json::Value)>>>) {
+    use axum::body::Bytes;
+    use axum::extract::State;
+    use axum::http::{HeaderMap, StatusCode};
+
+    type Seen = Arc<Mutex<Vec<(String, serde_json::Value)>>>;
+    async fn handler(
+        State((seen, deny)): State<(Seen, bool)>,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> (StatusCode, String) {
+        let target = headers.get("x-amz-target").and_then(|value| value.to_str().ok()).unwrap_or_default().to_owned();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+        let name = body["Name"].as_str().or(body["SecretId"].as_str()).unwrap_or("x").to_owned();
+        seen.lock().unwrap().push((target, body));
+        if deny {
+            return (
+                StatusCode::BAD_REQUEST,
+                r#"{"__type":"AccessDeniedException","message":"not authorized to perform: secretsmanager:CreateSecret"}"#
+                    .into(),
+            );
+        }
+        (
+            StatusCode::OK,
+            format!(r#"{{"ARN":"arn:aws:secretsmanager:ap-southeast-1:123456789012:secret:{name}-AbCdEf"}}"#),
+        )
+    }
+    let seen: Seen = Arc::default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let app = axum::Router::new().route("/", axum::routing::post(handler)).with_state((seen.clone(), deny));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, seen)
+}
+
+/// The fake graphrt 0.13 of the Lambda tests of keys and secrets.
+#[cfg(all(unix, feature = "phone-access"))]
+fn lambda_keys_cli_script(record: &std::path::Path) -> String {
+    format!(
+        r#"echo "ARGS $*" >> "{record}"
+echo "ENV OPENAI=$OPENAI_API_KEY" >> "{record}"
+case "$2" in
+  --help) echo "  --profile <PROFILE>  Direct, Lambda: AWS profile --chat-access --monitor --push --expire-approvals --drop-store capabilities" ;;
+  capabilities) echo '{{"type":"result","action":"capabilities","schema_version":1,"graphrt":"0.13.1","targets":[{{"target":"lambda","available":true,"named_api_keys":{{"max_keys":20}},"secret_refs":{{"flag":"x"}}}}]}}' ;;
+  list-api-keys) echo '{{"type":"result","action":"list-api-keys","app":"a","region":"ap-southeast-1","url":"https://abc.lambda-url.ap-southeast-1.on.aws","api_keys":[{{"name":"default","legacy":false}},{{"name":"ci","legacy":false}}]}}' ;;
+  add-api-key) echo '{{"type":"result","action":"add-api-key","app":"a","region":"ap-southeast-1","url":"https://abc.lambda-url.ap-southeast-1.on.aws","version":"v1","name":"ci","api_key":"grk_ci_once"}}' ;;
+  revoke-api-key) echo '{{"type":"result","action":"revoke-api-key","app":"a","region":"ap-southeast-1","url":"https://abc.lambda-url.ap-southeast-1.on.aws","version":"v1","name":"ci"}}' ;;
+  remove) echo '{{"type":"result","action":"remove","app":"a","region":"ap-southeast-1","removed":true}}' ;;
+  *) echo '{{"type":"result","action":"deploy","url":"https://abc.lambda-url.ap-southeast-1.on.aws","version":"v1","app":"graphrt-menu","workflow":"agent","api_key":"grk_first","region":"ap-southeast-1"}}' ;;
+esac"#,
+        record = record.display()
+    )
+}
+
+#[cfg(all(unix, feature = "phone-access"))]
+fn aws_harness(script_for: impl Fn(&std::path::Path) -> String) -> (Harness, PathBuf) {
+    let mut harness = harness(FLOW);
+    let folder = harness._temp.path().to_path_buf();
+    let record = folder.join("calls.txt");
+    harness.service = harness.service.with_cli_executable(fake_cli(&folder, &script_for(&record)));
+    harness.credentials.set_api_key(ModelProvider::Openai, "sk-openai-secret").unwrap();
+    harness
+        .credentials
+        .set_deploy_secret(
+            "account:aws",
+            r#"{"accessKeyId":"AKIAFAKEFAKEFAKE","secretAccessKey":"fake-secret-access-key"}"#,
+        )
+        .unwrap();
+    (harness, record)
+}
+
+#[cfg(all(unix, feature = "phone-access"))]
+fn aws_options() -> DeployOptions {
+    DeployOptions { provider: DeployProvider::Aws, region: Some("ap-southeast-1".into()), ..fly_options() }
+}
+
+#[cfg(all(unix, feature = "phone-access"))]
+#[tokio::test]
+async fn on_lambda_the_secrets_go_to_secrets_manager_and_the_deploy_gets_references() {
+    let (harness, record) = aws_harness(lambda_keys_cli_script);
+    let (endpoint, seen) = fake_secrets_manager(false).await;
+    let service = harness.service.with_secrets_endpoint(endpoint);
+
+    service.deploy(&harness.agent.id, aws_options(), &[], &ready_report()).await.unwrap();
+
+    let calls = std::fs::read_to_string(&record).unwrap();
+    let deploy = calls.lines().find(|line| line.starts_with("ARGS deploy --target lambda")).unwrap();
+    assert!(
+        deploy.contains("--secret OPENAI_API_KEY=arn:aws:secretsmanager:ap-southeast-1:123456789012:secret:"),
+        "{deploy}"
+    );
+    assert!(!calls.contains("sk-openai-secret"), "the value is not in the CLI's arguments or environment: {calls}");
+    assert!(calls.lines().filter(|line| line.starts_with("ENV OPENAI=")).all(|line| line == "ENV OPENAI="), "{calls}");
+    let created =
+        seen.lock().unwrap().iter().find(|(target, _)| target == "secretsmanager.CreateSecret").cloned().unwrap();
+    assert_eq!(created.1["SecretString"], "sk-openai-secret");
+    let name = created.1["Name"].as_str().unwrap().to_owned();
+    assert!(name.starts_with("graphrt/menu-questions-chatbot-") && name.ends_with("/OPENAI_API_KEY"), "{name}");
+
+    // Taking the agent offline deletes its secrets.
+    service.manage(&harness.agent.id, ManageAction::Remove).await.unwrap();
+    let deleted =
+        seen.lock().unwrap().iter().find(|(target, _)| target == "secretsmanager.DeleteSecret").cloned().unwrap();
+    assert_eq!(deleted.1["SecretId"], name.as_str());
+}
+
+#[cfg(all(unix, feature = "phone-access"))]
+#[tokio::test]
+async fn where_secrets_manager_is_refused_the_value_goes_the_old_way() {
+    let (harness, record) = aws_harness(lambda_keys_cli_script);
+    let (endpoint, _seen) = fake_secrets_manager(true).await;
+    let service = harness.service.with_secrets_endpoint(endpoint);
+
+    service.deploy(&harness.agent.id, aws_options(), &[], &ready_report()).await.unwrap();
+
+    let calls = std::fs::read_to_string(&record).unwrap();
+    let deploy = calls.lines().find(|line| line.starts_with("ARGS deploy --target lambda")).unwrap();
+    assert!(deploy.contains("--secret OPENAI_API_KEY "), "the name only, as before: {deploy}");
+    assert!(!deploy.contains("--secret OPENAI_API_KEY="), "{deploy}");
+    assert!(calls.contains("ENV OPENAI=sk-openai-secret"), "the value stays in the CLI's environment: {calls}");
+}
+
+#[cfg(all(unix, feature = "phone-access"))]
+#[tokio::test]
+async fn keys_with_names_are_listed_added_shown_once_and_turned_off() {
+    let (harness, record) = aws_harness(lambda_keys_cli_script);
+    let (endpoint, _seen) = fake_secrets_manager(false).await;
+    let service = harness.service.with_secrets_endpoint(endpoint);
+    assert!(service.list_named_api_keys(&harness.agent.id).await.is_err(), "needs an online agent first");
+    service.deploy(&harness.agent.id, aws_options(), &[], &ready_report()).await.unwrap();
+
+    let listed = service.list_named_api_keys(&harness.agent.id).await.unwrap();
+    assert!(listed.supported);
+    assert_eq!(listed.keys.iter().map(|key| key.name.as_str()).collect::<Vec<_>>(), ["default", "ci"]);
+
+    assert!(service.add_named_api_key(&harness.agent.id, "Bad Name").await.is_err(), "refused before any CLI call");
+    let added = service.add_named_api_key(&harness.agent.id, "ci").await.unwrap();
+    assert_eq!(added.api_key, "grk_ci_once");
+    assert!(added.keys.iter().any(|key| key.name == "ci" && key.saved), "kept encrypted: {:?}", added.keys);
+    assert_eq!(
+        harness.credentials.read_deploy_secret(&format!("key:{}:ci", harness.agent.id)).unwrap().as_deref(),
+        Some("grk_ci_once")
+    );
+
+    let after = service.revoke_named_api_key(&harness.agent.id, "ci").await.unwrap();
+    assert!(after.supported);
+    assert_eq!(harness.credentials.read_deploy_secret(&format!("key:{}:ci", harness.agent.id)).unwrap(), None);
+    let calls = std::fs::read_to_string(&record).unwrap();
+    assert!(
+        calls.contains("ARGS deploy add-api-key ci --target lambda --direct --deployment menu-questions-chatbot-"),
+        "{calls}"
+    );
+    assert!(calls.contains("ARGS deploy revoke-api-key ci --target lambda"), "{calls}");
+    assert!(!calls.contains("grk_ci_once"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn keys_with_names_are_for_aws_with_tools_that_know_them() {
+    let mut harness = harness(FLOW);
+    let folder = tempfile::tempdir().unwrap();
+    let script = r#"case "$2" in
+  --help) echo "--chat-access --monitor --push --expire-approvals --drop-store" ;;
+  capabilities) exit 2 ;;
+  *) echo '{"type":"result","action":"deploy","url":"https://menu.fly.dev","version":"v1","app":"menu","workflow":"agent","api_key":"grk_first"}' ;;
+esac"#;
+    harness.service = harness.service.with_cli_executable(fake_cli(folder.path(), script));
+    harness.credentials.set_api_key(ModelProvider::Openai, "sk").unwrap();
+    harness.credentials.set_deploy_secret("account:fly", r#"{"token":"t"}"#).unwrap();
+    harness.service.deploy(&harness.agent.id, fly_options(), &[], &ready_report()).await.unwrap();
+
+    let listed = harness.service.list_named_api_keys(&harness.agent.id).await.unwrap();
+    assert!(!listed.supported && listed.keys.is_empty(), "Fly.io has one key");
+    let error = harness.service.add_named_api_key(&harness.agent.id, "ci").await.unwrap_err();
+    assert!(error.to_string().contains("AWS"), "{error}");
+}

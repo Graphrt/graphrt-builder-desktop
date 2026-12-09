@@ -10,6 +10,7 @@ import { DevelopersDetails } from './DeployDialog'
 import { DeployProblemNotice } from './DeployProblemNotice'
 import { awsRegionLabel } from './aws'
 import { cloudRunRegionLabel, deployProblemOf } from './googleCloud'
+import { AccessKeys } from './AccessKeys'
 import { NewAccessKey } from './NewAccessKey'
 import { OnlineFeaturesPanel } from './OnlineFeaturesPanel'
 import { describeRuntime, RuntimeUpdate } from './RuntimeUpdate'
@@ -286,6 +287,7 @@ export function AgentOnlinePanel({ agentId, agentName, view, onViewChange, envir
         )}
         <span>{describeRuntime(view.runtime, deployment.runtimeVersion)}</span>
         <span>{view.hasApiKey ? messages().deploy.accessKeyKeptOnThisComputer : messages().deploy.accessKeyNoneSavedOnThis}</span>
+        {canManage && deployment.provider === 'aws' && <AccessKeys agentId={agentId} environment={environment} />}
         {canManage && <NewAccessKey agentId={agentId} environment={environment} onViewChange={onViewChange} />}
       </DevelopersDetails>
     </section>

@@ -28,6 +28,9 @@ import type {
   OwnServerInstructions,
   OwnServerView,
   PairedDevice,
+  NamedApiKey,
+  NamedApiKeys,
+  NewNamedApiKey,
   RotatedApiKey,
   RuntimeState,
   RuntimeUpdatePlan,
@@ -121,8 +124,12 @@ function freshState(): SampleDeployState {
 let state = freshState()
 const eventListeners = new Set<(event: DeployEvent) => void>()
 
+/** The keys with names of each sample deployment on AWS. */
+const sampleKeys = new Map<string, NamedApiKey[]>()
+
 export function resetSampleDeploy(): void {
   state = freshState()
+  sampleKeys.clear()
 }
 
 export function setSampleCliStatus(cli: CliInfo): void {
@@ -551,6 +558,41 @@ async function rotateApiKey(agentId: string, environment?: DeployEnvironment): P
   return { view, apiKey: `grk_sample_new_key_${state.keyNumber}`, problem: null }
 }
 
+/** The keys with names of each sample deployment on AWS, by slot. */
+function keysOf(key: string): NamedApiKey[] {
+  const view = state.deployments.get(key)
+  if (!view) throw new BackendError('not_found', "this agent's online copy not found")
+  if (!sampleKeys.has(key)) sampleKeys.set(key, [{ name: 'default', legacy: false, saved: true }])
+  return sampleKeys.get(key) ?? []
+}
+
+function listApiKeys(agentId: string, environment?: DeployEnvironment): NamedApiKeys {
+  const key = slot(agentId, environment)
+  const view = state.deployments.get(key)
+  if (!view) throw new BackendError('not_found', "this agent's online copy not found")
+  return { supported: view.deployment.provider === 'aws', keys: view.deployment.provider === 'aws' ? [...keysOf(key)] : [] }
+}
+
+async function addApiKey(agentId: string, name: string, environment?: DeployEnvironment): Promise<NewNamedApiKey> {
+  const keys = keysOf(slot(agentId, environment))
+  if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name)) invalid('Name the key with 1 to 32 lowercase letters, digits, dashes or underscores, for example web or ci')
+  if (keys.some((key) => key.name === name)) invalid(`A key named ${name} exists already`)
+  await waitFor(600)
+  keys.push({ name, legacy: false, saved: true })
+  state.keyNumber += 1
+  return { name, apiKey: `grk_sample_${name}_${state.keyNumber}`, keys: [...keys] }
+}
+
+async function revokeApiKey(agentId: string, name: string, environment?: DeployEnvironment): Promise<NamedApiKeys> {
+  const key = slot(agentId, environment)
+  const keys = keysOf(key)
+  if (!keys.some((known) => known.name === name)) throw new BackendError('not_found', `There is no key named ${name}`)
+  if (keys.length === 1) invalid(`${name} is the last key. A deployment without a key is open to anyone: add another key first`)
+  await waitFor(600)
+  sampleKeys.set(key, keys.filter((known) => known.name !== name))
+  return { supported: true, keys: [...keysOf(key)] }
+}
+
 function manage(agentId: string, action: ManageAction, environment?: DeployEnvironment): DeploymentView | null {
   const key = slot(agentId, environment)
   const view = state.deployments.get(key)
@@ -688,6 +730,9 @@ export const sampleDeployBackend = {
   promoteAgentToProd: promote,
   listEnvironmentKeys: (agentId: string) => respondWith(() => environmentKeys(agentId)),
   setEnvironmentKey: (agentId: string, environment: DeployEnvironment, envName: string, value: string | null) => respondWith(() => setKey(agentId, environment, envName, value)),
+  listDeploymentApiKeys: (agentId: string, environment?: DeployEnvironment) => respondWith(() => listApiKeys(agentId, environment)),
+  addDeploymentApiKey: addApiKey,
+  revokeDeploymentApiKey: revokeApiKey,
   planRuntimeUpdate: (agentId: string) => respondWith(() => planRuntimeUpdate(agentId)),
   updateAgentRuntime,
   listDeployedVersions: (agentId: string, environment?: DeployEnvironment) => respondWith(() => [...(state.histories.get(slot(agentId, environment)) ?? [])].reverse()),
