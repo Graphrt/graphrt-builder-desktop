@@ -22,8 +22,8 @@ const allTabs: readonly CapabilityTab[] = [
 ]
 
 /**
- * The tabs this host has. The web host (Studio) leaves Knowledge out on purpose: `knowledgeBases` is false
- * there until Studio gets knowledge bases (phase 2), so the page would have nothing to read or write.
+ * The tabs this host has: Knowledge only where `knowledgeBases` is true (the desktop app and Studio, which
+ * keeps the team's knowledge on its server).
  */
 export function capabilityTabs(): CapabilityTab[] {
   return allTabs.filter((tab) => tab.key !== 'knowledge' || hostCan('knowledgeBases'))

@@ -73,6 +73,9 @@ export const tauriHost: Host = {
     upload: async () => {
       throw new Error('The desktop app reads files from their paths; it never uploads them')
     },
+    uploadFolder: async () => {
+      throw new Error('The desktop app reads folders from their paths; it never uploads them')
+    },
     download: async () => {},
   },
 

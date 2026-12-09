@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { rotateDeploymentApiKey } from '@/api/deploy'
-import type { DeploymentView, RotatedApiKey } from '@/api/deployTypes'
+import type { DeployEnvironment, DeploymentView, RotatedApiKey } from '@/api/deployTypes'
 import { Button } from '@/components/ui'
 import { getCredentialStoreName } from '@/lib/platform'
 import { plainErrorMessage } from './deployDisplay'
@@ -8,6 +8,8 @@ import { messages } from '@/i18n'
 
 interface NewAccessKeyProps {
   agentId: string
+  /** Which copy gets the new key; absent: prod. */
+  environment?: DeployEnvironment
   /** Called with the deployment after the key changed. */
   onViewChange?: (view: DeploymentView) => void
 }
@@ -16,7 +18,7 @@ interface NewAccessKeyProps {
  * "Make a new key" in the connection details for developers: asks first (the current key stops
  * working), then shows the new key once. Runs `graphrt deploy --rotate-api-key` in the backend.
  */
-export function NewAccessKey({ agentId, onViewChange }: NewAccessKeyProps) {
+export function NewAccessKey({ agentId, environment, onViewChange }: NewAccessKeyProps) {
   const [isConfirming, setIsConfirming] = useState(false)
   const [isMaking, setIsMaking] = useState(false)
   const [rotated, setRotated] = useState<RotatedApiKey | null>(null)
@@ -27,7 +29,7 @@ export function NewAccessKey({ agentId, onViewChange }: NewAccessKeyProps) {
     setIsMaking(true)
     setErrorMessage(null)
     try {
-      const result = await rotateDeploymentApiKey(agentId)
+      const result = await rotateDeploymentApiKey(agentId, environment)
       setRotated(result)
       setIsConfirming(false)
       onViewChange?.(result.view)

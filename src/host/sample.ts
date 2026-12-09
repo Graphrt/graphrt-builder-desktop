@@ -55,6 +55,7 @@ export const sampleHost: Host = {
   // The preview keeps picked and dropped files by name; nothing is uploaded or downloaded.
   files: {
     upload: async (files) => files.map((file) => file.name),
+    uploadFolder: async (files) => files[0]?.path.split('/')[0] ?? '',
     download: async () => {},
   },
   onWindowDragDrop: async () => () => {},

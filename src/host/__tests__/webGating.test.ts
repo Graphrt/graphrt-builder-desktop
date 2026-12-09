@@ -102,12 +102,12 @@ describe('what Graphrt Studio hides (plan §5)', () => {
     window.localStorage.removeItem(STUDIO_LOCALE_STORAGE_KEY)
   })
 
-  it('ends Getting started at a passed test and hides Ollama and Knowledge', () => {
+  it('ends Getting started at a passed test and hides Ollama but keeps Knowledge', () => {
     const sources = { providerStatuses: [], agents: [], runs: [], triggers: [], pluginRequirements: new Map(), agentIdsNeedingSetup: new Set<string>() }
     setHostKindForTests('web')
     expect(deriveGettingStartedSteps(sources).map((step) => step.id)).toEqual(['model', 'agent', 'plugins', 'test'])
     expect(buildModelConnections([{ provider: 'ollama', configured: true, baseUrl: 'http://localhost:11434', localCli: null }], null).map((card) => card.provider)).toEqual([])
-    expect(hostCan('knowledgeBases')).toBe(false)
+    expect(hostCan('knowledgeBases')).toBe(true)
     setHostKindForTests('tauri')
     expect(deriveGettingStartedSteps(sources).map((step) => step.id)).toContain('schedule')
     expect(buildModelConnections([{ provider: 'ollama', configured: true, baseUrl: 'http://localhost:11434', localCli: null }], null).map((card) => card.provider)).toEqual(['ollama'])

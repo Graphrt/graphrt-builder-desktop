@@ -286,6 +286,21 @@ export interface GoesWith {
   memoryKept: boolean | null
 }
 
+/** Where a published agent runs: dev to try a version, prod for the people who use it. */
+export type DeployEnvironment = 'dev' | 'prod'
+
+/** One key an agent needs and where dev and prod get it from (never the value). */
+export interface EnvironmentKey {
+  /** The variable the online agent reads, such as `OPENAI_API_KEY`. */
+  envName: string
+  friendlyName: string
+  purpose: string
+  /** The team saved a value that both environments use unless they have their own. */
+  sharedSaved: boolean
+  devOwn: boolean
+  prodOwn: boolean
+}
+
 export interface DeployOptions {
   provider: DeployProvider
   mode: DeployMode
@@ -298,12 +313,16 @@ export interface DeployOptions {
   cloudPlace?: CloudPlace | null
   /** AWS: the region (required there). */
   region?: string | null
+  /** Where it goes; absent: prod. Studio publishes to dev. */
+  environment?: DeployEnvironment
 }
 
 export type DeploymentStatus = 'deploying' | 'working' | 'paused' | 'needs_attention' | 'failed'
 
 export interface DeploymentRecord {
   agentId: string
+  /** Absent in answers of older backends: prod. */
+  environment?: DeployEnvironment
   provider: DeployProvider
   deploymentName: string
   app: string | null

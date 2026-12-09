@@ -21,6 +21,8 @@ export interface FileDropTargetProps {
   overlayAlign?: 'center' | 'top'
   /** A drop anywhere on the page counts, not only over the area (see `useFileDropZone`); the overlay then covers the window. */
   coversWindow?: boolean
+  /** Studio: dropped files go up in pieces that continue after a lost connection. */
+  resumableUploads?: boolean
   className?: string
   children: ReactNode
 }
@@ -32,8 +34,8 @@ export interface FileDropTargetProps {
  * keyboard can do the same. Desktop drops arrive with real paths through the window router,
  * browser and Studio drops through HTML drag and drop (see `useFileDropZone`).
  */
-export function FileDropTarget({ accept, onDrop, acceptingText, refusingText, label, disabled = false, overlayAlign = 'center', coversWindow = false, className, children }: FileDropTargetProps) {
-  const { zoneRef, dragState, rejection, clearRejection, browserDropHandlers } = useFileDropZone({ accept, multiple: true, onDrop, disabled, coversWindow })
+export function FileDropTarget({ accept, onDrop, acceptingText, refusingText, label, disabled = false, overlayAlign = 'center', coversWindow = false, resumableUploads = false, className, children }: FileDropTargetProps) {
+  const { zoneRef, dragState, rejection, clearRejection, browserDropHandlers } = useFileDropZone({ accept, multiple: true, onDrop, disabled, coversWindow, resumable: resumableUploads })
   const t = useT().shell.fileDrop
   const isDragging = dragState !== 'idle'
   const statusText = rejection ?? (dragState === 'accepting' ? acceptingText : '')

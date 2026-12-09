@@ -124,11 +124,17 @@ impl OAuthProvider {
         }
     }
 
-    /// The client id and secret built into this app, if any.
-    pub fn built_in_client(self) -> Option<(&'static str, Option<&'static str>)> {
+    /// The client id and secret this app signs in with, if any: the web host's own (set at
+    /// start by Graphrt Studio) or the one built into the desktop app.
+    pub fn built_in_client(self) -> Option<(String, Option<String>)> {
+        if let Some(client) = super::web_host::host_client(self) {
+            return Some(client);
+        }
         match self {
-            Self::Google => GOOGLE_CLIENT_ID.filter(|id| !id.is_empty()).map(|id| (id, GOOGLE_CLIENT_SECRET)),
-            Self::Microsoft => MICROSOFT_CLIENT_ID.filter(|id| !id.is_empty()).map(|id| (id, None)),
+            Self::Google => GOOGLE_CLIENT_ID
+                .filter(|id| !id.is_empty())
+                .map(|id| (id.to_owned(), GOOGLE_CLIENT_SECRET.map(str::to_owned))),
+            Self::Microsoft => MICROSOFT_CLIENT_ID.filter(|id| !id.is_empty()).map(|id| (id.to_owned(), None)),
         }
     }
 }

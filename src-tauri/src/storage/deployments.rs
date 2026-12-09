@@ -34,6 +34,51 @@ impl DeployMode {
     }
 }
 
+/// Where a published agent runs: `Dev` to try a version, `Prod` for the people who use it.
+/// Every agent has at most one deployment in each. What was put online before environments
+/// existed is `Prod`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeployEnvironment {
+    Dev,
+    #[default]
+    Prod,
+}
+
+impl DeployEnvironment {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Dev => "dev",
+            Self::Prod => "prod",
+        }
+    }
+
+    fn from_key(key: &str) -> AppResult<Self> {
+        match key {
+            "dev" => Ok(Self::Dev),
+            "prod" => Ok(Self::Prod),
+            other => Err(AppError::Internal(format!("unknown deployment environment {other}"))),
+        }
+    }
+
+    /// The suffix of the deployment name: none for `Prod`, so the names of what is online stay.
+    pub fn name_suffix(self) -> &'static str {
+        match self {
+            Self::Dev => "-dev",
+            Self::Prod => "",
+        }
+    }
+
+    /// The key a per-environment setting is saved under: `base` for `Prod` (what exists
+    /// already), `base:dev` for `Dev`.
+    pub fn scoped(self, base: &str) -> String {
+        match self {
+            Self::Prod => base.to_owned(),
+            Self::Dev => format!("{base}:dev"),
+        }
+    }
+}
+
 /// The last known state of an online agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -74,6 +119,9 @@ impl DeploymentStatus {
 #[serde(rename_all = "camelCase")]
 pub struct DeploymentRecord {
     pub agent_id: String,
+    /// `Dev` or `Prod`; one deployment of each per agent.
+    #[serde(default)]
+    pub environment: DeployEnvironment,
     pub provider: DeployProvider,
     /// `--deployment` of `graphrt deploy`; chosen on the first deploy and kept.
     pub deployment_name: String,
@@ -119,8 +167,12 @@ fn provider_from_key(key: &str) -> rusqlite::Result<DeployProvider> {
 
 fn read_deployment(row: &Row<'_>) -> rusqlite::Result<(DeploymentRecord, String)> {
     let mode_key: String = row.get("mode")?;
+    let environment_key: String = row.get("environment")?;
     let record = DeploymentRecord {
         agent_id: row.get("agent_id")?,
+        environment: DeployEnvironment::from_key(&environment_key).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, error.to_string().into())
+        })?,
         provider: provider_from_key(&row.get::<_, String>("provider")?)?,
         deployment_name: row.get("deployment_name")?,
         app: row.get("app")?,
@@ -140,16 +192,29 @@ fn read_deployment(row: &Row<'_>) -> rusqlite::Result<(DeploymentRecord, String)
     Ok((record, row.get("status")?))
 }
 
-const SELECT_DEPLOYMENTS: &str = "SELECT agent_id, provider, deployment_name, app, url, region, mode,
+const SELECT_DEPLOYMENTS: &str = "SELECT agent_id, environment, provider, deployment_name, app, url, region, mode,
     deployed_version_label, deployed_agent_version, runtime_image, runtime_version, status, status_message,
     status_checked_at, created_at, updated_at FROM deployments";
 
 impl Database {
     /// The agent's deployment, if it was ever put online (or a deploy is under way).
     pub fn get_deployment(&self, agent_id: &str) -> AppResult<Option<DeploymentRecord>> {
+        self.get_deployment_in(agent_id, DeployEnvironment::Prod)
+    }
+
+    /// The agent's deployment in `environment`.
+    pub fn get_deployment_in(
+        &self,
+        agent_id: &str,
+        environment: DeployEnvironment,
+    ) -> AppResult<Option<DeploymentRecord>> {
         let connection = self.lock()?;
         let found = connection
-            .query_row(&format!("{SELECT_DEPLOYMENTS} WHERE agent_id = ?1"), params![agent_id], read_deployment)
+            .query_row(
+                &format!("{SELECT_DEPLOYMENTS} WHERE agent_id = ?1 AND environment = ?2"),
+                params![agent_id, environment.key()],
+                read_deployment,
+            )
             .optional()?;
         found
             .map(|(mut record, status)| {
@@ -159,10 +224,11 @@ impl Database {
             .transpose()
     }
 
-    /// Every deployment, newest first.
+    /// Every deployment in prod, newest first (a dev copy is a trial of one of them).
     pub fn list_deployments(&self) -> AppResult<Vec<DeploymentRecord>> {
         let connection = self.lock()?;
-        let mut statement = connection.prepare(&format!("{SELECT_DEPLOYMENTS} ORDER BY created_at DESC"))?;
+        let mut statement =
+            connection.prepare(&format!("{SELECT_DEPLOYMENTS} WHERE environment = 'prod' ORDER BY created_at DESC"))?;
         let rows = statement.query_map([], read_deployment)?.collect::<Result<Vec<_>, _>>()?;
         rows.into_iter()
             .map(|(mut record, status)| {
@@ -182,11 +248,11 @@ impl Database {
             let connection = self.lock()?;
             ensure_agent_exists(&connection, &record.agent_id)?;
             connection.execute(
-                "INSERT INTO deployments (agent_id, provider, deployment_name, app, url, region, mode,
+                "INSERT INTO deployments (agent_id, environment, provider, deployment_name, app, url, region, mode,
                     deployed_version_label, deployed_agent_version, status, status_message, status_checked_at,
                     created_at, updated_at, runtime_image, runtime_version)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15)
-                 ON CONFLICT (agent_id) DO UPDATE SET provider = excluded.provider,
+                 VALUES (?1, ?16, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15)
+                 ON CONFLICT (agent_id, environment) DO UPDATE SET provider = excluded.provider,
                     deployment_name = excluded.deployment_name, app = excluded.app, url = excluded.url,
                     region = excluded.region, mode = excluded.mode,
                     deployed_version_label = excluded.deployed_version_label,
@@ -211,10 +277,12 @@ impl Database {
                     now,
                     record.runtime_image,
                     record.runtime_version,
+                    record.environment.key(),
                 ],
             )?;
         }
-        self.get_deployment(&record.agent_id)?.ok_or_else(|| AppError::Internal("the deployment was not saved".into()))
+        self.get_deployment_in(&record.agent_id, record.environment)?
+            .ok_or_else(|| AppError::Internal("the deployment was not saved".into()))
     }
 
     /// Updates only the cached status (after a health check or a pause / resume).
@@ -224,13 +292,24 @@ impl Database {
         status: DeploymentStatus,
         message: Option<&str>,
     ) -> AppResult<Option<DeploymentRecord>> {
+        self.set_deployment_status_in(agent_id, DeployEnvironment::Prod, status, message)
+    }
+
+    /// [`Self::set_deployment_status`] for the deployment in `environment`.
+    pub fn set_deployment_status_in(
+        &self,
+        agent_id: &str,
+        environment: DeployEnvironment,
+        status: DeploymentStatus,
+        message: Option<&str>,
+    ) -> AppResult<Option<DeploymentRecord>> {
         let now = now_rfc3339();
         self.lock()?.execute(
             "UPDATE deployments SET status = ?2, status_message = ?3, status_checked_at = ?4, updated_at = ?4
-             WHERE agent_id = ?1",
-            params![agent_id, status.key(), message, now],
+             WHERE agent_id = ?1 AND environment = ?5",
+            params![agent_id, status.key(), message, now, environment.key()],
         )?;
-        self.get_deployment(agent_id)
+        self.get_deployment_in(agent_id, environment)
     }
 
     /// Records the graphrt that serves the agent's online copy, when the provider told it for a
@@ -241,16 +320,35 @@ impl Database {
         image: Option<&str>,
         version: Option<&str>,
     ) -> AppResult<Option<DeploymentRecord>> {
+        self.set_deployment_runtime_in(agent_id, DeployEnvironment::Prod, image, version)
+    }
+
+    /// [`Self::set_deployment_runtime`] for the deployment in `environment`.
+    pub fn set_deployment_runtime_in(
+        &self,
+        agent_id: &str,
+        environment: DeployEnvironment,
+        image: Option<&str>,
+        version: Option<&str>,
+    ) -> AppResult<Option<DeploymentRecord>> {
         self.lock()?.execute(
-            "UPDATE deployments SET runtime_image = ?2, runtime_version = ?3 WHERE agent_id = ?1",
-            params![agent_id, image, version],
+            "UPDATE deployments SET runtime_image = ?2, runtime_version = ?3 WHERE agent_id = ?1 AND environment = ?4",
+            params![agent_id, image, version, environment.key()],
         )?;
-        self.get_deployment(agent_id)
+        self.get_deployment_in(agent_id, environment)
     }
 
     /// Forgets the agent's deployment (after "Take offline"). Returns whether there was one.
     pub fn delete_deployment(&self, agent_id: &str) -> AppResult<bool> {
-        Ok(self.lock()?.execute("DELETE FROM deployments WHERE agent_id = ?1", params![agent_id])? > 0)
+        self.delete_deployment_in(agent_id, DeployEnvironment::Prod)
+    }
+
+    /// Forgets the agent's deployment in `environment`.
+    pub fn delete_deployment_in(&self, agent_id: &str, environment: DeployEnvironment) -> AppResult<bool> {
+        Ok(self.lock()?.execute(
+            "DELETE FROM deployments WHERE agent_id = ?1 AND environment = ?2",
+            params![agent_id, environment.key()],
+        )? > 0)
     }
 
     pub fn list_own_servers(&self) -> AppResult<Vec<OwnServer>> {
@@ -295,6 +393,7 @@ mod tests {
     fn sample_record(agent_id: &str) -> DeploymentRecord {
         DeploymentRecord {
             agent_id: agent_id.to_owned(),
+            environment: DeployEnvironment::Prod,
             provider: DeployProvider::Fly,
             deployment_name: "menu-chatbot-1a2b".into(),
             app: Some("menu-chatbot-1a2b".into()),
@@ -311,6 +410,35 @@ mod tests {
             created_at: String::new(),
             updated_at: String::new(),
         }
+    }
+
+    #[test]
+    fn dev_and_prod_are_two_deployments_of_one_agent() {
+        let database = test_database();
+        let agent = create_test_agent(&database, "Menu chatbot");
+        database.save_deployment(&sample_record(&agent.id)).unwrap();
+        let dev = DeploymentRecord {
+            environment: DeployEnvironment::Dev,
+            deployment_name: "menu-chatbot-1a2b-dev".into(),
+            deployed_version_label: Some("v7".into()),
+            ..sample_record(&agent.id)
+        };
+        database.save_deployment(&dev).unwrap();
+
+        let prod = database.get_deployment(&agent.id).unwrap().unwrap();
+        assert_eq!((prod.environment, prod.deployed_version_label.as_deref()), (DeployEnvironment::Prod, Some("v1")));
+        let in_dev = database.get_deployment_in(&agent.id, DeployEnvironment::Dev).unwrap().unwrap();
+        assert_eq!(
+            (in_dev.deployment_name.as_str(), in_dev.deployed_version_label.as_deref()),
+            ("menu-chatbot-1a2b-dev", Some("v7"))
+        );
+        assert_eq!(database.list_deployments().unwrap().len(), 1, "the list of online agents is prod only");
+
+        database.set_deployment_status_in(&agent.id, DeployEnvironment::Dev, DeploymentStatus::Paused, None).unwrap();
+        assert_eq!(database.get_deployment(&agent.id).unwrap().unwrap().status, DeploymentStatus::Working);
+        assert!(database.delete_deployment_in(&agent.id, DeployEnvironment::Dev).unwrap());
+        assert!(database.get_deployment_in(&agent.id, DeployEnvironment::Dev).unwrap().is_none());
+        assert!(database.get_deployment(&agent.id).unwrap().is_some());
     }
 
     #[test]

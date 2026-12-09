@@ -355,6 +355,95 @@ impl Downloader for HttpsDownloader {
     }
 }
 
+/// Serves downloads from a folder instead of the network, for an install with no internet
+/// (Graphrt Studio, air-gapped). The folder mirrors what would be fetched: a download of
+/// `https://<host>/<path>` is the file `<root>/<host>/<path>`, e.g. `<root>/github.com/Graphrt/
+/// graphrt-plugins/releases/download/catalog/index.json` and `<root>/nodejs.org/dist/v22.0.0/
+/// node-v22.0.0-linux-x64.tar.xz`. The files are copies of the originals, so the catalog's
+/// signature and every pinned checksum still hold. Nothing here opens a socket.
+#[derive(Debug, Clone)]
+pub struct MirrorDownloader {
+    root: std::path::PathBuf,
+}
+
+impl MirrorDownloader {
+    pub fn new(root: impl Into<std::path::PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    /// The file a download of `url` reads.
+    ///
+    /// # Errors
+    /// `InvalidInput` when `url` is not an `https://` URL with a host, or its path has an empty,
+    /// dot or backslash segment (a way out of the folder).
+    fn file_of(&self, url: &str) -> AppResult<std::path::PathBuf> {
+        let parsed =
+            reqwest::Url::parse(url).map_err(|error| AppError::InvalidInput(format!("bad URL {url}: {error}")))?;
+        let host = parsed.host_str().filter(|_| parsed.scheme() == "https");
+        let Some(host) = host else {
+            return Err(AppError::InvalidInput(format!("plugin downloads must use https: {url}")));
+        };
+        let mut path = self.root.join(host.to_ascii_lowercase());
+        let mut any = false;
+        for segment in parsed.path_segments().into_iter().flatten() {
+            let unsafe_segment = segment.is_empty()
+                || segment == "."
+                || segment == ".."
+                || segment.contains(['\\', ':', '\0'])
+                || segment.contains('%');
+            if unsafe_segment {
+                return Err(AppError::InvalidInput(format!("not a mirror path: {url}")));
+            }
+            path.push(segment);
+            any = true;
+        }
+        if !any {
+            return Err(AppError::InvalidInput(format!("not a mirror path: {url}")));
+        }
+        Ok(path)
+    }
+}
+
+impl Downloader for MirrorDownloader {
+    fn fetch(
+        &self,
+        url: &str,
+        max_bytes: u64,
+        _timeout: Duration,
+        progress: Option<ProgressCallback>,
+    ) -> BoxFuture<'_, AppResult<Vec<u8>>> {
+        let url = url.to_owned();
+        Box::pin(async move {
+            let path = self.file_of(&url)?;
+            let read = tokio::task::spawn_blocking(move || -> AppResult<Vec<u8>> {
+                let metadata = match std::fs::metadata(&path) {
+                    Ok(metadata) if metadata.is_file() => metadata,
+                    Ok(_) => return Err(AppError::NotFound(format!("{url} is not in the offline plugin mirror"))),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        return Err(AppError::NotFound(format!("{url} is not in the offline plugin mirror")))
+                    }
+                    Err(error) => {
+                        return Err(AppError::Internal(format!("could not read the offline plugin mirror: {error}")))
+                    }
+                };
+                if metadata.len() > max_bytes {
+                    return Err(too_large(max_bytes));
+                }
+                let bytes = std::fs::read(&path).map_err(|error| {
+                    AppError::Internal(format!("could not read the offline plugin mirror: {error}"))
+                })?;
+                if let Some(progress) = progress {
+                    progress(bytes.len() as u64, Some(bytes.len() as u64));
+                }
+                Ok(bytes)
+            })
+            .await
+            .map_err(|error| AppError::Internal(format!("the offline plugin mirror read stopped: {error}")))?;
+            read
+        })
+    }
+}
+
 pub(crate) fn too_large(max_bytes: u64) -> AppError {
     const MIB: u64 = 1024 * 1024;
     let limit = if max_bytes >= MIB { format!("{} MB", max_bytes / MIB) } else { format!("{} KB", max_bytes / 1024) };
@@ -574,5 +663,77 @@ mod tests {
         );
         assert_eq!(describe_error(&error), "error sending request: client error (Connect): tls handshake eof");
         assert_eq!(describe_error(&Layer("plain", None)), "plain");
+    }
+
+    fn mirror_with(files: &[(&str, &[u8])]) -> (tempfile::TempDir, MirrorDownloader) {
+        let dir = tempfile::tempdir().unwrap();
+        for (relative, bytes) in files {
+            let path = dir.path().join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        let mirror = MirrorDownloader::new(dir.path());
+        (dir, mirror)
+    }
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    #[tokio::test]
+    async fn the_mirror_serves_the_file_of_the_url_and_nothing_else() {
+        let (_dir, mirror) =
+            mirror_with(&[("github.com/Graphrt/graphrt-plugins/releases/download/catalog/index.json", b"{}")]);
+        let url = "https://github.com/Graphrt/graphrt-plugins/releases/download/catalog/index.json";
+        assert_eq!(mirror.fetch(url, 1024, SECOND, None).await.unwrap(), b"{}");
+        // The host is part of the path: the same path on another host is another file.
+        let other = "https://example.com/Graphrt/graphrt-plugins/releases/download/catalog/index.json";
+        assert!(matches!(mirror.fetch(other, 1024, SECOND, None).await, Err(AppError::NotFound(_))));
+        let missing = "https://github.com/Graphrt/graphrt-plugins/releases/download/catalog/index-v2.json";
+        let Err(AppError::NotFound(message)) = mirror.fetch(missing, 1024, SECOND, None).await else {
+            panic!("expected NotFound")
+        };
+        assert!(message.contains("offline plugin mirror"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn the_mirror_keeps_the_size_limit_and_reports_progress() {
+        let (_dir, mirror) = mirror_with(&[("nodejs.org/dist/v1/node.tar.xz", b"0123456789")]);
+        let url = "https://nodejs.org/dist/v1/node.tar.xz";
+        assert!(matches!(mirror.fetch(url, 4, SECOND, None).await, Err(AppError::InvalidInput(_))));
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let progress: ProgressCallback = Arc::new(move |done, total| sink.lock().unwrap().push((done, total)));
+        mirror.fetch(url, 100, SECOND, Some(progress)).await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), vec![(10, Some(10))]);
+    }
+
+    #[tokio::test]
+    async fn the_mirror_refuses_ways_out_of_its_folder() {
+        let (dir, mirror) = mirror_with(&[("secret.txt", b"no")]);
+        for url in [
+            "http://github.com/a/b",
+            "https://github.com/../secret.txt",
+            "https://github.com/a/%2e%2e/secret.txt",
+            "https://github.com/a/..%2fsecret.txt",
+            "https://github.com/a\\b",
+            "https://github.com/",
+            "https://github.com//a",
+            "not a url",
+        ] {
+            let result = mirror.fetch(url, 1024, SECOND, None).await;
+            assert!(matches!(result, Err(AppError::InvalidInput(_)) | Err(AppError::NotFound(_))), "{url}: {result:?}");
+            assert!(result.is_err(), "{url}");
+        }
+        // A folder is not a file.
+        std::fs::create_dir_all(dir.path().join("github.com/a/folder")).unwrap();
+        assert!(matches!(
+            mirror.fetch("https://github.com/a/folder", 1024, SECOND, None).await,
+            Err(AppError::NotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn the_mirror_does_not_post() {
+        let (_dir, mirror) = mirror_with(&[]);
+        assert!(mirror.post_json("https://api.example.com/search", b"{}".to_vec(), 1024, SECOND).await.is_err());
     }
 }

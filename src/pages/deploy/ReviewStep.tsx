@@ -2,7 +2,7 @@ import { useCallback, useId, useState, type ReactNode } from 'react'
 import type { GoesWith } from '@/api/deployTypes'
 import { summarizeSpending } from '@/pages/agent-builder/abilities/abilitiesDisplay'
 import { installGraphrtCli, openDeployLink, openGoogleCloudPage } from '@/api/deploy'
-import { deployPlaceNames, deployProviderNames, noOnlineFeatures, type CliInfo, type CloudPlace, type DeployMode, type DeployReview, type OnlineFeatures, type ServerArea } from '@/api/deployTypes'
+import { deployPlaceNames, deployProviderNames, noOnlineFeatures, type CliInfo, type CloudPlace, type DeployEnvironment, type DeployMode, type DeployReview, type OnlineFeatures, type ServerArea } from '@/api/deployTypes'
 import { Badge, Button, Icon, joinClassNames, Select } from '@/components/ui'
 import { DevelopersDetails } from './DeployDialog'
 import { deployModeLabels, describeCliNeed, plainErrorMessage, serverAreaLabels } from './deployDisplay'
@@ -23,6 +23,8 @@ export interface DeployChoice {
   cloudPlace: CloudPlace | null
   /** AWS: the region; null for the other providers. */
   region: string | null
+  /** Where it goes; absent: prod. Studio publishes to dev. */
+  environment?: DeployEnvironment
 }
 
 interface ReviewStepProps {

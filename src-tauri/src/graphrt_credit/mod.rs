@@ -243,7 +243,7 @@ fn token_fingerprint(token: &str) -> u64 {
 }
 
 /// The member of the current request (`with_actor`), or empty for the desktop app.
-fn current_actor() -> String {
+pub(crate) fn current_actor() -> String {
     ACTOR.try_with(Clone::clone).unwrap_or_default()
 }
 

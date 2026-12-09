@@ -53,7 +53,7 @@ pub fn provider_setup(provider: OAuthProvider) -> ProviderSetup {
     ProviderSetup {
         provider,
         has_built_in_client: provider.built_in_client().is_some(),
-        redirect_uri: "http://127.0.0.1",
+        redirect_uri: super::web_host::oauth_redirect_uri().unwrap_or("http://127.0.0.1"),
         scopes: provider.scopes(),
     }
 }
@@ -190,17 +190,7 @@ pub async fn sign_in(
     open_browser: &(dyn Fn(&str) -> Result<(), String> + Send + Sync),
     timeout: Duration,
 ) -> AppResult<SignInResult> {
-    let own_id = choice.client_id.map(|id| id.trim().to_owned()).filter(|id| !id.is_empty());
-    let own_secret = choice.client_secret.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
-    let (client_id, client_secret) =
-        match (own_id, provider.built_in_client()) {
-            (Some(id), _) => (id, own_secret),
-            (None, Some((id, secret))) => (id.to_owned(), secret.map(str::to_owned)),
-            (None, None) => return Err(AppError::InvalidInput(
-                "this app has no sign-in registration for this service yet; enter the client id of your organization"
-                    .into(),
-            )),
-        };
+    let (client_id, client_secret) = resolve_client(provider, choice)?;
     let listener = CallbackListener::bind(None).await.map_err(oauth_error)?;
     let redirect_uri = listener.redirect_uri();
     let verifier = Verifier::generate().map_err(oauth_error)?;
@@ -211,17 +201,36 @@ pub async fn sign_in(
         .await
         .map_err(|_| oauth_error(OAuthError::TimedOut))?
         .map_err(oauth_error)?;
+    finish_sign_in(provider, client_id, client_secret, &code, &redirect_uri, &verifier).await
+}
+
+/// The client to sign in with: the person's own app registration, or the app's.
+pub(super) fn resolve_client(provider: OAuthProvider, choice: ClientChoice) -> AppResult<(String, Option<String>)> {
+    let own_id = choice.client_id.map(|id| id.trim().to_owned()).filter(|id| !id.is_empty());
+    let own_secret = choice.client_secret.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+    match (own_id, provider.built_in_client()) {
+        (Some(id), _) => Ok((id, own_secret)),
+        (None, Some(client)) => Ok(client),
+        (None, None) => Err(AppError::InvalidInput(
+            "this app has no sign-in registration for this service yet; enter the client id of your organization"
+                .into(),
+        )),
+    }
+}
+
+/// Exchanges the code for tokens and keeps the sign-in until a source is added with it.
+pub(super) async fn finish_sign_in(
+    provider: OAuthProvider,
+    client_id: String,
+    client_secret: Option<String>,
+    code: &str,
+    redirect_uri: &str,
+    verifier: &Verifier,
+) -> AppResult<SignInResult> {
     let http = http_client()?;
-    let tokens = exchange_code(
-        &http,
-        provider.token_url(),
-        &client_id,
-        client_secret.as_deref(),
-        &code,
-        &redirect_uri,
-        &verifier,
-    )
-    .await?;
+    let tokens =
+        exchange_code(&http, provider.token_url(), &client_id, client_secret.as_deref(), code, redirect_uri, verifier)
+            .await?;
     let refresh_token = tokens.refresh_token.filter(|token| !token.is_empty()).ok_or_else(|| {
         AppError::InvalidInput("the service gave no lasting sign-in (refresh token); sign in again".into())
     })?;

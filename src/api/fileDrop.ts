@@ -1,6 +1,8 @@
 import { toBackendError } from './client'
 import { getHost, hostCan } from '@/host'
 import type { WindowDragDropEvent } from '@/lib/fileDropRouter'
+import type { FolderFile } from '@/host/types'
+import { reportUploadProgress } from './uploadProgress'
 
 /**
  * Files dragged onto the desktop window and the generic file picker.
@@ -28,15 +30,36 @@ export async function subscribeToWindowDragDrop(onEvent: (event: WindowDragDropE
  * the Studio server saved the uploads at, or the plain names in the browser preview.
  *
  * @param files - Files from an `<input type="file">` or a drop (File[])
+ * @param options - `resumable`: send in pieces that continue after a lost connection, with a progress notice (large files)
  * @returns One path per file, in the same order (string[])
  * @throws BackendError - when the upload fails
  */
-export async function pathsOfPageFiles(files: readonly File[]): Promise<string[]> {
+export async function pathsOfPageFiles(files: readonly File[], options?: { resumable?: boolean }): Promise<string[]> {
   if (!hostCan('fileUploads')) return files.map((file) => file.name)
   try {
+    if (options?.resumable) return await getHost().files.upload(files, { resumable: true, onProgress: reportUploadProgress })
     return await getHost().files.upload(files)
   } catch (rawError) {
     throw toBackendError(rawError)
+  } finally {
+    if (options?.resumable) reportUploadProgress(null)
+  }
+}
+
+/**
+ * Sends the files of a folder (or several files picked together) into one folder on the server, in
+ * pieces that continue after a lost connection, and resolves to that folder's path.
+ *
+ * @param files - Each file with its path inside the folder, starting with the folder's name
+ * @throws BackendError - when the upload fails
+ */
+export async function pathOfUploadedFolder(files: readonly FolderFile[]): Promise<string> {
+  try {
+    return await getHost().files.uploadFolder(files, { resumable: true, onProgress: reportUploadProgress })
+  } catch (rawError) {
+    throw toBackendError(rawError)
+  } finally {
+    reportUploadProgress(null)
   }
 }
 

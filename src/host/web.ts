@@ -1,4 +1,5 @@
 import type { Host, HostPush, ProgressChannel, PushState } from './types'
+import { uploadAll, uploadFolderFiles } from './webUpload'
 import { csrfToken, lastStudioSession, refreshStudioSession, reportStudioSignedOut } from './webSession'
 
 /**
@@ -268,7 +269,7 @@ export const webHost: Host = {
     backgroundRunner: false,
     teamServerSettings: false,
     localDataFolder: false,
-    knowledgeBases: false,
+    knowledgeBases: true,
     teamCollaboration: true,
   },
 
@@ -318,7 +319,9 @@ export const webHost: Host = {
   },
 
   files: {
-    async upload(files) {
+    async upload(files, options) {
+      // Large files go in pieces that continue after a lost connection (`webUpload.ts`).
+      if (options?.resumable) return uploadAll(files, files.map(() => null), options.onProgress)
       // One file per request: `POST /files` answers `{paths: [path]}`.
       const paths: string[] = []
       for (const file of files) {
@@ -333,6 +336,7 @@ export const webHost: Host = {
       }
       return paths
     },
+    uploadFolder: (files, options) => uploadFolderFiles(files, options?.onProgress),
     async download(path) {
       const link = document.createElement('a')
       link.href = downloadUrl(path)

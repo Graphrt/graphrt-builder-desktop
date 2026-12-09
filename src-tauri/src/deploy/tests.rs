@@ -108,6 +108,7 @@ fn ready_report() -> CompatibilityReport {
 
 fn fly_options() -> DeployOptions {
     DeployOptions {
+        environment: Default::default(),
         provider: DeployProvider::Fly,
         mode: DeployMode::ScaleToZero,
         area: ServerArea::Asia,
@@ -223,7 +224,12 @@ fn google_place(project: &str) -> CloudPlace {
 
 #[cfg(unix)]
 fn google_options(place: Option<CloudPlace>) -> DeployOptions {
-    DeployOptions { provider: DeployProvider::GoogleCloud, cloud_place: place, ..fly_options() }
+    DeployOptions {
+        environment: Default::default(),
+        provider: DeployProvider::GoogleCloud,
+        cloud_place: place,
+        ..fly_options()
+    }
 }
 
 /// A fake `graphrt` that knows Cloud Run, records its calls and fails with `billing_disabled`
@@ -362,6 +368,7 @@ async fn puts_an_agent_on_aws_lambda_with_the_saved_access_key() {
     harness.credentials.set_api_key(ModelProvider::Openai, "sk-openai-secret").unwrap();
     let agent_id = harness.agent.id.clone();
     let aws_options = |region: Option<&str>, features: OnlineFeatures| DeployOptions {
+        environment: Default::default(),
         provider: DeployProvider::Aws,
         mode: DeployMode::AlwaysOn,
         region: region.map(str::to_owned),
@@ -411,6 +418,7 @@ async fn puts_an_agent_on_aws_lambda_with_the_saved_access_key() {
         .deploy(
             &agent_id,
             DeployOptions {
+                environment: Default::default(),
                 image: Some("123456789012.dkr.ecr.ap-southeast-3.amazonaws.com/graphrt:test".into()),
                 ..aws_options(Some("ap-southeast-3"), chat)
             },
@@ -458,7 +466,7 @@ async fn puts_an_agent_on_aws_lambda_with_the_saved_access_key() {
 #[tokio::test]
 async fn deploying_needs_fly_the_tools_and_saved_keys() {
     let harness = harness(FLOW);
-    let not_fly = DeployOptions { provider: DeployProvider::Azure, ..fly_options() };
+    let not_fly = DeployOptions { environment: Default::default(), provider: DeployProvider::Azure, ..fly_options() };
     let error = harness.service.deploy(&harness.agent.id, not_fly, &[], &ready_report()).await.unwrap_err();
     assert!(error.to_string().contains("coming soon"), "{error}");
     let blocked = CompatibilityReport { ready: false, items: Vec::new() };
@@ -693,7 +701,11 @@ esac"#,
     harness.credentials.set_deploy_secret("account:fly", r#"{"token":"t"}"#).unwrap();
 
     assert!(harness.service.rotate_api_key(&harness.agent.id).await.is_err(), "not online yet");
-    let custom = DeployOptions { image: Some("ghcr.io/acme/graphrt:0.6.0".into()), ..fly_options() };
+    let custom = DeployOptions {
+        environment: Default::default(),
+        image: Some("ghcr.io/acme/graphrt:0.6.0".into()),
+        ..fly_options()
+    };
     harness.service.deploy(&harness.agent.id, custom, &[], &ready_report()).await.unwrap();
     // A later change is not shipped by a key rotation: it keeps the online version.
     harness.db.update_agent_flow(&harness.agent.id, &FLOW.replace("hello", "changed"), "Changed").unwrap();
@@ -716,6 +728,188 @@ esac"#,
         harness.service.review(&harness.agent, &[], DeployProvider::Fly).unwrap().image.as_deref(),
         Some("ghcr.io/acme/graphrt:0.6.0")
     );
+}
+
+/// A fake `graphrt` that deploys under the `--deployment` it is given and says so in the key,
+/// and records its arguments and the key it was given for OpenAI.
+#[cfg(unix)]
+fn environments_script(record: &std::path::Path) -> String {
+    format!(
+        r#"echo "ARGS $*" >> "{record}"
+echo "ENV OPENAI=$OPENAI_API_KEY" >> "{record}"
+deployment=$(echo "$*" | sed 's/.*--deployment \([^ ]*\).*/\1/')
+case "$2" in
+  --help) echo "  --profile <PROFILE>  Direct, Lambda: AWS profile of ~/.aws/credentials / ~/.aws/config --chat-access --monitor --push --expire-approvals --drop-store" ;;
+  rollback) echo "{{\"type\":\"result\",\"action\":\"rollback\",\"app\":\"$deployment\",\"url\":\"https://$deployment.example\",\"version\":\"$3\"}}" ;;
+  *)
+    version=$(echo "$*" | sed 's/.*--version \([^ ]*\).*/\1/')
+    echo "{{\"type\":\"result\",\"action\":\"deploy\",\"url\":\"https://$deployment.example\",\"version\":\"$version\",\"app\":\"$deployment\",\"workflow\":\"agent\",\"api_key\":\"grk_$deployment\"}}"
+    ;;
+esac"#,
+        record = record.display()
+    )
+}
+
+#[cfg(unix)]
+fn aws_dev_options() -> DeployOptions {
+    DeployOptions {
+        provider: DeployProvider::Aws,
+        mode: DeployMode::ScaleToZero,
+        area: ServerArea::Asia,
+        image: None,
+        features: OnlineFeatures::default(),
+        cloud_place: None,
+        region: Some("ap-southeast-1".into()),
+        environment: DeployEnvironment::Dev,
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn publishing_goes_to_dev_and_promoting_puts_the_same_file_in_prod() {
+    let mut harness = harness(FLOW);
+    let folder = tempfile::tempdir().unwrap();
+    let record = folder.path().join("calls.txt");
+    harness.service = harness.service.with_cli_executable(fake_cli(folder.path(), &environments_script(&record)));
+    harness.credentials.set_api_key(ModelProvider::Openai, "sk-team").unwrap();
+    harness
+        .credentials
+        .set_deploy_secret(
+            "account:aws",
+            r#"{"accessKeyId":"AKIATESTTESTTEST1234","secretAccessKey":"test-secret-not-real","sessionToken":null}"#,
+        )
+        .unwrap();
+    let id = harness.agent.id.clone();
+
+    let dev = harness.service.deploy(&id, aws_dev_options(), &[], &ready_report()).await.unwrap();
+    assert_eq!(dev.view.deployment.environment, DeployEnvironment::Dev);
+    assert!(dev.view.deployment.deployment_name.ends_with("-dev"), "{}", dev.view.deployment.deployment_name);
+    assert_eq!(dev.view.deployment.deployed_version_label.as_deref(), Some("v1"));
+    assert!(harness.service.view(&id).unwrap().is_none(), "nothing is in prod before a promotion");
+    assert!(harness.db.list_deployments().unwrap().is_empty(), "the list of online agents is prod only");
+    assert_eq!(
+        harness.credentials.read_deploy_secret(&format!("key:{id}:dev")).unwrap().as_deref(),
+        Some(format!("grk_{}", dev.view.deployment.deployment_name).as_str())
+    );
+    assert_eq!(harness.credentials.read_deploy_secret(&format!("key:{id}")).unwrap(), None);
+
+    // A change goes to dev first: prod still runs what it ran.
+    let prod = harness.service.promote(&id, &[]).await.unwrap();
+    assert_eq!(prod.view.deployment.environment, DeployEnvironment::Prod);
+    let prod_name = prod.view.deployment.deployment_name.clone();
+    assert!(!prod_name.ends_with("-dev") && dev.view.deployment.deployment_name == format!("{prod_name}-dev"));
+    assert_eq!(prod.view.deployment.deployed_version_label.as_deref(), Some("v1"));
+    assert_eq!(prod.view.deployment.deployed_agent_version, dev.view.deployment.deployed_agent_version);
+    assert_eq!(prod.api_key.as_deref(), Some(format!("grk_{prod_name}").as_str()));
+    assert_eq!(
+        harness.credentials.read_deploy_secret(&format!("key:{id}")).unwrap().as_deref(),
+        Some(format!("grk_{prod_name}").as_str()),
+        "prod has a key of its own"
+    );
+
+    // v2 in dev, promoted: prod has v2 and dev is untouched by what happens in prod.
+    harness.db.update_agent_flow(&id, &FLOW.replace("hello", "hi there"), "Friendlier").unwrap();
+    release_latest(&harness.db, &id);
+    let dev_two = harness.service.deploy(&id, aws_dev_options(), &[], &ready_report()).await.unwrap();
+    assert_eq!(dev_two.view.deployment.deployed_version_label.as_deref(), Some("v2"));
+    let prod_two = harness.service.promote(&id, &[]).await.unwrap();
+    assert_eq!(prod_two.view.deployment.deployed_version_label.as_deref(), Some("v2"));
+    assert_eq!(harness.service.history_in(&id, DeployEnvironment::Prod).unwrap().len(), 2);
+
+    // Going back in prod moves prod only.
+    let back = harness
+        .service
+        .manage_in(&id, DeployEnvironment::Prod, ManageAction::Rollback { version: "v1".into() })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(back.deployment.deployed_version_label.as_deref(), Some("v1"));
+    let dev_view = harness.service.view_in(&id, DeployEnvironment::Dev).unwrap().unwrap();
+    assert_eq!(dev_view.deployment.deployed_version_label.as_deref(), Some("v2"));
+
+    let calls = std::fs::read_to_string(&record).unwrap();
+    let rollback = calls.lines().find(|line| line.starts_with("ARGS deploy rollback")).unwrap();
+    assert!(rollback.contains(&format!("--deployment {prod_name} ")), "{rollback}");
+
+    // Taking prod offline leaves dev, and the other way round.
+    assert_eq!(harness.service.manage_in(&id, DeployEnvironment::Prod, ManageAction::Remove).await.unwrap(), None);
+    assert!(harness.service.view_in(&id, DeployEnvironment::Dev).unwrap().is_some());
+    assert_eq!(harness.credentials.read_deploy_secret(&format!("key:{id}")).unwrap(), None);
+    assert!(harness.credentials.read_deploy_secret(&format!("key:{id}:dev")).unwrap().is_some());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn promoting_needs_something_in_dev_first() {
+    let harness = harness(FLOW);
+    let error = harness.service.promote(&harness.agent.id, &[]).await.unwrap_err();
+    assert!(matches!(error, AppError::NotFound(_)), "{error:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_environment_can_use_a_key_of_its_own() {
+    let mut harness = harness(FLOW);
+    let folder = tempfile::tempdir().unwrap();
+    let record = folder.path().join("calls.txt");
+    harness.service = harness.service.with_cli_executable(fake_cli(folder.path(), &environments_script(&record)));
+    harness.credentials.set_api_key(ModelProvider::Openai, "sk-team").unwrap();
+    harness
+        .credentials
+        .set_deploy_secret(
+            "account:aws",
+            r#"{"accessKeyId":"AKIATESTTESTTEST1234","secretAccessKey":"test-secret-not-real","sessionToken":null}"#,
+        )
+        .unwrap();
+    let agent = harness.db.released_agent(&harness.agent.id).unwrap();
+
+    let keys = harness.service.environment_keys(&agent, &[]).unwrap();
+    let openai = keys.iter().find(|key| key.env_name == "OPENAI_API_KEY").unwrap();
+    assert!(openai.shared_saved && !openai.dev_own && !openai.prod_own);
+    assert!(harness
+        .service
+        .set_environment_secret(&agent, &[], DeployEnvironment::Dev, "NOT_A_KEY_OF_THIS_AGENT", "x")
+        .is_err());
+    assert!(harness
+        .service
+        .set_environment_secret(&agent, &[], DeployEnvironment::Dev, "OPENAI_API_KEY", "  ")
+        .is_err());
+    harness.service.set_environment_secret(&agent, &[], DeployEnvironment::Dev, "OPENAI_API_KEY", "sk-dev").unwrap();
+    let keys = harness.service.environment_keys(&agent, &[]).unwrap();
+    assert!(keys[0].dev_own && !keys[0].prod_own);
+
+    harness.service.deploy(&agent.id, aws_dev_options(), &[], &ready_report()).await.unwrap();
+    harness.service.promote(&agent.id, &[]).await.unwrap();
+    let calls = std::fs::read_to_string(&record).unwrap();
+    let envs: Vec<&str> = calls.lines().filter(|line| line.starts_with("ENV OPENAI=")).collect();
+    assert!(envs.contains(&"ENV OPENAI=sk-dev"), "dev used its own key: {envs:?}");
+    assert!(envs.contains(&"ENV OPENAI=sk-team"), "prod used the team's key: {envs:?}");
+    assert!(
+        !calls.lines().filter(|line| line.starts_with("ARGS")).any(|line| line.contains("sk-")),
+        "never in arguments"
+    );
+
+    // Prod gets one of its own; clearing dev's goes back to the team's.
+    harness.service.set_environment_secret(&agent, &[], DeployEnvironment::Prod, "OPENAI_API_KEY", "sk-prod").unwrap();
+    harness.service.clear_environment_secret(&agent, &[], DeployEnvironment::Dev, "OPENAI_API_KEY").unwrap();
+    let keys = harness.service.environment_keys(&agent, &[]).unwrap();
+    assert!(!keys[0].dev_own && keys[0].prod_own);
+
+    // A key that only an environment has is enough there, and missing in the other.
+    harness.credentials.delete_api_key(ModelProvider::Openai).unwrap();
+    harness.service.set_environment_secret(&agent, &[], DeployEnvironment::Dev, "OPENAI_API_KEY", "sk-dev").unwrap();
+    assert!(harness.service.deploy(&agent.id, aws_dev_options(), &[], &ready_report()).await.is_ok());
+    let prod_options = DeployOptions { environment: DeployEnvironment::Prod, ..aws_dev_options() };
+    assert!(
+        harness.service.deploy(&agent.id, prod_options, &[], &ready_report()).await.is_ok(),
+        "prod has its own too"
+    );
+    harness.service.clear_environment_secret(&agent, &[], DeployEnvironment::Prod, "OPENAI_API_KEY").unwrap();
+    let prod_options = DeployOptions { environment: DeployEnvironment::Prod, ..aws_dev_options() };
+    assert!(matches!(
+        harness.service.deploy(&agent.id, prod_options, &[], &ready_report()).await,
+        Err(AppError::MissingCredentials(_))
+    ));
 }
 
 #[cfg(unix)]
@@ -776,6 +970,7 @@ exit 1"#;
 
 fn online_record(agent_id: &str) -> DeploymentRecord {
     DeploymentRecord {
+        environment: Default::default(),
         agent_id: agent_id.to_owned(),
         provider: DeployProvider::Fly,
         deployment_name: "menu".into(),
@@ -986,7 +1181,7 @@ async fn tools_older_than_the_chat_and_phone_pages_refuse_them_in_plain_words_an
     let (harness, _folder, record) = ready_to_deploy(false);
     assert!(!harness.service.cli_info().online_features);
 
-    let options = DeployOptions { features: chat_and_phone(), ..fly_options() };
+    let options = DeployOptions { environment: Default::default(), features: chat_and_phone(), ..fly_options() };
     let refused = harness.service.deploy(&harness.agent.id, options, &[], &ready_report()).await.unwrap_err();
 
     assert_eq!(refused.code(), "invalid_input");
@@ -1010,7 +1205,7 @@ async fn the_chat_and_phone_choices_become_flags_are_remembered_and_survive_a_ne
         OnlineFeatures::default()
     );
 
-    let options = DeployOptions { features: chat_and_phone(), ..fly_options() };
+    let options = DeployOptions { environment: Default::default(), features: chat_and_phone(), ..fly_options() };
     let outcome = harness.service.deploy(&harness.agent.id, options, &[], &ready_report()).await.unwrap();
 
     let calls = std::fs::read_to_string(&record).unwrap();
@@ -1050,7 +1245,7 @@ async fn a_website_or_email_that_cannot_work_stops_the_deploy_before_anything_ru
     let no_email = OnlineFeatures { notify_email: None, ..chat_and_phone() };
     let bad_site = OnlineFeatures { embed_site: Some("not a site".into()), ..chat_and_phone() };
     for features in [no_email, bad_site] {
-        let options = DeployOptions { features, ..fly_options() };
+        let options = DeployOptions { environment: Default::default(), features, ..fly_options() };
         let refused = harness.service.deploy(&harness.agent.id, options, &[], &ready_report()).await.unwrap_err();
         assert_eq!(refused.code(), "invalid_input", "{refused}");
     }
@@ -1999,15 +2194,15 @@ async fn memory_follows_the_helper_release_that_goes_online_and_a_new_key_ships_
     assert_eq!(std::fs::read(calls.join("shipped-1")).unwrap(), std::fs::read(calls.join("shipped-0")).unwrap());
 
     // Taken offline, its agent files go. Until then only this user reads them.
-    let shipped = harness.service.shipped_file(&lead.id, "v1");
+    let shipped = harness.service.shipped_file(&lead.id, DeployEnvironment::Prod, "v1");
     assert!(shipped.is_some());
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let folder = harness.service.shipped_files_of(&lead.id).unwrap().join("v1");
+        let folder = harness.service.shipped_files_of(&lead.id, DeployEnvironment::Prod).unwrap().join("v1");
         assert_eq!(std::fs::metadata(folder).unwrap().permissions().mode() & 0o077, 0);
     }
     harness.service.forget_shipped_files(&lead.id);
-    assert!(harness.service.shipped_file(&lead.id, "v1").is_none());
+    assert!(harness.service.shipped_file(&lead.id, DeployEnvironment::Prod, "v1").is_none());
 }
 
 #[cfg(unix)]
@@ -2354,7 +2549,11 @@ async fn a_server_image_too_old_for_the_agents_helpers_is_refused_before_anythin
         "{needs:?}"
     );
 
-    let old = DeployOptions { image: Some("ghcr.io/graphrt/graphrt:0.6.4".into()), ..fly_options() };
+    let old = DeployOptions {
+        environment: Default::default(),
+        image: Some("ghcr.io/graphrt/graphrt:0.6.4".into()),
+        ..fly_options()
+    };
     let refused = harness.service.deploy(&lead.id, old, &[], &ready_report()).await;
 
     assert!(
@@ -2448,7 +2647,8 @@ async fn updating_redeploys_the_same_agent_file_under_a_new_label_on_the_new_ima
     // A later release is not shipped by an update: it moves what is online.
     harness.db.update_agent_flow(&agent_id, &FLOW.replace("hello", "changed"), "Changed").unwrap();
     release_latest(&harness.db, &agent_id);
-    let shipped_v1 = std::fs::read(harness.service.shipped_file(&agent_id, "v1").unwrap()).unwrap();
+    let shipped_v1 =
+        std::fs::read(harness.service.shipped_file(&agent_id, DeployEnvironment::Prod, "v1").unwrap()).unwrap();
 
     let plan = harness.service.plan_runtime_update(&agent_id, &Default::default()).unwrap();
     assert_eq!(plan.version_label, "v2");
@@ -2473,7 +2673,8 @@ async fn updating_redeploys_the_same_agent_file_under_a_new_label_on_the_new_ima
     assert!(update.contains("--version v2") && update.contains("--mode scale-to-zero"), "{update}");
     assert!(!update.contains("--image"), "graphrt's own image of the new tools: {update}");
     assert!(!update.contains("--secret") && !update.contains("--rotate-api-key"), "{update}");
-    let shipped_v2 = std::fs::read(harness.service.shipped_file(&agent_id, "v2").unwrap()).unwrap();
+    let shipped_v2 =
+        std::fs::read(harness.service.shipped_file(&agent_id, DeployEnvironment::Prod, "v2").unwrap()).unwrap();
     assert_eq!(shipped_v2, shipped_v1, "the same agent file went online again");
 
     let history = harness.service.history(&agent_id).unwrap();
@@ -2566,7 +2767,11 @@ async fn an_image_chosen_under_advanced_or_a_paused_agent_is_not_updated() {
     harness.service = harness.service.with_cli_executable(fake_cli(folder.path(), &runtime_script(folder.path())));
     harness.credentials.set_api_key(ModelProvider::Openai, "sk").unwrap();
     harness.credentials.set_deploy_secret("account:fly", r#"{"token":"t"}"#).unwrap();
-    let own = DeployOptions { image: Some("ghcr.io/acme/graphrt:0.6.0".into()), ..fly_options() };
+    let own = DeployOptions {
+        environment: Default::default(),
+        image: Some("ghcr.io/acme/graphrt:0.6.0".into()),
+        ..fly_options()
+    };
     let outcome = harness.service.deploy(&harness.agent.id, own, &[], &ready_report()).await.unwrap();
     assert!(
         matches!(outcome.view.runtime, runtime_update::RuntimeState::OwnImage { .. }),
@@ -2674,7 +2879,12 @@ esac"#,
     .unwrap();
     harness.service = harness.service.with_server_deploy(server.clone()).with_cli_executable(server.cli.clone());
     harness.credentials.set_api_key(ModelProvider::Openai, "sk-openai-secret").unwrap();
-    let options = DeployOptions { provider: DeployProvider::Aws, region: Some("us-east-1".into()), ..fly_options() };
+    let options = DeployOptions {
+        environment: Default::default(),
+        provider: DeployProvider::Aws,
+        region: Some("us-east-1".into()),
+        ..fly_options()
+    };
 
     let outcome = harness.service.deploy(&harness.agent.id, options, &[], &ready_report()).await.unwrap();
     assert_eq!(outcome.api_key.as_deref(), Some("grk_first"));
