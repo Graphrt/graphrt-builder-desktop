@@ -191,6 +191,7 @@ describe('studio_publish_info and the curl example', () => {
 describe('the tidy address of a published agent', () => {
   it('is the team address with /api/<name>, the name without the team', () => {
     expect(studioApiAddressOf('https://insignia.studio.graphrt.com', 'insignia', 'insignia-menu-bot')).toBe('https://insignia.studio.graphrt.com/api/menu-bot')
+    expect(studioApiAddressOf('https://acme-foo.studio.graphrt.com', 'acme-foo', 'acme-foo--bar')).toBe('https://acme-foo.studio.graphrt.com/api/bar')
     expect(studioApiAddressOf('https://acme.studio.graphrt.com', 'acme', 'acme-maps-leads-1a2b3c')).toBe('https://acme.studio.graphrt.com/api/maps-leads-1a2b3c')
   })
 

@@ -133,6 +133,16 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_tenant_prefix_with_a_dash_gives_double_dash_names() {
+        // The cell sets STUDIO_DEPLOY_PREFIX=<slug>-: names are `<slug>--<agent>`, so `acme` + `foo-bar` and `acme-foo` + `bar` differ.
+        let acme = ServerDeploy::new("acme-", None, None, PathBuf::new()).unwrap();
+        let foo = ServerDeploy::new("acme-foo-", None, None, PathBuf::new()).unwrap();
+        assert_eq!(acme.deployment_name("foo-bar"), "acme--foo-bar");
+        assert_eq!(foo.deployment_name("bar"), "acme-foo--bar");
+        assert_eq!(acme.deployment_name("acme--foo-bar"), "acme--foo-bar", "already named: kept");
+    }
+
+    #[test]
     fn environment_and_arguments() {
         let environment =
             server().environment(|name| (name == "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI").then(|| "/v2/x".into()));

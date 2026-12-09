@@ -39,7 +39,8 @@ interface PublishContext {
 /**
  * The tidy address of a published agent, `https://<team>.studio.graphrt.com/api/<name>`, or null when
  * this page is not served from a team's Studio address (then the Function URL is the address). `<name>`
- * is the deployment name without the team: the front Worker looks the agent up as `<team>-<name>`.
+ * is the deployment name without the team: the front Worker looks the agent up as `<team>-<name>`, or
+ * `<team>--<name>` for a tenant of a shared cell (a team's own Studio names it with one dash).
  *
  * @example
  * studioApiAddressOf('https://insignia.studio.graphrt.com', 'insignia', 'insignia-menu-bot') // 'https://insignia.studio.graphrt.com/api/menu-bot'
@@ -47,7 +48,7 @@ interface PublishContext {
  */
 export function studioApiAddressOf(origin: string, team: string, deploymentName: string): string | null {
   const match = /^https:\/\/([a-z0-9-]+)\.studio\.graphrt\.com$/.exec(origin)
-  const name = deploymentName.startsWith(`${team}-`) ? deploymentName.slice(team.length + 1) : ''
+  const name = deploymentName.startsWith(`${team}--`) ? deploymentName.slice(team.length + 2) : deploymentName.startsWith(`${team}-`) ? deploymentName.slice(team.length + 1) : ''
   if (!match || match[1] !== team || !/^[a-z0-9][a-z0-9-]*$/.test(name)) return null
   return `${origin}/api/${name}`
 }
