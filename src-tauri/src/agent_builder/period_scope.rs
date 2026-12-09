@@ -255,6 +255,19 @@ fn filtered_somewhere(flow_yaml: &str, files: &[ExampleFileInfo], column: &str) 
         .any(|read| file_reads::filters(&file_reads::plain_sql(read.sql), column))
 }
 
+/// Whether a query of the flow compares `column` with a start input (`DF = $df`, `DF IN ($a)`): the person types the
+/// value, so the form needs to say which values the column holds.
+fn filtered_by_input(flow_yaml: &str, files: &[ExampleFileInfo], column: &str) -> bool {
+    let Ok(document) = serde_saphyr::from_str::<Json>(flow_yaml) else { return false };
+    let Some(nodes) = document.pointer("/graph/nodes").and_then(Json::as_array) else { return false };
+    let pattern = format!(
+        r#"(?i)(?:^|[^\w."])(?:\w+\.)?"?{column}"?\s*(?:=|<>|!=|in\b|not\s+in\b|like\b|ilike\b)\s*\(?\s*\$\w+"#,
+        column = regex::escape(column.trim().trim_matches('"'))
+    );
+    let Ok(regex) = regex::Regex::new(&pattern) else { return false };
+    file_reads::file_reads(nodes, files).iter().any(|read| regex.is_match(&file_reads::plain_sql(read.sql)))
+}
+
 /// Most values listed in a question.
 const LISTED_VALUES: usize = 8;
 
@@ -268,8 +281,20 @@ pub(super) fn questions(flow_yaml: &str, files: &[ExampleFileInfo], request: &st
         // (column, number of values, the values shown): one question for the file, not one for each column that
         // names brands or stores (the fifteenth measure asked about `DF` and `brand` one after the other).
         let mut open: Vec<(&str, usize, String)> = Vec::new();
+        let mut typed: Vec<(&str, usize, String)> = Vec::new();
         for column in file.value_columns.iter().filter(|column| column.kind == ValueColumnKind::Scope) {
+            // A column a query filters by a value the person types is handled by that input; when another column of
+            // the file is asked about, it is listed with it, with its own values: the question and the filter are
+            // about the same columns (round 19: the question was about `brand` and the filter was on `DF`, so the
+            // value the person gave matched nothing).
             if filtered_somewhere(flow_yaml, files, &column.column) {
+                if filtered_by_input(flow_yaml, files, &column.column) {
+                    let shown: Vec<&str> = column.values.iter().take(LISTED_VALUES).map(String::as_str).collect();
+                    let more = column.values.len().saturating_sub(LISTED_VALUES);
+                    let list =
+                        if more > 0 { format!("{}, and {more} more", shown.join(", ")) } else { shown.join(", ") };
+                    typed.push((column.column.as_str(), column.values.len(), list));
+                }
                 continue;
             }
             // The person named one of the values: the filter is theirs to write.
@@ -280,6 +305,10 @@ pub(super) fn questions(flow_yaml: &str, files: &[ExampleFileInfo], request: &st
             let more = column.values.len().saturating_sub(LISTED_VALUES);
             let list = if more > 0 { format!("{}, and {more} more", shown.join(", ")) } else { shown.join(", ") };
             open.push((column.column.as_str(), column.values.len(), list));
+        }
+        if !open.is_empty() {
+            typed.append(&mut open);
+            open = typed;
         }
         match open.as_slice() {
             [] => {}

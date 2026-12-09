@@ -135,6 +135,7 @@ mod qc_pack;
 mod repair;
 mod reply_claims;
 mod reply_limits;
+mod reply_text;
 mod report_job;
 mod report_output;
 mod report_parts;
@@ -147,6 +148,7 @@ mod round14_tests;
 #[cfg(test)]
 mod round15_tests;
 mod rule_facts;
+mod rule_none;
 mod rule_stop;
 mod saved_files;
 mod schedule_change;
@@ -303,8 +305,18 @@ impl BuilderModel {
     /// The same model for one more conversation: every call made with the result names a conversation of its own
     /// to the router (`x-graphrt-session`), as the app does for each build and each chat change. The measuring
     /// harness uses one model for all its builds, so each build asks for this first.
+    #[cfg(test)]
     pub(crate) fn in_new_conversation(&self) -> Self {
         Self { model: crate::graphrt_credit::SessionModel::new_conversation(self.model.clone()), ..self.clone() }
+    }
+
+    /// The same model in the conversation of one agent: the changes made to it one after the other are one
+    /// conversation for the router (`x-graphrt-session`), not one each.
+    pub(crate) fn in_conversation_of(&self, agent_id: &str) -> Self {
+        Self {
+            model: crate::graphrt_credit::SessionModel::conversation_of(self.model.clone(), agent_id),
+            ..self.clone()
+        }
     }
 }
 
@@ -622,16 +634,14 @@ pub(crate) async fn build_agent_in(
         None => explanation,
     };
     // The person sees which checks the agent runs before it writes, without opening the document.
-    let explanation =
-        match qc_pack::checks_line(&agent.flow_yaml, language::text_language(description).unwrap_or(language)) {
-            Some(line) => format!("{} {line}", as_sentence(&explanation)),
-            None => explanation,
-        };
-    let explanation =
-        match eval_steps::files_line(&agent.flow_yaml, language::text_language(description).unwrap_or(language)) {
-            Some(line) => format!("{} {line}", as_sentence(&explanation)),
-            None => explanation,
-        };
+    let explanation = match qc_pack::checks_line(&agent.flow_yaml, language) {
+        Some(line) => format!("{} {line}", as_sentence(&explanation)),
+        None => explanation,
+    };
+    let explanation = match eval_steps::files_line(&agent.flow_yaml, language) {
+        Some(line) => format!("{} {line}", as_sentence(&explanation)),
+        None => explanation,
+    };
     // An experimental plugin is the person's choice; the reply says what they are choosing.
     let explanation = match experimental_plugins::warning(
         &agent.flow_yaml,
@@ -733,9 +743,7 @@ pub(crate) async fn revise_agent_with_model(
     instruction: &str,
     on_progress: ProgressSink<'_>,
 ) -> AppResult<RevisionResult> {
-    // A chat change is a conversation of its own for the router (the measuring harness reuses one model).
-    let builder = builder.in_new_conversation();
-    revise_agent_with_extras(db, &builder, agent_id, instruction, &chat_files::ChatExtras::default(), on_progress).await
+    revise_agent_with_extras(db, builder, agent_id, instruction, &chat_files::ChatExtras::default(), on_progress).await
 }
 
 /// [`revise_agent_with_model`] for a chat message that came with files (`chat_files`): their
@@ -752,6 +760,9 @@ pub(crate) async fn revise_agent_with_extras(
     if instruction.is_empty() {
         return Err(AppError::InvalidInput("describe the change".into()));
     }
+    // The changes made to one agent one after the other are one conversation for the router.
+    let conversation = builder.in_conversation_of(agent_id);
+    let builder = &conversation;
     // Hand edits in the Nodes view wait while this revision runs (released on every return).
     let _edit_guard = edit_lock::begin_builder_edit(agent_id);
     report(on_progress, BuildStage::Understanding, "Understanding the change");
@@ -1083,7 +1094,9 @@ pub(crate) async fn revise_agent_with_extras(
     };
     let brief_note = brief.apply(&brief_changes, change_language);
     let schedule_sentence = schedule_change::sentence(&applied_schedule, change_language);
-    let draft_explanation = schedule_change::explanation_with(&draft.explanation, &applied_schedule, change_language);
+    // The sentence that the SQL steps were not tried is said once in a chat, not in every turn.
+    let draft_explanation = dry_run::without_repeated_skip(&draft.explanation, &earlier_replies, change_language);
+    let draft_explanation = schedule_change::explanation_with(&draft_explanation, &applied_schedule, change_language);
     // What the reply says about approvals, steps and names asked to add is what the document holds.
     // The files of the project the change touches, for the claims, the summary and the reply.
     let preview = crate::projects::preview_change(db, agent_id, &draft.flow_yaml);
@@ -1302,7 +1315,9 @@ async fn draft_keeping_last(
         samples,
         knowledge_base,
     } = context;
-    let mut reply = ask_model(builder, &messages, on_progress, BuildStage::Drafting, drafting_message).await?;
+    let is_a_change = unchanged.is_some();
+    let mut reply =
+        ask_model_for(builder, &messages, on_progress, BuildStage::Drafting, drafting_message, is_a_change).await?;
     // The first reply says what the agent does, names it and asks the questions; a repair
     // reply only says what it fixed ("I added an approval step"), so the person reads the first.
     let first_reply = reply.clone();
@@ -1551,6 +1566,8 @@ async fn draft_keeping_last(
         };
         let problem = match validated {
             Ok(summary) if repair_attempts == 0 => {
+                // A reply of a change that left the document as it was does not claim a change.
+                let explanation = reply_text::clean(&explanation, unchanged, &flow_yaml, &reply, language);
                 // What the app took out or changed itself on the first pass is said too.
                 let explanation = with_app_notes(explanation, &stuck_notes);
                 // Checks given up in an earlier turn that still fire: one short reminder, not the old note again.
@@ -1566,6 +1583,7 @@ async fn draft_keeping_last(
             }
             Ok(summary) => {
                 let explanation = explanation_after_repairs(&live::opening_text(&first_reply), &explanation);
+                let explanation = reply_text::clean(&explanation, unchanged, &flow_yaml, &reply, language);
                 let explanation = with_app_notes(explanation, &stuck_notes);
                 let explanation = match end_outputs::combined_note(&dropped_outputs, language) {
                     Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
@@ -1939,6 +1957,7 @@ fn validate_draft_waiving(
         step_outputs::reads_of_missing_sql_output(flow_yaml),
         rule_stop::mixed_error_rules_problem(flow_yaml),
         rule_facts::rule_reads_missing_fact(flow_yaml),
+        rule_none::rule_fails_on_empty_facts(flow_yaml),
         cross_source::rule_compares_one_source(flow_yaml),
         gate(waivers::CUSTOMER_COUNT, customer_count::customers_counted_by_order(flow_yaml, trust.files)),
         gate(waivers::ENTITY_GRAIN, entity_grain::fact_without_the_entry_key(flow_yaml)),
@@ -2057,6 +2076,19 @@ async fn ask_model(
     stage: BuildStage,
     message: &str,
 ) -> AppResult<String> {
+    ask_model_for(builder, messages, on_progress, stage, message, false).await
+}
+
+/// [`ask_model`] for a call of a change to an agent that exists (`change`), whose first draft may have a tier of its
+/// own (`reply_limits.yaml`).
+async fn ask_model_for(
+    builder: &BuilderModel,
+    messages: &[Message],
+    on_progress: ProgressSink<'_>,
+    stage: BuildStage,
+    message: &str,
+    change: bool,
+) -> AppResult<String> {
     let send_preview = |draft: DraftPreview| {
         on_progress(BuildProgress { stage, message: message.to_owned(), draft: Some(draft), credit: None });
     };
@@ -2077,11 +2109,15 @@ async fn ask_model(
         let mut watcher = live::DraftWatcher::new();
         let asked = request.max_tokens.unwrap_or(0);
         let fitted = reply_limits::is_repair(stage, &builder.choice);
-        let started = if fitted {
-            let call = crate::graphrt_credit::with_fit_output(builder.model.chat(request));
-            crate::graphrt_credit::with_pinned_tier(reply_limits::REPAIR_TIER, call).await
-        } else {
-            builder.model.chat(request).await
+        let pinned = reply_limits::pinned_tier(stage, change, &builder.choice);
+        let started = match (fitted, pinned) {
+            (true, Some(tier)) => {
+                let call = crate::graphrt_credit::with_fit_output(builder.model.chat(request));
+                crate::graphrt_credit::with_pinned_tier(tier, call).await
+            }
+            (true, None) => crate::graphrt_credit::with_fit_output(builder.model.chat(request)).await,
+            (false, Some(tier)) => crate::graphrt_credit::with_pinned_tier(tier, builder.model.chat(request)).await,
+            (false, None) => builder.model.chat(request).await,
         };
         let answer = match started {
             Ok(stream) => {

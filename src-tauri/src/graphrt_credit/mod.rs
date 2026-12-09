@@ -11,7 +11,7 @@
 //! | `x-graphrt-actor` | who pressed the button (Studio sets it with [`with_actor`]); service token only |
 //! | `x-graphrt-user` | the account of the personal wallet, service token only: for a person's own token the router knows the account from collab and the header is not sent |
 //! | `x-graphrt-task` | a routing hint word (`extract` for a structured answer), so the router picks a cheap tier |
-//! | `x-graphrt-session` | one conversation: all calls of one build or revision carry the same id ([`with_new_session`]), so the router keeps one tier for them; the tier is never pinned from here |
+//! | `x-graphrt-session` | one conversation: all calls of one build carry the same id, and the changes made to one agent one after the other share the conversation of that agent ([`SessionModel`]), so the router keeps one tier for them; the tier is never pinned from here |
 //! | `x-graphrt-run-id` | the same id as the session: one build is one run, so the router asks the person to confirm an expensive step **once** for the build (the token flow below is unchanged; the router remembers the confirmation for this wallet, member and run, for a limited time and total) |
 //! | `x-graphrt-pin-tier` | `standard`, only inside [`with_pinned_tier`] (the repair rounds after the first draft): the router answers with that tier instead of the one it scored; the first draft is left to the router |
 //! | `x-graphrt-fit-output` | `balance`, only inside [`with_fit_output`] (a small repair of a draft): when the balance cannot hold the whole output limit the router holds less and the reply may stop short; a first draft never sends it |
@@ -176,6 +176,12 @@ pub async fn with_pinned_tier<F: Future>(tier: &'static str, future: F) -> F::Ou
     PINNED_TIER.scope(tier, future).await
 }
 
+/// The tier the current call is pinned to (`with_pinned_tier`), for the tests.
+#[cfg(test)]
+pub(crate) fn current_pinned_tier() -> Option<&'static str> {
+    PINNED_TIER.try_with(|tier| *tier).ok()
+}
+
 /// The conversation of the current call (`with_session`), if it is inside one.
 #[cfg(test)]
 pub(crate) fn current_session() -> Option<String> {
@@ -196,6 +202,13 @@ impl SessionModel {
     #[must_use]
     pub fn new_conversation(inner: Arc<dyn ChatModel>) -> Arc<dyn ChatModel> {
         Arc::new(Self { inner, session: uuid::Uuid::new_v4().to_string() })
+    }
+
+    /// `inner` in the conversation named by `key`: every call made with it, in any change to the same agent, is
+    /// one conversation for the router (the prompt cache and the tier it remembers are the conversation's).
+    #[must_use]
+    pub fn conversation_of(inner: Arc<dyn ChatModel>, key: &str) -> Arc<dyn ChatModel> {
+        Arc::new(Self { inner, session: clean_header_value(&format!("agent-{key}"), MAX_ACTOR_LEN) })
     }
 }
 

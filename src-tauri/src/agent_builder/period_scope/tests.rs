@@ -147,3 +147,35 @@ fn a_brand_filter_with_a_text_the_column_never_holds_goes_back_with_some_of_its_
     assert_eq!(scope_values_problem(&flow(param), &[transactions()]), None);
     assert!(scope_values_problem(&flow(single), &[transactions()]).unwrap().contains("'Nowhere'"));
 }
+
+fn with_two_scopes() -> ExampleFileInfo {
+    let mut file = transactions();
+    file.value_columns.push(ValueColumn {
+        column: "brand".into(),
+        kind: ValueColumnKind::Scope,
+        values: ["Aurora Run", "Pinewood", "Tidewater"].map(String::from).to_vec(),
+    });
+    file.columns.push("brand".into());
+    file
+}
+
+#[test]
+fn a_column_filtered_by_a_typed_value_is_asked_about_with_its_own_values() {
+    // Round 19's p2: the query filters `DF = $df` and the only question was about `brand`.
+    let by_input = "SELECT Country, count(*) AS orders FROM transactions WHERE DF = $df GROUP BY Country";
+    let asked = questions(&flow(by_input), &[with_two_scopes()], "monthly CRM report", Language::English);
+
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].contains("`DF` (4 values: AuroraRun.id, Pinewood.id, AuroraRun.ph, Tidewater.ph)"), "{asked:?}");
+    assert!(asked[0].contains("`brand` (3 values: Aurora Run, Pinewood, Tidewater)"), "{asked:?}");
+    // Every scope column filtered (one by a typed value, one by a literal): nothing left to ask.
+    let both =
+        "SELECT Country, count(*) AS orders FROM transactions WHERE DF = $df AND brand = 'Aurora Run' GROUP BY Country";
+    assert!(questions(&flow(both), &[with_two_scopes()], "monthly CRM report", Language::English).is_empty());
+}
+
+#[test]
+fn a_column_filtered_by_a_literal_is_not_asked_about() {
+    let literal = "SELECT Country, count(*) AS orders FROM transactions WHERE DF = 'AuroraRun.id' GROUP BY Country";
+    assert!(questions(&flow(literal), &[transactions()], "report", Language::English).is_empty());
+}

@@ -374,3 +374,25 @@ fn a_tile_step_is_tried_on_the_example_files_and_a_refusal_goes_back_to_the_mode
     // A computer's trouble at that step is still not the draft's.
     assert_eq!(step_failure(&subflow, "tiles", "the plugin ui-render is not trusted"), Outcome::Passed);
 }
+
+#[test]
+fn the_sentence_that_the_sql_steps_were_not_tried_is_said_once_in_a_chat() {
+    let sentence = "I did not try the SQL steps on your example files: duckdb, excel-csv are not installed yet.";
+    let earlier = vec![format!("Added an approval step. {sentence} Still open from before: the brand filter.")];
+    let now = format!("Changed the schedule. {sentence} Still open from before: the brand filter.");
+
+    let said = without_repeated_skip(&now, &earlier, Language::English);
+
+    assert_eq!(said, "Changed the schedule. Still open from before: the brand filter.");
+    assert_eq!(without_repeated_skip(&now, &[], Language::English), now, "the first time it is said");
+    let other = vec!["I did not try the SQL steps on your example files: node is not installed yet.".to_owned()];
+    assert_eq!(without_repeated_skip(&now, &other, Language::English), now, "another reason is said again");
+}
+
+/// The report guide never tells the model to ask the person for a template map (round 19: "provide a template map").
+#[test]
+fn the_report_guide_does_not_send_a_business_person_to_write_a_template_map() {
+    let guide = include_str!("../guides/reports.md");
+    assert!(!guide.contains("ask for one in Questions"), "the guide still asks for a map");
+    assert!(guide.contains("Never ask the person for a template map"));
+}
