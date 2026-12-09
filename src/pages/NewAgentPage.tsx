@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { AppShell } from '@/components/layout'
 import { Icon, joinClassNames } from '@/components/ui'
@@ -30,29 +30,115 @@ import { CreditBannerFromBalance } from '@/components/credit/CreditBannerFromBal
 /** Which kind of agent to make: Graphrt decides from the description unless the person picks one (inside "Advanced options"). */
 type KindChoice = AgentKind | null
 
-/** Radio group for the kind of agent; the first choice (Graphrt decides) is the default. */
+/** One-word key of a kind choice, for ids and the hint texts. */
+type KindKey = AgentKind | 'automatic'
+
+/** Width of a kind hint; it shrinks to the group on a narrower window. */
+const kindHintWidthPx = 340
+
+/**
+ * Radio group for the kind of agent; the first choice (Graphrt decides) is the default.
+ * Every choice has a short hint saying what that kind does and when to use it. The hint shows
+ * while the pointer is over the choice, while the keyboard focus is on it, and after a tap
+ * (a tap picks the choice); moving the pointer away, Escape or a press outside the group closes it. Each radio is
+ * described by its hint (`aria-describedby`) for screen readers.
+ */
 function AgentKindPicker({ selectedKind, onSelect }: { selectedKind: KindChoice; onSelect: (kind: KindChoice) => void }) {
   const t = messages().newAgent
-  const options: Array<{ value: KindChoice; label: string }> = [{ value: null, label: t.kindAutomatic }, ...agentKindOptions]
+  const hintIdPrefix = useId()
+  const groupRef = useRef<HTMLDivElement>(null)
+  const [hoveredKey, setHoveredKey] = useState<KindKey | null>(null)
+  const [focusedKey, setFocusedKey] = useState<KindKey | null>(null)
+  const openKey = hoveredKey ?? focusedKey
+  const [hintPlace, setHintPlace] = useState<{ left: number; top: number }>({ left: 0, top: 0 })
+
+  /** Puts the hint right under its choice, pulled left when it would run out of the group (narrow windows, wrapped choices). */
+  function placeHintUnder(choice: HTMLElement | null) {
+    const group = groupRef.current
+    if (!group || !choice) return
+    const widestLeft = Math.max(0, group.clientWidth - Math.min(kindHintWidthPx, group.clientWidth))
+    setHintPlace({ left: Math.min(choice.offsetLeft, widestLeft), top: choice.offsetTop + choice.offsetHeight + 8 })
+  }
+  const options: Array<{ value: KindChoice; key: KindKey; label: string }> = [
+    { value: null, key: 'automatic', label: t.kindAutomatic },
+    ...agentKindOptions.map((option) => ({ ...option, key: option.value })),
+  ]
+
+  // A touch screen has no "pointer left": a press anywhere outside the choices closes the hint.
+  useEffect(() => {
+    if (openKey === null) return
+    function closeOnOutsidePress(event: PointerEvent) {
+      if (groupRef.current && event.target instanceof Node && groupRef.current.contains(event.target)) return
+      setHoveredKey(null)
+      setFocusedKey(null)
+    }
+    document.addEventListener('pointerdown', closeOnOutsidePress)
+    return () => document.removeEventListener('pointerdown', closeOnOutsidePress)
+  }, [openKey])
+
+  function closeOnEscape(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== 'Escape' || openKey === null) return
+    setHoveredKey(null)
+    setFocusedKey(null)
+  }
+
   return (
     <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
       <legend className="mb-1 p-0 text-[13px] font-semibold text-ink">{t.advancedKindTitle}</legend>
-      <div className="flex flex-wrap gap-2">
+      <div ref={groupRef} onKeyDown={closeOnEscape} className="relative flex flex-wrap gap-2">
         {options.map((option) => {
           const isSelected = option.value === selectedKind
           return (
             <label
-              key={option.value ?? 'automatic'}
+              key={option.key}
+              onMouseEnter={(event) => {
+                placeHintUnder(event.currentTarget)
+                setHoveredKey(option.key)
+              }}
+              onMouseLeave={() => {
+                // Leaving with the pointer also drops the hint a click left open, so it does not stay over the rows below.
+                setHoveredKey((current) => (current === option.key ? null : current))
+                setFocusedKey((current) => (current === option.key ? null : current))
+              }}
               className={joinClassNames(
                 'flex h-9 cursor-pointer items-center gap-2 rounded-full border bg-surface px-3.5 text-[13px]',
                 isSelected ? 'border-ink font-semibold' : 'border-line-strong font-medium',
               )}
             >
-              <input type="radio" name="kind" value={option.value ?? 'automatic'} checked={isSelected} onChange={() => onSelect(option.value)} className="m-0 accent-ink" />
+              <input
+                type="radio"
+                name="kind"
+                value={option.key}
+                checked={isSelected}
+                aria-describedby={`${hintIdPrefix}-${option.key}`}
+                onChange={(event) => {
+                  onSelect(option.value)
+                  placeHintUnder(event.currentTarget.closest('label'))
+                  setFocusedKey(option.key)
+                }}
+                onFocus={(event) => {
+                  placeHintUnder(event.currentTarget.closest('label'))
+                  setFocusedKey(option.key)
+                }}
+                onBlur={() => setFocusedKey((current) => (current === option.key ? null : current))}
+                className="m-0 accent-ink"
+              />
               {option.label}
             </label>
           )
         })}
+        {options.map((option) => (
+          <span
+            key={option.key}
+            id={`${hintIdPrefix}-${option.key}`}
+            role="tooltip"
+            hidden={openKey !== option.key}
+            style={{ left: hintPlace.left, top: hintPlace.top, width: kindHintWidthPx }}
+            className="pointer-events-none absolute z-10 box-border max-w-full rounded-lg bg-ink px-3 py-2 text-[12px] font-normal leading-[1.5] text-inverse shadow-md"
+          >
+            {t.kindHints[option.key]}
+          </span>
+        ))}
       </div>
     </fieldset>
   )
@@ -234,7 +320,7 @@ export function NewAgentPage() {
         overlayAlign="top"
         className="flex w-full flex-1 flex-col items-center gap-12"
       >
-      <form onSubmit={handleSubmit} className="flex w-full max-w-[760px] flex-col gap-5">
+      <form onSubmit={handleSubmit} className="flex w-full flex-col gap-5">
         <div className="flex flex-col gap-2 text-center">
           <h1 className="m-0 text-[36px] font-semibold tracking-[-0.8px]">{messages().newAgent.whatShouldYourAgentDo}</h1>
           <p className="m-0 text-[15px] leading-normal text-body">{messages().newAgent.pageIntro}</p>
@@ -280,7 +366,7 @@ export function NewAgentPage() {
         <AdvancedOptions selectedKind={selectedKind} onSelectKind={setSelectedKind} />
       </form>
 
-      <section aria-label={messages().newAgent.templates} className="flex w-full max-w-[960px] flex-col gap-3.5">
+      <section aria-label={messages().newAgent.templates} className="flex w-full flex-col gap-3.5">
         <span className="font-semibold">{messages().newAgent.orStartFromATemplate}</span>
         {makingTitle && (
           <p role="status" className="m-0 text-[13px] text-body">
