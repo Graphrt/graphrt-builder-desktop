@@ -341,6 +341,7 @@ macro_rules! for_each_command {
             commands::deploy::connect_deploy_account,
             commands::deploy::disconnect_deploy_account,
             commands::deploy::connect_fly_account,
+            commands::deploy::connect_google_service_account,
             commands::deploy::sign_in_google_cloud,
             commands::deploy::cancel_google_cloud_sign_in,
             commands::deploy::list_aws_profiles,

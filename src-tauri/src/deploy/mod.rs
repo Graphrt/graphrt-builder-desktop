@@ -29,6 +29,7 @@ pub mod contract;
 pub mod environments;
 pub mod fixes;
 pub mod google_cloud;
+pub mod google_service_account;
 pub mod http;
 #[cfg(test)]
 mod live_check;
@@ -1084,6 +1085,29 @@ impl DeployService {
             .ok_or_else(|| AppError::Internal("the account was not saved".into()))
     }
 
+    /// Connects Google Cloud with a service account key (Graphrt Studio, where nobody can sign in
+    /// with a browser on the server): the file is checked, a token is asked for once to prove Google
+    /// accepts it, and the key is kept sealed.
+    ///
+    /// # Errors
+    /// `InvalidInput` with a plain sentence when the file or Google refuses it.
+    pub async fn connect_google_service_account(&self, key_file: &str) -> AppResult<DeployAccount> {
+        let key = google_service_account::ServiceAccountKey::from_key_file(key_file)?;
+        self.google_token.set(None).await;
+        self.google_token.service_account_token(self.http.as_ref(), &key).await?;
+        let checked = providers::CheckedAccount {
+            provider: DeployProvider::GoogleCloud,
+            secret_json: serde_json::to_string(&key)?,
+            summary: key.summary(),
+        };
+        self.save_account(&checked)?;
+        log::info!("connected the Google Cloud service account");
+        self.list_accounts()?
+            .into_iter()
+            .find(|account| account.provider == DeployProvider::GoogleCloud)
+            .ok_or_else(|| AppError::Internal("the account was not saved".into()))
+    }
+
     /// Connects the team's Fly.io account for agents that stay running (Graphrt Studio): the
     /// access key is checked with Fly.io and kept in the credential store, and `org` is the
     /// organization the apps are made in (empty: the personal one).
@@ -1212,6 +1236,10 @@ impl DeployService {
 
     /// A fresh access token of the signed-in Google account.
     async fn google_access_token(&self) -> AppResult<String> {
+        let stored = self.credentials.read_deploy_secret(&Self::account_secret_name(DeployProvider::GoogleCloud))?;
+        if let Some(key) = stored.as_deref().and_then(google_service_account::ServiceAccountKey::from_stored) {
+            return self.google_token.service_account_token(self.http.as_ref(), &key).await;
+        }
         let sign_in = self.google_sign_in()?;
         self.google_token.access_token(self.http.as_ref(), &sign_in).await
     }

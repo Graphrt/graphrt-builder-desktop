@@ -1,7 +1,8 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { DeployOptions, DeploymentView } from '@/api/deployTypes'
+import { exportAgentFile, pickAgentFileSavePath } from '@/api/deploy'
 import { parseStudioPublishInfo, resetSampleStudioPublish, type ChatAppsStatus, type StudioPublishInfo } from '@/api/studioPublish'
 import { resetSampleAgents, sampleAgentsBackend } from '@/api/sampleBackend/agents'
 import { resetSampleDeploy, sampleDeployBackend, seedSampleDeployment } from '@/api/sampleBackend/deploy'
@@ -21,10 +22,10 @@ const publishInfo: StudioPublishInfo = {
   runsKept: 30,
   maxRequestSeconds: 900,
   canPublish: true,
-  alwaysOn: { available: false, connected: false, org: null, canConnect: false },
+  alwaysOn: { available: false, canConnect: false, fly: { connected: false, org: null }, googleCloud: { connected: false, summary: null } },
 }
 
-const alwaysOnOffered = { available: true, connected: true, org: null, canConnect: true }
+const alwaysOnOffered = { available: true, canConnect: true, fly: { connected: true, org: null }, googleCloud: { connected: false, summary: null } }
 
 interface ServerOptions {
   info?: Partial<StudioPublishInfo>
@@ -40,6 +41,7 @@ function useStudioServer({ info = {}, deployment = null, chatApps = { telegram: 
   setHostKindForTests('web')
   const deployCalls: Array<{ agentId: string; options: DeployOptions }> = []
   const connectCalls: Array<{ accessToken: string; org: string | null }> = []
+  const googleKeys: string[] = []
   const savedApps: ChatAppsStatus = { ...chatApps }
   const invoke = vi.spyOn(webHost, 'invoke').mockImplementation(async (command, commandArguments = {}) => {
     const agentId = String(commandArguments.agentId ?? sampleAgentId)
@@ -50,8 +52,14 @@ function useStudioServer({ info = {}, deployment = null, chatApps = { telegram: 
         return { ...(await sampleAgentsBackend.getAgent(agentId)), kind: 'chatbot' }
       case 'connect_fly_account':
         connectCalls.push({ accessToken: String(commandArguments.accessToken), org: (commandArguments.org as string | null) ?? null })
-        info.alwaysOn = { ...alwaysOnOffered, ...info.alwaysOn, connected: true }
+        info.alwaysOn = { ...alwaysOnOffered, ...info.alwaysOn, fly: { connected: true, org: null } }
         return null
+      case 'connect_google_service_account':
+        googleKeys.push(String(commandArguments.keyFile))
+        info.alwaysOn = { ...alwaysOnOffered, ...info.alwaysOn, googleCloud: { connected: true, summary: 'Service account graphrt@acme.iam.gserviceaccount.com' } }
+        return null
+      case 'list_google_cloud_projects':
+        return [{ id: 'acme-agents', name: 'Acme agents', billing: 'enabled' }]
       case 'get_online_chat_apps':
         return savedApps
       case 'save_online_chat_apps': {
@@ -80,7 +88,7 @@ function useStudioServer({ info = {}, deployment = null, chatApps = { telegram: 
     }
   })
   vi.spyOn(webHost, 'listen').mockResolvedValue(() => {})
-  return { invoke, deployCalls, connectCalls }
+  return { invoke, deployCalls, connectCalls, googleKeys }
 }
 
 function renderWizard(path: string = routePaths.putOnline) {
@@ -88,6 +96,7 @@ function renderWizard(path: string = routePaths.putOnline) {
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path={agentRoutePatterns.putOnline} element={<PutOnlinePage />} />
+        <Route path={agentRoutePatterns.ownServer} element={<p>My own server page</p>} />
       </Routes>
     </MemoryRouter>,
   )
@@ -225,7 +234,7 @@ describe('Publish as API: the second place, always on', () => {
   })
 
   it('lets the owner connect Fly.io first, then goes on', async () => {
-    const { connectCalls } = useStudioServer({ info: { alwaysOn: { available: true, connected: false, org: null, canConnect: true } } })
+    const { connectCalls } = useStudioServer({ info: { alwaysOn: { ...alwaysOnOffered, fly: { connected: false, org: null } } } })
     renderWizard()
     await screen.findByRole('heading', { name: 'Ready to publish' })
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -240,8 +249,44 @@ describe('Publish as API: the second place, always on', () => {
     expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled()
   })
 
+  it('lets the owner connect Google Cloud with a service account key, pick a project, and publishes to Cloud Run', async () => {
+    const { deployCalls, googleKeys } = useStudioServer({ info: { alwaysOn: alwaysOnOffered } })
+    renderWizard()
+    await screen.findByRole('heading', { name: 'Ready to publish' })
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await userEvent.click(screen.getByRole('radio', { name: /^Always on/ }))
+    await userEvent.click(screen.getByRole('radio', { name: /Google Cloud/ }))
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+    expect(screen.getByText('Connect Google Cloud and pick a project first, on the step before.')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Service account key (JSON)'), { target: { value: '{"type":"service_account"}' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Connect Google Cloud' }))
+    expect(await screen.findByText(/Google Cloud is connected \(Service account graphrt@acme/)).toBeInTheDocument()
+    expect(googleKeys).toEqual(['{"type":"service_account"}'])
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled())
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    const access = screen.getByRole('region', { name: 'Name and access' })
+    expect(within(access).getByText(/own Google Cloud project, in/)).toBeInTheDocument()
+    await userEvent.click(within(access).getByRole('button', { name: 'Publish' }))
+    await screen.findByRole('heading', { name: 'Maps leads to WhatsApp is published' })
+    expect(deployCalls[0]?.options).toEqual(expect.objectContaining({ provider: 'google_cloud', mode: 'always_on', cloudPlace: expect.objectContaining({ project: 'acme-agents' }) }))
+  })
+
+  it('sends a team with its own machine to the page that gives the file and the command', async () => {
+    const { deployCalls } = useStudioServer({ info: { alwaysOn: alwaysOnOffered } })
+    renderWizard()
+    await screen.findByRole('heading', { name: 'Ready to publish' })
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await userEvent.click(screen.getByRole('radio', { name: /^Always on/ }))
+    await userEvent.click(screen.getByRole('radio', { name: /A computer or server of our own/ }))
+    // Nothing of ours to connect or pay for, and no chat app fields: the client runs it.
+    expect(screen.queryByText('Chat apps')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Show me how' }))
+    expect(await screen.findByText('My own server page')).toBeInTheDocument()
+    expect(deployCalls).toEqual([])
+  })
+
   it('tells an operator to ask the owner, and never shows them the key form', async () => {
-    useStudioServer({ info: { alwaysOn: { available: true, connected: false, org: null, canConnect: false } } })
+    useStudioServer({ info: { alwaysOn: { ...alwaysOnOffered, canConnect: false, fly: { connected: false, org: null } } } })
     renderWizard()
     await screen.findByRole('heading', { name: 'Ready to publish' })
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -261,6 +306,20 @@ describe('Publish as API: the second place, always on', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Publish the changes' }))
     await screen.findByRole('heading', { name: 'Maps leads to WhatsApp is published' })
     expect(deployCalls[0]?.options.provider).toBe('fly')
+  })
+})
+
+describe('The agent file of an own server in Studio', () => {
+  it('is written in the session download folder and then saved by the browser, with no save dialog', async () => {
+    setHostKindForTests('web')
+    vi.spyOn(webHost, 'invoke').mockImplementation(async (command) => {
+      if (command === 'export_agent_file') return 'downloads/maps-leads.grt'
+      throw { code: 'not_found', message: `No ${command} in this test` }
+    })
+    const download = vi.spyOn(webHost.files, 'download').mockResolvedValue(undefined)
+    expect(await pickAgentFileSavePath('maps-leads')).toBe('downloads/maps-leads.grt')
+    expect(await exportAgentFile(sampleAgentId, 'downloads/maps-leads.grt')).toBe('downloads/maps-leads.grt')
+    expect(download).toHaveBeenCalledWith('downloads/maps-leads.grt')
   })
 })
 
@@ -295,9 +354,9 @@ describe('Versions of a published API in Studio', () => {
 describe('studio_publish_info and the curl example', () => {
   it('reads the contract fields and refuses an answer without a team', () => {
     expect(parseStudioPublishInfo({ ...publishInfo, extra: 1 })).toEqual(publishInfo)
-    expect(parseStudioPublishInfo({ ...publishInfo, alwaysOn: { available: true, connected: true, org: 'acme-team', canConnect: false, secret: 'x' } }).alwaysOn).toEqual({ available: true, connected: true, org: 'acme-team', canConnect: false })
+    expect(parseStudioPublishInfo({ ...publishInfo, alwaysOn: { available: true, canConnect: false, fly: { connected: true, org: 'acme-team', secret: 'x' }, googleCloud: { connected: true, summary: 'Service account graphrt@acme.iam.gserviceaccount.com' } } }).alwaysOn).toEqual({ available: true, canConnect: false, fly: { connected: true, org: 'acme-team' }, googleCloud: { connected: true, summary: 'Service account graphrt@acme.iam.gserviceaccount.com' } })
     // A server that does not know the second place offers none.
-    expect(parseStudioPublishInfo({ team: 'insignia' }).alwaysOn).toEqual({ available: false, connected: false, org: null, canConnect: false })
+    expect(parseStudioPublishInfo({ team: 'insignia' }).alwaysOn).toEqual({ available: false, canConnect: false, fly: { connected: false, org: null }, googleCloud: { connected: false, summary: null } })
     expect(parseStudioPublishInfo({ team: 'insignia' })).toMatchObject({ region: 'ap-southeast-1', canPublish: false, roleConfigured: false, maxRequestSeconds: 900, runsKept: null, deploymentName: null })
     expect(parseStudioPublishInfo({ team: 'insignia', runsKept: true }).runsKept).toBe(30)
     expect(() => parseStudioPublishInfo({ region: 'ap-southeast-1' })).toThrow(/without a team/)

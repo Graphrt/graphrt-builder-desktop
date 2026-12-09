@@ -133,7 +133,7 @@ struct TokenReply {
 }
 
 /// The `cloud-platform` scope, which deploying needs.
-const CLOUD_PLATFORM_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
+pub(super) const CLOUD_PLATFORM_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 
 /// Whether the granted scopes (space separated) let the app manage Google Cloud. An answer
 /// without `scope` grants what was asked.
@@ -359,6 +359,43 @@ impl TokenCache {
             Err(error) => {
                 *cached = None;
                 return Err(error);
+            }
+        };
+        let token = CachedToken::from_reply(&reply);
+        let access_token = token.access_token.clone();
+        *cached = Some(token);
+        Ok(access_token)
+    }
+}
+
+impl TokenCache {
+    /// A token with at least [`TOKEN_MARGIN`] left for a service account (Graphrt Studio), made with
+    /// a JWT signed by its key when needed.
+    ///
+    /// # Errors
+    /// A plain sentence when Google refuses the key (removed, disabled or the clock is off).
+    pub async fn service_account_token(
+        &self,
+        http: &dyn DeployHttp,
+        key: &super::google_service_account::ServiceAccountKey,
+    ) -> AppResult<String> {
+        let mut cached = self.token.lock().await;
+        if let Some(token) = cached.as_ref().filter(|token| token.is_fresh()) {
+            return Ok(token.access_token.clone());
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(0));
+        let assertion = key.assertion(now)?;
+        let reply = match token_request(http, super::google_service_account::token_form(&assertion)).await {
+            Ok(reply) => reply,
+            Err(_) => {
+                *cached = None;
+                return Err(AppError::InvalidInput(
+                    "Google no longer accepts the service account key. Make a new JSON key for it and connect Google \
+                     Cloud again"
+                        .into(),
+                ));
             }
         };
         let token = CachedToken::from_reply(&reply);
