@@ -26,6 +26,9 @@ use crate::storage::Database;
 const AGENT_AS_SAVED: &str = include_str!("../round20_fixtures/p2-agent.yaml");
 /// The same document after the repair round the builder now sends for that map (a mapping with `slides`).
 const AGENT: &str = include_str!("../round20_fixtures/p2-agent-repaired.yaml");
+/// The final document of round 21's p2 (five turns), which stopped at `pii_detected: 1 card`: the numbers hold floats
+/// such as 0.08960000000000001 that pass the Luhn check.
+const AGENT_ROUND21: &str = include_str!("../round21_fixtures/p2-agent.yaml");
 
 #[derive(Debug)]
 struct Quiet;
@@ -206,5 +209,70 @@ async fn the_apps_rules_for_the_deck_are_merged_with_the_models_map_and_the_run_
     eprintln!("SLIDE2-TEXTS {texts:?}");
     assert!(texts.iter().any(|text| text.ends_with('%') || text.contains(',') || text.starts_with("USD")), "{texts:?}");
     eprintln!("MERGED-UNCHANGED {} {:?}", unchanged.len(), &unchanged[..unchanged.len().min(4)]);
+    crate::plugins::active::publish(None);
+}
+
+/// Round 21 stopped both agents at the narrative step, on `0.08960000000000001` of the facts read as a card. With the
+/// detector fixed (graphrt `is_decimal_part`) the run goes through the model step to the approval, and the deck is made.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agent_of_round_21_is_no_longer_stopped_by_a_float_taken_for_a_card() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let plugins = ["duckdb", "excel-csv", "local-files", "pptx-template"];
+    let (Some(data), true) =
+        (data_dir_if_set(), plugins.iter().all(|name| plugin_folder(name).join("graphrt-plugin.json").is_file()))
+    else {
+        eprintln!("the dataset or a plugin of the agent is not on this computer: skipped");
+        return;
+    };
+    if std::process::Command::new("node").arg("--version").output().is_err() {
+        eprintln!("node is not installed here: skipped");
+        return;
+    }
+    let rig = crate::plugins::tests::Fixture::new();
+    for name in plugins {
+        rig.service.link_project_plugin(&plugin_folder(name)).await.unwrap();
+    }
+    rig.service.activate();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let credentials = Arc::new(CredentialStore::in_memory());
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, "sk-test").unwrap();
+    // Answers in the order of the steps: the narrative (an entry per country with the deck's code), then the email.
+    let narrative = serde_json::json!({
+        "summary": "The CRM channels of the month are reported per country below.",
+        "items": [{"title": "Indonesia", "status": "Email and WhatsApp both delivered messages this month.", "overall": "Both channels delivered.", "campaign": "", "segment": "", "sku": "", "code": "ID"}]
+    })
+    .to_string();
+    let email =
+        serde_json::json!({"subject": "CRM report October", "body": "The report is ready and the deck is attached."})
+            .to_string();
+    let model = Arc::new(MockModel::new(vec![
+        MockModel::text(&narrative),
+        MockModel::text(&email),
+        MockModel::text(&narrative),
+        MockModel::text(&email),
+    ]));
+    let files = tempfile::tempdir().unwrap();
+    let runs = RunManager::new(db.clone(), credentials, Arc::new(Quiet))
+        .with_model_registry_source(Arc::new(Scripted(model)))
+        .with_agent_files(Arc::new(AgentFiles::new(files.path())));
+    let flow = AGENT_ROUND21
+        .replace("provider: graphrt", "provider: openai")
+        .replace("name: graphrt-auto", "name: gpt-4o-mini");
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Round 21".into(),
+            kind: AgentKind::Task,
+            description: "monthly CRM report".into(),
+            flow_yaml: flow,
+        })
+        .unwrap();
+    let inputs = report_inputs(&agent.flow_yaml, &data);
+    let out = tempfile::tempdir().unwrap();
+    let (_, outcome) = run_report(&db, &runs, &rig.service, &agent, inputs, &data, out.path()).await.unwrap();
+    assert_ne!(outcome.error.as_deref().map(|error| error.contains("pii_detected")), Some(true), "{:?}", outcome.error);
+    eprintln!("R21-RUN status {} error {:?} questions {:?}", outcome.status, outcome.error, outcome.questions);
+    eprintln!("R21-OUTPUTS {}", outcome.outputs);
+    assert_eq!(outcome.status, "succeeded", "{:?} {:?}", outcome.error, outcome.questions);
+    assert!(outcome.outputs["deck"].to_string().contains(".pptx"), "{}", outcome.outputs);
     crate::plugins::active::publish(None);
 }
