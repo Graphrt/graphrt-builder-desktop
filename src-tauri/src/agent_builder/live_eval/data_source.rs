@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use super::language::{print_agent, print_steps};
 use super::{env_or, eval_setup, EvalSetup, PrintLogger, QuietSink};
-use crate::agent_builder::{build_agent_with_model, revise_agent_with_model, BuildProgress, BuildRequest};
+use crate::agent_builder::{build_agent_with_model, BuildProgress, BuildRequest};
 use crate::plugins::download::HttpsDownloader;
 use crate::plugins::{PluginService, PluginServiceConfig};
 use crate::storage::models::AgentKind;
@@ -100,7 +100,7 @@ async fn live_eval_data_source() {
             if *label == "no-source" {
                 // The person answers the question in the chat box with one word.
                 let on_progress = |_: BuildProgress| {};
-                match revise_agent_with_model(&db, &builder, &agent.id, "email", &on_progress).await {
+                match super::revise_like_the_app(&db, &builder, &agent.id, "email", &on_progress).await {
                     Ok(revision) => {
                         println!("--- answer: email\nSUMMARY: {}\nREPLY: {}", revision.summary, revision.explanation);
                         print_steps(&revision.agent.flow_yaml);

@@ -143,3 +143,52 @@ async fn on_graphrt_credit_only_the_first_draft_of_a_new_agent_is_unpinned_and_t
     );
     assert_eq!(sessions[2], format!("agent-{}", agent.id));
 }
+
+/// Two turns of one agent are read from the provider's prompt cache only when what is cached, the system prompt, is
+/// the same text both times. What differs between turns (the plugins the search found for the message, the secrets,
+/// the trusted hosts) is in the user message (round 20: the first call of every turn wrote 31 thousand tokens again).
+#[test]
+fn the_system_prompt_of_an_agent_is_the_same_text_every_turn_whatever_the_request_finds() {
+    let choice = ModelChoice { provider: ModelProvider::Anthropic, name: "claude-haiku-4-5".into() };
+    let description = "I want a monthly report on how our CRM channels performed.\\nraw-transactions.csv";
+    let document = fenced(SIMPLE_ANSWER);
+    let first = prompt::revision_system_prompt(&choice, description, &document);
+    let second = prompt::revision_system_prompt(&choice, description, &document);
+    assert_eq!(first, second);
+
+    // The lines of one turn and of the next differ, in the user message and nowhere else.
+    let hosts = crate::flow::TrustedHosts::none();
+    let turn_one = prompt::request_context(&[], &hosts, "Plugin `excel-csv` (not installed yet): Local CSV files");
+    let turn_two = prompt::request_context(&["MY_TOKEN".to_owned()], &hosts, "Plugin `duckdb` (installed): SQL");
+    assert_ne!(turn_one, turn_two);
+    assert!(!first.contains("Plugin `excel-csv`") && !first.contains("MY_TOKEN") && !first.contains("trusts no hosts"));
+    assert!(turn_two.contains("`MY_TOKEN`") && turn_two.contains("Plugin `duckdb`"));
+}
+
+/// The system messages of two consecutive changes of one agent, as they reach the model, are the same text to the
+/// last character (everything before the user message is what the provider's cache holds).
+#[tokio::test]
+async fn two_consecutive_changes_of_an_agent_send_the_same_system_message() {
+    let db = Database::open_in_memory().unwrap();
+    let again = |text: &str| fenced(&SIMPLE_ANSWER.replace("at most three sentences", text));
+    let mock = Arc::new(MockModel::new(
+        [fenced(SIMPLE_ANSWER), again("at most two sentences"), again("one sentence")]
+            .iter()
+            .map(|reply| MockModel::text(reply))
+            .collect(),
+    ));
+    let builder = BuilderModel {
+        model: mock.clone(),
+        choice: ModelChoice { provider: ModelProvider::Anthropic, name: "claude-haiku-4-5".into() },
+        available_providers: vec!["openai".into(), "anthropic".into()],
+    };
+    let request = BuildRequest { description: "Answer my questions about the weather".into(), ..Default::default() };
+    let agent = build_agent_in(&db, &builder, request, &|_| {}, None).await.unwrap();
+    revise_agent_with_model(&db, &builder, &agent.id, "Make the answer shorter", &|_| {}).await.unwrap();
+    revise_agent_with_model(&db, &builder, &agent.id, "Make it shorter still", &|_| {}).await.unwrap();
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[1].messages[0].text(), requests[2].messages[0].text(), "the cached prefix is the same text");
+    assert_ne!(requests[1].messages[1].text(), requests[2].messages[1].text(), "only the user message moves");
+}

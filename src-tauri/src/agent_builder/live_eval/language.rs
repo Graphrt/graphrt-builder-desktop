@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::{env_or, eval_setup, first_line, force_path_from_env, EvalSetup, PrintLogger, QuietSink};
-use crate::agent_builder::{build_agent_with_model, revise_agent_with_model, BuildProgress, BuildRequest};
+use crate::agent_builder::{build_agent_with_model, BuildProgress, BuildRequest};
 use crate::flow;
 use crate::plugins::download::HttpsDownloader;
 use crate::plugins::{PluginService, PluginServiceConfig};
@@ -93,7 +93,7 @@ async fn live_eval_language() {
             };
             println!("\n===== [{model_name}] {language} a{attempt} built in {}s =====", started.elapsed().as_secs());
             print_agent(&db, &agent);
-            let revised = revise_agent_with_model(&db, &builder, &agent.id, change, &on_progress).await;
+            let revised = super::revise_like_the_app(&db, &builder, &agent.id, change, &on_progress).await;
             match revised {
                 Ok(revision) => {
                     println!("--- follow-up: {change}");
