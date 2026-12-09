@@ -49,6 +49,7 @@ export const samplePluginSeeds: SamplePluginSeed[] = [
       env: ['WHATSAPP_WEB_PROFILE_DIR', 'WHATSAPP_WEB_IDLE_MINUTES', 'WHATSAPP_WEB_MIN_SEND_INTERVAL_SECONDS', 'WHATSAPP_WEB_DAILY_SEND_LIMIT', 'WHATSAPP_WEB_ALLOWED_FILE_DIRS'],
     },
     needsBrowser: true,
+    desktopOnly: 'Your personal WhatsApp is linked to your own computer, so it cannot run on a server.',
     nodes: [
       { kind: 'whatsapp-web.login', title: 'Link WhatsApp', description: 'Opens a browser window with the QR code to scan' },
       { kind: 'whatsapp-web.get_status', title: 'WhatsApp status', description: 'Whether the linked session is logged in' },

@@ -649,6 +649,7 @@ pub(super) fn catalog_view(
                     plugin.min_app_version.as_deref(),
                     app_version,
                 ),
+                desktop_only: super::desktop_only::reason_of(plugin),
                 deprecated: None,
                 installed_version_yanked: None,
                 other_versions: false,

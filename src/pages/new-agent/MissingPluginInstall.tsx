@@ -3,6 +3,7 @@ import type { MissingPlugin } from '@/api/pluginTypes'
 import { Button } from '@/components/ui'
 import { usePlugins } from '@/hooks/usePlugins'
 import { messages } from '@/i18n'
+import { PluginDesktopOnlyNotice } from '../plugins/PluginDesktopOnlyNotice'
 import { PluginOperationFeedback } from '../plugins/PluginActions'
 import { InstallApproval } from '../plugins/PluginCatalogCard'
 import { buildPluginListItems } from '../plugins/pluginDisplay'
@@ -33,13 +34,14 @@ export function MissingPluginInstall({ missingPlugins }: { missingPlugins: Missi
                   size="sm"
                   aria-label={t.installPlugin(missing.displayName)}
                   // The catalog entry says what the plugin asks for; without it (offline) nothing can be approved.
-                  disabled={item === undefined || Boolean(item.needsNewerApp)}
+                  disabled={item === undefined || Boolean(item.needsNewerApp) || Boolean(item.desktopOnlyHere)}
                   onClick={() => setApprovingName(missing.name)}
                 >
                   {t.installPlugin(missing.displayName)}
                 </Button>
               </span>
             )}
+            {item?.desktopOnlyHere && !item.installed && <PluginDesktopOnlyNotice id={`desktop-only-${missing.name}`} pluginLabel={missing.displayName} reason={item.desktopOnlyHere} />}
             <PluginOperationFeedback pluginName={missing.name} plugins={plugins} />
           </span>
         )
