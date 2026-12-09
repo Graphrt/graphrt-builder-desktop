@@ -13,6 +13,7 @@ mod outreach_loop;
 #[cfg(unix)]
 mod picked_files_to_plugins;
 mod pii_guard;
+mod rates_file;
 // Runs the project's Python plugin with `python3` (Linux and macOS runners have it).
 #[cfg(unix)]
 mod projects;

@@ -288,6 +288,7 @@ impl RunManager {
         flow_yaml: &str,
         project: Option<&crate::projects::ProjectRun>,
     ) -> AppResult<RunFolders> {
+        self.put_rates_in_workspace(agent_id, flow_yaml);
         if let Some(project) = project {
             let mut plugin_env = RunPluginEnv { project: project.plugin_env.clone(), defaults: Default::default() };
             plugin_env.defaults = self.project_folder_defaults(agent_id, flow_yaml, project)?;
@@ -307,6 +308,31 @@ impl RunManager {
                 .map_err(|error| AppError::Internal(format!("could not create the agent's reports folder: {error}")))?;
         }
         Ok(RunFolders { plugin_env: RunPluginEnv { project: Default::default(), defaults }, agent_folder: Some(root) })
+    }
+
+    /// A report that converts money reads `config/markets.csv` as a table of its `duckdb.query` step, and a plugin reads
+    /// below the agent's workspace, not the project folder the builder made: the file of the folder (the person's own
+    /// edits included) is copied to `config/markets.csv` of the workspace before the run. A failure is logged: the
+    /// query then stops with the plugin's own words about the missing file.
+    fn put_rates_in_workspace(&self, agent_id: &str, flow_yaml: &str) {
+        use crate::agent_builder::markets;
+        let Some(files) = self.agent_files.as_ref().filter(|_| markets::reads_file(flow_yaml)) else { return };
+        let copied = (|| -> AppResult<bool> {
+            let Some(folder) = crate::projects::built::project_folder(&self.db, agent_id)? else { return Ok(false) };
+            let source = folder.join(markets::PATH);
+            if !source.is_file() {
+                return Ok(false);
+            }
+            let target = files.agent_folder(agent_id)?.join(markets::PATH);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| AppError::Internal(error.to_string()))?;
+            }
+            std::fs::copy(&source, &target).map_err(|error| AppError::Internal(error.to_string()))?;
+            Ok(true)
+        })();
+        if let Err(error) = copied {
+            log::warn!("agent {agent_id}: the rates file could not be put in the run's folder: {error}");
+        }
     }
 
     /// The folder settings of the local-file plugins of an imported project that its `plugin_env`
