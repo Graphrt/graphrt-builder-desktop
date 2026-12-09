@@ -25,3 +25,10 @@ after_a_cut:
 tiers:
   repair: standard
   first_draft_of_a_change: standard   # owner decision (round 19): only the very first draft of a new agent is left to the router
+# How much the model is asked to reason before it writes a draft or a repair: low, medium or high. Empty (or
+# `default`): nothing is asked and the model's own default applies. It is one setting for every provider; each is
+# told in its own words (`reasoning_effort.rs`), and a provider or model without such a setting is not sent it.
+# Round 21: at the models' defaults the reasoning took 83 to 118 s before the first word of a repair, used up the
+# whole output limit twice, and the first draft's model had not answered at 120 s; `low` is measured in the round
+# after it. The environment variable GRAPHRT_BUILDER_REASONING_EFFORT, when set, is used instead of this line.
+reasoning_effort: low

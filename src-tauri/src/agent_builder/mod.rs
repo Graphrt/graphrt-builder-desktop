@@ -135,6 +135,7 @@ mod provider_choice;
 mod provider_choice_tests;
 mod qc_pack;
 mod question_topics;
+mod reasoning_effort;
 mod repair;
 mod reply_claims;
 mod reply_limits;
@@ -2154,6 +2155,8 @@ async fn ask_model_for(
                 reply_limits::limit_after_a_cut(&builder.choice)
             },
         );
+        // Every draft and repair asks for the same amount of reasoning, whoever the provider is.
+        let request = reasoning_effort::apply(request, &builder.choice);
         let mut watcher = live::DraftWatcher::new();
         let asked = request.max_tokens.unwrap_or(0);
         let fitted = reply_limits::is_repair(stage, &builder.choice);

@@ -61,6 +61,11 @@ async fn a_reply_that_stopped_at_the_limit_is_continued_not_written_again() {
     let requests = mock.requests();
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[0].max_tokens, Some(16000), "the first request holds back the price of 16,000 tokens only");
+    // The draft and the request for the rest both ask the router for the configured reasoning effort.
+    if std::env::var(super::super::reasoning_effort::ENV).is_err() {
+        assert_eq!(requests[0].extra["reasoning_effort"], "low");
+        assert_eq!(requests[1].extra["reasoning_effort"], "low");
+    }
     assert_eq!(requests[1].max_tokens, Some(32000), "after a cut the rest may be as long as the router allows");
     let second = &requests[1].messages;
     assert_eq!(second.len(), 4, "the request, what was written, and the ask for the rest");
