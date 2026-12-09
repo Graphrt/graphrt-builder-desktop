@@ -249,6 +249,29 @@ pub async fn export_agent_project(state: State<'_, AppState>, agent_id: String, 
     .await
 }
 
+/// "Check the agent with sample data", the plan: what a test written from this run would keep in the project folder
+/// (see `crate::projects::sample_check`). Changes nothing.
+#[crate::host::command]
+pub async fn plan_sample_check(
+    state: State<'_, AppState>,
+    run_id: String,
+) -> AppResult<crate::projects::sample_check::SamplePlan> {
+    let db = state.db.clone();
+    run_blocking(move || crate::projects::sample_check::plan(&db, &run_id)).await
+}
+
+/// "Check the agent with sample data": writes the test of a succeeded run into the agent's project folder. A copy of
+/// the person's data that is kept whole needs `consent`.
+#[crate::host::command]
+pub async fn write_sample_check(
+    state: State<'_, AppState>,
+    run_id: String,
+    consent: bool,
+) -> AppResult<crate::projects::sample_check::SampleWritten> {
+    let db = state.db.clone();
+    run_blocking(move || crate::projects::sample_check::write(&db, &run_id, consent)).await
+}
+
 /// Push to GitHub, status: whether this computer has a GitHub sign-in to push with, which
 /// accounts may get a new repository, and where this agent was pushed last. Graphrt Studio has
 /// its own command of this name (the team's GitHub connection, see `docs/push-to-github.md`).

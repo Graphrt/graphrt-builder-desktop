@@ -643,6 +643,22 @@ pub fn too_large_for_chat(db: &Database, agent: &Agent) -> Option<std::path::Pat
 }
 
 /// The record of `agent_id` when it is a built agent.
+/// The project folder of a built agent; `None` for an agent that is one document.
+///
+/// # Errors
+/// Storage errors.
+pub fn project_folder(db: &Database, agent_id: &str) -> AppResult<Option<std::path::PathBuf>> {
+    Ok(built_record(db, agent_id)?.map(|record| record.folder).filter(|folder| folder.is_dir()))
+}
+
+/// The workflow path of a built agent inside its folder (`workflows/<name>.yaml`).
+///
+/// # Errors
+/// Storage errors.
+pub fn main_workflow(db: &Database, agent_id: &str) -> AppResult<Option<String>> {
+    Ok(built_record(db, agent_id)?.map(|record| record.main))
+}
+
 fn built_record(db: &Database, agent_id: &str) -> AppResult<Option<ProjectRecord>> {
     Ok(store::load(db, agent_id)?.filter(|record| record.built))
 }

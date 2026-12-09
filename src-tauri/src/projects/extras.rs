@@ -52,24 +52,47 @@ fn forbids_semicolon(document: &Json) -> bool {
 
 /// The eval file of the agent: one test with its inputs and the assertions that hold for any report.
 fn eval_file(document: &Json, name: &str, main: &str) -> Option<String> {
+    eval_file_with(document, name, main, None)
+}
+
+/// [`eval_file`] with the values of an approved run for the inputs (`values`), a providers file that replays model
+/// answers from cassettes, and the test named after the run.
+pub(crate) fn eval_file_with(
+    document: &Json,
+    name: &str,
+    main: &str,
+    sample: Option<(&serde_json::Map<String, Json>, &str)>,
+) -> Option<String> {
     let start =
         document.pointer("/graph/nodes")?.as_array()?.iter().find(|node| node.get("type") == Some(&json!("start")))?;
-    let vars: serde_json::Map<String, Json> = start
+    let mut vars: serde_json::Map<String, Json> = start
         .get("variables")
         .and_then(Json::as_array)
         .into_iter()
         .flatten()
         .filter_map(|variable| Some((variable.get("variable")?.as_str()?.to_owned(), sample_value(variable))))
         .collect();
+    if let Some((values, _)) = sample {
+        for (key, value) in values {
+            if vars.contains_key(key) {
+                vars.insert(key.clone(), value.clone());
+            }
+        }
+    }
     let mut asserts = vec![json!({ "type": "latency", "threshold": 900_000, "weight": 0 })];
     if forbids_semicolon(document) {
         asserts.push(json!({ "type": "not-contains", "value": ";" }));
     }
-    let eval = json!({
+    let mut eval = json!({
         "description": format!("Run of {name} on sample files"),
         "workflow": format!("../{main}"),
         "tests": [{ "id": "sample-month", "vars": vars, "assert": asserts }],
     });
+    if let Some((_, providers)) = sample {
+        eval["description"] = json!(format!("Run of {name} on the sample data of an approved run"));
+        eval["providers"] = json!(providers);
+        eval["tests"][0]["id"] = json!("approved-run");
+    }
     serde_saphyr::to_string(&eval).ok()
 }
 
