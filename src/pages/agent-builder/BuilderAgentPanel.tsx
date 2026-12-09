@@ -16,6 +16,7 @@ import { BuilderStepCard } from './BuilderStepCard'
 import { testButtonLabel } from './testButtonLabel'
 import { AgentProjectCard } from '../import-project/AgentProjectCard'
 import { SourceTabContent } from './SourceTabContent'
+import { useAirgapped } from '@/hooks/useAirgapped'
 import { useCanChange } from '@/hooks/useCanChange'
 import { messages } from '@/i18n'
 import { withLocalizedLabels } from '@/i18n/localized'
@@ -93,6 +94,7 @@ const testPlayIcon = (
 function BuilderHeaderActions({ agentId, onTestBlocked, showTest, isOnline, testLabel }: { agentId: string; onTestBlocked?: () => void; showTest: boolean; isOnline: boolean; testLabel: string }) {
   const testClassNames = `${headerLinkBaseClassNames} bg-ink !text-inverse hover:bg-ink-2`
   const { canChange, reason } = useCanChange(agentId)
+  const airgapped = useAirgapped()
   return (
     <div className="flex flex-wrap justify-end gap-2">
       <Link to={agentPath('agentTests', agentId)} className={outlineHeaderLinkClassNames}>
@@ -106,9 +108,11 @@ function BuilderHeaderActions({ agentId, onTestBlocked, showTest, isOnline, test
           {messages().builder.schedule}
         </ChangeLink>
       )}
-      <ChangeLink to={agentPath('putOnline', agentId)} canChange={canChange} reason={reason}>
-        {getHost().kind === 'web' ? (isOnline ? messages().studio.publish.update : messages().studio.publish.menuLink) : isOnline ? messages().builder.whereItRuns : messages().builder.putItOnline}
-      </ChangeLink>
+      {!airgapped && (
+        <ChangeLink to={agentPath('putOnline', agentId)} canChange={canChange} reason={reason}>
+          {getHost().kind === 'web' ? (isOnline ? messages().studio.publish.update : messages().studio.publish.menuLink) : isOnline ? messages().builder.whereItRuns : messages().builder.putItOnline}
+        </ChangeLink>
+      )}
       {!showTest ? null : onTestBlocked ? (
         <>
           <button type="button" aria-describedby="test-needs-plugins" onClick={onTestBlocked} className={joinClassNames(testClassNames, 'cursor-pointer border-0')}>

@@ -79,6 +79,13 @@ describe('parseStudioSession', () => {
     })
   })
 
+  it('reads airgapped only when the server says true', () => {
+    expect(parseStudioSession({ signedIn: true, airgapped: true }).airgapped).toBe(true)
+    expect(parseStudioSession({ signedIn: true, airgapped: false }).airgapped).toBeUndefined()
+    expect(parseStudioSession({ signedIn: true, airgapped: 'yes' }).airgapped).toBeUndefined()
+    expect(parseStudioSession({ signedIn: true }).airgapped).toBeUndefined()
+  })
+
   it('refuses an answer without signedIn', () => {
     expect(() => parseStudioSession({ user: {} })).toThrow('unexpected')
     expect(() => parseStudioSession(null)).toThrow('unexpected')

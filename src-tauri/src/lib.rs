@@ -588,6 +588,10 @@ pub struct HostSetup<'h> {
     pub hooks: &'h dyn HostHooks,
     /// Graphrt Studio: publish to Lambda with the server's role (`None` in the app).
     pub deploy_server: Option<deploy::server::ServerDeploy>,
+    /// Graphrt Studio air-gapped: a folder that mirrors the plugin catalog, the plugin files and the
+    /// Node.js runtime (see [`plugins::download::MirrorDownloader`]). Plugins and the runtime are then
+    /// read from it and nothing is downloaded; the online plugin search is off. `None`: the internet.
+    pub plugin_mirror: Option<PathBuf>,
 }
 
 /// Opens storage, wires the run engine and scheduler, and returns the state every
@@ -602,7 +606,7 @@ pub struct HostSetup<'h> {
 /// @throws Box<dyn Error> - when the data folder or the database cannot be opened, or an
 ///         HTTP client cannot be built
 pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::error::Error>> {
-    let HostSetup { data_dir, credentials, events, hooks, deploy_server } = setup;
+    let HostSetup { data_dir, credentials, events, hooks, deploy_server, plugin_mirror } = setup;
     std::fs::create_dir_all(&data_dir)?;
     let db = Arc::new(open_database(&data_dir.join(DATABASE_FILE_NAME))?);
     match db.fail_interrupted_runs() {
@@ -684,29 +688,37 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
         node_runtime::NodeRuntime::new(data_dir.clone())
             // nodejs.org is pinned and the archive checked against a pinned SHA-256, so this
             // download accepts the addresses VPN / proxy apps answer with (see `for_pinned_source`).
-            .with_downloader(Arc::new(plugins::download::HttpsDownloader::for_pinned_source()?))
+            .with_downloader(match &plugin_mirror {
+                Some(mirror) => Arc::new(plugins::download::MirrorDownloader::new(mirror)),
+                None => Arc::new(plugins::download::HttpsDownloader::for_pinned_source()?),
+            })
             .with_event_sink(Arc::new(node_runtime::TauriNodeRuntimeEventSink::new(events.clone()))),
     );
     // The official catalog is signed and lists a sha256 for every file, so its GitHub hosts
     // accept the addresses VPN / proxy apps answer with (see `for_official_catalog`).
-    let catalog_downloader: Arc<dyn plugins::download::Downloader> =
-        Arc::new(plugins::download::HttpsDownloader::for_official_catalog()?);
-    let plugins = Arc::new(
-        plugins::PluginService::new(plugins::PluginServiceConfig {
-            app_data_dir: data_dir.clone(),
-            catalog_url: plugins::DEFAULT_CATALOG_URL.to_owned(),
-            db: db.clone(),
-            credentials: credentials.clone(),
-            node_runtime: node_runtime.clone(),
-            downloader: catalog_downloader,
-            events: Arc::new(notifications::producers::NotifyingPluginSink::new(
-                Arc::new(plugins::events::TauriPluginEventSink::new(events.clone())),
-                notifications.clone(),
-                db.clone(),
-            )),
-        })
-        .with_marketplace(plugins::DEFAULT_MARKETPLACE_URL),
-    );
+    let catalog_downloader: Arc<dyn plugins::download::Downloader> = match &plugin_mirror {
+        Some(mirror) => Arc::new(plugins::download::MirrorDownloader::new(mirror)),
+        None => Arc::new(plugins::download::HttpsDownloader::for_official_catalog()?),
+    };
+    let plugin_service = plugins::PluginService::new(plugins::PluginServiceConfig {
+        app_data_dir: data_dir.clone(),
+        catalog_url: plugins::DEFAULT_CATALOG_URL.to_owned(),
+        db: db.clone(),
+        credentials: credentials.clone(),
+        node_runtime: node_runtime.clone(),
+        downloader: catalog_downloader,
+        events: Arc::new(notifications::producers::NotifyingPluginSink::new(
+            Arc::new(plugins::events::TauriPluginEventSink::new(events.clone())),
+            notifications.clone(),
+            db.clone(),
+        )),
+    });
+    // From a mirror folder there is no online marketplace to search.
+    let plugins = Arc::new(if plugin_mirror.is_some() {
+        plugin_service
+    } else {
+        plugin_service.with_marketplace(plugins::DEFAULT_MARKETPLACE_URL)
+    });
     plugins.activate_installed();
     plugins.publish_search();
     // The person's choice about the marketplace plugin search, before the first build can ask.
@@ -864,6 +876,7 @@ fn initialize_app_state(app: &tauri::App) -> Result<AppState, Box<dyn std::error
         events: EventHandle::tauri(app.handle().clone()),
         hooks: &hooks,
         deploy_server: None,
+        plugin_mirror: None,
     })
 }
 

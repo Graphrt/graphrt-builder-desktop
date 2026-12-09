@@ -3,6 +3,7 @@ import { isBackendErrorWithCode } from '@/api/client'
 import { createAgentRelease, switchAgentRelease } from '@/api/quality'
 import type { QualityOverview, Release, ReleaseSwitchOutcome } from '@/api/qualityTypes'
 import { Badge, Button, Card, LinkButton } from '@/components/ui'
+import { useAirgapped } from '@/hooks/useAirgapped'
 import { formatDate } from '@/i18n/format'
 import { useT } from '@/i18n'
 import { describeError } from '@/lib/agentDisplay'
@@ -72,6 +73,7 @@ export function NewReleaseCard({ agentId, overview, isOnline, onReleased }: NewR
   const [isReleasing, setIsReleasing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [released, setReleased] = useState<Release | null>(null)
+  const airgapped = useAirgapped()
   const readiness = overview.readiness
   const blockText = describeReadiness(readiness, t)
   const canOverride = readiness.status === 'blocked' && readiness.canOverride
@@ -97,7 +99,7 @@ export function NewReleaseCard({ agentId, overview, isOnline, onReleased }: NewR
     return (
       <Card className="flex flex-col items-start gap-3 border-ok-soft bg-ok-tint p-5">
         <span className="text-[16px] font-semibold text-ok-strong">{t.release.released(released.number)}</span>
-        <LinkButton to={agentPath('putOnline', agentId)}>{isOnline ? t.release.updateOnline : t.release.putOnline}</LinkButton>
+        {!airgapped && <LinkButton to={agentPath('putOnline', agentId)}>{isOnline ? t.release.updateOnline : t.release.putOnline}</LinkButton>}
       </Card>
     )
   }

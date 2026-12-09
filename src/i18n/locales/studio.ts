@@ -114,6 +114,10 @@ export const studio = defineMessages(
       restore: 'Restore',
       viewerVersions: 'Only the owner or an operator can restore a version.',
     },
+    airgapped: {
+      publish: 'This Studio has no internet connection, so agents cannot be put online here. Use them in Studio.',
+      connectors: 'This Studio has no internet connection, so sources that sign in to Google, Notion or SharePoint are not available.',
+    },
     // en:end
   },
   {
@@ -227,6 +231,10 @@ export const studio = defineMessages(
       versions: 'Versi',
       restore: 'Kembalikan',
       viewerVersions: 'Cuma owner atau operator yang bisa mengembalikan versi.',
+    },
+    airgapped: {
+      publish: 'Studio ini tidak tersambung ke internet, jadi agent tidak bisa diterbitkan online dari sini. Pakai agent langsung di Studio.',
+      connectors: 'Studio ini tidak tersambung ke internet, jadi sumber yang masuk lewat Google, Notion, atau SharePoint tidak tersedia.',
     },
     // id:end
   },

@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Added
+
+- Graphrt Studio without the internet (self-host, air-gapped): the page hides what needs it (Put it online, sources that sign in to Google, Notion or SharePoint) and says why in one line, and plugins and the plugin runtime can be read from an offline folder instead of GitHub and nodejs.org.
+
 ## [0.4.6] - 2026-12-09
 
 The app and Put it online run graphrt 0.12.1 (unchanged).
