@@ -87,6 +87,29 @@ pub(super) fn map_of(family: &Family, items: &str) -> Json {
     })
 }
 
+/// The sentence of the slide of each country that holds its table (`CRM converted 486 customers ... in sales.`): last
+/// month's text stayed there, because only the slide with the labelled paragraphs was filled. It is found by its first
+/// words (the slide has no other text but the title and the footer) and filled with the entry of the country.
+pub(super) fn insight_rule(deck: &DeckFacts, family: &Family, items: &str) -> Option<Json> {
+    let code = family.codes.first()?;
+    let title = family.title.replace("{{code}}", code);
+    let slide =
+        deck.slides.iter().find(|slide| slide.title.as_deref() == Some(title.as_str()) && !slide.tables.is_empty())?;
+    let sentence = slide
+        .texts
+        .iter()
+        .find(|text| text.as_str() != title && !text.starts_with('\u{a9}') && text.split_whitespace().count() >= 6)?;
+    let start: Vec<&str> = sentence.split_whitespace().take(2).collect();
+    Some(json!({
+        "name": "sentence of each country",
+        "for_each": items,
+        "label": "{{title}}",
+        "match": { "title": family.title, "has_table": true },
+        "required": false,
+        "shapes": [{ "find": { "starts_with": start.join(" ") }, "text": "{{status}}" }]
+    }))
+}
+
 fn code_sentence(codes: &[String], language: Language) -> String {
     let list = codes.join(", ");
     match language {
@@ -302,6 +325,12 @@ pub(super) fn add_narrative_map(flow_yaml: String, files: &[ExampleFileInfo], la
             },
         };
         let mut map = map_of(&family, &items);
+        if let (Some(rule), Some(slides)) = (
+            deck.deck_facts.as_ref().and_then(|facts| insight_rule(facts, &family, &items)),
+            map.get_mut("slides").and_then(Json::as_array_mut),
+        ) {
+            slides.push(rule);
+        }
         if let (Some(key), Some(facts)) = (period_value(step, nodes), deck.deck_facts.as_ref()) {
             let rules = period_rules(facts, &key);
             if let Some(slides) = map.get_mut("slides").and_then(Json::as_array_mut) {

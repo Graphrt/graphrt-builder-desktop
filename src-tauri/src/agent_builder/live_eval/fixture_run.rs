@@ -200,7 +200,15 @@ async fn the_apps_rules_for_the_deck_are_merged_with_the_models_map_and_the_run_
         .collect();
     // The month of the title slide and the figures of the CRM table of slide 2 (the data this agent has) are filled.
     assert!(!unchanged.iter().any(|flag| flag.starts_with("slide 1:")), "the month is filled: {unchanged:?}");
-    assert!(!unchanged.iter().any(|flag| flag.contains("\"CRM Table\"")), "the CRM table is filled: {unchanged:?}");
+    assert!(
+        !unchanged.iter().any(|flag| flag.starts_with("slide 2:") && flag.contains("\"CRM Table\"")),
+        "the CRM table is filled: {unchanged:?}"
+    );
+    // The sentence of the country's slide (`CRM converted 486 customers ...`) is the narrative's now, not last month's.
+    assert!(
+        !unchanged.iter().any(|flag| flag.starts_with("slide 2:") && flag.contains("\"Insight\"")),
+        "the sentence of slide 2 is filled: {unchanged:?}"
+    );
     // The tables of New vs Existing and Uplift are filled from their sheets (round 22: both were left as last month's).
     assert!(!unchanged.iter().any(|flag| flag.contains("\"New vs Existing\"")), "New vs Existing: {unchanged:?}");
     assert!(
