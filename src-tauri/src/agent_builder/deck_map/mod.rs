@@ -398,7 +398,12 @@ pub(super) fn map_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Option<
     for step in nodes.iter().filter(|node| is_fill(node)) {
         let id = step.get("id").and_then(Json::as_str).unwrap_or("?");
         // A map that is a list (a model wrote the rules of one slide as the whole map, round 20) is no map.
-        if step.get("map").is_some_and(Json::is_array) {
+        // The same list written as text (`map: '[{"find": ...}]'`, round 23): the run stopped at the step with "No file at".
+        let list_as_text = step
+            .get("map")
+            .and_then(Json::as_str)
+            .is_some_and(|text| serde_json::from_str::<Json>(text.trim()).is_ok_and(|parsed| parsed.is_array()));
+        if step.get("map").is_some_and(Json::is_array) || list_as_text {
             problems.push(format!(
                 "the map of step `{id}` is a list: a template map is a mapping with `version: 1` and `slides:`, where \
                  each slide has a `match` (`index`, `title`, `contains`) and `shapes` or `tables`; each shape has a \

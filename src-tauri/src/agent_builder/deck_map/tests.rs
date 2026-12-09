@@ -181,3 +181,14 @@ fn a_map_that_reaches_nothing_is_sent_back() {
 
     assert!(problem.contains("reaches no table row, box or paragraph"), "{problem}");
 }
+
+/// Round 23: the model wrote the rules as a list and the document keeps the map as text: `map: '[{"find": ...}]'`.
+#[test]
+fn a_list_written_as_text_is_no_map_either() {
+    let text = serde_json::json!(r#"[{"find":{"starts_with":"Month"},"text":"{{month}}"}]"#);
+    let problem = map_problem(&flow_with(&text, VALUES), &attached()).unwrap();
+    assert!(problem.contains("is a list") && problem.contains("`version: 1` and `slides:`"), "{problem}");
+    // A map that is a file path, and text that is not a list, are not judged.
+    assert_eq!(map_problem(&flow_with(&serde_json::json!("deck-maps/fill.yaml"), VALUES), &attached()), None);
+    assert_eq!(map_problem(&flow_with(&serde_json::json!("[not json"), VALUES), &attached()), None);
+}
