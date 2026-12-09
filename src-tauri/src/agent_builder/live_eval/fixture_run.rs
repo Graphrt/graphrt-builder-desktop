@@ -34,6 +34,8 @@ const AGENT_ROUND23B: &str = include_str!("../round23_fixtures/p2-agent.yaml");
 /// The final document of round 23's p1 (Indonesian, one turn) with the repair the build asks for now: the `params` its
 /// queries read (it had none), rates in the setting `FX_RATES_TO_USD`.
 const AGENT_ROUND23_P1: &str = include_str!("../round23_fixtures/p1-agent.yaml");
+/// Round 24's p2 as the builder wrote it (its rule calls `.split`, the engine has no such method).
+const AGENT_ROUND24: &str = include_str!("../round24_fixtures/p2-agent.yaml");
 const AGENT_ROUND21: &str = include_str!("../round21_fixtures/p2-agent.yaml");
 
 #[derive(Debug)]
@@ -473,6 +475,135 @@ async fn the_agent_of_round_23_p1_runs_to_a_filled_deck_with_its_params() {
     let out = tempfile::tempdir().unwrap();
     let (_, outcome) = run_report(&db, &runs, &rig.service, &agent, inputs, &data, out.path()).await.unwrap();
     eprintln!("R23P1-RUN status {} error {:?}", outcome.status, outcome.error);
+    assert_eq!(outcome.status, "succeeded", "{:?} {:?}", outcome.error, outcome.questions);
+    assert!(outcome.outputs["deck"].to_string().contains(".pptx"), "{}", outcome.outputs);
+    crate::plugins::active::publish(None);
+}
+
+/// The round 24 agent through the builder again, as the fixture path allows it: the builder's reply is the document
+/// of round 24 (a scripted model, no cost), the build runs the draft on the five example files with a made-up model
+/// (the trial run), the rule that calls `.split` goes back and the second reply (the rule written with a filter) is
+/// kept; then the agent runs to the deck. Needs the dataset, the plugins on this computer and node.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_round_24_agent_is_repaired_by_the_build_and_runs_to_the_deck() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let plugins = ["duckdb", "excel-csv", "local-files", "pptx-template"];
+    let (Some(data), true) =
+        (data_dir_if_set(), plugins.iter().all(|name| plugin_folder(name).join("graphrt-plugin.json").is_file()))
+    else {
+        eprintln!("the dataset or a plugin of the agent is not on this computer: skipped");
+        return;
+    };
+    if std::process::Command::new("node").arg("--version").output().is_err() {
+        eprintln!("node is not installed here: skipped");
+        return;
+    }
+    let rig = crate::plugins::tests::Fixture::new();
+    for name in plugins {
+        rig.service.link_project_plugin(&plugin_folder(name)).await.unwrap();
+    }
+    rig.service.activate();
+    crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::report_catalog())));
+    let paths: Vec<String> = [
+        "template-detail-report.xlsx",
+        "monthly-segment-campaign.xlsx",
+        "raw-transactions.csv",
+        "sku-2026-10.parquet",
+        "aurora-mbr-2026-09.pptx",
+    ]
+    .iter()
+    .map(|name| data.join(name).display().to_string())
+    .collect();
+    let fixed = AGENT_ROUND24.replace(
+        "facts.countries is none or facts.countries | length < (countries.split(',') |\n        length)",
+        "facts.countries is none or facts.countries | length < 1",
+    );
+    assert_ne!(fixed, AGENT_ROUND24, "the rule of round 24 is rewritten");
+    // The model's map is the path of a file that does not exist: the build asks for a map written in the document (the
+    // app then writes the deck's rules into it).
+    let fixed = fixed.replace("    map: deck-maps/map.yaml\n", "");
+    assert!(!fixed.contains("deck-maps/map.yaml"), "the map path is taken out");
+    // The rates file has no rate yet when the build tries it: its column is text, read as a number with TRY_CAST.
+    let fixed = fixed.replace("m.rate_to_usd", "TRY_CAST(m.rate_to_usd AS DOUBLE)");
+    let reply = |document: &str| {
+        format!("This builds the monthly CRM report.\nAgent name: CRM report\n```yaml\n{document}```\n")
+    };
+    let mock = Arc::new(MockModel::new(vec![
+        MockModel::text(&reply(AGENT_ROUND24)),
+        MockModel::text(&reply(&fixed)),
+        MockModel::text(&reply(&fixed)),
+        MockModel::text(&reply(&fixed)),
+    ]));
+    let builder = super::super::BuilderModel {
+        model: mock.clone(),
+        choice: super::super::ModelChoice {
+            provider: crate::credentials::ModelProvider::Anthropic,
+            name: "claude-haiku-4-5".into(),
+        },
+        available_providers: vec!["anthropic".into()],
+    };
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let request = super::super::BuildRequest {
+        description: "A monthly CRM report per country from my Excel files and transactions".into(),
+        kind: Some(AgentKind::Task),
+        example_files: paths.clone(),
+        ..Default::default()
+    };
+    let request_paths = paths;
+    let started = std::time::Instant::now();
+    let built = super::super::build_agent_with_model(&db, &builder, request, &|_| {}).await;
+    eprintln!("R24-BUILD seconds {:.1} model calls {}", started.elapsed().as_secs_f64(), mock.requests().len());
+    for (n, request) in mock.requests().iter().enumerate().skip(1) {
+        eprintln!("R24-REPAIR {n}: {}", request.messages.last().unwrap().text().chars().take(500).collect::<String>());
+    }
+    let agent = built.unwrap();
+    // What the trial run alone costs on these files: the time of one `check` of the kept document.
+    let attached = super::super::file_structure::attached_files_note(&request_paths).await.unwrap().unwrap();
+    let trial_started = std::time::Instant::now();
+    let trial = super::super::dry_run::check(
+        &agent.flow_yaml,
+        &attached.files,
+        super::super::dry_run::Samples { db: &db, paths: &request_paths },
+        super::super::language::Language::English,
+    )
+    .await;
+    eprintln!("R24-TRIAL seconds {:.1} outcome {trial:?}", trial_started.elapsed().as_secs_f64());
+    crate::plugins::active::publish_catalog(None);
+    assert!(mock.requests().len() >= 2, "the first reply was sent back");
+    assert!(!agent.flow_yaml.contains("countries.split("), "the repaired rule is kept");
+
+    // The repaired agent runs to the deck (a scripted model for the narrative, the rates the person gave).
+    let credentials = Arc::new(CredentialStore::in_memory());
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, "sk-test").unwrap();
+    // The model step is served by the scripted model, as `openai`.
+    let flow = {
+        let mut document: serde_json::Value = serde_saphyr::from_str(&agent.flow_yaml).unwrap();
+        for node in document.pointer_mut("/graph/nodes").and_then(|nodes| nodes.as_array_mut()).unwrap() {
+            if node["type"] == "llm" {
+                node["model"] = serde_json::json!({ "provider": "openai", "name": "gpt-4o-mini" });
+            }
+        }
+        serde_saphyr::to_string(&document).unwrap()
+    };
+    db.update_agent_flow(&agent.id, &flow, "trial").unwrap();
+    // The narrative answers as the trial's made-up model does: an answer of the shape the step asks for.
+    let model = Arc::new(super::super::dry_run::model::SyntheticModel);
+    let files = tempfile::tempdir().unwrap();
+    let app_data = tempfile::tempdir().unwrap();
+    let agent = db.get_agent(&agent.id).unwrap();
+    let rates =
+        "country,currency,rate_to_usd\nID,IDR,0.000061\nPH,PHP,0.017\nMY,MYR,0.21\nSG,SGD,0.75\nVN,VND,0.00004\n";
+    crate::projects::built::save_markets(&db, &agent.id, rates).unwrap();
+    crate::projects::built::attach(&db, app_data.path(), &agent).unwrap();
+    let runs = RunManager::new(db.clone(), credentials, Arc::new(Quiet))
+        .with_model_registry_source(Arc::new(Scripted(model)))
+        .with_agent_files(Arc::new(AgentFiles::new(files.path())));
+    let mut inputs = report_inputs(&agent.flow_yaml, &data);
+    inputs["countries"] = serde_json::json!("ID, PH, MY, SG, VN");
+    inputs["brands"] = serde_json::json!("AuroraRun.id, AuroraRun.ph, AuroraRun.my, AuroraRun.sg, AuroraRun.vn");
+    let out = tempfile::tempdir().unwrap();
+    let (_, outcome) = run_report(&db, &runs, &rig.service, &agent, inputs, &data, out.path()).await.unwrap();
+    eprintln!("R24-RUN status {} error {:?}", outcome.status, outcome.error);
     assert_eq!(outcome.status, "succeeded", "{:?} {:?}", outcome.error, outcome.questions);
     assert!(outcome.outputs["deck"].to_string().contains(".pptx"), "{}", outcome.outputs);
     crate::plugins::active::publish(None);
