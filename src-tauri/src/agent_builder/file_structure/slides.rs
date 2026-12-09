@@ -71,8 +71,11 @@ fn cut(text: &str, chars: usize) -> String {
 
 impl TableFacts {
     /// The column whose body cells are the row names (`Total`, `Email`): the first of the first
-    /// three whose cells below the header are mostly words, not numbers.
+    /// three whose cells below the header are mostly words, not numbers, and that has a name in most rows. A column
+    /// that names the block once (`AuroraRun.id` on the first row of a New vs Existing table, blank below) is not
+    /// the row names: round 22 took it for them and mapped one row of three.
     pub fn label_column(&self) -> Option<usize> {
+        let body_rows = self.cells.len().saturating_sub(1);
         (0..3).find(|column| {
             let body: Vec<&str> = self
                 .cells
@@ -83,6 +86,7 @@ impl TableFacts {
                 .filter(|cell| !cell.is_empty())
                 .collect();
             !body.is_empty()
+                && body.len() * 2 > body_rows
                 && body.iter().filter(|cell| cell.chars().any(char::is_alphabetic)).count() * 2 > body.len()
         })
     }
@@ -503,5 +507,32 @@ fn collect_marks(paragraph: &str, marks: &mut Vec<String>) {
             }
         }
         rest = &after[end + 2..];
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::TableFacts;
+
+    fn table(rows: &[&[&str]]) -> TableFacts {
+        TableFacts { cells: rows.iter().map(|row| row.iter().map(|cell| (*cell).to_owned()).collect()).collect() }
+    }
+
+    #[test]
+    fn a_column_that_names_the_block_once_is_not_the_row_names() {
+        // The New vs Existing table: the block's name is on the first row only, the row names are in the second column.
+        let new_vs_existing = table(&[
+            &["DF", "Type", "Total customer", "Total Converted", "%Converted Proportion"],
+            &["AuroraRun.id", "Total Customer", "2,676", "486", ""],
+            &["", "New Purchases", "1,077", "186", "38.27%"],
+            &["", "Existing Purchases", "1,599", "300", "61.73%"],
+        ]);
+        assert_eq!(new_vs_existing.label_column(), Some(1));
+        assert_eq!(new_vs_existing.row_labels(), ["Total Customer", "New Purchases", "Existing Purchases"]);
+        // A table whose first column holds the names is read as before; so is one whose first column is a number.
+        let crm = table(&[&["No", "Concept", "Open Rate"], &["1", "Total", "46%"], &["2", "Email", "46%"]]);
+        assert_eq!(crm.label_column(), Some(1));
+        let plain = table(&[&["Concept", "Open Rate"], &["Total", "46%"], &["Email", "44%"]]);
+        assert_eq!(plain.label_column(), Some(0));
     }
 }

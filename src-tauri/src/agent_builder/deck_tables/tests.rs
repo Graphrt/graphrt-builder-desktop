@@ -137,3 +137,21 @@ fn a_revision_keeps_the_table_rule_and_the_narrative_map_does_not_overwrite_it()
     let again = super::super::deck_narrative_map::add_narrative_map(flow.clone(), &files(), Language::English);
     assert_eq!(again, flow);
 }
+
+/// Round 22: the sheet `Uplift` has a header whose first word is `No` (read as a yes or no), so no header was found and
+/// the app never read its blocks; and the deck's `New vs Existing` table names the block in its first column, so its
+/// row names were taken from the wrong column. Needs the synthetic dataset of the measures.
+#[tokio::test]
+async fn the_sheets_and_tables_of_new_vs_existing_and_uplift_are_found() {
+    let Ok(dir) = std::env::var("GRAPHRT_REPORT_DATA") else { return };
+    let paths: Vec<String> =
+        ["template-detail-report.xlsx", "aurora-mbr-2026-09.pptx"].iter().map(|name| format!("{dir}/{name}")).collect();
+    let attached = super::super::file_structure::attached_files_note(&paths).await.unwrap().unwrap();
+    let workbook = &attached.files[0];
+    let sheets: Vec<&str> = workbook.extract_sheets.iter().map(|sheet| sheet.sheet.as_str()).collect();
+    assert_eq!(sheets, ["summary not welcom", "New Vs Existing", "Uplift"], "{:?}", workbook.extract_sheets);
+    let deck = attached.files[1].deck_facts.as_ref().unwrap();
+    let slide = deck.slides.iter().find(|slide| slide.tables.len() == 3).unwrap();
+    assert_eq!(slide.tables[1].row_labels(), ["Total Customer", "New Purchases", "Existing Purchases"]);
+    assert_eq!(slide.tables[2].row_labels().len(), 7);
+}

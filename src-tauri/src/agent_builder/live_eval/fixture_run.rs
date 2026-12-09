@@ -195,6 +195,12 @@ async fn the_apps_rules_for_the_deck_are_merged_with_the_models_map_and_the_run_
     // The month of the title slide and the figures of the CRM table of slide 2 (the data this agent has) are filled.
     assert!(!unchanged.iter().any(|flag| flag.starts_with("slide 1:")), "the month is filled: {unchanged:?}");
     assert!(!unchanged.iter().any(|flag| flag.contains("\"CRM Table\"")), "the CRM table is filled: {unchanged:?}");
+    // The tables of New vs Existing and Uplift are filled from their sheets (round 22: both were left as last month's).
+    assert!(!unchanged.iter().any(|flag| flag.contains("\"New vs Existing\"")), "New vs Existing: {unchanged:?}");
+    assert!(
+        !unchanged.iter().any(|flag| flag.starts_with("slide 2:") && flag.contains("218359.08")),
+        "the Total Sales row of Uplift is filled: {unchanged:?}"
+    );
     // The number format of a cell is the template cell's: read from the deck the run made.
     let deck_path = outcome.outputs["deck"].as_str().unwrap_or_default().to_owned();
     let archive = std::fs::File::open(&deck_path).unwrap();
@@ -208,7 +214,7 @@ async fn the_apps_rules_for_the_deck_are_merged_with_the_models_map_and_the_run_
     let texts: Vec<&str> = cells.split("<a:t>").skip(1).filter_map(|part| part.split("</a:t>").next()).collect();
     eprintln!("SLIDE2-TEXTS {texts:?}");
     assert!(texts.iter().any(|text| text.ends_with('%') || text.contains(',') || text.starts_with("USD")), "{texts:?}");
-    eprintln!("MERGED-UNCHANGED {} {:?}", unchanged.len(), &unchanged[..unchanged.len().min(4)]);
+    eprintln!("MERGED-UNCHANGED {} {:?}", unchanged.len(), &unchanged[..unchanged.len().min(60)]);
     crate::plugins::active::publish(None);
 }
 
