@@ -2,9 +2,11 @@ import { callBackend, hasRealBackend } from './client'
 import { respondWith } from './sampleBackend/sampleResponse'
 
 /**
- * Publish as API in Graphrt Studio: where the team's agents go (AWS Lambda in the team's
- * region) and whether the signed-in person may publish. The builder server answers
- * `studio_publish_info`; the deploy itself is the desktop's `deploy_agent` with provider `aws`.
+ * Publish as API in Graphrt Studio: where the team's agents go and whether the signed-in person may
+ * publish. There are two places: AWS Lambda in the team's region (`provider: 'aws'`, wakes when
+ * called, 15 minutes at most) and Fly.io in the team's own account (`alwaysOn`, keeps running, for
+ * Telegram and Slack and long jobs). The builder server answers `studio_publish_info`; the deploy
+ * itself is the desktop's `deploy_agent` with provider `aws` or `fly`.
  */
 export interface StudioPublishInfo {
   /** The team of this Studio (`insignia`), the prefix of every published name. */
@@ -27,6 +29,36 @@ export interface StudioPublishInfo {
   maxRequestSeconds: number
   /** The signed-in person may publish (operator or owner of the team). */
   canPublish: boolean
+  /** The second place: a copy that keeps running, in the team's own Fly.io account. */
+  alwaysOn: AlwaysOnInfo
+}
+
+/** What the wizard needs to offer the always-on place. */
+export interface AlwaysOnInfo {
+  /** The server can put agents there (the graphrt tools can). */
+  available: boolean
+  /** The team saved a Fly.io access key. */
+  connected: boolean
+  /** The Fly.io organization agents are made in; null: the personal one. */
+  org: string | null
+  /** The signed-in person may save or replace the access key (the owner of the team). */
+  canConnect: boolean
+}
+
+/** Where an agent is published: `on_demand` is AWS Lambda, `always_on` is Fly.io. */
+export type StudioPlace = 'on_demand' | 'always_on'
+
+/** Which chat apps have their tokens saved for a chatbot (the tokens never come back). */
+export interface ChatAppsStatus {
+  telegram: boolean
+  slack: boolean
+}
+
+/** The tokens the wizard sends; any of them. Slack takes its two together. */
+export interface ChatAppsInput {
+  telegramToken?: string
+  slackBotToken?: string
+  slackAppToken?: string
 }
 
 /** The region every Studio API runs in (owner's decision: Singapore). */
@@ -42,6 +74,7 @@ const sampleInfo = (agentId: string | undefined): StudioPublishInfo => ({
   runsKept: 30,
   maxRequestSeconds: 900,
   canPublish: true,
+  alwaysOn: { available: true, connected: false, org: null, canConnect: true },
 })
 
 function readString(value: unknown): string | null {
@@ -78,11 +111,73 @@ export function parseStudioPublishInfo(body: unknown): StudioPublishInfo {
     runsKept: readRunsKept(record.runsKept),
     maxRequestSeconds: readNumber(record.maxRequestSeconds, 900),
     canPublish: record.canPublish === true,
+    alwaysOn: parseAlwaysOn(record.alwaysOn),
   }
+}
+
+/** The always-on part of the answer; a server that does not know it offers no second place. */
+function parseAlwaysOn(value: unknown): AlwaysOnInfo {
+  const record = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
+  return { available: record.available === true, connected: record.connected === true, org: readString(record.org), canConnect: record.canConnect === true }
 }
 
 /** Where `agentId` would be published and whether the signed-in person may do it. */
 export async function getStudioPublishInfo(agentId?: string): Promise<StudioPublishInfo> {
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return respondWith(() => sampleInfo(agentId))
   return parseStudioPublishInfo(await callBackend<unknown>('studio_publish_info', agentId ? { agentId } : {}))
+}
+
+let sampleFlyConnected = false
+let sampleChatApps: ChatAppsStatus = { telegram: false, slack: false }
+
+/** Saves the team's Fly.io access key (the owner only); the server checks it with Fly.io. */
+export async function connectFlyAccount(accessToken: string, org: string): Promise<void> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) {
+    sampleFlyConnected = accessToken.trim().length > 0
+    return respondWith(() => undefined)
+  }
+  await callBackend<unknown>('connect_fly_account', { accessToken, org: org.trim() || null })
+}
+
+/** Whether the sample Fly.io account is connected (tests and the sample backend). */
+export function sampleFlyAccountConnected(): boolean {
+  return sampleFlyConnected
+}
+
+export function resetSampleStudioPublish(): void {
+  sampleFlyConnected = false
+  sampleChatApps = { telegram: false, slack: false }
+}
+
+function parseChatApps(body: unknown): ChatAppsStatus {
+  const record = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {}
+  return { telegram: record.telegram === true, slack: record.slack === true }
+}
+
+/** Which chat apps have their tokens saved for the chatbot. */
+export async function getOnlineChatApps(agentId: string): Promise<ChatAppsStatus> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return respondWith(() => sampleChatApps)
+  return parseChatApps(await callBackend<unknown>('get_online_chat_apps', { agentId }))
+}
+
+/**
+ * Saves tokens for the chatbot's online copy.
+ *
+ * @throws BackendError - `invalid_input` with a plain sentence for a token that cannot be one
+ */
+export async function saveOnlineChatApps(agentId: string, input: ChatAppsInput): Promise<ChatAppsStatus> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) {
+    sampleChatApps = { telegram: sampleChatApps.telegram || Boolean(input.telegramToken), slack: sampleChatApps.slack || Boolean(input.slackBotToken && input.slackAppToken) }
+    return respondWith(() => sampleChatApps)
+  }
+  return parseChatApps(await callBackend<unknown>('save_online_chat_apps', { agentId, input }))
+}
+
+/** Forgets the saved tokens of one chat app of the chatbot. */
+export async function forgetOnlineChatApp(agentId: string, app: 'telegram' | 'slack'): Promise<ChatAppsStatus> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) {
+    sampleChatApps = { ...sampleChatApps, [app]: false }
+    return respondWith(() => sampleChatApps)
+  }
+  return parseChatApps(await callBackend<unknown>('forget_online_chat_app', { agentId, app }))
 }

@@ -54,10 +54,20 @@ pub struct KeyToCopyView {
 impl KeyToCopy {
     /// A channel credential the online copy reads as `env_name` (WhatsApp Business).
     pub fn channel_secret(env_name: &str, credential_name: &str) -> Self {
+        Self::named_channel_secret(
+            env_name,
+            credential_name,
+            "WhatsApp Business",
+            "So it can answer customers on WhatsApp",
+        )
+    }
+
+    /// A channel credential of another app (Telegram, Slack), listed under its own name.
+    pub fn named_channel_secret(env_name: &str, credential_name: &str, friendly_name: &str, purpose: &str) -> Self {
         Self {
             env_name: env_name.to_owned(),
-            friendly_name: "WhatsApp Business".to_owned(),
-            purpose: "So it can answer customers on WhatsApp".to_owned(),
+            friendly_name: friendly_name.to_owned(),
+            purpose: purpose.to_owned(),
             source: KeySource::ChannelSecret(credential_name.to_owned()),
             is_saved: true,
         }

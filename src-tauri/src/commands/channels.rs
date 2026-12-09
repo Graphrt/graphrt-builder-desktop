@@ -8,6 +8,7 @@
 
 use crate::host::State;
 
+use crate::conversations::channels::chat_apps_online::{self, ChatAppsInput, ChatAppsStatus};
 use crate::conversations::channels::slack::{SlackAppRecord, SlackConnection, SlackTokens};
 use crate::conversations::channels::teams_online::{TeamsBotInput, TeamsSetup};
 use crate::conversations::channels::telegram::{TelegramConnection, TelegramTokenCheck};
@@ -132,4 +133,26 @@ pub async fn save_teams_bot(state: State<'_, AppState>, agent_id: String, input:
 #[crate::host::command]
 pub fn forget_teams_bot(state: State<'_, AppState>, agent_id: String) -> AppResult<()> {
     state.teams_online.forget(&agent_id)
+}
+
+/// Which of Telegram and Slack have their tokens saved for the chatbot (never the tokens).
+#[crate::host::command]
+pub fn get_online_chat_apps(state: State<'_, AppState>, agent_id: String) -> AppResult<ChatAppsStatus> {
+    chat_apps_online::status(&state.credentials, &agent_id)
+}
+
+/// Saves the Telegram bot token and the Slack bot and app tokens the chatbot's online copy answers with.
+#[crate::host::command]
+pub fn save_online_chat_apps(
+    state: State<'_, AppState>,
+    agent_id: String,
+    input: ChatAppsInput,
+) -> AppResult<ChatAppsStatus> {
+    chat_apps_online::save(&state.credentials, &agent_id, &input)
+}
+
+/// Forgets the saved tokens of one app (`telegram` or `slack`) of the chatbot.
+#[crate::host::command]
+pub fn forget_online_chat_app(state: State<'_, AppState>, agent_id: String, app: String) -> AppResult<ChatAppsStatus> {
+    chat_apps_online::forget(&state.credentials, &agent_id, &app)
 }

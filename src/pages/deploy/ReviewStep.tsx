@@ -132,7 +132,7 @@ const awsModes: DeployMode[] = ['scale_to_zero']
 
 /** The choices without what needs a store (AWS Lambda before it has one). */
 function withoutStoreFeatures(features: OnlineFeatures): OnlineFeatures {
-  return { ...features, phone: false, notifications: false, notifyEmail: null, whatsapp: false, teams: false }
+  return { ...features, phone: false, notifications: false, notifyEmail: null, whatsapp: false, teams: false, telegram: false, slack: false }
 }
 
 /**
