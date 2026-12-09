@@ -329,6 +329,26 @@ fn skipped_sentence(reason: &str, language: Language) -> String {
     }
 }
 
+/// `explanation` without the sentence that says the SQL steps were not tried, when an earlier reply of the chat said
+/// the same already (round 19: "duckdb, excel-csv are not installed yet" came back in every one of five turns).
+pub(super) fn without_repeated_skip(explanation: &str, earlier_replies: &[String], language: Language) -> String {
+    let prefix = skipped_sentence("", language);
+    let prefix = prefix.trim_end_matches('.');
+    let Some(start) = explanation.find(prefix) else { return explanation.to_owned() };
+    let end = explanation[start..].find(". ").map_or(explanation.len(), |at| start + at + 1);
+    let sentence = explanation[start..end].trim_end_matches('\n');
+    if !earlier_replies.iter().any(|reply| reply.contains(sentence)) {
+        return explanation.to_owned();
+    }
+    let rest = explanation[end..].trim_start();
+    let head = explanation[..start].trim_end();
+    if head.is_empty() || rest.is_empty() {
+        format!("{head}{rest}")
+    } else {
+        format!("{head} {rest}")
+    }
+}
+
 /// The sentence for the person when a SQL step still failed on the example files after the
 /// repair rounds.
 pub(super) fn unresolved_sentence(problem: &str, language: Language) -> String {

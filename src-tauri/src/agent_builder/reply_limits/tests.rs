@@ -226,3 +226,30 @@ async fn the_router_gets_the_pin_and_the_fitting_on_a_repair_and_neither_on_the_
     assert_eq!(headers(1), (Some("standard".into()), Some("balance".into())), "a repair");
     assert_eq!(headers(2), (None, None), "the next first draft is free again");
 }
+
+#[test]
+fn the_tier_a_call_is_pinned_to_comes_from_the_yaml_and_a_new_agents_first_draft_is_never_pinned() {
+    use super::super::BuildStage::{Drafting, Repairing};
+    let credit = choice(ModelProvider::Graphrt);
+    assert_eq!(pinned_tier(Repairing, false, &credit), Some("standard"));
+    assert_eq!(pinned_tier(Repairing, true, &credit), Some("standard"));
+    assert_eq!(pinned_tier(Drafting, false, &credit), None, "a first draft is the router's to score");
+    assert_eq!(
+        pinned_tier(Drafting, true, &credit),
+        Some("standard"),
+        "the owner's decision: the first draft of a change to an agent is pinned, only a new agent's is not"
+    );
+    assert_eq!(pinned_tier(Repairing, false, &choice(ModelProvider::Openai)), None, "only the router knows the header");
+
+    // The one place to change it (`reply_limits.yaml`): a tier for the first draft of a change, or none.
+    let owner = "default: 8192\nproviders: {}\ntiers:\n  repair: standard\n  first_draft_of_a_change: standard\n";
+    let parsed: Limits = serde_saphyr::from_str(owner).unwrap();
+    assert_eq!(parsed.tiers.first_draft_of_a_change, "standard");
+    let default: Limits = serde_saphyr::from_str(super::LIMITS).unwrap();
+    assert_eq!(default.tiers.first_draft_of_a_change, "standard");
+    let open: Limits = serde_saphyr::from_str(
+        "default: 8192\nproviders: {}\ntiers:\n  repair: standard\n  first_draft_of_a_change: \"\"\n",
+    )
+    .unwrap();
+    assert!(open.tiers.first_draft_of_a_change.is_empty(), "an empty tier leaves the pick to the router");
+}

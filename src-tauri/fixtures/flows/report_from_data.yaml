@@ -38,8 +38,8 @@ graph:
             FROM per_store p JOIN targets t ON t.store = p.store
       sql: >-
         SELECT {'month': $month, 'total_revenue': round(sum(v.revenue), 2),
-        'stores': list(v ORDER BY v.revenue DESC),
-        'store_table': list(json_array(v.store, v.revenue, v.target, v.attainment) ORDER BY v.revenue DESC)} AS facts
+        'stores': coalesce(list(v ORDER BY v.revenue DESC), []),
+        'store_table': coalesce(list(json_array(v.store, v.revenue, v.target, v.attainment) ORDER BY v.revenue DESC), [])} AS facts
         FROM vs_target v
 
     - id: no_personal_data

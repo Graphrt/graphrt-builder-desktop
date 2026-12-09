@@ -16,14 +16,14 @@ use serde_json::Value as Json;
 
 use super::sql_checks::sql_texts;
 
-/// `'stores': list(v ORDER BY ...)`, `'stores': (SELECT list({...} ...) FROM ...)`: a key of the facts
+/// `'stores': list(v ORDER BY ...)`, `'stores': coalesce(list(v ...), [])` (how the app writes a list), `'stores': (SELECT list({...} ...) FROM ...)`: a key of the facts
 /// that is a list of rows, with the name the rows go by when the list is of a whole row (`v`). A list of
 /// cell lists (`list(json_array(...))`) is a table, not entities.
 fn list_key() -> Option<&'static Regex> {
     static PATTERN: OnceLock<Option<Regex>> = OnceLock::new();
     PATTERN
         .get_or_init(|| {
-            Regex::new(r#"(?is)'(\w+)'\s*:\s*\(?\s*(?:select\s+)?list\(\s*(?:(\{)|([a-z_]\w*)\s*(?:order\b|\)))"#).ok()
+            Regex::new(r#"(?is)'(\w+)'\s*:\s*(?:coalesce\s*\(\s*)?\(?\s*(?:select\s+)?list\(\s*(?:(\{)|([a-z_]\w*)\s*(?:order\b|\)))"#).ok()
         })
         .as_ref()
 }
