@@ -614,7 +614,7 @@ export const agentRun = defineMessages(
     sampleCheckConsent: 'Salinan data yang dibaca run ini akan disimpan di folder proyek agen (tests/data), hanya di komputer ini. Salinan tidak ikut saat Anda push ke GitHub atau menerbitkan. Simpan salinan?',
     sampleCheckKeep: 'Simpan salinan dan tulis tes',
     sampleCheckNotNow: 'Jangan dulu',
-    sampleCheckDone: (path: string) => `Tes ditulis di folder proyek: ${path}. Jalankan dengan graphrt eval.`,
+    sampleCheckDone: (path: string) => `Tes ditulis di folder proyek, yaitu ${path}. Jalankan dengan graphrt eval.`,
     sampleCheckFailed: 'Tes tidak bisa ditulis',
     loading: 'Memuat',
     whatTheAgentAnswered: 'Jawaban agent',
