@@ -111,11 +111,14 @@ fn a_file_input_is_given_the_example_file_it_stands_for_and_nothing_else() {
     );
 
     // No attached file, a file that is not here, a file no input matches, a file too large: skipped, with a reason.
-    assert!(inputs_for(&subflow, REPORT, &[workbook()], &[]).unwrap_err().contains("no example file"));
+    assert!(inputs_for(&subflow, REPORT, &[workbook()], &[]).unwrap_err().to_string().contains("no example file"));
     let elsewhere = vec!["/nowhere/sales-workbook.xlsx".to_owned()];
-    assert!(inputs_for(&subflow, REPORT, &[workbook()], &elsewhere).unwrap_err().contains("not on this computer"));
+    assert!(inputs_for(&subflow, REPORT, &[workbook()], &elsewhere)
+        .unwrap_err()
+        .to_string()
+        .contains("not on this computer"));
     let other = ExampleFileInfo { name: "unrelated.csv".into(), ..Default::default() };
-    assert!(inputs_for(&subflow, REPORT, &[other], &paths).unwrap_err().contains("could not tell which example file"));
+    assert!(inputs_for(&subflow, REPORT, &[other], &paths).unwrap_err().to_string().contains("no example file for"));
 }
 
 #[test]
@@ -124,29 +127,29 @@ fn a_large_example_file_is_left_to_the_real_run() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("sales-workbook.xlsx");
     let file = std::fs::File::create(&path).unwrap();
-    file.set_len(MAX_FILE_BYTES + 1).unwrap();
+    file.set_len(max_file_bytes() + 1).unwrap();
     let reason = inputs_for(&subflow, REPORT, &[workbook()], &[path.display().to_string()]).unwrap_err();
-    assert!(reason.contains("larger than 25 MB"), "{reason}");
+    assert!(reason.to_string().contains("larger than 25 MB"), "{reason}");
 }
 
 #[test]
 fn only_the_sql_s_own_errors_go_back_to_the_model() {
     let subflow = subflow::deterministic(REPORT).unwrap();
     let ambiguous = "the query: Binder Error: Ambiguous reference to column name \"DF\" (use: \"per_country.DF\" or \"per_segment.DF\")\n\nLINE 1: ...\n   ^";
-    let Outcome::Problem(problem) = step_failure(&subflow, "numbers", ambiguous) else { panic!("a problem") };
+    let Outcome::Problem(problem) = step_failure(&subflow, "numbers", ambiguous, "") else { panic!("a problem") };
     assert!(problem.contains("`numbers`") && problem.contains("Ambiguous reference to column name"), "{problem}");
     assert!(problem.contains("with its table or CTE name"), "{problem}");
     assert!(!problem.contains("LINE 1"), "the excerpt is cut: {problem}");
 
     let alias = "query `by_segment`: Binder Error: Alias with name \"Segment\" exists, but aliases cannot be used as part of an expression in the GROUP BY";
-    let Outcome::Problem(problem) = step_failure(&subflow, "numbers", alias) else { panic!("a problem") };
+    let Outcome::Problem(problem) = step_failure(&subflow, "numbers", alias, "") else { panic!("a problem") };
     assert!(problem.contains("Read the column the table has"), "{problem}");
 
     // The computer's or the data's trouble is not the draft's SQL.
-    assert_eq!(step_failure(&subflow, "numbers", "the plugin duckdb is not trusted"), Outcome::Passed);
-    assert_eq!(step_failure(&subflow, "numbers", "IO Error: no such file"), Outcome::Passed);
+    assert_eq!(step_failure(&subflow, "numbers", "the plugin duckdb is not trusted", ""), Outcome::Passed);
+    assert_eq!(step_failure(&subflow, "numbers", "IO Error: no such file", ""), Outcome::Passed);
     // And a step that is not SQL is not asked to fix SQL.
-    assert_eq!(step_failure(&subflow, "rows", ambiguous), Outcome::Passed);
+    assert_eq!(step_failure(&subflow, "rows", ambiguous, ""), Outcome::Passed);
 }
 
 #[tokio::test]
@@ -196,7 +199,7 @@ async fn the_engine_runs_a_model_free_document_and_reports_the_step_that_fails()
     let failing = BUILT_IN.replace(r#"template: "ok""#, r#"template: "{{ 1 / 0 }}""#);
     let bad = subflow::Subflow { yaml: failing, ..good };
     match run(&db, &bad, IndexMap::new()).await {
-        Err(Failure::Step { id, error }) => assert_eq!((id.as_str(), error.is_empty()), ("fine", false)),
+        Err(Failure::Step { id, error, .. }) => assert_eq!((id.as_str(), error.is_empty()), ("fine", false)),
         other => panic!("{other:?}"),
     }
 }
@@ -333,7 +336,8 @@ graph:
       on_fail: error
     - id: tell
       type: llm
-      prompt: "Facts: {{#numbers.data.value#}}"
+      prompt_template:
+        - { role: user, text: "Facts: {{#numbers.data.value#}}" }
     - id: end
       type: end
       outputs: []
@@ -368,11 +372,11 @@ fn a_tile_step_is_tried_on_the_example_files_and_a_refusal_goes_back_to_the_mode
 
     let refused =
         "invalid_input: at /items/0/value_raw: unknown field `value_raw` (allowed: label, value, format, currency)";
-    let Outcome::Problem(problem) = step_failure(&subflow, "tiles", refused) else { panic!("a problem") };
+    let Outcome::Problem(problem) = step_failure(&subflow, "tiles", refused, "") else { panic!("a problem") };
     assert!(problem.contains("`tiles`") && problem.contains("unknown field `value_raw`"), "{problem}");
     assert!(problem.contains("60 characters"), "{problem}");
     // A computer's trouble at that step is still not the draft's.
-    assert_eq!(step_failure(&subflow, "tiles", "the plugin ui-render is not trusted"), Outcome::Passed);
+    assert_eq!(step_failure(&subflow, "tiles", "the plugin ui-render is not trusted", ""), Outcome::Passed);
 }
 
 #[test]
@@ -395,4 +399,126 @@ fn the_report_guide_does_not_send_a_business_person_to_write_a_template_map() {
     let guide = include_str!("../guides/reports.md");
     assert!(!guide.contains("ask for one in Questions"), "the guide still asks for a map");
     assert!(guide.contains("Never ask the person for a template map"));
+}
+
+// ---------------------------------------------------------------------------------------
+// The full trial: model steps answered by a made-up model, approvals passed
+// ---------------------------------------------------------------------------------------
+
+const FULL_FLOW: &str = r#"
+version: "1"
+name: full
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: month, type: text-input, required: true, label: Month }
+        - { variable: countries, type: text-input, required: true, default: "ID,VN", label: Countries }
+        - { variable: raw_transactions, type: file, required: true, label: Raw transactions CSV }
+        - { variable: deck, type: file, required: true, label: Last month's deck }
+    - id: numbers
+      type: duckdb.query
+      tables:
+        raw: { path: "uploads/{{#start.raw_transactions#}}", hash_columns: [customer_email, telephone] }
+      params: { month: "{{#start.month#}}" }
+      sql: "SELECT {'countries': (SELECT list(DISTINCT Country) FROM raw), 'month': $month} AS value"
+    - id: write
+      type: llm
+      model: { provider: graphrt, name: graphrt-auto }
+      prompt_template:
+        - { role: user, text: "Write: {{#numbers.data.value#}}" }
+      structured_output_enabled: true
+      structured_output:
+        schema:
+          type: object
+          properties: { summary: { type: string }, items: { type: array, items: { type: object, properties: { code: { type: string } } } } }
+    - id: check
+      type: rule-check
+      values:
+        facts: [numbers, data, value]
+        countries: [start, countries]
+      rules:
+        - { id: missing, when: "__WHEN__", severity: error, message: "Some countries have no data" }
+      on_fail: error
+    - id: approve
+      type: human-input
+      title: Approve
+      prompt: "Approve? {{#write.structured_output.summary#}}"
+      options:
+        - { id: approve, title: Approve, outcome: approve }
+        - { id: skip, title: Skip, outcome: reject }
+    - id: send
+      type: whatsapp-api.send_text
+      to: "+620000"
+      text: "{{#write.structured_output.summary#}}"
+    - id: end
+      type: end
+      outputs:
+        - { variable: summary, value_selector: [write, structured_output, summary] }
+  edges:
+    - { source: start, target: numbers }
+    - { source: numbers, target: write }
+    - { source: write, target: check }
+    - { source: check, target: approve }
+    - { source: approve, target: send, handle: approve }
+    - { source: send, target: end }
+"#;
+
+#[test]
+fn the_full_trial_keeps_model_steps_and_approvals_and_leaves_out_what_sends() {
+    let config = trial_config();
+    let subflow = subflow::select(&FULL_FLOW.replace("__WHEN__", "true"), subflow::Mode::Full(config), &[]).unwrap();
+    let ids: Vec<&str> = subflow.steps.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["numbers", "write", "check", "approve"], "the message to WhatsApp is left out");
+    let document: serde_json::Value = serde_saphyr::from_str(&subflow.yaml).unwrap();
+    let nodes = document.pointer("/graph/nodes").and_then(|nodes| nodes.as_array()).unwrap();
+    let node = |id: &str| nodes.iter().find(|node| node["id"] == id).unwrap();
+    assert_eq!(node("write")["model"]["provider"], "openai", "the made-up model answers");
+    assert_eq!(node("approve")["type"], "template-transform", "the approval approves");
+    // A file input with no example leaves out what reads it.
+    let without_deck = subflow::select(
+        &FULL_FLOW.replace("__WHEN__", "true"),
+        subflow::Mode::Full(config),
+        &["raw_transactions".to_owned()],
+    );
+    assert!(without_deck.is_none(), "nothing reads the example file any more, no SQL step is left to try");
+}
+
+/// Round 24: the rule `facts.countries | length < (countries.split(',') | length)` ran only at the first run. The trial
+/// runs the draft on the example file with a made-up model and the approval passed, so the rule is evaluated on the
+/// real facts and the failure goes back to the model like a SQL error. Needs the duckdb plugin and node.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_full_trial_finds_a_rule_that_fails_when_it_runs() {
+    let (Some(folder), true) =
+        (installed_plugin("duckdb"), std::process::Command::new("node").arg("--version").output().is_ok())
+    else {
+        eprintln!("the duckdb plugin or node is not installed here: skipped");
+        return;
+    };
+    let rig = crate::plugins::tests::Fixture::new();
+    rig.service.link_project_plugin(&folder).await.unwrap();
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    rig.service.activate();
+    let data = tempfile::tempdir().unwrap();
+    let csv = data.path().join("raw-transactions.csv");
+    std::fs::write(
+        &csv,
+        "Country,DF,customer_email,telephone\nID,a,x@example.test,+1-555-0100\nVN,b,y@example.test,+1-555-0101\n",
+    )
+    .unwrap();
+    let paths = vec![csv.display().to_string()];
+    let files = [ExampleFileInfo { name: "raw-transactions.csv".into(), ..Default::default() }];
+    let db = Database::open_in_memory().unwrap();
+    let outcome = |when: &str| {
+        let flow = FULL_FLOW.replace("__WHEN__", when);
+        let (db, paths, files) = (&db, &paths, &files);
+        async move { check(&flow, files, Samples { db, paths }, English).await }
+    };
+    let split = outcome("facts.countries | length < (countries.split(',') | length)").await;
+    let fine = outcome("facts.countries | length < (countries | length)").await;
+    crate::plugins::active::publish(None);
+    let Outcome::Problem(problem) = split else { panic!("expected a problem, got {split:?}") };
+    assert!(problem.contains("step `check`") && problem.contains("split"), "{problem}");
+    assert!(matches!(fine, Outcome::Passed), "{fine:?}");
 }

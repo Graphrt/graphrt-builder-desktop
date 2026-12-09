@@ -15,7 +15,45 @@
 //! Only a SQL error that is the draft's own fault is a problem; anything about the computer
 //! (a plugin not trusted, a file it may not read) is a skip, never a refusal.
 
+mod model;
 mod subflow;
+
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+
+const TRIAL_CONFIG: &str = include_str!("../trial_run.yaml");
+
+/// The limits and lists of the trial run (`trial_run.yaml`).
+#[derive(Debug, Clone, Deserialize)]
+pub(super) struct TrialConfig {
+    pub time_limit_seconds: u64,
+    pub max_file_mb: u64,
+    pub max_repairs: usize,
+    pub run_plugin_prefixes: Vec<String>,
+    pub install_plugins: bool,
+    pub installable: Vec<String>,
+    pub install_seconds: u64,
+}
+
+/// The config of the trial run.
+pub(super) fn trial_config() -> &'static TrialConfig {
+    static PARSED: OnceLock<TrialConfig> = OnceLock::new();
+    PARSED.get_or_init(|| {
+        serde_saphyr::from_str::<TrialConfig>(TRIAL_CONFIG).unwrap_or_else(|error| {
+            log::error!("trial_run.yaml is not valid: {error}");
+            TrialConfig {
+                time_limit_seconds: 60,
+                max_file_mb: 25,
+                max_repairs: 1,
+                run_plugin_prefixes: Vec::new(),
+                install_plugins: false,
+                installable: Vec::new(),
+                install_seconds: 0,
+            }
+        })
+    })
+}
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -34,11 +72,10 @@ use crate::flow::TrustedHosts;
 use crate::plugins::run_env::RunPluginEnv;
 use crate::storage::Database;
 
-/// Longest the trial may take, in all.
-const TIME_LIMIT: Duration = Duration::from_secs(60);
-
 /// Largest example file the trial reads (bigger ones are left to the real run).
-const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
+fn max_file_bytes() -> u64 {
+    trial_config().max_file_mb * 1024 * 1024
+}
 
 /// Most characters of a database error the person or the model is shown.
 const MAX_ERROR_CHARS: usize = 400;
@@ -65,45 +102,99 @@ pub(super) struct Samples<'a> {
     pub paths: &'a [String],
 }
 
-/// An engine that has no model: the trial never calls one.
+/// The models of a trial: one made-up model, served as `openai` (the provider the model steps of the trial name).
 #[derive(Debug)]
-struct NoModels;
+struct TrialModels;
 
-impl ModelRegistrySource for NoModels {
+impl ModelRegistrySource for TrialModels {
     fn build_registry(&self, _credentials: &CredentialStore, _db: &Database) -> AppResult<graphrt_llm::ModelRegistry> {
-        Ok(graphrt_llm::ModelRegistry::new())
+        Ok(graphrt_llm::ModelRegistry::new().with("openai", std::sync::Arc::new(model::SyntheticModel)))
     }
 }
 
-/// Runs the model-free steps of `flow_yaml` on the example files at `samples.paths`.
-/// `files` is their structure (to tell which file a `file` input stands for).
+/// Runs the draft of `flow_yaml` on the example files at `samples.paths`: the model steps answered by a made-up model,
+/// the approvals passed, the steps that send or change something left out. `files` is their structure (to tell which
+/// file a `file` input stands for). A plugin the trial needs is installed first when the config allows it.
 pub(super) async fn check(
     flow_yaml: &str,
     files: &[ExampleFileInfo],
     samples: Samples<'_>,
     language: Language,
 ) -> Outcome {
-    let Some(subflow) = subflow::deterministic(flow_yaml) else { return Outcome::Passed };
-    let inputs = match inputs_for(&subflow, flow_yaml, files, samples.paths) {
-        Ok(inputs) => inputs,
-        Err(reason) => return Outcome::Skipped(skipped_sentence(&reason, language)),
+    let config = trial_config();
+    // A file input with no example file leaves out the steps that read it; the rest is tried.
+    let mut left_out: Vec<String> = Vec::new();
+    let (subflow, inputs) = loop {
+        let Some(subflow) = subflow::select(flow_yaml, subflow::Mode::Full(config), &left_out) else {
+            return Outcome::Passed;
+        };
+        match inputs_for(&subflow, flow_yaml, files, samples.paths) {
+            Ok(inputs) => break (subflow, inputs),
+            Err(InputsError::NoExample(name)) if !left_out.contains(&name) => left_out.push(name),
+            Err(InputsError::NoExample(name)) => {
+                return Outcome::Skipped(skipped_sentence(&format!("it has no example file for `{name}`"), language))
+            }
+            Err(InputsError::Other(reason)) => return Outcome::Skipped(skipped_sentence(&reason, language)),
+        }
     };
     let mut outputs = StepOutputs::new();
-    let ended = tokio::time::timeout(TIME_LIMIT, run_collecting(samples.db, &subflow, inputs, &mut outputs)).await;
+    let limit = Duration::from_secs(config.time_limit_seconds);
+    let mut ended =
+        tokio::time::timeout(limit, run_collecting(samples.db, &subflow, inputs.clone(), &mut outputs)).await;
+    if let Ok(Err(Failure::Missing(names))) = &ended {
+        if install_missing(names).await {
+            outputs.clear();
+            ended = tokio::time::timeout(limit, run_collecting(samples.db, &subflow, inputs, &mut outputs)).await;
+        }
+    }
     // What the steps gave before the run ended is compared with what the later steps read, also
     // when a step after them failed: a rule that cannot read its facts is how that looks.
     let read_problem = || outputs_problem(flow_yaml, &outputs).map_or(Outcome::Passed, Outcome::Problem);
     match ended {
-        Err(_) => Outcome::Skipped(skipped_sentence("it took longer than a minute", language)),
+        Err(_) => Outcome::Skipped(skipped_sentence(
+            &format!("it took longer than {} seconds", config.time_limit_seconds),
+            language,
+        )),
         Ok(Ok(())) => read_problem(),
+        Ok(Err(Failure::Missing(names))) => {
+            let reason =
+                format!("{} {} not installed yet", names.join(", "), if names.len() == 1 { "is" } else { "are" });
+            log::info!("the trial run could not start: {reason}");
+            Outcome::Skipped(skipped_sentence(&reason, language))
+        }
         Ok(Err(Failure::NotRun(reason))) => {
-            log::info!("the trial run of the model-free steps could not start: {reason}");
+            log::info!("the trial run of the draft could not start: {reason}");
             Outcome::Skipped(skipped_sentence(&short(&reason), language))
         }
-        Ok(Err(Failure::Step { id, error })) => match step_failure(&subflow, &id, &error) {
+        Ok(Err(Failure::Step { id, error, error_type })) => match step_failure(&subflow, &id, &error, &error_type) {
             Outcome::Passed => read_problem(),
             other => other,
         },
+    }
+}
+
+/// Installs the plugins the trial lacks, from the official catalog with the permissions each declares, when the config
+/// lists them and allows it. Returns whether every one of them is installed now.
+async fn install_missing(names: &[String]) -> bool {
+    let config = trial_config();
+    if !config.install_plugins || names.iter().any(|name| !config.installable.contains(name)) {
+        return false;
+    }
+    let Some(service) = crate::plugins::active::current_search() else { return false };
+    let work = async {
+        let catalog = service.catalog(false).await.ok()?;
+        for name in names {
+            let entry = catalog.plugins.iter().find(|entry| &entry.name == name)?;
+            service.install(name, &entry.permissions.clone()).await.ok()?;
+        }
+        Some(())
+    };
+    match tokio::time::timeout(Duration::from_secs(config.install_seconds), work).await {
+        Ok(Some(())) => true,
+        _ => {
+            log::info!("the trial run could not install {}", names.join(", "));
+            false
+        }
     }
 }
 
@@ -114,9 +205,9 @@ fn inputs_for(
     flow_yaml: &str,
     files: &[ExampleFileInfo],
     paths: &[String],
-) -> Result<IndexMap<String, Value>, String> {
+) -> Result<IndexMap<String, Value>, InputsError> {
     if paths.is_empty() {
-        return Err("no example file is attached to this agent".to_owned());
+        return Err(InputsError::Other("no example file is attached to this agent".to_owned()));
     }
     let nodes: Vec<Json> = serde_saphyr::from_str::<Json>(flow_yaml)
         .ok()
@@ -133,26 +224,34 @@ fn inputs_for(
             continue;
         }
         let file = super::input_files::file_of_input(&nodes, &input.name, files)
-            .ok_or_else(|| format!("it could not tell which example file `{}` stands for", input.label_or_name()))?;
-        let path =
-            by_name.get(&file.name).ok_or_else(|| format!("the example file {} is not on this computer", file.name))?;
+            .ok_or_else(|| InputsError::NoExample(input.name.clone()))?;
+        let path = by_name
+            .get(&file.name)
+            .ok_or_else(|| InputsError::Other(format!("the example file {} is not on this computer", file.name)))?;
         let Ok(metadata) = std::fs::metadata(path.trim()) else {
-            return Err(format!("the example file {} is not on this computer", file.name));
+            return Err(InputsError::Other(format!("the example file {} is not on this computer", file.name)));
         };
-        if metadata.len() > MAX_FILE_BYTES {
-            return Err(format!("{} is larger than {} MB", file.name, MAX_FILE_BYTES / (1024 * 1024)));
+        if metadata.len() > max_file_bytes() {
+            return Err(InputsError::Other(format!("{} is larger than {} MB", file.name, trial_config().max_file_mb)));
         }
         values.insert(input.name.clone(), Value::from(path.trim().to_owned()));
     }
     Ok(values)
 }
 
-impl subflow::StartInput {
-    fn label_or_name(&self) -> &str {
-        if self.label.is_empty() {
-            &self.name
-        } else {
-            &self.label
+/// Why the inputs of the trial could not be made.
+#[derive(Debug)]
+enum InputsError {
+    /// No example file stands for this `file` input.
+    NoExample(String),
+    Other(String),
+}
+
+impl std::fmt::Display for InputsError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            InputsError::NoExample(name) => write!(formatter, "it has no example file for `{name}`"),
+            InputsError::Other(reason) => formatter.write_str(reason),
         }
     }
 }
@@ -162,8 +261,10 @@ impl subflow::StartInput {
 enum Failure {
     /// The engine could not be built or started (a plugin is not installed, a file refused).
     NotRun(String),
+    /// Plugins the draft's steps need are not installed.
+    Missing(Vec<String>),
     /// A step failed.
-    Step { id: String, error: String },
+    Step { id: String, error: String, error_type: String },
 }
 
 /// What each step that ran gave, by step id: `{ "data": ..., ... }` as its output names.
@@ -203,6 +304,8 @@ async fn run_collecting(
         defaults: crate::plugins::run_env::folder_defaults(&plugins, &root, &output),
     };
     let credentials = CredentialStore::in_memory();
+    // The made-up model is served as `openai`, which a run asks a key for before it starts: any text is one.
+    let _ = credentials.set_api_key(crate::credentials::ModelProvider::Openai, "trial-run");
     let trusted_hosts = TrustedHosts::none();
     let scope = RunScope { agent_id: None, trusted_hosts: &trusted_hosts, files: None, plugin_env: Some(&plugin_env) };
     let (engine, env) = prepare_engine_and_env(
@@ -210,7 +313,7 @@ async fn run_collecting(
         &scope,
         &credentials,
         db,
-        &NoModels,
+        &TrialModels,
         graphrt_core::tool::ToolRegistry::new(),
     )
     .map_err(not_run)?;
@@ -222,11 +325,11 @@ async fn run_collecting(
     run_input.inputs = inputs;
     run_input.env = env;
     let mut stream = engine.run(run_input);
-    let mut failed: Option<(String, String)> = None;
+    let mut failed: Option<(String, String, String)> = None;
     while let Some(event) = stream.next().await {
         match event {
-            Event::NodeFailed { node_id, error, handled: false, .. } if failed.is_none() => {
-                failed = Some((node_id.to_string(), error));
+            Event::NodeFailed { node_id, error, error_type, handled: false, .. } if failed.is_none() => {
+                failed = Some((node_id.to_string(), error, error_type));
             }
             Event::NodeSucceeded { node_id, outputs: step_outputs, .. } => {
                 let given = step_outputs.iter().map(|(name, value)| (name.to_owned(), value.to_json())).collect();
@@ -235,7 +338,7 @@ async fn run_collecting(
             Event::RunSucceeded { .. } => return Ok(()),
             Event::RunFailed { error, .. } => {
                 return Err(match failed {
-                    Some((id, error)) => Failure::Step { id, error },
+                    Some((id, error, error_type)) => Failure::Step { id, error, error_type },
                     None => Failure::NotRun(error),
                 });
             }
@@ -261,21 +364,21 @@ fn outputs_problem(flow_yaml: &str, outputs: &StepOutputs) -> Option<String> {
     (!problems.is_empty()).then(|| problems.join(". Also: "))
 }
 
-/// A run that could not start, in words for the person.
+/// A run that could not start.
 fn not_run(error: crate::error::AppError) -> Failure {
-    Failure::NotRun(match error {
-        crate::error::AppError::MissingPlugins(names) => {
-            format!("{} {} not installed yet", names.join(", "), if names.len() == 1 { "is" } else { "are" })
-        }
-        other => other.to_string(),
-    })
+    match error {
+        crate::error::AppError::MissingPlugins(names) => Failure::Missing(names),
+        other => Failure::NotRun(other.to_string()),
+    }
 }
 
-/// A failed step: a problem for the model when it is the SQL's fault, else a skip.
-fn step_failure(subflow: &subflow::Subflow, id: &str, error: &str) -> Outcome {
+/// A failed step: a problem for the model when it is the draft's own fault (its SQL, its parameters, a rule it wrote, a
+/// name or a map the plugin refuses, personal data in what it sends to a model), else a skip: a plugin that is not
+/// trusted, a file it may not read, a step that took too long are the computer's.
+fn step_failure(subflow: &subflow::Subflow, id: &str, error: &str, error_type: &str) -> Outcome {
+    let kind = subflow.steps.iter().find(|(step, _)| step == id).map(|(_, kind)| kind.as_str()).unwrap_or_default();
     // A tile or card the plugin refuses is the draft's own fault, with the plugin's words for it.
-    let is_ui = subflow.steps.iter().any(|(step, kind)| step == id && kind.starts_with("ui-render."));
-    if is_ui && error.contains("invalid_input") {
+    if kind.starts_with("ui-render.") && (error.contains("invalid_input") || error_type == "invalid_input") {
         return Outcome::Problem(format!(
             "step `{id}` is refused when it runs on the example files: {}. Give the plugin only the fields it \
              lists, a tile `value` as a number or text of at most 60 characters (turn a true/false or a list \
@@ -284,16 +387,45 @@ fn step_failure(subflow: &subflow::Subflow, id: &str, error: &str) -> Outcome {
             short(error)
         ));
     }
-    let is_sql = subflow.steps.iter().any(|(step, kind)| step == id && kind == "duckdb.query");
-    if !is_sql || !SQL_ERROR_MARKERS.iter().any(|marker| error.contains(marker)) {
-        log::info!("the trial run stopped at step {id}, not a SQL error of the draft: {}", short(error));
-        return Outcome::Passed;
+    let sql_fault = kind == "duckdb.query"
+        && (SQL_ERROR_MARKERS.iter().any(|marker| error.contains(marker))
+            || (error.contains("Permission Error") && error.contains("file system operations")));
+    if sql_fault {
+        return Outcome::Problem(format!(
+            "step `{id}` fails when it runs on the example files: {}. {}",
+            short(error),
+            sql_hint(error)
+        ));
     }
-    Outcome::Problem(format!(
-        "step `{id}` fails when it runs on the example files: {}. {}",
-        short(error),
-        sql_hint(error)
-    ))
+    let own_fault = match error_type {
+        // A setting the step refuses: a parameter the SQL reads and the step does not pass, a rule whose expression
+        // calls what the engine does not have, an output name with a folder.
+        "invalid_input" if kind == "rule-check" => Some(
+            "A rule's expression has the engine's filters (`length`, `string`, `default`, `is none`, `is number`...) and \
+             no methods on a value: `.split(...)`, `.items()` and `.lower()` do not exist. Give the rule the list or the \
+             number it needs as a value computed by the SQL step, and compare with a filter",
+        ),
+        "invalid_input" => Some("Fix the step so the engine accepts it"),
+        // What a step would send to a model holds personal data of the example files.
+        "pii_detected" => Some(
+            "The model would be given personal data of your files: hash or drop those columns in the SQL before the \
+             step that reads them",
+        ),
+        // The deck map the plugin cannot read.
+        "not_found" if kind.starts_with("pptx-template.") && error.contains("map") => Some(
+            "Write the deck map as a mapping (`version: 1` and `slides:`), not a list or a path that does not exist",
+        ),
+        _ => None,
+    };
+    match own_fault {
+        Some(hint) => {
+            Outcome::Problem(format!("step `{id}` fails when it runs on the example files: {}. {hint}", short(error)))
+        }
+        None => {
+            log::info!("the trial run stopped at step {id} ({error_type}), not a fault of the draft: {}", short(error));
+            Outcome::Passed
+        }
+    }
 }
 
 /// The error without DuckDB's `LINE 1:` excerpt and caret, cut to a short length.

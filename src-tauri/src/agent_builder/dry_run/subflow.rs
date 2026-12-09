@@ -37,6 +37,35 @@ pub(super) struct Subflow {
     pub steps: Vec<(String, String)>,
 }
 
+/// What the trial keeps.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Mode<'a> {
+    /// The steps that need no model (the old trial, and what the unit tests of it read).
+    #[cfg_attr(not(test), allow(dead_code))]
+    ModelFree,
+    /// A run of the whole draft with a made-up model and the approvals passed: the model steps stay (their provider is
+    /// swapped for the trial's), an approval is a step that approves, the plugin steps of the config stay when they
+    /// send and change nothing.
+    Full(&'a super::TrialConfig),
+}
+
+impl Mode<'_> {
+    fn keeps(self, kind: &str) -> bool {
+        match self {
+            Mode::ModelFree => is_kept_kind(kind),
+            Mode::Full(config) => {
+                is_kept_kind(kind)
+                    || kind == "llm"
+                    || kind == "human-input"
+                    || (!crate::plugins::operations::sends(kind)
+                        && kind.split_once('.').is_some_and(|(plugin, _)| {
+                            config.run_plugin_prefixes.iter().any(|prefix| prefix == plugin)
+                        }))
+            }
+        }
+    }
+}
+
 fn is_kept_kind(kind: &str) -> bool {
     // `ui-render` only shapes what the steps before it gave (no network, no file, no model), and
     // its own checks refuse a tile or card the draft got wrong: only a real run shows that.
@@ -45,7 +74,13 @@ fn is_kept_kind(kind: &str) -> bool {
 
 /// The trial document of `flow_yaml`, or `None` when it has no `duckdb.query` step to try or
 /// cannot be read.
+#[cfg(test)]
 pub(super) fn deterministic(flow_yaml: &str) -> Option<Subflow> {
+    select(flow_yaml, Mode::ModelFree, &[])
+}
+
+/// The trial document of `flow_yaml` for `mode`.
+pub(super) fn select(flow_yaml: &str, mode: Mode<'_>, left_out_inputs: &[String]) -> Option<Subflow> {
     let mut document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
     let graph = document.get("graph")?.as_object()?;
     let nodes = graph.get("nodes")?.as_array()?.clone();
@@ -55,7 +90,17 @@ pub(super) fn deterministic(flow_yaml: &str) -> Option<Subflow> {
 
     // Out: every step that is not deterministic, then every step that reads one that is out.
     let mut out: BTreeSet<String> =
-        nodes.iter().filter(|node| kind_of(node) != "start" && !is_kept_kind(&kind_of(node))).map(id_of).collect();
+        nodes.iter().filter(|node| kind_of(node) != "start" && !mode.keeps(&kind_of(node))).map(id_of).collect();
+    // A step that reads an input the trial has no file for (a deck, with only a workbook attached) is left out too.
+    for node in &nodes {
+        let reads_left_out = selectors_read(node).iter().any(|path| {
+            path.first().map(String::as_str) == Some("start")
+                && path.get(1).is_some_and(|name| left_out_inputs.contains(name))
+        });
+        if reads_left_out && kind_of(node) != "start" {
+            out.insert(id_of(node));
+        }
+    }
     loop {
         let before = out.len();
         for node in &nodes {
@@ -150,6 +195,19 @@ pub(super) fn deterministic(flow_yaml: &str) -> Option<Subflow> {
             // The trial wants the flags a rule raises, not a failed step that hides which rule it was.
             if kind_of(&node) == "rule-check" {
                 node["on_fail"] = json!("output");
+            }
+            if matches!(mode, Mode::Full(_)) {
+                if kind_of(&node) == "llm" {
+                    // The made-up model answers as `openai` (see `model`).
+                    node["model"] = json!({ "provider": "openai", "name": "trial" });
+                    if let Some(fields) = node.as_object_mut() {
+                        fields.remove("fallbacks");
+                    }
+                }
+                if kind_of(&node) == "human-input" {
+                    // The person approves: a step that gives its text and goes on.
+                    node = json!({ "id": id_of(&node), "type": "template-transform", "title": "Approved", "template": "approved" });
+                }
             }
             node
         })
