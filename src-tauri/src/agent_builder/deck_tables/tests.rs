@@ -73,7 +73,8 @@ fn the_flow_gets_the_block_steps_the_query_the_values_and_the_table_rule_in_fron
 
     let fill = nodes.iter().find(|node| node["id"] == "fill_deck").unwrap();
     assert_eq!(fill["values"]["deck_tables"], "{{#deck_tables.data.value.deck_tables#}}");
-    let rule = &fill["map"]["slides"][1];
+    // (the rules for the month of the report, when the step has one, come before it)
+    let rule = fill["map"]["slides"].as_array().unwrap().iter().find(|rule| rule["for_each"] == "deck_tables").unwrap();
     assert_eq!(rule["for_each"], "deck_tables");
     assert_eq!(rule["match"]["has_table"], true);
     assert_eq!(rule["tables"][0]["rows"]["Email"]["values"], "{{t1.r1}}");
