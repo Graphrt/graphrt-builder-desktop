@@ -134,6 +134,16 @@ fn market_column(file: &ExampleFileInfo) -> Option<&ValueColumn> {
     file.value_columns.iter().find(|column| column.kind == ValueColumnKind::Market)
 }
 
+/// The values of the market column of the first file that has one with money beside it: the rows of the rates file.
+pub(super) fn market_values(files: &[ExampleFileInfo]) -> Vec<String> {
+    files
+        .iter()
+        .find(|file| market_column(file).is_some() && !money_columns(file).is_empty())
+        .and_then(market_column)
+        .map(|market| market.values.clone())
+        .unwrap_or_default()
+}
+
 /// Whether the SQL reads a rate or converts.
 fn converts(plain: &str) -> bool {
     says_conversion(&words_of(plain))
@@ -268,7 +278,8 @@ pub(super) fn question(flow_yaml: &str, files: &[ExampleFileInfo], language: Lan
     Some(match language {
         Language::Indonesian => format!(
             "Uang di `{}` ({}) ada di beberapa {} ({}). Mata uang tiap {} apa, dan apakah laporan perlu satu mata uang, \
-             misalnya USD? Kalau ya, berapa kurs tiap {}? Angkanya saya beri nama dengan mata uangnya sampai Anda menjawab.",
+             misalnya USD? Kalau ya, berapa kurs tiap {}? Jawabannya saya simpan di berkas `config/markets.csv` di folder proyek (negara, mata uang, kurs), \
+             yang bisa Anda ubah di sana. Angkanya saya beri nama dengan mata uangnya sampai Anda menjawab.",
             file.name,
             money.join(", "),
             market.column,
@@ -278,8 +289,9 @@ pub(super) fn question(flow_yaml: &str, files: &[ExampleFileInfo], language: Lan
         ),
         _ => format!(
             "The money in `{}` ({}) is in several `{}` values ({}). Which currency does each use, and should the report \
-             be in one currency, for example USD? If so, what is the rate for each? Until you answer, its amounts are \
-             named with their currency.",
+             be in one currency, for example USD? If so, what is the rate for each? I keep the answer in the file \
+             `config/markets.csv` of the project folder (country, currency, rate), where you can edit it. Until you answer, its \
+             amounts are named with their currency.",
             file.name,
             money.join(", "),
             market.column,
