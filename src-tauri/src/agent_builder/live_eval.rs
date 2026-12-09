@@ -30,6 +30,7 @@ use super::*;
 mod config_split;
 mod data_source;
 mod figures;
+mod fixture_run;
 mod language;
 mod report;
 use crate::engine::{RunEventPayload, RunEventSink, RunManager};
@@ -594,12 +595,7 @@ async fn full_document_build(db: &Database, builder: &BuilderModel, request: Bui
     let builder = &builder.in_new_conversation();
     let kind = kind::infer_kind(&request.description);
     let messages = vec![
-        Message::system(prompt::build_system_prompt(
-            &builder.choice,
-            &[],
-            &request.description,
-            &crate::plugins::installed_plugins_guide(&request.description),
-        )),
+        Message::system(prompt::build_system_prompt(&builder.choice, &request.description)),
         Message::user(prompt::build_request(
             &request.description,
             kind,
@@ -629,6 +625,25 @@ async fn full_document_build(db: &Database, builder: &BuilderModel, request: Bui
         description: request.description,
         flow_yaml: draft.flow_yaml,
     })
+}
+
+/// A chat change as the app runs it: the request and the reply are saved to the agent's chat (`history`), so what a
+/// later turn knows of the earlier ones (replies it must not repeat, questions already asked) is what the app's has.
+/// The harness used `revise_agent_with_model` alone until round 20, and its turns knew nothing of each other.
+async fn revise_like_the_app(
+    db: &Database,
+    builder: &BuilderModel,
+    agent_id: &str,
+    instruction: &str,
+    on_progress: crate::agent_builder::ProgressSink<'_>,
+) -> crate::error::AppResult<crate::agent_builder::RevisionResult> {
+    crate::agent_builder::history::revise_with_chat_history(
+        db,
+        agent_id,
+        instruction,
+        revise_agent_with_model(db, builder, agent_id, instruction, on_progress),
+    )
+    .await
 }
 
 fn first_line(text: &str) -> String {
@@ -673,9 +688,8 @@ async fn live_eval() {
                 build_agent_with_model(&db, &builder, request, &|_| {}).await
             };
             if let (Ok(agent), Some((change, _))) = (&build_result, scenario.change) {
-                build_result = revise_agent_with_model(&db, &builder, &agent.id, change, &|_| {})
-                    .await
-                    .map(|revision| revision.agent);
+                build_result =
+                    revise_like_the_app(&db, &builder, &agent.id, change, &|_| {}).await.map(|revision| revision.agent);
             }
             let agent = match build_result {
                 Ok(agent) => agent,

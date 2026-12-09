@@ -236,6 +236,8 @@ fn compile_with(flow_yaml: &str, registry: &graphrt_core::Registry) -> AppResult
     if is_blank_document(flow_yaml) {
         return Err(AppError::InvalidInput("the workflow document is empty".into()));
     }
+    // A deck step's template map is an object in the document and a file only in a run (`deck_map`).
+    let flow_yaml = &*crate::deck_map::with_placeholder_paths(flow_yaml);
     let graph =
         graphrt_core::Graph::from_text(flow_yaml, registry).map_err(|error| AppError::Workflow(error.to_string()))?;
     for warning in graph.warnings() {

@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::{env_or, eval_setup, first_line, force_path_from_env, EvalSetup, PrintLogger, QuietSink, NO_OLLAMA};
-use crate::agent_builder::{build_agent_with_model, revise_agent_with_model, BuildRequest};
+use crate::agent_builder::{build_agent_with_model, BuildRequest};
 use crate::agent_files::AgentFiles;
 use crate::engine::RunManager;
 use crate::flow;
@@ -83,7 +83,16 @@ const EXAMPLE_FILES: &[&str] = &[
     "aurora-mbr-2026-09.pptx",
 ];
 
-fn data_dir() -> PathBuf {
+/// The dataset folder when `GRAPHRT_REPORT_DATA` names one that exists (for the tests that skip without it).
+pub(super) fn data_dir_if_set() -> Option<PathBuf> {
+    let raw = std::env::var("GRAPHRT_REPORT_DATA")
+        .ok()
+        .or_else(|| std::env::var("HOME").ok().map(|home| format!("{home}/projects/Works/report-builder-eval/data")))?;
+    let path = PathBuf::from(shellexpand_home(&raw));
+    path.is_dir().then_some(path)
+}
+
+pub(super) fn data_dir() -> PathBuf {
     let raw = std::env::var("GRAPHRT_REPORT_DATA").expect("set GRAPHRT_REPORT_DATA to the generic dataset folder");
     PathBuf::from(shellexpand_home(&raw))
 }
@@ -115,8 +124,53 @@ fn file_for(asked_for: &str, data: &Path) -> PathBuf {
     }
 }
 
+/// The text inputs a query filters a column by (`DF = $df`, `Country IN ($markets)`, with `df: '{{#start.brand#}}'` in
+/// the step's `params`), each with a value the column really holds in the data folder's files: the first one the file has. The Test form of the app is filled by a person who knows the data; the harness filled `Aurora Run` into a
+/// filter of `DF`, whose values are `AuroraRun.id` and the like, and the run read no row (rounds 18 to 20).
+fn filter_values(flow_yaml: &str, data: &Path) -> serde_json::Map<String, serde_json::Value> {
+    let mut found = serde_json::Map::new();
+    let Ok(document) = serde_saphyr::from_str::<serde_json::Value>(flow_yaml) else { return found };
+    let Some(nodes) = document.pointer("/graph/nodes").and_then(|nodes| nodes.as_array()) else { return found };
+    let files: Vec<PathBuf> = std::fs::read_dir(data)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "csv" || extension == "tsv"))
+        .collect();
+    for node in nodes.iter().filter(|node| node["type"] == "duckdb.query") {
+        let Some(params) = node["params"].as_object() else { continue };
+        let sql: String = super::super::sql_checks::sql_texts(node).into_iter().collect::<Vec<_>>().join("\n");
+        for (param, source) in params {
+            // `'{{#start.df#}}'` is the input `df`.
+            let Some(input) = source
+                .as_str()
+                .and_then(|text| text.strip_prefix("{{#start."))
+                .and_then(|rest| rest.strip_suffix("#}}"))
+            else {
+                continue;
+            };
+            let pattern = format!(r#"(?i)"?(\w+)"?\s*(?:=|in\b|like\b)\s*\(?\s*\${}\b"#, regex::escape(param));
+            let Some(column) = regex::Regex::new(&pattern)
+                .ok()
+                .and_then(|regex| regex.captures(&sql).map(|found| found[1].to_owned()))
+            else {
+                continue;
+            };
+            let best = files.iter().find_map(|file| match super::super::file_structure::column_values(file, &column) {
+                Some(super::super::file_structure::ColumnValues::Few(values)) => values.into_iter().next(),
+                _ => None,
+            });
+            if let Some(value) = best {
+                found.insert(input.to_owned(), json!(value));
+            }
+        }
+    }
+    found
+}
+
 /// A value for each start input of the draft, as the person would fill the Test form.
-fn report_inputs(flow_yaml: &str, data: &Path) -> serde_json::Value {
+pub(super) fn report_inputs(flow_yaml: &str, data: &Path) -> serde_json::Value {
     let mut inputs = serde_json::Map::new();
     let Ok(summary) = flow::summarize_flow(flow_yaml) else { return json!({}) };
     let all_files: Vec<String> = [
@@ -129,7 +183,12 @@ fn report_inputs(flow_yaml: &str, data: &Path) -> serde_json::Value {
     .iter()
     .map(|name| data.join(name).display().to_string())
     .collect();
+    let known = filter_values(flow_yaml, data);
     for input in summary.inputs {
+        if let Some(value) = known.get(&input.name) {
+            inputs.insert(input.name, value.clone());
+            continue;
+        }
         let asked_for = format!("{} {}", input.name, input.label).to_lowercase();
         let mentions = |words: &[&str]| words.iter().any(|word| asked_for.contains(word));
         let value = match input.input_type.as_str() {
@@ -243,15 +302,15 @@ async fn install_needed(plugins: &PluginService, names: &[String], data: &Path, 
     Ok(())
 }
 
-struct Outcome {
-    status: String,
-    error: Option<String>,
-    outputs: serde_json::Value,
-    questions: Vec<String>,
-    seconds: u64,
+pub(super) struct Outcome {
+    pub(super) status: String,
+    pub(super) error: Option<String>,
+    pub(super) outputs: serde_json::Value,
+    pub(super) questions: Vec<String>,
+    pub(super) seconds: u64,
 }
 
-async fn run_report(
+pub(super) async fn run_report(
     db: &Arc<Database>,
     runs: &RunManager,
     plugins: &PluginService,
@@ -479,7 +538,7 @@ async fn live_eval_report() {
                     .to_owned();
                 let error: String = outcome.error.unwrap_or_default().chars().take(500).collect();
                 let request = format!("The step \"{failed_step}\" failed with: {error}. Please fix this step.");
-                match revise_agent_with_model(&db, &builder, &agent.id, &request, &|_| {}).await {
+                match super::revise_like_the_app(&db, &builder, &agent.id, &request, &|_| {}).await {
                     Ok(revision) => {
                         agent = revision.agent;
                         std::fs::write(dir.join(format!("flow-fix{}.yaml", round + 1)), &agent.flow_yaml).unwrap();

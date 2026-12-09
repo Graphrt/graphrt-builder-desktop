@@ -396,8 +396,18 @@ pub(super) fn map_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Option<
     let nodes = document.pointer("/graph/nodes")?.as_array()?;
     let mut problems = Vec::new();
     for step in nodes.iter().filter(|node| is_fill(node)) {
-        let Some(map) = step.get("map").filter(|map| map.is_object()) else { continue };
         let id = step.get("id").and_then(Json::as_str).unwrap_or("?");
+        // A map that is a list (a model wrote the rules of one slide as the whole map, round 20) is no map.
+        if step.get("map").is_some_and(Json::is_array) {
+            problems.push(format!(
+                "the map of step `{id}` is a list: a template map is a mapping with `version: 1` and `slides:`, where \
+                 each slide has a `match` (`index`, `title`, `contains`) and `shapes` or `tables`; each shape has a \
+                 `find` (`starts_with`, `contains`, `pattern`) and `text` or `paragraphs`. Write the rules you have \
+                 under `slides[].shapes`"
+            ));
+            continue;
+        }
+        let Some(map) = step.get("map").filter(|map| map.is_object()) else { continue };
         let Some(deck) = super::deck_places::deck_of(step, nodes, files) else { continue };
         let Some(facts) = deck.deck_facts.as_ref() else { continue };
         let reading = read_map(map, facts);
