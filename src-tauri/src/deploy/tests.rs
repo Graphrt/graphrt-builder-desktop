@@ -3136,3 +3136,161 @@ async fn sql_in_the_workflow_and_rows_from_earlier_steps_go_online_unlike_lookup
         );
     }
 }
+
+/// A live check of Always on with a real Fly.io account, a real Telegram bot and a run longer than 15 minutes.
+/// It is ignored: it spends a little on Fly.io and needs `GRAPHRT_LIVE_FLY_TOKEN_FILE`, `GRAPHRT_LIVE_TELEGRAM_TOKEN_FILE`
+/// (files, so no token is ever on a command line) and `GRAPHRT_LIVE_CLI` (the graphrt tools). It never calls a model.
+/// The test app is removed at the end, whatever happened.
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "live: needs a Fly.io token file and a Telegram bot token file"]
+async fn live_always_on_on_fly_with_telegram_and_a_run_longer_than_fifteen_minutes() {
+    let read = |name: &str| std::fs::read_to_string(std::env::var(name).unwrap()).unwrap().trim().to_owned();
+    let (fly_token, telegram_token) = (read("GRAPHRT_LIVE_FLY_TOKEN_FILE"), read("GRAPHRT_LIVE_TELEGRAM_TOKEN_FILE"));
+    let cli = PathBuf::from(std::env::var("GRAPHRT_LIVE_CLI").unwrap());
+    let minutes: usize =
+        std::env::var("GRAPHRT_LIVE_RUN_MINUTES").ok().and_then(|value| value.parse().ok()).unwrap_or(17);
+    // Every node waits 9 seconds on a public echo service, so the run lasts `minutes` and no model is asked.
+    let steps = minutes * 60 / 10;
+    let mut nodes = String::from("    - { id: start, type: start }\n");
+    let mut edges = String::new();
+    let mut previous = "start".to_owned();
+    for step in 0..steps {
+        let id = format!("wait{step}");
+        nodes.push_str(&format!(
+            "    - {{ id: {id}, type: http-request, method: GET, url: \"https://httpbin.org/delay/9\" }}\n"
+        ));
+        edges.push_str(&format!("    - {{ source: {previous}, target: {id} }}\n"));
+        previous = id;
+    }
+    nodes.push_str("    - { id: end, type: end }\n");
+    edges.push_str(&format!("    - {{ source: {previous}, target: end }}\n"));
+    let flow = format!("name: livetest\ngraph:\n  nodes:\n{nodes}  edges:\n{edges}");
+
+    let temp = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let credentials = Arc::new(CredentialStore::in_memory());
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Studio livetest".into(),
+            kind: AgentKind::Chatbot,
+            description: "A test of Always on, removed after the test".into(),
+            flow_yaml: flow,
+        })
+        .unwrap();
+    release_latest(&db, &agent.id);
+    let server = super::server::ServerDeploy::new("graphrt-studio-livetest", None, None, cli.clone()).unwrap();
+    let service = DeployService::new(DeployServiceConfig {
+        app_data_dir: temp.path().to_path_buf(),
+        db: db.clone(),
+        credentials: credentials.clone(),
+        downloader: None,
+        http: Arc::new(super::http::ReqwestDeployHttp::new().unwrap()),
+        events: Arc::new(RecordedEvents::default()),
+        server: None,
+    })
+    .with_server_deploy(server)
+    .with_cli_executable(cli);
+
+    let account = service.connect_fly(&fly_token, None).await.unwrap();
+    println!("LIVE connected: {:?}", account.summary);
+    let chat = crate::conversations::channels::chat_apps_online::ChatAppsInput {
+        telegram_token: Some(telegram_token.clone()),
+        ..Default::default()
+    };
+    crate::conversations::channels::chat_apps_online::save(&credentials, &agent.id, &chat).unwrap();
+    let options = DeployOptions {
+        features: OnlineFeatures { telegram: true, ..OnlineFeatures::default() },
+        mode: DeployMode::ScaleToZero,
+        ..fly_options()
+    };
+
+    let result = async {
+        let outcome =
+            service.deploy(&agent.id, options, &[], &ready_report()).await.map_err(|error| error.to_string())?;
+        let record = &outcome.view.deployment;
+        println!(
+            "LIVE deployed: app={:?} url={:?} mode={:?} region={:?}",
+            record.app, record.url, record.mode, record.region
+        );
+        if record.mode != DeployMode::AlwaysOn {
+            return Err("a chat app must keep the copy running".to_owned());
+        }
+        let url = record.url.clone().ok_or("no url")?;
+        let api_key = outcome.api_key.clone().ok_or("no api key")?;
+        let http = reqwest::Client::new();
+
+        // Telegram: with the copy polling, a second reader is refused (409 Conflict), which only happens while it runs.
+        let mut polling = false;
+        for _ in 0..12 {
+            let reply = http
+                .get(format!("https://api.telegram.org/bot{telegram_token}/getUpdates?timeout=0"))
+                .send()
+                .await
+                .unwrap();
+            if reply.status().as_u16() == 409 {
+                polling = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        }
+        println!("LIVE telegram polling by the copy (second reader refused with 409): {polling}");
+
+        // A run longer than 15 minutes, asynchronous, then polled.
+        let started = std::time::Instant::now();
+        let run: serde_json::Value = http
+            .post(format!(
+                "{}/v1/workflows/{}/runs",
+                url.trim_end_matches('/'),
+                outcome.workflow.as_deref().unwrap_or("agent")
+            ))
+            .bearer_auth(&api_key)
+            .json(&serde_json::json!({ "async": true, "inputs": {} }))
+            .send()
+            .await
+            .map_err(|error| error.to_string())?
+            .json()
+            .await
+            .map_err(|error| error.to_string())?;
+        let run_id = run["run_id"].as_str().ok_or_else(|| format!("no run id: {run}"))?.to_owned();
+        println!("LIVE run started: {run_id}");
+        let status = loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            let record: serde_json::Value = http
+                .get(format!("{}/v1/runs/{run_id}", url.trim_end_matches('/')))
+                .bearer_auth(&api_key)
+                .send()
+                .await
+                .map_err(|error| error.to_string())?
+                .json()
+                .await
+                .map_err(|error| error.to_string())?;
+            let status = record["status"].as_str().unwrap_or("?").to_owned();
+            if status != "running" && status != "queued" && status != "pending" {
+                break status;
+            }
+            if started.elapsed() > Duration::from_secs(60 * (minutes as u64 + 12)) {
+                break format!("timeout while {status}");
+            }
+        };
+        println!("LIVE run finished: {status} after {} s", started.elapsed().as_secs());
+        // Checked here and not with `assert!`: the test app must still be removed below.
+        if !polling {
+            return Err("telegram was not polled by the copy".to_owned());
+        }
+        if status != "succeeded" {
+            return Err(format!("the long run ended as {status}"));
+        }
+        if started.elapsed() < Duration::from_secs(15 * 60) {
+            return Err("the run was shorter than Lambda's limit".to_owned());
+        }
+        Ok::<(), String>(())
+    }
+    .await;
+
+    // The test app and its volume go, whatever happened above.
+    let removed = service.manage(&agent.id, super::cli::ManageAction::Remove).await;
+    println!("LIVE removed: {:?}", removed.as_ref().map(|_| "ok").map_err(ToString::to_string));
+    result.unwrap();
+    removed.unwrap();
+}
