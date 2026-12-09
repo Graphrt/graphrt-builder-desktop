@@ -179,3 +179,26 @@ fn a_column_filtered_by_a_literal_is_not_asked_about() {
     let literal = "SELECT Country, count(*) AS orders FROM transactions WHERE DF = 'AuroraRun.id' GROUP BY Country";
     assert!(questions(&flow(literal), &[transactions()], "report", Language::English).is_empty());
 }
+
+#[test]
+fn a_query_that_filters_the_store_column_by_the_persons_list_closes_the_brand_filter_too() {
+    // Round 24: `list_contains(string_split(replace($brands, ' ', ''), ','), replace(DF, ' ', ''))` was not read as a
+    // filter, and `brand` was asked for as well after `DF` was filtered: "Still open: the brand or store filter".
+    let by_list = "SELECT Country, count(*) AS orders FROM transactions WHERE strftime(created_at, '%Y-%m') = $month AND list_contains(string_split(replace($brands, ' ', ''), ','), replace(DF, ' ', '')) GROUP BY Country";
+    assert_eq!(scope_problem(&flow(by_list), &[with_two_scopes()]), None);
+    let by_one = "SELECT Country, count(*) AS orders FROM transactions WHERE DF IN ('AuroraRun.id') GROUP BY Country";
+    assert_eq!(scope_problem(&flow(by_one), &[with_two_scopes()]), None, "one of the two columns is enough");
+    assert!(scope_problem(&flow(UNFILTERED), &[with_two_scopes()]).is_some(), "no filter at all still goes back");
+}
+
+#[test]
+fn one_value_of_a_store_column_for_the_markets_of_the_report_goes_back() {
+    // Round 23's p1: `DF = $brand` for five countries, DF holds a value for each of them.
+    let one = "SELECT Country, count(*) AS orders FROM transactions WHERE DF = $brand GROUP BY Country";
+    let problem = single_value_for_markets_problem(&flow(one), &[transactions()]).unwrap();
+    assert!(problem.contains("keeps one value of `DF`") && problem.contains("a value for each market"), "{problem}");
+    let several = "SELECT Country, count(*) AS orders FROM transactions WHERE DF IN ('AuroraRun.id', 'AuroraRun.ph') GROUP BY Country";
+    assert_eq!(single_value_for_markets_problem(&flow(several), &[transactions()]), None);
+    let literal = "SELECT Country, count(*) AS orders FROM transactions WHERE DF = 'AuroraRun.id' GROUP BY Country";
+    assert_eq!(single_value_for_markets_problem(&flow(literal), &[transactions()]), None, "a literal is a choice");
+}
