@@ -3,6 +3,7 @@
 //! install those after the draft).
 
 use graphrt_core::catalog::NodeDescriptor;
+use graphrt_plugin::TriggerDescriptor;
 
 use super::host::PluginState;
 use super::models::{CatalogIndex, CatalogPlugin};
@@ -220,6 +221,7 @@ pub(crate) fn plugin_guide(
             section
                 .push_str(&format!("\n  - and {} more steps of this plugin", plugin.descriptors.len() - chosen.len()));
         }
+        section.push_str(&trigger_lines(&plugin.name, &plugin.triggers));
     }
     for entry in &listing.not_installed {
         section.push_str(&format!(
@@ -391,6 +393,25 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// One line per event the plugin can start agents on: `<plugin>.<id>`, what it is, and the exact
+/// field names of its events. The person picks the trigger on the Schedule screen; the agent's
+/// `start` inputs must carry these names, or the run it starts fails with a missing input.
+fn trigger_lines(plugin: &str, triggers: &[TriggerDescriptor]) -> String {
+    triggers
+        .iter()
+        .map(|trigger| {
+            let fields: Vec<&str> = trigger.outputs.iter().map(|output| output.name.as_str()).collect();
+            let description = one_line(&trigger.description, MAX_DESCRIPTION_CHARS);
+            format!(
+                "\n  - Trigger `{plugin}.{}` ({}): {description} Each event starts one run whose start inputs are named exactly: {}.",
+                trigger.id,
+                trigger.title,
+                fields.join(", ")
+            )
+        })
+        .collect()
+}
+
 /// "kind` (Title): description. Fields: a*, b. Outputs: data" (the caller adds the opening backtick).
 fn describe_node(descriptor: &NodeDescriptor, configured_env: &[String], detail: Detail) -> String {
     let mut line = format!("{}` ({})", descriptor.kind, descriptor.title);
@@ -463,6 +484,33 @@ mod tests {
             source: crate::plugins::plugin_search::SearchSource::Local,
         };
         plugin_guide(&[], Some(catalog), job, &outcome, &[])
+    }
+
+    fn release_trigger() -> TriggerDescriptor {
+        TriggerDescriptor {
+            id: "release_published".into(),
+            title: "When a new release is published".into(),
+            description: "Starts a run for each new release of the watched repositories.".into(),
+            watch: "github.wait_for_release".into(),
+            config: serde_json::json!({}),
+            outputs: ["repo", "tag", "name", "notes"]
+                .into_iter()
+                .map(|name| graphrt_core::catalog::OutputDescriptor::new(name, graphrt_core::value::ValueType::String))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_plugin_trigger_is_listed_with_the_exact_names_of_its_event_fields() {
+        let lines = trigger_lines("github", &[release_trigger()]);
+        assert!(lines.contains("`github.release_published`"), "{lines}");
+        assert!(lines.contains("When a new release is published"), "{lines}");
+        assert!(lines.contains("named exactly: repo, tag, name, notes."), "{lines}");
+    }
+
+    #[test]
+    fn a_plugin_without_triggers_adds_nothing() {
+        assert_eq!(trigger_lines("github", &[]), "");
     }
 
     /// A catalog the size of the real one: `count` plugins of 12 steps each, plus `wikipedia`.

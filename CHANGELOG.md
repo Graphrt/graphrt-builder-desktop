@@ -13,6 +13,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 - Graphrt Studio without the internet (self-host, air-gapped): the page hides what needs it (Put it online, sources that sign in to Google, Notion or SharePoint) and says why in one line, and plugins and the plugin runtime can be read from an offline folder instead of GitHub and nodejs.org.
 
+### Fixed
+
+- **Agents built for a plugin event use the event's field names**: the builder was never told what an event carries, so for "when a new release is published" it invented inputs (`git_repo`, `release_tag`) and every run the GitHub trigger started stopped with `input git_repo is required`. The builder's plugin list now names each installed trigger and the exact names of its event fields (`repo`, `tag`, `name`, `notes` for GitHub releases) and is told to use them and not to poll the service itself. The schedule dialog lists what the chosen event fills in and warns about required inputs it does not fill, and hides the per-run inputs while the agent runs by hand.
+
 ## [0.4.6] - 2026-12-09
 
 The app and Put it online run graphrt 0.12.1 (unchanged).
