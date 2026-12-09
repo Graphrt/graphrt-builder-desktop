@@ -27,6 +27,9 @@ struct Limits {
     after_a_cut: std::collections::BTreeMap<String, u32>,
     #[serde(default)]
     tiers: Tiers,
+    /// How much the model is asked to reason (`low`, `medium`, `high`); empty asks nothing.
+    #[serde(default)]
+    reasoning_effort: String,
 }
 
 /// The tier the builder asks Graphrt Credit for, by kind of call (`reply_limits.yaml`, `tiers`); empty is the router's own pick.
@@ -48,6 +51,7 @@ fn limits() -> &'static Limits {
                 providers: Default::default(),
                 after_a_cut: Default::default(),
                 tiers: Tiers::default(),
+                reasoning_effort: String::new(),
             }
         })
     })
@@ -63,6 +67,11 @@ pub(super) fn limit(choice: &ModelChoice) -> u32 {
 pub(super) fn limit_after_a_cut(choice: &ModelChoice) -> u32 {
     let raised = limits().after_a_cut.get(choice.provider.registry_name()).copied();
     raised.unwrap_or(0).max(limit(choice))
+}
+
+/// `reasoning_effort` of `reply_limits.yaml`, as written there.
+pub(super) fn reasoning_effort_setting() -> &'static str {
+    &limits().reasoning_effort
 }
 
 /// The tier a call of `stage` is pinned to on Graphrt Credit (`x-graphrt-pin-tier`), from the `tiers` of
