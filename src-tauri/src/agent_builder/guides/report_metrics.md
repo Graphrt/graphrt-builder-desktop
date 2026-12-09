@@ -20,3 +20,7 @@
     converted.
   - Give every money amount a currency in its name, every ratio as a ratio (`0.1816`, the text shows 18.16%), and every
     count as an integer.
+  - A run input that holds several values separated by commas (brands, storefronts, countries) is typed by a person,
+    often with a space after each comma: split it and trim each value (`list_transform(string_split($brands, ','),
+    x -> trim(x))`), then compare. Without the trim only the first value matches and the run stops on "only 1 of 5
+    countries" (round 22).

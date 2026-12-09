@@ -156,6 +156,11 @@ pub(super) fn schedule_note(db: &Database, agent_id: &str, request: &str, langua
         // What cron cannot hold, or an hour alone, is not a schedule to compare.
         _ => return None,
     };
+    // "monthly" with no day is read as the 1st by a build: a default, not an ask. Round 22: a saved `0 0 8 W#2 * *`
+    // was called a mismatch with "on the 1st of every month" taken from the word "monthly" of the first request.
+    if !schedule_change::names_a_day(request) && expected_cron.split_whitespace().nth(3) == Some("1") {
+        return None;
+    }
     let triggers = match db.list_triggers(Some(agent_id)) {
         Ok(triggers) => triggers,
         Err(error) => {

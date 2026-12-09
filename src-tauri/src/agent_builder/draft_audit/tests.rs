@@ -125,3 +125,16 @@ fn a_matching_schedule_or_no_schedule_asked_gives_no_note() {
     assert_eq!(schedule_note(&db, &id, "Setiap jam 10 pagi scrape 10 bisnis", Language::Indonesian), None);
     assert_eq!(schedule_note(&db, &id, "Make the greeting warmer", Language::English), None);
 }
+
+/// Round 22: a saved `0 0 8 W#2 * *` was called a mismatch with "on the 1st of every month at 08:00", which is what a
+/// build reads from the word "monthly" when the text names no day.
+#[test]
+fn a_monthly_ask_with_no_day_is_not_compared_with_a_saved_working_day() {
+    let db = Database::open_in_memory().unwrap();
+    let id = agent_with_schedule(&db, "0 0 8 W#2 * *");
+    let ask = "Write it in English\nI want a monthly report at 8 in the morning on how channels performed";
+    assert_eq!(schedule_note(&db, &id, ask, Language::English), None);
+    // A day that is named is still compared.
+    let named = "Run on the 15th of every month at 8 in the morning";
+    assert!(schedule_note(&db, &id, named, Language::English).is_some());
+}

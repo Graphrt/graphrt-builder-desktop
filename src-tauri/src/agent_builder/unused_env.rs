@@ -30,6 +30,7 @@ pub(super) fn tidy_plugin_fields(flow_yaml: String) -> String {
         let before = fields.len();
         fields.retain(|key, value| NODE_KEYS.contains(&key.as_str()) || !(is_empty(value) || reads_a_secret(value)));
         removed += before - fields.len();
+        removed += plain_file_name(fields);
     }
     if removed == 0 {
         return flow_yaml;
@@ -44,6 +45,19 @@ pub(super) fn tidy_plugin_fields(flow_yaml: String) -> String {
             flow_yaml
         }
     }
+}
+
+/// A plugin's `output_name` is a plain file name (the file goes to the agent's reports folder by itself): a folder in
+/// it (`reports/aurora-{{month}}.pptx`, round 22) stops the run at the step. The folders are cut off, the name stays.
+fn plain_file_name(fields: &mut serde_json::Map<String, Json>) -> usize {
+    let Some(Json::String(name)) = fields.get_mut("output_name") else { return 0 };
+    let Some(at) = name.rfind(['/', '\\']) else { return 0 };
+    let plain = name[at + 1..].trim().to_owned();
+    if plain.is_empty() {
+        return 0;
+    }
+    *name = plain;
+    1
 }
 
 fn is_empty(value: &Json) -> bool {
@@ -139,6 +153,24 @@ graph:
     - { source: fetch, target: send }
     - { source: send, target: end }
 "#;
+
+    #[test]
+    fn a_folder_in_an_output_name_is_cut_off_and_a_plain_name_is_left() {
+        let flow = |name: &str| {
+            format!(
+                "version: \"1\"\nname: deck\ngraph:\n  nodes:\n    - {{ id: start, type: start }}\n    - {{ id: fill, type: pptx-template.fill, output_name: \"{name}\" }}\n    - {{ id: end, type: end }}\n  edges: []\n"
+            )
+        };
+        let name_of = |yaml: &str| {
+            let document: Json = serde_saphyr::from_str(yaml).unwrap();
+            document.pointer("/graph/nodes/1/output_name").and_then(Json::as_str).unwrap().to_owned()
+        };
+        let mended = tidy_plugin_fields(flow("reports/aurora-mbr-{{#start.month#}}.pptx"));
+        assert_eq!(name_of(&mended), "aurora-mbr-{{#start.month#}}.pptx");
+        assert_eq!(name_of(&tidy_plugin_fields(flow("a\\\\b.pptx"))), "b.pptx");
+        let plain = flow("aurora.pptx");
+        assert_eq!(tidy_plugin_fields(plain.clone()), plain, "a plain name is returned as it was");
+    }
 
     #[test]
     fn secrets_no_step_reads_are_dropped_and_read_ones_kept() {
