@@ -151,7 +151,7 @@ pub(super) fn names_not_added(instruction: &str, before_yaml: &str, after_yaml: 
         .collect()
 }
 
-fn requested_names(instruction: &str) -> Vec<String> {
+pub(super) fn requested_names(instruction: &str) -> Vec<String> {
     let words: Vec<&str> = instruction.split_whitespace().collect();
     let mut names = Vec::new();
     for (index, word) in words.iter().enumerate() {

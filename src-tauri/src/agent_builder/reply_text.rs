@@ -18,6 +18,10 @@ use super::language::Language;
 #[derive(Debug, Deserialize)]
 struct Words {
     nothing_changed: String,
+    already_one: String,
+    already_many: String,
+    cannot_one: String,
+    cannot_many: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -64,14 +68,41 @@ pub(super) fn drop_empty_enumeration(text: &str) -> String {
 
 /// The explanation of a change that did not change the document: the model's prose is one honest sentence, the lines
 /// the app reads back stay.
-pub(super) fn when_nothing_changed(explanation: &str, language: Language) -> String {
+///
+/// A message that adds a name (a country) says so: the name is already in the agent, or no step has a place to add it to.
+/// Round 21 (turn 5 of p2): "Add Vietnam to the countries" came back with a sentence about steps only.
+fn names_sentence(change: &str, document: &str, language: Language) -> Option<String> {
+    let names = super::reply_claims::requested_names(change);
+    if names.is_empty() {
+        return None;
+    }
+    let lowered = document.to_lowercase();
+    let is_there = |name: &String| {
+        let code = super::filter_change::country_code(name).map(|code| format!("'{}'", code.to_lowercase()));
+        lowered.contains(&name.to_lowercase()) || code.is_some_and(|code| lowered.contains(&code))
+    };
+    let (there, missing): (Vec<String>, Vec<String>) = names.into_iter().partition(is_there);
+    let words = words(language);
+    let say = |template: &str, names: &[String]| template.replace("{names}", &names.join(", "));
+    let mut sentences = Vec::new();
+    if !there.is_empty() {
+        sentences.push(say(if there.len() == 1 { &words.already_one } else { &words.already_many }, &there));
+    }
+    if !missing.is_empty() {
+        sentences.push(say(if missing.len() == 1 { &words.cannot_one } else { &words.cannot_many }, &missing));
+    }
+    Some(sentences.join(" "))
+}
+
+fn when_nothing_changed(explanation: &str, change: Option<&str>, document: &str, language: Language) -> String {
     let app_lines: Vec<&str> = explanation
         .lines()
         .filter(|line| {
             line.starts_with("Trust ") || line.starts_with("Questions:") || line.trim_start().starts_with("- ")
         })
         .collect();
-    let mut lines = vec![words(language).nothing_changed.trim().to_owned()];
+    let said = change.and_then(|change| names_sentence(change, document, language));
+    let mut lines = vec![said.unwrap_or_else(|| words(language).nothing_changed.trim().to_owned())];
     lines.extend(app_lines.into_iter().map(str::to_owned));
     lines.join("\n")
 }
@@ -83,12 +114,13 @@ pub(super) fn clean(
     old_document: Option<&str>,
     new_document: &str,
     reply: &str,
+    change: Option<&str>,
     language: Language,
 ) -> String {
     let explanation = drop_empty_enumeration(explanation);
     match old_document {
         Some(old) if super::extract::same_document(new_document, old) && !super::intent::is_no_change(reply) => {
-            when_nothing_changed(&explanation, language)
+            when_nothing_changed(&explanation, change, new_document, language)
         }
         _ => explanation,
     }
