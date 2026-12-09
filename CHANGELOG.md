@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+## [0.4.8] - 2026-12-09
+
+The app and Put it online run graphrt 0.12.1 (unchanged).
+
 ### Changed
 
 - **The builder asks its model to reason less before a draft or a repair**: every call of the builder now asks for a reasoning effort (`low` unless changed), in the words of whichever provider is used: Graphrt Credit, OpenAI and Azure OpenAI reasoning models, Claude, Gemini 3. A provider or model without such a setting is sent nothing. At the models' own defaults the reasoning took up to two minutes before the first word and used up the whole reply limit. Change it with `reasoning_effort` in `src-tauri/src/agent_builder/reply_limits.yaml` (`low`, `medium`, `high`, or empty for the model's default), or without a rebuild with the environment variable `GRAPHRT_BUILDER_REASONING_EFFORT`.
