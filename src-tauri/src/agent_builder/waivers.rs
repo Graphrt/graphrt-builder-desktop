@@ -90,7 +90,7 @@ const WAIVERS: &[(&str, &str)] = &[
     (APPROVAL, "The request asks for approval before the result is saved"),
     (NUMBER_FIELD, "takes a number and reads the text of step"),
     (UNUSED_INPUT, "An input the run asks for must be used by a step that acts on it"),
-    (PICKED_FILE, "the app cannot hand a file picked on the run form to that plugin yet"),
+    (PICKED_FILE, "is given the picked file"),
 ];
 
 /// Whether a check is about what the numbers cover and not about a draft that breaks: it is sent back
