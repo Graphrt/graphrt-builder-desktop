@@ -365,6 +365,10 @@ mod tests {
     /// `whatsapp-web` sends files from the folders `WHATSAPP_WEB_ALLOWED_FILE_DIRS` lists: a picked
     /// file reaches it as the absolute path of its copy in the agent's folder, not as a bare name.
     #[tokio::test]
+    #[cfg_attr(
+        not(feature = "desktop"),
+        ignore = "Graphrt Studio leaves whatsapp-web out: it only runs in the desktop app"
+    )]
     async fn a_picked_file_goes_to_a_plugin_with_a_folder_setting_by_its_path_in_the_agent_folder() {
         let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
         crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(

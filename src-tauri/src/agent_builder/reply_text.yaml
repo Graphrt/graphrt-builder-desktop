@@ -2,5 +2,13 @@
 # sentences the app adds after it (the schedule that was saved, a name that could not be added) follow this one.
 en:
   nothing_changed: "I did not change any step of the agent for this message."
+  already_one: "{names} is already in the agent, so there was nothing to add."
+  already_many: "{names} are already in the agent, so there was nothing to add."
+  cannot_one: "I could not add {names}: no step of the agent keeps a list of what you add, it takes what is in your data. Tell me where it should appear (a slide, a check or a filter) and I will do that."
+  cannot_many: "I could not add {names}: no step of the agent keeps a list of what you add, it takes what is in your data. Tell me where they should appear (a slide, a check or a filter) and I will do that."
 id:
   nothing_changed: "Saya tidak mengubah langkah apa pun dari agen untuk pesan ini."
+  already_one: "{names} sudah ada di agen, jadi tidak ada yang perlu ditambah."
+  already_many: "{names} sudah ada di agen, jadi tidak ada yang perlu ditambah."
+  cannot_one: "Saya tidak bisa menambah {names}: tidak ada langkah agen yang menyimpan daftar yang ditambah, agen memakai apa yang ada di data Anda. Beri tahu saya di mana itu harus muncul (slide, pengecekan atau filter) dan saya kerjakan."
+  cannot_many: "Saya tidak bisa menambah {names}: tidak ada langkah agen yang menyimpan daftar yang ditambah, agen memakai apa yang ada di data Anda. Beri tahu saya di mana itu harus muncul (slide, pengecekan atau filter) dan saya kerjakan."

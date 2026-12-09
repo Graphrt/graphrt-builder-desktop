@@ -1636,7 +1636,8 @@ async fn draft_keeping_last(
         let problem = match validated {
             Ok(summary) if repair_attempts == 0 => {
                 // A reply of a change that left the document as it was does not claim a change.
-                let explanation = reply_text::clean(&explanation, unchanged, &flow_yaml, &reply, reply_language);
+                let explanation =
+                    reply_text::clean(&explanation, unchanged, &flow_yaml, &reply, change, reply_language);
                 // What the app took out or changed itself on the first pass is said too.
                 let explanation = with_app_notes(explanation, &stuck_notes);
                 // Checks given up in an earlier turn that still fire: one short reminder, not the old note again.
@@ -1652,7 +1653,8 @@ async fn draft_keeping_last(
             }
             Ok(summary) => {
                 let explanation = explanation_after_repairs(&live::opening_text(&first_reply), &explanation);
-                let explanation = reply_text::clean(&explanation, unchanged, &flow_yaml, &reply, reply_language);
+                let explanation =
+                    reply_text::clean(&explanation, unchanged, &flow_yaml, &reply, change, reply_language);
                 let explanation = with_app_notes(explanation, &stuck_notes);
                 let explanation = match end_outputs::combined_note(&dropped_outputs, reply_language) {
                     Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
