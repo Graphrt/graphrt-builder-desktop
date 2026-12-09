@@ -8,9 +8,14 @@
 //!   highest one this computer accepted from that marketplace and key
 //!   (`plugin-marketplace-state.json`, rollback protection).
 //! - `GET /v1/plugins` and `/v1/skills` (all pages): every statement must verify and be the
-//!   exact bytes the head pins. Only each name's `stable` pointer is kept, never a yanked
-//!   version, so the catalog view and auto-update never offer one. The statement's `entry` is
-//!   the version's `index-v2.json` entry, so the result is parsed like `index-v2.json`.
+//!   exact bytes the head pins. Only the version each name offers is kept ([`offered_version`]),
+//!   never a yanked one, so the catalog view and auto-update never offer one. The statement's
+//!   `entry` is the version's `index-v2.json` entry, so the result is parsed like `index-v2.json`.
+//! - A name with no `stable` pointer but a `beta` one is only published as a pre-release (an
+//!   experimental plugin whose stable versions were withdrawn, or a plugin not yet released as
+//!   stable). Its pre-release is what the catalog offers: `GET /v1/plugins?channel=beta` is read
+//!   for those names. Without this such a plugin did not exist for the app at all: the catalog,
+//!   the builder and the install card never saw `google-maps-scraper` or `whatsapp-web`.
 //! - The head and statements are saved (`plugin-catalog-marketplace.json`) and verified again
 //!   when read offline (expiry is not checked for the saved copy: it was fresh when fetched).
 //!
@@ -24,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use graphrt_plugin::marketplace::{
-    now_unix_seconds, parse_utc_seconds, select_version, verify_head, verify_statement, Channel, Head,
+    now_unix_seconds, parse_utc_seconds, select_version, verify_head, verify_statement, Channel, Head, HeadEntry,
     MarketplaceError, ReleaseKind, SignedHead, SignedStatement, MAX_HEAD_BYTES, MAX_STATEMENT_BYTES,
 };
 use serde::{Deserialize, Serialize};
@@ -139,8 +144,38 @@ fn refused(base_url: &str, error: &MarketplaceError) -> AppError {
     AppError::InvalidInput(format!("the plugin marketplace {base_url} is not trusted: {error}"))
 }
 
-/// Builds the catalog from a verified head and the statements: the `stable` pointer of
-/// every plugin and skill, never a yanked one, parsed like `index-v2.json`.
+/// The version of a name the catalog offers: its `stable` pointer, or its `beta` pointer when the
+/// name has no stable version (it is only published as a pre-release). `None` when the head
+/// points at nothing.
+///
+/// @example `{stable: "1.0.0", beta: "1.1.0-beta.1"}` offers `1.0.0`;
+/// `{stable: null, beta: "0.3.3-experimental.1"}` offers `0.3.3-experimental.1`.
+pub(super) fn offered_version(entry: &HeadEntry) -> Option<&str> {
+    entry.stable.as_deref().or(entry.beta.as_deref())
+}
+
+/// Whether a name is only published as a pre-release (see [`offered_version`]).
+pub(super) fn is_prerelease_only(entry: &HeadEntry) -> bool {
+    entry.stable.is_none() && entry.beta.is_some()
+}
+
+/// Whether `statement` (the text of a signed statement, not yet verified) is for a name of
+/// `head` that is only published as a pre-release: what is kept from the `beta` listing. The
+/// statement is still verified before anything of it is used.
+pub(super) fn names_a_prerelease_only(head: &Head, statement: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Named {
+        kind: ReleaseKind,
+        name: String,
+    }
+    serde_json::from_str::<Named>(statement)
+        .ok()
+        .and_then(|named| head.entry(named.kind, &named.name).map(is_prerelease_only))
+        .unwrap_or(false)
+}
+
+/// Builds the catalog from a verified head and the statements: the offered version
+/// ([`offered_version`]) of every plugin and skill, never a yanked one, parsed like `index-v2.json`.
 fn build_index(
     keys: &graphrt_plugin::catalog_signature::CatalogKeys,
     head: &Head,
@@ -154,7 +189,7 @@ fn build_index(
         let statement = verified.statement;
         let current = head
             .entry(statement.kind, &statement.name)
-            .and_then(|entry| entry.pointer(Channel::Stable))
+            .and_then(offered_version)
             .is_some_and(|pointer| pointer == statement.version);
         if !current || verified.yanked.is_some() {
             continue;
@@ -184,28 +219,17 @@ impl PluginService {
         timeout: Duration,
     ) -> Result<CatalogIndex, MarketplaceFetchError> {
         let base = &source.base_url;
-        let unavailable = MarketplaceFetchError::Unavailable;
         let keys = self.catalog_files.keys.shared().map_err(MarketplaceFetchError::Refused)?;
         let fetched = self.fetch_verified_head(source, timeout).await?;
         let FetchedHead { signed, head, public_key, mut state, highest_seen } = fetched;
         let mut statements = Vec::new();
-        for section in ["plugins", "skills"] {
-            let mut cursor: Option<String> = None;
-            for _ in 0..MAX_PAGES {
-                let mut url = format!("{base}/v1/{section}?limit={PAGE_SIZE}");
-                if let Some(cursor) = &cursor {
-                    url.push_str(&format!("&cursor={}", urlencoding_digits(cursor)));
-                }
-                let page_bytes =
-                    self.downloader.fetch(&url, MAX_PAGE_BYTES, timeout, None).await.map_err(unavailable)?;
-                let page: ListPage = serde_json::from_slice(&page_bytes).map_err(|error| {
-                    MarketplaceFetchError::Unavailable(AppError::InvalidInput(format!("{url}: {error}")))
-                })?;
-                statements.extend(page.items.into_iter().map(|item| (item.statement, item.signature)));
-                match page.next_cursor {
-                    Some(next) if !next.is_empty() => cursor = Some(next),
-                    _ => break,
-                }
+        for (section, kind) in [("plugins", ReleaseKind::Plugin), ("skills", ReleaseKind::Skill)] {
+            statements.extend(self.fetch_statements(base, section, None, timeout).await?);
+            // Names with no stable version are only in the `beta` listing; the rest of that listing
+            // (pre-releases of names that have a stable version) is not offered and not kept.
+            if head.section(kind).values().any(is_prerelease_only) {
+                let beta = self.fetch_statements(base, section, Some(Channel::Beta), timeout).await?;
+                statements.extend(beta.into_iter().filter(|(statement, _)| names_a_prerelease_only(&head, statement)));
             }
         }
         let mut index = build_index(&keys, &head, &statements)
@@ -225,6 +249,42 @@ impl PluginService {
         self.remember_head(head);
         self.refresh_downloads(base, timeout).await;
         Ok(index)
+    }
+
+    /// Every page of `GET /v1/<section>` (of `channel` when given): the statements with their
+    /// signatures, not yet verified.
+    async fn fetch_statements(
+        &self,
+        base: &str,
+        section: &str,
+        channel: Option<Channel>,
+        timeout: Duration,
+    ) -> Result<Vec<(String, String)>, MarketplaceFetchError> {
+        let mut statements = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..MAX_PAGES {
+            let mut url = format!("{base}/v1/{section}?limit={PAGE_SIZE}");
+            if let Some(channel) = channel {
+                url.push_str(&format!("&channel={}", channel.as_str()));
+            }
+            if let Some(cursor) = &cursor {
+                url.push_str(&format!("&cursor={}", urlencoding_digits(cursor)));
+            }
+            let page_bytes = self
+                .downloader
+                .fetch(&url, MAX_PAGE_BYTES, timeout, None)
+                .await
+                .map_err(MarketplaceFetchError::Unavailable)?;
+            let page: ListPage = serde_json::from_slice(&page_bytes).map_err(|error| {
+                MarketplaceFetchError::Unavailable(AppError::InvalidInput(format!("{url}: {error}")))
+            })?;
+            statements.extend(page.items.into_iter().map(|item| (item.statement, item.signature)));
+            match page.next_cursor {
+                Some(next) if !next.is_empty() => cursor = Some(next),
+                _ => break,
+            }
+        }
+        Ok(statements)
     }
 
     /// `GET /v1/head`, checked as the catalog does: signature, expiry and no rollback below the

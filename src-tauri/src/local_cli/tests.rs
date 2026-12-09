@@ -310,6 +310,21 @@ fn claude_command_line_has_no_tools_and_only_supported_flags() {
     assert!(!default_model_args.contains(&"--model".to_owned()));
 }
 
+/// The person's Claude Code may be set to always answer in one language; that setting is
+/// cleared for the call (when the version takes `--settings`), so the request's language decides.
+#[test]
+fn claude_command_line_clears_a_fixed_answer_language() {
+    let detection = detection_with_flags(None, &["--safe-mode", "--settings", "--setting-sources"]);
+    let args = build_args(LocalCli::ClaudeCode, &detection, "default", Path::new("/tmp/w"), None);
+    let position = args.iter().position(|argument| argument == "--settings").expect("--settings is passed");
+    assert_eq!(args[position + 1], r#"{"language":""}"#);
+    assert!(!args.contains(&"--setting-sources".to_owned()), "the rest of the person's settings stay");
+
+    let older = detection_with_flags(None, &["--safe-mode", "--setting-sources"]);
+    let args = build_args(LocalCli::ClaudeCode, &older, "default", Path::new("/tmp/w"), None);
+    assert!(!args.contains(&"--settings".to_owned()), "a version without the flag is not given it");
+}
+
 /// The `-c` overrides every Codex call carries, whatever the version lists.
 fn codex_no_tool_overrides() -> Vec<String> {
     let mut overrides: Vec<String> = [

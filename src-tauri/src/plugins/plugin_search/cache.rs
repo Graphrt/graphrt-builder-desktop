@@ -48,9 +48,13 @@ pub(super) struct SearchCache {
     loaded: bool,
 }
 
+/// What an answer holds, as part of its key: answers saved before the pre-release-only plugins
+/// were asked for (`2`) are not read again.
+const ANSWER_SHAPE: u32 = 2;
+
 /// The key of one question.
 pub(super) fn key(normalized_query: &str, k: usize, head_seq: u64) -> String {
-    let digest = Sha256::digest(format!("{normalized_query}\n{k}\n{head_seq}").as_bytes());
+    let digest = Sha256::digest(format!("{normalized_query}\n{k}\n{head_seq}\n{ANSWER_SHAPE}").as_bytes());
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

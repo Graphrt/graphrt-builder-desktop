@@ -917,20 +917,82 @@ async fn the_maps_whatsapp_template_builds_with_the_real_plugin_kinds() {
     let unapproved = flow::find_unapproved_sending_steps(MAPS_WHATSAPP_OUTREACH, &crate::flow::TrustedHosts::none());
     crate::plugins::active::publish_catalog(None);
 
+    let built_id = agent_id(&built);
     let agent = built.unwrap();
     assert_eq!(agent.flow_yaml.trim(), narrative_check::add_schema_retry(MAPS_WHATSAPP_OUTREACH.to_owned()).trim());
     assert_eq!(mock.requests().len(), 1, "the fixture is accepted without a repair round");
     let system_prompt = message_text(&mock.requests()[0], 0);
     assert!(system_prompt.contains("`google-maps-scraper.search`"), "{system_prompt}");
     assert!(system_prompt.contains("`whatsapp-web.send_message`"), "{system_prompt}");
-    assert!(message_text(&mock.requests()[0], 1).contains(&template_prompt));
+    let request_text = message_text(&mock.requests()[0], 1);
+    assert!(request_text.contains(&template_prompt));
+    // Both plugins are experimental: the builder is told so, with the risk to pass on, and told
+    // that they are the person's choice (never "not available", never swapped for an official API).
+    assert!(
+        system_prompt.contains("Plugin `whatsapp-web` (not installed yet) [EXPERIMENTAL (not fully tested, may break), terms-of-service risk high, runs only in the desktop app. Risk: WhatsApp's ToS bar"),
+        "{system_prompt}"
+    );
+    assert!(
+        system_prompt.contains("Plugin `google-maps-scraper` (not installed yet) [EXPERIMENTAL"),
+        "{system_prompt}"
+    );
+    assert!(
+        request_text.contains("`whatsapp-web` (WhatsApp Web), not installed yet, EXPERIMENTAL: steps"),
+        "{request_text}"
+    );
+    assert!(request_text.contains("A plugin marked EXPERIMENTAL is allowed"), "{request_text}");
+    assert!(
+        request_text.contains("never replace it with another plugin that changes what the person"),
+        "{request_text}"
+    );
+    // The template is written in English, so the reply is asked for in English.
+    assert!(request_text.contains("in English, the language the person wrote in"), "{request_text}");
     let done = progress.0.lock().unwrap().last().cloned().unwrap();
     assert_eq!(done.message, "Your agent is ready · needs 2 plugins");
+    // The model's reply did not say the plugins are experimental, so the app does, once.
+    let explanation = db.list_builder_messages(&built_id).unwrap()[0].explanation.clone().unwrap_or_default();
+    assert_eq!(explanation.matches("experimental plugins").count(), 1, "{explanation}");
+    assert!(
+        explanation.contains("Note: Google Maps Scraper and WhatsApp Web are experimental plugins, not fully tested"),
+        "{explanation}"
+    );
+    assert!(explanation.contains("the account or number you use can be blocked or banned"), "{explanation}");
+    assert!(explanation.contains("WhatsApp Web only runs in the desktop app."), "{explanation}");
 
     let summary = summary.unwrap();
     let input_names: Vec<&str> = summary.inputs.iter().map(|input| input.name.as_str()).collect();
     assert_eq!(input_names, ["area", "business_type", "offer", "max_results"]);
     assert!(unapproved.unwrap().is_empty());
+}
+
+fn agent_id(built: &AppResult<Agent>) -> String {
+    built.as_ref().map(|agent| agent.id.clone()).unwrap_or_default()
+}
+
+/// A builder that says the plugins are experimental in its own words is not told twice.
+#[tokio::test]
+async fn a_reply_that_names_the_experimental_plugins_gets_no_second_warning() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::maps_whatsapp_catalog())));
+    let db = test_database();
+    let reply = format!(
+        "I search Google Maps and ask you before every WhatsApp message. Both plugins are experimental: \
+         WhatsApp can ban your number.\n{}",
+        fenced_reply("Maps WhatsApp Outreach", MAPS_WHATSAPP_OUTREACH)
+    );
+    let (_mock, builder) = mock_builder(&[reply]);
+
+    let built = build_agent_with_model(
+        &db,
+        &builder,
+        request(&maps_whatsapp_template_prompt(), Some(AgentKind::Task)),
+        &|_| {},
+    )
+    .await;
+    crate::plugins::active::publish_catalog(None);
+
+    let explanation = db.list_builder_messages(&agent_id(&built)).unwrap()[0].explanation.clone().unwrap_or_default();
+    assert_eq!(explanation.to_lowercase().matches("experimental").count(), 1, "{explanation}");
 }
 
 /// The worked report example: a sales CSV and a targets spreadsheet of a fictional coffee

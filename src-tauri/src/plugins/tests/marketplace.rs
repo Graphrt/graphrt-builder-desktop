@@ -60,6 +60,24 @@ pub(crate) fn publish_marketplace(fixture: &Fixture, versions: &[&str], seq: u64
     publish_marketplace_with(fixture, versions, seq, yanked, None)
 }
 
+/// Serves a marketplace whose plugin is only published as a pre-release, the way the experimental
+/// plugins are: every stable version of `versions` is withdrawn, the head has no `stable` pointer
+/// and its `beta` pointer is the last pre-release. The plain listing is empty; the pre-releases
+/// are in the `beta` listing.
+pub(crate) fn publish_prerelease_only(fixture: &Fixture, versions: &[&str], seq: u64) -> Published {
+    let withdrawn: Vec<&str> = versions.iter().copied().filter(|version| !version.contains('-')).collect();
+    let published = publish_marketplace_with(fixture, versions, seq, &withdrawn, None);
+    let prereleases: Vec<(String, String)> = versions
+        .iter()
+        .zip(&published.statements)
+        .filter(|(version, _)| version.contains('-'))
+        .map(|(_, statement)| statement.clone())
+        .collect();
+    serve_list(fixture, &[]);
+    serve_list_at(fixture, "?limit=200&channel=beta", &prereleases);
+    published
+}
+
 /// [`publish_marketplace`] with a deprecation; every version's statement and tarball are served too.
 fn publish_marketplace_with(
     fixture: &Fixture,
@@ -89,7 +107,8 @@ fn publish_marketplace_with(
     }
     let yanked: serde_json::Map<String, serde_json::Value> =
         yanked.iter().map(|version| ((*version).to_owned(), "broken".into())).collect();
-    let stable = versions.iter().rev().find(|version| !version.contains('-'));
+    // A withdrawn version is never what a channel points at.
+    let stable = versions.iter().rev().find(|version| !version.contains('-') && !yanked.contains_key(**version));
     let beta = versions.iter().rev().find(|version| version.contains('-'));
     let head = format!(
         "{}\n",
@@ -111,12 +130,17 @@ fn publish_marketplace_with(
 }
 
 fn serve_list(fixture: &Fixture, statements: &[(String, String)]) {
+    serve_list_at(fixture, "?limit=200", statements);
+}
+
+/// Serves `statements` as the plugin listing asked with `query` (`?limit=200&channel=beta`).
+fn serve_list_at(fixture: &Fixture, query: &str, statements: &[(String, String)]) {
     let items: Vec<serde_json::Value> = statements
         .iter()
         .map(|(statement, signature)| serde_json::json!({"statement": statement, "signature": signature}))
         .collect();
     fixture.downloader.serve_raw(
-        &format!("{MARKET}/v1/plugins?limit=200"),
+        &format!("{MARKET}/v1/plugins{query}"),
         serde_json::to_vec(&serde_json::json!({"items": items})).unwrap(),
     );
 }
@@ -194,6 +218,49 @@ async fn a_yanked_version_is_never_offered() {
     assert!(catalog.plugins.is_empty(), "{:?}", catalog.plugins);
 }
 
+/// The report that started this: `google-maps-scraper` and `whatsapp-web` have every stable
+/// version withdrawn ("use the pre-release") and only a `beta` pointer. They were in no catalog,
+/// so the builder said they do not exist and nothing could install them.
+#[tokio::test]
+async fn a_plugin_only_published_as_a_pre_release_is_offered_at_that_pre_release() {
+    let fixture = Fixture::new();
+    publish_prerelease_only(&fixture, &["0.3.0", "0.3.1-experimental.1"], 3);
+    let service = marketplace_service(&fixture);
+
+    let catalog = service.catalog(true).await.unwrap();
+
+    assert!(!catalog.from_cache);
+    assert_eq!(catalog.plugins.len(), 1, "{:?}", catalog.plugins);
+    assert_eq!(catalog.plugins[0].version, "0.3.1-experimental.1");
+    assert_eq!(fixture.downloader.request_count(&format!("{MARKET}/v1/plugins?limit=200&channel=beta")), 1);
+
+    // It installs from the card like any other plugin, after the person's approval.
+    service.install(PLUGIN, &echo_catalog_permissions()).await.unwrap();
+    assert_eq!(service.installed(PLUGIN).unwrap().version, "0.3.1-experimental.1");
+
+    // Offline it is still there: the saved copy holds its statement.
+    fixture.downloader.forget(&format!("{MARKET}/v1/head"));
+    let offline = marketplace_service(&fixture).catalog(false).await.unwrap();
+    assert_eq!(offline.plugins[0].version, "0.3.1-experimental.1");
+}
+
+#[tokio::test]
+async fn a_pre_release_of_a_plugin_that_has_a_stable_version_is_not_offered() {
+    let fixture = Fixture::new();
+    let published = publish_marketplace(&fixture, &["1.0.0", "1.1.0-beta.1"], 3, &[]);
+    serve_list(&fixture, &published.statements[..1]);
+    serve_list_at(&fixture, "?limit=200&channel=beta", &published.statements[1..]);
+
+    let catalog = marketplace_service(&fixture).catalog(true).await.unwrap();
+
+    assert_eq!(catalog.plugins[0].version, "1.0.0");
+    assert_eq!(
+        fixture.downloader.request_count(&format!("{MARKET}/v1/plugins?limit=200&channel=beta")),
+        0,
+        "no plugin is pre-release only, so the beta listing is not read"
+    );
+}
+
 #[tokio::test]
 async fn the_saved_marketplace_catalog_is_verified_again_offline() {
     let fixture = Fixture::new();
@@ -258,6 +325,76 @@ async fn live_marketplace_catalog_and_install() {
         .await
         .unwrap();
     println!("installed {} {} from the marketplace", installed.name, installed.version);
+}
+
+/// The experimental plugins against the live service: `google-maps-scraper` and `whatsapp-web`
+/// have no stable version there (all withdrawn) and only a pre-release. They are in the catalog,
+/// the search finds them for the "Maps to WhatsApp" template, their cards carry the risk, and one
+/// installs into a temporary folder. No model is called.
+#[tokio::test]
+#[ignore = "live: reads plugins.graphrt.com and GitHub releases"]
+async fn live_experimental_plugins_are_offered_found_and_installed() {
+    let app_data = tempfile::tempdir().unwrap();
+    let config = PluginServiceConfig {
+        app_data_dir: app_data.path().to_path_buf(),
+        catalog_url: super::super::DEFAULT_CATALOG_URL.to_owned(),
+        db: Arc::new(Database::open_in_memory().unwrap()),
+        credentials: Arc::new(CredentialStore::in_memory()),
+        node_runtime: Arc::new(NodeRuntime::new(app_data.path().to_path_buf())),
+        downloader: Arc::new(super::super::download::HttpsDownloader::for_official_catalog().unwrap()),
+        events: Arc::new(RecordedEvents::default()),
+    };
+    let service = PluginService::with_catalog_keys(config, super::super::catalog_signature::CatalogKeys::built_in())
+        .with_marketplace(super::super::DEFAULT_MARKETPLACE_URL);
+
+    let catalog = service.catalog(true).await.unwrap();
+    assert!(!catalog.from_cache, "{:?}", catalog.fetch_error);
+    for name in ["google-maps-scraper", "whatsapp-web"] {
+        let entry = service.catalog_entry(name).await.unwrap();
+        println!("{name} {} status {:?} tos_risk {:?}", entry.version, entry.status, entry.tos_risk);
+        assert!(entry.version.contains('-'), "{name} is offered at its pre-release, got {}", entry.version);
+        assert_eq!(entry.status.as_deref(), Some("experimental"), "{name}");
+    }
+    // A plugin with a stable version is still offered at it, not at its pre-release.
+    assert!(!service.catalog_entry("whatsapp-api").await.unwrap().version.contains('-'));
+
+    let template: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../src/pages/new-agent/mapsWhatsAppTemplate.json")).unwrap();
+    let outcome = service.search_plugins(template["prompt"].as_str().unwrap(), 8).await;
+    let found: Vec<String> = outcome
+        .hits
+        .iter()
+        .map(|hit| format!("{} {} {:?}", hit.name, hit.version.as_deref().unwrap_or("?"), hit.score))
+        .collect();
+    println!("search ({:?}): {found:#?}", outcome.source);
+    assert_eq!(outcome.source, crate::plugins::plugin_search::SearchSource::Service);
+    for name in ["google-maps-scraper", "whatsapp-web"] {
+        assert!(outcome.hits.iter().any(|hit| hit.name == name), "{name} is not among {found:?}");
+    }
+
+    let flow = include_str!("../../../fixtures/flows/maps_whatsapp_outreach.yaml");
+    let requirements = service.requirements(flow).unwrap();
+    for requirement in &requirements {
+        println!(
+            "card {}: experimental {} tos {:?} desktop only {} note {:?} secrets {:?}",
+            requirement.name,
+            requirement.experimental,
+            requirement.tos_risk,
+            requirement.desktop_only,
+            requirement.risk_note,
+            requirement.permissions.secret_env
+        );
+        assert!(requirement.experimental && !requirement.installed, "{}", requirement.name);
+    }
+    assert_eq!(requirements.len(), 2);
+
+    let entry = service.catalog_entry("google-maps-scraper").await.unwrap();
+    let installed = service
+        .install("google-maps-scraper", &super::super::models::PluginPermissions::from(&entry.permissions))
+        .await
+        .unwrap();
+    println!("installed {} {} from the marketplace", installed.name, installed.version);
+    assert_eq!(installed.version, entry.version);
 }
 
 /// The same with a marketplace that cannot be reached: the static index on GitHub is used.

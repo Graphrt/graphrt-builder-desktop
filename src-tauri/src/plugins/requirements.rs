@@ -18,7 +18,11 @@ use crate::error::AppResult;
 pub struct RequirementPermissions {
     pub network: bool,
     pub secrets: bool,
+    /// Every setting the plugin reads, secrets included.
     pub env: Vec<String>,
+    /// The settings of `env` that hold a key, token or password (see `setting_spec::profile`).
+    /// The rest are plain settings (limits, versions, folders, switches) and are shown as such.
+    pub secret_env: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +36,16 @@ pub struct PluginRequirement {
     pub permissions: RequirementPermissions,
     pub needs_browser: bool,
     pub warning: Option<String>,
+    /// The catalog marks the plugin experimental: not fully tested, may break (see `risk.rs`).
+    pub experimental: bool,
+    /// `medium` or `high` when using the plugin may break the terms of the service it talks to.
+    pub tos_risk: Option<String>,
+    /// One or two sentences on the risk, when there is something to warn about.
+    pub risk_note: Option<String>,
+    /// The plugin only works on the person's own computer (never on a server).
+    pub desktop_only: bool,
+    /// Why, in one sentence, when the catalog says.
+    pub desktop_only_reason: Option<String>,
     pub installed: bool,
     pub trusted: bool,
     pub trust_not_needed: bool,
@@ -218,6 +232,15 @@ fn requirement(usage: PluginUsage, sources: &RequirementSources<'_>) -> AppResul
             sources.install_records.get(name).and_then(|record| record.display_name.as_deref()),
         ],
     );
+    let secret_env: Vec<String> = permissions
+        .env
+        .iter()
+        .filter(|variable| setting_spec::profile(variable, &declarations).is_secret())
+        .cloned()
+        .collect();
+    let risk = entry
+        .map(|entry| super::risk::of_entry(entry, needs_session))
+        .unwrap_or_else(|| super::risk::PluginRisk { desktop_only: needs_session, ..Default::default() });
     Ok(PluginRequirement {
         name: name.to_owned(),
         display_name,
@@ -227,9 +250,15 @@ fn requirement(usage: PluginUsage, sources: &RequirementSources<'_>) -> AppResul
             network: permissions.network,
             secrets: permissions.secrets,
             env: permissions.env,
+            secret_env,
         },
         needs_browser,
         warning: entry.and_then(|entry| entry.warning.clone()).filter(|warning| !warning.trim().is_empty()),
+        experimental: risk.experimental,
+        tos_risk: risk.tos_risk,
+        risk_note: risk.note,
+        desktop_only: risk.desktop_only,
+        desktop_only_reason: risk.desktop_only_reason,
         installed,
         trusted,
         trust_not_needed,
@@ -310,5 +339,114 @@ mod optional_setting_tests {
         // Declared without `required`: not asked for, although the name alone would be.
         assert!(is_required_setting("DOCUMENT_TEMPLATES_NEW_THING", &used, &[]));
         assert!(!is_required_setting("DOCUMENT_TEMPLATES_NEW_THING", &used, &declarations));
+    }
+}
+
+#[cfg(test)]
+mod card_tests {
+    use std::collections::BTreeMap;
+
+    use super::{plugin_requirements, PluginRequirement, RequirementSources};
+    use crate::credentials::CredentialStore;
+    use crate::plugins::models::CatalogIndex;
+
+    /// The two experimental plugins as the marketplace publishes them, and the two official
+    /// ones with the settings their catalog entries list.
+    fn catalog() -> CatalogIndex {
+        let mut catalog = crate::plugins::tests::maps_whatsapp_catalog();
+        let official = serde_json::json!({ "schema": 1, "plugins": [
+            { "name": "google-maps-platform", "version": "0.1.0", "status": "beta", "tos_risk": "none",
+              "status_reason": "Official API, unit-tested.",
+              "tarball_url": "https://plugins.example.test/google-maps-platform-0.1.0.tar.gz", "sha256": "a".repeat(64),
+              "permissions": { "network": true, "secrets": true, "env": [
+                  "GOOGLE_MAPS_API_KEY", "GOOGLE_MAPS_TOOL_MAX_MATRIX_ELEMENTS", "GOOGLE_MAPS_TOOL_ALLOW_EXPENSIVE_FIELDS"] },
+              "nodes": [{ "kind": "google-maps-platform.search_text", "title": "Search places" }] },
+            { "name": "whatsapp-api", "version": "0.5.0", "status": "stable", "tos_risk": "low",
+              "tarball_url": "https://plugins.example.test/whatsapp-api-0.5.0.tar.gz", "sha256": "b".repeat(64),
+              "permissions": { "network": true, "secrets": true, "env": [
+                  "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_GRAPH_VERSION", "WHATSAPP_TOOL_SEND_RATE_LIMIT",
+                  "WHATSAPP_TOOL_ALLOW_SEND", "WHATSAPP_TOOL_RECIPIENT_ALLOWLIST"] },
+              "nodes": [{ "kind": "whatsapp-api.send_text", "title": "Send text" }] },
+        ]});
+        let official = crate::plugins::catalog::parse_catalog(&serde_json::to_vec(&official).unwrap()).unwrap();
+        catalog.plugins.extend(official.plugins);
+        catalog
+    }
+
+    const FLOW: &str = "\
+graph:
+  nodes:
+    - { id: start, type: start }
+    - { id: scrape, type: google-maps-scraper.search, title: Search Google Maps }
+    - { id: places, type: google-maps-platform.search_text, title: Search places }
+    - { id: personal, type: whatsapp-web.send_message, title: Send from my WhatsApp }
+    - { id: business, type: whatsapp-api.send_text, title: Send from the business number }
+    - { id: end, type: end }
+  edges:
+    - { source: start, target: scrape }
+    - { source: scrape, target: places }
+    - { source: places, target: personal }
+    - { source: personal, target: business }
+    - { source: business, target: end }
+";
+
+    fn requirements() -> Vec<PluginRequirement> {
+        let catalog = catalog();
+        let credentials = CredentialStore::in_memory();
+        let records = BTreeMap::new();
+        let run_values = BTreeMap::new();
+        let sources = RequirementSources {
+            installed: &[],
+            install_records: &records,
+            catalog: Some(&catalog),
+            credentials: &credentials,
+            browser_ready: &|_| false,
+            node_runtime_ready: true,
+            session_linked: &|plugin| crate::plugins::session::needs_session(plugin).then_some(false),
+            run_values: &run_values,
+        };
+        plugin_requirements(FLOW, &sources).unwrap()
+    }
+
+    fn named<'a>(requirements: &'a [PluginRequirement], name: &str) -> &'a PluginRequirement {
+        requirements.iter().find(|requirement| requirement.name == name).unwrap_or_else(|| panic!("no {name}"))
+    }
+
+    /// The report that started this: `GOOGLE_MAPS_TOOL_MAX_MATRIX_ELEMENTS` and `WHATSAPP_GRAPH_VERSION`
+    /// were listed under "Asks for secrets or tokens".
+    #[test]
+    fn only_keys_and_tokens_are_secrets_and_limits_versions_and_switches_are_settings() {
+        let requirements = requirements();
+        let maps = &named(&requirements, "google-maps-platform").permissions;
+        assert_eq!(maps.secret_env, ["GOOGLE_MAPS_API_KEY"]);
+        assert_eq!(maps.env.len(), 3, "every setting is still listed");
+        let whatsapp = &named(&requirements, "whatsapp-api").permissions;
+        assert_eq!(whatsapp.secret_env, ["WHATSAPP_ACCESS_TOKEN"]);
+        // It may read secrets, but each setting it names is a folder, a number or a list of folders.
+        let web = &named(&requirements, "whatsapp-web").permissions;
+        assert!(web.secrets && web.secret_env.is_empty(), "{:?}", web.secret_env);
+    }
+
+    #[test]
+    fn an_experimental_plugin_is_offered_with_its_risk_and_desktop_only_mark() {
+        let requirements = requirements();
+        let web = named(&requirements, "whatsapp-web");
+        assert!(!web.installed, "an experimental plugin is a requirement like any other, to install from the card");
+        assert!(web.experimental && web.desktop_only);
+        assert_eq!(web.tos_risk.as_deref(), Some("high"));
+        assert!(web.risk_note.as_deref().is_some_and(|note| note.contains("numbers banned")), "{:?}", web.risk_note);
+        assert!(web.desktop_only_reason.as_deref().is_some_and(|reason| reason.contains("own computer")));
+        assert!(web.warning.as_deref().is_some_and(|warning| warning.contains("Terms of Service")));
+
+        let scraper = named(&requirements, "google-maps-scraper");
+        assert!(scraper.experimental && !scraper.desktop_only);
+        // An entry without `tos_notes` (catalogs before it existed) says why it is experimental.
+        assert!(scraper.risk_note.as_deref().is_some_and(|note| note.contains("against Google's terms")));
+
+        for official in ["google-maps-platform", "whatsapp-api"] {
+            let requirement = named(&requirements, official);
+            assert!(!requirement.experimental && !requirement.desktop_only, "{official}");
+            assert_eq!((requirement.tos_risk.as_deref(), requirement.risk_note.as_deref()), (None, None), "{official}");
+        }
     }
 }

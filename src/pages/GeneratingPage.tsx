@@ -18,6 +18,7 @@ import { DraftStepCards, PoliteAnnouncement } from './agent-builder/DraftPreview
 import { PluginRequirementsMessage } from './agent-builder/PluginRequirementsMessage'
 import { usePluginSetup, type PluginSetupState } from './agent-builder/usePluginSetup'
 import { buildChecklistStages, openBuilderDelayMs, useAgentBuild, type AgentBuildState } from './agent-builder/useAgentBuild'
+import { withoutRepeatedParagraphs } from './agent-builder/explanationParagraphs'
 import { hostCan } from '@/host'
 import { messages } from '@/i18n'
 import { localizedRecord } from '@/i18n/localized'
@@ -57,7 +58,7 @@ function createChecklistItems(buildState: AgentBuildState): BuildChecklistItem[]
  * its round is over instead of every streamed word.
  */
 function BuilderExplanationReply({ buildState }: { buildState: AgentBuildState }) {
-  const paragraphs = draftingStages.map((stage) => ({ stage, text: buildState.explanations[stage]?.trim() ?? '' })).filter(({ text }) => text)
+  const paragraphs = withoutRepeatedParagraphs(draftingStages.map((stage) => ({ stage, text: buildState.explanations[stage]?.trim() ?? '' })).filter(({ text }) => text))
   const finishedText = paragraphs
     .filter(({ stage }) => buildState.runningItemIndex > buildChecklistStages.indexOf(stage))
     .map(({ text }) => text)

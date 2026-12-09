@@ -9,6 +9,7 @@
 //! | --- | --- |
 //! | the same question was answered in the last 24 hours (same head) | [`SearchSource::Cache`], no request |
 //! | the service answers within 3 seconds with items that verify | [`SearchSource::Service`], cached |
+//! | some plugin is only published as a pre-release (experimental) | the `beta` ranking is asked too and merged by score; only the pre-release-only plugins of it are kept |
 //! | the service is down, slow, throttled, or answers nonsense | [`SearchSource::Local`] |
 //! | two failures in a row | the service is skipped for 5 minutes ([`breaker`]), [`SearchSource::Local`] |
 //! | every item fails to verify, or the answer is from an older head | [`SearchSource::Local`], logged |
@@ -32,6 +33,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use graphrt_plugin::marketplace::{Channel, ReleaseKind};
 use serde::Serialize;
 
 use super::models::CatalogPlugin;
@@ -182,7 +184,18 @@ impl PluginService {
             }
             log::warn!("a cached plugin search answer no longer verifies; asking the service again");
         }
-        let answer = self.ask_service(source, condensed, k).await?;
+        // Plugins that are only published as a pre-release (experimental ones) are in the `beta`
+        // ranking alone: both are asked, and the best of the two lists are kept.
+        let asks_beta = head.section(ReleaseKind::Plugin).values().any(super::marketplace::is_prerelease_only);
+        let (answer, beta_answer) = if asks_beta {
+            let (stable, beta) = tokio::join!(
+                self.ask_service(source, condensed, k, Channel::Stable),
+                self.ask_service(source, condensed, k, Channel::Beta)
+            );
+            (stable?, Some(beta))
+        } else {
+            (self.ask_service(source, condensed, k, Channel::Stable).await?, None)
+        };
         // An answer from a newer head needs that head to verify; an older one is a rollback.
         match answer.seq {
             Some(seq) if seq < head.seq => {
@@ -193,30 +206,52 @@ impl PluginService {
         }
         log::info!("plugin search answered in mode {:?} with {} items", answer.mode, answer.items.len());
         let total = answer.items.len();
-        let raw: Vec<RawItem> = answer.items.into_iter().map(RawItem::from).collect();
+        let mut raw: Vec<RawItem> = answer.items.into_iter().map(RawItem::from).collect();
+        // Without the pre-release ranking the answer is still good, only not kept for a day, so
+        // the next search asks for it again.
+        let mut whole = true;
+        match beta_answer {
+            Some(Ok(beta)) => {
+                let prerelease_only = beta
+                    .items
+                    .into_iter()
+                    .map(RawItem::from)
+                    .filter(|item| super::marketplace::names_a_prerelease_only(&head, &item.statement));
+                raw = merge_by_score(raw, prerelease_only.collect());
+            }
+            Some(Err(Setback::Service(reason) | Setback::Untrusted(reason))) => {
+                whole = false;
+                log::info!("the pre-release plugin ranking was not used ({reason})");
+            }
+            None => {}
+        }
         let verified = verify::verified_hits(&keys, &head, &raw, k, &self.catalog_files.asset_prefixes);
         if total > 0 && verified.hits.is_empty() && verified.unverified > 0 {
             return Err(Setback::Untrusted("no item of the answer verified".to_owned()));
         }
         let key = cache::key(&query::normalize(condensed), k, head.seq);
-        if let Ok(mut cache) = self.plugin_search.cache.lock() {
-            cache.put(key, unix_seconds(), verified.kept);
+        if whole {
+            if let Ok(mut cache) = self.plugin_search.cache.lock() {
+                cache.put(key, unix_seconds(), verified.kept);
+            }
         }
         Ok(SearchOutcome { hits: verified.hits, source: SearchSource::Service })
     }
 
-    /// `POST /v1/search`; the transport and parse outcome is what the breaker counts.
+    /// `POST /v1/search` for one channel; the transport and parse outcome of the stable ranking
+    /// is what the breaker counts.
     async fn ask_service(
         &self,
         source: &super::marketplace::MarketplaceSource,
         condensed: &str,
         k: usize,
+        channel: Channel,
     ) -> Result<verify::Answer, Setback> {
         let body = serde_json::to_vec(&Request {
             q: condensed,
             k,
             kind: "plugin",
-            channel: "stable",
+            channel: channel.as_str(),
             platform: super::platforms::current_platform_key(),
             app_version: &self.app_version,
         })
@@ -226,7 +261,9 @@ impl PluginService {
         let bytes = bytes.map_err(|error: AppError| Setback::Service(error.to_string()))?;
         let answer = serde_json::from_slice::<verify::Answer>(&bytes)
             .map_err(|error| Setback::Service(format!("{url} did not answer with search results: {error}")))?;
-        self.search_succeeded();
+        if channel == Channel::Stable {
+            self.search_succeeded();
+        }
         Ok(answer)
     }
 
@@ -267,6 +304,15 @@ impl PluginService {
         let snapshot = self.snapshot();
         local_hits(request, &snapshot.plugins, active::current_catalog().as_deref(), k)
     }
+}
+
+/// Two rankings of the same question as one, best score first; on equal scores the items of
+/// `first` come first. Both lists come from the same model, so their scores compare.
+fn merge_by_score(first: Vec<RawItem>, second: Vec<RawItem>) -> Vec<RawItem> {
+    let mut merged: Vec<RawItem> = first.into_iter().chain(second).collect();
+    // A stable sort: each list keeps its own order among equal scores.
+    merged.sort_by(|left, right| right.score.partial_cmp(&left.score).unwrap_or(std::cmp::Ordering::Equal));
+    merged
 }
 
 /// The plugins whose words fit `request`, best first, at most `k`: the offline stand-in for the

@@ -3,7 +3,7 @@
 //! `reason` are not signed: they order and explain, they never decide what is installed.
 
 use graphrt_plugin::catalog_signature::CatalogKeys;
-use graphrt_plugin::marketplace::{verify_statement, Channel, Head, ReleaseKind, SignedStatement};
+use graphrt_plugin::marketplace::{verify_statement, Head, ReleaseKind, SignedStatement};
 use serde::Deserialize;
 
 use super::super::catalog::{self, CATALOG_SCHEMA_V2};
@@ -109,12 +109,13 @@ fn check(keys: &CatalogKeys, head: &Head, item: &RawItem, asset_prefixes: &[Stri
     if statement.kind != ReleaseKind::Plugin {
         return Err(Rejected::NotOffered("it is not a plugin"));
     }
+    // The stable version, or the pre-release of a plugin that has no stable version.
     let current = head
         .entry(statement.kind, &statement.name)
-        .and_then(|entry| entry.pointer(Channel::Stable))
+        .and_then(super::super::marketplace::offered_version)
         .is_some_and(|pointer| pointer == statement.version);
     if !current {
-        return Err(Rejected::NotOffered("it is not the stable version"));
+        return Err(Rejected::NotOffered("it is not the version the catalog offers"));
     }
     if verified.yanked.is_some() {
         return Err(Rejected::NotOffered("the version was withdrawn"));

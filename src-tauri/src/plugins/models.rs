@@ -210,6 +210,19 @@ pub struct CatalogPlugin {
     /// Terms-of-service risk of using the plugin: `none`, `low`, `medium` or `high` (newer catalogs only).
     #[serde(default)]
     pub tos_risk: Option<String>,
+    /// One sentence on why the plugin has its `status` ("only get_status ran live, no real send").
+    #[serde(default, deserialize_with = "string_or_none")]
+    pub status_reason: Option<String>,
+    /// One or two sentences on the terms-of-service risk, written for people (newer catalogs
+    /// only; `risk::of_entry` falls back to `status_reason`).
+    #[serde(default, deserialize_with = "string_or_none")]
+    pub tos_notes: Option<String>,
+    /// The plugin only works on the person's own computer, never on a server (newer catalogs only).
+    #[serde(default, deserialize_with = "true_or_false")]
+    pub desktop_only: bool,
+    /// Why it only works on the person's own computer, in one sentence.
+    #[serde(default, deserialize_with = "string_or_none")]
+    pub desktop_only_reason: Option<String>,
     /// How many operations (node kinds) the plugin offers.
     #[serde(default)]
     pub operations_count: Option<u32>,
@@ -353,6 +366,14 @@ where
         serde_json::Value::String(text) => Ok(Some(text)),
         _ => Ok(None),
     }
+}
+
+/// `true` only for the JSON value `true`; anything else (missing, `null`, a string) is `false`.
+fn true_or_false<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(serde_json::Value::deserialize(deserializer)? == serde_json::Value::Bool(true))
 }
 
 /// One node kind as published in the catalog (snake_case on the wire).

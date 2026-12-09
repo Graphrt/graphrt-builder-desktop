@@ -3,7 +3,7 @@
 //! is the fake downloader serving fixture answers shaped like docs/plans/marketplace-plugin-search.md
 //! (appendix A), signed with the throwaway test key.
 
-use super::marketplace::{marketplace_service, publish_marketplace, Published, MARKET};
+use super::marketplace::{marketplace_service, publish_marketplace, publish_prerelease_only, Published, MARKET};
 use super::*;
 use crate::plugins::plugin_search::SearchSource;
 
@@ -157,6 +157,96 @@ async fn a_withdrawn_version_is_never_offered() {
 
     assert_eq!(outcome.source, SearchSource::Service, "the service answered; nothing in it may be offered");
     assert!(outcome.hits.is_empty());
+}
+
+/// One item of a search answer for the statement at `index` of `published`.
+fn item_of(published: &Published, index: usize, version: &str, score: f64) -> serde_json::Value {
+    let (statement, signature) = &published.statements[index];
+    serde_json::json!({"kind": "plugin", "name": PLUGIN, "version": version, "score": score,
+                       "statement": statement, "signature": signature})
+}
+
+/// Answers each channel's question with its own items.
+fn answer_by_channel(fixture: &Fixture, stable: Vec<serde_json::Value>, beta: Option<Vec<serde_json::Value>>) {
+    fixture.downloader.respond_to_posts(move |_, body| {
+        let asked: serde_json::Value = serde_json::from_slice(body).ok()?;
+        let items = match asked["channel"].as_str()? {
+            "stable" => stable.clone(),
+            _ => beta.clone()?,
+        };
+        Some(serde_json::to_vec(&serde_json::json!({"seq": 3, "mode": "semantic", "items": items})).unwrap())
+    });
+}
+
+fn channels_asked(fixture: &Fixture) -> Vec<String> {
+    fixture
+        .downloader
+        .posted_to(SEARCH_URL)
+        .iter()
+        .filter_map(|body| serde_json::from_slice::<serde_json::Value>(body).ok())
+        .filter_map(|body| body["channel"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The builder asked the stable ranking only, so an experimental plugin (published as a
+/// pre-release alone) was never a candidate. Both rankings are asked and the pre-release-only
+/// plugin is a hit at its pre-release.
+#[tokio::test]
+async fn a_plugin_only_published_as_a_pre_release_is_found_by_the_search() {
+    let fixture = Fixture::new();
+    let published = publish_prerelease_only(&fixture, &["0.3.0", "0.3.1-experimental.1"], 3);
+    answer_by_channel(&fixture, Vec::new(), Some(vec![item_of(&published, 1, "0.3.1-experimental.1", 0.71)]));
+    let service = marketplace_service(&fixture);
+
+    let outcome = service.search_plugins("send from my personal whatsapp", 8).await;
+
+    assert_eq!(outcome.source, SearchSource::Service);
+    assert_eq!(names(&outcome), [PLUGIN]);
+    assert_eq!(outcome.hits[0].version.as_deref(), Some("0.3.1-experimental.1"));
+    assert_eq!(outcome.hits[0].score, Some(0.71));
+    let mut asked = channels_asked(&fixture);
+    asked.sort();
+    assert_eq!(asked, ["beta", "stable"]);
+
+    // The merged answer is kept for a day like any other.
+    assert_eq!(service.search_plugins("send from my personal whatsapp", 8).await.source, SearchSource::Cache);
+    assert_eq!(channels_asked(&fixture).len(), 2, "no second round of questions");
+}
+
+#[tokio::test]
+async fn a_withdrawn_stable_version_of_a_pre_release_only_plugin_is_still_never_offered() {
+    let fixture = Fixture::new();
+    let published = publish_prerelease_only(&fixture, &["0.3.0", "0.3.1-experimental.1"], 3);
+    answer_by_channel(&fixture, vec![item_of(&published, 0, "0.3.0", 0.9)], Some(Vec::new()));
+    let service = marketplace_service(&fixture);
+
+    let outcome = service.search_plugins("echo", 8).await;
+
+    assert_eq!(outcome.source, SearchSource::Service);
+    assert!(outcome.hits.is_empty(), "{:?}", names(&outcome));
+}
+
+#[tokio::test]
+async fn the_stable_answer_is_used_and_not_kept_when_the_pre_release_ranking_fails() {
+    let fixture = Fixture::new();
+    publish_prerelease_only(&fixture, &["0.3.0", "0.3.1-experimental.1"], 3);
+    answer_by_channel(&fixture, Vec::new(), None);
+    let service = marketplace_service(&fixture);
+
+    let outcome = service.search_plugins("echo", 8).await;
+
+    assert_eq!(outcome.source, SearchSource::Service, "the stable ranking answered");
+    assert_eq!(service.search_plugins("echo", 8).await.source, SearchSource::Service, "asked again, not cached");
+}
+
+#[tokio::test]
+async fn the_pre_release_ranking_is_not_asked_when_every_plugin_has_a_stable_version() {
+    let (fixture, _) = marketplace_with_answer();
+    let service = marketplace_service(&fixture);
+
+    service.search_plugins("echo", 8).await;
+
+    assert_eq!(channels_asked(&fixture), ["stable"]);
 }
 
 #[tokio::test]
