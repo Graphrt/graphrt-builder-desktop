@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { setHostKindForTests } from '@/host'
 import { webHost } from '@/host/web'
 import { signInConnector } from '../knowledgeConnectors'
@@ -15,7 +15,7 @@ function fakePopup(): FakePopup {
 }
 
 let popup: FakePopup
-let invoke: ReturnType<typeof vi.spyOn>
+let invoke: MockInstance<typeof webHost.invoke>
 
 beforeEach(() => {
   setHostKindForTests('web')
@@ -31,9 +31,11 @@ afterEach(() => {
 
 describe('signing in to Drive or SharePoint from Studio', () => {
   it('opens a window, sends it to the sign-in address and waits until the server says it is done', async () => {
+    let waits = 0
     invoke.mockImplementation(async (command: string) => {
       if (command === 'start_knowledge_connector_web_sign_in') return { authorizationUrl: 'https://accounts.google.com/o?state=s1', state: 's1' }
-      return invoke.mock.calls.filter(([name]) => name === 'wait_knowledge_connector_web_sign_in').length < 2
+      waits += 1
+      return waits < 2
         ? { status: 'waiting' }
         : { status: 'done', signInId: 'signin_1', accountLabel: 'ayu@example.com' }
     })
