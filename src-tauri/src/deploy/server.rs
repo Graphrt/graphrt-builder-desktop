@@ -68,15 +68,24 @@ impl ServerDeploy {
 
     /// `<prefix>-<name>`, at most [`MAX_DEPLOYMENT_NAME`] characters.
     pub fn deployment_name(&self, base: &str) -> String {
+        self.deployment_name_ending(base, "")
+    }
+
+    /// [`Self::deployment_name`] ending in `ending` (`-dev`), the whole at most
+    /// [`MAX_DEPLOYMENT_NAME`] characters: the ending is never cut off, so dev and prod of an
+    /// agent never share a name.
+    pub fn deployment_name_ending(&self, base: &str, ending: &str) -> String {
+        let limit = MAX_DEPLOYMENT_NAME.saturating_sub(ending.len());
         let prefix = format!("{}-", self.name_prefix);
         if base.starts_with(&prefix) {
-            return base.chars().take(MAX_DEPLOYMENT_NAME).collect();
+            let kept: String = base.chars().take(limit).collect();
+            return format!("{kept}{ending}");
         }
-        let room = MAX_DEPLOYMENT_NAME.saturating_sub(prefix.len());
+        let room = limit.saturating_sub(prefix.len());
         // Keep the end of the name: its last part tells agents of the same name apart.
         let skip = base.chars().count().saturating_sub(room);
         let tail: String = base.chars().skip(skip).collect();
-        format!("{prefix}{}", tail.trim_start_matches('-'))
+        format!("{prefix}{}{ending}", tail.trim_start_matches('-'))
     }
 
     /// The environment of a CLI call: the region and the container's role variables.
@@ -140,6 +149,17 @@ mod tests {
         assert_eq!(acme.deployment_name("foo-bar"), "acme--foo-bar");
         assert_eq!(foo.deployment_name("bar"), "acme-foo--bar");
         assert_eq!(acme.deployment_name("acme--foo-bar"), "acme--foo-bar", "already named: kept");
+    }
+
+    #[test]
+    fn dev_names_end_in_dev_and_keep_the_ending_when_cut() {
+        let server = server();
+        assert_eq!(server.deployment_name_ending("menu-bot-1a2b3c", "-dev"), "insignia-menu-bot-1a2b3c-dev");
+        assert_eq!(server.deployment_name_ending("insignia-menu-bot-1a2b3c", "-dev"), "insignia-menu-bot-1a2b3c-dev");
+        let long = format!("{}-1a2b3c", "a".repeat(45));
+        let dev = server.deployment_name_ending(&long, "-dev");
+        assert!(dev.len() <= MAX_DEPLOYMENT_NAME && dev.ends_with("-1a2b3c-dev"));
+        assert_ne!(dev, server.deployment_name(&long));
     }
 
     #[test]

@@ -7,6 +7,7 @@ import type {
   CompatibilityReport,
   DeployAccount,
   DeployAccountInput,
+  DeployEnvironment,
   DeployEvent,
   DeployedVersion,
   DeployOptions,
@@ -17,6 +18,7 @@ import type {
   DeploymentView,
   DeployStep,
   DevicePairing,
+  EnvironmentKey,
   GoogleProject,
   LiveFeatures,
   ManageAction,
@@ -77,6 +79,8 @@ interface SampleDeployState {
   lambdaStore: boolean
   /** The AWS profiles of the sample computer. */
   awsProfiles: AwsProfile[]
+  /** Which environments have a key of their own, by agent and variable name. */
+  ownKeys: Map<string, Set<string>>
 }
 
 /** The projects of the sample Google account: one with billing, one without. */
@@ -103,6 +107,7 @@ function freshState(): SampleDeployState {
     serverFeatures: new Map(),
     devices: new Map(),
     deviceNumber: 0,
+    ownKeys: new Map(),
     toolsKnowCloudRun: true,
     googleProjects: sampleGoogleProjects,
     lambdaStore: false,
@@ -162,12 +167,13 @@ export function setSampleImageNeeds(agentId: string, needs: ImageNeeds, image: s
   else state.images.set(agentId, image)
 }
 
-/** Puts an agent online without a deploy (screenshots of the deployed state). */
-export function seedSampleDeployment(agentId: string, changes: Partial<DeploymentView['deployment']> = {}, hasChanges = false, features: OnlineFeatures = noOnlineFeatures): void {
+/** Puts an agent online without a deploy (screenshots of the deployed state), in prod unless `environment` says dev. */
+export function seedSampleDeployment(agentId: string, changes: Partial<DeploymentView['deployment']> = {}, hasChanges = false, features: OnlineFeatures = noOnlineFeatures, environment: DeployEnvironment = 'prod'): void {
   const agent = readStoredAgent(agentId)
+  const key = slot(agentId, environment)
   state.accounts.set('fly', 'Access key saved')
-  state.deployments.set(agentId, { ...buildView(agent, { deployedVersionLabel: 'v3', deployedAgentVersion: agent.currentVersion, ...changes }, hasChanges), features })
-  state.histories.set(agentId, [
+  state.deployments.set(key, { ...buildView(agent, { environment, deployedVersionLabel: 'v3', deployedAgentVersion: agent.currentVersion, ...changes }, hasChanges), features })
+  state.histories.set(key, [
     { label: 'v1', agentVersion: 1, changeSummary: 'First time online', deployedAt: '2026-11-12T09:00:00Z', isCurrent: false },
     { label: 'v2', agentVersion: Math.max(1, agent.currentVersion - 1), changeSummary: 'Friendlier greeting', deployedAt: '2026-11-19T09:00:00Z', isCurrent: false },
     { label: 'v3', agentVersion: agent.currentVersion, changeSummary: 'Added opening hours', deployedAt: '2026-11-24T10:05:00Z', isCurrent: true },
@@ -220,10 +226,15 @@ function regionArea(region: string | null): DeploymentView['area'] {
   return null
 }
 
-function withDrift(agentId: string): DeploymentView | null {
-  const view = state.deployments.get(agentId)
+/** Dev is kept next to prod under its own key: prod keeps the agent's id. */
+function slot(agentId: string, environment: DeployEnvironment | undefined): string {
+  return environment === 'dev' ? `${agentId}#dev` : agentId
+}
+
+function withDrift(key: string): DeploymentView | null {
+  const view = state.deployments.get(key)
   if (!view) return null
-  const agent = readStoredAgent(agentId)
+  const agent = readStoredAgent(key.replace(/#dev$/, ''))
   const hasChanges = view.hasChanges || (view.deployment.deployedAgentVersion !== null && view.deployment.deployedAgentVersion !== agent.currentVersion)
   return { ...view, agentVersion: agent.currentVersion, hasChanges, runtime: sampleRuntime(view.deployment) }
 }
@@ -508,40 +519,44 @@ async function deploy(agentId: string, options: DeployOptions): Promise<DeployOu
     }
     emit({ kind: 'step', agentId, step, status: 'done', message: null })
   }
-  const previous = state.deployments.get(agentId)
-  const nextNumber = Number(previous?.deployment.deployedVersionLabel?.slice(1) ?? 0) + 1
+  const environment = options.environment ?? 'prod'
+  const key = slot(agentId, environment)
+  const previous = state.deployments.get(key)
+  const highest = Math.max(0, ...(state.histories.get(key) ?? []).map((entry) => Number(entry.label.slice(1)) || 0))
+  const nextNumber = highest + 1
   const label = `v${nextNumber}`
-  const name = slugFor(agent)
+  const name = environment === 'dev' ? `${slugFor(agent)}-dev` : slugFor(agent)
   const placeChanges = place
     ? { provider: 'google_cloud' as const, region: place.region, url: `https://${name}-x7k2q9fa3b-et.a.run.app` }
     : awsRegion
       ? { provider: 'aws' as const, region: awsRegion, url: `https://k3x9q2w7p5c4m8t6.lambda-url.${awsRegion}.on.aws/` }
       : { region: regionForArea[options.area] }
-  const view = { ...buildView(agent, { mode: options.mode, ...placeChanges, deployedVersionLabel: label, createdAt: previous?.deployment.createdAt }), features, place }
-  state.deployments.set(agentId, view)
+  const view = { ...buildView(agent, { mode: options.mode, ...placeChanges, deploymentName: name, app: name, environment, deployedVersionLabel: label, createdAt: previous?.deployment.createdAt }), features, place }
+  state.deployments.set(key, view)
   // Without the phone page its storage is removed, and the paired phones with it.
   if (!features.phone) state.devices.delete(`agent:${agentId}`)
-  const history = (state.histories.get(agentId) ?? []).map((entry) => ({ ...entry, isCurrent: false }))
-  state.histories.set(agentId, [...history, { label, agentVersion: agent.currentVersion, changeSummary: nextNumber === 1 ? 'First time online' : 'Latest changes', deployedAt: new Date().toISOString(), isCurrent: true }])
+  const history = (state.histories.get(key) ?? []).map((entry) => ({ ...entry, isCurrent: false }))
+  state.histories.set(key, [...history, { label, agentVersion: agent.currentVersion, changeSummary: nextNumber === 1 ? 'First time online' : 'Latest changes', deployedAt: new Date().toISOString(), isCurrent: true }])
   if (image) state.images.set(agentId, image)
   else state.images.delete(agentId)
   // Like graphrt: the key only on the first deploy, null afterwards.
   return { view, apiKey: previous ? null : 'grk_sample_preview_key', workflow: 'agent', memoryKept: null, memoryUnconfirmed: false }
 }
 
-async function rotateApiKey(agentId: string): Promise<RotatedApiKey> {
-  const view = withDrift(agentId)
+async function rotateApiKey(agentId: string, environment?: DeployEnvironment): Promise<RotatedApiKey> {
+  const view = withDrift(slot(agentId, environment))
   if (!view || view.deployment.status === 'failed') invalid('Put the agent online first')
   await waitFor(800)
   state.keyNumber += 1
   return { view, apiKey: `grk_sample_new_key_${state.keyNumber}`, problem: null }
 }
 
-function manage(agentId: string, action: ManageAction): DeploymentView | null {
-  const view = state.deployments.get(agentId)
+function manage(agentId: string, action: ManageAction, environment?: DeployEnvironment): DeploymentView | null {
+  const key = slot(agentId, environment)
+  const view = state.deployments.get(key)
   if (!view) throw new BackendError('not_found', "this agent's online copy not found")
   const setStatus = (status: DeploymentView['deployment']['status'], statusMessage: string | null) =>
-    state.deployments.set(agentId, { ...view, deployment: { ...view.deployment, status, statusMessage } })
+    state.deployments.set(key, { ...view, deployment: { ...view.deployment, status, statusMessage } })
   switch (action.action) {
     case 'pause':
       setStatus('paused', 'Paused by you')
@@ -550,26 +565,60 @@ function manage(agentId: string, action: ManageAction): DeploymentView | null {
       setStatus('working', null)
       break
     case 'remove':
-      state.deployments.delete(agentId)
-      state.histories.delete(agentId)
+      state.deployments.delete(key)
+      state.histories.delete(key)
       return null
     case 'rollback': {
-      const history = state.histories.get(agentId) ?? []
+      const history = state.histories.get(key) ?? []
       const target = history.find((entry) => entry.label === action.version)
-      state.histories.set(agentId, history.map((entry) => ({ ...entry, isCurrent: entry.label === action.version })))
-      state.deployments.set(agentId, { ...view, deployment: { ...view.deployment, deployedVersionLabel: action.version, deployedAgentVersion: target?.agentVersion ?? null } })
+      state.histories.set(key, history.map((entry) => ({ ...entry, isCurrent: entry.label === action.version })))
+      state.deployments.set(key, { ...view, deployment: { ...view.deployment, deployedVersionLabel: action.version, deployedAgentVersion: target?.agentVersion ?? null } })
       break
     }
     case 'status':
     case 'list_versions':
       break
   }
-  return withDrift(agentId)
+  return withDrift(key)
+}
+
+/** Like `deploy::environments`: what is in dev goes into prod as it is, under prod's next label. */
+async function promote(agentId: string): Promise<DeployOutcome> {
+  const dev = state.deployments.get(slot(agentId, 'dev'))
+  if (!dev || dev.deployment.status === 'failed') invalid('Publish the agent to dev first')
+  await waitFor(900)
+  const agent = readStoredAgent(agentId)
+  const previous = state.deployments.get(agentId)
+  const history = (state.histories.get(agentId) ?? []).map((entry) => ({ ...entry, isCurrent: false }))
+  const label = `v${Math.max(0, ...history.map((entry) => Number(entry.label.slice(1)) || 0)) + 1}`
+  const name = slugFor(agent)
+  const view = { ...buildView(agent, { ...dev.deployment, deploymentName: name, app: name, url: dev.deployment.url?.replace('-dev', '') ?? null, environment: 'prod', deployedVersionLabel: label, createdAt: previous?.deployment.createdAt }), features: dev.features, place: dev.place }
+  state.deployments.set(agentId, view)
+  const devEntry = (state.histories.get(slot(agentId, 'dev')) ?? []).find((entry) => entry.label === dev.deployment.deployedVersionLabel)
+  state.histories.set(agentId, [...history, { label, agentVersion: dev.deployment.deployedAgentVersion ?? agent.currentVersion, changeSummary: devEntry?.changeSummary ?? 'Promoted from dev', deployedAt: new Date().toISOString(), isCurrent: true }])
+  return { view, apiKey: previous ? null : 'grk_sample_prod_key', workflow: 'agent', memoryKept: null, memoryUnconfirmed: false }
+}
+
+const sampleKeyName = 'OPENAI_API_KEY'
+
+function environmentKeys(agentId: string): EnvironmentKey[] {
+  const own = state.ownKeys.get(agentId) ?? new Set<string>()
+  return [{ envName: sampleKeyName, friendlyName: 'Your OpenAI key', purpose: 'So it can write answers', sharedSaved: true, devOwn: own.has(`dev:${sampleKeyName}`), prodOwn: own.has(`prod:${sampleKeyName}`) }]
+}
+
+function setKey(agentId: string, environment: DeployEnvironment, envName: string, value: string | null): EnvironmentKey[] {
+  if (envName !== sampleKeyName) invalid(`This agent does not use ${envName}`)
+  if (value !== null && !value.trim()) invalid('Type the key first')
+  const own = new Set(state.ownKeys.get(agentId) ?? [])
+  if (value === null) own.delete(`${environment}:${envName}`)
+  else own.add(`${environment}:${envName}`)
+  state.ownKeys.set(agentId, own)
+  return environmentKeys(agentId)
 }
 
 function onlineRuns(): OnlineRuns {
   const names = new Map(listStoredAgents().map((agent) => [agent.id, agent.name]))
-  const runs = [...state.deployments.values()].flatMap((view, index) => {
+  const runs = [...state.deployments.values()].filter((view) => view.deployment.environment !== 'dev').flatMap((view, index) => {
     const sourceName = names.get(view.deployment.agentId) ?? view.deployment.deploymentName
     return [
       { agentId: view.deployment.agentId, sourceName, place: view.providerName, run: { id: `online-${index}-1`, workflow: view.deployment.deploymentName, status: 'succeeded', startedAt: '2026-11-24T12:41:00Z', finishedAt: '2026-11-24T12:41:02Z', error: null, errorType: null } },
@@ -632,13 +681,16 @@ export const sampleDeployBackend = {
   getDeployReview: (agentId: string, provider: DeployProvider) => respondWith(() => review(agentId, provider)),
   deployAgent: deploy,
   cancelDeploy: () => respondWith(() => false),
-  getAgentDeployment: (agentId: string) => respondWith(() => withDrift(agentId)),
-  refreshAgentDeployment: (agentId: string) => respondWith(() => withDrift(agentId)),
-  manageAgentDeployment: (agentId: string, action: ManageAction) => respondWith(() => manage(agentId, action)),
+  getAgentDeployment: (agentId: string, environment?: DeployEnvironment) => respondWith(() => withDrift(slot(agentId, environment))),
+  refreshAgentDeployment: (agentId: string, environment?: DeployEnvironment) => respondWith(() => withDrift(slot(agentId, environment))),
+  manageAgentDeployment: (agentId: string, action: ManageAction, environment?: DeployEnvironment) => respondWith(() => manage(agentId, action, environment)),
   rotateDeploymentApiKey: rotateApiKey,
+  promoteAgentToProd: promote,
+  listEnvironmentKeys: (agentId: string) => respondWith(() => environmentKeys(agentId)),
+  setEnvironmentKey: (agentId: string, environment: DeployEnvironment, envName: string, value: string | null) => respondWith(() => setKey(agentId, environment, envName, value)),
   planRuntimeUpdate: (agentId: string) => respondWith(() => planRuntimeUpdate(agentId)),
   updateAgentRuntime,
-  listDeployedVersions: (agentId: string) => respondWith(() => [...(state.histories.get(agentId) ?? [])].reverse()),
+  listDeployedVersions: (agentId: string, environment?: DeployEnvironment) => respondWith(() => [...(state.histories.get(slot(agentId, environment)) ?? [])].reverse()),
   listOnlineRuns: () => respondWith(onlineRuns),
   listOwnServers: () => respondWith(() => state.servers),
   connectOwnServer: async (name: string, url: string, apiKey: string): Promise<OwnServerView> => {

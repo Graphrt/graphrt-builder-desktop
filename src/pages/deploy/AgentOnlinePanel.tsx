@@ -1,7 +1,7 @@
 import { useCanChange } from '@/hooks/useCanChange'
 import { useEffect, useId, useState } from 'react'
 import { listDeployedVersions, manageAgentDeployment } from '@/api/deploy'
-import type { DeployedVersion, DeploymentView, DeployProblem, ManageAction } from '@/api/deployTypes'
+import type { DeployedVersion, DeployEnvironment, DeploymentView, DeployProblem, ManageAction } from '@/api/deployTypes'
 import { Badge, Button, LinkButton, StatusDot } from '@/components/ui'
 import { getStudioPublishInfo } from '@/api/studioPublish'
 import { getHost } from '@/host'
@@ -105,7 +105,7 @@ function DeployHistory({ versions: allVersions, onRollback, isBusy, canRollback 
  * Whether the signed-in person may change the online copy: always on the desktop; in Studio
  * only an operator or owner of the team (`canPublish` of `studio_publish_info`).
  */
-function useCanManageDeployment(): boolean {
+export function useCanManageDeployment(): boolean {
   const isStudio = getHost().kind === 'web'
   const [canPublish, setCanPublish] = useState(false)
   useEffect(() => {
@@ -131,6 +131,8 @@ interface AgentOnlinePanelProps {
   agentName: string
   view: DeploymentView
   onViewChange: (view: DeploymentView | null) => void
+  /** Which copy this panel shows and changes; absent: prod (the only one on the desktop). */
+  environment?: DeployEnvironment
 }
 
 /**
@@ -138,7 +140,7 @@ interface AgentOnlinePanelProps {
  * (when the agent changed since), Pause / Resume, Take offline (typed confirmation) and History
  * with "Go back to this".
  */
-export function AgentOnlinePanel({ agentId, agentName, view, onViewChange }: AgentOnlinePanelProps) {
+export function AgentOnlinePanel({ agentId, agentName, view, onViewChange, environment }: AgentOnlinePanelProps) {
   const [versions, setVersions] = useState<DeployedVersion[]>([])
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -148,17 +150,19 @@ export function AgentOnlinePanel({ agentId, agentName, view, onViewChange }: Age
   const label = deployment.deployedVersionLabel
   const { canChange } = useCanChange(agentId)
   const canManage = useCanManageDeployment() && canChange
+  // In Studio a change goes to dev first, so prod never says "you changed this agent".
+  const changesGoThroughDev = getHost().kind === 'web' && environment === 'prod'
 
   useEffect(() => {
-    void listDeployedVersions(agentId).then(setVersions).catch(() => setVersions([]))
-  }, [agentId, label])
+    void listDeployedVersions(agentId, environment).then(setVersions).catch(() => setVersions([]))
+  }, [agentId, label, environment])
 
   async function run(action: ManageAction, name: string) {
     setBusyAction(name)
     setErrorMessage(null)
     setProblem(null)
     try {
-      const next = await manageAgentDeployment(agentId, action)
+      const next = await manageAgentDeployment(agentId, action, environment)
       onViewChange(next)
       if (action.action === 'remove') setIsConfirmingOffline(false)
     } catch (error) {
@@ -207,7 +211,7 @@ export function AgentOnlinePanel({ agentId, agentName, view, onViewChange }: Age
 
   return (
     <section aria-label={messages().deploy.online2} className="flex flex-col gap-4">
-      {view.hasChanges && (
+      {view.hasChanges && !changesGoThroughDev && (
         <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-amber-line bg-amber-tint px-4 py-3">
           <span className="font-medium text-amber-deep">{messages().deploy.youChangedThisAgentUpdateThe}</span>
           {updateLink}
@@ -225,7 +229,7 @@ export function AgentOnlinePanel({ agentId, agentName, view, onViewChange }: Age
           </Badge>
         </div>
         {deployment.status === 'needs_attention' && deployment.statusMessage && <span className="text-[13px] text-amber-strong">{deployment.statusMessage}</span>}
-        {!isPaused && canManage && <RuntimeUpdate agentId={agentId} view={view} onViewChange={onViewChange} disabled={busyAction !== null} />}
+        {!isPaused && canManage && environment !== 'dev' && <RuntimeUpdate agentId={agentId} view={view} onViewChange={onViewChange} disabled={busyAction !== null} />}
         {canManage && (
           <>
             <div className="flex flex-wrap gap-2">
@@ -282,7 +286,7 @@ export function AgentOnlinePanel({ agentId, agentName, view, onViewChange }: Age
         )}
         <span>{describeRuntime(view.runtime, deployment.runtimeVersion)}</span>
         <span>{view.hasApiKey ? messages().deploy.accessKeyKeptOnThisComputer : messages().deploy.accessKeyNoneSavedOnThis}</span>
-        {canManage && <NewAccessKey agentId={agentId} onViewChange={onViewChange} />}
+        {canManage && <NewAccessKey agentId={agentId} environment={environment} onViewChange={onViewChange} />}
       </DevelopersDetails>
     </section>
   )

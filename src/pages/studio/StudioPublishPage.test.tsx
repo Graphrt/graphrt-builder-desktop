@@ -71,8 +71,8 @@ function useStudioServer({ info = {}, deployment = null, chatApps = { telegram: 
       case 'deploy_agent': {
         deployCalls.push({ agentId, options: commandArguments.options as DeployOptions })
         const options = commandArguments.options as DeployOptions
-        seedSampleDeployment(agentId, options.provider === 'fly' ? { provider: 'fly', url: 'https://insignia-maps-leads.fly.dev/', region: 'sin' } : { provider: 'aws', url: 'https://abc123.lambda-url.ap-southeast-1.on.aws/', region: 'ap-southeast-1' })
-        const view = await sampleDeployBackend.getAgentDeployment(agentId)
+        seedSampleDeployment(agentId, options.provider === 'fly' ? { provider: 'fly', url: 'https://insignia-maps-leads.fly.dev/', region: 'sin' } : { provider: 'aws', url: 'https://abc123.lambda-url.ap-southeast-1.on.aws/', region: 'ap-southeast-1' }, false, undefined, options.environment ?? 'prod')
+        const view = await sampleDeployBackend.getAgentDeployment(agentId, options.environment)
         return { view, apiKey: 'grk_once_1234', workflow: 'agent', memoryKept: null, memoryUnconfirmed: false }
       }
       default:
@@ -121,9 +121,9 @@ describe('Publish as API in Studio', () => {
     expect(within(access).getByText('One call can take up to 15 minutes. Longer jobs stop at that point.')).toBeInTheDocument()
     expect(within(access).getByText('Every call shows in Runs for 30 days.')).toBeInTheDocument()
 
-    await userEvent.click(within(access).getByRole('button', { name: 'Publish' }))
-    expect(await screen.findByRole('heading', { name: 'Maps leads to WhatsApp is published' })).toBeInTheDocument()
-    expect(deployCalls).toEqual([{ agentId: sampleAgentId, options: expect.objectContaining({ provider: 'aws', mode: 'scale_to_zero', region: 'ap-southeast-1' }) }])
+    await userEvent.click(within(access).getByRole('button', { name: 'Publish to dev' }))
+    expect(await screen.findByRole('heading', { name: 'Maps leads to WhatsApp is in dev' })).toBeInTheDocument()
+    expect(deployCalls).toEqual([{ agentId: sampleAgentId, options: expect.objectContaining({ provider: 'aws', mode: 'scale_to_zero', region: 'ap-southeast-1', environment: 'dev' }) }])
     expect(screen.getByText('https://abc123.lambda-url.ap-southeast-1.on.aws/v1/workflows/agent/runs')).toBeInTheDocument()
     expect(screen.getByText('grk_once_1234')).toBeInTheDocument()
     expect(screen.getByText(/Authorization: Bearer grk_once_1234/)).toBeInTheDocument()
@@ -134,14 +134,14 @@ describe('Publish as API in Studio', () => {
     useStudioServer({ info: { canPublish: false } })
     renderWizard(`${routePaths.putOnline}?screen=review`)
     expect(await screen.findByText('Only the owner or an operator of the team can publish. Ask them to publish this agent.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Publish' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Publish to dev' })).not.toBeInTheDocument()
   })
 
   it('keeps Publish off while the server has no AWS role for the team', async () => {
     useStudioServer({ info: { roleConfigured: false } })
     renderWizard(`${routePaths.putOnline}?screen=review`)
     expect(await screen.findByText('Publishing is not set up on this Studio yet. Ask the owner of the team.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Publish to dev' })).toBeDisabled()
   })
 
   it('says the update of a published API and keeps its key', async () => {
@@ -150,7 +150,7 @@ describe('Publish as API in Studio', () => {
     useStudioServer({ deployment })
     renderWizard(`${routePaths.putOnline}?screen=review`)
     expect(await screen.findByRole('heading', { name: 'Update the API' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Publish the changes' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Publish the changes to dev' })).toBeEnabled()
   })
 })
 

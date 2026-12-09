@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getAgentDeployment, refreshAgentDeployment } from '@/api/deploy'
 import type { DeploymentView } from '@/api/deployTypes'
+import { getHost } from '@/host'
 
 /** How often the builder checks an online agent while it is open (design: every 60 s). */
 export const deploymentPollMs = 60_000
@@ -16,7 +17,9 @@ export function useAgentDeployment(agentId: string, agentVersion: number | null)
 
   const reload = useCallback(async () => {
     try {
-      setView(await getAgentDeployment(agentId))
+      const prod = await getAgentDeployment(agentId)
+      // In Studio a publish goes to dev first: an agent that is only in dev is still published.
+      setView(prod ?? (getHost().kind === 'web' ? await getAgentDeployment(agentId, 'dev') : null))
     } finally {
       setIsLoaded(true)
     }
@@ -27,13 +30,14 @@ export function useAgentDeployment(agentId: string, agentVersion: number | null)
   }, [reload, agentVersion])
 
   const hasDeployment = view !== null
+  const environment = view?.deployment.environment
   useEffect(() => {
     if (!hasDeployment) return
-    const check = () => void refreshAgentDeployment(agentId).then(setView).catch(() => undefined)
+    const check = () => void refreshAgentDeployment(agentId, environment).then(setView).catch(() => undefined)
     check()
     const timer = window.setInterval(check, deploymentPollMs)
     return () => window.clearInterval(timer)
-  }, [agentId, hasDeployment])
+  }, [agentId, hasDeployment, environment])
 
   return { view, isLoaded, reload, setView }
 }
