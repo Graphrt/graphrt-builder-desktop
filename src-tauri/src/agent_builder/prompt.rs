@@ -11,36 +11,21 @@ use crate::flow::{self, TrustedHosts};
 use crate::storage::models::AgentKind;
 
 const EXAMPLE_SIMPLE_ANSWER: &str = include_str!("../../fixtures/flows/simple_answer.yaml");
-const EXAMPLE_APPROVAL_LOOP: &str = include_str!("../../fixtures/flows/approval_loop.yaml");
+/// The worked example of a job that finds things and messages each one after an approval. It
+/// replaced `approval_loop.yaml` (kept as a test fixture): drafts copied that one's report written
+/// and counted by a model, its limit passed on unbounded and its approval that could not change
+/// the message, and with no `code` step to copy a model was asked to round a number.
+const EXAMPLE_OUTREACH_LOOP: &str = include_str!("../../fixtures/flows/outreach_loop.yaml");
 
-/// The fixture's question before the Google Maps search, and the edges around it.
-const ASK_BEFORE_SEARCH: &str = "    - id: confirm_search
-      type: human-input
-      title: Ask before searching
-      prompt: \"Search Google Maps for cafes in {{#start.area#}}? Your Maps key goes to Google with the search.\"
-      actions:
-        - { id: search, title: Search, outcome: approve }
-        - { id: cancel, title: Cancel, outcome: reject }
-
-";
-const EDGES_THROUGH_THE_QUESTION: &str = "    - { source: start, target: confirm_search }
-    - { source: confirm_search, target: find_cafes, handle: search }
-";
-const EDGE_STRAIGHT_TO_THE_SEARCH: &str = "    - { source: start, target: find_cafes }
-";
 /// What the worked example's reply says instead of asking before the search.
 const TRUST_THE_SEARCH: &str = "# The reply's opening ends with `Trust maps.googleapis.com for lookups`: the person
 # trusts the search once instead of answering a question before every run.
 ";
 
-/// The cafe example as the builder shows it: without the question before the search, which
-/// its job never asked for. Models copied that question into every job that looks something
-/// up ("Confirm business scraping" for "scrape 10 businesses every morning").
+/// The cafe example as the builder shows it: with the note that the search is trusted, not
+/// asked about before every run.
 fn approval_loop_example() -> String {
-    EXAMPLE_APPROVAL_LOOP
-        .replace(ASK_BEFORE_SEARCH, "")
-        .replace(EDGES_THROUGH_THE_QUESTION, EDGE_STRAIGHT_TO_THE_SEARCH)
-        .replacen("version: \"1\"", &format!("{TRUST_THE_SEARCH}version: \"1\""), 1)
+    EXAMPLE_OUTREACH_LOOP.replacen("version: \"1\"", &format!("{TRUST_THE_SEARCH}version: \"1\""), 1)
 }
 /// A working chatbot (answer branch and hand-off branch), shown only when building a chatbot:
 /// without it, models invented hand-off shapes graphrt rejects (`template: true` as a YAML
@@ -75,6 +60,7 @@ pub(super) const EXAMPLE_FIGURES_WITH_SOURCES: &str = include_str!("../../fixtur
 // so parallel features add guides without conflicting.
 const DOMAIN_GUIDES: &[&str] = &[
     include_str!("guides/run_outputs.md"), // end-node outputs: summary, items, counters
+    include_str!("guides/exact_work.md"),  // exact work is computed, inputs are used, the writer gets the whole item
     include_str!("guides/asking.md"),      // values the job gives, secrets vs settings, asking instead of guessing
     include_str!("guides/chatbot.md"),     // chatbot conversations
     include_str!("guides/agents_as_tools.md"), // other agents as tool steps and team members
@@ -497,15 +483,22 @@ fn with_files_note(request: String, files_note: Option<&str>) -> String {
 mod tests {
     use super::*;
 
-    /// The fixture is edited for the prompt by text: a change to it must keep these parts.
+    /// Models copy the worked example: it has no question before the search, it compiles, and
+    /// nothing in it that is arithmetic, a filter or a count is done by a model.
     #[test]
     fn the_cafe_example_has_no_question_before_the_search_and_still_compiles() {
-        assert!(EXAMPLE_APPROVAL_LOOP.contains(ASK_BEFORE_SEARCH));
-        assert!(EXAMPLE_APPROVAL_LOOP.contains(EDGES_THROUGH_THE_QUESTION));
         let example = approval_loop_example();
         assert!(!example.contains("confirm_search"), "{example}");
         assert!(example.contains("Trust maps.googleapis.com for lookups"));
-        assert!(example.contains("- { source: start, target: find_cafes }"));
+        assert!(example.contains("- { source: start, target: limit }"));
+        let model_steps = example.matches("type: llm").count();
+        assert_eq!(model_steps, 1, "only the message is written by a model");
+        assert!(example.contains("value_selector: [count_results, messages_sent]"), "the report is counted");
+        assert!(
+            example.contains("default: \"{{#draft_message.text#}}\""),
+            "the message can be changed in the approval"
+        );
+        assert!(example.contains("{{#approve_message.message#}}"), "what is sent is the approved text");
         let summary = crate::flow::summarize_flow(&example).unwrap();
         let approvals = summary.steps.iter().filter(|step| step.needs_approval).count();
         assert_eq!(approvals, 1, "only the question before each message is left");

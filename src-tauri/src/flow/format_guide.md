@@ -112,10 +112,13 @@ timeout: { connect: 5, read: 30 }
 `human-input` (branch, pauses until the user answers). Outputs `action` and field values;
 edges use the action id as handle; `outcome: approve|reject` on each yes/no button, none on a plain choice:
 ```yaml
-prompt: "Send this message?\n\n{{#draft.text#}}"
-form: { fields: [{ name: note, label: Note, type: text, required: false }] }
+prompt: "Send this message to {{#each.item.name#}}? You can change it first."
+form: { fields: [{ name: message, label: Message, type: paragraph, required: false, default: "{{#draft.text#}}" }] }
 actions: [{ id: send, title: Send, outcome: approve }, { id: skip, title: Skip, outcome: reject }]
 ```
+A field with a `default` shows that text ready to change (types: text, paragraph, number, checkbox);
+the next step reads what the person left there, `{{#review.message#}}`, not the draft. Keep such a
+field `required: false`: a required field must be filled in for every button, Skip included.
 Optional time limit: `expire_after_ms: 7200000` expires the question after 2 hours, then
 `on_expire: { action: skip }` answers with that button (field defaults) or
 `on_expire: stop` (default) stops the run. Omit `expire_after_ms` to wait until answered.
@@ -146,6 +149,18 @@ on_fail: error                           # stop the run on an issue; or output
 
 <!-- rule-check -->
 <!-- fact-set -->
+`code` - a small JavaScript function for what must be exact: bounding or rounding a number, counting,
+reshaping a list, cleaning a phone number. No network, no files. Outputs are what `main` returns:
+```yaml
+code_language: javascript
+variables: [{ variable: asked, value_selector: [start, max_items] }]
+code: |
+  function main({ asked }) {
+    return { count: Math.min(20, Math.max(1, Math.round(Number(asked) || 10))) };
+  }
+outputs: { count: { type: number } }       # types: string, number, boolean, any (a list or an object)
+```
+
 `list-operator` - outputs `result`, `first_record`:
 ```yaml
 variable: [find, json, results]
@@ -167,7 +182,9 @@ Feed an `llm` with `context: { enabled: true, variable_selector: [look_up, resul
 - { id: draft, type: llm, parent: each, ... }               # reads {{#each.item.name#}}, {{#each.index#}}
 ```
 Body edges start at the `iteration-start` node: `{ source: each_start, target: draft }`.
-Use `is_parallel: false` when the body contains `human-input`.
+Use `is_parallel: false` when the body contains `human-input`. With
+`error_handle_mode: continue-on-error` an item whose step fails gives `null` and the rest go on.
+`{{#each.item#}}` is the whole item, with every field it has.
 
 `loop` (container) - repeats its body; body entry is `type: loop-start`:
 ```yaml

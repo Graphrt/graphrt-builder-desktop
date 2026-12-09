@@ -84,6 +84,7 @@ mod eval8_stuck_tests;
 #[cfg(test)]
 mod eval9_tests;
 mod eval_steps;
+mod exact_work;
 mod example_inputs;
 pub(crate) mod example_pairs;
 mod experimental_plugins;
@@ -2068,6 +2069,18 @@ fn validate_draft_waiving(
     let invalid_outcomes = flow::find_invalid_outcomes(flow_yaml).map_err(|error| error.to_string())?;
     if !invalid_outcomes.is_empty() {
         return Err(invalid_outcomes.join("; "));
+    }
+    // Last, after everything that keeps the agent from sending or breaking: exact work handed to a
+    // model, and inputs the run asks for that no step uses.
+    let exact_problems: Vec<String> = [
+        gate(waivers::NUMBER_FIELD, exact_work::number_fields_fed_text(flow_yaml)),
+        gate(waivers::UNUSED_INPUT, exact_work::unused_inputs(flow_yaml)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !exact_problems.is_empty() {
+        return Err(exact_problems.join(". Also: "));
     }
     Ok(summary)
 }

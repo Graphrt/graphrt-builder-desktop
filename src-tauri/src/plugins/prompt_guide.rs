@@ -216,8 +216,10 @@ pub(crate) fn plugin_guide(
         let chosen =
             steps_for_job(&plugin.descriptors, |d| (d.kind.to_string(), d.title.to_string()), &job_words, every_step);
         for descriptor in &chosen {
-            section
-                .push_str(&format!("\n  - `{}`", describe_node(descriptor, &plugin.permissions.env, INSTALLED_DETAIL)));
+            section.push_str(&format!(
+                "\n  - `{}`",
+                describe_node(descriptor, &plugin.permissions.env, INSTALLED_DETAIL, &job_words)
+            ));
         }
         if plugin.descriptors.len() > chosen.len() {
             section
@@ -235,8 +237,10 @@ pub(crate) fn plugin_guide(
         let nodes = steps_for_job(&entry.nodes, |n| (n.kind.clone(), n.title.clone()), &job_words, false);
         for node in &nodes {
             let descriptor = catalog_descriptor(node, &entry.name);
-            section
-                .push_str(&format!("\n  - `{}`", describe_node(&descriptor, &entry.permissions.env, CATALOG_DETAIL)));
+            section.push_str(&format!(
+                "\n  - `{}`",
+                describe_node(&descriptor, &entry.permissions.env, CATALOG_DETAIL, &job_words)
+            ));
         }
         if entry.nodes.len() > nodes.len() {
             section.push_str(&format!("\n  - and {} more steps of this plugin", entry.nodes.len() - nodes.len()));
@@ -267,6 +271,17 @@ fn note_tag(risk: Option<&PluginRisk>) -> &'static str {
     } else {
         ""
     }
+}
+
+/// Longest help of one field, for the steps the job's words ask for.
+const MAX_FIELD_HELP_CHARS: usize = 110;
+
+/// Longest description of one output in a step's line.
+const MAX_OUTPUT_DESCRIPTION_CHARS: usize = 120;
+
+/// Descriptions every generated plugin step carries, which say nothing about the data.
+fn is_generic_output(description: &str) -> bool {
+    description == "API result" || description.starts_with("Cursor for the next page")
 }
 
 /// Most step kinds named per plugin in the note.
@@ -402,8 +417,7 @@ fn steps_for_job<'a, T>(
 ) -> Vec<&'a T> {
     let shares_a_word = |step: &T| {
         let (kind, title) = kind_and_title(step);
-        let operation = kind.split_once('.').map_or(kind.as_str(), |(_, operation)| operation);
-        words(&format!("{operation} {title}")).iter().any(|word| word.chars().count() >= 3 && has_word(job_words, word))
+        step_shares_a_word(&kind, &title, job_words)
     };
     let (mut chosen, rest): (Vec<usize>, Vec<usize>) =
         (0..steps.len()).partition(|&index| shares_a_word(&steps[index]));
@@ -413,6 +427,12 @@ fn steps_for_job<'a, T>(
     }
     chosen.sort_unstable();
     chosen.into_iter().map(|index| &steps[index]).collect()
+}
+
+/// Whether a step's operation or title shares a word of three letters or more with the job.
+fn step_shares_a_word(kind: &str, title: &str, job_words: &[String]) -> bool {
+    let operation = kind.split_once('.').map_or(kind, |(_, operation)| operation);
+    words(&format!("{operation} {title}")).iter().any(|word| word.chars().count() >= 3 && has_word(job_words, word))
 }
 
 /// Whether `words` holds `word`, also as a plural ("emails" names "email").
@@ -449,17 +469,38 @@ fn trigger_lines(plugin: &str, triggers: &[TriggerDescriptor]) -> String {
 }
 
 /// "kind` (Title): description. Fields: a*, b. Outputs: data" (the caller adds the opening backtick).
-fn describe_node(descriptor: &NodeDescriptor, configured_env: &[String], detail: Detail) -> String {
+fn describe_node(
+    descriptor: &NodeDescriptor,
+    configured_env: &[String],
+    detail: Detail,
+    job_words: &[String],
+) -> String {
     let mut line = format!("{}` ({})", descriptor.kind, descriptor.title);
     let description = one_line(&descriptor.description, detail.max_description_chars);
     if !description.is_empty() {
         line.push_str(&format!(": {description}"));
     }
-    let fields = config_fields(&descriptor.config_schema, configured_env, detail.max_fields);
+    // A step the job's own words ask for says what each field wants ("a phone number with its
+    // country code"): the draft fills those fields, and a form it cannot see is a failed run.
+    let with_help = step_shares_a_word(&descriptor.kind, &descriptor.title, job_words);
+    let fields = config_fields(&descriptor.config_schema, configured_env, detail.max_fields, with_help);
     if !fields.is_empty() {
         line.push_str(&format!(" Fields (* required): {}.", fields.join(", ")));
     }
-    let outputs: Vec<&str> = descriptor.outputs.iter().map(|output| output.name.as_str()).collect();
+    // An output's description says what its items hold ("Places: {name, phone, address, rating}"):
+    // without it the step after cannot know which fields to read, and used the name alone.
+    let outputs: Vec<String> = descriptor
+        .outputs
+        .iter()
+        .map(|output| {
+            let about = one_line(&output.description, MAX_OUTPUT_DESCRIPTION_CHARS);
+            if about.is_empty() || is_generic_output(&about) {
+                output.name.clone()
+            } else {
+                format!("{} ({about})", output.name)
+            }
+        })
+        .collect();
     if !outputs.is_empty() {
         line.push_str(&format!(" Outputs: {}.", outputs.join(", ")));
     }
@@ -469,7 +510,12 @@ fn describe_node(descriptor: &NodeDescriptor, configured_env: &[String], detail:
 /// `name*` / `name (type)` per schema property (required ones first), leaving out fields the app
 /// configures (a property named like the end of a requested env variable,
 /// e.g. `phone_number_id` for `WHATSAPP_PHONE_NUMBER_ID`, and `access_token`).
-fn config_fields(schema: &serde_json::Value, configured_env: &[String], max_fields: usize) -> Vec<String> {
+fn config_fields(
+    schema: &serde_json::Value,
+    configured_env: &[String],
+    max_fields: usize,
+    with_help: bool,
+) -> Vec<String> {
     let Some(properties) = schema.get("properties").and_then(serde_json::Value::as_object) else {
         return Vec::new();
     };
@@ -488,7 +534,22 @@ fn config_fields(schema: &serde_json::Value, configured_env: &[String], max_fiel
         .map(|(name, property)| {
             let type_name = property.get("type").and_then(serde_json::Value::as_str).unwrap_or("any");
             let marker = if required.contains(&name.as_str()) { "*" } else { "" };
-            format!("{name}{marker} ({type_name})")
+            // A number's bounds are part of its type: "integer 1 to 100".
+            let bounds = match (property.get("minimum"), property.get("maximum")) {
+                (Some(minimum), Some(maximum)) if minimum.is_number() && maximum.is_number() => {
+                    format!(" {minimum} to {maximum}")
+                }
+                _ => String::new(),
+            };
+            let help = property
+                .get("description")
+                .and_then(serde_json::Value::as_str)
+                .filter(|_| with_help)
+                .map(|description| one_line(description, MAX_FIELD_HELP_CHARS))
+                .filter(|description| !description.is_empty())
+                .map(|description| format!(": {description}"))
+                .unwrap_or_default();
+            format!("{name}{marker} ({type_name}{bounds}{help})")
         })
         .collect()
 }
