@@ -153,6 +153,8 @@ mod rule_stop;
 mod saved_files;
 mod schedule_change;
 #[cfg(test)]
+mod scope_answer_tests;
+#[cfg(test)]
 mod scope_tests;
 mod selector_parts;
 mod served_log;
