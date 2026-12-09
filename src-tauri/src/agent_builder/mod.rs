@@ -166,6 +166,7 @@ mod served_log;
 /// The log line of a call, for the tests of the credit module.
 #[cfg(test)]
 pub(crate) use served_log::line as served_log_line;
+mod input_defaults;
 #[cfg(test)]
 mod session_tests;
 mod shape;
@@ -2040,6 +2041,7 @@ fn validate_draft_waiving(
         gate(waivers::PARTS_SUM, cross_source::rule_compares_parts_not_their_sum(flow_yaml)),
         gate(waivers::BRAND_VALUES, period_scope::scope_values_problem(flow_yaml, trust.files)),
         gate(waivers::INPUT_KIND, input_kinds::input_kind_problem(flow_yaml, trust.files)),
+        input_defaults::default_name_problem(flow_yaml, trust.files),
         gate(waivers::DECK_STALE, deck_stale::stale_problem(flow_yaml, trust.files)),
         gate(waivers::ATTRIBUTION, narrative_rules::attribution_problem(flow_yaml)),
         gate(waivers::TEXT_CELLS, cell_format::text_cells_problem(flow_yaml)),
