@@ -1,0 +1,164 @@
+# The agent the builder made for the Google Maps to WhatsApp outreach job on 2026-12-09, before
+# the checks of `exact_work.rs` existed (as the owner pasted it; the sender's details are theirs).
+version: "1"
+name: google-maps-whatsapp-outreach
+description: >-
+  Menemukan bisnis di Google Maps dan mengirim pesan WhatsApp singkat yang
+  hangat, personal, dan menyesuaikan konteks bisnis setelah persetujuan untuk setiap
+  bisnis.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - {variable: area, type: text-input, required: true, label: Wilayah yang dicari}
+    - {variable: business_type, type: text-input, required: true, label: Jenis bisnis yang dicari}
+    - {variable: offer, type: paragraph, required: true, label: Penawaran yang akan dikirim}
+    - {variable: max_businesses, type: number, required: true, default: 10, label: Jumlah bisnis maksimal}
+    - {variable: channel, type: select, required: true, label: Kanal WhatsApp yang dipakai, options: [whatsapp-web, whatsapp-api]}
+    - {variable: promo_file, type: file, required: true, label: File promo}
+    - {variable: promo_image, type: file, required: false, label: Gambar promo}
+    - {variable: send_image, type: checkbox, required: false, default: true, label: Kirim gambar promo juga}
+  - id: limit_check
+    type: if-else
+    title: Periksa jumlah
+    cases:
+    - case_id: within_limit
+      logical_operator: and
+      conditions:
+      - variable_selector: [start, max_businesses]
+        comparison_operator: ≤
+        value: "20"
+  - id: cap_limit
+    type: template-transform
+    title: Batasi sampai dua puluh
+    template: "20"
+    variables: []
+  - id: use_limit
+    type: variable-aggregator
+    title: Pakai jumlah yang dipilih
+    variables:
+    - [start, max_businesses]
+    - [cap_limit, output]
+  - id: limit_number
+    type: llm
+    title: Bulatkan jumlah pencarian
+    model: {provider: azure-openai, name: gpt-5.4-mini}
+    prompt_template:
+    - role: system
+      text: |
+        Ubah angka yang diberikan menjadi satu bilangan bulat saja untuk jumlah hasil pencarian Google Maps.
+        Kembalikan hanya angka bulat tanpa tanda baca, tanpa kata lain, dan pastikan nilainya antara 1 sampai 100.
+    - role: user
+      text: |
+        Angka yang dipakai: {{#use_limit.result#}}
+    structured_output_enabled: false
+  - id: search_places
+    type: google-maps-scraper.search
+    title: Cari bisnis di Google Maps
+    query: "{{#start.business_type#}} di {{#start.area#}}"
+    max_results: "{{#limit_number.text#}}"
+    language: id
+    headless: true
+  - id: each_place
+    type: iteration
+    title: Tinjau setiap bisnis
+    iterator_selector: [search_places, results]
+    output_selector: [send_whatsapp, data]
+    is_parallel: false
+  - id: each_place_start
+    type: iteration-start
+    parent: each_place
+  - id: draft_message
+    type: llm
+    title: Tulis pesan singkat
+    parent: each_place
+    model: {provider: claude-code-cli, name: default}
+    prompt_template:
+    - role: system
+      text: |
+        Kamu menulis pesan WhatsApp singkat, hangat, sopan, personal, dan alami dalam bahasa Indonesia.
+        Jangan terdengar seperti AI. Jangan memakai bahasa promosi yang berlebihan, jangan memaksa, dan jangan membuat follow-up.
+        Panjang maksimal 60 kata. Sapa bisnis dengan nama kalau ada, lalu sesuaikan sudut pendekatan berdasarkan konteks bisnis yang terlihat dari nama dan hasil pencarian.
+        Jelaskan penawaran dengan nada yang relevan untuk kondisi bisnis itu, lalu buka ruang diskusi dengan menanyakan apakah ada proses operasional yang paling berat dan berdampak besar di tim mereka.
+        Tetap ramah, menawarkan solusi, dan terdengar seperti percakapan manusia.
+        Sertakan selalu link website https://catalystlabs.id dan email partnership@catalystlabs.id.
+        Jika ada file promo dan kirim gambar dipilih, sebutkan bahwa gambar promo akan dikirim juga.
+    - role: user
+      text: |
+        Nama bisnis: {{#each_place.item.name#}}
+        Nomor telepon bisnis: {{#each_place.item.phone#}}
+        Penawaran: {{#start.offer#}}
+
+        Tulis satu pesan saja dalam bahasa Indonesia.
+  - id: show_message
+    type: human-input
+    title: Minta persetujuan
+    parent: each_place
+    prompt: |-
+      Kirim pesan WhatsApp ini ke {{#each_place.item.name#}} di {{#each_place.item.phone#}}?
+
+      {{#draft_message.text#}}
+
+      File promo yang akan dikirim: {{#start.promo_file#}}
+      Gambar promo yang akan dikirim: {{#start.promo_image#}}
+      Kirim gambar promo juga: {{#start.send_image#}}
+    actions:
+    - {id: send, title: Kirim, outcome: approve}
+    - {id: skip, title: Lewati, outcome: reject}
+  - id: send_whatsapp
+    type: whatsapp-web.send_message
+    title: Kirim pesan WhatsApp
+    parent: each_place
+    text: "{{#draft_message.text#}}"
+    phone: "{{#each_place.item.phone#}}"
+  - id: write_report
+    type: llm
+    title: Write the run report
+    model: {provider: azure-openai, name: gpt-5.4-mini}
+    prompt_template:
+    - role: system
+      text: |
+        Tulis laporan hasil run yang singkat dalam bahasa Indonesia untuk tugas outreach.
+        Hitung hanya dari hasil di bawah dan jangan mengarang apa pun.
+    - role: user
+      text: |
+        Bisnis ditemukan: {{#search_places.count#}}
+        Hasil pencarian: {{#search_places.results#}}
+        Hasil pengiriman sesuai urutan: {{#each_place.output#}}
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary: {type: string}
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                name: {type: string}
+                status: {type: string, enum: [sent, skipped, failed]}
+          places_found: {type: number}
+          messages_sent: {type: number}
+    revise: {max_rounds: 1}
+  - id: end
+    type: end
+    outputs:
+    - {variable: summary, value_selector: [write_report, structured_output, summary]}
+    - {variable: items, value_selector: [write_report, structured_output, items]}
+    - {variable: places_found, value_selector: [write_report, structured_output, places_found]}
+    - {variable: messages_sent, value_selector: [write_report, structured_output, messages_sent]}
+  edges:
+  - {source: start, target: limit_check}
+  - {source: limit_check, target: cap_limit, handle: "false"}
+  - {source: limit_check, target: limit_number, handle: within_limit}
+  - {source: cap_limit, target: use_limit}
+  - {source: use_limit, target: limit_number}
+  - {source: limit_number, target: search_places}
+  - {source: search_places, target: each_place}
+  - {source: each_place_start, target: draft_message}
+  - {source: draft_message, target: show_message}
+  - {source: show_message, target: send_whatsapp, handle: send}
+  - {source: each_place, target: write_report}
+  - {source: write_report, target: end}

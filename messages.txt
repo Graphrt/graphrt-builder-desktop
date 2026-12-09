@@ -1,0 +1,21 @@
+
+### Kopi Tepi Kali (Kedai kopi)
+Analisa: {"business_type": "Kedai kopi", "likely_heavy_process": "Pencatatan pesanan dan pengelolaan stok bahan baku harian, karena kedai kopi biasanya menangani banyak pesanan kecil yang datang bersamaan dan harus dicocokkan dengan persediaan susu, biji kopi, dan bahan lainnya.", "angle": "Sapa pemilik Kopi Tepi Kali dengan hangat dan apresiatif, sebutkan rating 4,6 yang sudah baik, lalu tawarkan pilot project kecil yang dimulai dari satu proses yang paling memberatkan, misalnya pencatatan pesanan atau stok, tanpa tekanan dan dengan langkah yang bisa mereka kendalikan."}
+Pesan (64 kata):
+Halo, tim Kopi Tepi Kali. Saya Bima dari Catalyst Labs. Rating 4,6 itu hasil yang patut dibanggakan. Pencatatan pesanan dan pengecekan stok harian di kedai kopi sering memakan banyak waktu. Kami menawarkan pilot project otomasi dengan Graphrt, dimulai dari satu proses yang paling berat, dengan langkah yang bisa Anda kendalikan. Info lengkap: https://catalystlabs.id atau partnership@catalystlabs.id. Apakah pencatatan pesanan atau stok memang terasa berat sekarang?
+
+### PT Arthaperkasa Logistics (Jasa logistik dan pergudangan)
+Analisa: {"business_type": "Jasa logistik dan pergudangan", "likely_heavy_process": "Pengelolaan stok dan pencatatan barang masuk-keluar gudang, termasuk koordinasi pengiriman, yang biasanya dilakukan manual atau terpisah-pisah dan memakan banyak waktu.", "angle": "Tawarkan pilot project kecil yang hangat dan tidak memaksa: mulai dari satu proses yang paling menyita waktu tim, misalnya pencatatan stok atau koordinasi pengiriman, lalu nilai hasilnya bersama sebelum memperluas ke proses lain. Tekankan bahwa pendekatan ini menyesuaikan kebutuhan mereka, bukan mengganti seluruh sistem sekaligus."}
+Pesan (68 kata):
+Halo, tim PT Arthaperkasa Logistics. Saya Bima dari Catalyst Labs. Pencatatan stok dan koordinasi pengiriman di gudang sering masih manual dan menyita waktu tim. Kami menawarkan pilot project otomasi dengan Graphrt, mulai dari satu proses yang paling berat, tanpa mengganti seluruh sistem sekaligus. Hasilnya bisa dinilai bersama dulu sebelum diperluas. Info lengkap: https://catalystlabs.id atau partnership@catalystlabs.id. Apakah pencatatan stok atau koordinasi pengiriman memang terasa berat untuk tim Anda sekarang?
+
+### Klinik Gigi Senyum Sehat (Klinik gigi)
+Analisa: {"business_type": "Klinik gigi", "likely_heavy_process": "Pengelolaan reservasi dan jadwal pasien, termasuk konfirmasi janji temu, pengaturan ulang jadwal, dan pengingat kunjungan yang masih dilakukan secara manual lewat telepon atau pesan.", "angle": "Sapa pemilik Klinik Gigi Senyum Sehat dengan hangat dan sebut rating 4,8 yang sudah dicapai klinik. Tawarkan pilot project kecil yang dimulai dari satu proses paling berat, yaitu reservasi, misalnya lewat chatbot yang membantu pasien memesan dan mengonfirmasi jadwal. Tekankan bahwa langkahnya ringan, terukur, dan bisa dihentikan kapan saja jika tidak membantu, tanpa mengubah cara tim klinik melayani pasien."}
+Pesan (69 kata):
+Halo, tim Klinik Gigi Senyum Sehat. Saya Bima dari Catalyst Labs. Rating 4,8 yang sudah dicapai klinik patut diapresiasi. Reservasi dan konfirmasi jadwal yang masih manual lewat telepon mungkin menyita waktu tim. Kami menawarkan pilot project kecil dengan Graphrt, mulai dari reservasi lewat chatbot. Langkahnya ringan dan bisa dihentikan kapan saja jika tidak membantu.
+
+Info lebih lanjut: https://catalystlabs.id atau partnership@catalystlabs.id.
+
+Apakah reservasi memang terasa berat untuk tim Anda sekarang?
+
+model calls: 6

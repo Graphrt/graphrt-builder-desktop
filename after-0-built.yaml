@@ -1,0 +1,191 @@
+# Finds businesses on Google Maps, writes one short WhatsApp message per business with a
+# phone number, and sends each one only after the person approves it.
+version: "1"
+name: business-whatsapp-offers
+description: Find businesses on Google Maps and send each one a short WhatsApp offer after my approval.
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: area, type: text-input, required: true, label: Area to search }
+        - { variable: business_type, type: text-input, required: true, label: Kind of business (for example cafes) }
+        - { variable: offer, type: paragraph, required: true, label: What I am offering }
+        - { variable: max_businesses, type: number, required: false, default: 10, label: Most businesses to contact (up to 20) }
+
+    # "At most 20" is arithmetic: a code step returns the bounded number.
+    - id: limit
+      type: code
+      title: Keep the number between 1 and 20
+      code_language: javascript
+      variables:
+        - { variable: asked, value_selector: [start, max_businesses] }
+      code: |
+        function main({ asked }) {
+          const wanted = Math.round(Number(asked) || 10);
+          return { count: Math.min(20, Math.max(1, wanted)) };
+        }
+      outputs:
+        count: { type: number }
+
+    - id: find_businesses
+      type: google-maps-scraper.search
+      title: Search Google Maps
+      query: "{{#start.business_type#}} in {{#start.area#}}"
+      max_results: "{{#limit.count#}}"
+
+    # Keeps only businesses with a phone number and writes it in international form (digits, country code first).
+    - id: prepare_list
+      type: code
+      title: Keep businesses with a phone number
+      code_language: javascript
+      variables:
+        - { variable: places, value_selector: [find_businesses, results] }
+      code: |
+        function main({ places }) {
+          const COUNTRY_CODE = "62";
+          const list = Array.isArray(places) ? places : [];
+          const withPhone = [];
+          for (const place of list) {
+            let digits = String(place.phone || "").replace(/\D/g, "");
+            if (!digits) continue;
+            if (digits.startsWith("00")) digits = digits.slice(2);
+            else if (digits.startsWith("0")) digits = COUNTRY_CODE + digits.slice(1);
+            else if (!digits.startsWith(COUNTRY_CODE)) digits = COUNTRY_CODE + digits;
+            withPhone.push({ name: place.name || "", phone: digits, address: place.address || "", category: place.category || "" });
+          }
+          return { with_phone: withPhone, without_phone: list.length - withPhone.length, places_found: list.length };
+        }
+      outputs:
+        with_phone: { type: any }
+        without_phone: { type: number }
+        places_found: { type: number }
+
+    - id: each_business
+      type: iteration
+      title: For each business
+      iterator_selector: [prepare_list, with_phone]
+      output_selector: [item_status, output]
+      is_parallel: false
+      error_handle_mode: continue-on-error
+
+    - id: each_business_start
+      type: iteration-start
+      parent: each_business
+
+    - id: draft_message
+      type: llm
+      title: Write a short message
+      parent: each_business
+      model: { provider: anthropic, name: claude-haiku-5-5 }
+      prompt_template:
+        - role: system
+          text: "You write short, friendly, personal WhatsApp messages to small businesses. Write in English. No more than 60 words. Greet the business by name and mention the offer. Use only the facts about the business given to you; never invent a detail about it. Output only the message text, with no quotes and no subject line."
+        - role: user
+          text: "The business: {{#each_business.item#}}\n\nThe offer to mention: {{#start.offer#}}"
+
+    - id: approve_message
+      type: human-input
+      title: Ask me before sending
+      parent: each_business
+      prompt: "Send this WhatsApp message to {{#each_business.item.name#}} ({{#each_business.item.phone#}})? You can change it first."
+      form:
+        fields:
+          - { name: message, label: Message, type: paragraph, required: false, default: "{{#draft_message.text#}}" }
+      actions:
+        - { id: send, title: Send, outcome: approve }
+        - { id: skip, title: Skip, outcome: reject }
+
+    - id: send_message
+      type: whatsapp-web.send_message
+      title: Send the WhatsApp message
+      parent: each_business
+      to: "{{#each_business.item.phone#}}"
+      text: "{{#approve_message.message#}}"
+
+    - id: mark_sent
+      type: template-transform
+      title: Note that it was sent
+      parent: each_business
+      template: "sent"
+      variables: []
+
+    - id: mark_skipped
+      type: template-transform
+      title: Note that it was skipped
+      parent: each_business
+      template: "skipped"
+      variables: []
+
+    # One status per business; a business whose send failed has none (continue-on-error gives null).
+    - id: item_status
+      type: variable-aggregator
+      title: Status of this business
+      parent: each_business
+      variables:
+        - [mark_sent, output]
+        - [mark_skipped, output]
+
+    - id: count_results
+      type: code
+      title: Count the results
+      code_language: javascript
+      variables:
+        - { variable: businesses, value_selector: [prepare_list, with_phone] }
+        - { variable: statuses, value_selector: [each_business, output] }
+        - { variable: found, value_selector: [prepare_list, places_found] }
+        - { variable: no_phone, value_selector: [prepare_list, without_phone] }
+      code: |
+        function main({ businesses, statuses, found, no_phone }) {
+          const list = businesses || [];
+          const items = list.map((b, i) => ({
+            name: b.name,
+            phone: b.phone,
+            status: (statuses || [])[i] || "failed",
+          }));
+          const count = (s) => items.filter((x) => x.status === s).length;
+          const sent = count("sent");
+          return {
+            items,
+            places_found: found || 0,
+            without_phone: no_phone || 0,
+            messages_sent: sent,
+            messages_skipped: count("skipped"),
+            messages_failed: count("failed"),
+            summary: "Sent " + sent + " WhatsApp messages out of " + items.length + " businesses with a phone number; " + count("skipped") + " skipped, " + count("failed") + " failed.",
+          };
+        }
+      outputs:
+        items: { type: any }
+        places_found: { type: number }
+        without_phone: { type: number }
+        messages_sent: { type: number }
+        messages_skipped: { type: number }
+        messages_failed: { type: number }
+        summary: { type: string }
+
+    - id: end
+      type: end
+      outputs:
+        - { variable: summary, value_selector: [count_results, summary] }
+        - { variable: items, value_selector: [count_results, items] }
+        - { variable: places_found, value_selector: [count_results, places_found] }
+        - { variable: without_phone, value_selector: [count_results, without_phone] }
+        - { variable: messages_sent, value_selector: [count_results, messages_sent] }
+        - { variable: messages_skipped, value_selector: [count_results, messages_skipped] }
+        - { variable: messages_failed, value_selector: [count_results, messages_failed] }
+
+  edges:
+    - { source: start, target: limit }
+    - { source: limit, target: find_businesses }
+    - { source: find_businesses, target: prepare_list }
+    - { source: prepare_list, target: each_business }
+    - { source: each_business_start, target: draft_message }
+    - { source: draft_message, target: approve_message }
+    - { source: approve_message, target: send_message, handle: send }
+    - { source: approve_message, target: mark_skipped, handle: skip }
+    - { source: send_message, target: mark_sent }
+    - { source: mark_sent, target: item_status }
+    - { source: mark_skipped, target: item_status }
+    - { source: each_business, target: count_results }
+    - { source: count_results, target: end }
