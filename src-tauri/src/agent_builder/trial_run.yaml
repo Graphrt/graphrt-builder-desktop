@@ -1,0 +1,20 @@
+# The trial run of a draft on the person's example files (`dry_run`): a run of the draft with the model steps answered
+# by a made-up model (no cost), the approval steps passed, and the steps that send or change something left out. A
+# failure of the run goes back to the model like any other problem of a draft. Edit this file to change the limits;
+# no code needed.
+
+# Longest the whole trial may take (reading the files, the steps, the deck), in seconds.
+time_limit_seconds: 120
+# Largest example file the trial reads, in megabytes (a bigger one is left to the real run).
+max_file_mb: 25
+# Most rounds the builder spends on problems the trial found, for one draft (the other repair rounds are counted apart).
+max_repairs: 2
+# Steps of these plugins (kind prefixes) are run; any other plugin's steps are left out with what reads them.
+# A step the app counts as sending or changing something (`plugins::sending`) is left out whatever its plugin.
+run_plugin_prefixes: [excel-csv, duckdb, pptx-template, text-compare, ui-render]
+# When a plugin the trial needs is not installed, install it (from the official catalog, with the permissions it
+# declares) if it is one of these, then try again; otherwise the trial is skipped with a sentence for the person.
+install_plugins: true
+installable: [duckdb, excel-csv, pptx-template, text-compare]
+# Longest the installs may take, in seconds.
+install_seconds: 90

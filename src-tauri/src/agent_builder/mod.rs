@@ -1408,6 +1408,8 @@ async fn draft_keeping_last(
     // Which extra files of a report the builder says the person asked for (read from its replies, not from words).
     let mut extra_files = extract::ExtraFiles::default();
     let mut repair_attempts = 0;
+    // Rounds spent on what the trial run of the draft found (a limit of its own, `trial_run.yaml`).
+    let mut trial_repairs = 0;
     let mut document_retries = 0;
     // The problem of the last repair round and how long `messages` was after it, so the same
     // problem coming back replaces that round instead of stacking a whole document and message again
@@ -1635,7 +1637,12 @@ async fn draft_keeping_last(
         };
         let validated = match (validated, samples) {
             (Ok(summary), Some(samples)) => match dry_run::check(&flow_yaml, files, samples, language).await {
-                dry_run::Outcome::Problem(problem) if repair_attempts < max_repairs => Err(problem),
+                dry_run::Outcome::Problem(problem)
+                    if repair_attempts < max_repairs && trial_repairs < dry_run::trial_config().max_repairs =>
+                {
+                    trial_repairs += 1;
+                    Err(problem)
+                }
                 dry_run::Outcome::Problem(problem) => {
                     trial_note = Some(dry_run::unresolved_sentence(&problem, reply_language));
                     Ok(summary)
