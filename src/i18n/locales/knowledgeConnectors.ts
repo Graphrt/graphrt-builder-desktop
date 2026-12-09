@@ -72,7 +72,8 @@ export const knowledgeConnectors = defineMessages(
     signingIn: 'Finish signing in in the window that opened…',
     signInWindowBlocked: 'The browser blocked the sign-in window. Allow pop-ups for this site and try again.',
     signInTookTooLong: 'The sign-in took too long. Try again.',
-    ownClientHintWeb: (redirect: string) => `Ask IT for a client id from an app registration of your organization. Register ${redirect} as its redirect address, as a web application.`,
+    ownClientHintWeb: (redirect: string) =>
+      `Your IT team makes a sign-in app once in your own Google Cloud or Microsoft Entra account, then gives you its client id. When it asks for the redirect address, paste this one: ${redirect} . Choose a web application and read-only access to files.`,
     signedInAs: (account: string) => `Signed in as ${account}`,
     signedIn: 'Signed in',
     signInNeeded: 'Sign in first',
@@ -188,7 +189,8 @@ export const knowledgeConnectors = defineMessages(
     signingIn: 'Selesaikan login di jendela yang terbuka…',
     signInWindowBlocked: 'Browser memblokir jendela login. Izinkan pop-up untuk situs ini lalu coba lagi.',
     signInTookTooLong: 'Login terlalu lama. Coba lagi.',
-    ownClientHintWeb: (redirect) => `Minta client id dari app registration organisasi kamu ke tim IT. Daftarkan alamat ini (${redirect}) sebagai redirect-nya, jenis aplikasi web.`,
+    ownClientHintWeb: (redirect) =>
+      `Tim IT kamu membuat app login satu kali di akun Google Cloud atau Microsoft Entra milik perusahaan, lalu memberi kamu client id-nya. Saat diminta alamat redirect, tempel alamat ini ${redirect} . Pilih jenis aplikasi web dan akses baca saja ke file.`,
     signedInAs: (account) => `Masuk sebagai ${account}`,
     signedIn: 'Sudah masuk',
     signInNeeded: 'Masuk dulu',
