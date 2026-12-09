@@ -1,0 +1,243 @@
+version: "1"
+name: google-maps-to-whatsapp
+description: >-
+  Find businesses on Google Maps and send each approved one a short WhatsApp
+  message from the user's personal WhatsApp Web account.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: area
+      type: text-input
+      required: true
+      label: Area to search
+    - variable: business_type
+      type: text-input
+      required: true
+      label: Business type to look for
+    - variable: offer
+      type: paragraph
+      required: true
+      label: What I am offering
+    - variable: max_businesses
+      type: number
+      required: false
+      default: 10
+      label: Most businesses to contact
+  - id: limit_count
+    type: code
+    title: Keep the number between 1 and 20
+    code_language: javascript
+    variables:
+    - variable: asked
+      value_selector:
+      - start
+      - max_businesses
+    code: |
+      function main({ asked }) {
+        const wanted = Math.round(Number(asked) || 10);
+        return { count: Math.min(20, Math.max(1, wanted)) };
+      }
+    outputs:
+      count:
+        type: number
+  - id: search_places
+    type: google-maps-scraper.search
+    title: Find businesses on Google Maps
+    query: "{{#start.business_type#}} in {{#start.area#}}"
+    max_results: "{{#limit_count.count#}}"
+  - id: with_phone
+    type: list-operator
+    title: Keep businesses with a phone number
+    variable:
+    - search_places
+    - results
+    filter_by:
+      enabled: true
+      conditions:
+      - key: phone
+        comparison_operator: not empty
+  - id: each_place
+    type: iteration
+    title: Draft messages for each business
+    iterator_selector:
+    - with_phone
+    - result
+    output_selector:
+    - item_status
+    - output
+    is_parallel: false
+    error_handle_mode: continue-on-error
+  - id: each_place_start
+    type: iteration-start
+    parent: each_place
+  - id: draft_message
+    type: llm
+    title: Write a short message
+    parent: each_place
+    model:
+      provider: azure-openai
+      name: gpt-5.4-mini
+    prompt_template:
+    - role: system
+      text: >-
+        You write short, friendly WhatsApp messages in English. Use only the facts in
+        the business item below and never invent any detail. Keep it under 60 words. Greet
+        the business by name and mention the offer.
+    - role: user
+      text: |-
+        Business: {{#each_place.item#}}
+        Offer: {{#start.offer#}}
+        Write one message only.
+  - id: approve_message
+    type: human-input
+    title: Ask before sending
+    parent: each_place
+    prompt: |-
+      Send this message to {{#each_place.item.name#}} at {{#each_place.item.phone#}}?
+
+      {{#draft_message.text#}}
+    form:
+      fields:
+      - name: message
+        label: Message
+        type: paragraph
+        required: false
+        default: "{{#draft_message.text#}}"
+    actions:
+    - id: send
+      title: Send
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  - id: send_whatsapp
+    type: whatsapp-web.send_message
+    title: Send the WhatsApp message
+    parent: each_place
+    text: "{{#approve_message.message#}}"
+    to: "{{#each_place.item.phone#}}"
+  - id: mark_sent
+    type: template-transform
+    title: Mark as sent
+    parent: each_place
+    template: sent
+    variables: []
+  - id: mark_skipped
+    type: template-transform
+    title: Mark as skipped
+    parent: each_place
+    template: skipped
+    variables: []
+  - id: item_status
+    type: variable-aggregator
+    title: Status of this business
+    parent: each_place
+    variables:
+    - - mark_sent
+      - output
+    - - mark_skipped
+      - output
+  - id: count_results
+    type: code
+    title: Count the results
+    code_language: javascript
+    variables:
+    - variable: found
+      value_selector:
+      - search_places
+      - results
+    - variable: places
+      value_selector:
+      - with_phone
+      - result
+    - variable: statuses
+      value_selector:
+      - each_place
+      - output
+    code: |
+      function main({ found, places, statuses }) {
+        const items = (places || []).map((place, index) => ({
+          title: place.name,
+          status: (statuses || [])[index] || "failed",
+        }));
+        const count = (status) => items.filter((item) => item.status === status).length;
+        return {
+          items,
+          places_found: (found || []).length,
+          messages_sent: count("sent"),
+          messages_skipped: count("skipped"),
+          messages_failed: count("failed"),
+          summary: "Found " + (found || []).length + " businesses and sent " + count("sent") + " approved messages.",
+        };
+      }
+    outputs:
+      items:
+        type: any
+      places_found:
+        type: number
+      messages_sent:
+        type: number
+      messages_skipped:
+        type: number
+      messages_failed:
+        type: number
+      summary:
+        type: string
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - count_results
+      - summary
+    - variable: items
+      value_selector:
+      - count_results
+      - items
+    - variable: places_found
+      value_selector:
+      - count_results
+      - places_found
+    - variable: messages_sent
+      value_selector:
+      - count_results
+      - messages_sent
+    - variable: messages_skipped
+      value_selector:
+      - count_results
+      - messages_skipped
+    - variable: messages_failed
+      value_selector:
+      - count_results
+      - messages_failed
+  edges:
+  - source: start
+    target: limit_count
+  - source: limit_count
+    target: search_places
+  - source: search_places
+    target: with_phone
+  - source: with_phone
+    target: each_place
+  - source: each_place_start
+    target: draft_message
+  - source: draft_message
+    target: approve_message
+  - source: approve_message
+    target: send_whatsapp
+    handle: send
+  - source: approve_message
+    target: mark_skipped
+    handle: skip
+  - source: send_whatsapp
+    target: mark_sent
+  - source: mark_sent
+    target: item_status
+  - source: mark_skipped
+    target: item_status
+  - source: each_place
+    target: count_results
+  - source: count_results
+    target: end
