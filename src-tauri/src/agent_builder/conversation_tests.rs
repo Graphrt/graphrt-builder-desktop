@@ -216,6 +216,28 @@ async fn an_order_answered_with_an_offer_is_asked_for_once_more_and_then_made() 
     assert!(!result.explanation.contains("Jika Anda mau"), "{}", result.explanation);
 }
 
+/// gpt-5.4-mini made the change, was asked once more for the sender's name the document lacked, and
+/// answered with one sentence and no document. The change it had made is kept, and the reply says
+/// what is still missing.
+#[tokio::test]
+async fn a_change_that_was_made_is_kept_when_the_ask_for_more_gets_no_document() {
+    let db = Database::open_in_memory().unwrap();
+    let promise = "Saya akan menuliskan nama pengirim di prompt penulisan pesan.".to_owned();
+    let (mock, builder) = builder_replaying(vec![build_reply(), revision_reply("Sapaan hangat"), promise]);
+    let agent = built_agent(&db, &builder).await;
+
+    let result = revise_agent_with_model(&db, &builder, &agent.id, "Nama saya Bima, pesannya harus warm ya", &|_| {})
+        .await
+        .unwrap();
+
+    // The build, the change, the ask for the name, and one try to get a document out of that answer.
+    assert_eq!(mock.requests().len(), 4);
+    assert!(mock.requests()[2].messages.last().unwrap().text().contains("word for word"));
+    assert_eq!(result.agent.current_version, 2, "the change that was made is saved");
+    assert!(result.agent.flow_yaml.contains("Sapaan hangat"));
+    assert!(result.explanation.contains("belum saya tulis ke langkah yang menulis"), "{}", result.explanation);
+}
+
 /// A question stays a question: nothing asks the model to change the agent for it.
 #[tokio::test]
 async fn a_short_answer_that_changes_nothing_is_not_asked_for_again() {

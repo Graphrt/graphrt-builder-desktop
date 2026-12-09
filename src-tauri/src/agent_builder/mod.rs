@@ -1060,8 +1060,11 @@ pub(crate) async fn revise_agent_with_extras(
                 if let Ok(added) =
                     draft_until_valid(builder, messages.clone(), on_progress, "Updating the steps", context).await
                 {
-                    // Only a draft that still keeps what the person had replaces the first one.
-                    if keep::dropped_without_being_asked(&kept, &added.summary, instruction).is_empty() {
+                    // Only a draft that still keeps what the person had replaces the first one, and
+                    // never an answer without a document: the first draft is a change that was made.
+                    if added.answer.is_none()
+                        && keep::dropped_without_being_asked(&kept, &added.summary, instruction).is_empty()
+                    {
                         draft = added;
                     }
                 }
@@ -1077,7 +1080,11 @@ pub(crate) async fn revise_agent_with_extras(
                 if let Ok(added) =
                     draft_until_valid(builder, messages, on_progress, "Updating the steps", context).await
                 {
-                    if keep::dropped_without_being_asked(&kept, &added.summary, instruction).is_empty() {
+                    // gpt-5.4-mini answered this ask with one sentence and no document, and the change
+                    // it had just made was thrown away with it.
+                    if added.answer.is_none()
+                        && keep::dropped_without_being_asked(&kept, &added.summary, instruction).is_empty()
+                    {
                         draft = added;
                     }
                 }

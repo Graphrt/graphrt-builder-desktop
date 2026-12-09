@@ -172,14 +172,23 @@ fn reads_the_copy(node: &Json, input: &str) -> bool {
 /// `file: "{{#sys.run_dir#}}/uploads/{{#start.promo_image#}}"` is not.
 pub(super) fn picked_files_for_other_plugins(flow_yaml: &str) -> Option<String> {
     let nodes = nodes_of(flow_yaml)?;
-    let file_inputs: Vec<&str> = nodes
+    let file_variables: Vec<&Json> = nodes
         .iter()
         .filter(|node| kind_of(node) == "start")
         .filter_map(|node| node.get("variables").and_then(Json::as_array))
         .flatten()
         .filter(|variable| matches!(variable.get("type").and_then(Json::as_str), Some("file" | "file-list")))
-        .filter_map(|variable| variable.get("variable").and_then(Json::as_str))
         .collect();
+    let file_inputs: Vec<&str> =
+        file_variables.iter().filter_map(|variable| variable.get("variable").and_then(Json::as_str)).collect();
+    // A file the person may leave out is sent only when it was picked: a branch reads the input.
+    let is_optional = |input: &str| {
+        file_variables.iter().any(|variable| {
+            variable.get("variable").and_then(Json::as_str) == Some(input)
+                && variable.get("required").and_then(Json::as_bool) != Some(true)
+        })
+    };
+    let has_a_branch = |input: &str| nodes.iter().any(|node| kind_of(node) == "if-else" && reads_input(node, input));
     let mut by_path = Vec::new();
     let mut cannot = Vec::new();
     for node in &nodes {
@@ -193,6 +202,11 @@ pub(super) fn picked_files_for_other_plugins(flow_yaml: &str) -> Option<String> 
                 cannot.push(step);
             } else if !reads_the_copy(node, input) {
                 by_path.push(format!("{step}; write it as `{}`", picked_file_path(input)));
+            } else if is_optional(input) && !has_a_branch(input) {
+                by_path.push(format!(
+                    "{step}, which the person may leave out; put an `if-else` on `[start, {input}]` (`not empty`) \
+                     before the step so it runs only when a file was picked, or make the input `required: true`"
+                ));
             }
         }
     }
@@ -360,7 +374,13 @@ mod tests {
         let by_path =
             picked_files_for_other_plugins(&sending_the_picture("{{#sys.run_dir#}}/uploads/{{#start.promo_image#}}"));
         let only_shown = picked_files_for_other_plugins(OWNER_DRAFT);
+        let required = sending_the_picture("{{#sys.run_dir#}}/uploads/{{#start.promo_image#}}").replace(
+            "{variable: promo_image, type: file, required: false",
+            "{variable: promo_image, type: file, required: true",
+        );
+        let required = picked_files_for_other_plugins(&required);
         crate::plugins::active::publish_catalog(None);
+        assert_eq!(required, None, "a required file by its path in the agent's folder is fine");
 
         let problem = bare.expect("a bare file name cannot be opened");
         assert!(
@@ -370,7 +390,9 @@ mod tests {
             ),
             "{problem}"
         );
-        assert_eq!(by_path, None);
+        // `promo_image` is optional in that document: sending it needs a branch on the input.
+        let by_path = by_path.expect("an optional file is sent without a branch");
+        assert!(by_path.contains("put an `if-else` on `[start, promo_image]`"), "{by_path}");
         assert_eq!(only_shown, None, "only shown in the approval: another check");
     }
 
