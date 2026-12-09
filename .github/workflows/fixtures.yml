@@ -1,0 +1,86 @@
+name: Fixtures with data
+
+# The tests of the report builder that run the real plugins (duckdb, excel-csv, pptx-template) on a fictional dataset:
+# `fixture_run`, `revision_trial`, `dry_run`. `ci.yml` skips them (they need the dataset and the plugins on the
+# machine), and two changes once went green there while they broke two of these tests.
+#
+# NOT a required check, and not part of `ci-ok`: a failure here is a red mark on the pull request and never holds a
+# merge (the merge queue does not run it: there is no `merge_group` trigger). It is made to run only for the changes
+# that can break those tests. After two quiet weeks it can be added to the required checks; that is a setting of the
+# repository, not of this file.
+#
+# The dataset is made here by `src-tauri/fixtures/report-dataset/make_dataset.py` (fictional brand, fixed seed, no
+# client data, about 1 MB with `--small`); the plugins are the releases the app installs, built from the tags of
+# `Graphrt/graphrt-plugins` named below (bump a tag with the plugin version the builder needs).
+
+on:
+  pull_request:
+    paths:
+      - "src-tauri/src/agent_builder/**"
+      - "src-tauri/src/deck_map/**"
+      - "src-tauri/src/projects/**"
+      - "src-tauri/fixtures/report-dataset/**"
+      - ".github/workflows/fixtures.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  LINUX_BUILD_PACKAGES: >-
+    build-essential pkg-config file patchelf
+    libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+    libxdo-dev libssl-dev libdbus-1-dev
+
+jobs:
+  fixtures-with-data:
+    name: fixtures with data
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ${{ env.LINUX_BUILD_PACKAGES }}
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # tauri::generate_context! needs a frontend folder to embed; the tests do not use it.
+      - name: Placeholder frontend
+        run: |
+          mkdir -p dist
+          echo '<!doctype html><title>fixtures</title>' > dist/index.html
+      - name: Make the fictional dataset
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet openpyxl pyarrow python-pptx
+          "$RUNNER_TEMP/venv/bin/python" src-tauri/fixtures/report-dataset/make_dataset.py --out "$RUNNER_TEMP/dataset" --small
+          ls -la "$RUNNER_TEMP/dataset/data"
+      # The plugins as the app installs them: the folder of each, with its node modules, below the app's data folder.
+      - name: Install the plugins the tests run
+        run: |
+          plugins="$HOME/.local/share/com.graphrt.desktop/plugins"
+          mkdir -p "$plugins"
+          for pair in duckdb:duckdb-v1.1.0 excel-csv:excel-csv-v1.0.1 local-files:local-files-v1.0.0 pptx-template:pptx-template-v0.4.0; do
+            name="${pair%%:*}"; tag="${pair##*:}"
+            git clone --quiet --depth 1 --branch "$tag" https://github.com/Graphrt/graphrt-plugins.git "$RUNNER_TEMP/src-$name"
+            if [ -f "$RUNNER_TEMP/src-$name/$name/package-lock.json" ]; then
+              (cd "$RUNNER_TEMP/src-$name/$name" && npm ci --omit=dev --no-audit --no-fund)
+            fi
+            cp -r "$RUNNER_TEMP/src-$name/$name" "$plugins/$name"
+          done
+          ls "$plugins"
+      - name: Fixture tests
+        env:
+          GRAPHRT_REPORT_DATA: ${{ runner.temp }}/dataset/data
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib -- fixture_run revision_trial dry_run
