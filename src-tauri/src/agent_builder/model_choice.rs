@@ -40,9 +40,34 @@ pub(crate) fn is_out_of_credit(error: &LlmError) -> bool {
     OUT_OF_CREDIT_PHRASES.iter().any(|phrase| text.contains(phrase))
 }
 
+/// The words of this module that the person reads (`model_choice.yaml`).
+#[derive(serde::Deserialize)]
+struct Words {
+    graphrt_service: String,
+}
+
+fn words() -> &'static Words {
+    static PARSED: std::sync::OnceLock<Words> = std::sync::OnceLock::new();
+    PARSED
+        .get_or_init(|| serde_saphyr::from_str(include_str!("model_choice.yaml")).expect("model_choice.yaml is valid"))
+}
+
+/// The code word of a router error (`provider_rejected`, `upstream_unavailable`): the text before the first colon of
+/// what comes after the kind of error, or the whole error when it has none.
+fn router_code(error: &LlmError) -> String {
+    let text = error.to_string();
+    let after_kind = text.split_once(": ").map_or(text.as_str(), |(_, rest)| rest);
+    after_kind.split(':').next().unwrap_or(after_kind).trim().chars().take(60).collect()
+}
+
 /// The sentence for a failed model call: which model, what happened.
 pub(super) fn failure_text(error: &LlmError, choice: &ModelChoice) -> String {
     let model = label(choice);
+    // Through Graphrt Credit, the person's own balance is the router's 402 (shown by the credit dialog). Any other
+    // refusal that talks of billing or quota is what a provider behind the router said to the router.
+    if choice.provider == credentials::ModelProvider::Graphrt && !matches!(error, LlmError::Auth(_)) {
+        return words().graphrt_service.replace("{model}", &model).replace("{code}", &router_code(error));
+    }
     if is_out_of_credit(error) {
         return format!(
             "{} has no credits or quota left, so {model} could not draft the agent. Add credit at the provider, \
@@ -140,6 +165,27 @@ mod tests {
         );
         let other = failure_text(&LlmError::Server { status: 503, message: "overloaded".into() }, &used);
         assert!(other.contains("gpt-5.4-mini") && other.contains("overloaded"), "{other}");
+    }
+
+    #[test]
+    fn a_provider_behind_graphrt_credit_refusing_the_call_is_not_the_persons_balance() {
+        // Round 21: Google's prepaid credit of the router's account was gone; the person read "no credits or quota left".
+        let used = choice(ModelProvider::Graphrt, "graphrt-auto");
+        let refused = LlmError::BadRequest(
+            "provider_rejected: Your prepayment credits are depleted. Please go to AI Studio ... billing#prepay".into(),
+        );
+
+        let text = failure_text(&refused, &used);
+
+        assert!(text.contains("having trouble right now") && text.contains("Your credit was not used"), "{text}");
+        assert!(text.contains("graphrt/graphrt-auto") && text.contains("provider_rejected"), "{text}");
+        assert!(!text.contains("no credits or quota left") && !text.contains("billing"), "{text}");
+        // The same words through a provider of the person's own keep their meaning: their account is out of credit.
+        let own = failure_text(&refused, &choice(ModelProvider::Gemini, "gemini-3.8-flash"));
+        assert!(own.contains("no credits or quota left"), "{own}");
+        // A token the router does not accept is the sign-in's to say, not a service trouble.
+        let auth = failure_text(&LlmError::Auth("the token ended".into()), &used);
+        assert!(!auth.contains("having trouble"), "{auth}");
     }
 
     #[test]
