@@ -2134,7 +2134,7 @@ async fn ask_model_for(
     loop {
         let request = ChatRequest::new(builder.choice.name.clone(), conversation.clone()).with_max_tokens(
             if continuations == 0 {
-                reply_limits::limit(&builder.choice)
+                reply_limits::first_limit(stage, &builder.choice)
             } else {
                 reply_limits::limit_after_a_cut(&builder.choice)
             },

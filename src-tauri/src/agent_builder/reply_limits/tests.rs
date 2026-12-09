@@ -20,6 +20,17 @@ fn the_limit_follows_the_provider_and_a_workflow_document_always_fits() {
 }
 
 #[test]
+fn a_repair_on_graphrt_credit_starts_at_the_raised_limit_and_other_calls_at_the_first() {
+    use super::super::BuildStage::{Drafting, Repairing};
+    let router = choice(ModelProvider::Graphrt);
+    // A repair is fitted to the balance by the router: the hold of 32,000 does not ask to confirm.
+    assert_eq!(first_limit(Repairing, &router), 32000);
+    assert_eq!(first_limit(Drafting, &router), 16000, "a first draft is not fitted: the hold stays small");
+    assert_eq!(first_limit(Repairing, &choice(ModelProvider::Openai)), 16384, "no raise for another provider");
+    assert_eq!(first_limit(Drafting, &choice(ModelProvider::Openai)), 16384);
+}
+
+#[test]
 fn the_continue_message_asks_only_for_the_rest() {
     assert!(CONTINUE.contains("Continue from the exact character") && CONTINUE.contains("no new ```yaml fence"));
 }
@@ -150,7 +161,7 @@ async fn a_repair_cut_short_by_the_balance_ends_with_a_credit_refusal_and_is_not
 #[tokio::test]
 async fn a_repair_that_wrote_all_it_asked_for_is_still_continued() {
     let rest = "end\n```\n";
-    let mock = Arc::new(MockModel::new(vec![stopped_after("a", 16000), MockModel::text(rest)]));
+    let mock = Arc::new(MockModel::new(vec![stopped_after("a", 32000), MockModel::text(rest)]));
     let builder = graphrt_builder(mock.clone());
 
     let reply = super::super::ask_model(

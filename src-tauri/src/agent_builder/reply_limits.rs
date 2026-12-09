@@ -65,6 +65,19 @@ pub(super) fn limit_after_a_cut(choice: &ModelChoice) -> u32 {
     raised.unwrap_or(0).max(limit(choice))
 }
 
+/// The limit of the first request of a call of `stage`: a repair round of the builder on Graphrt Credit is fitted to
+/// the balance by the router ([`is_repair`]), so it starts at the raised limit (`after_a_cut`) without the hold of it
+/// asking to confirm; every other call starts at [`limit`]. Rounds 20 and 21: a repair that has to write the whole
+/// document again (the first draft came from a small model) thinks and writes 16,000 tokens, stops at the limit and
+/// needs a second call for the rest, that again spent 19,000: Rp 15,4 thousand of the Rp 26,9 thousand of p1.
+pub(super) fn first_limit(stage: super::BuildStage, choice: &ModelChoice) -> u32 {
+    if is_repair(stage, choice) {
+        limit_after_a_cut(choice)
+    } else {
+        limit(choice)
+    }
+}
+
 /// The tier a call of `stage` is pinned to on Graphrt Credit (`x-graphrt-pin-tier`), from the `tiers` of
 /// `reply_limits.yaml`: the repair rounds, and (when set) the first draft of a change to an agent that exists
 /// (`first_draft_of_a_change`; a new agent's first draft is never pinned). `None` is the router's own pick.

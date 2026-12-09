@@ -16,6 +16,8 @@ providers:
 # only, so the hold is paid only when a reply really is that long). A provider not listed keeps its limit above.
 # Round 17: at 32,000 every call of the router asked to confirm and a Rp 18,6 thousand balance could not hold one;
 # the router refuses a request above 32,000 (400 max_tokens_too_large at 32,768).
+# The repair rounds start at this number too (`first_limit`): the router fits them to the balance, so there is no hold
+# to confirm. Rounds 20 and 21: a repair that writes the whole document stopped at 16,000 and cost a second call.
 after_a_cut:
   graphrt: 32000
 # The tier the builder asks Graphrt Credit for (`x-graphrt-pin-tier`), by kind of call. Empty: the router picks.
