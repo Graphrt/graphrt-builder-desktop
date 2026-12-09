@@ -38,6 +38,7 @@ pub mod phone;
 pub mod plan;
 pub mod providers;
 pub mod runtime_update;
+pub mod schedule;
 pub mod server;
 #[cfg(test)]
 mod tests;
@@ -56,7 +57,7 @@ use self::compatibility::{
 };
 use self::google_cloud::{CloudPlace, GoogleProject, GoogleSignIn};
 use self::http::{CloudRun, DeployHttp, HealthCheck};
-use self::online::{OnlineFeatures, OwnServerInstructions, ONLINE_FEATURES_KEY};
+use self::online::{OnlineFeatures, OwnServerInstructions, DEV_FEATURES_KEY, ONLINE_FEATURES_KEY};
 use self::phone::OnlineTarget;
 use self::plan::{KeyToCopy, KeyToCopyView, PluginSettings};
 use self::providers::{DeployAccountInput, DeployProvider, ALL_DEPLOY_PROVIDERS};
@@ -224,11 +225,20 @@ pub const LAMBDA_NEEDS_STORE: &str = "Following the agent from your phone, notif
 pub const WHATSAPP_NEEDS_NEWER_TOOLS: &str = "Answering customers on WhatsApp Business online needs newer graphrt \
      tools than this version of the app can download. It comes with an app update. Turn WhatsApp Business off to put \
      the agent online now.";
-/// Why Telegram and Slack cannot go to AWS Lambda: they need a copy that keeps running.
-pub const CHAT_APPS_NEED_ALWAYS_ON: &str = "Telegram and Slack need a copy that keeps running, and AWS Lambda only \
-     wakes up for a request and stops after 15 minutes. Put this agent online on Fly.io to answer on them.";
+/// Why Telegram cannot go to AWS Lambda: it needs a copy that keeps running (Slack answers there by the Events API).
+pub const CHAT_APPS_NEED_ALWAYS_ON: &str = "Telegram needs a copy that keeps running, and AWS Lambda only wakes up \
+     for a request and stops after 15 minutes. Put this agent online on Fly.io to answer on Telegram.";
 /// Settings key of the Fly.io organization agents are put online in (absent: the personal one).
 const FLY_ORG_SETTING_KEY: &str = "deploy_fly_org";
+/// Why an agent cannot be put on a schedule with this provider.
+pub const SCHEDULES_NEED_AWS: &str = "Running by itself at set times works for agents published to AWS. Remove the \
+     schedules to put the agent online here.";
+/// Why an agent cannot be put on a schedule with the installed graphrt tools.
+pub const SCHEDULES_NEED_NEWER_TOOLS: &str = "Running by itself at set times needs newer graphrt tools than this \
+     version of the app can download. It comes with an app update. Remove the schedules to publish now.";
+/// Why this Studio cannot publish with a schedule.
+pub const SCHEDULES_NOT_SET_UP: &str = "Schedules are not set up on this Studio yet. Ask the person who runs Studio \
+     to turn them on, or remove the schedules to publish now.";
 /// Settings key prefix of an account's non-secret summary.
 const ACCOUNT_SUMMARY_SETTING_PREFIX: &str = "deploy_account_summary:";
 const CLI_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -933,6 +943,26 @@ impl DeployService {
             .collect()
     }
 
+    /// The chatbots whose online copy answers in Slack: put online with it on, and not failed.
+    pub fn slack_online_agents(&self) -> Vec<String> {
+        let agents = self.db.agents_with_setting(ONLINE_FEATURES_KEY).unwrap_or_default();
+        agents
+            .into_iter()
+            .filter(|agent_id| self.online_features(agent_id).is_ok_and(|features| features.slack))
+            .filter(|agent_id| {
+                self.db.get_deployment(agent_id).ok().flatten().is_some_and(|record| {
+                    record.url.is_some()
+                        && !matches!(record.status, DeploymentStatus::Failed | DeploymentStatus::Deploying)
+                })
+            })
+            .collect()
+    }
+
+    /// Whether the installed graphrt tools can run an agent on a schedule on AWS Lambda.
+    pub fn cli_knows_schedules(&self) -> bool {
+        self.cli_abilities().schedules
+    }
+
     /// The chatbots whose online copy answers in Microsoft Teams: put online with it on,
     /// and not failed.
     pub fn teams_online_agents(&self) -> Vec<String> {
@@ -1614,7 +1644,7 @@ impl DeployService {
                 .and_then(ServerArea::from_fly_region)
                 .unwrap_or(ServerArea::Us),
             image: self.deploy_image(&agent.id)?,
-            features: self.online_features(&agent.id)?,
+            features: self.next_features(&agent.id)?,
             cloud_place: existing
                 .as_ref()
                 .filter(|record| record.provider == DeployProvider::GoogleCloud)
@@ -1758,6 +1788,19 @@ impl DeployService {
             .unwrap_or_default())
     }
 
+    /// The choices the next publish starts from: what was chosen at the last publish to dev and is waiting to be
+    /// promoted, else the ones prod has.
+    pub fn next_features(&self, agent_id: &str) -> AppResult<OnlineFeatures> {
+        let waiting = self
+            .db
+            .get_agent_setting(agent_id, DEV_FEATURES_KEY)?
+            .and_then(|stored| serde_json::from_value::<OnlineFeatures>(stored).ok());
+        match waiting {
+            Some(features) => Ok(features),
+            None => self.online_features(agent_id),
+        }
+    }
+
     /// The `graphrt deploy` flags for `features`: none for tools that do not know them, which
     /// is only right while nothing is asked for.
     ///
@@ -1767,17 +1810,18 @@ impl DeployService {
         &self,
         agent: &Agent,
         provider: DeployProvider,
+        environment: DeployEnvironment,
         features: &OnlineFeatures,
         remembers: bool,
     ) -> AppResult<Vec<String>> {
         let Some(server) =
             self.server.as_ref().filter(|_| matches!(provider, DeployProvider::Aws | DeployProvider::Fly))
         else {
-            return self.chosen_feature_arguments(agent, provider, features, remembers);
+            return self.chosen_feature_arguments(agent, provider, environment, features, remembers);
         };
         // Studio: runs made through the API are always kept, so Runs lists them.
         let features = OnlineFeatures { phone: true, ..features.clone() };
-        let mut arguments = self.chosen_feature_arguments(agent, provider, &features, remembers)?;
+        let mut arguments = self.chosen_feature_arguments(agent, provider, environment, &features, remembers)?;
         if provider == DeployProvider::Aws {
             // The role of the team's functions only exists on AWS.
             arguments.extend(server.extra_arguments());
@@ -1790,6 +1834,7 @@ impl DeployService {
         &self,
         agent: &Agent,
         provider: DeployProvider,
+        environment: DeployEnvironment,
         features: &OnlineFeatures,
         remembers: bool,
     ) -> AppResult<Vec<String>> {
@@ -1797,14 +1842,16 @@ impl DeployService {
         if !has_store && features.needs_storage() {
             return Err(AppError::InvalidInput(LAMBDA_NEEDS_STORE.into()));
         }
-        if features.needs_always_on() && provider == DeployProvider::Aws {
+        if features.telegram && provider == DeployProvider::Aws {
             return Err(AppError::InvalidInput(CHAT_APPS_NEED_ALWAYS_ON.into()));
         }
         if (features.whatsapp || features.teams || features.telegram || features.slack) && !self.cli_knows_channels() {
             return Err(AppError::InvalidInput(WHATSAPP_NEEDS_NEWER_TOOLS.into()));
         }
+        let schedules = self.schedule_arguments(provider, environment, features)?;
         if self.cli_knows_online_features() {
             let mut arguments = features.deploy_arguments(self.chat_title(agent)?.as_deref());
+            arguments.extend(schedules);
             // An agent that remembers people keeps its notes on the store (graphrt#188): it
             // always needs one, whatever else is turned on.
             if !has_store || remembers {
@@ -1817,6 +1864,39 @@ impl DeployService {
             return Err(AppError::InvalidInput(ONLINE_FEATURES_NEED_NEWER_TOOLS.into()));
         }
         Ok(Vec::new())
+    }
+
+    /// The flags that leave an agent on AWS Lambda with exactly its schedules; none elsewhere, which
+    /// has no schedules (an agent that must run on a time keeps its own `cron` trigger there).
+    ///
+    /// # Errors
+    /// `InvalidInput` when schedules are asked for where they cannot run: another provider, a
+    /// server without a role for them, or graphrt tools too old to make them.
+    fn schedule_arguments(
+        &self,
+        provider: DeployProvider,
+        environment: DeployEnvironment,
+        features: &OnlineFeatures,
+    ) -> AppResult<Vec<String>> {
+        if provider != DeployProvider::Aws {
+            if features.schedules.is_empty() {
+                return Ok(Vec::new());
+            }
+            return Err(AppError::InvalidInput(SCHEDULES_NEED_AWS.into()));
+        }
+        // Dev is where a change is tried, so it never runs by itself: the times belong to prod, and promoting puts them there.
+        let schedules: &[schedule::OnlineSchedule] =
+            if environment == DeployEnvironment::Prod { &features.schedules } else { &[] };
+        if !self.cli_knows_schedules() {
+            if schedules.is_empty() {
+                return Ok(Vec::new());
+            }
+            return Err(AppError::InvalidInput(SCHEDULES_NEED_NEWER_TOOLS.into()));
+        }
+        if !schedules.is_empty() && self.server.as_ref().is_some_and(|server| server.scheduler_role_arn.is_none()) {
+            return Err(AppError::InvalidInput(SCHEDULES_NOT_SET_UP.into()));
+        }
+        schedule::deploy_arguments(schedules)
     }
 
     /// The title of the agent's chat page: a chatbot's saved "Name customers see", else the
@@ -2005,8 +2085,8 @@ impl DeployService {
         // A server image too old for what the agent file carries is refused before anything
         // goes online (it would fail its start and be rolled back).
         self.refuse_image_too_old(&agent, options.provider, options.image.as_deref())?;
-        // Telegram and Slack need a copy that keeps running: said before any token is looked for.
-        if options.features.needs_always_on() && options.provider == DeployProvider::Aws {
+        // Telegram needs a copy that keeps running (Slack answers on Lambda by the Events API): said before any token is looked for.
+        if options.features.telegram && options.provider == DeployProvider::Aws {
             return Err(AppError::InvalidInput(CHAT_APPS_NEED_ALWAYS_ON.into()));
         }
         // Before AWS is asked anything: Lambda cannot take the key of an agent's Bedrock models.
@@ -2067,6 +2147,14 @@ impl DeployService {
                 environment_extra.push((env_name.to_owned(), value));
             }
         }
+        if options.features.slack && options.provider == DeployProvider::Aws {
+            // The Slack app's bot token and signing secret become secrets of the online copy.
+            let secrets = crate::conversations::channels::slack_events::deploy_secrets(&self.credentials, agent_id)?;
+            for (env_name, credential_name, value) in secrets {
+                keys.push(KeyToCopy::channel_secret(env_name, &credential_name));
+                environment_extra.push((env_name.to_owned(), value));
+            }
+        }
         if options.features.teams {
             // The three values of the Azure Bot become Fly secrets too.
             let secrets = crate::conversations::channels::teams_online::deploy_secrets(&self.credentials, agent_id)?;
@@ -2075,13 +2163,14 @@ impl DeployService {
                 environment_extra.push((env_name.to_owned(), value));
             }
         }
-        if options.features.telegram || options.features.slack {
+        let slack_by_socket = options.features.slack && options.provider != DeployProvider::Aws;
+        if options.features.telegram || slack_by_socket {
             // The bot and app tokens become secrets of the online copy too.
             let secrets = crate::conversations::channels::chat_apps_online::deploy_secrets(
                 &self.credentials,
                 agent_id,
                 options.features.telegram,
-                options.features.slack,
+                slack_by_socket,
             )?;
             for secret in secrets {
                 keys.push(KeyToCopy::named_channel_secret(
@@ -2159,7 +2248,8 @@ impl DeployService {
             Some(file) => file.remembers,
             None => self.remembers_online(agent)?,
         };
-        let feature_arguments = self.feature_arguments(agent, options.provider, &options.features, remembers)?;
+        let feature_arguments =
+            self.feature_arguments(agent, options.provider, options.environment, &options.features, remembers)?;
         let previous = self.db.get_deployment_in(&agent.id, target)?;
         let is_first = previous.as_ref().is_none_or(|record| record.status == DeploymentStatus::Failed);
         // After the highest label ever deployed, not the one serving: after a roll back to v1, v2
@@ -2275,7 +2365,12 @@ impl DeployService {
         }
         // The image and the features are the agent's, set by what goes to prod: a trial in dev
         // never changes what the people who use it get.
+        if target == DeployEnvironment::Dev {
+            // What was chosen for dev goes to prod when the agent is promoted.
+            self.db.set_agent_setting(&agent.id, DEV_FEATURES_KEY, &serde_json::to_value(&options.features)?)?;
+        }
         if target == DeployEnvironment::Prod {
+            self.db.set_agent_setting(&agent.id, DEV_FEATURES_KEY, &serde_json::Value::Null)?;
             match &options.image {
                 Some(image) => self.db.set_agent_setting(&agent.id, DEPLOY_IMAGE_KEY, &serde_json::json!(image))?,
                 None => self.db.set_agent_setting(&agent.id, DEPLOY_IMAGE_KEY, &serde_json::Value::Null)?,
@@ -2375,6 +2470,7 @@ impl DeployService {
             feature_arguments: self.feature_arguments(
                 &agent,
                 record.provider,
+                record.environment,
                 &self.online_features(agent_id)?,
                 remembers,
             )?,

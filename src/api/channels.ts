@@ -2,6 +2,8 @@ import { callBackend, hasRealBackend } from './client'
 import type {
   SlackApp,
   SlackConnection,
+  SlackEventsInput,
+  SlackEventsSetup,
   SlackTokens,
   TeamsBotInput,
   TeamsSetup,
@@ -124,4 +126,24 @@ export function saveTeamsBot(agentId: string, input: TeamsBotInput): Promise<voi
 export function forgetTeamsBot(agentId: string): Promise<void> {
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleChannelsBackend.forgetTeamsBot(agentId)
   return callBackend('forget_teams_bot', { agentId })
+}
+
+/** The Slack step of a chatbot that runs online (Studio): its values are saved, and where Slack sends messages. */
+export function getSlackEventsSetup(agentId: string): Promise<SlackEventsSetup> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleChannelsBackend.getSlackEventsSetup(agentId)
+  return callBackend('get_slack_events_setup', { agentId })
+}
+
+/**
+ * Checks the bot token with Slack and saves both values on the server.
+ * @throws BackendError - `invalid_input` with a plain sentence when a value is not one or Slack refuses the token
+ */
+export function saveSlackEvents(agentId: string, input: SlackEventsInput): Promise<void> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleChannelsBackend.saveSlackEvents(agentId, input)
+  return callBackend('save_slack_events', { agentId, input })
+}
+
+export function forgetSlackEvents(agentId: string): Promise<void> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleChannelsBackend.forgetSlackEvents(agentId)
+  return callBackend('forget_slack_events', { agentId })
 }

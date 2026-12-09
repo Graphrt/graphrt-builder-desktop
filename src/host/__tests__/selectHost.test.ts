@@ -40,12 +40,12 @@ describe('getHost', () => {
   it('gives each host the capabilities of its kind', () => {
     expect(tauriHost.kind).toBe('tauri')
     // The desktop app can do everything but upload (its files are already on the computer) and has no team.
-    expect(Object.entries(tauriHost.capabilities).filter(([, can]) => !can).map(([name]) => name)).toEqual(['fileUploads', 'teamCollaboration'])
+    expect(Object.entries(tauriHost.capabilities).filter(([, can]) => !can).map(([name]) => name)).toEqual(['fileUploads', 'teamCollaboration', 'publishAsApi'])
     expect(sampleHost.kind).toBe('sample')
     expect(sampleHost.capabilities).toMatchObject({ nativeFileDialogs: false, windowFileDrop: false, fileUploads: false, updater: false, phoneAccess: true })
     expect(webHost.kind).toBe('web')
     // Studio uploads files, keeps the team's knowledge and works with a team; no system dialogs, nothing of the person's computer.
-    expect(Object.entries(webHost.capabilities).filter(([, can]) => can).map(([name]) => name)).toEqual(['fileUploads', 'knowledgeBases', 'teamCollaboration'])
+    expect(Object.entries(webHost.capabilities).filter(([, can]) => can).map(([name]) => name)).toEqual(['fileUploads', 'knowledgeBases', 'teamCollaboration', 'publishAsApi'])
   })
 })
 

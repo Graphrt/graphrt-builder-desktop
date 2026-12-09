@@ -10,6 +10,7 @@ use crate::host::State;
 
 use crate::conversations::channels::chat_apps_online::{self, ChatAppsInput, ChatAppsStatus};
 use crate::conversations::channels::slack::{SlackAppRecord, SlackConnection, SlackTokens};
+use crate::conversations::channels::slack_events::{SlackEventsInput, SlackEventsSetup};
 use crate::conversations::channels::teams_online::{TeamsBotInput, TeamsSetup};
 use crate::conversations::channels::telegram::{TelegramConnection, TelegramTokenCheck};
 use crate::conversations::channels::whatsapp_online::{
@@ -155,4 +156,22 @@ pub fn save_online_chat_apps(
 #[crate::host::command]
 pub fn forget_online_chat_app(state: State<'_, AppState>, agent_id: String, app: String) -> AppResult<ChatAppsStatus> {
     chat_apps_online::forget(&state.credentials, &agent_id, &app)
+}
+
+/// The Slack (Events API) step of a chatbot that runs online.
+#[crate::host::command]
+pub fn get_slack_events_setup(state: State<'_, AppState>, agent_id: String) -> AppResult<SlackEventsSetup> {
+    state.slack_events.setup(&agent_id, state.deploy.cli_knows_channels())
+}
+
+/// Checks the Slack app's bot token with Slack and saves it and the signing secret in the credential store.
+#[crate::host::command]
+pub async fn save_slack_events(state: State<'_, AppState>, agent_id: String, input: SlackEventsInput) -> AppResult<()> {
+    state.slack_events.save(&agent_id, &input).await
+}
+
+/// Forgets the Slack app's values of the chatbot.
+#[crate::host::command]
+pub fn forget_slack_events(state: State<'_, AppState>, agent_id: String) -> AppResult<()> {
+    state.slack_events.forget(&agent_id)
 }

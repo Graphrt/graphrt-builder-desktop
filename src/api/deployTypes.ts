@@ -164,11 +164,26 @@ export interface OnlineFeatures {
   teams: boolean
   /** People talk to the chatbot on Telegram (its bot token is saved with the agent); only where the copy keeps running. */
   telegram: boolean
-  /** People talk to the chatbot in Slack (its two tokens are saved with the agent); only where the copy keeps running. */
+  /** People talk to the chatbot in Slack: Socket Mode with two tokens where the copy keeps running, the Events API (bot token and signing secret) on AWS. */
   slack: boolean
+  /** The agent runs by itself at these times (published to AWS only). */
+  schedules: OnlineSchedule[]
 }
 
-export const noOnlineFeatures: OnlineFeatures = { chat: false, chatAudience: 'guests', embedSite: null, phone: false, notifications: false, notifyEmail: null, answerWhenTimeRunsOut: false, whatsapp: false, teams: false, telegram: false, slack: false }
+/** One time the online agent runs by itself. Keep in sync with `OnlineSchedule` in `src-tauri/src/deploy/schedule.rs`. */
+export interface OnlineSchedule {
+  /** Letters, digits, - and _ (up to 40). */
+  name: string
+  /** A cron expression with seconds first, as the local Schedule screen takes it (`0 0 9 * * Mon-Fri`). */
+  cron: string
+  /** IANA time zone of the expression. */
+  timezone: string
+  /** The agent's inputs for every run. */
+  inputs: Record<string, unknown>
+}
+
+
+export const noOnlineFeatures: OnlineFeatures = { chat: false, chatAudience: 'guests', embedSite: null, phone: false, notifications: false, notifyEmail: null, answerWhenTimeRunsOut: false, whatsapp: false, teams: false, telegram: false, slack: false, schedules: [] }
 
 /**
  * An online agent, a server connected in "My own server", or this computer itself (Settings >

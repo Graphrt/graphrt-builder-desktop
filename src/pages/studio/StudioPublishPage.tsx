@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { isBackendErrorWithCode } from '@/api/client'
 import { checkDeployCompatibility, getAgentDeployment, getDeployReview } from '@/api/deploy'
-import { noOnlineFeatures, type CloudPlace, type CompatibilityReport, type DeployOutcome, type DeployProvider, type DeployReview, type DeploymentView } from '@/api/deployTypes'
+import { noOnlineFeatures, type CloudPlace, type CompatibilityReport, type DeployOutcome, type DeployProvider, type DeployReview, type DeploymentView, type OnlineFeatures } from '@/api/deployTypes'
 import type { FlowInput } from '@/api/types'
 import { getOnlineChatApps, getStudioPublishInfo, type AlwaysOnTarget, type ChatAppsStatus, type StudioPlace, type StudioPublishInfo } from '@/api/studioPublish'
 import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
@@ -10,6 +10,8 @@ import { Button, Icon, LinkButton } from '@/components/ui'
 import { useAgent } from '@/hooks/useAgent'
 import { useFlowSummary } from '@/hooks/useFlowSummary'
 import { useT } from '@/i18n'
+import { StudioChannelsCard } from './StudioChannelsCard'
+import { StudioSchedulesCard } from './StudioSchedulesCard'
 import { agentPath, routePaths, sampleAgentId } from '@/routes'
 import { awsRegionLabel } from '@/pages/deploy/aws'
 import { CompatibilityChecklist } from '@/pages/deploy/CompatibilityChecklist'
@@ -158,12 +160,17 @@ interface AccessStepProps {
   /** Always-on copies sleep when idle (no chat app is on). */
   sleeps: boolean
   review: DeployReview | null
+  agentId: string
+  /** What the agent goes online with on AWS: the chat apps and times the person chose, over what it had. */
+  features: OnlineFeatures
+  onFeaturesChange: (features: OnlineFeatures) => void
   onPublish: () => void
   onBack: () => void
 }
 
 /** Card 2, "Name and access": the API's name, who can call it, where it runs, its limits and the keys it takes along. */
-function AccessStep({ context, place, target, cloudRegion, sleeps, review, onPublish, onBack }: AccessStepProps) {
+function AccessStep({ context, place, target, cloudRegion, sleeps, review, agentId, features, onFeaturesChange, onPublish, onBack }: AccessStepProps) {
+  const { data: flow } = useFlowSummary(agentId)
   const words = useT()
   const t = words.studio.publish
   const { info, isUpdate, chatApps } = context
@@ -194,6 +201,12 @@ function AccessStep({ context, place, target, cloudRegion, sleeps, review, onPub
             {isAlwaysOn ? chatAppNames.length > 0 && <li>{t.chatAppsOn(chatAppNames.join(', '))}</li> : <li>{t.noChatApps}</li>}
           </ul>
         </Card>
+        {!isAlwaysOn && (
+          <div className="col-span-full flex flex-col gap-3">
+            <StudioSchedulesCard schedules={features.schedules} onChange={(schedules) => onFeaturesChange({ ...features, schedules })} inputs={flow?.inputs ?? []} available={info.schedulesAvailable} />
+            {context.isChatbot && <StudioChannelsCard agentId={agentId} features={features} onChange={onFeaturesChange} />}
+          </div>
+        )}
         {review && (
           <Card title={t.keysCopied}>
             {review.keys.length === 0 ? (
@@ -308,6 +321,7 @@ export function StudioPublishPage() {
   const [flyConnectedNow, setFlyConnectedNow] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [needsRelease, setNeedsRelease] = useState(false)
+  const [features, setFeatures] = useState<OnlineFeatures>(noOnlineFeatures)
   const deployRun = useDeployRun(agentId)
 
   const showError = useCallback((error: unknown) => {
@@ -327,6 +341,8 @@ export function StudioPublishPage() {
         info.alwaysOn.available ? getOnlineChatApps(agentId).catch(() => ({ telegram: false, slack: false })) : Promise.resolve({ telegram: false, slack: false }),
       ])
       setChatApps(apps)
+      // An update keeps the chat apps and times as they were; a first publish starts with none.
+      setFeatures({ ...noOnlineFeatures, ...aws?.features })
       setContext({ info, report, reviews: { aws, fly, google_cloud: google }, deployment: view ?? devView, isUpdate: [view, devView].some((copy) => copy !== null && copy.deployment.status !== 'failed'), chatApps: apps, isChatbot: agentState.data?.kind === 'chatbot' })
     } catch (error) {
       showError(error)
@@ -356,7 +372,7 @@ export function StudioPublishPage() {
       area: 'asia',
       image: null,
       // An update keeps the chat page and the rest as they were; a first publish starts with none.
-      features: provider === 'aws' ? base : { ...base, telegram: chatApps.telegram, slack: chatApps.slack },
+      features: provider === 'aws' ? features : { ...base, telegram: chatApps.telegram, slack: chatApps.slack },
       cloudPlace: provider === 'google_cloud' ? cloudPlaceInUse : null,
       // The server publishes in its own region whatever is sent; sent for the record.
       region: provider === 'aws' ? info.region : null,
@@ -450,6 +466,9 @@ export function StudioPublishPage() {
             cloudRegion={cloudPlaceInUse?.region ?? null}
             sleeps={sleeps}
             review={review}
+            agentId={agentId}
+            features={features}
+            onFeaturesChange={setFeatures}
             onPublish={() => void publish()}
             onBack={() => (searchParams.get('screen') === 'review' ? backToAgent() : setScreen(offersPlace ? 'place' : 'check'))}
           />

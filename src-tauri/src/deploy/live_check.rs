@@ -72,6 +72,7 @@ fn everything_on() -> OnlineFeatures {
         teams: false,
         telegram: false,
         slack: false,
+        schedules: Vec::new(),
     }
 }
 

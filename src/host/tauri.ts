@@ -34,6 +34,7 @@ export const tauriHost: Host = {
     localDataFolder: true,
     knowledgeBases: true,
     teamCollaboration: false,
+    publishAsApi: false,
   },
 
   async invoke<Result>(command: string, commandArguments?: Record<string, unknown>): Promise<Result> {

@@ -13,6 +13,8 @@ import { PersonalWhatsAppSetup } from './connect-whatsapp/PersonalWhatsAppSetup'
 import { WhatsAppOptionPicker } from './connect-whatsapp/WhatsAppOptionPicker'
 import { findChannelOption, type ChannelOptionId } from './connect-whatsapp/channelOptions'
 import { SlackSetup } from './connect-whatsapp/SlackSetup'
+import { SlackEventsSetup } from './connect-whatsapp/SlackEventsSetup'
+import { hostCan } from '@/host'
 import { TeamsSetup } from './connect-whatsapp/TeamsSetup'
 import { TelegramSetup } from './connect-whatsapp/TelegramSetup'
 import { PersonalWhatsAppChannel, WhatsAppBusinessChannel } from './connect-whatsapp/WhatsAppChatbotChannels'
@@ -52,7 +54,7 @@ function SelectedOptionSetup({ selectedOption, agentId, agentKind }: SelectedOpt
     return <p className="m-0 text-[13px] text-body">{messages().channels.onlyForChatbots}</p>
   }
   if (selectedOption === 'slack') {
-    if (chatbotId) return <SlackSetup agentId={chatbotId} />
+    if (chatbotId) return hostCan('publishAsApi') ? <SlackEventsSetup agentId={chatbotId} /> : <SlackSetup agentId={chatbotId} />
     return <p className="m-0 text-[13px] text-body">{messages().channels.onlyForChatbots}</p>
   }
   if (selectedOption === 'teams') {
@@ -60,6 +62,8 @@ function SelectedOptionSetup({ selectedOption, agentId, agentKind }: SelectedOpt
     return <p className="m-0 text-[13px] text-body">{messages().channels.onlyForChatbots}</p>
   }
   if (selectedOption === 'business') {
+    // A published chatbot has no plugin to install: the values are saved here and it answers from its address.
+    if (hostCan('publishAsApi')) return chatbotId ? <WhatsAppBusinessChannel agentId={chatbotId} /> : <p className="m-0 text-[13px] text-body">{messages().channels.onlyForChatbots}</p>
     return (
       <div className="flex flex-col gap-5">
         {chatbotId && <WhatsAppBusinessChannel agentId={chatbotId} />}

@@ -33,6 +33,8 @@ export interface StudioPublishInfo {
   canPublish: boolean
   /** The second place: a copy that keeps running, in the team's own Fly.io account. */
   alwaysOn: AlwaysOnInfo
+  /** This Studio can make schedules: the role EventBridge Scheduler calls the functions with is set up. */
+  schedulesAvailable: boolean
 }
 
 /** What the wizard needs to offer the always-on place. */
@@ -81,6 +83,7 @@ const sampleInfo = (agentId: string | undefined): StudioPublishInfo => ({
   maxRequestSeconds: 900,
   canPublish: true,
   alwaysOn: { available: true, canConnect: true, fly: { connected: false, org: null }, googleCloud: { connected: false, summary: null } },
+  schedulesAvailable: true,
 })
 
 function readString(value: unknown): string | null {
@@ -119,6 +122,7 @@ export function parseStudioPublishInfo(body: unknown): StudioPublishInfo {
     maxRequestSeconds: readNumber(record.maxRequestSeconds, 900),
     canPublish: record.canPublish === true,
     alwaysOn: parseAlwaysOn(record.alwaysOn),
+    schedulesAvailable: record.schedulesAvailable === true,
   }
 }
 

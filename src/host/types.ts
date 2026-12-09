@@ -65,6 +65,11 @@ export interface HostCapabilities {
    * commands of docs/business-view.md, and shows nothing when it does not.
    */
   teamCollaboration: boolean
+  /**
+   * Agents go online by Publish as API on AWS Lambda (Graphrt Studio), where nothing keeps running between two
+   * calls: a schedule is an EventBridge schedule set when publishing, and Slack answers by the Events API.
+   */
+  publishAsApi: boolean
 }
 
 /** The name of one capability. */

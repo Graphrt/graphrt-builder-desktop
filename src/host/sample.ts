@@ -32,6 +32,7 @@ export const sampleHost: Host = {
     localDataFolder: true,
     knowledgeBases: true,
     teamCollaboration: true,
+    publishAsApi: false,
   },
 
   invoke: async (command) => {

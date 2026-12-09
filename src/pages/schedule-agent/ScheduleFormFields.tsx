@@ -29,10 +29,20 @@ export function ScheduleFieldset({ legend, children }: { legend: string; childre
 }
 
 /** Four radio tiles; the selected one gets a 2px ink border and bold text. */
-export function FrequencyRadioTiles({ value, onChange }: { value: ScheduleFrequency; onChange: (frequency: ScheduleFrequency) => void }) {
+export function FrequencyRadioTiles({
+  value,
+  onChange,
+  withoutManual = false,
+}: {
+  value: ScheduleFrequency
+  onChange: (frequency: ScheduleFrequency) => void
+  /** Leave out "By hand": a schedule published online always has a time. */
+  withoutManual?: boolean
+}) {
+  const options = withoutManual ? scheduleFrequencyOptions.filter((option) => option.value !== 'manual') : scheduleFrequencyOptions
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-      {scheduleFrequencyOptions.map((option) => {
+    <div className={joinClassNames('grid grid-cols-2 gap-2', withoutManual ? 'sm:grid-cols-3' : 'sm:grid-cols-4')}>
+      {options.map((option) => {
         const isSelected = option.value === value
         return (
           <label

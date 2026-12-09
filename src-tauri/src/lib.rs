@@ -293,6 +293,9 @@ macro_rules! for_each_command {
             commands::channels::get_online_chat_apps,
             commands::channels::save_online_chat_apps,
             commands::channels::forget_online_chat_app,
+            commands::channels::get_slack_events_setup,
+            commands::channels::save_slack_events,
+            commands::channels::forget_slack_events,
             commands::chatbot_setup::save_chatbot_settings,
             commands::chatbot_setup::attach_chatbot_knowledge,
             commands::chatbot_setup::detach_chatbot_knowledge,
@@ -741,6 +744,11 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
         deploy.clone(),
         Arc::new(deploy::http::ReqwestDeployHttp::new()?),
     )?);
+    let slack_events = Arc::new(conversations::channels::slack_events::SlackEventsService::new(
+        db.clone(),
+        credentials.clone(),
+        deploy.clone(),
+    )?);
     // Customer channels: messages land in the Inbox, the bot answers, the owner takes over.
     let conversations = Arc::new(
         conversations::ConversationManager::new(db.clone(), credentials.clone(), conversation_sink)
@@ -844,6 +852,7 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
         whatsapp_web,
         whatsapp_online,
         teams_online,
+        slack_events,
         data_dir,
     })
 }
