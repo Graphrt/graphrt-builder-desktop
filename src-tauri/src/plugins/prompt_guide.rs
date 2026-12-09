@@ -93,8 +93,9 @@ const SECTION_HEADER: &str = "\
 - Plugins add the step types listed below. Use a plugin step (its kind as the node `type`, its \
 fields directly on the node) instead of a raw `http-request` whenever a listed plugin covers the service, \
 installed or not: the app asks the user to install the plugins a draft uses. Their tokens and account settings are configured in the app (Connections > Plugins): never put them in \
-`env` or in the document, and leave fields such as `access_token` out. Plugin steps output `data` (and \
-`next_cursor` when listing); read results as `{{#<node id>.data...#}}`. Set only the fields the job needs: \
+`env` or in the document, and leave fields such as `access_token` out. A plugin step's outputs are the ones its line lists \
+(most have `data`, and `next_cursor` when listing; some name theirs, such as `results`): read them by those names, \
+e.g. `{{#<node id>.data...#}}`, and never read an output the line does not list. Set only the fields the job needs: \
 leave an optional field out (a folder, a file name, a limit) so the plugin's own default applies, unless the \
 user asks for a specific value. Plugin steps that send, post, \
 create, update or delete follow the approval rule above. The plugins listed are candidates: use one where it fits the job and leave out the ones that do not.";

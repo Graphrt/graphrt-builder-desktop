@@ -112,6 +112,21 @@ pub(crate) fn catalog_config_schema(kind: &str) -> Option<Json> {
         .cloned()
 }
 
+/// The names of the outputs the catalog lists for plugin step `kind`; `None` when the catalog
+/// does not list the step or says nothing about its outputs.
+pub(crate) fn catalog_output_names(kind: &str) -> Option<Vec<String>> {
+    let catalog = super::active::current_catalog()?;
+    let node = catalog.plugins.iter().flat_map(|plugin| plugin.nodes.iter()).find(|node| node.kind == kind)?;
+    let names: Vec<String> = node
+        .outputs
+        .as_ref()?
+        .as_array()?
+        .iter()
+        .filter_map(|output| output.get("name").and_then(Json::as_str).map(str::to_owned))
+        .collect();
+    (!names.is_empty()).then_some(names)
+}
+
 /// Checks a step's config against the parts of a JSON Schema the builder's
 /// drafts get wrong: required fields, unknown fields (`additionalProperties:
 /// false`), literal value types and `enum` choices. Values written as

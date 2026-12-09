@@ -2073,6 +2073,7 @@ fn validate_draft_waiving(
     // Last, after everything that keeps the agent from sending or breaking: exact work handed to a
     // model, and inputs the run asks for that no step uses.
     let exact_problems: Vec<String> = [
+        exact_work::reads_of_missing_plugin_outputs(flow_yaml),
         gate(waivers::NUMBER_FIELD, exact_work::number_fields_fed_text(flow_yaml)),
         gate(waivers::UNUSED_INPUT, exact_work::unused_inputs(flow_yaml)),
     ]

@@ -80,6 +80,55 @@ pub(super) fn number_fields_fed_text(flow_yaml: &str) -> Option<String> {
     ))
 }
 
+/// The outputs of step `id` that `node` reads: `{{#id.results.0.name#}}` and `[id, results]` both
+/// read `results`.
+fn outputs_read(node: &Json, id: &str) -> Vec<String> {
+    let text = node.to_string();
+    let mut names = Vec::new();
+    for (opening, closers) in [(format!("{{{{#{id}."), &['#', '.'][..]), (format!("[\"{id}\",\""), &['"'][..])] {
+        for part in text.split(opening.as_str()).skip(1) {
+            let name: String = part.chars().take_while(|character| !closers.contains(character)).collect();
+            if !name.is_empty() && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+/// The problem to send back when a step reads an output a plugin step does not have, by the
+/// catalog's list of that step's outputs; `None` otherwise (also for a step the catalog says
+/// nothing about). The value would be empty at run time and everything after it would work on
+/// nothing.
+///
+/// @example `[find_places, data]` where `google-maps-scraper.search` outputs `results`, `phones`
+/// and `count` is a problem.
+pub(super) fn reads_of_missing_plugin_outputs(flow_yaml: &str) -> Option<String> {
+    let nodes = nodes_of(flow_yaml)?;
+    let mut problems = Vec::new();
+    for plugin_step in nodes.iter().filter(|node| kind_of(node).contains('.')) {
+        let Some(declared) = crate::plugins::catalog_output_names(kind_of(plugin_step)) else { continue };
+        let id = id_of(plugin_step);
+        for reader in nodes.iter().filter(|node| id_of(node) != id) {
+            for name in outputs_read(reader, id).into_iter().filter(|name| !declared.contains(name)) {
+                problems.push(format!(
+                    "step `{}` reads `{id}.{name}`, but `{}` has no output `{name}` (its outputs: {})",
+                    id_of(reader),
+                    kind_of(plugin_step),
+                    declared.join(", ")
+                ));
+            }
+        }
+    }
+    if problems.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{}. Read the outputs the step's line lists, by those names: the value would be empty when the agent runs",
+        problems.join("; ")
+    ))
+}
+
 /// Whether `node` reads start input `input` (`{{#start.input#}}`, a path into it, or a selector).
 fn reads_input(node: &Json, input: &str) -> bool {
     if kind_of(node) == "start" {
@@ -172,6 +221,30 @@ mod tests {
         );
         assert!(problem.contains("one small `code` step"), "{problem}");
         assert_eq!(fixed, None, "a number input as the whole value is fine");
+    }
+
+    #[tokio::test]
+    async fn a_read_of_an_output_the_plugin_step_does_not_have_is_sent_back() {
+        let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+        crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(
+            crate::plugins::tests::maps_whatsapp_catalog(),
+        )));
+        // The first draft of the retest: the search's list read as `data`, the name most plugin steps use.
+        let wrong = OWNER_DRAFT
+            .replace("iterator_selector: [search_places, results]", "iterator_selector: [search_places, data]");
+        let problem = reads_of_missing_plugin_outputs(&wrong);
+        let fine = reads_of_missing_plugin_outputs(OWNER_DRAFT);
+        crate::plugins::active::publish_catalog(None);
+
+        let problem = problem.expect("`data` is not an output of the search");
+        assert!(
+            problem.starts_with(
+                "step `each_place` reads `search_places.data`, but `google-maps-scraper.search` has no output `data` \
+                 (its outputs: results, phones, count"
+            ),
+            "{problem}"
+        );
+        assert_eq!(fine, None, "`results`, `count` and the send step's `data` are all listed");
     }
 
     #[test]
