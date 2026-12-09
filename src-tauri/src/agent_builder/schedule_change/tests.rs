@@ -26,12 +26,16 @@ fn the_existing_readings_still_hold() {
 }
 
 #[test]
-fn a_working_day_of_the_month_or_a_late_date_cannot_be_saved() {
-    for text in
-        ["hari kerja ke-2 setiap bulan jam 8", "on the 2nd working day of each month", "second business day monthly"]
-    {
-        assert!(matches!(requested(text, English), Some(Requested::Unsupported { .. })), "{text}");
+fn a_working_day_of_the_month_is_the_scheduler_s_and_a_working_day_no_month_has_or_a_late_date_cannot_be_saved() {
+    for (text, cron) in [
+        ("hari kerja ke-2 setiap bulan jam 8", "0 0 8 W#2 * *"),
+        ("on the 2nd working day of each month at 9am", "0 0 9 W#2 * *"),
+        ("third business day monthly", "0 0 8 W#3 * *"),
+    ] {
+        let Some(Requested::Cron { cron: written, .. }) = requested(text, English) else { panic!("{text}") };
+        assert_eq!(written, cron, "{text}");
     }
+    assert!(matches!(requested("on the 24th working day of each month", English), Some(Requested::Unsupported { .. })));
     assert!(matches!(requested("tiap tanggal 31 jam 8", Indonesian), Some(Requested::Unsupported { .. })));
     // Every working day is the weekday schedule, not a "working day 2".
     assert!(matches!(requested("every working day at 8am", English), Some(Requested::Cron { .. })));
@@ -102,10 +106,18 @@ fn a_date_asked_in_the_chat_is_saved_and_a_working_day_is_refused_without_changi
     assert!(db.list_triggers(Some(&id)).unwrap()[0].next_fire_at.is_some(), "an enabled schedule keeps its next run");
 
     let working = apply(&db, &id, "run on the 2nd working day of each month at 8am", English);
-    assert_eq!(saved_cron(&db, &id), "0 0 9 3 * *", "nothing saved for what cron cannot hold");
-    let reply = explanation_with("The schedule now runs on the 2nd working day.", &working, English);
-    assert!(reply.contains("I cannot save the schedule") && reply.contains("0 0 9 3 * *"), "{reply}");
-    assert!(!reply.contains("now runs on the 2nd working day"), "{reply}");
+    assert!(matches!(working, Applied::Changed { enabled: true, .. }));
+    assert_eq!(saved_cron(&db, &id), "0 0 8 W#2 * *");
+    assert!(
+        db.list_triggers(Some(&id)).unwrap()[0].next_fire_at.is_some(),
+        "an enabled working day schedule keeps its next run"
+    );
+    // A working day no month has is refused and the schedule stays.
+    let late = apply(&db, &id, "run on the 24th working day of each month at 8am", English);
+    assert_eq!(saved_cron(&db, &id), "0 0 8 W#2 * *", "nothing saved for what the scheduler cannot hold");
+    let reply = explanation_with("The schedule now runs on the 24th working day.", &late, English);
+    assert!(reply.contains("I cannot save the schedule") && reply.contains("W#2"), "{reply}");
+    assert!(!reply.contains("now runs on the 24th"), "{reply}");
 }
 
 #[test]
@@ -172,13 +184,13 @@ fn a_schedule_change_with_no_time_is_refused_and_nothing_is_saved() {
 #[test]
 fn a_schedule_that_cannot_be_saved_names_what_to_say_instead() {
     let Some(Requested::Unsupported { words, suggestion }) =
-        requested("hari kerja ke-2 setiap bulan jam 8", Indonesian)
+        requested("hari kerja ke-24 setiap bulan jam 8", Indonesian)
     else {
-        panic!("a working day is not saved");
+        panic!("a working day no month has is not saved");
     };
-    assert_eq!(suggestion, Suggestion { day: 2, hour: 8, weekend_possible: true });
+    assert_eq!(suggestion, Suggestion { day: 24, hour: 8, weekend_possible: true });
     let told = sentence(&Applied::Unsupported { words, saved: None, suggestion }, Indonesian).unwrap();
-    assert!(told.contains("Balas \"tanggal 2 jam 8\""), "{told}");
+    assert!(told.contains("Balas \"tanggal 24 jam 8\""), "{told}");
     assert!(told.contains("akhir pekan"), "{told}");
 
     let Some(Requested::Unsupported { words, suggestion }) = requested("every month on day 31 at 9am", English) else {

@@ -101,6 +101,105 @@ fn code_sentence(codes: &[String], language: Language) -> String {
     }
 }
 
+/// The map of the app and the map of the model for one deck, as one map: every rule of the app, then every rule of the
+/// model; where both write the same box or table (the same `find` on slides with the same `match`) the model's rule is
+/// the one that stays. A slide only one of them has is kept as it is. Round 20's model wrote one rule for one paragraph
+/// and the deck came out with last month's month, figures and tables: the app's rules for what it knows of the deck
+/// (the slide of each country, the tables filled from the template workbook) were left out because a map existed.
+pub(super) fn merge_maps(app: &Json, model: &Json) -> Json {
+    let mut slides: Vec<Json> = app.get("slides").and_then(Json::as_array).cloned().unwrap_or_default();
+    for theirs in model.get("slides").and_then(Json::as_array).cloned().unwrap_or_default() {
+        let same =
+            slides.iter().position(|ours| ours.get("match") == theirs.get("match") && theirs.get("match").is_some());
+        let Some(at) = same else {
+            slides.push(theirs);
+            continue;
+        };
+        for field in ["shapes", "tables"] {
+            let their_rules = theirs.get(field).and_then(Json::as_array).cloned().unwrap_or_default();
+            if their_rules.is_empty() {
+                continue;
+            }
+            let mut ours: Vec<Json> = slides[at].get(field).and_then(Json::as_array).cloned().unwrap_or_default();
+            ours.retain(|rule| !their_rules.iter().any(|theirs| theirs.get("find") == rule.get("find")));
+            ours.extend(their_rules);
+            slides[at][field] = Json::Array(ours);
+        }
+    }
+    json!({ "version": 1, "slides": slides })
+}
+
+/// The value of the fill step that holds the month of the report (`{{#start.month#}}`): the one whose input is named
+/// for a period. `None` when the step reads none.
+fn period_value(step: &Json, nodes: &[Json]) -> Option<String> {
+    let starts = nodes.iter().find(|node| node.get("type").and_then(Json::as_str) == Some("start"))?;
+    let inputs: Vec<&str> = starts
+        .get("variables")?
+        .as_array()?
+        .iter()
+        .filter_map(|variable| variable.get("variable")?.as_str())
+        .filter(|name| ["month", "bulan", "period", "periode"].iter().any(|word| name.to_lowercase().contains(word)))
+        .collect();
+    step.get("values")?.as_object()?.iter().find_map(|(key, value)| {
+        let reference = value.as_str()?.trim().strip_prefix("{{#start.")?.strip_suffix("#}}")?;
+        inputs.contains(&reference).then(|| key.clone())
+    })
+}
+
+/// The rules that put the month of the report where the deck names a month or a year (a box whose whole text is
+/// "September 2026"): one per such box, on its slide. Last month's name left in a title is the first thing a reader of
+/// the deck sees (round 20: the title slide kept "September 2026" over October's numbers).
+fn period_rules(facts: &DeckFacts, key: &str) -> Vec<Json> {
+    let mut rules = Vec::new();
+    for slide in &facts.slides {
+        let boxes: Vec<&String> = slide
+            .texts
+            .iter()
+            .filter(|text| {
+                text.trim().chars().count() <= 40 && super::deck_stale::names_a_period(text) && !text.contains('\n')
+            })
+            .collect();
+        if boxes.is_empty() {
+            continue;
+        }
+        rules.push(json!({
+            "name": format!("the month on slide {}", slide.number),
+            "match": { "index": slide.number },
+            "required": false,
+            "shapes": boxes.iter().map(|text| json!({
+                "find": { "text": text.trim() },
+                "text": format!("{{{{{key}}}}}"),
+                "optional": true
+            })).collect::<Vec<_>>()
+        }));
+    }
+    rules
+}
+
+/// The name of the value that gives the fill step the entries of the narrative, when the app gives it.
+const ITEMS_KEY: &str = "items";
+
+/// The narrative step a fill step reads (`{{#write.structured_output.summary#}}`) and the reference to its entries
+/// (`{{#write.structured_output.items#}}`), when that step writes entries (a list of objects with a `title`).
+fn items_to_give(step: &Json, nodes: &[Json]) -> Option<(String, String)> {
+    let values = step.get("values")?.as_object()?;
+    if values.contains_key(ITEMS_KEY) {
+        return None;
+    }
+    let narrative = values.values().find_map(|value| {
+        let reference = value.as_str()?.trim().strip_prefix("{{#")?.strip_suffix("#}}")?;
+        let (id, field) = reference.split_once('.')?;
+        field.starts_with("structured_output.").then(|| id.to_owned())
+    })?;
+    let node = nodes.iter().find(|node| node.get("id").and_then(Json::as_str) == Some(narrative.as_str()))?;
+    let (field, _) = node
+        .pointer("/structured_output/schema/properties")?
+        .as_object()?
+        .iter()
+        .find(|(_, property)| property.pointer("/items/properties/title").is_some())?;
+    Some((narrative.clone(), format!("{{{{#{narrative}.structured_output.{field}#}}}}")))
+}
+
 /// The reference the fill step gives to the items of the narrative: `{{#write.structured_output.items#}}`
 /// gives (`write`, the name of the `values` key).
 pub(super) fn narrative_items(step: &Json) -> Option<(String, String)> {
@@ -184,7 +283,7 @@ pub(super) fn add_narrative_map(flow_yaml: String, files: &[ExampleFileInfo], la
             }
         }
     }
-    let mut plans: Vec<(String, Json, String, Family)> = Vec::new();
+    let mut plans: Vec<(String, Json, String, Family, Option<String>, bool)> = Vec::new();
     for step in nodes.iter().filter(|node| node.get("type").and_then(Json::as_str) == Some(FILL)) {
         let has_map = step.get("map").is_some_and(|map| !map.is_null() && map.as_str() != Some(""));
         let Some(id) = step.get("id").and_then(Json::as_str) else { continue };
@@ -193,18 +292,37 @@ pub(super) fn add_narrative_map(flow_yaml: String, files: &[ExampleFileInfo], la
             continue;
         }
         let Some(family) = deck.deck_facts.as_ref().and_then(family_of) else { continue };
-        let Some((narrative, items)) = narrative_items(step) else { continue };
-        let map = map_of(&family, &items);
-        // A map the app wrote stays, and its narrative is told the codes again (a revision may drop them);
-        // a map the model or the person wrote is theirs.
-        // (its first rule is the app's: the tables rule that follows is the app's too)
-        if has_map && !rule_is_the_narrative_rule(step.pointer("/map/slides/0"), &family, &items) {
-            continue;
+        // The entries of the narrative are a value of the step; a step that was not given them is given them, so
+        // the app's rule for the slide of each country can read them.
+        let (narrative, items, gives_items) = match narrative_items(step) {
+            Some((narrative, items)) => (narrative, items, None),
+            None => match items_to_give(step, nodes) {
+                Some((narrative, reference)) => (narrative, ITEMS_KEY.to_owned(), Some(reference)),
+                None => continue,
+            },
+        };
+        let mut map = map_of(&family, &items);
+        if let (Some(key), Some(facts)) = (period_value(step, nodes), deck.deck_facts.as_ref()) {
+            let rules = period_rules(facts, &key);
+            if let Some(slides) = map.get_mut("slides").and_then(Json::as_array_mut) {
+                slides.extend(rules);
+            }
         }
-        plans.push((id.to_owned(), map, narrative, family));
+        let mut merged = false;
+        // A map the app wrote stays, and its narrative is told the codes again (a revision may drop them). A map
+        // the model or the person wrote is merged with the app's: theirs wins where both write the same box.
+        if has_map && !rule_is_the_narrative_rule(step.pointer("/map/slides/0"), &family, &items) {
+            if let Some(theirs) = step.get("map").filter(|map| map.is_object()) {
+                map = merge_maps(&map, theirs);
+                merged = true;
+            } else {
+                continue;
+            }
+        }
+        plans.push((id.to_owned(), map, narrative, family, gives_items, merged));
     }
     let mut added = 0;
-    for (id, map, narrative, family) in plans {
+    for (id, map, narrative, family, gives_items, merged) in plans {
         let before =
             nodes.iter().find(|node| node.get("id").and_then(Json::as_str) == Some(narrative.as_str())).cloned();
         if !tell_narrative(nodes, &narrative, &family, language) {
@@ -213,7 +331,16 @@ pub(super) fn add_narrative_map(flow_yaml: String, files: &[ExampleFileInfo], la
         let told = before
             != nodes.iter().find(|node| node.get("id").and_then(Json::as_str) == Some(narrative.as_str())).cloned();
         if let Some(step) = nodes.iter_mut().find(|node| node.get("id").and_then(Json::as_str) == Some(id.as_str())) {
-            if step.pointer("/map/slides/0") != map.pointer("/slides/0") {
+            if let (Some(reference), Some(values)) = (gives_items, step.get_mut("values").and_then(Json::as_object_mut))
+            {
+                values.insert(ITEMS_KEY.to_owned(), Json::String(reference));
+                added += 1;
+            }
+            if merged {
+                // The map of the app and the map of the model, as one (the model's wins where both write a box).
+                step["map"] = map.clone();
+                added += 1;
+            } else if step.pointer("/map/slides/0") != map.pointer("/slides/0") {
                 // The rules after the first (the tables of the deck) are kept.
                 let mut slides = map["slides"].as_array().cloned().unwrap_or_default();
                 if let Some(rest) = step.pointer("/map/slides").and_then(Json::as_array) {
