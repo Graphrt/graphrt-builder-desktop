@@ -124,6 +124,20 @@ maintainer queues the pull request (`gh pr merge --squash --auto`). The queue ru
 again on top of `main` and of the pull requests queued before it, and merges only when
 that run is green.
 
+### Tests that need the fictional dataset and the plugins
+
+`fixture_run`, `revision_trial` and `dry_run` run the real duckdb, excel-csv and pptx-template plugins on a fictional
+dataset and are skipped (they pass) when it is not there, so `cargo test` alone does not run them. Run them before a
+pull request that touches `src-tauri/src/agent_builder/`, `deck_map/` or `projects/`:
+
+```sh
+uv run --with openpyxl --with pyarrow --with python-pptx python src-tauri/fixtures/report-dataset/make_dataset.py --out /tmp/report-data --small
+GRAPHRT_REPORT_DATA=/tmp/report-data/data cargo test --manifest-path src-tauri/Cargo.toml --lib -- fixture_run revision_trial dry_run
+```
+
+with the four plugins installed in the app (`~/.local/share/com.graphrt.desktop/plugins`) and Node.js. The workflow
+`fixtures.yml` does the same on pull requests that touch those folders; it is not a required check.
+
 ## Project layout
 
 ```
