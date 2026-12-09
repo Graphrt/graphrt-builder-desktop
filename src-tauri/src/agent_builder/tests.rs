@@ -897,6 +897,10 @@ fn maps_whatsapp_template_prompt() -> String {
 }
 
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "desktop"),
+    ignore = "Graphrt Studio leaves whatsapp-web out: it only runs in the desktop app"
+)]
 async fn the_maps_whatsapp_template_builds_with_the_real_plugin_kinds() {
     let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
     crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::maps_whatsapp_catalog())));
@@ -971,6 +975,10 @@ fn agent_id(built: &AppResult<Agent>) -> String {
 
 /// A builder that says the plugins are experimental in its own words is not told twice.
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "desktop"),
+    ignore = "Graphrt Studio leaves whatsapp-web out: it only runs in the desktop app"
+)]
 async fn a_reply_that_names_the_experimental_plugins_gets_no_second_warning() {
     let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
     crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::maps_whatsapp_catalog())));
@@ -1151,6 +1159,10 @@ async fn a_blocks_draft_with_no_sql_passes_and_loses_nothing_without_its_persona
 }
 
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "desktop"),
+    ignore = "Graphrt Studio leaves whatsapp-web out: it only runs in the desktop app"
+)]
 async fn a_maps_whatsapp_draft_that_sends_without_asking_is_rejected() {
     let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
     crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::maps_whatsapp_catalog())));

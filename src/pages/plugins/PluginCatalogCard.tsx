@@ -8,6 +8,7 @@ import { PluginInstallButton, PluginOperationFeedback, PluginUpdateButton } from
 import { pluginCategoryLabels } from './pluginCategories'
 import { describeCommunityInstallNote, describeDownloads, describeMaturity, pluginInstallTrustNote, describePermissionChips, describePluginSource, describePluginStatus, describeStepCount, itemNeedsAttention, type PluginListItem } from './pluginDisplay'
 import { PluginIcon } from './PluginIcon'
+import { PluginDesktopOnlyNotice } from './PluginDesktopOnlyNotice'
 import { PluginNewerAppNotice } from './PluginNewerAppNotice'
 import { PluginPermissionChips } from './PluginPermissionList'
 import { pluginRuntimeInstallNote } from './PluginRuntimeCard'
@@ -79,7 +80,7 @@ function CardActions({ item, plugins, listSearch, onStartInstall, newerAppNotice
     return (
       <>
         <OpenLink item={item} listSearch={listSearch} label={t.details} isPrimary={false} />
-        <Button size="sm" aria-label={t.installPlugin(item.displayName)} aria-describedby={newerAppNoticeId} disabled={Boolean(item.needsNewerApp)} onClick={onStartInstall}>
+        <Button size="sm" aria-label={t.installPlugin(item.displayName)} aria-describedby={newerAppNoticeId} disabled={Boolean(item.needsNewerApp) || Boolean(item.desktopOnlyHere)} onClick={onStartInstall}>
           {t.install}
         </Button>
       </>
@@ -117,7 +118,9 @@ export function PluginCatalogCard({ item, plugins, listSearch }: PluginCatalogCa
   const noticeId = useId()
   // Too old an app only matters for what the catalog offers: an install, or an update of an installed plugin.
   const newerAppNeeded = (!item.installed || item.updateAvailable) && item.needsNewerApp ? item.needsNewerApp : null
-  const showsApproval = isApproving && !item.installed && !newerAppNeeded
+  // Studio: a plugin that needs the person's own computer is explained, never installed.
+  const desktopOnlyReason = !item.installed ? (item.desktopOnlyHere ?? null) : null
+  const showsApproval = isApproving && !item.installed && !newerAppNeeded && !desktopOnlyReason
   return (
     <article aria-label={item.displayName} className="flex h-full flex-col gap-3 rounded-[14px] border border-line bg-surface p-4 transition-shadow hover:shadow-[0_2px_8px_rgba(0,0,0,0.06)]">
       <div className="flex items-start gap-3">
@@ -154,6 +157,7 @@ export function PluginCatalogCard({ item, plugins, listSearch }: PluginCatalogCa
       </div>
       <div className="mt-auto flex flex-col gap-2 border-t border-chip pt-3">
         <PluginOperationFeedback pluginName={item.name} plugins={plugins} />
+        {desktopOnlyReason && <PluginDesktopOnlyNotice id={noticeId} pluginLabel={item.displayName} reason={desktopOnlyReason} />}
         {newerAppNeeded && (
           <PluginNewerAppNotice id={noticeId} pluginLabel={item.displayName} needed={newerAppNeeded} waitingUpdateVersion={item.installed ? item.version : undefined} />
         )}
@@ -163,7 +167,7 @@ export function PluginCatalogCard({ item, plugins, listSearch }: PluginCatalogCa
           <div className="flex items-center justify-between gap-2">
             <span className="text-[12px] text-muted">{item.nodes.length > 0 ? describeStepCount(item.nodes.length) : messages().plugins.noStepsListed}</span>
             <div className="flex items-center gap-2">
-              <CardActions item={item} plugins={plugins} listSearch={listSearch} onStartInstall={() => setIsApproving(true)} newerAppNoticeId={newerAppNeeded ? noticeId : undefined} />
+              <CardActions item={item} plugins={plugins} listSearch={listSearch} onStartInstall={() => setIsApproving(true)} newerAppNoticeId={newerAppNeeded || desktopOnlyReason ? noticeId : undefined} />
             </div>
           </div>
         )}

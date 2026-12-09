@@ -162,9 +162,13 @@ export interface OnlineFeatures {
   whatsapp: boolean
   /** People talk to the chatbot in Microsoft Teams (its values come from the Teams step). */
   teams: boolean
+  /** People talk to the chatbot on Telegram (its bot token is saved with the agent); only where the copy keeps running. */
+  telegram: boolean
+  /** People talk to the chatbot in Slack (its two tokens are saved with the agent); only where the copy keeps running. */
+  slack: boolean
 }
 
-export const noOnlineFeatures: OnlineFeatures = { chat: false, chatAudience: 'guests', embedSite: null, phone: false, notifications: false, notifyEmail: null, answerWhenTimeRunsOut: false, whatsapp: false, teams: false }
+export const noOnlineFeatures: OnlineFeatures = { chat: false, chatAudience: 'guests', embedSite: null, phone: false, notifications: false, notifyEmail: null, answerWhenTimeRunsOut: false, whatsapp: false, teams: false, telegram: false, slack: false }
 
 /**
  * An online agent, a server connected in "My own server", or this computer itself (Settings >

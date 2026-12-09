@@ -2,9 +2,9 @@ import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { isBackendErrorWithCode } from '@/api/client'
 import { checkDeployCompatibility, getAgentDeployment, getDeployReview } from '@/api/deploy'
-import { noOnlineFeatures, type CompatibilityReport, type DeployOutcome, type DeployReview } from '@/api/deployTypes'
+import { noOnlineFeatures, type CompatibilityReport, type DeployOutcome, type DeployReview, type DeploymentView } from '@/api/deployTypes'
 import type { FlowInput } from '@/api/types'
-import { getStudioPublishInfo, type StudioPublishInfo } from '@/api/studioPublish'
+import { getOnlineChatApps, getStudioPublishInfo, type ChatAppsStatus, type StudioPlace, type StudioPublishInfo } from '@/api/studioPublish'
 import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
 import { Button, Icon, LinkButton } from '@/components/ui'
 import { useAgent } from '@/hooks/useAgent'
@@ -21,19 +21,35 @@ import { memoryRefused } from '@/pages/deploy/ReviewStep'
 import { useDeployRun } from '@/pages/deploy/useDeployRun'
 import { WizardStepper } from '@/pages/deploy/WizardStepper'
 import { DeployReleaseNotice } from '@/pages/quality/DeployReleaseNotice'
+import { PublishPlaceStep, type AlwaysOnStyle } from './PublishPlaceStep'
 
 /** The wizard's screens: the stepper shows Check, Name and access, Done. */
-export type StudioPublishScreen = 'check' | 'access' | 'publishing' | 'done'
+export type StudioPublishScreen = 'check' | 'place' | 'access' | 'publishing' | 'done'
 
-const stepIndex: Record<StudioPublishScreen, number> = { check: 0, access: 1, publishing: 2, done: 2 }
+/** The place of an agent that is already online, else the place chosen so far. */
+export function placeOf(deployment: DeploymentView | null, chosen: StudioPlace): StudioPlace {
+  if (deployment === null || deployment.deployment.status === 'failed') return chosen
+  return deployment.deployment.provider === 'fly' ? 'always_on' : 'on_demand'
+}
+
+/** What `deployAgent` is sent for a place: Lambda sleeps by itself, Fly.io keeps running unless told to sleep, and a chat app needs it running. */
+export function deployChoiceOf(place: StudioPlace, style: AlwaysOnStyle, chatApps: ChatAppsStatus): { provider: 'aws' | 'fly'; mode: 'always_on' | 'scale_to_zero' } {
+  if (place === 'on_demand') return { provider: 'aws', mode: 'scale_to_zero' }
+  return { provider: 'fly', mode: chatApps.telegram || chatApps.slack ? 'always_on' : style }
+}
 
 /** What the wizard reads before its first card. */
 interface PublishContext {
   info: StudioPublishInfo
   report: CompatibilityReport
-  /** The keys and abilities that go along; null when the server could not say (the card is left out). */
-  review: DeployReview | null
+  /** The keys and abilities that go along, per place; null when the server could not say (the card is left out). */
+  reviews: Record<StudioPlace, DeployReview | null>
+  /** The agent's online copy, if it has one. */
+  deployment: DeploymentView | null
   isUpdate: boolean
+  /** The chatbot's saved chat app tokens. */
+  chatApps: ChatAppsStatus
+  isChatbot: boolean
 }
 
 /** `POST <url>/v1/workflows/<workflow>/runs`: what an app calls. */
@@ -122,16 +138,23 @@ function CopyableValue({ label, value, note, block = false }: { label?: string; 
 
 interface AccessStepProps {
   context: PublishContext
+  place: StudioPlace
+  /** Always-on copies sleep when idle (no chat app is on). */
+  sleeps: boolean
+  review: DeployReview | null
   onPublish: () => void
   onBack: () => void
 }
 
 /** Card 2, "Name and access": the API's name, who can call it, where it runs, its limits and the keys it takes along. */
-function AccessStep({ context, onPublish, onBack }: AccessStepProps) {
+function AccessStep({ context, place, sleeps, review, onPublish, onBack }: AccessStepProps) {
   const words = useT()
   const t = words.studio.publish
-  const { info, review, isUpdate } = context
-  const blockedReason = !info.canPublish ? t.cannotPublish : !info.roleConfigured ? t.notSetUp : review && memoryRefused(review.goesWith) ? words.abilities.online.memoryRefusedReason : null
+  const { info, isUpdate, chatApps } = context
+  const isFly = place === 'always_on'
+  const notSetUp = isFly ? !info.alwaysOn.available || !info.alwaysOn.connected : !info.roleConfigured
+  const blockedReason = !info.canPublish ? t.cannotPublish : notSetUp ? t.notSetUp : review && memoryRefused(review.goesWith) ? words.abilities.online.memoryRefusedReason : null
+  const chatAppNames = [chatApps.telegram ? 'Telegram' : null, chatApps.slack ? 'Slack' : null].filter((name): name is string => name !== null)
   const minutes = Math.max(1, Math.round(info.maxRequestSeconds / 60))
   return (
     <section aria-label={t.accessTitle} className="flex flex-col gap-4">
@@ -144,13 +167,13 @@ function AccessStep({ context, onPublish, onBack }: AccessStepProps) {
           <span className="text-[13px] leading-normal text-body">{t.whoCanCallDetail}</span>
         </Card>
         <Card title={t.whereItRuns}>
-          <span className="text-[13px] leading-normal text-body">{t.whereItRunsDetail(awsRegionLabel(info.region))}</span>
+          <span className="text-[13px] leading-normal text-body">{isFly ? (sleeps ? t.whereAlwaysOnSleepsDetail : t.whereAlwaysOnDetail) : t.whereItRunsDetail(awsRegionLabel(info.region))}</span>
         </Card>
         <Card title={t.limits}>
           <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-[13px] leading-normal text-body">
-            <li>{t.maxRequest(minutes)}</li>
+            <li>{isFly ? t.noTimeLimit : t.maxRequest(minutes)}</li>
             {info.runsKept !== null && <li>{t.runsKept(info.runsKept)}</li>}
-            <li>{t.noChatApps}</li>
+            {isFly ? chatAppNames.length > 0 && <li>{t.chatAppsOn(chatAppNames.join(', '))}</li> : <li>{t.noChatApps}</li>}
           </ul>
         </Card>
         {review && (
@@ -187,9 +210,15 @@ function AccessStep({ context, onPublish, onBack }: AccessStepProps) {
         </Button>
       </div>
       <DevelopersDetails>
-        <span>
-          AWS Lambda <code>{info.functionName ?? '…'}</code> · <code>{info.region}</code>
-        </span>
+        {isFly ? (
+          <span>
+            Fly.io <code>{info.deploymentName ?? '…'}</code> · <code>sin</code>
+          </span>
+        ) : (
+          <span>
+            AWS Lambda <code>{info.functionName ?? '…'}</code> · <code>{info.region}</code>
+          </span>
+        )}
       </DevelopersDetails>
     </section>
   )
@@ -232,9 +261,11 @@ function DoneStep({ agentId, agentName, outcome }: { agentId: string; agentName:
 
 /**
  * Publish as API in Graphrt Studio (the Put it online route on the web host): Check (the
- * compatibility checklist), Name and access, then progress and Done with the address, the API
- * key shown once and a `curl` example. Always AWS Lambda in the team's region; the server picks
- * the name and the role. `?screen=review` opens Name and access directly (an update).
+ * compatibility checklist), Where (answers when called on AWS Lambda, or always on in the team's
+ * own Fly.io account), Name and access, then progress and Done with the address, the API key shown
+ * once and a `curl` example. The server picks the name and, on AWS, the role and region. An agent
+ * that is already online keeps its place, so the Where card is skipped for an update.
+ * `?screen=review` opens Name and access directly (an update).
  */
 export function StudioPublishPage() {
   const agentId = useParams().agentId ?? sampleAgentId
@@ -245,6 +276,10 @@ export function StudioPublishPage() {
   const agentName = agentState.data?.name ?? ''
   const [context, setContext] = useState<PublishContext | null>(null)
   const [screen, setScreen] = useState<StudioPublishScreen>(searchParams.get('screen') === 'review' ? 'access' : 'check')
+  const [chosenPlace, setChosenPlace] = useState<StudioPlace>('on_demand')
+  const [style, setStyle] = useState<AlwaysOnStyle>('always_on')
+  const [chatApps, setChatApps] = useState<ChatAppsStatus>({ telegram: false, slack: false })
+  const [flyConnectedNow, setFlyConnectedNow] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [needsRelease, setNeedsRelease] = useState(false)
   const deployRun = useDeployRun(agentId)
@@ -258,43 +293,61 @@ export function StudioPublishPage() {
     setLoadError(null)
     try {
       const [info, report, view] = await Promise.all([getStudioPublishInfo(agentId), checkDeployCompatibility(agentId), getAgentDeployment(agentId)])
-      // The keys card is extra: the wizard works without it.
-      const review = await getDeployReview(agentId, 'aws').catch(() => null)
-      setContext({ info, report, review, isUpdate: view !== null && view.deployment.status !== 'failed' })
+      // The keys card and the chat apps are extra: the wizard works without them.
+      const [aws, fly, apps] = await Promise.all([
+        getDeployReview(agentId, 'aws').catch(() => null),
+        info.alwaysOn.available ? getDeployReview(agentId, 'fly').catch(() => null) : Promise.resolve(null),
+        info.alwaysOn.available ? getOnlineChatApps(agentId).catch(() => ({ telegram: false, slack: false })) : Promise.resolve({ telegram: false, slack: false }),
+      ])
+      setChatApps(apps)
+      setContext({ info, report, reviews: { on_demand: aws, always_on: fly }, deployment: view, isUpdate: view !== null && view.deployment.status !== 'failed', chatApps: apps, isChatbot: agentState.data?.kind === 'chatbot' })
     } catch (error) {
       showError(error)
     }
-  }, [agentId, showError])
+  }, [agentId, agentState.data?.kind, showError])
 
   useEffect(() => {
     void load()
   }, [load])
 
+  const place = context ? placeOf(context.deployment, chosenPlace) : chosenPlace
+  const offersPlace = context !== null && context.info.alwaysOn.available && !context.isUpdate
+  const review = context?.reviews[place] ?? null
+
   async function publish() {
     if (!context) return
     setScreen('publishing')
-    const { review, info } = context
-    const succeeded = await deployRun.start('aws', {
-      mode: 'scale_to_zero',
+    const { info } = context
+    const { provider, mode } = deployChoiceOf(place, style, chatApps)
+    const base = review?.features ?? noOnlineFeatures
+    const succeeded = await deployRun.start(provider, {
+      mode,
       area: 'asia',
       image: null,
       // An update keeps the chat page and the rest as they were; a first publish starts with none.
-      features: review?.features ?? noOnlineFeatures,
+      features: provider === 'fly' ? { ...base, telegram: chatApps.telegram, slack: chatApps.slack } : base,
       cloudPlace: null,
       // The server publishes in its own region whatever is sent; sent for the record.
-      region: info.region,
+      region: provider === 'aws' ? info.region : null,
     })
     if (succeeded) setScreen('done')
   }
 
   const backToAgent = () => navigate(agentPath('builder', agentId))
   const title = context?.isUpdate ? t.update : t.title
+  const stepLabels = offersPlace ? [t.steps.check, t.steps.place, t.steps.access, t.steps.done] : [t.steps.check, t.steps.access, t.steps.done]
+  const activeStep = (() => {
+    const order: StudioPublishScreen[] = offersPlace ? ['check', 'place', 'access', 'done'] : ['check', 'access', 'done']
+    return Math.max(0, order.indexOf(screen === 'publishing' ? 'done' : screen))
+  })()
+  const sleeps = place === 'always_on' && style === 'scale_to_zero' && !chatApps.telegram && !chatApps.slack
+  const accessContext = context ? { ...context, chatApps: place === 'always_on' ? chatApps : { telegram: false, slack: false } } : null
 
   return (
     <AppShell agents={{ kind: 'list', activeAgentId: agentId }}>
       <PageFrame ariaLabel={title} className="gap-5">
         <PageTitleBlock title={title} subtitle={agentName} />
-        <WizardStepper labels={[t.steps.check, t.steps.access, t.steps.done]} activeIndex={stepIndex[screen]} isFailed={screen === 'publishing' && deployRun.errorMessage !== null} />
+        <WizardStepper labels={stepLabels} activeIndex={activeStep} isFailed={screen === 'publishing' && deployRun.errorMessage !== null} />
         {screen !== 'publishing' && screen !== 'done' && <DeployReleaseNotice agentId={agentId} needsRelease={needsRelease} />}
         {loadError && (
           <p role="alert" className="m-0 rounded-[12px] border border-danger-line bg-danger-tint px-4 py-3 text-danger-deep">
@@ -312,11 +365,40 @@ export function StudioPublishPage() {
             onRecheck={async () => {
               await Promise.all([load(), agentState.reload()])
             }}
-            onContinue={() => setScreen('access')}
+            onContinue={() => setScreen(offersPlace ? 'place' : 'access')}
             onKeepLocal={backToAgent}
           />
         )}
-        {context && screen === 'access' && <AccessStep context={context} onPublish={() => void publish()} onBack={() => (searchParams.get('screen') === 'review' ? backToAgent() : setScreen('check'))} />}
+        {context && screen === 'place' && (
+          <PublishPlaceStep
+            agentId={agentId}
+            info={context.info}
+            place={chosenPlace}
+            onPlace={setChosenPlace}
+            style={style}
+            onStyle={setStyle}
+            isChatbot={context.isChatbot}
+            chatApps={chatApps}
+            onChatApps={setChatApps}
+            flyConnectedNow={flyConnectedNow}
+            onFlyConnected={() => {
+              setFlyConnectedNow(true)
+              void load()
+            }}
+            onContinue={() => setScreen('access')}
+            onBack={() => setScreen('check')}
+          />
+        )}
+        {accessContext && screen === 'access' && (
+          <AccessStep
+            context={{ ...accessContext, info: flyConnectedNow ? { ...accessContext.info, alwaysOn: { ...accessContext.info.alwaysOn, connected: true } } : accessContext.info }}
+            place={place}
+            sleeps={sleeps}
+            review={review}
+            onPublish={() => void publish()}
+            onBack={() => (searchParams.get('screen') === 'review' ? backToAgent() : setScreen(offersPlace ? 'place' : 'check'))}
+          />
+        )}
         {screen === 'publishing' && (
           <DeployProgressView
             stepStates={deployRun.stepStates}

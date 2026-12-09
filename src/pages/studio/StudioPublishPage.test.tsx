@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { DeployOptions, DeploymentView } from '@/api/deployTypes'
-import { parseStudioPublishInfo, type StudioPublishInfo } from '@/api/studioPublish'
+import { parseStudioPublishInfo, resetSampleStudioPublish, type ChatAppsStatus, type StudioPublishInfo } from '@/api/studioPublish'
 import { resetSampleAgents, sampleAgentsBackend } from '@/api/sampleBackend/agents'
 import { resetSampleDeploy, sampleDeployBackend, seedSampleDeployment } from '@/api/sampleBackend/deploy'
 import { setHostKindForTests, webHost } from '@/host'
@@ -21,27 +21,45 @@ const publishInfo: StudioPublishInfo = {
   runsKept: 30,
   maxRequestSeconds: 900,
   canPublish: true,
+  alwaysOn: { available: false, connected: false, org: null, canConnect: false },
 }
+
+const alwaysOnOffered = { available: true, connected: true, org: null, canConnect: true }
 
 interface ServerOptions {
   info?: Partial<StudioPublishInfo>
   deployment?: DeploymentView | null
+  chatApps?: ChatAppsStatus
 }
 
 /**
  * Graphrt Studio in tests: the web host, with the builder server's commands answered from the
  * sample backend (so the wizard sees the same answers the desktop sample gives).
  */
-function useStudioServer({ info = {}, deployment = null }: ServerOptions = {}) {
+function useStudioServer({ info = {}, deployment = null, chatApps = { telegram: false, slack: false } }: ServerOptions = {}) {
   setHostKindForTests('web')
   const deployCalls: Array<{ agentId: string; options: DeployOptions }> = []
+  const connectCalls: Array<{ accessToken: string; org: string | null }> = []
+  const savedApps: ChatAppsStatus = { ...chatApps }
   const invoke = vi.spyOn(webHost, 'invoke').mockImplementation(async (command, commandArguments = {}) => {
     const agentId = String(commandArguments.agentId ?? sampleAgentId)
     switch (command) {
       case 'studio_publish_info':
         return { ...publishInfo, ...info }
       case 'get_agent':
-        return sampleAgentsBackend.getAgent(agentId)
+        return { ...(await sampleAgentsBackend.getAgent(agentId)), kind: 'chatbot' }
+      case 'connect_fly_account':
+        connectCalls.push({ accessToken: String(commandArguments.accessToken), org: (commandArguments.org as string | null) ?? null })
+        info.alwaysOn = { ...alwaysOnOffered, ...info.alwaysOn, connected: true }
+        return null
+      case 'get_online_chat_apps':
+        return savedApps
+      case 'save_online_chat_apps': {
+        const input = commandArguments.input as { telegramToken?: string; slackBotToken?: string; slackAppToken?: string }
+        if (input.telegramToken) savedApps.telegram = true
+        if (input.slackBotToken && input.slackAppToken) savedApps.slack = true
+        return savedApps
+      }
       case 'check_deploy_compatibility':
         return sampleDeployBackend.checkDeployCompatibility(agentId)
       case 'get_agent_deployment':
@@ -52,7 +70,8 @@ function useStudioServer({ info = {}, deployment = null }: ServerOptions = {}) {
         return sampleDeployBackend.listDeployedVersions(agentId)
       case 'deploy_agent': {
         deployCalls.push({ agentId, options: commandArguments.options as DeployOptions })
-        seedSampleDeployment(agentId, { provider: 'aws', url: 'https://abc123.lambda-url.ap-southeast-1.on.aws/', region: 'ap-southeast-1' })
+        const options = commandArguments.options as DeployOptions
+        seedSampleDeployment(agentId, options.provider === 'fly' ? { provider: 'fly', url: 'https://insignia-maps-leads.fly.dev/', region: 'sin' } : { provider: 'aws', url: 'https://abc123.lambda-url.ap-southeast-1.on.aws/', region: 'ap-southeast-1' })
         const view = await sampleDeployBackend.getAgentDeployment(agentId)
         return { view, apiKey: 'grk_once_1234', workflow: 'agent', memoryKept: null, memoryUnconfirmed: false }
       }
@@ -61,7 +80,7 @@ function useStudioServer({ info = {}, deployment = null }: ServerOptions = {}) {
     }
   })
   vi.spyOn(webHost, 'listen').mockResolvedValue(() => {})
-  return { invoke, deployCalls }
+  return { invoke, deployCalls, connectCalls }
 }
 
 function renderWizard(path: string = routePaths.putOnline) {
@@ -77,6 +96,7 @@ function renderWizard(path: string = routePaths.putOnline) {
 beforeEach(() => {
   resetSampleAgents()
   resetSampleDeploy()
+  resetSampleStudioPublish()
 })
 
 afterEach(() => {
@@ -134,6 +154,116 @@ describe('Publish as API in Studio', () => {
   })
 })
 
+describe('Publish as API: the second place, always on', () => {
+  it('offers the place only when the server can put agents there, and says plainly when to use which', async () => {
+    useStudioServer({ info: { alwaysOn: alwaysOnOffered } })
+    renderWizard()
+    await screen.findByRole('heading', { name: 'Ready to publish' })
+    expect(screen.getByRole('list', { name: 'Steps' })).toHaveTextContent(/Check.*Where.*Name and access.*Done/)
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    const place = screen.getByRole('region', { name: 'Where should it run?' })
+    expect(within(place).getByText('Answers when called')).toBeInTheDocument()
+    expect(within(place).getByText(/cannot chat on Telegram or Slack/)).toBeInTheDocument()
+    expect(within(place).getByText(/answering on Telegram or Slack|answer.*Telegram or Slack/i)).toBeInTheDocument()
+    // The first place stays the choice that was there before.
+    expect(within(place).getByRole('radio', { name: /Answers when called/ })).toBeChecked()
+  })
+
+  it('publishes always on to Fly.io in Asia, keeping the copy running', async () => {
+    const { deployCalls } = useStudioServer({ info: { alwaysOn: alwaysOnOffered } })
+    renderWizard()
+    await screen.findByRole('heading', { name: 'Ready to publish' })
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await userEvent.click(screen.getByRole('radio', { name: /Always on/ }))
+    expect(screen.getByText('Fly.io is connected.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    const access = screen.getByRole('region', { name: 'Name and access' })
+    expect(within(access).getByText(/own Fly.io account, in Singapore. It keeps running/)).toBeInTheDocument()
+    expect(within(access).getByText('No time limit for one call, so long jobs can finish.')).toBeInTheDocument()
+    expect(within(access).queryByText(/up to 15 minutes/)).not.toBeInTheDocument()
+    await userEvent.click(within(access).getByRole('button', { name: 'Publish' }))
+    expect(await screen.findByRole('heading', { name: 'Maps leads to WhatsApp is published' })).toBeInTheDocument()
+    expect(deployCalls).toEqual([{ agentId: sampleAgentId, options: expect.objectContaining({ provider: 'fly', mode: 'always_on', area: 'asia', region: null }) }])
+    expect(screen.getByText('https://insignia-maps-leads.fly.dev/v1/workflows/agent/runs')).toBeInTheDocument()
+  })
+
+  it('lets the team save money: sleep when idle', async () => {
+    const { deployCalls } = useStudioServer({ info: { alwaysOn: alwaysOnOffered } })
+    renderWizard()
+    await screen.findByRole('heading', { name: 'Ready to publish' })
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await userEvent.click(screen.getByRole('radio', { name: /Always on/ }))
+    await userEvent.click(screen.getByRole('radio', { name: /Sleep when nobody uses it/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(screen.getByText(/It sleeps when nobody uses it and wakes on the next call/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
+    await screen.findByRole('heading', { name: 'Maps leads to WhatsApp is published' })
+    expect(deployCalls[0]?.options).toEqual(expect.objectContaining({ provider: 'fly', mode: 'scale_to_zero' }))
+  })
+
+  it('takes Telegram and Slack tokens, keeps the copy running and turns both channels on', async () => {
+    const { deployCalls } = useStudioServer({ info: { alwaysOn: alwaysOnOffered } })
+    renderWizard()
+    await screen.findByRole('heading', { name: 'Ready to publish' })
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await userEvent.click(screen.getByRole('radio', { name: /Always on/ }))
+    await userEvent.click(screen.getByRole('radio', { name: /Sleep when nobody uses it/ }))
+    await userEvent.type(screen.getByLabelText(/Telegram bot token/), '123456:fakebottokenfakebottoken_1')
+    await userEvent.click(screen.getAllByRole('button', { name: 'Save' })[0])
+    expect(await screen.findByText('Telegram is set up.')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText(/Slack bot token/), 'xoxb-1111-2222-fakebottoken')
+    await userEvent.type(screen.getByLabelText(/Slack app token/), 'xapp-1-A111-2222-fakeapptoken')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Slack is set up.')).toBeInTheDocument()
+    // A chat app needs a copy that keeps running: sleeping is no longer offered.
+    expect(screen.getByRole('radio', { name: /Sleep when nobody uses it/ })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(screen.getByText('Answers on Telegram, Slack too.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
+    await screen.findByRole('heading', { name: 'Maps leads to WhatsApp is published' })
+    expect(deployCalls[0]?.options).toEqual(expect.objectContaining({ provider: 'fly', mode: 'always_on', features: expect.objectContaining({ telegram: true, slack: true }) }))
+  })
+
+  it('lets the owner connect Fly.io first, then goes on', async () => {
+    const { connectCalls } = useStudioServer({ info: { alwaysOn: { available: true, connected: false, org: null, canConnect: true } } })
+    renderWizard()
+    await screen.findByRole('heading', { name: 'Ready to publish' })
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await userEvent.click(screen.getByRole('radio', { name: /Always on/ }))
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+    expect(screen.getByText('Connect Fly.io first, on the step before.')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Fly.io access key'), 'FlyV1 fm2_exampleexampleexampleexample')
+    await userEvent.type(screen.getByLabelText(/Organization/), 'acme-team')
+    await userEvent.click(screen.getByRole('button', { name: 'Connect Fly.io' }))
+    expect(await screen.findByText('Fly.io is connected.')).toBeInTheDocument()
+    expect(connectCalls).toEqual([{ accessToken: 'FlyV1 fm2_exampleexampleexampleexample', org: 'acme-team' }])
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled()
+  })
+
+  it('tells an operator to ask the owner, and never shows them the key form', async () => {
+    useStudioServer({ info: { alwaysOn: { available: true, connected: false, org: null, canConnect: false } } })
+    renderWizard()
+    await screen.findByRole('heading', { name: 'Ready to publish' })
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await userEvent.click(screen.getByRole('radio', { name: /Always on/ }))
+    expect(screen.getByText(/Ask the owner of the team to connect it/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Fly.io access key')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+  })
+
+  it('keeps an agent that is online on Fly.io on Fly.io when it is updated', async () => {
+    seedSampleDeployment(sampleAgentId, { provider: 'fly', region: 'sin' })
+    const deployment = await sampleDeployBackend.getAgentDeployment(sampleAgentId)
+    const { deployCalls } = useStudioServer({ deployment, info: { alwaysOn: alwaysOnOffered } })
+    renderWizard(`${routePaths.putOnline}?screen=review`)
+    expect(await screen.findByRole('heading', { name: 'Update the API' })).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Steps' })).not.toHaveTextContent('Where')
+    await userEvent.click(screen.getByRole('button', { name: 'Publish the changes' }))
+    await screen.findByRole('heading', { name: 'Maps leads to WhatsApp is published' })
+    expect(deployCalls[0]?.options.provider).toBe('fly')
+  })
+})
+
 describe('Versions of a published API in Studio', () => {
   async function renderPanel(info: Partial<StudioPublishInfo> = {}) {
     seedSampleDeployment(sampleAgentId, { provider: 'aws', region: 'ap-southeast-1' })
@@ -165,6 +295,9 @@ describe('Versions of a published API in Studio', () => {
 describe('studio_publish_info and the curl example', () => {
   it('reads the contract fields and refuses an answer without a team', () => {
     expect(parseStudioPublishInfo({ ...publishInfo, extra: 1 })).toEqual(publishInfo)
+    expect(parseStudioPublishInfo({ ...publishInfo, alwaysOn: { available: true, connected: true, org: 'acme-team', canConnect: false, secret: 'x' } }).alwaysOn).toEqual({ available: true, connected: true, org: 'acme-team', canConnect: false })
+    // A server that does not know the second place offers none.
+    expect(parseStudioPublishInfo({ team: 'insignia' }).alwaysOn).toEqual({ available: false, connected: false, org: null, canConnect: false })
     expect(parseStudioPublishInfo({ team: 'insignia' })).toMatchObject({ region: 'ap-southeast-1', canPublish: false, roleConfigured: false, maxRequestSeconds: 900, runsKept: null, deploymentName: null })
     expect(parseStudioPublishInfo({ team: 'insignia', runsKept: true }).runsKept).toBe(30)
     expect(() => parseStudioPublishInfo({ region: 'ap-southeast-1' })).toThrow(/without a team/)

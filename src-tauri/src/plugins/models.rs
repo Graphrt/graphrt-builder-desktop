@@ -217,12 +217,6 @@ pub struct CatalogPlugin {
     /// only; `risk::of_entry` falls back to `status_reason`).
     #[serde(default, deserialize_with = "string_or_none")]
     pub tos_notes: Option<String>,
-    /// The plugin only works on the person's own computer, never on a server (newer catalogs only).
-    #[serde(default, deserialize_with = "true_or_false")]
-    pub desktop_only: bool,
-    /// Why it only works on the person's own computer, in one sentence.
-    #[serde(default, deserialize_with = "string_or_none")]
-    pub desktop_only_reason: Option<String>,
     /// How many operations (node kinds) the plugin offers.
     #[serde(default)]
     pub operations_count: Option<u32>,
@@ -257,6 +251,14 @@ pub struct CatalogPlugin {
     /// reads it, and a value it cannot read counts as "needs a newer app".
     #[serde(default, deserialize_with = "text_of_any_value")]
     pub min_app_version: Option<String>,
+    /// The plugin needs this computer (its files, microphone, a linked browser...), so it
+    /// cannot run in Graphrt Studio (newer catalogs only; see `desktop_only.rs`). Only a
+    /// literal `true` counts: any other value reads as "runs everywhere".
+    #[serde(default, deserialize_with = "true_only")]
+    pub desktop_only: bool,
+    /// One plain sentence that says why, for people (newer catalogs only).
+    #[serde(default, deserialize_with = "string_or_none")]
+    pub desktop_only_reason: Option<String>,
     /// What the plugin says about its settings: required, default, label, help and kind
     /// (newer catalogs only; see `setting_spec.rs`). Unreadable items are dropped.
     #[serde(default, deserialize_with = "super::setting_spec::lenient_declarations")]
@@ -290,6 +292,15 @@ where
         serde_json::Value::String(text) => Some(text),
         other => Some(other.to_string()),
     })
+}
+
+/// Reads a flag that only counts when it is the JSON value `true`: anything else is `false`
+/// instead of failing the whole catalog over one odd field.
+fn true_only<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(matches!(serde_json::Value::deserialize(deserializer)?, serde_json::Value::Bool(true)))
 }
 
 /// A v2 index's short form of a node: enough for lists and "which plugin owns this kind".
@@ -366,14 +377,6 @@ where
         serde_json::Value::String(text) => Ok(Some(text)),
         _ => Ok(None),
     }
-}
-
-/// `true` only for the JSON value `true`; anything else (missing, `null`, a string) is `false`.
-fn true_or_false<'de, D>(deserializer: D) -> Result<bool, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(serde_json::Value::deserialize(deserializer)? == serde_json::Value::Bool(true))
 }
 
 /// One node kind as published in the catalog (snake_case on the wire).
@@ -577,6 +580,10 @@ pub struct PluginCatalogEntry {
     /// This app is too old for the catalog's version of the plugin: it cannot be installed
     /// (or updated to that version) until the app is updated. `None` when the app is new enough.
     pub needs_newer_app: Option<NewerAppNeeded>,
+    /// The plugin runs only in the desktop app, with the reason in one sentence. Sent on
+    /// every host: the screen of Graphrt Studio marks the plugin and offers no install, the
+    /// desktop app ignores it. `None` for a plugin that runs everywhere.
+    pub desktop_only: Option<String>,
     /// Why the marketplace deprecated the plugin, when it did.
     pub deprecated: Option<String>,
     /// Why the marketplace withdrew (yanked) the installed version, when it did.

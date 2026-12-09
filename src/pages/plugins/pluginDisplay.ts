@@ -5,6 +5,7 @@ import { pluginDisplayName } from '@/lib/pluginDisplayName'
 import { categorizePlugin, type PluginCategory } from './pluginCategories'
 import { messages } from '@/i18n'
 import { localizedRecord } from '@/i18n/localized'
+import { desktopOnlyReasonHere } from '@/lib/desktopOnly'
 
 /** One plugin on the Plugins page: catalog data merged with the installed copy. */
 export interface PluginListItem {
@@ -45,6 +46,8 @@ export interface PluginListItem {
   mcpServer?: McpServerSummary | null
   /** The catalog's version needs a newer app: no install, and no update to that version, until the app is updated. */
   needsNewerApp?: NewerAppNeeded | null
+  /** Graphrt Studio only: why the plugin cannot be used here (it needs the person's own computer). Null elsewhere. */
+  desktopOnlyHere?: string | null
   /** Why the marketplace deprecated the plugin. */
   deprecated?: string | null
   /** Why the marketplace withdrew the installed version. */
@@ -134,6 +137,7 @@ export function buildPluginListItems(catalog: PluginCatalog | null, installedPlu
     localPath: null,
     mcpServer: entry.mcpServer ?? installedByName.get(entry.name)?.mcpServer ?? null,
     needsNewerApp: entry.needsNewerApp ?? null,
+    desktopOnlyHere: desktopOnlyReasonHere(entry),
     deprecated: entry.deprecated ?? null,
     installedVersionYanked: entry.installedVersionYanked ?? null,
     otherVersions: entry.otherVersions ?? false,

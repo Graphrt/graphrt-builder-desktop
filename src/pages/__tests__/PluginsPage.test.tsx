@@ -8,6 +8,13 @@ import { emitSamplePluginEvent, resetSamplePlugins, samplePluginsBackend, setSam
 import { pluginDetailPath, pluginDetailPattern, routePaths } from '@/routes'
 import { PluginsPage } from '../PluginsPage'
 
+// The real host cannot be switched to Studio in jsdom (it would open its server connection), so the
+// one decision "is this Studio" is stood in for; lib/__tests__/desktopOnly.test.ts covers it for real.
+const studio = vi.hoisted(() => ({ here: false }))
+vi.mock('@/lib/desktopOnly', () => ({
+  desktopOnlyReasonHere: (entry: { desktopOnly?: string | null }) => (studio.here ? (entry.desktopOnly ?? null) : null),
+}))
+
 function renderPluginsPage(initialPath: string = routePaths.plugins) {
   return render(
     <MemoryRouter initialEntries={[initialPath]}>
@@ -39,7 +46,10 @@ describe('PluginsPage', () => {
     resetSamplePlugins()
     resetSampleAppSettings()
   })
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    studio.here = false
+  })
 
   it('explains plugins and shows every plugin as a card, installed ones first', async () => {
     await renderLoadedPluginsPage()
@@ -52,6 +62,23 @@ describe('PluginsPage', () => {
     expect(within(whatsAppApiCard).getByText(/Messaging · v0\.3\.0 · Beta/)).toBeInTheDocument()
     expect(within(whatsAppApiCard).getByRole('list', { name: 'WhatsApp Cloud API needs' })).toHaveTextContent(/Internet.*Secrets.*4 settings/)
     expect(within(whatsAppApiCard).getByText('Adds 3 steps')).toBeInTheDocument()
+  })
+
+  it('in Studio explains a plugin that needs the persons own computer and offers no install', async () => {
+    studio.here = true
+    await renderLoadedPluginsPage()
+    const card = getCard('WhatsApp Web')
+    expect(within(card).getByText('Only in the Graphrt desktop app')).toBeInTheDocument()
+    expect(within(card).getByText(/cannot run on a server/)).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: 'Install WhatsApp Web' })).toBeDisabled()
+    expect(within(getCard('WhatsApp Cloud API')).queryByText('Only in the Graphrt desktop app')).not.toBeInTheDocument()
+  })
+
+  it('in the desktop app a plugin that needs the computer installs as usual', async () => {
+    await renderLoadedPluginsPage()
+    const card = getCard('WhatsApp Web')
+    expect(within(card).queryByText('Only in the Graphrt desktop app')).not.toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: 'Install WhatsApp Web' })).toBeEnabled()
   })
 
   it('gives each card one status: update, needs setup or installed', async () => {

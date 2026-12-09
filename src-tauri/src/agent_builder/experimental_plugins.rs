@@ -32,7 +32,7 @@ fn experimental_plugins(flow_yaml: &str, catalog: &CatalogIndex) -> Vec<Used> {
         .filter_map(|name| catalog.plugins.iter().find(|entry| entry.name == name))
         .map(|entry| Used {
             display_name: entry.display_name.clone().unwrap_or_else(|| entry.name.clone()),
-            risk: risk::of_entry(entry, crate::plugins::session::needs_session(&entry.name)),
+            risk: risk::of_entry(entry),
         })
         .filter(|used| used.risk.experimental)
         .collect()

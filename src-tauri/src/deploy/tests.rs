@@ -943,6 +943,8 @@ fn chat_and_phone() -> OnlineFeatures {
         answer_when_time_runs_out: true,
         whatsapp: false,
         teams: false,
+        telegram: false,
+        slack: false,
     }
 }
 
@@ -2699,6 +2701,133 @@ esac"#,
         .map(|v| v.label)
         .collect();
     assert!(labels.is_empty() || labels.contains(&"v2".to_owned()), "{labels:?}");
+}
+
+/// The fake graphrt of the always-on tests: knows the online flags and `--channel`, and records what it is asked.
+#[cfg(unix)]
+fn always_on_cli_script(record: &std::path::Path) -> String {
+    format!(
+        r#"echo "ARGS $*" >> "{record}"
+echo "ENV TOKEN=$FLY_API_TOKEN TELEGRAM=$TELEGRAM_BOT_TOKEN SLACK=$SLACK_BOT_TOKEN:$SLACK_APP_TOKEN" >> "{record}"
+case "$2" in
+  --help) echo "  --profile <PROFILE>  Direct, Lambda: AWS profile  --channel <CHANNEL>  Direct: answer customers on telegram, whatsapp, slack or teams --chat-access --monitor --push --expire-approvals --drop-store" ;;
+  capabilities) exit 2 ;;
+  *) echo '{{"type":"result","action":"deploy","url":"https://team-menu.fly.dev/","version":"v1","app":"team-menu","workflow":"agent","api_key":"grk_first","region":"sin"}}' ;;
+esac"#,
+        record = record.display()
+    )
+}
+
+#[cfg(unix)]
+fn studio_fly_service(mut harness: Harness, folder: &std::path::Path, record: &std::path::Path) -> Harness {
+    let server = super::server::ServerDeploy::new(
+        "team",
+        None,
+        Some("arn:aws:iam::1:role/graphrt-team-lambda".into()),
+        fake_cli(folder, &always_on_cli_script(record)),
+    )
+    .unwrap();
+    harness.service = harness.service.with_server_deploy(server.clone()).with_cli_executable(server.cli.clone());
+    harness.credentials.set_api_key(ModelProvider::Openai, "sk-openai-secret").unwrap();
+    harness.credentials.set_deploy_secret("account:fly", r#"{"token":"fly-secret"}"#).unwrap();
+    harness
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_studio_server_puts_an_agent_on_the_teams_fly_account_without_the_aws_role() {
+    let folder = tempfile::tempdir().unwrap();
+    let record = folder.path().join("calls.txt");
+    let harness = studio_fly_service(harness(FLOW), folder.path(), &record);
+    harness.db.set_setting("deploy_fly_org", "acme-team").unwrap();
+
+    let outcome = harness.service.deploy(&harness.agent.id, fly_options(), &[], &ready_report()).await.unwrap();
+    assert!(outcome.view.deployment.deployment_name.starts_with("team-"), "{:?}", outcome.view.deployment);
+    assert_eq!(outcome.view.deployment.region.as_deref(), Some("sin"));
+    let calls = std::fs::read_to_string(&record).unwrap();
+    let deploy = calls.lines().find(|line| line.starts_with("ARGS deploy --target fly")).unwrap();
+    assert!(deploy.contains("--org acme-team"), "the team's organization: {deploy}");
+    assert!(deploy.contains("--monitor"), "runs through the API are kept: {deploy}");
+    assert!(!deploy.contains("role_arn"), "the Lambda role is for AWS only: {deploy}");
+    assert!(calls.contains("TOKEN=fly-secret"), "the team's own Fly.io key is used: {calls}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn telegram_and_slack_keep_the_online_copy_running_and_travel_as_secrets() {
+    let folder = tempfile::tempdir().unwrap();
+    let record = folder.path().join("calls.txt");
+    let harness = studio_fly_service(harness(FLOW), folder.path(), &record);
+    let input = crate::conversations::channels::chat_apps_online::ChatAppsInput {
+        telegram_token: Some("123456:fakebottokenfakebottoken_1".into()),
+        slack_bot_token: Some("xoxb-1111-2222-fakebottoken".into()),
+        slack_app_token: Some("xapp-1-A111-2222-fakeapptoken".into()),
+    };
+    crate::conversations::channels::chat_apps_online::save(&harness.credentials, &harness.agent.id, &input).unwrap();
+    // The person asked to sleep when idle, but a chat app cannot wait for a request.
+    let options = DeployOptions {
+        features: OnlineFeatures { telegram: true, slack: true, ..OnlineFeatures::default() },
+        ..fly_options()
+    };
+
+    let outcome = harness.service.deploy(&harness.agent.id, options, &[], &ready_report()).await.unwrap();
+    assert_eq!(outcome.view.deployment.mode, DeployMode::AlwaysOn);
+    let calls = std::fs::read_to_string(&record).unwrap();
+    let deploy = calls.lines().find(|line| line.starts_with("ARGS deploy --target fly")).unwrap();
+    assert!(deploy.contains("--mode always-on"), "{deploy}");
+    assert!(deploy.contains("--channel telegram") && deploy.contains("--channel slack"), "{deploy}");
+    for name in ["TELEGRAM_BOT_TOKEN", "SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"] {
+        assert!(deploy.contains(&format!("--secret {name}")), "{name} is a secret of the copy: {deploy}");
+    }
+    assert!(calls.contains("TELEGRAM=123456:fakebottoken"), "{calls}");
+    assert!(calls.contains("SLACK=xoxb-1111-2222-fakebottoken:xapp-1-A111-2222-fakeapptoken"), "{calls}");
+    assert!(
+        !deploy.contains("123456:fakebottoken") && !deploy.contains("xoxb-"),
+        "a token is never an argument: {deploy}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn telegram_without_its_token_is_refused_and_lambda_never_takes_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let record = folder.path().join("calls.txt");
+    let harness = studio_fly_service(harness(FLOW), folder.path(), &record);
+    let telegram = OnlineFeatures { telegram: true, ..OnlineFeatures::default() };
+
+    let missing = harness
+        .service
+        .deploy(&harness.agent.id, DeployOptions { features: telegram.clone(), ..fly_options() }, &[], &ready_report())
+        .await
+        .unwrap_err();
+    assert!(matches!(missing, AppError::MissingCredentials(ref what) if what.contains("Telegram")), "{missing:?}");
+
+    let lambda = DeployOptions { provider: DeployProvider::Aws, features: telegram, ..fly_options() };
+    let refused = harness.service.deploy(&harness.agent.id, lambda, &[], &ready_report()).await.unwrap_err();
+    assert!(refused.to_string().contains("keeps running"), "{refused}");
+    let calls = std::fs::read_to_string(&record).unwrap_or_default();
+    assert!(!calls.contains("ARGS deploy --target"), "nothing went online: {calls}");
+}
+
+#[test]
+fn a_fly_organization_is_a_short_name_or_nothing() {
+    assert_eq!(super::checked_fly_org(None).unwrap(), None);
+    assert_eq!(super::checked_fly_org(Some("  ")).unwrap(), None);
+    assert_eq!(super::checked_fly_org(Some(" acme-team ")).unwrap(), Some("acme-team".to_owned()));
+    for bad in ["Acme Team", "acme_team", "-acme", "https://fly.io/dashboard/acme", &"a".repeat(64)] {
+        assert!(super::checked_fly_org(Some(bad)).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn chat_apps_turn_into_channel_flags_and_need_storage() {
+    let features = OnlineFeatures { telegram: true, slack: true, ..OnlineFeatures::default() };
+    let arguments = features.deploy_arguments(None);
+    assert!(arguments.windows(2).any(|pair| pair == ["--channel", "telegram"]), "{arguments:?}");
+    assert!(arguments.windows(2).any(|pair| pair == ["--channel", "slack"]), "{arguments:?}");
+    assert!(!arguments.contains(&"--drop-store".to_owned()), "channels keep the store: {arguments:?}");
+    assert!(features.needs_always_on() && features.any() && features.needs_storage());
+    assert!(!OnlineFeatures { whatsapp: true, ..OnlineFeatures::default() }.needs_always_on());
 }
 
 /// `duckdb.query` known as a catalog plugin (as the app knows it), for as long as the guard lives.

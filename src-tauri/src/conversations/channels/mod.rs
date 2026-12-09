@@ -17,6 +17,7 @@
 //! Every adapter turns the channel's errors into a [`super::channel::DeliveryProblem`]
 //! the screens put in plain words, and never names a token or a URL that carries one.
 
+pub mod chat_apps_online;
 pub mod online_sync;
 pub mod slack;
 pub mod teams_online;

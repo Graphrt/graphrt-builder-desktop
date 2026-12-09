@@ -17,9 +17,12 @@ interface PluginActionProps {
   describedBy?: string
 }
 
-/** The plugin needs a newer app: nothing can be installed until the app is updated. */
+/**
+ * The plugin cannot be installed now: it needs a newer app (nothing installs until the app is updated),
+ * or it only runs in the desktop app and this is Graphrt Studio.
+ */
 function waitsForNewerApp(item: PluginListItem): boolean {
-  return Boolean(item.needsNewerApp)
+  return Boolean(item.needsNewerApp) || Boolean(item.desktopOnlyHere)
 }
 
 function isBusy(item: PluginListItem, plugins: PluginsState): boolean {

@@ -375,11 +375,11 @@ function checkedFeatures(features: OnlineFeatures): OnlineFeatures {
   const email = features.notifyEmail?.trim().replace(/^mailto:/, '') ?? ''
   if (notifications && !email) invalid('Enter your email address for notifications. Notification services use it only to reach you if something is wrong with this sender')
   if (notifications && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) invalid(`\`${email}\` is not an email address such as you@example.com`)
-  return { chat: features.chat, chatAudience: features.chat ? features.chatAudience : 'guests', embedSite, phone: features.phone, notifications, notifyEmail: notifications ? email : null, answerWhenTimeRunsOut: features.answerWhenTimeRunsOut, whatsapp: features.whatsapp, teams: features.teams }
+  return { chat: features.chat, chatAudience: features.chat ? features.chatAudience : 'guests', embedSite, phone: features.phone, notifications, notifyEmail: notifications ? email : null, answerWhenTimeRunsOut: features.answerWhenTimeRunsOut, whatsapp: features.whatsapp, teams: features.teams, telegram: features.telegram, slack: features.slack }
 }
 
 function anyFeature(features: OnlineFeatures): boolean {
-  return features.chat || features.phone || features.notifications || features.answerWhenTimeRunsOut || features.whatsapp || features.teams
+  return features.chat || features.phone || features.notifications || features.answerWhenTimeRunsOut || features.whatsapp || features.teams || features.telegram || features.slack
 }
 
 function targetKey(target: OnlineTarget): string {

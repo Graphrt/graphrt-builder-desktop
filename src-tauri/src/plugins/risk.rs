@@ -35,13 +35,12 @@ impl PluginRisk {
     }
 }
 
-/// The cautions of a catalog entry. `needs_session` is whether the plugin works through an
-/// account session linked on this computer (WhatsApp Web by QR code): such a plugin is desktop
-/// only whether or not the catalog says so yet.
+/// The cautions of a catalog entry. Desktop only is `desktop_only::reason_of`: the catalog's
+/// mark, or a plugin that works through a session linked on this computer.
 ///
 /// @example the `whatsapp-web` entry (`status: experimental`, `tos_risk: high`) gives
 /// `experimental: true`, `tos_risk: Some("high")` and its `tos_notes` (or `status_reason`) as the note.
-pub(crate) fn of_entry(entry: &CatalogPlugin, needs_session: bool) -> PluginRisk {
+pub(crate) fn of_entry(entry: &CatalogPlugin) -> PluginRisk {
     let experimental = entry.status.as_deref().is_some_and(|status| status.eq_ignore_ascii_case("experimental"));
     let tos_risk =
         entry.tos_risk.as_deref().map(str::to_ascii_lowercase).filter(|risk| risk == "medium" || risk == "high");
@@ -52,13 +51,8 @@ pub(crate) fn of_entry(entry: &CatalogPlugin, needs_session: bool) -> PluginRisk
         .map(one_line)
         .find(|text| !text.is_empty())
         .filter(|_| warns);
-    PluginRisk {
-        experimental,
-        tos_risk,
-        note,
-        desktop_only: entry.desktop_only || needs_session,
-        desktop_only_reason: entry.desktop_only_reason.as_deref().map(one_line).filter(|text| !text.is_empty()),
-    }
+    let desktop_only_reason = super::desktop_only::reason_of(entry);
+    PluginRisk { experimental, tos_risk, note, desktop_only: desktop_only_reason.is_some(), desktop_only_reason }
 }
 
 /// The marker a plugin's line gets in the builder's prompt, or `None` when it needs none.
@@ -124,15 +118,12 @@ mod tests {
 
     #[test]
     fn an_experimental_high_risk_plugin_warns_with_the_terms_note_first() {
-        let risk = of_entry(
-            &entry(serde_json::json!({
-                "status": "experimental", "tos_risk": "high",
-                "status_reason": "Only get_status ran live.",
-                "tos_notes": "Unofficial clients get\n numbers banned.",
-                "desktop_only": true, "desktop_only_reason": "Linked to your own computer.",
-            })),
-            false,
-        );
+        let risk = of_entry(&entry(serde_json::json!({
+            "status": "experimental", "tos_risk": "high",
+            "status_reason": "Only get_status ran live.",
+            "tos_notes": "Unofficial clients get\n numbers banned.",
+            "desktop_only": true, "desktop_only_reason": "Linked to your own computer.",
+        })));
         assert!(risk.experimental && risk.warrants_warning());
         assert_eq!(risk.tos_risk.as_deref(), Some("high"));
         assert_eq!(risk.note.as_deref(), Some("Unofficial clients get numbers banned."));
@@ -146,8 +137,7 @@ mod tests {
 
     #[test]
     fn an_older_catalog_entry_falls_back_to_the_status_reason() {
-        let risk =
-            of_entry(&entry(serde_json::json!({"status": "experimental", "status_reason": "Breaks often."})), false);
+        let risk = of_entry(&entry(serde_json::json!({"status": "experimental", "status_reason": "Breaks often."})));
         assert_eq!(risk.note.as_deref(), Some("Breaks often."));
         assert_eq!(risk.tos_risk, None);
         assert!(!risk.desktop_only);
@@ -155,10 +145,9 @@ mod tests {
 
     #[test]
     fn a_stable_low_risk_plugin_has_no_warning_and_no_note() {
-        let risk = of_entry(
-            &entry(serde_json::json!({"status": "stable", "tos_risk": "low", "status_reason": "Tested live."})),
-            false,
-        );
+        let risk = of_entry(&entry(
+            serde_json::json!({"status": "stable", "tos_risk": "low", "status_reason": "Tested live."}),
+        ));
         assert!(!risk.warrants_warning());
         assert_eq!(risk.note, None);
         assert_eq!(prompt_marker(&risk), None);
@@ -166,7 +155,8 @@ mod tests {
 
     #[test]
     fn a_plugin_linked_by_a_session_is_desktop_only_whatever_the_catalog_says() {
-        assert!(of_entry(&entry(serde_json::json!({})), true).desktop_only);
-        assert!(!of_entry(&entry(serde_json::json!({"desktop_only": "yes"})), false).desktop_only);
+        let linked = of_entry(&entry(serde_json::json!({"name": "whatsapp-web"})));
+        assert!(linked.desktop_only && linked.desktop_only_reason.is_some());
+        assert!(!of_entry(&entry(serde_json::json!({"desktop_only": "yes"}))).desktop_only);
     }
 }

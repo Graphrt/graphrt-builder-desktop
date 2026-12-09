@@ -239,7 +239,7 @@ fn requirement(usage: PluginUsage, sources: &RequirementSources<'_>) -> AppResul
         .cloned()
         .collect();
     let risk = entry
-        .map(|entry| super::risk::of_entry(entry, needs_session))
+        .map(super::risk::of_entry)
         .unwrap_or_else(|| super::risk::PluginRisk { desktop_only: needs_session, ..Default::default() });
     Ok(PluginRequirement {
         name: name.to_owned(),

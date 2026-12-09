@@ -70,6 +70,8 @@ fn everything_on() -> OnlineFeatures {
         answer_when_time_runs_out: true,
         whatsapp: false,
         teams: false,
+        telegram: false,
+        slack: false,
     }
 }
 

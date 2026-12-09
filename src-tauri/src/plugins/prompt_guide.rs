@@ -245,7 +245,7 @@ pub(crate) fn plugin_guide(
 
 /// The cautions of a catalog entry (see `risk.rs`).
 fn entry_risk(entry: &CatalogPlugin) -> PluginRisk {
-    risk::of_entry(entry, super::session::needs_session(&entry.name))
+    risk::of_entry(entry)
 }
 
 /// The cautions the catalog has for the plugin `name`, when it lists it.
