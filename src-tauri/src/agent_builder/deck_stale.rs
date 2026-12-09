@@ -202,11 +202,15 @@ pub(super) fn question(flow_yaml: &str, files: &[ExampleFileInfo], language: Lan
     let slides = &deck.deck_facts.as_ref()?.slides;
     let reach = reach_of(map, slides);
     // A title slide or a closing slide has one text and nothing to fill.
+    // The slides of the best and the worst campaign have a question of their own (`deck_campaigns`).
+    let campaigns = super::deck_campaigns::slide_numbers(files);
     let left: Vec<&SlideFacts> = slides
         .iter()
         .enumerate()
         .filter(|(at, slide)| {
-            !reach.slides.contains(at) && slide.texts.iter().filter(|text| !text.trim().is_empty()).count() > 1
+            !reach.slides.contains(at)
+                && !campaigns.contains(&slide.number)
+                && slide.texts.iter().filter(|text| !text.trim().is_empty()).count() > 1
         })
         .map(|(_, slide)| slide)
         .collect();

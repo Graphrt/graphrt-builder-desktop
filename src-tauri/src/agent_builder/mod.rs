@@ -52,6 +52,7 @@ mod cross_source;
 mod currency;
 mod customer_count;
 mod data_source;
+mod deck_campaigns;
 mod deck_map;
 mod deck_narrative_map;
 mod deck_places;
@@ -700,7 +701,11 @@ pub(crate) async fn build_agent_in(
     // A deck the agent cannot fill is asked about first: the run would end with the template unchanged.
     let deck_questions = attached
         .as_ref()
-        .map(|files| deck_places::questions(&agent.flow_yaml, &files.files, language))
+        .map(|files| {
+            let mut asked = deck_places::questions(&agent.flow_yaml, &files.files, language);
+            asked.extend(deck_campaigns::question(&agent.flow_yaml, &files.files, language));
+            asked
+        })
         .unwrap_or_default();
     let mut asked_by_the_app: Vec<&str> = Vec::new();
     if !deck_questions.is_empty() {
@@ -1138,11 +1143,13 @@ pub(crate) async fn revise_agent_with_extras(
     // A deck the change leaves with no place to fill is asked about, once: not again when it was so before.
     let deck_questions = match files.as_ref() {
         Some(saved) => {
-            let before_gaps = deck_places::questions(&agent.flow_yaml, &saved.files, change_language);
-            deck_places::questions(&draft.flow_yaml, &saved.files, change_language)
-                .into_iter()
-                .filter(|question| !before_gaps.contains(question))
-                .collect::<Vec<_>>()
+            let asked = |flow: &str| {
+                let mut asked = deck_places::questions(flow, &saved.files, change_language);
+                asked.extend(deck_campaigns::question(flow, &saved.files, change_language));
+                asked
+            };
+            let before_gaps = asked(&agent.flow_yaml);
+            asked(&draft.flow_yaml).into_iter().filter(|question| !before_gaps.contains(question)).collect::<Vec<_>>()
         }
         None => Vec::new(),
     };
@@ -1495,6 +1502,7 @@ async fn draft_keeping_last(
             deck_narrative_map::add_narrative_map(flow_yaml, files, language::text_language(job).unwrap_or(language));
         // The tables of that deck are filled from the same blocks of the template workbook.
         let flow_yaml = deck_tables::add_table_fill(flow_yaml, files);
+        let flow_yaml = deck_campaigns::add_campaign_rule(flow_yaml, files);
         let flow_yaml = deck_places::add_deck_guard(flow_yaml, files, language);
         // The narrative of a report is told what an entry and a title are, from the words of the request.
         let flow_yaml =

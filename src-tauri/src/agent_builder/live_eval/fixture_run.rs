@@ -158,7 +158,45 @@ async fn the_apps_rules_for_the_deck_are_merged_with_the_models_map_and_the_run_
         super::super::language::Language::English,
     );
     let merged = super::super::deck_tables::add_table_fill(merged, &attached.files);
+    // The person answered the question about the best and the worst campaign: the model wrote the step `campaign_slides`
+    // (here with made-up campaigns), and the app adds the rule that fills the boxes from it.
+    let merged = {
+        let mut document: serde_json::Value = serde_saphyr::from_str(&merged).unwrap();
+        let rows: Vec<String> = ["ID", "PH", "MY", "SG"]
+            .iter()
+            .map(|code| {
+                format!(
+                    "('{code}', '20261001_EDM_{code}_Best Campaign', 'Payday', '61.20%', '3.10%', '0.900%', '20261002_EDM_{code}_Worst Campaign', 'Birthday', '21.20%', '0.40%', '0.050%')"
+                )
+            })
+            .collect();
+        let sql = format!(
+            "SELECT {{'campaign_slides': coalesce((SELECT list({{'code': code, 'best': {{'name': bn, 'topic': bt, 'open_rate': bo, 'ctr': bc, 'conversion': bv}}, 'worst': {{'name': wn, 'topic': wt, 'open_rate': wo, 'ctr': wc, 'conversion': wv}}}}) FROM (VALUES {}) AS t(code, bn, bt, bo, bc, bv, wn, wt, wo, wc, wv)), [])}} AS value",
+            rows.join(", ")
+        );
+        document["graph"]["nodes"].as_array_mut().unwrap().push(
+            serde_json::json!({ "id": "campaign_slides", "type": "duckdb.query", "title": "Best and worst campaign", "sql": sql }),
+        );
+        // As the model wires it: from the start, and into the step that fills the deck.
+        let edges = document["graph"]["edges"].as_array_mut().unwrap();
+        edges.push(serde_json::json!({ "source": "start", "target": "campaign_slides" }));
+        let fill = document["graph"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["type"] == "pptx-template.fill")
+            .and_then(|node| node["id"].as_str())
+            .unwrap()
+            .to_owned();
+        document["graph"]["edges"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({ "source": "campaign_slides", "target": fill }));
+        serde_saphyr::to_string(&document).unwrap()
+    };
+    let merged = super::super::deck_campaigns::add_campaign_rule(merged, &attached.files);
     crate::plugins::active::publish_catalog(None);
+    assert!(merged.contains("best and worst campaign of each country"), "the campaign rule is in the map");
     assert!(merged.contains("overall performance of each country"), "the app's rule is in the map");
     assert!(merged.contains("Overall performance:"), "the model's rule stays");
 
@@ -216,6 +254,18 @@ async fn the_apps_rules_for_the_deck_are_merged_with_the_models_map_and_the_run_
     assert!(
         !unchanged.iter().any(|flag| flag.starts_with("slide 2:") && flag.contains("218359.08")),
         "the Total Sales row of Uplift is filled: {unchanged:?}"
+    );
+    assert!(!flags.iter().any(|flag| flag["code"] == "value_missing"), "every value the map reads is given: {flags:?}");
+    // The campaign boxes of slide 4 are filled from the step the person's answer made, not last month's.
+    assert!(
+        !unchanged.iter().any(|flag| flag.starts_with("slide 4:") && flag.contains("\"Most name\"")),
+        "the best campaign name of slide 4 is filled: {unchanged:?}"
+    );
+    assert!(
+        !unchanged
+            .iter()
+            .any(|flag| flag.starts_with("slide 4:") && flag.contains("\"Least info\"") && flag.contains("Open rate")),
+        "the lines of the worst campaign are filled: {unchanged:?}"
     );
     // The number format of a cell is the template cell's: read from the deck the run made.
     let deck_path = outcome.outputs["deck"].as_str().unwrap_or_default().to_owned();
