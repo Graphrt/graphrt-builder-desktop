@@ -5,6 +5,8 @@ import { Icon, joinClassNames, popupBorderClassNames } from '@/components/ui'
 import { keepTabFocusInside, useFocusOnOpenAndRestore } from '@/pages/onboarding/useDialogFocusTrap'
 import { toError } from '@/lib/errors'
 import { useT } from '@/i18n'
+import { AirgappedNotice } from '@/components/AirgappedNotice'
+import { useAirgapped } from '@/hooks/useAirgapped'
 import { compactButtonClassNames } from '../FormControls'
 import { SourceTypeTile } from '../SourceTypeTile'
 import { ConnectorFields, ScheduleFields } from './ConnectorFields'
@@ -13,11 +15,19 @@ import { emptyDraft, scheduleOf, settingsProblem, toNewSource, type ConnectorDra
 
 type Step = 'choose' | 'settings' | 'schedule'
 
+/** Sources that sign in to a public service (Google, Notion, Microsoft): not without the internet. */
+export function signsInOnline(kind: ConnectorKind): boolean {
+  return kind === 'google_drive' || kind === 'notion' || kind === 'sharepoint'
+}
+
 /** Wide cards, two or three per row, one per connector type. */
 export function ConnectorKindGrid({ selected, onSelect }: { selected?: ConnectorKind; onSelect: (kind: ConnectorKind) => void }) {
+  const airgapped = useAirgapped()
+  const kinds = airgapped ? connectorKinds.filter((kind) => !signsInOnline(kind)) : connectorKinds
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      {connectorKinds.map((kind) => {
+      {airgapped && <AirgappedNotice what="connectors" className="col-span-full m-0 text-[13px] leading-snug text-muted" />}
+      {kinds.map((kind) => {
         const { title, hint } = connectorLabel(kind)
         return (
           <button

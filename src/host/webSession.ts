@@ -20,6 +20,8 @@ export interface StudioSession {
   role?: 'viewer' | 'operator' | 'owner'
   /** The team of this Studio. */
   team?: string
+  /** True when this Studio runs without the internet (air-gapped); the page then hides what needs it. */
+  airgapped?: boolean
   /** Where "Sign in with Google" goes: the team server's sign-in, which comes back to the page. */
   loginUrl: string
 }
@@ -35,7 +37,7 @@ const sessionChangedListeners = new Set<() => void>()
 
 /** What a screen can show about the session: who, which role, signed in or not. */
 function sessionIdentity(session: StudioSession | null): string {
-  return session ? `${session.signedIn}|${session.user?.email ?? ''}|${session.role ?? ''}|${session.team ?? ''}` : ''
+  return session ? `${session.signedIn}|${session.user?.email ?? ''}|${session.role ?? ''}|${session.team ?? ''}|${session.airgapped ?? false}` : ''
 }
 
 function rememberSession(session: StudioSession): void {
@@ -62,7 +64,8 @@ export function parseStudioSession(body: unknown): StudioSession {
   const user = isRecord(rawUser) && typeof rawUser.email === 'string' ? { email: rawUser.email, name: typeof rawUser.name === 'string' ? rawUser.name : rawUser.email } : undefined
   const role = body.role === 'viewer' || body.role === 'operator' || body.role === 'owner' ? body.role : undefined
   const team = typeof body.team === 'string' && body.team.length > 0 ? body.team : undefined
-  return { signedIn: body.signedIn, csrfToken, user, role, team, loginUrl }
+  const airgapped = body.airgapped === true ? true : undefined
+  return { signedIn: body.signedIn, csrfToken, user, role, team, airgapped, loginUrl }
 }
 
 /**

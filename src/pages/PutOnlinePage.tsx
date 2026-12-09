@@ -3,8 +3,10 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { checkDeployCompatibility, getAgentDeployment, getDeployReview, listDeployAccounts, listOwnServers } from '@/api/deploy'
 import type { CompatibilityReport, DeployAccount, DeployProvider, DeployReview } from '@/api/deployTypes'
 import { AppShell, PageFrame, PageTitleBlock } from '@/components/layout'
-import { Button } from '@/components/ui'
+import { Button, LinkButton } from '@/components/ui'
 import { getHost } from '@/host'
+import { AirgappedNotice } from '@/components/AirgappedNotice'
+import { useAirgapped } from '@/hooks/useAirgapped'
 import { isBackendErrorWithCode } from '@/api/client'
 import { useAgent } from '@/hooks/useAgent'
 import { agentPath, sampleAgentId } from '@/routes'
@@ -46,8 +48,24 @@ function stepIndexOf(screen: PutOnlineScreen): number {
  */
 export function PutOnlinePage() {
   // Graphrt Studio publishes to the team's AWS Lambda only: its own three-card wizard.
-  if (getHost().kind === 'web') return <StudioPublishPage />
+  const airgapped = useAirgapped()
+  if (getHost().kind === 'web') return airgapped ? <AirgappedPutOnline /> : <StudioPublishPage />
   return <DesktopPutOnlinePage />
+}
+
+/** Studio without the internet: nothing to publish to, so the page says why instead of a wizard that cannot finish. */
+function AirgappedPutOnline() {
+  const agentId = useParams().agentId ?? sampleAgentId
+  return (
+    <AppShell>
+      <PageFrame>
+        <AirgappedNotice what="publish" />
+        <LinkButton to={agentPath('builder', agentId)} variant="secondary" size="sm" className="mt-3 w-fit">
+          {messages().studio.publish.backToAgent}
+        </LinkButton>
+      </PageFrame>
+    </AppShell>
+  )
 }
 
 function DesktopPutOnlinePage() {
