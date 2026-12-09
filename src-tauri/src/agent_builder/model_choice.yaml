@@ -1,0 +1,7 @@
+# Words for a failure of the builder's model that the person reads. {model} is `provider/name`.
+# A refusal of Graphrt Credit for the person's own balance is a different message (the credit dialog); this is for
+# what the router's providers do: the router passes their text on (a billing page of Google, a quota of Anthropic),
+# which is the router's account, not the person's. Their credit is not used by a call that failed.
+graphrt_service: >-
+  The model service behind Graphrt Credit is having trouble right now, so {model} could not draft the agent. Your credit
+  was not used. Try again in a few minutes ({code}).
