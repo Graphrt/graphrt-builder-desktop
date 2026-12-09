@@ -1729,10 +1729,10 @@ async fn a_schedule_change_in_the_chat_is_saved_and_the_reply_says_what_was_save
     assert_eq!(result.changed_step_ids.len(), 0);
     assert_eq!(result.summary, "Schedule changed");
 
-    // A working day of the month cannot be saved: the reply says so and the trigger stays.
-    let claim = format!("Done, it runs on the 2nd working day.\n```yaml\n{APPROVAL_LOOP}```");
+    // The 2nd working day of the month is a schedule the scheduler holds (`W#2`): it is saved and the reply says so.
+    let claim = format!("Done.\n```yaml\n{APPROVAL_LOOP}```");
     let (_mock, builder) = mock_builder(&[claim]);
-    let refused = revise_agent_with_model(
+    let working = revise_agent_with_model(
         &db,
         &builder,
         &agent.id,
@@ -1741,13 +1741,28 @@ async fn a_schedule_change_in_the_chat_is_saved_and_the_reply_says_what_was_save
     )
     .await
     .unwrap();
-    assert_eq!(db.list_triggers(Some(&agent.id)).unwrap()[0].cron_expression, "0 0 9 1 * *");
+    assert_eq!(db.list_triggers(Some(&agent.id)).unwrap()[0].cron_expression, "0 0 8 W#2 * *");
+    assert!(working.explanation.contains("saved as `0 0 8 W#2 * *`"), "{}", working.explanation);
+
+    // A working day no month has (the 24th) cannot be saved: the reply says so and the trigger stays.
+    let claim = format!("Done, it runs on the 24th working day.\n```yaml\n{APPROVAL_LOOP}```");
+    let (_mock, builder) = mock_builder(&[claim]);
+    let refused = revise_agent_with_model(
+        &db,
+        &builder,
+        &agent.id,
+        "run it on the 24th working day of each month at 8am",
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(db.list_triggers(Some(&agent.id)).unwrap()[0].cron_expression, "0 0 8 W#2 * *");
     assert!(refused.explanation.contains("I cannot save the schedule"), "{}", refused.explanation);
     assert!(!refused.explanation.contains("Done, it runs"), "{}", refused.explanation);
 }
 
 #[tokio::test]
-async fn a_new_agent_asked_for_the_3rd_gets_the_3rd_and_one_for_a_working_day_gets_no_schedule() {
+async fn a_new_agent_asked_for_the_3rd_gets_the_3rd_and_one_for_a_working_day_gets_the_working_day() {
     let db = test_database();
     let (_mock, builder) = mock_builder(&[fenced_reply("Report", SIMPLE_ANSWER)]);
     let third = build_agent_with_model(
@@ -1772,9 +1787,10 @@ async fn a_new_agent_asked_for_the_3rd_gets_the_3rd_and_one_for_a_working_day_ge
     )
     .await
     .unwrap();
-    assert!(db.list_triggers(Some(&working.id)).unwrap().is_empty(), "no trigger says the 1st");
+    let [trigger] = db.list_triggers(Some(&working.id)).unwrap().try_into().expect("one schedule");
+    assert_eq!((trigger.cron_expression.as_str(), trigger.enabled), ("0 0 8 W#2 * *", false));
     let reply = db.list_builder_messages(&working.id).unwrap().pop().unwrap().explanation.unwrap();
-    assert!(reply.contains("I cannot save the schedule") && reply.contains("No schedule is saved"), "{reply}");
+    assert!(reply.contains("working day 2") && reply.contains("`0 0 8 W#2 * *`"), "{reply}");
 }
 
 /// The system prompt for `job` with the plugin section the local matcher gives (no service).
