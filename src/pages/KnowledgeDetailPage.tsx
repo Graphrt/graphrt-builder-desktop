@@ -26,6 +26,7 @@ import { TestQuestionSection, parseMatchThreshold } from './knowledge/TestQuesti
 import { formatClockTime, formatMegabytes, pluralize } from './knowledge/knowledgeDisplay'
 import { knowledgeDropAccept, knowledgeDropHint } from './knowledge/knowledgeDrop'
 import { useSourcePicker } from './knowledge/useSourcePicker'
+import { UploadProgressNotice } from '@/components/fileDrop/UploadProgressNotice'
 import { toError } from '@/lib/errors'
 import { messages, useT } from '@/i18n'
 
@@ -270,11 +271,13 @@ export function KnowledgeDetailPage() {
                 onRemove={(source) => void actions.removeSource(source)}
                 onSyncSource={(source) => void actions.syncSource(source)}
               />
+              <UploadProgressNotice />
               <FileDropZone
                 compact
                 itemDescription={t.filesOrFolder}
                 accept={knowledgeDropAccept}
                 multiple
+                resumableUploads
                 onDrop={(droppedItems) => droppedItems.forEach((item) => void actions.addSources(item.kind, [item.path]))}
                 chooseLabel={t.chooseFiles}
                 onChoose={pickFiles}

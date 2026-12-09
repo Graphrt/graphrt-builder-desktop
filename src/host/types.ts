@@ -1,4 +1,13 @@
 import type { WindowDragDropEvent } from '@/lib/fileDropRouter'
+import type { FolderFile, UploadProgress } from './webUpload'
+
+export type { FolderFile, UploadProgress }
+
+/** How an upload goes: `resumable` sends in pieces that continue after a lost connection (large files), `onProgress` draws a bar. */
+export interface UploadOptions {
+  resumable?: boolean
+  onProgress?: (progress: UploadProgress) => void
+}
 
 /**
  * What the app runs inside:
@@ -48,7 +57,7 @@ export interface HostCapabilities {
    * data folder or a run's files in the file manager.
    */
   localDataFolder: boolean
-  /** Knowledge bases (files, folders and websites agents look things up in). Studio adds them in phase 2. */
+  /** Knowledge bases (files, folders and websites agents look things up in). */
   knowledgeBases: boolean
   /**
    * Who did what with the team's agents: the team's activity, who started a run, comments on runs.
@@ -169,7 +178,13 @@ export interface Host {
      * Sends files picked or dropped in the page to the backend and resolves to paths it can
      * read, in the same order. Only hosts with the `fileUploads` capability do.
      */
-    upload(files: readonly File[]): Promise<string[]>
+    upload(files: readonly File[], options?: UploadOptions): Promise<string[]>
+    /**
+     * Sends the files of a folder (or several files picked together) into one folder on the server,
+     * in pieces that continue after a lost connection, and resolves to the folder's path (a knowledge
+     * source of kind folder). Only hosts with the `fileUploads` capability do.
+     */
+    uploadFolder(files: readonly FolderFile[], options?: UploadOptions): Promise<string>
     /**
      * Hands a file the backend wrote (e.g. to {@link Host.paths}.`inDownloads`) to the person:
      * a browser download in Studio. Hosts without `fileUploads` have nothing to do (the file is

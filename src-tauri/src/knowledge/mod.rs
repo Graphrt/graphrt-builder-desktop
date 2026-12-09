@@ -39,6 +39,8 @@ pub mod stores;
 mod sync;
 #[cfg(test)]
 mod tests;
+pub mod web_host;
+pub mod web_sign_in;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -316,14 +318,15 @@ impl KnowledgeService {
     /// `NotFound` for an unknown id, `Internal` when the store file cannot be removed.
     pub fn delete_knowledge_base(&self, knowledge_base_id: &str) -> AppResult<()> {
         let stored = records::get_knowledge_base(&self.db, knowledge_base_id)?;
-        let connector_sources: Vec<String> = records::list_sources(&self.db, knowledge_base_id)?
-            .into_iter()
-            .filter(|source| source.connector.is_some())
-            .map(|source| source.id)
-            .collect();
+        let all_sources = records::list_sources(&self.db, knowledge_base_id)?;
+        let connector_sources: Vec<String> =
+            all_sources.iter().filter(|source| source.connector.is_some()).map(|source| source.id.clone()).collect();
         records::delete_knowledge_base(&self.db, knowledge_base_id)?;
         for source_id in &connector_sources {
             self.forget_credentials(source_id);
+        }
+        for source in all_sources.iter().filter(|source| source.connector.is_none() && source.kind != SourceKind::Url) {
+            web_host::delete_managed_files(&source.location);
         }
         stores::delete_store(Path::new(&stored.store_path))
     }
@@ -371,6 +374,8 @@ impl KnowledgeService {
         records::delete_source(&self.db, source_id)?;
         if source.connector.is_some() {
             self.forget_credentials(source_id);
+        } else if source.kind != SourceKind::Url {
+            web_host::delete_managed_files(&source.location);
         }
         Ok(())
     }

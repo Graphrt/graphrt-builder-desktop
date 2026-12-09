@@ -57,6 +57,7 @@ pub fn add_knowledge_source(
     kind: SourceKind,
     location: String,
 ) -> AppResult<KnowledgeSource> {
+    crate::knowledge::web_host::check_space()?;
     let source = state.knowledge.add_source(&knowledge_base_id, kind, &location)?;
     state.knowledge.spawn_sync(knowledge_base_id);
     Ok(source)
@@ -70,6 +71,7 @@ pub async fn remove_knowledge_source(state: State<'_, AppState>, source_id: Stri
 /// Re-reads every source in the background; unchanged files are skipped.
 #[crate::host::command]
 pub fn sync_knowledge_base(state: State<'_, AppState>, knowledge_base_id: String) -> AppResult<KnowledgeBase> {
+    crate::knowledge::web_host::check_space()?;
     let knowledge_base = state.knowledge.knowledge_base_summary(&knowledge_base_id)?;
     state.knowledge.spawn_sync(knowledge_base_id);
     Ok(knowledge_base)
@@ -109,6 +111,7 @@ pub fn add_knowledge_connector_source(
     knowledge_base_id: String,
     source: crate::knowledge::connectors::NewConnectorSource,
 ) -> AppResult<KnowledgeSource> {
+    crate::knowledge::web_host::check_space()?;
     let added = state.knowledge.add_connector_source(&knowledge_base_id, source)?;
     let knowledge = state.knowledge.clone();
     let source_id = added.id.clone();
@@ -133,6 +136,7 @@ pub fn set_knowledge_source_schedule(
 /// "Sync now" on one source, in the background (progress arrives as `knowledge-event`s).
 #[crate::host::command]
 pub fn sync_knowledge_source(state: State<'_, AppState>, source_id: String) -> AppResult<KnowledgeSource> {
+    crate::knowledge::web_host::check_space()?;
     let source = state.knowledge.source(&source_id)?;
     let knowledge = state.knowledge.clone();
     let (knowledge_base_id, id) = (source.knowledge_base_id.clone(), source.id.clone());
@@ -211,4 +215,29 @@ pub async fn preview_knowledge_retrieval(
     top_k: Option<usize>,
 ) -> AppResult<RetrievalPreview> {
     state.knowledge.preview_retrieval(&knowledge_base_id, &query, top_k).await
+}
+
+/// Starts a sign-in to Google Drive or SharePoint / OneDrive from a browser page (Graphrt
+/// Studio): returns the address to open in a new window and the `state` to wait on. The
+/// desktop app signs in with [`sign_in_knowledge_connector`] instead.
+#[crate::host::command]
+pub fn start_knowledge_connector_web_sign_in(
+    provider: crate::knowledge::connectors::OAuthProvider,
+    client: Option<crate::knowledge::connector_oauth::ClientChoice>,
+) -> AppResult<crate::knowledge::web_sign_in::WebSignInStart> {
+    crate::knowledge::web_sign_in::begin(&crate::graphrt_credit::current_actor(), provider, client.unwrap_or_default())
+}
+
+/// Waits (up to `slice_seconds`, at most about half a minute) for the sign-in window to finish; the
+/// page asks again while the answer is `waiting`. A done answer carries the id to pass with the
+/// new source.
+#[crate::host::command]
+pub async fn wait_knowledge_connector_web_sign_in(
+    state: String,
+    slice_seconds: Option<u64>,
+) -> AppResult<crate::knowledge::web_sign_in::WebSignInProgress> {
+    let slice = slice_seconds.map_or(crate::knowledge::web_sign_in::WAIT_SLICE, |seconds| {
+        std::time::Duration::from_secs(seconds).min(crate::knowledge::web_sign_in::WAIT_SLICE)
+    });
+    crate::knowledge::web_sign_in::wait(&crate::graphrt_credit::current_actor(), &state, slice).await
 }

@@ -23,6 +23,8 @@ export interface UseFileDropZoneOptions {
    * so a file dropped beside the form is attached instead of opened by the browser).
    */
   coversWindow?: boolean
+  /** Studio sends the dropped files in pieces that continue after a lost connection (large files, with a progress notice). */
+  resumable?: boolean
 }
 
 /** The parts of an HTML drag event the handlers use (React's and the DOM's both fit). */
@@ -80,13 +82,13 @@ function browserDroppedItems(dataTransfer: DataTransfer): RawDroppedItem[] {
  * @example
  * const { zoneRef, dragState, browserDropHandlers } = useFileDropZone({ accept: { extensions: ['pdf'] }, onDrop: addFiles })
  */
-export function useFileDropZone({ accept, multiple = false, onDrop, disabled = false, coversWindow = false }: UseFileDropZoneOptions): FileDropZoneState {
+export function useFileDropZone({ accept, multiple = false, onDrop, disabled = false, coversWindow = false, resumable = false }: UseFileDropZoneOptions): FileDropZoneState {
   const router = useFileDropRouter()
   const zoneRef = useRef<HTMLDivElement>(null)
   const [dragState, setDragState] = useState<FileDragState>('idle')
   const [rejection, setRejection] = useState<string | null>(null)
-  const latest = useRef({ accept, multiple, onDrop })
-  latest.current = { accept, multiple, onDrop }
+  const latest = useRef({ accept, multiple, onDrop, resumable })
+  latest.current = { accept, multiple, onDrop, resumable }
 
   const handleDroppedItems = useCallback((rawItems: RawDroppedItem[]) => {
     setDragState('idle')
@@ -140,7 +142,7 @@ export function useFileDropZone({ accept, multiple = false, onDrop, disabled = f
       return file ? [file] : []
     })
     if (acceptedFiles.length === 0) return
-    pathsOfPageFiles(acceptedFiles)
+    pathsOfPageFiles(acceptedFiles, { resumable: latest.current.resumable })
       .then((paths) => currentOnDrop(paths.map((path) => ({ path, kind: 'file' as const }))))
       .catch((error: unknown) => setRejection(messages().platform.couldNotUploadFiles(toError(error).message)))
   }

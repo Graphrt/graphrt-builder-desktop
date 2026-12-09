@@ -1,7 +1,11 @@
 import { callBackend, hasRealBackend } from './client'
+import { getHost } from '@/host'
+import { messages } from '@/i18n'
 import { sampleKnowledgeConnectorBackend } from './sampleBackend/knowledgeConnectors'
 import type {
   ConnectorSignInResult,
+  ConnectorWebSignInProgress,
+  ConnectorWebSignInStart,
   ConnectorSignInSetup,
   KnowledgeSource,
   NewConnectorSource,
@@ -36,10 +40,43 @@ export function connectorSignInSetup(provider: OAuthProvider): Promise<Connector
   return callBackend('knowledge_connector_sign_in_setup', { provider })
 }
 
-/** Opens the browser to sign in (read only access); resolves when the sign-in is done. */
+/**
+ * Opens the browser to sign in (read only access); resolves when the sign-in is done. In Studio the sign-in is
+ * a window of this browser that returns to the team's own address, and the page waits for the server to say it
+ * is done. Call it straight from the click: browsers only open a window during a click.
+ */
 export function signInConnector(provider: OAuthProvider, client?: { clientId?: string; clientSecret?: string }): Promise<ConnectorSignInResult> {
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleKnowledgeConnectorBackend.signInConnector(provider)
+  if (getHost().kind === 'web') return signInInWindow(provider, client)
   return callBackend('sign_in_knowledge_connector', { provider, client: client ?? null })
+}
+
+/** How long the page waits for the person to finish in the window. */
+const webSignInMinutes = 10
+/** One wait at the server, in seconds (the server keeps it shorter than any proxy's timeout). */
+const webSignInSliceSeconds = 25
+/** After the person closes the window, how long the page still waits for an answer already on its way. */
+const closedWindowGraceSeconds = 3
+
+async function signInInWindow(provider: OAuthProvider, client?: { clientId?: string; clientSecret?: string }): Promise<ConnectorSignInResult> {
+  // Opened first, while the click still counts; it goes to the sign-in address once the server has made it.
+  const popup = window.open('', '_blank', 'popup=yes,width=520,height=720')
+  if (!popup) throw { code: 'invalid_input', message: messages().knowledgeConnectors.signInWindowBlocked }
+  try {
+    const start = await callBackend<ConnectorWebSignInStart>('start_knowledge_connector_web_sign_in', { provider, client: client ?? null })
+    popup.location.href = start.authorizationUrl
+    const deadline = Date.now() + webSignInMinutes * 60_000
+    while (Date.now() < deadline) {
+      const sliceSeconds = popup.closed ? closedWindowGraceSeconds : webSignInSliceSeconds
+      const progress = await callBackend<ConnectorWebSignInProgress>('wait_knowledge_connector_web_sign_in', { state: start.state, sliceSeconds })
+      if (progress.status === 'done') return { signInId: progress.signInId, accountLabel: progress.accountLabel }
+      if (progress.status === 'failed') throw { code: 'invalid_input', message: progress.message }
+      if (popup.closed) throw { code: 'invalid_input', message: messages().knowledgeConnectors.signInTookTooLong }
+    }
+    throw { code: 'invalid_input', message: messages().knowledgeConnectors.signInTookTooLong }
+  } finally {
+    if (!popup.closed) popup.close()
+  }
 }
 
 /** The time zone of this computer as a fixed offset (`+07:00`), for daily schedules. */

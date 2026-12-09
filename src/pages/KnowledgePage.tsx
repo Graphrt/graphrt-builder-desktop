@@ -11,6 +11,7 @@ import { KnowledgeBaseCard } from './knowledge/KnowledgeBaseCard'
 import { PassageMatch, SearchFieldIcon } from './knowledge/PassageMatch'
 import { knowledgeDropAccept } from './knowledge/knowledgeDrop'
 import { useSourcePicker } from './knowledge/useSourcePicker'
+import { UploadProgressNotice } from '@/components/fileDrop/UploadProgressNotice'
 import { toError } from '@/lib/errors'
 import { messages, useT } from '@/i18n'
 
@@ -142,6 +143,7 @@ export function KnowledgePage() {
           label={messages().shell.fileDrop.dropLabel(t.filesOrFolder)}
           disabled={isDialogOpen || isAdding}
           overlayAlign="top"
+          resumableUploads
           className="flex flex-col gap-6"
         >
           <CapabilitiesTabs active="knowledge" />
@@ -187,6 +189,7 @@ export function KnowledgePage() {
           </section>
 
           {hasKnowledge && <KnowledgeSearchPanel />}
+          <UploadProgressNotice />
           {pickerInputs}
         </FileDropTarget>
       </PageFrame>

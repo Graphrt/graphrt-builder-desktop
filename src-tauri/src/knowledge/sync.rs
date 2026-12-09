@@ -181,6 +181,7 @@ impl KnowledgeService {
         let Some(knowledge_base) = records::find_knowledge_base(&self.db, knowledge_base_id)? else {
             return Ok(SyncReport::default());
         };
+        super::web_host::check_space()?;
         self.sink.send(KnowledgeEvent::SyncStarted { knowledge_base_id: knowledge_base_id.to_owned() });
         let sources = records::list_sources(&self.db, knowledge_base_id)?;
         let keys = EmbeddingKeys::load(&self.credentials, &self.db, [knowledge_base.settings.embedding])?;

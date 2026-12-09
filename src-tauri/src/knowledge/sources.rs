@@ -211,8 +211,9 @@ pub async fn load_entry(entry: &SourceEntry, web: &WebFetcher) -> Result<LoadedD
 
 fn read_local_file(path: &Path, file_name: String) -> Result<LoadedDocument, String> {
     let metadata = std::fs::metadata(path).map_err(|error| format!("{file_name}: {error}"))?;
-    if metadata.len() > MAX_FILE_BYTES {
-        return Err(format!("{file_name} is larger than {} MB", MAX_FILE_BYTES / (1024 * 1024)));
+    let largest = super::web_host::max_file_bytes();
+    if metadata.len() > largest {
+        return Err(format!("{file_name} is larger than {} MB", largest / (1024 * 1024)));
     }
     let bytes = std::fs::read(path).map_err(|error| format!("{file_name}: {error}"))?;
     Ok(LoadedDocument { bytes, mime_type: None, file_name: file_name_of(path) })

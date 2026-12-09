@@ -292,3 +292,15 @@ export interface ConnectorSignInResult {
   signInId: string
   accountLabel: string | null
 }
+
+/** What the page opens in the sign-in window (Studio), and the name to wait on. */
+export interface ConnectorWebSignInStart {
+  authorizationUrl: string
+  state: string
+}
+
+/** Where a sign-in of the window stands: waiting, done (with the id to add the source with) or failed. */
+export type ConnectorWebSignInProgress =
+  | { status: 'waiting' }
+  | { status: 'done'; signInId: string; accountLabel: string | null }
+  | { status: 'failed'; message: string }
