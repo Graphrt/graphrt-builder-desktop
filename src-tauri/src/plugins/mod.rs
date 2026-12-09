@@ -51,6 +51,7 @@ pub(crate) use project_link::check_before_run as check_project_plugins_before_ru
 mod prompt_guide;
 pub(crate) mod ready_agents;
 pub mod requirements;
+pub(crate) mod risk;
 pub(crate) mod run_env;
 mod sending;
 pub(crate) mod session;

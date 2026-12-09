@@ -11,6 +11,7 @@ import {
   browserDownloadSizeNote,
   describeApprovalAction,
   describeRequirementPermissions,
+  describeRequirementRisk,
   describeRequirementState,
   needsPluginApproval,
   needsPluginRuntimeDownload,
@@ -33,13 +34,29 @@ function PluginWarning({ pluginLabel, warning }: { pluginLabel: string; warning:
   )
 }
 
+/** Experimental, the terms-of-service risk and the catalog's short note, then why it is desktop only. */
+function PluginRiskNote({ requirement }: { requirement: PluginRequirement }) {
+  const riskLines = describeRequirementRisk(requirement)
+  if (riskLines.length === 0 && !requirement.desktopOnly) return null
+  return (
+    <div data-plugin-risk className="flex flex-col gap-0.5 text-[12px] leading-normal">
+      {riskLines.length > 0 && <span className="font-medium text-amber-deep">{riskLines.join(' ')}</span>}
+      {requirement.desktopOnly && <span className="text-muted">{requirement.desktopOnlyReason ?? messages().builder.desktopOnlyNote}</span>}
+    </div>
+  )
+}
+
 function PluginCardHeader({ requirement }: { requirement: PluginRequirement }) {
   return (
     <div className="flex flex-wrap items-start justify-between gap-2">
       <span className="flex min-w-0 items-start gap-3">
         <PluginIcon name={requirement.name} />
         <span className="flex min-w-0 flex-col gap-0.5">
-          <b className="font-semibold">{requirement.displayName}</b>
+          <span className="flex flex-wrap items-center gap-1.5">
+            <b className="font-semibold">{requirement.displayName}</b>
+            {requirement.experimental && <Badge tone="amber">{messages().builder.experimentalBadge}</Badge>}
+            {requirement.desktopOnly && <Badge>{messages().builder.desktopOnlyBadge}</Badge>}
+          </span>
           <span className="text-[13px] text-body">{requirement.description}</span>
         </span>
       </span>
@@ -160,6 +177,7 @@ export function PluginRequirementCard({ requirement, setup }: PluginRequirementC
     <article aria-label={requirement.displayName} className="flex flex-col gap-2.5 rounded-xl border border-line bg-surface p-3.5">
       <PluginCardHeader requirement={requirement} />
       {requirement.usedBySteps.length > 0 && <span className="text-[12px] text-muted">{messages().builder.usedBy}{' '}{requirement.usedBySteps.join(', ')}</span>}
+      <PluginRiskNote requirement={requirement} />
       {requirement.warning && <PluginWarning pluginLabel={requirement.displayName} warning={requirement.warning} />}
       <ul aria-label={messages().builder.whatDisplaynameAsksFor(requirement.displayName)} className="m-0 flex list-disc flex-col gap-0.5 pl-5 text-[12px] text-body">
         {describeRequirementPermissions(requirement).map((line) => (

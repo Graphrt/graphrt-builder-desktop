@@ -1,9 +1,14 @@
 [
   {
     "name": "google-maps-scraper",
-    "version": "0.2.1",
+    "version": "0.3.1-experimental.1",
     "description": "Search Google Maps with a headless browser and extract business phone numbers (free, no API key)",
-    "tarball_url": "https://plugins.example.test/google-maps-scraper-0.2.1.tar.gz",
+    "display_name": "Google Maps Scraper",
+    "status": "experimental",
+    "tos_risk": "high",
+    "status_reason": "Scrapes Google Maps with a headless browser: works live, but against Google's terms and breaks when the Maps UI changes.",
+    "warning": "unofficial: scraping Google Maps breaks Google's Terms of Service. Google can block or suspend the account or IP. Keep volumes low. Prefer the official Places API through the google-maps-platform plugin.",
+    "tarball_url": "https://plugins.example.test/google-maps-scraper-0.3.1-experimental.1.tar.gz",
     "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
     "size_bytes": 4096,
     "permissions": {
@@ -68,9 +73,17 @@
   },
   {
     "name": "whatsapp-web",
-    "version": "0.1.0",
+    "version": "0.3.3-experimental.1",
     "description": "Your personal WhatsApp through WhatsApp Web in a headless browser: read chats and messages, send text and files (low volume, rate limited)",
-    "tarball_url": "https://plugins.example.test/whatsapp-web-0.1.0.tar.gz",
+    "display_name": "WhatsApp Web",
+    "status": "experimental",
+    "tos_risk": "high",
+    "status_reason": "Unofficial WhatsApp Web automation of a personal account; only get_status ran live, no real send.",
+    "tos_notes": "WhatsApp's ToS bar automated or unauthorized access and bulk or auto-messaging; unofficial clients get numbers banned. Prefer whatsapp-api.",
+    "desktop_only": true,
+    "desktop_only_reason": "Your personal WhatsApp is linked to your own computer, so it cannot run on a server.",
+    "warning": "automating a personal WhatsApp account breaks WhatsApp's Terms of Service. High volume or spam-like patterns can get your number banned. This plugin is for low-volume personal use.",
+    "tarball_url": "https://plugins.example.test/whatsapp-web-0.3.3-experimental.1.tar.gz",
     "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
     "size_bytes": 4096,
     "permissions": {

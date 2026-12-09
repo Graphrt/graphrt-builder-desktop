@@ -113,10 +113,13 @@ fn is_messaging_operation(kind: &str) -> bool {
 /// The channels the person has to choose between for `job`: the ones it names when more
 /// than one plugin covers that name ("WhatsApp": Web and Cloud API), or, when it reaches out
 /// to people without naming any, the first [`MAX_LISTED`] of them. Empty when the job
-/// names exactly one channel, or sends nothing.
+/// names exactly one channel, or sends nothing. A job that writes one plugin's whole name
+/// ("the whatsapp-web plugin", "WhatsApp Cloud API") has chosen it, whatever other plugin shares
+/// a word with it.
 ///
 /// @example "promote my services to 10 businesses" → every channel
 /// @example "send it on WhatsApp" → WhatsApp Web and WhatsApp Cloud API
+/// @example "send it with the whatsapp-web plugin" → none (that plugin is named in full)
 /// @example "email it to me" → none (only the email plugin is named)
 pub(super) fn channels_to_choose(job: &str, channels: &[Channel]) -> Vec<Channel> {
     let words = job_words(job);
@@ -125,6 +128,9 @@ pub(super) fn channels_to_choose(job: &str, channels: &[Channel]) -> Vec<Channel
         .filter(|channel| channel_words(channel).iter().any(|word| words.contains(word)))
         .cloned()
         .collect();
+    if named.len() > 1 && named.iter().filter(|channel| is_named_in_full(channel, &words)).count() == 1 {
+        return Vec::new();
+    }
     match named.len() {
         0 if words.iter().any(|word| OUTREACH_WORDS.contains(&word.as_str())) => {
             channels.iter().take(MAX_LISTED).cloned().collect()
@@ -194,6 +200,13 @@ pub(super) fn fallback_question(choices: &[Channel], questions: &[String], langu
             titles.join(", ")
         ),
     })
+}
+
+/// Whether the job's `words` hold the whole name of `channel`, word after word: its technical
+/// name (`whatsapp-web`) or its title ("WhatsApp Web").
+fn is_named_in_full(channel: &Channel, words: &[String]) -> bool {
+    let holds = |name: Vec<String>| name.len() > 1 && words.windows(name.len()).any(|window| window == name);
+    holds(job_words(&channel.name.replace('-', " "))) || holds(job_words(&channel.title))
 }
 
 /// The words that name `channel`: its name's telling words ("whatsapp" of "whatsapp-web")
@@ -295,6 +308,22 @@ mod tests {
             ["whatsapp-api", "whatsapp-web"]
         );
         assert_eq!(names(&channels_to_choose("Send it on WhatsApp", &catalog())), ["whatsapp-api", "whatsapp-web"]);
+    }
+
+    /// The app's own "Maps to WhatsApp" template says "with the whatsapp-web plugin (my personal
+    /// WhatsApp, linked by QR)"; the builder was still told not to pick and built no sending step.
+    #[test]
+    fn a_job_that_names_one_plugin_in_full_has_chosen_it() {
+        let template = "Send only the messages I approve, one at a time, with the whatsapp-web plugin (my personal \
+                        WhatsApp, linked by QR), to the phone number with its country code.";
+        assert!(channels_to_choose(template, &catalog()).is_empty());
+        assert!(channels_to_choose("Kirim promo lewat WA Web ke pelanggan", &catalog()).is_empty());
+        assert!(channels_to_choose("Send it through the WhatsApp Cloud API", &catalog()).is_empty());
+        // Both named in full is still a choice to make.
+        assert_eq!(
+            names(&channels_to_choose("Send it on WhatsApp Web or the WhatsApp Cloud API", &catalog())),
+            ["whatsapp-api", "whatsapp-web"]
+        );
     }
 
     #[test]

@@ -16,12 +16,26 @@ export interface PluginRequirement {
   description: string
   /** Step titles of this agent that use the plugin, e.g. ["Send the promotion message"]. */
   usedBySteps: string[]
-  /** What the plugin asks for; shown before installing. */
-  permissions: { network: boolean; secrets: boolean; env: string[] }
+  /**
+   * What the plugin asks for; shown before installing. `env` is every setting it reads;
+   * `secretEnv` are the ones that hold a key, token or password (missing from an older backend,
+   * which could not tell them apart).
+   */
+  permissions: { network: boolean; secrets: boolean; env: string[]; secretEnv?: string[] }
   /** Needs Chromium (Playwright plugins such as google-maps-scraper, whatsapp-web). */
   needsBrowser: boolean
   /** The ToS / ban warning from the plugin's README, when it has one (e.g. whatsapp-web). */
   warning: string | null
+  /** The catalog marks the plugin experimental: not fully tested, may break (missing from an older backend). */
+  experimental?: boolean
+  /** Using the plugin may break the terms of the service it talks to; only the levels worth a warning. */
+  tosRisk?: 'medium' | 'high' | null
+  /** One or two sentences on the risk, from the catalog, when there is something to warn about. */
+  riskNote?: string | null
+  /** Only works on the person's own computer, never on a server (whatsapp-web, local-files). */
+  desktopOnly?: boolean
+  /** Why, in one sentence, when the catalog says. */
+  desktopOnlyReason?: string | null
   installed: boolean
   /** Only meaningful when installed; plugins that ask for secrets must be trusted to work. */
   trusted: boolean

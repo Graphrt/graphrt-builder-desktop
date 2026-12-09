@@ -212,6 +212,10 @@ graph:
 // ---- The graph model ----
 
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "desktop"),
+    ignore = "Graphrt Studio leaves whatsapp-web out: it only runs in the desktop app"
+)]
 async fn the_maps_fixture_becomes_a_graph_with_ports_containers_and_inputs() {
     let registry = maps_catalog_registry().await;
     let graph = graph_of(MAPS_WHATSAPP_OUTREACH, &registry);
@@ -661,6 +665,10 @@ fn an_older_version_can_be_read() {
 // ---- Library ----
 
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "desktop"),
+    ignore = "Graphrt Studio leaves whatsapp-web out: it only runs in the desktop app"
+)]
 async fn the_library_lists_builtins_by_app_name_and_catalog_plugin_actions() {
     let registry = maps_catalog_registry().await;
     let runnable = registry_kinds(&flow::builtin_node_registry());

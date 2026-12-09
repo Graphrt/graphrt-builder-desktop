@@ -8,6 +8,7 @@ use graphrt_plugin::TriggerDescriptor;
 use super::host::PluginState;
 use super::models::{CatalogIndex, CatalogPlugin};
 use super::placeholder::catalog_descriptor;
+use super::risk::{self, PluginRisk};
 
 /// Most config fields listed per node kind (the rest are optional extras).
 const MAX_FIELDS_PER_NODE: usize = 12;
@@ -206,8 +207,9 @@ pub(crate) fn plugin_guide(
     let mut section = SECTION_HEADER.to_owned();
     for (plugin, _) in &listing.installed {
         section.push_str(&format!(
-            "\n  Plugin `{}`: {}",
+            "\n  Plugin `{}`{}: {}",
             plugin.name,
+            risk_of(catalog, &plugin.name).as_ref().and_then(risk::prompt_marker).map(bracketed).unwrap_or_default(),
             one_line(&plugin.description, MAX_DESCRIPTION_CHARS)
         ));
         let every_step = used.contains(&plugin.name);
@@ -225,8 +227,9 @@ pub(crate) fn plugin_guide(
     }
     for entry in &listing.not_installed {
         section.push_str(&format!(
-            "\n  Plugin `{}` (not installed yet): {}",
+            "\n  Plugin `{}` (not installed yet){}: {}",
             entry.name,
+            risk::prompt_marker(&entry_risk(entry)).map(bracketed).unwrap_or_default(),
             one_line(&entry.description, MAX_DESCRIPTION_CHARS)
         ));
         let nodes = steps_for_job(&entry.nodes, |n| (n.kind.clone(), n.title.clone()), &job_words, false);
@@ -240,6 +243,30 @@ pub(crate) fn plugin_guide(
         }
     }
     section
+}
+
+/// The cautions of a catalog entry (see `risk.rs`).
+fn entry_risk(entry: &CatalogPlugin) -> PluginRisk {
+    risk::of_entry(entry)
+}
+
+/// The cautions the catalog has for the plugin `name`, when it lists it.
+fn risk_of(catalog: Option<&CatalogIndex>, name: &str) -> Option<PluginRisk> {
+    catalog.and_then(|catalog| catalog.plugins.iter().find(|entry| entry.name == name)).map(entry_risk)
+}
+
+/// " [marker]", as it follows a plugin's name in the section.
+fn bracketed(marker: String) -> String {
+    format!(" [{marker}]")
+}
+
+/// ", EXPERIMENTAL" for the note's line of an experimental plugin, else nothing.
+fn note_tag(risk: Option<&PluginRisk>) -> &'static str {
+    if risk.is_some_and(|risk| risk.experimental) {
+        ", EXPERIMENTAL"
+    } else {
+        ""
+    }
 }
 
 /// Most step kinds named per plugin in the note.
@@ -268,15 +295,19 @@ pub(crate) fn plugin_note(
             .unwrap_or_default()
     };
     let mut lines: Vec<String> = Vec::new();
+    let mut lists_experimental = false;
     for (plugin, picked) in &listing.installed {
         if *picked {
+            let plugin_risk = risk_of(catalog, &plugin.name);
+            lists_experimental |= plugin_risk.as_ref().is_some_and(|risk| risk.experimental);
             let steps =
                 steps_for_job(&plugin.descriptors, |d| (d.kind.to_string(), d.title.to_string()), &job_words, false);
             let kinds = steps.iter().take(MAX_NOTE_STEPS).map(|d| format!("`{}` ({})", d.kind, d.title));
             lines.push(format!(
-                "- `{}`{}, installed: steps {}",
+                "- `{}`{}, installed{}: steps {}",
                 plugin.name,
                 display_name(&plugin.name),
+                note_tag(plugin_risk.as_ref()),
                 kinds.collect::<Vec<_>>().join(", ")
             ));
         }
@@ -285,9 +316,12 @@ pub(crate) fn plugin_note(
         let steps = steps_for_job(&entry.nodes, |n| (n.kind.clone(), n.title.clone()), &job_words, false);
         let kinds = steps.iter().take(MAX_NOTE_STEPS).map(|n| format!("`{}` ({})", n.kind, n.title));
         let title = entry.display_name.as_deref().map(|display| format!(" ({display})")).unwrap_or_default();
+        let plugin_risk = entry_risk(entry);
+        lists_experimental |= plugin_risk.experimental;
         lines.push(format!(
-            "- `{}`{title}, not installed yet: steps {}",
+            "- `{}`{title}, not installed yet{}: steps {}",
             entry.name,
+            note_tag(Some(&plugin_risk)),
             kinds.collect::<Vec<_>>().join(", ")
         ));
     }
@@ -305,6 +339,8 @@ pub(crate) fn plugin_note(
              fits and ignore the rest:"
         }
     };
+    // Said only when an experimental plugin is listed, so every other job's request is unchanged.
+    let experimental_rule = if lists_experimental { format!(" {}", risk::PROMPT_RULE) } else { String::new() };
     Some(format!(
         "{opening}\n{}\nWhere a plugin fits a part of the job, use its steps (the kind as the node `type`) in place of \
          an `http-request`: a plugin step needs no address and no key written into the document. A plugin marked \
@@ -312,7 +348,7 @@ pub(crate) fn plugin_note(
          sentence says so. If none of them fits, use none and do not force one. Never write a host, IP number or \
          URL the person did not give you or a plugin does not own; if no plugin covers a part, read the address \
          from an `env` value and ask under Questions. If the data could come from more than one place (a plugin, \
-         an API, a file, WhatsApp, email), ask which under Questions instead of assuming.",
+         an API, a file, WhatsApp, email), ask which under Questions instead of assuming.{experimental_rule}",
         lines.join("\n")
     ))
 }

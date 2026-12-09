@@ -26,9 +26,16 @@ pub(crate) const fn serving_studio() -> bool {
     cfg!(all(feature = "studio", not(feature = "desktop")))
 }
 
+/// Whether `plugin` only runs in the desktop app: the catalog says so, or it works through an
+/// account session linked on the person's own computer (`session.rs`: WhatsApp Web by QR code).
+/// The second part covers a version released before the catalog carried the mark.
+pub(crate) fn is_desktop_only(plugin: &CatalogPlugin) -> bool {
+    plugin.desktop_only || super::session::needs_session(&plugin.name)
+}
+
 /// The sentence for a plugin that only runs in the desktop app, `None` for one that runs everywhere.
 pub(crate) fn reason_of(plugin: &CatalogPlugin) -> Option<String> {
-    if !plugin.desktop_only {
+    if !is_desktop_only(plugin) {
         return None;
     }
     let reason = plugin.desktop_only_reason.as_deref().map(str::trim).filter(|reason| !reason.is_empty());
@@ -42,11 +49,11 @@ pub(crate) fn for_this_host(catalog: Arc<CatalogIndex>) -> Arc<CatalogIndex> {
 }
 
 fn for_host(catalog: Arc<CatalogIndex>, studio: bool) -> Arc<CatalogIndex> {
-    if !studio || !catalog.plugins.iter().any(|plugin| plugin.desktop_only) {
+    if !studio || !catalog.plugins.iter().any(is_desktop_only) {
         return catalog;
     }
     let mut copy = (*catalog).clone();
-    copy.plugins.retain(|plugin| !plugin.desktop_only);
+    copy.plugins.retain(|plugin| !is_desktop_only(plugin));
     Arc::new(copy)
 }
 
@@ -96,6 +103,25 @@ mod tests {
             let marked = plugin(serde_json::json!({ "desktop_only": true, "desktop_only_reason": odd }));
             assert_eq!(reason_of(&marked).as_deref(), Some(FALLBACK_REASON));
         }
+    }
+
+    /// `whatsapp-web 0.3.3-experimental.1` was released before the catalog carried the mark. It
+    /// is offered again now (a pre-release only plugin), so Studio must still leave it out.
+    #[test]
+    fn a_plugin_linked_by_a_session_on_this_computer_is_desktop_only_without_the_mark() {
+        let linked = plugin(serde_json::json!({ "name": "whatsapp-web" }));
+        assert_eq!(reason_of(&linked).as_deref(), Some(FALLBACK_REASON));
+        assert!(refuse_for_host(&linked, true).is_err());
+        assert!(refuse_for_host(&linked, false).is_ok());
+        let index = CatalogIndex {
+            plugins: vec![linked, plugin(serde_json::json!({}))],
+            schema: 1,
+            generated_at: None,
+            skills: vec![],
+        };
+        let on_studio = for_host(Arc::new(index.clone()), true);
+        assert_eq!(on_studio.plugins.iter().map(|plugin| plugin.name.as_str()).collect::<Vec<_>>(), ["local-files"]);
+        assert_eq!(for_host(Arc::new(index), false).plugins.len(), 2);
     }
 
     #[test]

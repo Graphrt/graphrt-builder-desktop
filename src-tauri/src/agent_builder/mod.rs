@@ -85,6 +85,7 @@ mod eval9_tests;
 mod eval_steps;
 mod example_inputs;
 pub(crate) mod example_pairs;
+mod experimental_plugins;
 mod extract;
 mod file_inputs;
 mod file_reads;
@@ -642,6 +643,17 @@ pub(crate) async fn build_agent_in(
         Some(line) => format!("{} {line}", as_sentence(&explanation)),
         None => explanation,
     };
+    // An experimental plugin is the person's choice; the reply says what they are choosing.
+    let explanation = match experimental_plugins::warning(
+        &agent.flow_yaml,
+        None,
+        &explanation,
+        crate::plugins::active::current_catalog().as_deref(),
+        language,
+    ) {
+        Some(line) => format!("{} {line}", as_sentence(&explanation)),
+        None => explanation,
+    };
     // What the job left out is asked in the chat; the agent is built with defaults meanwhile.
     // The app adds what the builder did not ask: which channel, and each key a step needs.
     let mut questions = extract::questions(&draft.reply);
@@ -1185,6 +1197,17 @@ pub(crate) async fn revise_agent_with_extras(
     let explanation = match touched_a_check.then(|| qc_pack::checks_line(&draft.flow_yaml, change_language)).flatten() {
         Some(line) if !explanation.contains(&line) => format!("{} {line}", as_sentence(&explanation)),
         _ => explanation,
+    };
+    // A change that brings in an experimental plugin says so, as the first reply does.
+    let explanation = match experimental_plugins::warning(
+        &draft.flow_yaml,
+        Some(&agent.flow_yaml),
+        &explanation,
+        crate::plugins::active::current_catalog().as_deref(),
+        change_language,
+    ) {
+        Some(line) => format!("{} {line}", as_sentence(&explanation)),
+        None => explanation,
     };
     report(on_progress, BuildStage::Done, &with_plugin_note("Your change is ready", &draft.flow_yaml));
     // A saved schedule that is not the one asked for is said out loud, never silently kept.

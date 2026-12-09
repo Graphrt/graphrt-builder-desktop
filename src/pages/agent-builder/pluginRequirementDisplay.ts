@@ -44,17 +44,46 @@ export function describeApprovalAction(requirement: PluginRequirement): string {
   return requirement.trustNotNeeded ? messages().builder.install : messages().builder.installTrust
 }
 
-/** What the plugin asks for, in plain words, shown before the user approves it. */
+/**
+ * The settings a plugin reads, split into the ones that hold a key, token or password and the
+ * plain ones (limits, versions, folders, switches). An older backend does not say which are
+ * secrets: then every setting of a plugin that asks for secrets counts as one, as before.
+ *
+ * @example
+ * splitRequirementSettings({ network: true, secrets: true, env: ['A_TOKEN', 'A_MAX_ROWS'], secretEnv: ['A_TOKEN'] })
+ * // { secretNames: ['A_TOKEN'], settingNames: ['A_MAX_ROWS'] }
+ */
+export function splitRequirementSettings(permissions: PluginRequirement['permissions']): { secretNames: string[]; settingNames: string[] } {
+  const secretNames = permissions.secretEnv ?? (permissions.secrets ? permissions.env : [])
+  return { secretNames, settingNames: permissions.env.filter((variable) => !secretNames.includes(variable)) }
+}
+
+/** What the plugin asks for, in plain words, shown before the user approves it: secrets and plain settings on their own lines. */
 export function describeRequirementPermissions(requirement: PluginRequirement): string[] {
   const { permissions } = requirement
+  const { secretNames, settingNames } = splitRequirementSettings(permissions)
   const lines = [permissions.network ? messages().builder.usesTheInternet : messages().builder.worksWithoutTheInternet]
-  if (permissions.secrets) {
-    const settingNames = permissions.env.length > 0 ? `: ${permissions.env.join(', ')}` : ''
-    lines.push(messages().builder.asksForSecretsOrTokensSettingnames(settingNames))
-  } else if (permissions.env.length > 0) {
-    lines.push(messages().builder.readsSettingsOptionalValue(permissions.env.join(', ')))
+  if (permissions.secrets || secretNames.length > 0) {
+    lines.push(messages().builder.asksForSecretsOrTokensSettingnames(secretNames.length > 0 ? `: ${secretNames.join(', ')}` : ''))
   }
+  if (settingNames.length > 0) lines.push(messages().builder.settingsLine(settingNames.join(', ')))
   if (requirement.needsBrowser) lines.push(messages().builder.opensWebPagesInABrowser)
+  return lines
+}
+
+/**
+ * The cautions of a plugin that is not production-ready, shown on its card before it is
+ * installed: experimental, the terms-of-service risk and the catalog's note. Empty for a
+ * plugin without any.
+ *
+ * @example
+ * describeRequirementRisk(whatsAppWeb) // ['Experimental: not fully tested and may stop working.', 'Terms-of-service risk: High.', '…numbers banned.']
+ */
+export function describeRequirementRisk(requirement: PluginRequirement): string[] {
+  const lines: string[] = []
+  if (requirement.experimental) lines.push(messages().builder.experimentalNote)
+  if (requirement.tosRisk) lines.push(messages().builder.tosRiskNote(messages().plugins.tosRisk[requirement.tosRisk]))
+  if (requirement.riskNote && lines.length > 0) lines.push(requirement.riskNote)
   return lines
 }
 

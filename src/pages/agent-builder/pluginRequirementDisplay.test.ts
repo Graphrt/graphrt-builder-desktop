@@ -1,5 +1,5 @@
 import type { PluginRequirement } from '@/api/pluginRequirementTypes'
-import { describeApprovalAction, describeRequirementPermissions, describeRequirementState, summarizePluginRequirements } from './pluginRequirementDisplay'
+import { describeApprovalAction, describeRequirementPermissions, describeRequirementRisk, describeRequirementState, splitRequirementSettings, summarizePluginRequirements } from './pluginRequirementDisplay'
 
 function requirement(overrides: Partial<PluginRequirement> = {}): PluginRequirement {
   return {
@@ -34,13 +34,55 @@ describe('plugin requirement display', () => {
   it('describes permissions in plain words, naming the secret settings', () => {
     expect(describeRequirementPermissions(requirement())).toEqual([
       'Uses the internet',
-      'Reads settings (optional): GOOGLE_MAPS_LANGUAGE',
+      'Settings: GOOGLE_MAPS_LANGUAGE',
       'Opens web pages in a browser (Chromium) on this computer',
     ])
     expect(describeRequirementPermissions(requirement({ needsBrowser: false, permissions: { network: false, secrets: true, env: ['API_TOKEN'] } }))).toEqual([
       'Works without the internet',
       'Asks for secrets or tokens: API_TOKEN',
     ])
+  })
+
+  it('lists only real secrets as secrets and the rest as settings', () => {
+    const permissions = {
+      network: true,
+      secrets: true,
+      env: ['GOOGLE_MAPS_API_KEY', 'GOOGLE_MAPS_TOOL_MAX_MATRIX_ELEMENTS', 'GOOGLE_MAPS_TOOL_ALLOW_EXPENSIVE_FIELDS'],
+      secretEnv: ['GOOGLE_MAPS_API_KEY'],
+    }
+    expect(splitRequirementSettings(permissions)).toEqual({
+      secretNames: ['GOOGLE_MAPS_API_KEY'],
+      settingNames: ['GOOGLE_MAPS_TOOL_MAX_MATRIX_ELEMENTS', 'GOOGLE_MAPS_TOOL_ALLOW_EXPENSIVE_FIELDS'],
+    })
+    expect(describeRequirementPermissions(requirement({ needsBrowser: false, permissions }))).toEqual([
+      'Uses the internet',
+      'Asks for secrets or tokens: GOOGLE_MAPS_API_KEY',
+      'Settings: GOOGLE_MAPS_TOOL_MAX_MATRIX_ELEMENTS, GOOGLE_MAPS_TOOL_ALLOW_EXPENSIVE_FIELDS',
+    ])
+  })
+
+  it('names no secret when a plugin that may read secrets only has plain settings', () => {
+    const permissions = { network: true, secrets: true, env: ['WHATSAPP_WEB_IDLE_MINUTES'], secretEnv: [] }
+    expect(describeRequirementPermissions(requirement({ needsBrowser: false, permissions }))).toEqual([
+      'Uses the internet',
+      'Asks for secrets or tokens',
+      'Settings: WHATSAPP_WEB_IDLE_MINUTES',
+    ])
+  })
+
+  it('treats every setting as a secret for a backend that does not tell them apart', () => {
+    const permissions = { network: true, secrets: true, env: ['API_TOKEN', 'API_VERSION'] }
+    expect(splitRequirementSettings(permissions)).toEqual({ secretNames: ['API_TOKEN', 'API_VERSION'], settingNames: [] })
+  })
+
+  it('describes the risk of an experimental plugin and nothing for an ordinary one', () => {
+    expect(describeRequirementRisk(requirement())).toEqual([])
+    expect(describeRequirementRisk(requirement({ experimental: true, tosRisk: 'high', riskNote: 'Unofficial clients get numbers banned.' }))).toEqual([
+      'Experimental: not fully tested and may stop working.',
+      'Terms-of-service risk: High.',
+      'Unofficial clients get numbers banned.',
+    ])
+    expect(describeRequirementRisk(requirement({ riskNote: 'Only a note.' }))).toEqual([])
   })
 
   it('names the approval and the state by what is still missing', () => {

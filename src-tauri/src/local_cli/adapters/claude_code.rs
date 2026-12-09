@@ -7,9 +7,15 @@
 //! Command line (print mode, no tools, nothing saved):
 //! `claude -p --output-format stream-json --verbose --tools "" [--include-partial-messages]
 //! [--no-session-persistence] [--strict-mcp-config] [--disable-slash-commands] [--safe-mode]
-//! [--model <alias>] [--system-prompt-file <workdir>/instructions.txt]`
+//! [--settings {"language":""}] [--model <alias>] [--system-prompt-file <workdir>/instructions.txt]`
 //! (bracketed flags only when the installed version's `--help` lists them). The prompt
 //! goes through stdin.
+//!
+//! `--settings {"language":""}`: the person's own Claude Code may be set to always answer in one
+//! language (`"language": "Indonesia"` in `~/.claude/settings.json`). That setting still applies
+//! under `--safe-mode` and wins over the instructions, so an English request to the builder was
+//! answered in Indonesian. The language of an answer is graphrt's to say (the person's own words
+//! decide it), so the call clears that one setting; everything else of their setup stays.
 //!
 //! Output (`stream-json`): one JSON event per line. Answer text comes from
 //! `stream_event` `text_delta`s (with `--include-partial-messages`) or else from
@@ -57,6 +63,11 @@ const CLAUDE_OPTIONAL_FLAGS: &[&str] = &[
     "--safe-mode",
 ];
 
+/// Loads more settings for one call; they win over the person's settings files.
+const SETTINGS_FLAG: &str = "--settings";
+/// Clears the person's "always answer in this language" setting for the call (see the module docs).
+const NO_FIXED_LANGUAGE: &str = r#"{"language":""}"#;
+
 /// Aliases every Claude Code version since 1.0 understands.
 const CLAUDE_BASE_ALIASES: [&str; 3] = ["sonnet", "opus", "haiku"];
 
@@ -93,6 +104,9 @@ impl CliAdapter for ClaudeCodeAdapter {
         args.extend(
             CLAUDE_OPTIONAL_FLAGS.iter().filter(|flag| detection.supports(flag)).map(|flag| (*flag).to_owned()),
         );
+        if detection.supports(SETTINGS_FLAG) {
+            args.extend([SETTINGS_FLAG.to_owned(), NO_FIXED_LANGUAGE.to_owned()]);
+        }
         if let Some(model) = explicit_model(model) {
             args.extend(["--model".to_owned(), model.to_owned()]);
         }

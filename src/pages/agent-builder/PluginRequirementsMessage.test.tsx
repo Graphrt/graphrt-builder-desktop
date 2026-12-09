@@ -50,6 +50,13 @@ describe('plugin setup message in the build chat', () => {
 
     const whatsAppWebCard = screen.getByRole('article', { name: 'WhatsApp Web' })
     expect(within(whatsAppWebCard).getByRole('note', { name: 'Warning about WhatsApp Web' })).toHaveTextContent(/against the WhatsApp Terms of Service/)
+    // An experimental plugin is offered, with its badges and its risk said before the install button.
+    expect(whatsAppWebCard).toHaveTextContent('Experimental')
+    expect(whatsAppWebCard).toHaveTextContent('Desktop only')
+    expect(whatsAppWebCard).toHaveTextContent('Experimental: not fully tested and may stop working. Terms-of-service risk: High.')
+    expect(whatsAppWebCard).toHaveTextContent('Runs only in the desktop app, on your own computer.')
+    expect(whatsAppApiCard).not.toHaveTextContent('Experimental')
+    expect(whatsAppApiCard).not.toHaveTextContent('Desktop only')
     expect(within(whatsAppWebCard).getByRole('list', { name: 'What WhatsApp Web asks for' })).toHaveTextContent('Opens web pages in a browser (Chromium)')
     expect(within(whatsAppWebCard).getByRole('button', { name: 'Install & trust WhatsApp Web' })).toBeInTheDocument()
     expect(within(whatsAppWebCard).getByRole('button', { name: 'Download browser' })).toBeInTheDocument()

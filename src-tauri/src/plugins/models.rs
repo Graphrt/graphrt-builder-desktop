@@ -210,6 +210,13 @@ pub struct CatalogPlugin {
     /// Terms-of-service risk of using the plugin: `none`, `low`, `medium` or `high` (newer catalogs only).
     #[serde(default)]
     pub tos_risk: Option<String>,
+    /// One sentence on why the plugin has its `status` ("only get_status ran live, no real send").
+    #[serde(default, deserialize_with = "string_or_none")]
+    pub status_reason: Option<String>,
+    /// One or two sentences on the terms-of-service risk, written for people (newer catalogs
+    /// only; `risk::of_entry` falls back to `status_reason`).
+    #[serde(default, deserialize_with = "string_or_none")]
+    pub tos_notes: Option<String>,
     /// How many operations (node kinds) the plugin offers.
     #[serde(default)]
     pub operations_count: Option<u32>,
