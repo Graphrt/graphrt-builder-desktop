@@ -733,3 +733,15 @@ fn a_checklist_cut_at_the_output_limit_keeps_its_whole_items() {
     assert!(checklist::parse(r#"{"items": [{"id": "c1", "te"#, 10).is_none());
     assert!(config::config().max_reply_tokens >= 4000);
 }
+
+/// The checklist reply of round 31's p1 as the log kept it (its first 300 characters: the reply stopped at the output
+/// limit inside an item, and the log cut it again). Its one whole item is kept, with the app's own item first.
+#[test]
+fn the_cut_checklist_of_round_31_p1_keeps_its_whole_item() {
+    let recorded = include_str!("fixtures/round31-p1-checklist-cut.txt");
+    let parsed = checklist::parse(recorded, 10).expect("the whole item is kept").with_app_items(true, true);
+    let ids: Vec<&str> = parsed.items.iter().map(|item| item.id.as_str()).collect();
+    assert_eq!(ids, [checklist::RUN_ITEM_ID, "c1"]);
+    assert_eq!(parsed.items[1].text, "Total Email + WA sama dengan total CRM, dan hasil pengecekannya tercatat");
+    assert!(parsed.items[1].required);
+}
