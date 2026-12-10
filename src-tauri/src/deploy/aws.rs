@@ -201,7 +201,7 @@ pub fn read_identity_answer(status: u16, body: &str) -> AppResult<Caller> {
 /// # Errors
 /// `InvalidInput` when AWS refuses the keys; `Internal` when AWS cannot be reached.
 pub async fn check_keys_online(keys: &AwsKeys) -> AppResult<Caller> {
-    let _already_installed = rustls::crypto::ring::default_provider().install_default();
+    crate::plugins::download::install_crypto_provider();
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(REQUEST_TIMEOUT)

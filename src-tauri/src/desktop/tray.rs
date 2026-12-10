@@ -102,8 +102,9 @@ impl TrayStatus {
 pub fn create_tray(app_handle: &AppHandle, show_in_menu_bar: bool) -> tauri::Result<()> {
     let menu = build_menu(app_handle, &current_status(app_handle), current_strings(app_handle))?;
     let tray = TrayIconBuilder::with_id(TRAY_ID)
-        .icon(Image::from_bytes(TRAY_ICON_PNG)?)
-        .icon_as_template(cfg!(target_os = "macos"))
+        // A template image on macOS (recoloured for the light and dark menu bar), the plain
+        // icon on Linux and Windows.
+        .icon_templated(Image::from_bytes(TRAY_ICON_PNG)?)
         .tooltip("graphrt")
         .menu(&menu)
         .show_menu_on_left_click(true)

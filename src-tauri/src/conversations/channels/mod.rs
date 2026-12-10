@@ -98,7 +98,7 @@ pub fn delivery_failure(error: &ChannelError) -> DeliveryFailure {
 /// # Errors
 /// `Internal` when the client cannot be built.
 pub fn channel_http_client() -> crate::error::AppResult<reqwest::Client> {
-    let _already_installed = rustls::crypto::ring::default_provider().install_default();
+    crate::plugins::download::install_crypto_provider();
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("graphrt-desktop/", env!("CARGO_PKG_VERSION")))

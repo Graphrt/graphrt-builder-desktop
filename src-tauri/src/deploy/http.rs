@@ -114,7 +114,7 @@ impl ReqwestDeployHttp {
     /// # Errors
     /// `Internal` when the client cannot be built.
     pub fn new() -> AppResult<Self> {
-        let _already_installed = rustls::crypto::ring::default_provider().install_default();
+        crate::plugins::download::install_crypto_provider();
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(REQUEST_TIMEOUT)

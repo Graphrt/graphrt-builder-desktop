@@ -823,7 +823,7 @@ mod tests {
         let listener = CallbackListener::bind(None).await.expect("bound");
         let callback = format!("{}?code=the-code&state=st", listener.redirect_uri());
         // reqwest without a provider of its own needs one (other tests may not have run first).
-        let _already_installed = rustls::crypto::ring::default_provider().install_default();
+        crate::plugins::download::install_crypto_provider();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(50)).await;
             let _ignored = reqwest::get(callback).await;

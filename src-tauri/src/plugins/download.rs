@@ -481,10 +481,15 @@ pub fn describe_error(error: &(dyn std::error::Error + 'static)) -> String {
 }
 
 /// Uses the `ring` rustls backend, like graphrt-http. Installing fails
-/// harmlessly when the process already chose one.
+/// harmlessly when the process already chose one. Every HTTP client of the app calls this
+/// one function, so the backend is chosen in a single place.
 pub(crate) fn install_crypto_provider() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
+        // rustls 0.23.48 marks the ring provider deprecated because it has no post-quantum
+        // key exchange. The graphrt crates install the same provider and a process can
+        // hold only one, so the app stays on ring until graphrt moves to aws-lc-rs.
+        #[allow(deprecated)]
         let _already_installed = rustls::crypto::ring::default_provider().install_default();
     });
 }

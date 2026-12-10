@@ -59,7 +59,7 @@ pub fn provider_setup(provider: OAuthProvider) -> ProviderSetup {
 }
 
 fn http_client() -> AppResult<reqwest::Client> {
-    let _already_installed = rustls::crypto::ring::default_provider().install_default();
+    crate::plugins::download::install_crypto_provider();
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(REQUEST_TIMEOUT)
