@@ -12,7 +12,7 @@
 //! `AZURE_OPENAI_API_KEY` and, when set, `AZURE_OPENAI_API_VERSION` (graphrt#219), copied as
 //! deploy secrets (`deploy::plan`).
 
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 use std::time::Duration;
 
 use graphrt_llm::openai::{OpenAiConfig, OpenAiModel};
@@ -322,10 +322,7 @@ pub async fn check(settings: &AzureOpenAiSettings, api_key: &str) -> AzureCheck 
 }
 
 fn http_client() -> AppResult<reqwest::Client> {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        let _already_installed = rustls::crypto::ring::default_provider().install_default();
-    });
+    crate::plugins::download::install_crypto_provider();
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(8))
         .timeout(CHECK_TIMEOUT)

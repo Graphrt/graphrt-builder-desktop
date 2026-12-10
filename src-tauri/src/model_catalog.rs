@@ -18,7 +18,7 @@
 //! fall back to the recommended model.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::future::BoxFuture;
@@ -383,10 +383,7 @@ struct HttpModelListFetcher {
 
 impl HttpModelListFetcher {
     fn new() -> AppResult<Self> {
-        static ONCE: Once = Once::new();
-        ONCE.call_once(|| {
-            let _already_installed = rustls::crypto::ring::default_provider().install_default();
-        });
+        crate::plugins::download::install_crypto_provider();
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(5))
             .redirect(reqwest::redirect::Policy::limited(3))
