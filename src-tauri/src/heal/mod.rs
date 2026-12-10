@@ -176,7 +176,7 @@ impl ReplayVerifier<'_> {
     pub async fn observe(&self, workflow: &str, case: &Case) -> AppResult<Observation> {
         let session = self.store.begin_replay(&case.run_id, self.secrets.clone())?;
         let plan = RecordingPlan::new(session).running_for_real(&RUN_FOR_REAL);
-        self.runs.observe_flow(self.agent, workflow, case.inputs.clone(), &plan).await
+        self.runs.observe_flow(self.agent, workflow, case.inputs.clone(), case.files_chosen, &plan).await
     }
 }
 

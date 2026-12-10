@@ -221,6 +221,8 @@ pub struct Trial<'a> {
     pub flow_yaml: &'a str,
     pub run_id: &'a str,
     pub inputs: Value,
+    /// The paths of its file inputs are files the user chose (see `engine::files_were_chosen`).
+    pub files_chosen: bool,
     pub secrets: Vec<String>,
 }
 
@@ -261,7 +263,16 @@ pub async fn try_models(trial: Trial<'_>, models: &[String]) -> AppResult<Saving
         let copy = scratch.file(index);
         let outcome = match trial.store.begin_trial(trial.run_id, &copy, trial.secrets.clone()) {
             Ok(session) => {
-                trial.runs.observe_flow(trial.agent, &flow, trial.inputs.clone(), &RecordingPlan::new(session)).await
+                trial
+                    .runs
+                    .observe_flow(
+                        trial.agent,
+                        &flow,
+                        trial.inputs.clone(),
+                        trial.files_chosen,
+                        &RecordingPlan::new(session),
+                    )
+                    .await
             }
             Err(error) => Err(error),
         };
