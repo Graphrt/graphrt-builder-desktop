@@ -149,7 +149,11 @@ fn keep_hashed_columns_once(fields: &mut serde_json::Map<String, serde_json::Val
 /// The problems of plugin step fields by the catalog's schemas, one per step; empty when
 /// there are none (or the document cannot be read: compiling reports that).
 pub(super) fn config_problems(flow_yaml: &str) -> Vec<String> {
-    let Ok(workflow) = Workflow::parse(flow_yaml) else { return Vec::new() };
+    // A deck map written in the document (an object, a list, a text that holds one) is a file at the run, and the deck
+    // check judges it with the shape of a right one (`deck_map::map_problem`). The schema says `map` is a text: it said
+    // "config field `map` must be of type string" to a model that wrote the map as a list, seven times in a row (round 30).
+    let flow = crate::deck_map::with_placeholder_paths(flow_yaml);
+    let Ok(workflow) = Workflow::parse(&flow) else { return Vec::new() };
     workflow
         .graph
         .nodes
@@ -620,5 +624,31 @@ graph:
 
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(wrong.len(), 1, "a map that is neither a path nor an object is still refused: {wrong:?}");
+    }
+}
+
+#[cfg(test)]
+mod map_tests {
+    use super::*;
+
+    /// Round 30's p1: seven repair rounds on "config field `map` must be of type string", the model writing the map as a
+    /// list each time. The config check does not judge a map written in the document (the deck check does, with the shape
+    /// of a right one).
+    #[tokio::test]
+    async fn a_deck_map_written_in_the_document_is_not_a_config_problem() {
+        // The catalog is the process's: one test at a time holds it.
+        let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+        let flow = |map: &str| {
+            format!(
+                "version: \"1\"\nname: t\ngraph:\n  nodes:\n    - {{ id: start, type: start }}\n    - id: fill\n      type: pptx-template.fill\n      template: uploads/a.pptx\n      map: {map}\n  edges: []\n"
+            )
+        };
+        crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(crate::plugins::tests::report_catalog())));
+        for written in
+            ["[{ find: { title: A }, boxes: { Month: x } }]", "{ version: 1, slides: [] }", "|\n        - find: x"]
+        {
+            assert!(config_problems(&flow(written)).is_empty(), "{written}: {:?}", config_problems(&flow(written)));
+        }
+        crate::plugins::active::publish_catalog(None);
     }
 }
