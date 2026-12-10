@@ -12,6 +12,7 @@ import { PassageMatch, SearchFieldIcon } from './knowledge/PassageMatch'
 import { knowledgeDropAccept } from './knowledge/knowledgeDrop'
 import { useSourcePicker } from './knowledge/useSourcePicker'
 import { UploadProgressNotice } from '@/components/fileDrop/UploadProgressNotice'
+import { getHost } from '@/host'
 import { toError } from '@/lib/errors'
 import { messages, useT } from '@/i18n'
 
@@ -149,7 +150,7 @@ export function KnowledgePage() {
           <CapabilitiesTabs active="knowledge" />
           <PageTitleBlock
             title={t.title}
-            subtitle={t.subtitle}
+            subtitle={getHost().kind === 'web' ? t.subtitleStudio : t.subtitle}
             actions={
               <Button onClick={() => setIsDialogOpen(true)}>
                 <Icon name="plus" size={14} />
