@@ -9,6 +9,12 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+The app and Put it online run graphrt 0.15.0.
+
+### Fixed
+
+- **Taking an agent offline on AWS works again with the new tools**: graphrt 0.14.0 looked for the schedules of the agent in a group that is not its own and stopped. 0.15.0 fixes it (graphrt#355).
+
 ## [0.4.9] - 2026-12-10
 
 Put it online runs graphrt 0.14.0. The app itself runs graphrt main after 0.14.0, for the Wait step (`delay`, graphrt#353).
