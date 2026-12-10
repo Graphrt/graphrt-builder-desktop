@@ -52,9 +52,9 @@ fn the_narrative_is_asked_for_the_lines_and_the_map_writes_them_on_the_slide() {
         .expect("the rule of the summary slide");
     assert_eq!(rule["match"]["contains"], "Aurora Run ID:");
     assert_eq!(rule["shapes"][0]["find"]["starts_with"], "Aurora Run ID:");
-    assert_eq!(rule["shapes"][0]["text"], "{{summary_lines}}");
+    assert_eq!(rule["shapes"][0]["text"], "{{deck_summary_lines}}");
     assert_eq!(rule["shapes"][1]["find"]["starts_with"], "Shift budget to");
-    assert!(fill["values"]["summary_lines"].as_str().unwrap().contains("structured_output.summary_lines"));
+    assert!(fill["values"]["deck_summary_lines"].as_str().unwrap().contains("structured_output.summary_lines"));
     let narrative = nodes.iter().find(|node| node["type"] == "llm" && node.get("grounding").is_some()).unwrap();
     assert_eq!(narrative["structured_output"]["schema"]["properties"]["closing_advice"]["type"], "string");
     let prompt = narrative["prompt_template"].to_string();
@@ -71,4 +71,38 @@ fn a_deck_without_such_a_slide_or_a_map_that_is_not_ours_is_left_alone() {
     deck[0].deck_facts.as_mut().unwrap().slides.retain(|slide| slide.number != 18);
     let with_map = add_narrative_map(P2.to_owned(), &files(), Language::English);
     assert_eq!(add_summary_rules(with_map.clone(), &deck, Language::English), with_map);
+}
+
+/// Round 31 on main: the model's own value `summary_lines` held the list of countries and its own rule wrote the line of
+/// each market, so slide 18 came out with that list as JSON.
+#[test]
+fn the_models_value_and_rule_of_the_same_lines_do_not_reach_the_slide() {
+    let with_map = add_narrative_map(P2.to_owned(), &files(), Language::English);
+    let mut document: Json = serde_saphyr::from_str(&with_map).unwrap();
+    for node in document["graph"]["nodes"].as_array_mut().unwrap() {
+        if node["type"] == FILL {
+            node["values"]["summary_lines"] = json!("{{#write.structured_output.countries#}}");
+            node["map"]["slides"].as_array_mut().unwrap().push(json!({
+                "for_each": "summary_lines", "match": { "index": 18 },
+                "shapes": [{ "find": { "starts_with": "Aurora Run {{code}}:" }, "text": "Aurora Run {{code}}: {{headline}}" }]
+            }));
+        }
+    }
+    let made = add_summary_rules(serde_saphyr::to_string(&document).unwrap(), &files(), Language::English);
+    let document: Json = serde_saphyr::from_str(&made).unwrap();
+    let fill = document["graph"]["nodes"].as_array().unwrap().iter().find(|node| node["type"] == FILL).unwrap();
+    let slides = fill["map"]["slides"].to_string();
+    assert!(!slides.contains("{{headline}}"), "the model's rule of the lines is gone: {slides}");
+    assert!(slides.contains("{{deck_summary_lines}}"));
+    assert!(fill["values"]["deck_summary_lines"].as_str().unwrap().ends_with(".structured_output.summary_lines#}}"));
+    assert_eq!(add_summary_rules(made.clone(), &files(), Language::English), made, "once");
+}
+
+/// The box of the lines is replaced whole, so none of them is last month's for the check of stale texts.
+#[test]
+fn every_line_of_the_box_counts_as_written_for_the_stale_check() {
+    let made =
+        add_summary_rules(add_narrative_map(P2.to_owned(), &files(), Language::English), &files(), Language::English);
+    let problem = crate::agent_builder::deck_stale::stale_problem(&made, &files()).unwrap_or_default();
+    assert!(!problem.contains("slide 18"), "{problem}");
 }

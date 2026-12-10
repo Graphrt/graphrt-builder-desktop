@@ -110,3 +110,21 @@ fn the_sheet_of_the_campaigns_is_not_a_summary_sheet_that_counts_them() {
     files.remove(2);
     assert!(campaign_sheet(&files).is_none(), "{:?}", campaign_sheet(&files));
 }
+
+/// Round 30: the campaigns of Indonesia have no code in their name and the query left the market out.
+#[test]
+fn a_market_of_the_deck_with_no_campaign_entry_is_sent_back_by_the_trial() {
+    let outputs = |codes: &[&str]| {
+        let entries: Vec<Json> = codes.iter().map(|code| serde_json::json!({ "code": code })).collect();
+        std::collections::HashMap::from([(
+            "campaign_slides".to_owned(),
+            serde_json::json!({ "data": { "value": { "campaign_slides": entries } } }),
+        )])
+    };
+    let files = files();
+    let problem = coverage_problem(&outputs(&["PH", "MY", "sg", "VN"]), &files).unwrap();
+    assert!(problem.contains("no entry for ID") && problem.contains("campaign and a country column"), "{problem}");
+    assert_eq!(coverage_problem(&outputs(&["ID", "PH", "MY", "SG", "VN"]), &files), None);
+    assert_eq!(coverage_problem(&outputs(&[]), &files), None, "an empty report is said by its own checks");
+    assert_eq!(coverage_problem(&std::collections::HashMap::new(), &files), None);
+}

@@ -269,7 +269,8 @@ pub async fn write_sample_check(
     consent: bool,
 ) -> AppResult<crate::projects::sample_check::SampleWritten> {
     let db = state.db.clone();
-    run_blocking(move || crate::projects::sample_check::write(&db, &run_id, consent)).await
+    let recordings = state.recordings.clone();
+    run_blocking(move || crate::projects::sample_check::write(&db, &recordings, &run_id, consent)).await
 }
 
 /// Push to GitHub, status: whether this computer has a GitHub sign-in to push with, which

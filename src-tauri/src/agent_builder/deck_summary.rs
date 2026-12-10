@@ -13,7 +13,7 @@ use serde_json::{json, Value as Json};
 
 use super::deck_narrative_map::{family_of, narrative_items, Family};
 use super::deck_places::deck_of;
-use super::file_structure::{DeckFacts, ExampleFileInfo};
+use super::file_structure::{DeckFacts, ExampleFileInfo, SlideFacts};
 use super::language::Language;
 
 const FILL: &str = "pptx-template.fill";
@@ -24,6 +24,11 @@ const MARK_ID: &str = "SLIDE RINGKASAN";
 /// The names of the narrative's fields.
 pub(super) const LINES: &str = "summary_lines";
 pub(super) const CLOSING: &str = "closing_advice";
+/// The names of the values of the fill step the app's rule reads.
+const LINES_VALUE: &str = "deck_summary_lines";
+const CLOSING_VALUE: &str = "deck_closing_advice";
+/// The name of the app's rule of the map.
+const RULE: &str = "summary of the month";
 
 /// The summary slide of a deck: the lines for the markets, the line that starts the first one, and the closing sentence.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +38,8 @@ pub(super) struct SummarySlide {
     pub lines: Vec<String>,
     /// What the first line starts with (up to and including the code and its colon).
     pub start: String,
+    /// What every line starts with before its code (`Aurora Run `).
+    pub market_prefix: String,
     /// The sentence of advice, when the slide has one.
     pub closing: Option<String>,
 }
@@ -66,7 +73,10 @@ pub(super) fn summary_slide(deck: &DeckFacts, family: &Family) -> Option<Summary
             .rev()
             .find(|text| !lines.contains(text) && !text.starts_with('\u{a9}') && text.split_whitespace().count() >= 6)
             .cloned();
-        Some(SummarySlide { number: slide.number, lines: lines.into_iter().cloned().collect(), start, closing })
+        let code = family.codes.iter().find(|code| start.ends_with(&format!("{code}:")))?;
+        let market_prefix = start.strip_suffix(&format!("{code}:"))?.to_owned();
+        let lines = lines.into_iter().cloned().collect();
+        Some(SummarySlide { number: slide.number, lines, start, market_prefix, closing })
     })
 }
 
@@ -106,46 +116,92 @@ pub(super) fn add_summary_rules(flow_yaml: String, files: &[ExampleFileInfo], la
     }
     let mut changed = false;
     for (fill, narrative, slide) in plans {
-        let already = nodes
-            .iter()
-            .find(|node| node.get("id").and_then(Json::as_str) == Some(fill.as_str()))
-            .is_some_and(|step| step.to_string().contains("summary of the month"));
-        if already {
-            continue;
-        }
         if let Some(step) =
             nodes.iter_mut().find(|node| node.get("id").and_then(Json::as_str) == Some(narrative.as_str()))
         {
             changed |= ask_narrative(step, &slide, language);
         }
-        if let Some(step) = nodes.iter_mut().find(|node| node.get("id").and_then(Json::as_str) == Some(fill.as_str())) {
-            let reference = |field: &str| format!("{{{{#{narrative}.structured_output.{field}#}}}}");
-            if let Some(values) = step.get_mut("values").and_then(Json::as_object_mut) {
-                values.entry(LINES.to_owned()).or_insert_with(|| json!(reference(LINES)));
-                values.entry(CLOSING.to_owned()).or_insert_with(|| json!(reference(CLOSING)));
-            }
-            let mut shapes = vec![
-                json!({ "find": { "starts_with": slide.start }, "text": format!("{{{{{LINES}}}}}"), "required": false }),
-            ];
-            if let Some(closing) = &slide.closing {
-                let words: Vec<&str> = closing.split_whitespace().take(3).collect();
-                shapes.push(json!({ "find": { "starts_with": words.join(" ") }, "text": format!("{{{{{CLOSING}}}}}"), "required": false }));
-            }
-            if let Some(slides) = step.pointer_mut("/map/slides").and_then(Json::as_array_mut) {
-                slides.push(json!({
-                    "name": "summary of the month",
-                    "match": { "contains": slide.start },
-                    "required": false,
-                    "shapes": shapes,
-                }));
-                changed = true;
-            }
+        let Some(step) = nodes.iter_mut().find(|node| node.get("id").and_then(Json::as_str) == Some(fill.as_str()))
+        else {
+            continue;
+        };
+        let before = step.clone();
+        let reference = |field: &str| format!("{{{{#{narrative}.structured_output.{field}#}}}}");
+        // The app's values have names of their own: round 31's model gave the step a value called `summary_lines` that
+        // held the list of countries, and the slide came out as that list written as JSON.
+        if let Some(values) = step.get_mut("values").and_then(Json::as_object_mut) {
+            values.insert(LINES_VALUE.to_owned(), json!(reference(LINES)));
+            values.insert(CLOSING_VALUE.to_owned(), json!(reference(CLOSING)));
         }
+        let mut shapes = vec![
+            json!({ "find": { "starts_with": slide.start }, "text": format!("{{{{{LINES_VALUE}}}}}"), "required": false }),
+        ];
+        let mut written = vec![slide.market_prefix.clone()];
+        if let Some(closing) = &slide.closing {
+            let words: Vec<&str> = closing.split_whitespace().take(3).collect();
+            let start = words.join(" ");
+            shapes.push(json!({ "find": { "starts_with": start }, "text": format!("{{{{{CLOSING_VALUE}}}}}"), "required": false }));
+            written.push(start);
+        }
+        let rule = json!({
+            "name": RULE,
+            "match": { "contains": slide.start },
+            "required": false,
+            "shapes": shapes,
+        });
+        if let Some(slides) = step.pointer_mut("/map/slides").and_then(Json::as_array_mut) {
+            // The model's own rules for those lines go: two rules for one box write over each other.
+            without_rules_for(slides, &written, slide.number);
+            slides.retain(|existing| existing.get("name").and_then(Json::as_str) != Some(RULE));
+            slides.push(rule);
+        }
+        changed |= *step != before;
     }
     if !changed {
         return flow_yaml;
     }
     serde_saphyr::to_string(&Json::Object(document)).unwrap_or(flow_yaml)
+}
+
+/// The texts of `slide` the app's rule of the summary writes besides the one its `find` names: the plugin replaces the
+/// whole box, whose paragraphs are the lines of the markets (the box is found by the first line). Empty for another rule.
+pub(super) fn lines_of_the_box(rule: &Json, slide: &SlideFacts) -> Vec<usize> {
+    if rule.get("name").and_then(Json::as_str) != Some(RULE) {
+        return Vec::new();
+    }
+    let Some(start) = rule.pointer("/shapes/0/find/starts_with").and_then(Json::as_str) else { return Vec::new() };
+    // `Aurora Run ID:` is the first line; the others start with what comes before the code.
+    let Some((prefix, _)) = start.trim_end_matches(':').rsplit_once(' ') else { return Vec::new() };
+    let prefix = format!("{prefix} ");
+    slide
+        .texts
+        .iter()
+        .enumerate()
+        .filter(|(_, text)| text.starts_with(&prefix) && text.contains(':'))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// `slides` without the shapes of other rules that write a box starting with one of `written` (the lines of the markets,
+/// the closing sentence) on the summary slide, and without a rule left with nothing to write.
+fn without_rules_for(slides: &mut Vec<Json>, written: &[String], number: usize) {
+    slides.retain_mut(|slide| {
+        if slide.get("name").and_then(Json::as_str) == Some(RULE) {
+            return true;
+        }
+        // A rule of another slide (by number) is not this one.
+        if slide.pointer("/match/index").and_then(Json::as_u64).is_some_and(|index| index != number as u64) {
+            return true;
+        }
+        let Some(shapes) = slide.get_mut("shapes").and_then(Json::as_array_mut) else { return true };
+        let had = !shapes.is_empty();
+        shapes.retain(|shape| {
+            let Some(start) = shape.pointer("/find/starts_with").and_then(Json::as_str) else { return true };
+            !written.iter().any(|text| start.starts_with(text.as_str()))
+        });
+        !had || !shapes.is_empty()
+            || slide.get("tables").and_then(Json::as_array).is_some_and(|tables| !tables.is_empty())
+    });
 }
 
 /// The two fields in the schema of the narrative and the paragraph in its instruction. Whether it changed.

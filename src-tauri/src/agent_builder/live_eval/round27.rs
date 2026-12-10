@@ -158,6 +158,8 @@ async fn the_round_27_p2_agent_asks_the_campaign_question_whole_and_runs_to_a_de
         example_files: paths.clone(),
         ..Default::default()
     };
+    // Trials other tests left for the same files are not this build's.
+    let _ = crate::agent_builder::dry_run::take_records(&paths);
     let built = super::super::build_agent_with_model(&db, &builder, request, &|_| {}).await;
     for (n, request) in mock.requests().iter().enumerate().skip(1) {
         eprintln!(
@@ -281,6 +283,8 @@ async fn the_round_27_p1_agent_keeps_its_deck_map_as_a_map_and_runs_to_the_deck(
         example_files: paths.clone(),
         ..Default::default()
     };
+    // Trials other tests left for the same files are not this build's.
+    let _ = crate::agent_builder::dry_run::take_records(&paths);
     let built = super::super::build_agent_with_model(&db, &builder, request, &|_| {}).await;
     for (n, request) in mock.requests().iter().enumerate().skip(1) {
         eprintln!(
@@ -814,5 +818,55 @@ async fn a_deck_map_written_as_a_list_gets_the_shape_of_a_map_and_the_agent_runs
     let (outcome, _, texts) = run_to_the_deck(&rig, &data, &agent.flow_yaml, |_| {}).await;
     assert_eq!(outcome.status, "succeeded", "{:?} {:?}", outcome.error, outcome.questions);
     assert!(texts.iter().any(|text| text.contains("17.73%")), "{texts:?}");
+    crate::plugins::active::publish(None);
+}
+
+/// Round 30's p2: the campaigns of Indonesia are named `... AUR DF_...`, the query read the market from the name and left
+/// Indonesia out, so slide 4 kept last month's campaigns. The trial run sends the draft back naming the market, and the
+/// answer that reads the market from the transactions export (it has a `campaign` and a `Country` column) fills the slide.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_market_with_no_campaign_is_sent_back_and_the_join_with_the_transactions_fills_its_slide() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let Some((rig, data)) = rig().await else { return };
+    let paths: Vec<String> = FILES.iter().map(|name| data.join(name).display().to_string()).collect();
+    let mut joined: serde_json::Value = serde_saphyr::from_str(P2_ROUND30).unwrap();
+    for node in joined["graph"]["nodes"].as_array_mut().unwrap() {
+        if node["id"] == "campaign_slides" {
+            node["tables"]["tx"] = serde_json::json!({ "path": "uploads/{{#start.transactions#}}", "keep_columns": ["campaign", "Country", "ordertime", "DF", "brand"] });
+            node["params"] = serde_json::json!({ "month": "{{#start.month#}}", "brands": "{{#start.brands#}}" });
+            node["queries"][0]["sql"] = serde_json::json!(
+                "SELECT upper(m.market) AS code, c.\"Campaign\" AS name, c.\"Type\" AS topic, TRY_CAST(c.\"Total TRX\" AS DOUBLE) AS converted FROM camps c JOIN (SELECT campaign, any_value(\"Country\") AS market FROM tx WHERE strftime(TRY_CAST(ordertime AS DATE), '%Y-%m') = $month AND list_contains(string_split(replace($brands, ' ', ''), ','), DF) AND brand = 'Aurora Run' GROUP BY campaign) m ON m.campaign = c.\"Campaign\" WHERE TRY_CAST(c.\"Total TRX\" AS DOUBLE) IS NOT NULL"
+            );
+        }
+    }
+    let joined = serde_saphyr::to_string(&joined).unwrap();
+    let (mock, builder) = builder_replying(&[reply(P2_ROUND30), reply(&joined), reply(&joined)]);
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let request = super::super::BuildRequest {
+        description: "I want a monthly report on how our CRM channels performed.".into(),
+        kind: Some(AgentKind::Task),
+        example_files: paths,
+        ..Default::default()
+    };
+    let agent = super::super::build_agent_with_model(&db, &builder, request, &|_| {}).await.unwrap();
+    for (n, request) in mock.requests().iter().enumerate().skip(1) {
+        eprintln!(
+            "R31-CAMPAIGN-REPAIR {n}: {}",
+            request.messages.last().unwrap().text().chars().take(900).collect::<String>()
+        );
+    }
+    let sent_back = mock.requests()[1].messages.last().unwrap().text();
+    assert!(sent_back.contains("`campaign_slides` has no entry for ID"), "{sent_back}");
+    assert_eq!(mock.requests().len(), 2, "the joined query covers every market");
+    let (outcome, _, texts) = run_to_the_deck_with(&rig, &data, &agent.flow_yaml, |_| {}, false).await;
+    assert_eq!(outcome.status, "succeeded", "{:?}", outcome.error);
+    // The texts of every slide (the folder of the run is gone with it): slide 4 starts with the title of Indonesia.
+    let at = texts.iter().position(|text| text == "Concept Level - Aurora Run ID: CRM Campaigns").expect("slide 4");
+    let slide: Vec<&String> = texts[at + 1..].iter().take_while(|text| !text.starts_with("Concept Level - ")).collect();
+    assert!(
+        slide.iter().any(|text| text.starts_with("202610") && text.contains(" DF_")),
+        "slide 4 holds a campaign of Indonesia of this month: {slide:?}"
+    );
+    assert!(!slide.iter().any(|text| text.starts_with("20260926_WA_KRG")), "{slide:?}");
     crate::plugins::active::publish(None);
 }
