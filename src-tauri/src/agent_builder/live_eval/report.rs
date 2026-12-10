@@ -97,7 +97,7 @@ pub(super) fn data_dir() -> PathBuf {
     PathBuf::from(shellexpand_home(&raw))
 }
 
-fn shellexpand_home(raw: &str) -> String {
+pub(super) fn shellexpand_home(raw: &str) -> String {
     match (raw.strip_prefix("~/"), std::env::var("HOME")) {
         (Some(rest), Ok(home)) => format!("{home}/{rest}"),
         _ => raw.to_owned(),
@@ -296,7 +296,10 @@ pub(super) fn report_inputs(flow_yaml: &str, data: &Path) -> serde_json::Value {
     serde_json::Value::Object(inputs)
 }
 
-async fn plugin_service(app_data_dir: &Path, credentials: Arc<crate::credentials::CredentialStore>) -> PluginService {
+pub(super) async fn plugin_service(
+    app_data_dir: &Path,
+    credentials: Arc<crate::credentials::CredentialStore>,
+) -> Arc<PluginService> {
     let service = PluginService::new(PluginServiceConfig {
         app_data_dir: app_data_dir.to_path_buf(),
         catalog_url: crate::plugins::DEFAULT_CATALOG_URL.to_owned(),
@@ -306,16 +309,26 @@ async fn plugin_service(app_data_dir: &Path, credentials: Arc<crate::credentials
         downloader: Arc::new(HttpsDownloader::for_official_catalog().unwrap()),
         events: Arc::new(QuietSink),
     });
-    service.activate();
     // As the app does at start: drafts may then use catalog plugins that are not installed.
+    let service = start_like_the_app(service);
     service.catalog(true).await.expect("the plugin catalog");
+    service
+}
+
+/// What the app does with its plugin service when it starts (`lib.rs`): the installed plugins are active, and the service
+/// is the one the builder installs from. Round 27's harness left the second out, so the trial run of a build never found
+/// a service to install the plugins it lacked, and was skipped in every build of the round.
+pub(super) fn start_like_the_app(service: PluginService) -> Arc<PluginService> {
+    let service = Arc::new(service);
+    service.activate();
+    service.publish_search();
     service
 }
 
 /// Installs what the draft needs from the catalog, as the person's "Install" click does. With
 /// `GRAPHRT_REPORT_PLUGIN_DIRS=1` it also fills the folder settings of local-file plugins.
 /// The app data folder of this eval (plugins are installed below it).
-static APP_DATA: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+pub(super) static APP_DATA: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// Local testing only: the catalog's duckdb 0.1.0 ships without its native binding, so with
 /// `GRAPHRT_REPORT_DUCKDB_BINDINGS=<unpacked @duckdb/node-bindings-<platform> folder>` the eval
@@ -477,7 +490,7 @@ pub(super) async fn run_report(
     }
 }
 
-fn copy_dir(from: &Path, to: &Path) {
+pub(super) fn copy_dir(from: &Path, to: &Path) {
     let Ok(entries) = std::fs::read_dir(from) else { return };
     let _ = std::fs::create_dir_all(to);
     for entry in entries.flatten() {

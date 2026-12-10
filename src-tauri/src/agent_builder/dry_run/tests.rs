@@ -1,6 +1,7 @@
 use super::*;
 use crate::agent_builder::file_structure::ExampleFileInfo;
 use crate::agent_builder::language::Language::{English, Indonesian};
+use std::sync::Arc;
 
 /// A report draft: read a workbook, count with SQL, write with a model, fill a deck.
 const REPORT: &str = r#"
@@ -521,4 +522,158 @@ async fn the_full_trial_finds_a_rule_that_fails_when_it_runs() {
     let Outcome::Problem(problem) = split else { panic!("expected a problem, got {split:?}") };
     assert!(problem.contains("step `check`") && problem.contains("split"), "{problem}");
     assert!(matches!(fine, Outcome::Passed), "{fine:?}");
+}
+
+// ---------------------------------------------------------------------------------------
+// The plugins the trial lacks: installed by the app, or the person is told the agent was not tried
+// ---------------------------------------------------------------------------------------
+
+/// A stand-in for the app's installer that records the plugins it was asked for and answers `answer`.
+type Asked = Arc<std::sync::Mutex<Vec<Vec<String>>>>;
+
+fn installer_answering(
+    answer: Result<(), InstallFailure>,
+) -> (Asked, impl Fn(Vec<String>) -> futures::future::BoxFuture<'static, Result<(), InstallFailure>> + Send + Sync) {
+    let asked: Arc<std::sync::Mutex<Vec<Vec<String>>>> = Arc::default();
+    let seen = asked.clone();
+    (asked, move |names: Vec<String>| {
+        seen.lock().unwrap().push(names);
+        let answer = answer.clone();
+        Box::pin(async move { answer })
+    })
+}
+
+fn sample_workbook(dir: &tempfile::TempDir) -> Vec<String> {
+    let path = dir.path().join("sales-workbook.xlsx");
+    std::fs::write(&path, "x").unwrap();
+    vec![path.display().to_string()]
+}
+
+#[tokio::test]
+async fn when_the_plugins_cannot_be_installed_the_person_is_told_the_agent_was_not_tried_and_why() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish(None);
+    let db = Database::open_in_memory().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let paths = sample_workbook(&dir);
+    let _ = take_records(&paths);
+
+    for (failure, english, indonesian) in [
+        (InstallFailure::Unreachable, "no internet connection", "tidak ada koneksi internet"),
+        (InstallFailure::TimedOut, "took too long", "memakan waktu terlalu lama"),
+        (InstallFailure::Refused("the checksum did not match".into()), "the checksum did not match", "gagal dipasang"),
+        (InstallFailure::NotAllowed, "not installed yet", "belum terpasang"),
+    ] {
+        let (asked, installer) = installer_answering(Err(failure.clone()));
+        let outcome = check_with(REPORT, &[workbook()], Samples { db: &db, paths: &paths }, English, &installer).await;
+        let Outcome::Skipped(note) = outcome else { panic!("skipped, got {outcome:?}") };
+        // The install was tried for what the draft lacks, once.
+        let asked = asked.lock().unwrap().clone();
+        assert_eq!(asked.len(), 1, "{failure:?}");
+        assert!(asked[0].contains(&"duckdb".to_owned()) && asked[0].contains(&"excel-csv".to_owned()), "{asked:?}");
+        assert!(note.starts_with("I did not try the SQL steps on your example files:"), "{note}");
+        assert!(note.contains("the agent has not been trial-run"), "{note}");
+        assert!(note.contains(english), "{failure:?}: {note}");
+        let outcome =
+            check_with(REPORT, &[workbook()], Samples { db: &db, paths: &paths }, Indonesian, &installer).await;
+        let Outcome::Skipped(note) = outcome else { panic!("skipped, got {outcome:?}") };
+        assert!(note.starts_with("Saya belum mencoba langkah SQL"), "{note}");
+        assert!(note.contains("belum diuji jalan") && note.contains(indonesian), "{failure:?}: {note}");
+    }
+
+    // The report of the round reads that the trial was skipped, and why.
+    let records = take_records(&paths);
+    assert_eq!(records.len(), 8);
+    assert!(records.iter().all(|record| record.status == "skipped" && record.installed.is_empty()), "{records:?}");
+    assert!(records[0].reason.contains("no internet connection"), "{records:?}");
+}
+
+/// Round 27: the trial was skipped in every build because the harness had published no plugin service to install from.
+/// The harness starts its service as the app does (`lib.rs`), so the trial finds it.
+#[tokio::test]
+async fn the_harness_publishes_the_plugin_service_the_trial_installs_from() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish_search(None);
+    let rig = crate::plugins::tests::Fixture::new();
+    let service = crate::agent_builder::live_eval::start_like_the_app_for_tests(rig.service);
+    assert!(crate::plugins::active::current_search().is_some_and(|found| Arc::ptr_eq(&found, &service)));
+    crate::plugins::active::publish_search(None);
+    crate::plugins::active::publish(None);
+}
+
+/// The real installer of the app, with no internet: the plugin catalog does not answer, and the trial says so.
+#[tokio::test]
+async fn the_real_installer_reports_no_connection_and_no_service() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish_search(None);
+    assert_eq!(install_missing(vec!["duckdb".into()]).await, Err(InstallFailure::NoService));
+    assert_eq!(
+        install_missing(vec!["some-other-plugin".into()]).await,
+        Err(InstallFailure::NotAllowed),
+        "a plugin that is not on the list is never installed by the trial"
+    );
+    // A service whose catalog cannot be fetched (nothing is served to its downloader).
+    let rig = crate::plugins::tests::Fixture::new();
+    let service = crate::agent_builder::live_eval::start_like_the_app_for_tests(rig.service);
+    assert_eq!(install_missing(vec!["duckdb".into()]).await, Err(InstallFailure::Unreachable));
+    drop(service);
+    crate::plugins::active::publish_search(None);
+    crate::plugins::active::publish(None);
+}
+
+/// A plugin the trial lacks is installed and the trial then runs: the app's installer is asked for it, and the SQL is
+/// tried with the real DuckDB plugin. Needs the duckdb plugin on this computer and node; skipped elsewhere.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_plugin_is_installed_and_the_trial_then_runs() {
+    let (Some(folder), true) =
+        (installed_plugin("duckdb"), std::process::Command::new("node").arg("--version").output().is_ok())
+    else {
+        eprintln!("the duckdb plugin or node is not installed here: skipped");
+        return;
+    };
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish(None);
+    let rig = Arc::new(crate::plugins::tests::Fixture::new());
+    let data = tempfile::tempdir().unwrap();
+    let csv = data.path().join("raw-transactions.csv");
+    std::fs::write(
+        &csv,
+        "Country,DF,rfm,GMV,customer_email,telephone\nID,a,r1,10.5,x@example.test,+1-555-0100\nVN,b,r2,20,y@example.test,+1-555-0101\n",
+    )
+    .unwrap();
+    let paths = vec![csv.display().to_string()];
+    let files = [ExampleFileInfo { name: "raw-transactions.csv".into(), ..Default::default() }];
+    let db = Database::open_in_memory().unwrap();
+    let asked: Arc<std::sync::Mutex<Vec<Vec<String>>>> = Arc::default();
+    let (seen, installing) = (asked.clone(), rig.clone());
+    // What the install does: the plugin is there, trusted and active afterwards.
+    let installer = move |names: Vec<String>| {
+        seen.lock().unwrap().push(names);
+        let (rig, folder) = (installing.clone(), folder.clone());
+        Box::pin(async move {
+            rig.service
+                .link_project_plugin(&folder)
+                .await
+                .map_err(|error| InstallFailure::Refused(error.to_string()))?;
+            rig.service.activate();
+            Ok(())
+        }) as futures::future::BoxFuture<'static, Result<(), InstallFailure>>
+    };
+    let _ = take_records(&paths);
+    let flow = REAL_FLOW.replace("__SQL__", "SELECT per_country.Country, n FROM per_country");
+    let outcome = check_with(&flow, &files, Samples { db: &db, paths: &paths }, English, &installer).await;
+    let bad = REAL_FLOW
+        .replace("__SQL__", "SELECT DF, n FROM per_country JOIN per_segment ON per_country.DF = per_segment.DF");
+    let found = check_with(&bad, &files, Samples { db: &db, paths: &paths }, English, &installer).await;
+    crate::plugins::active::publish(None);
+
+    assert_eq!(outcome, Outcome::Passed);
+    assert!(matches!(found, Outcome::Problem(ref problem) if problem.contains("Ambiguous reference")), "{found:?}");
+    let asked = asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1, "the first trial installed, the second found the plugin there: {asked:?}");
+    assert_eq!(asked[0], vec!["duckdb".to_owned()]);
+    let records = take_records(&paths);
+    assert_eq!(records[0].status, "ran");
+    assert_eq!(records[0].installed, vec!["duckdb".to_owned()]);
+    assert_eq!(records[1].status, "found a problem");
 }

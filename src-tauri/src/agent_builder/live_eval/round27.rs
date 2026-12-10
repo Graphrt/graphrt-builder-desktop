@@ -155,6 +155,10 @@ async fn the_round_27_p2_agent_asks_the_campaign_question_whole_and_runs_to_a_de
         );
     }
     let agent = built.unwrap();
+    // The report of the round reads that the trial run ran on the example files (and what it installed first).
+    let trials = super::print_trials("round27 p2", &paths);
+    assert!(trials.iter().all(|trial| trial.status == "ran"), "the plugins are there, the trial runs: {trials:?}");
+    assert!(!trials.is_empty());
     let said =
         db.list_builder_messages(&agent.id).unwrap().last().and_then(|m| m.explanation.clone()).unwrap_or_default();
     // The question reaches the person with the sentences that ask (round 27: only the first sentence was left).
@@ -263,7 +267,7 @@ async fn the_round_27_p1_agent_keeps_its_deck_map_as_a_map_and_runs_to_the_deck(
     let request = super::super::BuildRequest {
         description: "Tiap tanggal 3 jam 9 pagi saya perlu report CRM bulanan buat brand Aurora Run di lima negara. Narasinya Bahasa Inggris, tanpa titik koma.".into(),
         kind: Some(AgentKind::Task),
-        example_files: paths,
+        example_files: paths.clone(),
         ..Default::default()
     };
     let built = super::super::build_agent_with_model(&db, &builder, request, &|_| {}).await;
@@ -274,6 +278,13 @@ async fn the_round_27_p1_agent_keeps_its_deck_map_as_a_map_and_runs_to_the_deck(
         );
     }
     let agent = built.unwrap();
+    let trials = super::print_trials("round27 p1", &paths);
+    // The trial ran, or the report says why it did not: p1 has a step of `text-compare`, which this rig does not have.
+    assert!(!trials.is_empty());
+    assert!(
+        trials.iter().all(|trial| trial.status == "ran" || trial.reason.contains("text-compare")),
+        "the plugins are there, the trial runs: {trials:?}"
+    );
     let document: serde_json::Value = serde_saphyr::from_str(&agent.flow_yaml).unwrap();
     let fill =
         document["graph"]["nodes"].as_array().unwrap().iter().find(|n| n["type"] == "pptx-template.fill").unwrap();
