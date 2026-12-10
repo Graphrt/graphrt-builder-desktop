@@ -112,17 +112,6 @@ fn slide_texts(deck: &str, slide: u32) -> Vec<String> {
     xml.split("<a:t>").skip(1).filter_map(|part| part.split("</a:t>").next()).map(str::to_owned).collect()
 }
 
-/// The CRM customers of each market in the dataset of the rounds (the facts the number check compares with).
-fn crm_customers(code: &str) -> u32 {
-    match code {
-        "ID" => 461,
-        "PH" => 178,
-        "MY" => 120,
-        "SG" => 90,
-        _ => 142,
-    }
-}
-
 /// What the narrative step answers: first the raw figures the facts hold, then, when it is asked again, the same
 /// entries as a report writes them. `codes` is the deck's code of each country.
 fn narrative(codes: &[&str], raw: bool) -> String {
@@ -149,7 +138,7 @@ fn narrative_of(codes: &[&str], raw: Option<bool>) -> String {
         "items": items,
         "countries": items,
         "segments": [{ "df_segment": "All", "segment": "All", "text": "Customers are steady." }],
-        "summary_lines": codes.iter().map(|code| format!("Aurora Run {code}: {} converted customers.", crm_customers(code))).collect::<Vec<_>>().join("\n"),
+        "summary_lines": codes.iter().map(|code| format!("Aurora Run {code}: CRM customers held steady.")).collect::<Vec<_>>().join("\n"),
         "closing_advice": "Shift budget to the campaigns with the best conversion and refresh the weakest one.",
     })
     .to_string()
@@ -745,9 +734,7 @@ async fn the_summary_slide_is_filled_from_the_narrative_and_the_map_has_no_parag
     );
     for code in ["ID", "MY", "VN"] {
         assert!(
-            texts
-                .iter()
-                .any(|text| *text == format!("Aurora Run {code}: {} converted customers.", crm_customers(code))),
+            texts.iter().any(|text| *text == format!("Aurora Run {code}: CRM customers held steady.")),
             "the summary slide holds the line of {code}: {texts:?}"
         );
     }
