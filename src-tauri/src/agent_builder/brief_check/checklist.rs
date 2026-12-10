@@ -87,10 +87,24 @@ pub(crate) fn json_in(reply: &str) -> Option<Json> {
     serde_json::from_str(trimmed.get(start..=end)?).ok()
 }
 
+/// The items a reply cut at the output limit wrote in full: the text up to the end of its last whole item, closed.
+fn complete_items_of(reply: &str) -> Option<Json> {
+    let start = reply.find('{')?;
+    let body = reply.get(start..)?;
+    body.match_indices('}')
+        .rev()
+        .take(MAX_SALVAGE_TRIES)
+        .find_map(|(at, _)| serde_json::from_str::<Json>(&format!("{}]}}", body.get(..=at)?)).ok())
+        .filter(|value| value.get("items").and_then(Json::as_array).is_some_and(|items| !items.is_empty()))
+}
+
+/// Most cut points tried when a reply was cut at the output limit.
+const MAX_SALVAGE_TRIES: usize = 60;
+
 /// The checklist in the model's reply, cut to `max_items`; an item with a check the app does not know, or one that
 /// lacks what its check needs, is judged instead. `None` when the reply holds no item.
 pub(crate) fn parse(reply: &str, max_items: usize) -> Option<Checklist> {
-    let value = json_in(reply)?;
+    let value = json_in(reply).or_else(|| complete_items_of(reply))?;
     let raw = value.get("items").and_then(Json::as_array)?;
     let mut items = Vec::new();
     for (index, raw_item) in raw.iter().enumerate() {

@@ -32,8 +32,9 @@ evidence_chars: 12000
 read_output_chars: 2500
 # How long the build waits for the person's yes to spend above the amount that asks, in seconds.
 ask_wait_seconds: 300
-# Longest output of the checklist and the judge calls, in tokens.
-max_reply_tokens: 1500
+# Longest output of the checklist and the judge calls, in tokens. Round 31's p1 (an Indonesian request of ten items)
+# needed more than 1,500: its checklist stopped at the limit and was lost.
+max_reply_tokens: 4000
 
 # Phrases that are words to the agent, not to the reader, and must not be in what it makes (`no_meta_text`).
 meta_phrases:
@@ -70,7 +71,7 @@ checklist_prompt: |-
   Rules:
   - At most {max_items} items. Each item is one thing the request asks for that a result either has or lacks:
     "every market in the data has a paragraph", "the Summary slide states this month's figures", "the email is in
-    Indonesian". Not style, not wording, not things nobody asked for.
+    Indonesian". Not style, not wording, not things nobody asked for. Keep each item under 20 words.
   - Mark an item `required: true` when the request says it outright; `false` when it is only implied.
   - Give each item a `check` from this list when one fits, otherwise `{"kind": "judge"}`:
   {check_kinds}

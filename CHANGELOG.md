@@ -28,6 +28,7 @@ The app and Put it online run graphrt 0.15.0.
 
 ### Fixed
 
+- **The checklist of a long request is no longer lost**: the check against the request asked the cheap model for at most 1,500 tokens, and the ten items of a long Indonesian request did not fit, so the reply was cut and no item was kept (round 31's p1). The limit is now 4,000, items are asked to stay under 20 words, and a reply that is cut anyway keeps the items it wrote in full.
 - **Taking an agent offline on AWS works again with the new tools**: graphrt 0.14.0 looked for the schedules of the agent in a group that is not its own and stopped. 0.15.0 fixes it (graphrt#355).
 
 ## [0.4.9] - 2026-12-10
