@@ -721,3 +721,15 @@ fn a_zero_money_amount_is_told_from_a_small_one() {
         assert!(!pattern.is_match(not_zero), "{not_zero}");
     }
 }
+
+/// Round 31's p1: the checklist reply stopped at the output limit in the middle of an item. The items written in full
+/// are kept.
+#[test]
+fn a_checklist_cut_at_the_output_limit_keeps_its_whole_items() {
+    let cut = r#"{"items": [{"id": "c1", "text": "Total Email + WA sama dengan total CRM", "required": true, "check": {"kind": "judge"}}, {"id": "c2", "text": "Negara yang datanya kosong dilaporkan", "required": true, "check": {"kind": "judge"}}, {"id": "c3", "text": "Narasi per negara dan per seg"#;
+    let parsed = checklist::parse(cut, 10).expect("the whole items are kept");
+    let ids: Vec<&str> = parsed.items.iter().map(|item| item.id.as_str()).collect();
+    assert_eq!(ids, ["c1", "c2"]);
+    assert!(checklist::parse(r#"{"items": [{"id": "c1", "te"#, 10).is_none());
+    assert!(config::config().max_reply_tokens >= 4000);
+}
