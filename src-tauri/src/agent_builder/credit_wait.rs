@@ -51,6 +51,7 @@ pub(super) async fn confirmed(
             detail: refusal.detail.clone(),
             confirm_token: refusal.confirm_token.clone(),
         }),
+        asks_first: None,
     });
     crate::graphrt_credit::wait_for_confirmation(wait).await
 }

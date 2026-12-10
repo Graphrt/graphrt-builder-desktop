@@ -384,12 +384,20 @@ pub(super) fn build_request(
         AgentKind::Chatbot => format!(
             "{request}\n\nA working chatbot to start from: keep its shape (one `answer` step per branch, each \
              reading the step right before it, and the hand-off steps exactly as written), and change the \
-             classes, facts and wording to this job:\n```yaml\n{}\n```",
+             classes, facts and wording to this job:\n```yaml\n{}\n```\n\n{CHATBOT_BRIEF_LINES}",
             EXAMPLE_CHATBOT.trim_end()
         ),
         AgentKind::Task | AgentKind::Chain | AgentKind::Team => request,
     }
 }
+
+/// What a chatbot's build adds to its `Brief:` lines: what its setup shows as what it should do and its tone
+/// (`chatbot_setup::StartingPersona`), so the setup never opens on the raw request (item 367).
+const CHATBOT_BRIEF_LINES: &str = "Never make up a business name, products, prices or facts the request does not \
+give: name the agent after what it answers when no business is named. Under `Brief:` also write \
+`- job: <two to four sentences, in the person's language, addressed to the chatbot: whose customers it answers \
+and about what, and what it does when it does not know; only from the request>` and `- tone: <Friendly, casual \
+Indonesian or Formal>`.";
 
 /// How each kind of agent is usually shaped.
 fn kind_guidance(kind: AgentKind) -> &'static str {

@@ -1,0 +1,171 @@
+# A request too thin to build from ("Buatkan saya chatbot", "make me an agent") is asked about before anything is
+# drafted (`vague_request.rs`). A request is thin when fewer than `min_job_words` of its words say something about
+# the job: the words below say nothing about it (asking, who asks, articles, the kind of agent). One letter says
+# nothing either ("bakery's" is "bakery" and "s").
+#
+# A chatbot needs more than a task: "Summarize my notes" is a job, "chatbot toko kue" leaves what it answers and
+# where its answers come from to a guess.
+#
+# Words are lowercase and match whole words. Edit this file to change what counts as saying nothing, and the
+# questions each kind of agent is asked, no code needed.
+min_job_words:
+  chatbot: 3
+  default: 2
+
+says_nothing:
+  # Asking for an agent (English)
+  - make
+  - create
+  - build
+  - set
+  - up
+  - setup
+  - give
+  - need
+  - want
+  - would
+  - like
+  - please
+  - can
+  - could
+  - you
+  - help
+  - new
+  - simple
+  - basic
+  - just
+  - some
+  - something
+  - thing
+  - one
+  - me
+  - my
+  - i
+  - we
+  - us
+  - our
+  - a
+  - an
+  - the
+  - for
+  - to
+  - of
+  - with
+  - that
+  - this
+  - it
+  - and
+  - or
+  - is
+  - be
+  - do
+  - does
+  - should
+  - will
+  - hi
+  - hello
+  - hey
+  - thanks
+  - thank
+  # Asking for an agent (Indonesian)
+  - buat
+  - buatkan
+  - bikin
+  - bikinkan
+  - buatin
+  - bikinin
+  - membuat
+  - dibuatkan
+  - tolong
+  - mohon
+  - minta
+  - ingin
+  - mau
+  - pengen
+  - pingin
+  - butuh
+  - perlu
+  - bisa
+  - bantu
+  - bantuin
+  - coba
+  - baru
+  - sederhana
+  - simpel
+  - saja
+  - aja
+  - dong
+  - ya
+  - yah
+  - deh
+  - sih
+  - nih
+  - kak
+  - min
+  - halo
+  - hai
+  - terima
+  - kasih
+  - saya
+  - aku
+  - gue
+  - gw
+  - kami
+  - kita
+  - ku
+  - sebuah
+  - satu
+  - suatu
+  - yang
+  - untuk
+  - dengan
+  - dan
+  - atau
+  - itu
+  - ini
+  - apa
+  # The kind of agent: says which form, not which job
+  - agent
+  - agents
+  - agen
+  - ai
+  - bot
+  - bots
+  - chatbot
+  - chatbots
+  - chat
+  - assistant
+  - asisten
+  - workflow
+  - automation
+  - otomatisasi
+  - otomasi
+  - team
+  - tim
+  - chain
+  - rantai
+  - tool
+  - app
+  - aplikasi
+
+# What each kind is asked. `default` is for every kind not listed. Each entry has the English (`en`) and the
+# Indonesian (`id`) question; the person's language picks one.
+questions:
+  chatbot:
+    - en: "What is your business, and what do you sell or offer? (its name, and the products or services)"
+      id: "Usaha kamu apa, dan apa yang dijual atau ditawarkan? (nama usahanya, dan produk atau layanannya)"
+    - en: "What should the chatbot answer about? (for example prices, opening hours, orders, delivery, complaints)"
+      id: "Chatbot-nya menjawab soal apa saja? (misalnya harga, jam buka, pemesanan, pengiriman, keluhan)"
+    - en: "Where do the answers come from? (a file such as a PDF or Excel price list or menu, a website, or a text you write)"
+      id: "Jawabannya diambil dari mana? (file seperti PDF atau Excel daftar harga atau menu, website, atau teks yang kamu tulis)"
+    - en: "Where do your customers chat with it? (WhatsApp, Telegram, a chat bubble on your website, Slack, Microsoft Teams)"
+      id: "Pelanggan chat lewat mana? (WhatsApp, Telegram, chat di website, Slack, Microsoft Teams)"
+  default:
+    - en: "What should the agent do, from start to finish? (for example: read the new orders, total them, send me a summary)"
+      id: "Agennya harus mengerjakan apa, dari awal sampai selesai? (misalnya: baca pesanan baru, hitung totalnya, kirim ringkasan ke saya)"
+    - en: "Where does its data come from? (a file, email, a spreadsheet, a website, an API or another service)"
+      id: "Datanya diambil dari mana? (file, email, spreadsheet, website, API, atau layanan lain)"
+    - en: "What should the result be, and where should it go? (a file, a message on WhatsApp, Telegram or Slack, an email)"
+      id: "Hasilnya berupa apa, dan dikirim ke mana? (file, pesan WhatsApp, Telegram atau Slack, email)"
+    - en: "When does it run? (when you start it, or on a schedule such as every morning at 8)"
+      id: "Kapan agennya jalan? (saat kamu jalankan, atau terjadwal, misalnya tiap pagi jam 8)"

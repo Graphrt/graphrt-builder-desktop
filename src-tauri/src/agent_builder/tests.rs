@@ -1511,7 +1511,8 @@ async fn a_draft_calling_an_agent_that_does_not_exist_is_repaired() {
     let invented = fenced_reply("Slides", &tool_step_draft("agents", "your_powerpoint_generation_agent"));
     let (mock, builder) = mock_builder(&[invented, fenced_reply("Quick answers", SIMPLE_ANSWER)]);
 
-    let agent = build_agent_with_model(&db, &builder, request("Make slides", None), &|_| {}).await.unwrap();
+    let agent =
+        build_agent_with_model(&db, &builder, request("Make slides of our sales", None), &|_| {}).await.unwrap();
 
     assert_eq!(agent.name, "Quick Answers");
     let requests = mock.requests();

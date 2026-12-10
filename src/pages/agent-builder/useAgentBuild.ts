@@ -26,6 +26,8 @@ export interface AgentBuildState {
   explanations: Partial<Record<BuildStage, string>>
   builtAgent: Agent | null
   buildError: Error | null
+  /** The build asked a question before making any step: the agent's chat holds it, so the chat opens next. */
+  asksFirst: boolean
 }
 
 const initialBuildState: AgentBuildState = {
@@ -36,6 +38,7 @@ const initialBuildState: AgentBuildState = {
   explanations: {},
   builtAgent: null,
   buildError: null,
+  asksFirst: false,
 }
 
 /**
@@ -51,6 +54,7 @@ export function applyBuildProgress(buildState: AgentBuildState, progress: BuildP
     ...buildState,
     runningItemIndex: Math.max(buildState.runningItemIndex, stageIndex),
     stageMessages: { ...buildState.stageMessages, [progress.stage]: progress.message },
+    asksFirst: buildState.asksFirst || progress.asksFirst === true,
   }
   if (!progress.draft) return nextState
   return {

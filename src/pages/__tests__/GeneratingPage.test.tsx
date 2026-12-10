@@ -32,6 +32,7 @@ function renderGeneratingPage(locationState: unknown = buildRequestState) {
       <Routes>
         <Route path={routePaths.generating} element={<GeneratingPage />} />
         <Route path={agentPath('builder', 'maps-leads')} element={<BuilderStandIn />} />
+        <Route path={agentPath('builder', 'waiting-bot')} element={<BuilderStandIn />} />
         <Route path={routePaths.chatbotSetup} element={<ChatbotSetupStandIn />} />
         <Route path={connectionsTabPath('models')} element={<p>Connections screen</p>} />
         <Route path={routePaths.newAgent} element={<p>New agent screen</p>} />
@@ -167,6 +168,21 @@ describe('GeneratingPage', () => {
     await advanceBy(0)
     await advanceBy(openBuilderDelayMs)
     expect(screen.getByText('Chatbot setup of fresh-bot')).toBeInTheDocument()
+  })
+
+  it('opens the chat, not the setup or a test run, when the build asked a question before making any step', async () => {
+    const waitingChatbot = { ...readStoredAgent(sampleBuiltChatbotId), id: 'waiting-bot', name: 'Chatbot baru' }
+    vi.spyOn(sampleBuilderBackend, 'buildAgent').mockImplementation(async (_request, onProgress) => {
+      onProgress({ stage: 'done', message: 'Ada pertanyaan sebelum agennya dibuat', asksFirst: true })
+      return waitingChatbot
+    })
+    setSampleAgentPluginNeeds('waiting-bot', [])
+    renderGeneratingPage({ buildRequest: { description: 'Buatkan saya chatbot', kind: 'chatbot' } })
+    await advanceBy(0)
+    expect(screen.getByText('A question before the agent is built. Opening the chat')).toBeInTheDocument()
+    await advanceBy(openBuilderDelayMs)
+    expect(screen.queryByText(/Chatbot setup of/)).not.toBeInTheDocument()
+    expect(screen.getByText('Builder screen')).toBeInTheDocument()
   })
 
   it('holds on the plugin cards in the chat while plugins are not ready, until the user continues', async () => {
