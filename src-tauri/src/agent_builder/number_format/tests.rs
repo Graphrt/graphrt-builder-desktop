@@ -103,3 +103,17 @@ fn the_checks_find_raw_figures_and_leave_written_ones() {
         assert!(!hits("raw_ratio", good) && !hits("raw_number", good), "{good}");
     }
 }
+
+#[test]
+fn a_step_that_is_revised_gets_the_time_of_every_round() {
+    let flow = add_number_format(STEP.to_owned(), Language::English);
+    let document: Json = serde_saphyr::from_str(&flow).unwrap();
+    let write = step(&document, "write");
+    // max_rounds 2: the answer and two revisions, each with the time of one call.
+    assert_eq!(write["timeout_ms"], timeout_for(2, CALL_MS));
+    assert_eq!(write["timeout_ms"], 360_000);
+    // A limit the step has is the author's.
+    let own = STEP.replace("      grounding:", "      timeout_ms: 90000\n      grounding:");
+    let kept: Json = serde_saphyr::from_str(&add_number_format(own, Language::English)).unwrap();
+    assert_eq!(step(&kept, "write")["timeout_ms"], 90_000);
+}

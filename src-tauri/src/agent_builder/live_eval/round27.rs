@@ -339,3 +339,105 @@ fn the_test_form_keeps_the_default_of_a_text_input() {
     assert_eq!(inputs["countries"], "id,ph,my,sg,vn");
     assert_eq!(inputs["month"], "2026-10", "an input with no default is filled from its label");
 }
+
+/// A model that takes `delay` for each call and answers from a script.
+#[derive(Debug)]
+struct SlowModel {
+    inner: MockModel,
+    delay: std::time::Duration,
+}
+
+impl graphrt_llm::ChatModel for SlowModel {
+    fn chat(
+        &self,
+        request: graphrt_llm::ChatRequest,
+    ) -> futures::future::BoxFuture<'_, Result<graphrt_llm::ChatStream, graphrt_llm::LlmError>> {
+        let delay = self.delay;
+        let inner = self.inner.chat(request);
+        Box::pin(async move {
+            tokio::time::sleep(delay).await;
+            inner.await
+        })
+    }
+}
+
+/// Round 29's p1: the narrative step was asked again for the figures it wrote raw, each call took its time, and the
+/// 120 seconds of the node did not fit three of them ("node timed out after 120000 ms" at the step before the deck).
+/// The same run on a small scale: three calls of 400 ms in a step that is given a call's time (500 ms) stops, and in a
+/// step that is given the time of every round (the app's rule, `timeout_for`) goes through.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_asked_again_for_its_figures_gets_the_time_of_every_round() {
+    let flow = |timeout_ms: u64| {
+        format!(
+            r#"version: "1"
+name: slow
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables: []
+    - id: write
+      type: llm
+      timeout_ms: {timeout_ms}
+      model: {{ provider: openai, name: gpt-4o-mini }}
+      prompt_template:
+        - {{ role: user, text: "Write one sentence about the share of CRM." }}
+      revise:
+        max_rounds: 2
+        checks:
+          forbid:
+            - {{ name: raw_ratio, pattern: '(?:^|[\s(])0[.,]\d{{2,}}(?:[\s),;:]|[.,](?:\s|$)|$)', message: "write a percentage" }}
+    - id: end
+      type: end
+      outputs:
+        - {{ variable: text, value_selector: [write, text] }}
+  edges:
+    - {{ source: start, target: write }}
+    - {{ source: write, target: end }}
+"#
+        )
+    };
+    let run_with = |timeout_ms: u64| {
+        let flow = flow(timeout_ms);
+        async move {
+            let model = Arc::new(SlowModel {
+                inner: MockModel::new(vec![
+                    MockModel::text("The CRM share is 0.1773 of sales."),
+                    MockModel::text("The CRM share is 0.1705 of sales."),
+                    MockModel::text("The CRM share is 17.73% of sales."),
+                ]),
+                delay: std::time::Duration::from_millis(400),
+            });
+            let db = Arc::new(Database::open_in_memory().unwrap());
+            let credentials = Arc::new(CredentialStore::in_memory());
+            credentials.set_api_key(crate::credentials::ModelProvider::Openai, "sk-test").unwrap();
+            let agent = db
+                .create_agent(crate::storage::models::NewAgent {
+                    name: "slow".into(),
+                    kind: AgentKind::Task,
+                    description: String::new(),
+                    flow_yaml: flow,
+                })
+                .unwrap();
+            let files = tempfile::tempdir().unwrap();
+            let runs = RunManager::new(db.clone(), credentials, Arc::new(Quiet))
+                .with_model_registry_source(Arc::new(Scripted(model.clone())))
+                .with_agent_files(Arc::new(AgentFiles::new(files.path())));
+            let rig = crate::plugins::tests::Fixture::new();
+            let out = tempfile::tempdir().unwrap();
+            let (_, outcome) =
+                run_report(&db, &runs, &rig.service, &agent, serde_json::json!({}), out.path(), out.path())
+                    .await
+                    .unwrap();
+            (outcome, model.inner.requests().len())
+        }
+    };
+    let (stopped, calls) = run_with(500).await;
+    assert_eq!(stopped.status, "failed", "{:?}", stopped.error);
+    assert!(stopped.error.as_deref().unwrap_or_default().contains("timed out"), "{:?}", stopped.error);
+    assert!(calls < 3, "the third call never came: {calls}");
+    let (done, calls) = run_with(super::super::number_format::timeout_for(2, 500)).await;
+    assert_eq!(done.status, "succeeded", "{:?}", done.error);
+    assert_eq!(calls, 3, "the answer and two revisions");
+    assert!(done.outputs["text"].as_str().unwrap_or_default().contains("17.73%"), "{}", done.outputs);
+}
