@@ -1,0 +1,383 @@
+version: "1"
+name: penawaran-whatsapp-bahasa-indonesia
+description: >-
+  Mencari bisnis di Google Maps dan mengirim pesan WhatsApp yang disetujui,
+  singkat, hangat, dan sesuai kondisi bisnis, dengan lampiran opsional berupa
+  file dan gambar promo.
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - variable: area
+          type: text-input
+          required: true
+          label: Area yang dicari
+        - variable: business_type
+          type: text-input
+          required: true
+          label: Jenis bisnis yang dicari
+        - variable: offer
+          type: paragraph
+          required: true
+          label: Penawaran yang ingin disampaikan
+        - variable: promo_file
+          type: file
+          required: false
+          label: File promo
+        - variable: promo_image
+          type: file
+          required: false
+          label: Gambar promo
+        - variable: max_businesses
+          type: number
+          required: false
+          default: 10
+          label: Maksimum bisnis yang dikirimi (maksimal 20)
+        - variable: shortest_pause
+          type: number
+          required: false
+          default: 5
+          label: Jeda terpendek antar pesan (detik)
+        - variable: longest_pause
+          type: number
+          required: false
+          default: 15
+          label: Jeda terpanjang antar pesan (detik)
+
+    - id: limit
+      type: code
+      title: Batasi jumlah bisnis
+      code_language: javascript
+      variables:
+        - variable: asked
+          value_selector: [start, max_businesses]
+      code: |
+        function main({ asked }) {
+          const n = Math.round(Number(asked) || 10);
+          return { count: Math.min(20, Math.max(1, n)) };
+        }
+      outputs:
+        count: { type: number }
+
+    - id: search_businesses
+      type: google-maps-scraper.search
+      title: Cari bisnis di Google Maps
+      query: "{{#start.business_type#}} di {{#start.area#}}"
+      max_results: "{{#limit.count#}}"
+      language: id
+      headless: true
+
+    - id: with_phone
+      type: list-operator
+      title: Pilih bisnis yang punya nomor
+      variable: [search_businesses, results]
+      filter_by:
+        enabled: true
+        conditions:
+          - key: phone
+            comparison_operator: not empty
+
+    - id: ids_to_check
+      type: code
+      title: Ambil id nomor telepon
+      code_language: javascript
+      variables:
+        - variable: businesses
+          value_selector: [with_phone, result]
+      code: |
+        function main({ businesses }) {
+          return { ids: (businesses || []).map((b) => String(b.phone || "")).filter(Boolean) };
+        }
+      outputs:
+        ids: { type: any }
+
+    - id: not_sent_before
+      type: state-store.filter_unseen
+      title: Lewati yang sudah dikirimi
+      namespace: google-maps-whatsapp-offers
+      ids: "{{#ids_to_check.ids#}}"
+      mark: false
+      ttl_days: 90
+
+    - id: fresh_businesses
+      type: code
+      title: Simpan bisnis baru
+      code_language: javascript
+      variables:
+        - variable: businesses
+          value_selector: [with_phone, result]
+        - variable: fresh_ids
+          value_selector: [not_sent_before, data, new_ids]
+      code: |
+        function main({ businesses, fresh_ids }) {
+          const fresh = new Set(fresh_ids || []);
+          const kept = (businesses || []).filter((b) => fresh.has(String(b.phone || "")));
+          return {
+            businesses: kept,
+            already_messaged: (businesses || []).length - kept.length
+          };
+        }
+      outputs:
+        businesses: { type: any }
+        already_messaged: { type: number }
+
+    - id: each_business
+      type: iteration
+      title: Untuk setiap bisnis
+      iterator_selector: [fresh_businesses, businesses]
+      output_selector: [item_status, output]
+      is_parallel: false
+      error_handle_mode: continue-on-error
+
+    - id: each_business_start
+      type: iteration-start
+      parent: each_business
+
+    - id: analyze_business
+      type: llm
+      title: Analisis bisnis
+      parent: each_business
+      model:
+        provider: azure-openai
+        name: gpt-5.4-mini
+      structured_output_enabled: true
+      structured_output:
+        schema:
+          type: object
+          properties:
+            business_type:
+              type: string
+            likely_need:
+              type: string
+            angle:
+              type: string
+          required: [business_type, likely_need, angle]
+      prompt_template:
+        - role: system
+          text: |
+            Kamu menganalisis bisnis untuk membantu copywriting penawaran WhatsApp.
+            Gunakan hanya fakta yang ada pada data bisnis ini, jangan mengarang detail apa pun.
+            Ringkas dan praktis, dalam bahasa Indonesia.
+        - role: user
+          text: |
+            Data bisnis: {{#each_business.item#}}
+            Penawaran: {{#start.offer#}}
+
+            Jelaskan jenis bisnisnya, kebutuhan yang paling mungkin relevan, dan sudut pendekatan yang paling cocok untuk membuka diskusi.
+
+    - id: draft_message
+      type: llm
+      title: Tulis pesan singkat
+      parent: each_business
+      model:
+        provider: azure-openai
+        name: gpt-5.4-mini
+      prompt_template:
+        - role: system
+          text: |
+            Kamu menulis pesan WhatsApp dalam bahasa Indonesia yang hangat, sopan, dan profesional.
+            Pesan harus terasa personal, natural, dan sesuai kondisi bisnis setelah dianalisis.
+            Buka dengan pertanyaan yang lembut tentang proses yang berat atau dampak yang besar bila itu relevan, agar mengundang diskusi terbuka.
+            Buat pesan maksimal 60 kata.
+            Gunakan hanya fakta yang ada di data bisnis ini dan jangan mengarang apa pun.
+            Sebutkan penawaran dengan cara yang membantu, bukan memaksa.
+            Selalu sertakan persis link https://catalystlabs.id dan email partnership@catalystlabs.id.
+            Tulis sebagai Bima dari Catalyst Labs.
+            Tidak boleh ada follow-up, tidak boleh spam, dan satu pesan فقط untuk satu bisnis.
+
+            Analisis bisnis: {{#analyze_business.structured_output#}}
+            Data bisnis: {{#each_business.item#}}
+            Penawaran: {{#start.offer#}}
+        - role: user
+          text: Tulis pesannya sekarang.
+    - id: approve_message
+      type: human-input
+      title: Minta persetujuan kirim
+      parent: each_business
+      prompt: |-
+        Kirim pesan WhatsApp ini ke {{#each_business.item.name#}} di {{#each_business.item.phone#}}? Pesan, file promo, dan gambar promo yang akan dikirim ditampilkan di bawah. Anda bisa mengubah pesan sebelum kirim.
+
+        Pesan:
+        {{#draft_message.text#}}
+
+        File promo: {{#start.promo_file#}}
+        Gambar promo: {{#start.promo_image#}}
+      form:
+        fields:
+          - name: message
+            label: Pesan yang akan dikirim
+            type: paragraph
+            required: false
+            default: "{{#draft_message.text#}}"
+      actions:
+        - id: send
+          title: Kirim
+          outcome: approve
+        - id: skip
+          title: Lewati
+          outcome: reject
+
+    - id: send_message
+      type: whatsapp-web.send_message
+      title: Kirim pesan WhatsApp
+      parent: each_business
+      text: "{{#approve_message.message#}}"
+      phone: "{{#each_business.item.phone#}}"
+
+    - id: send_promo_file
+      type: if-else
+      title: Cek file promo
+      parent: each_business
+      cases:
+        - case_id: has_file
+          logical_operator: and
+          conditions:
+            - variable_selector: [start, promo_file]
+              comparison_operator: not empty
+              value: ""
+
+    - id: send_file
+      type: whatsapp-web.send_file
+      title: Kirim file promo
+      parent: each_business
+      file: "{{#sys.run_dir#}}/uploads/{{#start.promo_file#}}"
+      phone: "{{#each_business.item.phone#}}"
+      caption: "{{#start.offer#}}"
+
+    - id: send_promo_image
+      type: if-else
+      title: Cek gambar promo
+      parent: each_business
+      cases:
+        - case_id: has_image
+          logical_operator: and
+          conditions:
+            - variable_selector: [start, promo_image]
+              comparison_operator: not empty
+              value: ""
+
+    - id: send_image
+      type: whatsapp-web.send_file
+      title: Kirim gambar promo
+      parent: each_business
+      file: "{{#sys.run_dir#}}/uploads/{{#start.promo_image#}}"
+      phone: "{{#each_business.item.phone#}}"
+      caption: "{{#start.offer#}}"
+
+    - id: remember_sent
+      type: state-store.mark_seen
+      title: Ingat nomor ini
+      parent: each_business
+      namespace: google-maps-whatsapp-offers
+      ids:
+        - "{{#each_business.item.phone#}}"
+      ttl_days: 90
+
+    - id: pause
+      type: delay
+      title: Tunggu sebelum pesan berikutnya
+      parent: each_business
+      min_seconds: "{{#start.shortest_pause#}}"
+      max_seconds: "{{#start.longest_pause#}}"
+
+    - id: mark_sent
+      type: template-transform
+      title: Tandai terkirim
+      parent: each_business
+      template: sent
+      variables: []
+
+    - id: mark_skipped
+      type: template-transform
+      title: Tandai dilewati
+      parent: each_business
+      template: skipped
+      variables: []
+
+    - id: item_status
+      type: variable-aggregator
+      title: Status item
+      parent: each_business
+      variables:
+        - [mark_sent, output]
+        - [mark_skipped, output]
+
+    - id: count_results
+      type: code
+      title: Hitung hasil
+      code_language: javascript
+      variables:
+        - variable: found
+          value_selector: [search_businesses, results]
+        - variable: fresh_businesses
+          value_selector: [fresh_businesses, businesses]
+        - variable: statuses
+          value_selector: [each_business, output]
+        - variable: already_messaged
+          value_selector: [fresh_businesses, already_messaged]
+      code: |
+        function main({ found, fresh_businesses, statuses, already_messaged }) {
+          const items = (fresh_businesses || []).map((business, index) => ({
+            name: business.name || business.title || "Bisnis",
+            phone: business.phone,
+            status: (statuses || [])[index] || "failed"
+          }));
+          const sent = items.filter((item) => item.status === "sent").length;
+          const skipped = items.filter((item) => item.status === "skipped").length;
+          const failed = items.filter((item) => item.status === "failed").length;
+          return {
+            items,
+            places_found: (found || []).length,
+            already_messaged: Number(already_messaged || 0),
+            messages_sent: sent,
+            messages_skipped: skipped,
+            messages_failed: failed,
+            summary: `Ditemukan ${(found || []).length} tempat, ${Number(already_messaged || 0)} sudah pernah dikirimi, dan ${sent} pesan berhasil dikirim.`
+          };
+        }
+      outputs:
+        items: { type: any }
+        places_found: { type: number }
+        already_messaged: { type: number }
+        messages_sent: { type: number }
+        messages_skipped: { type: number }
+        messages_failed: { type: number }
+
+    - id: end
+      type: end
+      outputs:
+        - { variable: summary, value_selector: [count_results, summary] }
+        - { variable: items, value_selector: [count_results, items] }
+        - { variable: places_found, value_selector: [count_results, places_found] }
+        - { variable: already_messaged, value_selector: [count_results, already_messaged] }
+        - { variable: messages_sent, value_selector: [count_results, messages_sent] }
+        - { variable: messages_skipped, value_selector: [count_results, messages_skipped] }
+        - { variable: messages_failed, value_selector: [count_results, messages_failed] }
+
+  edges:
+    - { source: start, target: limit }
+    - { source: limit, target: search_businesses }
+    - { source: search_businesses, target: with_phone }
+    - { source: with_phone, target: ids_to_check }
+    - { source: ids_to_check, target: not_sent_before }
+    - { source: not_sent_before, target: fresh_businesses }
+    - { source: fresh_businesses, target: each_business }
+    - { source: each_business_start, target: analyze_business }
+    - { source: analyze_business, target: draft_message }
+    - { source: draft_message, target: approve_message }
+    - { source: approve_message, target: send_message, handle: send }
+    - { source: approve_message, target: mark_skipped, handle: skip }
+    - { source: send_message, target: send_promo_file }
+    - { source: send_promo_file, target: send_file, handle: has_file }
+    - { source: send_promo_file, target: send_promo_image, handle: "false" }
+    - { source: send_file, target: send_promo_image }
+    - { source: send_promo_image, target: send_image, handle: has_image }
+    - { source: send_promo_image, target: remember_sent, handle: "false" }
+    - { source: send_image, target: remember_sent }
+    - { source: remember_sent, target: pause }
+    - { source: pause, target: mark_sent }
+    - { source: mark_sent, target: item_status }
+    - { source: mark_skipped, target: item_status }
+    - { source: each_business, target: count_results }
+    - { source: count_results, target: end }

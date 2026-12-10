@@ -1,0 +1,244 @@
+version: "1"
+name: google-maps-whatsapp-offers
+description: Finds businesses on Google Maps and sends approved WhatsApp messages from the user's own WhatsApp.
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: area, type: text-input, required: true, label: Area to search }
+        - { variable: business_type, type: text-input, required: true, label: Kind of business to look for }
+        - { variable: offer, type: paragraph, required: true, label: Offer to mention }
+        - { variable: max_businesses, type: number, required: false, default: 10, label: Maximum businesses to contact (up to 20) }
+        - { variable: shortest_pause, type: number, required: false, default: 5, label: Shortest pause between messages (seconds) }
+        - { variable: longest_pause, type: number, required: false, default: 15, label: Longest pause between messages (seconds) }
+
+    - id: limit
+      type: code
+      title: Keep the number between 1 and 20
+      code_language: javascript
+      variables:
+        - { variable: asked, value_selector: [start, max_businesses] }
+      code: |
+        function main({ asked }) {
+          const n = Math.round(Number(asked) || 10);
+          return { count: Math.min(20, Math.max(1, n)) };
+        }
+      outputs:
+        count: { type: number }
+
+    - id: search_businesses
+      type: google-maps-scraper.search
+      title: Find businesses on Google Maps
+      query: "{{#start.business_type#}} in {{#start.area#}}"
+      max_results: "{{#limit.count#}}"
+      outputs:
+        results: { type: any }
+
+    - id: with_phone
+      type: list-operator
+      title: Keep businesses with a phone number
+      variable: [search_businesses, results]
+      filter_by:
+        enabled: true
+        conditions:
+          - { key: phone, comparison_operator: not empty, value: "" }
+
+    - id: ids_to_check
+      type: code
+      title: Make phone ids
+      code_language: javascript
+      variables:
+        - { variable: businesses, value_selector: [with_phone, result] }
+      code: |
+        function main({ businesses }) {
+          return {
+            ids: (businesses || []).map((b) => String(b.phone || "")).filter(Boolean)
+          };
+        }
+      outputs:
+        ids: { type: any }
+
+    - id: not_sent_before
+      type: state-store.filter_unseen
+      title: Skip already messaged numbers
+      namespace: google-maps-whatsapp-offers
+      ids: "{{#ids_to_check.ids#}}"
+      mark: false
+
+    - id: fresh_businesses
+      type: code
+      title: Keep new businesses
+      code_language: javascript
+      variables:
+        - { variable: businesses, value_selector: [with_phone, result] }
+        - { variable: fresh_ids, value_selector: [not_sent_before, data, new_ids] }
+      code: |
+        function main({ businesses, fresh_ids }) {
+          const fresh = new Set(fresh_ids || []);
+          const kept = (businesses || []).filter((b) => fresh.has(String(b.phone || "")));
+          return {
+            businesses: kept,
+            already_messaged: (businesses || []).length - kept.length
+          };
+        }
+      outputs:
+        businesses: { type: any }
+        already_messaged: { type: number }
+
+    - id: each_business
+      type: iteration
+      title: For each business
+      iterator_selector: [fresh_businesses, businesses]
+      output_selector: [item_status, output]
+      is_parallel: false
+      error_handle_mode: continue-on-error
+
+    - id: each_business_start
+      type: iteration-start
+      parent: each_business
+
+    - id: draft_message
+      type: llm
+      title: Write a short message
+      parent: each_business
+      model:
+        provider: azure-openai
+        name: gpt-5.4-mini
+      prompt_template:
+        - role: system
+          text: |
+            You write short, friendly WhatsApp messages in English. Use only the facts below and never invent anything.
+            Make the message personal by greeting the business by its name, mentioning the offer, and keeping it to 60 words or less.
+            Do not mention multiple follow-ups or spam. Do not add a signature.
+
+            Business data: {{#each_business.item#}}
+            Offer: {{#start.offer#}}
+        - role: user
+          text: "Write the message."
+
+    - id: approve_message
+      type: human-input
+      title: Ask before sending
+      parent: each_business
+      prompt: "Send this WhatsApp message to {{#each_business.item.name#}} at {{#each_business.item.phone#}}?\n\n{{#draft_message.text#}}"
+      form:
+        fields:
+          - { name: message, label: Message to send, type: paragraph, required: false, default: "{{#draft_message.text#}}" }
+      actions:
+        - { id: send, title: Send, outcome: approve }
+        - { id: skip, title: Skip, outcome: reject }
+
+    - id: send_message
+      type: whatsapp-web.send_message
+      title: Send WhatsApp message
+      parent: each_business
+      to: "{{#each_business.item.phone#}}"
+      text: "{{#approve_message.message#}}"
+
+    - id: remember_sent
+      type: state-store.mark_seen
+      title: Remember this number
+      parent: each_business
+      namespace: google-maps-whatsapp-offers
+      ids:
+        - "{{#each_business.item.phone#}}"
+
+    - id: pause
+      type: delay
+      title: Wait before the next message
+      parent: each_business
+      min_seconds: "{{#start.shortest_pause#}}"
+      max_seconds: "{{#start.longest_pause#}}"
+
+    - id: mark_sent
+      type: template-transform
+      title: Mark sent
+      parent: each_business
+      template: "sent"
+      variables: []
+
+    - id: mark_skipped
+      type: template-transform
+      title: Mark skipped
+      parent: each_business
+      template: "skipped"
+      variables: []
+
+    - id: item_status
+      type: variable-aggregator
+      title: Item status
+      parent: each_business
+      variables:
+        - [mark_sent, output]
+        - [mark_skipped, output]
+
+    - id: count_results
+      type: code
+      title: Count the results
+      code_language: javascript
+      variables:
+        - { variable: found, value_selector: [search_businesses, results] }
+        - { variable: with_phone_businesses, value_selector: [with_phone, result] }
+        - { variable: fresh_businesses, value_selector: [fresh_businesses, businesses] }
+        - { variable: statuses, value_selector: [each_business, output] }
+        - { variable: already_messaged, value_selector: [fresh_businesses, already_messaged] }
+      code: |
+        function main({ found, with_phone_businesses, fresh_businesses, statuses, already_messaged }) {
+          const items = (fresh_businesses || []).map((business, index) => ({
+            name: business.name || business.title || "Business",
+            phone: business.phone,
+            status: (statuses || [])[index] || "failed"
+          }));
+          const sent = items.filter((item) => item.status === "sent").length;
+          const skipped = items.filter((item) => item.status === "skipped").length;
+          const failed = items.filter((item) => item.status === "failed").length;
+          return {
+            items,
+            places_found: (found || []).length,
+            already_messaged: Number(already_messaged || 0),
+            messages_sent: sent,
+            messages_skipped: skipped,
+            messages_failed: failed,
+            summary: `Found ${(found || []).length} places, skipped ${Number(already_messaged || 0)} already-messaged numbers, and sent ${sent} messages.`
+          };
+        }
+      outputs:
+        items: { type: any }
+        places_found: { type: number }
+        already_messaged: { type: number }
+        messages_sent: { type: number }
+        messages_skipped: { type: number }
+        messages_failed: { type: number }
+        summary: { type: string }
+
+    - id: end
+      type: end
+      outputs:
+        - { variable: summary, value_selector: [count_results, summary] }
+        - { variable: items, value_selector: [count_results, items] }
+        - { variable: places_found, value_selector: [count_results, places_found] }
+        - { variable: already_messaged, value_selector: [count_results, already_messaged] }
+        - { variable: messages_sent, value_selector: [count_results, messages_sent] }
+        - { variable: messages_skipped, value_selector: [count_results, messages_skipped] }
+        - { variable: messages_failed, value_selector: [count_results, messages_failed] }
+
+  edges:
+    - { source: start, target: limit }
+    - { source: limit, target: search_businesses }
+    - { source: search_businesses, target: with_phone }
+    - { source: with_phone, target: ids_to_check }
+    - { source: ids_to_check, target: not_sent_before }
+    - { source: not_sent_before, target: fresh_businesses }
+    - { source: fresh_businesses, target: each_business }
+    - { source: each_business_start, target: draft_message }
+    - { source: draft_message, target: approve_message }
+    - { source: approve_message, target: send_message, handle: send }
+    - { source: approve_message, target: mark_skipped, handle: skip }
+    - { source: send_message, target: remember_sent }
+    - { source: remember_sent, target: pause }
+    - { source: pause, target: mark_sent }
+    - { source: mark_sent, target: item_status }
+    - { source: mark_skipped, target: item_status }
+    - { source: each_business, target: count_results }
+    - { source: count_results, target: end }

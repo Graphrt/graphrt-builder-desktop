@@ -1,0 +1,27 @@
+===== built, 2 model call(s) =====
+REPLY: Data source: WhatsApp.
+
+I’ll build it to search Google Maps, draft each WhatsApp message, ask you to approve every send, and remember sent phone numbers for later runs. The Google Maps and WhatsApp Web plugins are experimental, so the app will warn you before installing them and they may be rate-limited or break if the site changes.
+NAME: Google Maps WhatsApp Offers
+STEP Keep the number between 1 and 20 (code): 
+STEP Find businesses on Google Maps (google-maps-scraper.search): ‹business type› in ‹area›
+STEP Keep businesses with a phone number (list-operator): 
+--- follow-up 1: Pesan nya pake bahasa indonesia ya, bahasa nya jangan AI slop dan harus sopan karna ini promo ke orang yang tidak tau siapa nama nya. pesan nya harus warm dan profesional dong, selalu kasih link website https://catalystlabs.id dan email partnership@catalystlabs.id
+REPLY: Syarat agent diperbarui: bahasa = Indonesian.
+SUMMARY: Changed 16 steps: Batasi jumlah bisnis, Cari bisnis di Google Maps, Pilih bisnis yang punya nomor, Ambil id nomor telepon, Lewati yang sudah dikirimi, and 11 more. Updated the inputs
+(3 model call(s) in all)
+--- follow-up 2: saya mau kirim file juga untuk promo nya, dan gambar promo juga. file sama gambar kan beda, ini bikin 2 input aja seharusnya
+REPLY: Syarat agent diperbarui: menambahkan 2 input baru, `promo_file` dan `promo_image`, keduanya opsional.; approval `approve_message` sekarang menampilkan pesan, nama file promo, dan gambar promo sebelum kirim.; menambahkan langkah kirim file promo dan gambar promo setelah pesan disetujui, masing-masing hanya jika inputnya diisi..
+SUMMARY: Changed 5 steps: Minta persetujuan kirim, Cek file promo, Kirim file promo, Cek gambar promo, Kirim gambar promo. Updated the inputs
+(4 model call(s) in all)
+test agent_builder::live_eval::experimental::live_eval_outreach_follow_ups has been running for over 60 seconds
+--- follow-up 3: Nama saya Bima dari Catalyst Labs, harus warm dan menawarkan solusi ya. Jadi better kayak tanya apakah ada proses yang berat dan impact nya besar, biar langsung ada open diskusi. Masih terlalu direct, seperti nya harus analisa dulu juga sih dari sisi bisnis nya. Jadi copywriting nya sesuai kondisi bisnis
+REPLY: Saya sudah ubah alurnya supaya lebih warm dan tidak terlalu direct. Sekarang agen akan cari bisnis di Google Maps, pilih yang punya nomor, lalu analisis kondisi bisnisnya dulu sebelum menulis pesan singkat yang menanyakan apakah ada proses berat dengan dampak besar, supaya pembuka obrolannya lebih natural dan sesuai situasi bisnis.
+SUMMARY: Changed 5 steps: Cari bisnis di Google Maps, Pilih bisnis yang punya nomor, Analisis bisnis, Tulis pesan singkat, Hitung hasil
+(7 model call(s) in all)
+PLUGINS: ["google-maps-scraper", "state-store", "whatsapp-web"]
+MODEL STEPS: 2
+APPROVALS: 1
+test agent_builder::live_eval::experimental::live_eval_outreach_follow_ups ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3210 filtered out; finished in 69.19s
