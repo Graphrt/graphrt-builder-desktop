@@ -306,6 +306,51 @@ impl PluginService {
     }
 }
 
+/// Whether `text` writes `name` out in full, as a word of its own (`state-store`, not `state-stores-x`).
+fn names_in_full(text: &str, name: &str) -> bool {
+    let part_of_a_name = |character: char| character.is_ascii_alphanumeric() || character == '-';
+    text.match_indices(name).any(|(at, found)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + found.len()..].chars().next();
+        !before.is_some_and(part_of_a_name) && !after.is_some_and(part_of_a_name)
+    })
+}
+
+/// `outcome` with the catalog plugins `job` names in full put first: a person who writes
+/// `state-store` or `whatsapp-web` has chosen that plugin, whatever the ranking says. The search
+/// only sees the first 300 characters of a request and ranks by meaning, so a plugin named at the
+/// end of a long request, for a small part of the job, was never listed (seen 2026-12-10: the
+/// outreach starter names `state-store` in its last sentences and no draft used it). Only names
+/// of two words or more count (`google-maps-scraper`): a one-word name (`email`, `slack`) is
+/// also an everyday word. The names are matched on this computer; nothing more is sent.
+pub(crate) fn with_plugins_named_in_full(
+    mut outcome: SearchOutcome,
+    job: &str,
+    catalog: Option<&super::models::CatalogIndex>,
+) -> SearchOutcome {
+    let Some(catalog) = catalog else { return outcome };
+    let lowered = job.to_lowercase();
+    let named: Vec<&CatalogPlugin> = catalog
+        .plugins
+        .iter()
+        .filter(|entry| entry.name.contains('-') && !entry.nodes.is_empty())
+        .filter(|entry| names_in_full(&lowered, &entry.name))
+        .collect();
+    if named.is_empty() {
+        return outcome;
+    }
+    outcome.hits.retain(|hit| !named.iter().any(|entry| entry.name == hit.name));
+    let chosen = named.into_iter().map(|entry| PluginHit {
+        name: entry.name.clone(),
+        version: Some(entry.version.clone()),
+        score: None,
+        reason: None,
+        entry: Some(entry.clone()),
+    });
+    outcome.hits = chosen.chain(outcome.hits).collect();
+    outcome
+}
+
 /// Two rankings of the same question as one, best score first; on equal scores the items of
 /// `first` come first. Both lists come from the same model, so their scores compare.
 fn merge_by_score(first: Vec<RawItem>, second: Vec<RawItem>) -> Vec<RawItem> {

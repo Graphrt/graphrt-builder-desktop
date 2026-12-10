@@ -29,7 +29,8 @@ impl ChatModel for NotingSessions {
 }
 
 fn fenced(yaml: &str) -> String {
-    format!("Agent name: Sessions\n```yaml\n{yaml}```\n")
+    // With an opening sentence: a reply with no words is asked for them (`empty_reply`), one more call.
+    format!("I answer in a few sentences.\nAgent name: Sessions\n```yaml\n{yaml}```\n")
 }
 
 #[tokio::test]

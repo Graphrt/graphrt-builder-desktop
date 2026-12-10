@@ -217,6 +217,11 @@ async fn live_eval_outreach_follow_ups() {
                     revision.explanation,
                     revision.summary
                 );
+                assert!(
+                    !crate::agent_builder::empty_reply::is_wordless(&revision.explanation),
+                    "follow-up {} changed the agent and said nothing",
+                    index + 1
+                );
                 agent = revision.agent;
             }
             Err(error) => {
@@ -237,4 +242,12 @@ async fn live_eval_outreach_follow_ups() {
     }
     let model_steps = document.matches("type: llm").count();
     println!("MODEL STEPS: {model_steps}");
+    // One question per business, a pause the person sets, and the numbers of earlier runs left out.
+    let approvals = document.matches("type: human-input").count();
+    println!("APPROVALS: {approvals}");
+    assert_eq!(crate::agent_builder::repeated_approval::problem(&document), None);
+    assert!(document.contains("type: delay"), "no pause between two messages");
+    for step in ["state-store.filter_unseen", "state-store.mark_seen"] {
+        assert!(document.contains(step), "{step} is not in the document: nothing is remembered between runs");
+    }
 }

@@ -151,6 +151,7 @@ pub(super) fn fallback_title(kind: &str) -> String {
         "answer" => "Reply",
         "tool" => "Use a tool",
         "code" => "Run code",
+        "delay" => "Wait",
         other => return humanize_kind(other),
     };
     label.to_owned()

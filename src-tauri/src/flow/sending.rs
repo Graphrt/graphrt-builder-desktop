@@ -650,4 +650,18 @@ mod tests {
         assert!(!is_sending_kind("text-compare.compare", &none, &trusted));
         assert!(!is_sending_kind("text-compare.render_report", &none, &trusted));
     }
+
+    #[test]
+    fn what_an_agent_remembers_between_runs_is_local_work_and_the_rest_of_the_store_is_not() {
+        let trusted = TrustedHosts::none();
+        let none = Map::new();
+        // Asking which ids are new and marking one after its send reach no one: no approval before them.
+        for kind in ["state-store.filter_unseen", "state-store.is_seen", "state-store.mark_seen"] {
+            assert!(!is_sending_kind(kind, &none, &trusted), "{kind}");
+        }
+        // Wiping the list makes an agent handle everyone again: that still asks first.
+        for kind in ["state-store.clear_namespace", "state-store.forget_seen", "state-store.delete"] {
+            assert!(is_sending_kind(kind, &none, &trusted), "{kind}");
+        }
+    }
 }

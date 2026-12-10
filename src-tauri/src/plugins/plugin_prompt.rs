@@ -9,7 +9,7 @@
 use super::active;
 use super::host::PluginState;
 use super::models::CatalogIndex;
-use super::plugin_search::{local_hits, SearchOutcome, SearchSource};
+use super::plugin_search::{local_hits, with_plugins_named_in_full, SearchOutcome, SearchSource};
 use super::prompt_guide::{plugin_guide, plugin_note, MAX_LISTED_PLUGINS};
 
 /// How many plugins the search is asked for; the prompt lists fewer.
@@ -53,5 +53,7 @@ pub(crate) async fn for_builder(search_text: &str, job: &str, used: &[String]) -
             SearchOutcome { hits: local_hits(job, plugins, catalog.as_deref(), SEARCH_K), source: SearchSource::Local }
         }
     };
+    // A plugin the person names in full is listed whatever the ranking says.
+    let outcome = with_plugins_named_in_full(outcome, &format!("{search_text}\n{job}"), catalog.as_deref());
     compose(plugins, catalog.as_deref(), job, &outcome, used)
 }

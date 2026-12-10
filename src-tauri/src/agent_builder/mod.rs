@@ -66,6 +66,7 @@ mod draft_history;
 mod drafts;
 mod dry_run;
 pub mod edit_lock;
+mod empty_reply;
 mod end_outputs;
 mod entity_grain;
 #[cfg(test)]
@@ -140,6 +141,7 @@ mod qc_pack;
 mod question_topics;
 mod reasoning_effort;
 mod repair;
+mod repeated_approval;
 mod reply_claims;
 mod reply_limits;
 mod reply_text;
@@ -158,6 +160,7 @@ mod rule_expressions;
 mod rule_facts;
 mod rule_none;
 mod rule_stop;
+mod run_memory;
 mod saved_files;
 mod schedule_change;
 #[cfg(test)]
@@ -758,6 +761,16 @@ pub(crate) async fn build_agent_in(
     let questions = derivable_questions::fit_for_chat(questions, &from_the_app, MAX_CHAT_QUESTIONS);
     let explanation = extract::with_questions(&explanation, &questions);
     let explanation = data_source::with_opening_line(&explanation, data_source::opening_line(source, language));
+    // A new agent with no word about it (the model wrote the document alone): the app says what it made.
+    let explanation = if empty_reply::is_wordless(&explanation) {
+        log::warn!("the builder's reply to a new agent had no words: the app names its steps");
+        let titles: Vec<String> = flow::summarize_flow(&agent.flow_yaml)
+            .map(|summary| summary.steps.into_iter().map(|step| step.title).collect())
+            .unwrap_or_default();
+        empty_reply::fallback(empty_reply::Made::Agent, &format!("Steps: {}", titles.join(", ")), language)
+    } else {
+        explanation
+    };
     history::record_build(db, &agent, &explanation);
     report(on_progress, BuildStage::Done, &done_message);
     Ok(agent)
@@ -1230,6 +1243,12 @@ pub(crate) async fn revise_agent_with_extras(
         });
     }
     let changes = diff::compare_flows(&before, &draft.summary);
+    // A change with no word about it: the model is asked for the sentences, else the app says them.
+    let explanation = if empty_reply::is_wordless(&explanation) {
+        empty_reply::words_for(builder, empty_reply::Made::Change, instruction, &changes.summary, change_language).await
+    } else {
+        explanation
+    };
     let files = changed_files.unwrap_or_default();
     let version_summary = match files.is_empty() {
         true => changes.summary.clone(),
@@ -2177,6 +2196,9 @@ fn validate_draft_waiving(
         gate(waivers::NUMBER_FIELD, exact_work::number_fields_fed_text(flow_yaml)),
         gate(waivers::UNUSED_INPUT, exact_work::unused_inputs(flow_yaml)),
         gate(waivers::PICKED_FILE, exact_work::picked_files_for_other_plugins(flow_yaml)),
+        gate(waivers::REPEATED_APPROVAL, repeated_approval::problem(flow_yaml)),
+        gate(waivers::NEVER_MARKED, run_memory::never_marked(flow_yaml)),
+        gate(waivers::LIST_FIELD_IDS, run_memory::ids_from_a_list_field(flow_yaml)),
     ]
     .into_iter()
     .flatten()

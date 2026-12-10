@@ -170,5 +170,186 @@
       }
     ],
     "tools": []
+  },
+  {
+    "name": "state-store",
+    "version": "1.0.0",
+    "description": "Local state for workflows: seen-id sets with TTL for polling (filter_unseen), JSON key/values and atomic counters, in JSON files",
+    "display_name": "State Store",
+    "status": "stable",
+    "tos_risk": "none",
+    "status_reason": "Local only; the polling example ran live (new ids, then none) in PR #13 and again on 2026-11-19.",
+    "tarball_url": "https://plugins.example.test/state-store-1.0.0.tar.gz",
+    "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "size_bytes": 4096,
+    "permissions": {
+      "network": false,
+      "secrets": false,
+      "env": [
+        "STATE_STORE_DIR"
+      ]
+    },
+    "node": ">=20",
+    "nodes": [
+      {
+        "kind": "state-store.filter_unseen",
+        "title": "Filter unseen ids",
+        "description": "Return the ids not seen before in this namespace (`new_ids`, in input order). With mark=true (default) every given id is marked seen in the same atomic step, so a later or overlapping run never gets them again. For at-least-once processing use mark=false, then mark_seen after the items were handled.",
+        "config_schema": {
+          "type": "object",
+          "properties": {
+            "namespace": {
+              "type": "string",
+              "description": "Namespace (1-64 chars: a-z, 0-9, _ . -; e.g. `instagram-comments`). Each namespace is one file."
+            },
+            "ids": {
+              "type": "array",
+              "description": "Item ids (strings, or integers; at most 10000, each 1-256 bytes as UTF-8). Duplicates are ignored.",
+              "maxItems": 10000
+            },
+            "mark": {
+              "type": "boolean",
+              "description": "Mark the given ids seen in the same step (default true)",
+              "default": true
+            },
+            "ttl_days": {
+              "type": "integer",
+              "description": "Days an id stays seen after it was last marked (default 90)",
+              "minimum": 1,
+              "maximum": 3650,
+              "default": 90
+            }
+          },
+          "required": [
+            "namespace",
+            "ids"
+          ]
+        },
+        "outputs": [
+          {
+            "name": "data",
+            "type": "any",
+            "description": "API result"
+          },
+          {
+            "name": "next_cursor",
+            "type": "string",
+            "description": "Cursor for the next page, empty when there is none"
+          }
+        ]
+      },
+      {
+        "kind": "state-store.mark_seen",
+        "title": "Mark ids seen",
+        "description": "Mark ids seen in this namespace. Ids already seen get a fresh expiry. When the namespace holds over 100000 ids the least recently seen are dropped (`dropped_count`).",
+        "config_schema": {
+          "type": "object",
+          "properties": {
+            "namespace": {
+              "type": "string",
+              "description": "Namespace (1-64 chars: a-z, 0-9, _ . -; e.g. `instagram-comments`). Each namespace is one file."
+            },
+            "ids": {
+              "type": "array",
+              "description": "Item ids (strings, or integers; at most 10000, each 1-256 bytes as UTF-8). Duplicates are ignored.",
+              "maxItems": 10000
+            },
+            "ttl_days": {
+              "type": "integer",
+              "description": "Days an id stays seen after it was last marked (default 90)",
+              "minimum": 1,
+              "maximum": 3650,
+              "default": 90
+            }
+          },
+          "required": [
+            "namespace",
+            "ids"
+          ]
+        },
+        "outputs": [
+          {
+            "name": "data",
+            "type": "any",
+            "description": "API result"
+          },
+          {
+            "name": "next_cursor",
+            "type": "string",
+            "description": "Cursor for the next page, empty when there is none"
+          }
+        ]
+      },
+      {
+        "kind": "state-store.is_seen",
+        "title": "Is id seen",
+        "description": "Check whether one id is seen (and not expired) in this namespace, with when it was first seen and when it expires.",
+        "config_schema": {
+          "type": "object",
+          "properties": {
+            "namespace": {
+              "type": "string",
+              "description": "Namespace (1-64 chars: a-z, 0-9, _ . -; e.g. `instagram-comments`). Each namespace is one file."
+            },
+            "item_id": {
+              "type": "string",
+              "description": "Item id (named item_id because `id` is the node id in workflows)"
+            }
+          },
+          "required": [
+            "namespace",
+            "item_id"
+          ]
+        },
+        "outputs": [
+          {
+            "name": "data",
+            "type": "any",
+            "description": "API result"
+          },
+          {
+            "name": "next_cursor",
+            "type": "string",
+            "description": "Cursor for the next page, empty when there is none"
+          }
+        ]
+      },
+      {
+        "kind": "state-store.forget_seen",
+        "title": "Forget seen ids",
+        "description": "Remove ids from the seen set, so filter_unseen reports them as new again.",
+        "config_schema": {
+          "type": "object",
+          "properties": {
+            "namespace": {
+              "type": "string",
+              "description": "Namespace (1-64 chars: a-z, 0-9, _ . -; e.g. `instagram-comments`). Each namespace is one file."
+            },
+            "ids": {
+              "type": "array",
+              "description": "Item ids (strings, or integers; at most 10000, each 1-256 bytes as UTF-8). Duplicates are ignored.",
+              "maxItems": 10000
+            }
+          },
+          "required": [
+            "namespace",
+            "ids"
+          ]
+        },
+        "outputs": [
+          {
+            "name": "data",
+            "type": "any",
+            "description": "API result"
+          },
+          {
+            "name": "next_cursor",
+            "type": "string",
+            "description": "Cursor for the next page, empty when there is none"
+          }
+        ]
+      }
+    ],
+    "tools": []
   }
 ]

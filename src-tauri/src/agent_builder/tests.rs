@@ -963,7 +963,7 @@ async fn the_maps_whatsapp_template_builds_with_the_real_plugin_kinds() {
     // The template is written in English, so the reply is asked for in English.
     assert!(request_text.contains("in English, the language the person wrote in"), "{request_text}");
     let done = progress.0.lock().unwrap().last().cloned().unwrap();
-    assert_eq!(done.message, "Your agent is ready · needs 2 plugins");
+    assert_eq!(done.message, "Your agent is ready · needs 3 plugins");
     // The model's reply did not say the plugins are experimental, so the app does, once.
     let explanation = db.list_builder_messages(&built_id).unwrap()[0].explanation.clone().unwrap_or_default();
     assert_eq!(explanation.matches("experimental plugins").count(), 1, "{explanation}");
@@ -976,7 +976,12 @@ async fn the_maps_whatsapp_template_builds_with_the_real_plugin_kinds() {
 
     let summary = summary.unwrap();
     let input_names: Vec<&str> = summary.inputs.iter().map(|input| input.name.as_str()).collect();
-    assert_eq!(input_names, ["area", "business_type", "offer", "max_results"]);
+    assert_eq!(
+        input_names,
+        ["area", "business_type", "offer", "max_results", "shortest_pause", "longest_pause"],
+        "the pause between two messages is the person's to set"
+    );
+    // The steps of `state-store` only keep a list on this computer: no approval before them.
     assert!(unapproved.unwrap().is_empty());
 }
 

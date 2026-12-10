@@ -27,7 +27,7 @@ const BUILTIN_GROUPS: &[(NodeKindGroup, &[&str])] = &[
     (NodeKindGroup::StartAndFinish, &["start", "end", "answer"]),
     (NodeKindGroup::Ai, &["llm", "agent", "question-classifier", "parameter-extractor", "knowledge-retrieval"]),
     (NodeKindGroup::Connect, &["http-request", "tool"]),
-    (NodeKindGroup::DecideAndWait, &["if-else", "human-input"]),
+    (NodeKindGroup::DecideAndWait, &["if-else", "human-input", "delay"]),
     (NodeKindGroup::Repeat, &["iteration", "loop", "loop-end"]),
     (
         NodeKindGroup::Data,

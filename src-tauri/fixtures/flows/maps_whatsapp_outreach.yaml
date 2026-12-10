@@ -2,8 +2,9 @@
 # them on WhatsApp" template (src/pages/new-agent/mapsWhatsAppTemplate.json), written by hand
 # as the reference: a Google Maps search with the google-maps-scraper plugin, one short message
 # per business that has a phone number, an approval before each send in which the message can be
-# changed, sending through the personal WhatsApp (whatsapp-web plugin), and a run report that
-# is counted. The only model step writes the message.
+# changed, sending through the personal WhatsApp (whatsapp-web plugin), a pause between two
+# messages that the person sets, the numbers messaged in earlier runs left out (state-store
+# plugin), and a run report that is counted. The only model step writes the message.
 version: "1"
 name: maps-whatsapp-outreach
 description: Find businesses on Google Maps and send each a short WhatsApp message, asking me before each one.
@@ -16,6 +17,8 @@ graph:
         - { variable: business_type, type: text-input, required: true, label: Kind of business }
         - { variable: offer, type: paragraph, required: true, label: What you offer }
         - { variable: max_results, type: number, required: false, default: 10, label: Most businesses to contact (up to 20) }
+        - { variable: shortest_pause, type: number, required: false, default: 5, label: Shortest pause between messages (seconds) }
+        - { variable: longest_pause, type: number, required: false, default: 15, label: Longest pause between messages (seconds) }
 
     - id: limit
       type: code
@@ -56,17 +59,50 @@ graph:
             else if (digits.startsWith("0")) digits = "62" + digits.slice(1);
             businesses.push({ ...place, phone: "+" + digits });
           }
-          return { businesses, places_found: found.length, without_phone: found.length - businesses.length };
+          return {
+            businesses,
+            ids: businesses.map((business) => business.phone),
+            places_found: found.length,
+            without_phone: found.length - businesses.length,
+          };
         }
       outputs:
         businesses: { type: any }
+        ids: { type: any }
         places_found: { type: number }
         without_phone: { type: number }
+
+    # A run does not remember the one before it: the numbers already messaged are kept by the
+    # state-store plugin. This step only reads; a number is marked after its message was sent.
+    - id: not_sent_before
+      type: state-store.filter_unseen
+      title: Find the numbers not messaged before
+      namespace: maps-whatsapp-outreach-sent
+      ids: "{{#with_phone.ids#}}"
+      mark: false
+
+    - id: new_only
+      type: code
+      title: Leave out businesses messaged in an earlier run
+      code_language: javascript
+      variables:
+        - { variable: businesses, value_selector: [with_phone, businesses] }
+        - { variable: fresh, value_selector: [not_sent_before, data, new_ids] }
+      code: |
+        function main({ businesses, fresh }) {
+          const all = Array.isArray(businesses) ? businesses : [];
+          const unseen = new Set(Array.isArray(fresh) ? fresh : []);
+          const kept = all.filter((business) => unseen.has(business.phone));
+          return { businesses: kept, already_messaged: all.length - kept.length };
+        }
+      outputs:
+        businesses: { type: any }
+        already_messaged: { type: number }
 
     - id: each_place
       type: iteration
       title: For each business
-      iterator_selector: [with_phone, businesses]
+      iterator_selector: [new_only, businesses]
       output_selector: [item_status, output]
       is_parallel: false
       error_handle_mode: continue-on-error
@@ -108,12 +144,27 @@ graph:
       phone: "{{#each_place.item.phone#}}"
       text: "{{#approve_message.message#}}"
 
+    - id: remember_sent
+      type: state-store.mark_seen
+      title: Remember that this number was messaged
+      parent: each_place
+      namespace: maps-whatsapp-outreach-sent
+      ids: ["{{#each_place.item.phone#}}"]
+
     - id: mark_sent
       type: template-transform
       title: Note that it was sent
       parent: each_place
       template: "sent"
       variables: [{ variable: result, value_selector: [send_message, data] }]
+
+    # A pause before the next business, picked anew between the two bounds each time.
+    - id: pause
+      type: delay
+      title: Wait before the next message
+      parent: each_place
+      min_seconds: "{{#start.shortest_pause#}}"
+      max_seconds: "{{#start.longest_pause#}}"
 
     - id: mark_skipped
       type: template-transform
@@ -136,12 +187,13 @@ graph:
       title: Count the results
       code_language: javascript
       variables:
-        - { variable: businesses, value_selector: [with_phone, businesses] }
+        - { variable: businesses, value_selector: [new_only, businesses] }
         - { variable: places_found, value_selector: [with_phone, places_found] }
         - { variable: without_phone, value_selector: [with_phone, without_phone] }
+        - { variable: already_messaged, value_selector: [new_only, already_messaged] }
         - { variable: statuses, value_selector: [each_place, output] }
       code: |
-        function main({ businesses, places_found, without_phone, statuses }) {
+        function main({ businesses, places_found, without_phone, already_messaged, statuses }) {
           const items = (businesses || []).map((business, index) => ({
             name: business.name,
             phone: business.phone,
@@ -153,16 +205,18 @@ graph:
             items,
             places_found,
             without_phone,
+            already_messaged,
             messages_sent: sent,
             messages_skipped: count("skipped"),
             messages_failed: count("failed"),
-            summary: "Sent the offer to " + sent + " of " + items.length + " businesses with a phone number.",
+            summary: "Sent the offer to " + sent + " of " + items.length + " businesses not messaged before.",
           };
         }
       outputs:
         items: { type: any }
         places_found: { type: number }
         without_phone: { type: number }
+        already_messaged: { type: number }
         messages_sent: { type: number }
         messages_skipped: { type: number }
         messages_failed: { type: number }
@@ -175,6 +229,7 @@ graph:
         - { variable: items, value_selector: [count_results, items] }
         - { variable: places_found, value_selector: [count_results, places_found] }
         - { variable: without_phone, value_selector: [count_results, without_phone] }
+        - { variable: already_messaged, value_selector: [count_results, already_messaged] }
         - { variable: messages_sent, value_selector: [count_results, messages_sent] }
         - { variable: messages_skipped, value_selector: [count_results, messages_skipped] }
         - { variable: messages_failed, value_selector: [count_results, messages_failed] }
@@ -183,13 +238,17 @@ graph:
     - { source: start, target: limit }
     - { source: limit, target: search_maps }
     - { source: search_maps, target: with_phone }
-    - { source: with_phone, target: each_place }
+    - { source: with_phone, target: not_sent_before }
+    - { source: not_sent_before, target: new_only }
+    - { source: new_only, target: each_place }
     - { source: each_place_start, target: draft_message }
     - { source: draft_message, target: approve_message }
     - { source: approve_message, target: send_message, handle: send }
     - { source: approve_message, target: mark_skipped, handle: skip }
-    - { source: send_message, target: mark_sent }
-    - { source: mark_sent, target: item_status }
+    - { source: send_message, target: remember_sent }
+    - { source: remember_sent, target: mark_sent }
+    - { source: mark_sent, target: pause }
+    - { source: pause, target: item_status }
     - { source: mark_skipped, target: item_status }
     - { source: each_place, target: count_results }
     - { source: count_results, target: end }

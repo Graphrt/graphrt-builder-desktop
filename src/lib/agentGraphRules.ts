@@ -40,6 +40,7 @@ const kindTitles: Record<string, string> = {
   assigner: 'Remember a value',
   'variable-assigner': 'Remember a value',
   'list-operator': 'Filter a list',
+  delay: 'Wait',
   answer: 'Reply',
   tool: 'Use a tool',
 }
