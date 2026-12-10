@@ -70,6 +70,7 @@ pub async fn try_cheaper_models(
         flow_yaml: &flow_yaml,
         run_id: &run_id,
         inputs,
+        files_chosen: crate::engine::files_were_chosen(&state.db, &run_id, &flow_yaml)?,
         secrets,
     };
     savings::try_models(trial, &models).await

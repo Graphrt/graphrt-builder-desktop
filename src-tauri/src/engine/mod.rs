@@ -56,6 +56,7 @@ pub(crate) use self::chosen_files::{attach_chosen_files, check_chosen_path, MAX_
 use self::chunk_buffer::ChunkBufferLimits;
 use self::driver::RunDriver;
 pub(crate) use self::helpers::link_helper_agents;
+pub(crate) use self::observed::files_were_chosen;
 pub(crate) use self::preparation::flow_for_version;
 pub(crate) use self::preparation::prepare_engine_and_env;
 pub(crate) use self::preparation::RunScope;

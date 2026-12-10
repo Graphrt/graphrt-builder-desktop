@@ -12,6 +12,8 @@ use crate::storage::Database;
 pub struct Case {
     pub run_id: String,
     pub inputs: Value,
+    /// The paths of its file inputs are files the user chose (see `engine::files_were_chosen`).
+    pub files_chosen: bool,
     pub role: Role,
 }
 

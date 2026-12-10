@@ -27,7 +27,10 @@ fn earlier_cases(state: &AppState, agent_id: &str, failed_run_id: &str) -> AppRe
             && state.recordings.replay_of(&run.id).is_none();
         if usable {
             let inputs = state.db.get_run_inputs(&run.id)?.unwrap_or_else(|| serde_json::json!({}));
-            cases.push(Case { run_id: run.id, inputs, role: Role::Previous });
+            let flow_yaml =
+                crate::engine::flow_for_version(&state.db, &state.db.get_agent(agent_id)?, run.agent_version)?;
+            let files_chosen = crate::engine::files_were_chosen(&state.db, &run.id, &flow_yaml)?;
+            cases.push(Case { run_id: run.id, inputs, files_chosen, role: Role::Previous });
         }
         if cases.len() >= heal::MAX_EARLIER_RUNS {
             break;
@@ -53,7 +56,12 @@ pub async fn propose_run_fix(state: State<'_, AppState>, run_id: String) -> AppR
         store: &state.recordings,
         agent: &agent,
         flow_yaml: &flow_yaml,
-        failed: Case { run_id: run_id.clone(), inputs, role: Role::Failed },
+        failed: Case {
+            run_id: run_id.clone(),
+            inputs,
+            files_chosen: crate::engine::files_were_chosen(&state.db, &run_id, &flow_yaml)?,
+            role: Role::Failed,
+        },
         earlier: earlier_cases(&state, &agent.id, &run_id)?,
         secrets: state.runs.recording_secrets_for(&flow_yaml),
         failure_from_events: failure,
