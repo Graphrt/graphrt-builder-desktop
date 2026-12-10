@@ -73,20 +73,10 @@ pub(crate) fn check(
                 None => Verdict::passed(id),
             })
         }
-        Check::NoMetaText => {
-            let text = result.all_text().to_lowercase();
-            let found: Vec<&str> = config
-                .meta_phrases
-                .iter()
-                .map(String::as_str)
-                .filter(|phrase| !phrase.trim().is_empty() && text.contains(&phrase.to_lowercase()))
-                .collect();
-            Some(if found.is_empty() {
-                Verdict::passed(id)
-            } else {
-                Verdict::failed(id, format!("the result holds words meant for the agent: {}", quoted(&found)))
-            })
-        }
+        Check::NoMetaText => no_meta_text(id, result, config),
+        Check::Mentions { terms } => mentions(id, terms, result, config),
+        Check::DeckRefreshed => deck_refreshed(id, result, known.files),
+        Check::DistinctEntries => distinct_entries(id, result, known.files),
         Check::OutputFile { extension } => {
             let wanted = extension.trim().trim_start_matches('.').to_lowercase();
             let made = result.files.iter().any(|name| name.to_lowercase().ends_with(&format!(".{wanted}")));
@@ -190,4 +180,163 @@ fn slides_changed(id: &str, slides: &[String], result: &Evidence, files: &[Examp
 
 fn normalized(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// The paragraphs of `result` with leaked text (`leak_patterns`), and where the first one is.
+fn leaked(result: &Evidence, config: &BriefCheckConfig) -> Vec<(String, &'static str)> {
+    let leaks = config.leaks();
+    let mut found = Vec::new();
+    for (place, text) in result.paragraphs() {
+        if let Some(index) = leaks.iter().position(|pattern| pattern.is_match(&text)) {
+            // What leaked is named, never quoted: a path holds the name of the person's account.
+            let kind = match index {
+                0 => "raw data of a step (JSON)",
+                _ => "a file path",
+            };
+            found.push((place, kind));
+        }
+    }
+    found
+}
+
+/// No instruction words, placeholders, raw data of a step or file path in what the agent made.
+fn no_meta_text(id: &str, result: &Evidence, config: &BriefCheckConfig) -> Option<Verdict> {
+    let text = result.all_text().to_lowercase();
+    let phrases: Vec<&str> = config
+        .meta_phrases
+        .iter()
+        .map(String::as_str)
+        .filter(|phrase| !phrase.trim().is_empty() && text.contains(&phrase.to_lowercase()))
+        .collect();
+    let leaks = leaked(result, config);
+    if phrases.is_empty() && leaks.is_empty() {
+        return Some(Verdict::passed(id));
+    }
+    let mut reasons = Vec::new();
+    if !phrases.is_empty() {
+        reasons.push(format!("the result holds words meant for the agent: {}", quoted(&phrases)));
+    }
+    let mut places: Vec<String> = Vec::new();
+    for (place, kind) in &leaks {
+        let line = format!("{kind} on {place}");
+        if !places.contains(&line) {
+            places.push(line);
+        }
+    }
+    if !places.is_empty() {
+        places.truncate(4);
+        reasons.push(format!("the result shows {}", places.join(", ")));
+    }
+    Some(Verdict::failed(id, reasons.join("; ")))
+}
+
+/// Each term (`a|b`: one of several spellings) is named as a word in what the agent made, outside leaked text.
+fn mentions(id: &str, terms: &[String], result: &Evidence, config: &BriefCheckConfig) -> Option<Verdict> {
+    let leaks = config.leaks();
+    let clean: Vec<String> = result
+        .paragraphs()
+        .into_iter()
+        .map(|(_, text)| text)
+        .filter(|text| !leaks.iter().any(|pattern| pattern.is_match(text)))
+        .collect();
+    let clean = clean.join("\n");
+    let named = |spelling: &str| {
+        regex::RegexBuilder::new(&format!(r"\b{}\b", regex::escape(spelling.trim())))
+            .case_insensitive(true)
+            .build()
+            .is_ok_and(|pattern| pattern.is_match(&clean))
+    };
+    let missing: Vec<&str> = terms
+        .iter()
+        .map(|term| term.trim())
+        .filter(|term| {
+            !term.is_empty() && !term.split('|').any(|spelling| !spelling.trim().is_empty() && named(spelling))
+        })
+        .collect();
+    Some(if missing.is_empty() {
+        Verdict::passed(id)
+    } else {
+        Verdict::failed(id, format!("the result does not name {} (outside raw data)", quoted(&missing)))
+    })
+}
+
+/// The figures of a slide: its tokens that hold a digit, without years and periods (`2026`, `2026-10`), which change
+/// with the month whatever the agent does.
+fn figures_of(text: &str) -> std::collections::BTreeSet<String> {
+    text.split(|character: char| character.is_whitespace() || "|()[]{}\":;".contains(character))
+        .map(|token| token.trim_matches(|character: char| ",.!?*%".contains(character)))
+        .filter(|token| token.chars().any(|character| character.is_ascii_digit()))
+        .filter(|token| !is_period(token))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn is_period(token: &str) -> bool {
+    let digits =
+        |part: &str, length: usize| part.len() == length && part.chars().all(|character| character.is_ascii_digit());
+    let year = |part: &str| digits(part, 4) && (part.starts_with("19") || part.starts_with("20"));
+    match token.split_once('-') {
+        Some((year_part, month)) => year(year_part) && digits(month, 2),
+        None => year(token),
+    }
+}
+
+/// No slide of the deck the agent made still shows the template's figures: a slide whose figures are all the template
+/// slide's is last period's (round 31: the contribution and the Summary slides of p1, the campaign slides of both).
+fn deck_refreshed(id: &str, result: &Evidence, files: &[ExampleFileInfo]) -> Option<Verdict> {
+    let template = template_deck(files)?;
+    let Some((_, made)) = result.decks.first() else {
+        return Some(Verdict::failed(id, "the run made no deck".to_owned()));
+    };
+    let stale: Vec<String> = template
+        .slides
+        .iter()
+        .filter_map(|before| {
+            let figures = figures_of(&evidence::slide_text(before));
+            let after = made.slides.iter().find(|slide| slide.number == before.number)?;
+            (!figures.is_empty() && figures == figures_of(&evidence::slide_text(after)))
+                .then(|| before.number.to_string())
+        })
+        .collect();
+    Some(if stale.is_empty() {
+        Verdict::passed(id)
+    } else {
+        Verdict::failed(id, format!("slides {} still show last period's figures", stale.join(", ")))
+    })
+}
+
+/// Shortest paragraph that counts as an entry's own text (a footer or a label is shorter, or in the template).
+const MIN_ENTRY_CHARS: usize = 60;
+
+/// No paragraph the agent wrote (one the template does not have) is on two slides: each entry has its own text (round
+/// 31's p1 put one country's paragraph on the slides of all five).
+fn distinct_entries(id: &str, result: &Evidence, files: &[ExampleFileInfo]) -> Option<Verdict> {
+    let template = template_deck(files)?;
+    let (_, made) = result.decks.first()?;
+    let in_template: std::collections::HashSet<String> =
+        template.slides.iter().flat_map(|slide| slide.texts.iter().map(|text| normalized(text))).collect();
+    let mut seen: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+    for slide in &made.slides {
+        for text in &slide.texts {
+            let key = normalized(text);
+            if key.chars().count() >= MIN_ENTRY_CHARS && !in_template.contains(&key) {
+                let slides = seen.entry(key).or_default();
+                if !slides.contains(&slide.number) {
+                    slides.push(slide.number);
+                }
+            }
+        }
+    }
+    let mut repeated: Vec<Vec<usize>> = seen.into_values().filter(|slides| slides.len() > 1).collect();
+    repeated.sort();
+    Some(match repeated.first() {
+        None => Verdict::passed(id),
+        Some(slides) => Verdict::failed(
+            id,
+            format!(
+                "the same paragraph is on slides {} (each entry needs its own text)",
+                slides.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+            ),
+        ),
+    })
 }

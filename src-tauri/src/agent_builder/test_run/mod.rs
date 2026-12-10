@@ -378,8 +378,15 @@ pub async fn test_agent(
             Ok(plan) => plan,
             Err(reason) => return (not_run_report(mode, source, &reason), false),
         };
-        let setup =
-            runner::Setup { db, credentials, mode, trusted_hosts: &trusted, example_paths: &example_paths, language };
+        let setup = runner::Setup {
+            db,
+            credentials,
+            mode,
+            trusted_hosts: &trusted,
+            example_paths: &example_paths,
+            agent_id: Some(agent_id),
+            language,
+        };
         let execution = runner::execute(&plan, &setup).await;
         let mut report = report_of(&plan, &execution, mode, source, language);
         report.agent_version = agent.current_version;

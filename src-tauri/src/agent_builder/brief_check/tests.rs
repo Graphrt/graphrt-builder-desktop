@@ -252,10 +252,13 @@ fn the_checklist_reply_is_read_leniently_and_safely() {
     assert!(checklist::parse("no json here", 10).is_none());
     assert!(checklist::parse(r#"{"items": []}"#, 10).is_none());
 
-    let with_run = parsed.clone().with_app_items(true, true);
+    let with_run = parsed.clone().with_app_items(&config::config().app_items, |_| true, true);
     assert_eq!(with_run.items[0].id, checklist::RUN_ITEM_ID);
     assert_eq!(with_run.items[0].text, "Agent berjalan dengan file contoh tanpa error");
-    assert_eq!(parsed.clone().with_app_items(false, false).items.len(), parsed.items.len());
+    assert_eq!(
+        parsed.clone().with_app_items(&config::config().app_items, |_| false, false).items.len(),
+        parsed.items.len()
+    );
     let document_only = with_run.for_document_only();
     assert!(document_only.items.iter().all(|item| item.check == Check::Judge));
     assert!(!document_only.items.iter().any(|item| item.id == checklist::RUN_ITEM_ID));
@@ -569,7 +572,7 @@ async fn round_30_p2_is_caught_fixed_and_told_with_its_cost() {
             "check_brief"
         ]
     );
-    assert!(result.summary.starts_with("Check against your request: 8 of 8 items met."), "{}", result.summary);
+    assert!(result.summary.starts_with("Check against your request: 11 of 11 items met."), "{}", result.summary);
     assert!(result.summary.contains("Build cost: about Rp ") && result.summary.contains("(limit Rp 75.000)"));
     // The checklist call saw the request and the structure, the judge the masked deck, never a cell.
     let asked = cheap.requests();
@@ -739,9 +742,164 @@ fn a_checklist_cut_at_the_output_limit_keeps_its_whole_items() {
 #[test]
 fn the_cut_checklist_of_round_31_p1_keeps_its_whole_item() {
     let recorded = include_str!("fixtures/round31-p1-checklist-cut.txt");
-    let parsed = checklist::parse(recorded, 10).expect("the whole item is kept").with_app_items(true, true);
+    let parsed = checklist::parse(recorded, 10).expect("the whole item is kept").with_app_items(
+        &config::config().app_items,
+        |_| true,
+        true,
+    );
     let ids: Vec<&str> = parsed.items.iter().map(|item| item.id.as_str()).collect();
-    assert_eq!(ids, [checklist::RUN_ITEM_ID, "c1"]);
-    assert_eq!(parsed.items[1].text, "Total Email + WA sama dengan total CRM, dan hasil pengecekannya tercatat");
-    assert!(parsed.items[1].required);
+    assert_eq!(ids, [checklist::RUN_ITEM_ID, "app_no_leak", "app_fresh_figures", "app_own_paragraphs", "c1"]);
+    assert_eq!(parsed.items[4].text, "Total Email + WA sama dengan total CRM, dan hasil pengecekannya tercatat");
+    assert!(parsed.items[4].required);
+}
+
+// ---- Round 31: the decks the agents of p1 and p2 made, read by the app's own checks (no model) ----
+
+fn round31_deck(json: &str) -> DeckFacts {
+    serde_json::from_str(json).unwrap()
+}
+
+fn round31_files() -> Vec<ExampleFileInfo> {
+    vec![ExampleFileInfo {
+        name: "aurora-mbr-2026-09.pptx".into(),
+        deck_facts: Some(round31_deck(include_str!("fixtures/round31-template-deck.json"))),
+        ..ExampleFileInfo::default()
+    }]
+}
+
+fn round31_made(json: &str, name: &str) -> Evidence {
+    Evidence { texts: Vec::new(), decks: vec![(name.into(), round31_deck(json))], files: vec![name.into()] }
+}
+
+/// The app's items as a deck build gets them, then the items of the round's checklist given.
+fn round31_checklist(extra: Vec<Item>) -> Checklist {
+    Checklist { items: extra }.with_app_items(&config::config().app_items, |_| true, false)
+}
+
+fn verdict_of<'a>(verdicts: &'a [Verdict], id: &str) -> &'a Verdict {
+    verdicts.iter().find(|verdict| verdict.id == id).unwrap_or_else(|| panic!("no verdict for {id}: {verdicts:#?}"))
+}
+
+fn round31_verdicts(checklist: &Checklist, made: &Evidence) -> Vec<Verdict> {
+    let files = round31_files();
+    let known = Known { files: &files };
+    checklist
+        .items
+        .iter()
+        .filter_map(|item| program::check(item, &RunEnd::Succeeded, made, &known, config::config()))
+        .collect()
+}
+
+/// p1's deck (round 31, 23 of 27): the contribution and Summary slides kept September's figures, one country's
+/// "Overall performance" paragraph is on the slides of all five, and the template's path is on the first slide.
+#[test]
+fn the_check_catches_what_round_31_p1_put_in_its_deck() {
+    let made = round31_made(include_str!("fixtures/round31-p1-deck.json"), "aurora-run-mbr-2026-10.pptx");
+    let verdicts = round31_verdicts(&round31_checklist(Vec::new()), &made);
+
+    let stale = verdict_of(&verdicts, "app_fresh_figures");
+    assert!(!stale.pass);
+    assert_eq!(stale.reason, "slides 2, 4, 5, 7, 8, 10, 11, 13, 14, 16, 18 still show last period's figures");
+    let repeated = verdict_of(&verdicts, "app_own_paragraphs");
+    assert!(!repeated.pass);
+    assert!(repeated.reason.contains("3, 6, 9, 12, 15"), "{}", repeated.reason);
+    let leak = verdict_of(&verdicts, "app_no_leak");
+    assert!(!leak.pass);
+    assert!(leak.reason.contains("a file path on slide 1"), "{}", leak.reason);
+    assert!(!leak.reason.contains("/home/"), "the path is named, never quoted: {}", leak.reason);
+}
+
+/// p2's deck (round 31, 22 of 27): raw JSON on the Summary slide and the campaign slides of September. The Email and
+/// WhatsApp split is in the table of each country (October's figures), so the item about the split passes; no slide
+/// text outside the leaked JSON talks about the channels.
+#[test]
+fn the_check_catches_what_round_31_p2_put_in_its_deck() {
+    let made = round31_made(include_str!("fixtures/round31-p2-deck.json"), "aurora-mbr-2026-10.pptx");
+    let channels = Item {
+        id: "c5".into(),
+        text: "The report breaks down performance by CRM channel, such as Email and WhatsApp.".into(),
+        required: false,
+        check: Check::Mentions { terms: vec!["Email".into(), "WhatsApp|WA".into()] },
+    };
+    let verdicts = round31_verdicts(&round31_checklist(vec![channels]), &made);
+
+    let leak = verdict_of(&verdicts, "app_no_leak");
+    assert!(!leak.pass);
+    assert!(leak.reason.contains("raw data of a step (JSON) on slide 18"), "{}", leak.reason);
+    let stale = verdict_of(&verdicts, "app_fresh_figures");
+    assert!(!stale.pass);
+    // The campaign slides only: the contribution and the Summary slides hold October's figures.
+    assert_eq!(stale.reason, "slides 4, 7, 10, 13, 16 still show last period's figures");
+    assert!(verdict_of(&verdicts, "app_own_paragraphs").pass, "every country has its own paragraph in p2");
+    assert!(verdict_of(&verdicts, "c5").pass, "the tables split the channels (row Email, row WA)");
+    // Outside the leaked JSON no slide text names the channels: the narrative's paragraph about them is lost.
+    let config = config::config();
+    let outside_json = Evidence {
+        texts: Vec::new(),
+        decks: vec![(
+            "deck".into(),
+            DeckFacts {
+                slides: made.decks[0]
+                    .1
+                    .slides
+                    .iter()
+                    .map(|slide| SlideFacts {
+                        texts: slide.texts.iter().filter(|text| !config.leaks()[0].is_match(text)).cloned().collect(),
+                        tables: Vec::new(),
+                        ..slide.clone()
+                    })
+                    .collect(),
+            },
+        )],
+        files: Vec::new(),
+    };
+    let prose = Item {
+        id: "c5p".into(),
+        text: "Email and WhatsApp in the text".into(),
+        required: false,
+        check: Check::Mentions { terms: vec!["Email".into(), "WhatsApp|WA".into()] },
+    };
+    let files = round31_files();
+    let in_prose = program::check(&prose, &RunEnd::Succeeded, &outside_json, &Known { files: &files }, config).unwrap();
+    assert!(!in_prose.pass, "no slide text outside the JSON names the channels: {in_prose:?}");
+}
+
+/// The same checks pass on the template itself shown as this month's (no false failure on a refreshed deck).
+#[test]
+fn a_deck_with_new_figures_and_own_paragraphs_passes() {
+    let mut deck = round31_deck(include_str!("fixtures/round31-p2-deck.json"));
+    for slide in &mut deck.slides {
+        for text in &mut slide.texts {
+            if text.starts_with('{') {
+                *text = "Indonesia led October with 461 customers through Email and WhatsApp.".into();
+            }
+            *text = text.replace("202609", "202610");
+        }
+        for table in &mut slide.tables {
+            for row in &mut table.cells {
+                for cell in row {
+                    *cell = cell.replace("202609", "202610");
+                }
+            }
+        }
+    }
+    let made = Evidence { texts: Vec::new(), decks: vec![("deck.pptx".into(), deck)], files: vec!["deck.pptx".into()] };
+    let channels = Item {
+        id: "c5".into(),
+        text: "Email and WhatsApp".into(),
+        required: false,
+        check: Check::Mentions { terms: vec!["Email".into(), "WhatsApp|WA".into()] },
+    };
+    let verdicts = round31_verdicts(&round31_checklist(vec![channels]), &made);
+    for id in ["app_no_leak", "app_fresh_figures", "app_own_paragraphs", "c5"] {
+        assert!(verdict_of(&verdicts, id).pass, "{id}: {verdicts:#?}");
+    }
+}
+
+/// Round 31's p2 checklist promised a schedule nobody asked for: the prompt now forbids it.
+#[test]
+fn the_checklist_prompt_forbids_items_the_request_does_not_name() {
+    let prompt = checklist::system_prompt(config::config());
+    assert!(prompt.contains("Never add a schedule"), "{prompt}");
+    assert!(prompt.contains("`mentions`"), "{prompt}");
 }

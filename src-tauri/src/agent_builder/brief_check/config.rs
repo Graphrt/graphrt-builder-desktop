@@ -6,7 +6,36 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde::Deserialize;
 
+use super::checklist::Check;
+
 const CONFIG: &str = include_str!("../brief_check.yaml");
+
+/// When an item of the app is on the checklist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AppWhen {
+    /// The agent runs on example files.
+    ExampleFiles,
+    /// One of the example files is a deck the agent fills.
+    Deck,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct AppText {
+    pub en: String,
+    pub id: String,
+}
+
+/// An item the app puts on every checklist that fits, checked by program.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct AppItem {
+    pub id: String,
+    pub when: AppWhen,
+    #[serde(default)]
+    pub required: bool,
+    pub check: Check,
+    pub text: AppText,
+}
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub(crate) struct RoundEstimate {
@@ -28,12 +57,15 @@ pub(crate) struct BriefCheckConfig {
     pub ask_wait_seconds: u64,
     pub max_reply_tokens: u32,
     pub meta_phrases: Vec<String>,
+    /// Regular expressions of text that leaked into a result (raw JSON, a path of this computer).
+    pub leak_patterns: Vec<String>,
     pub zero_money_pattern: String,
     /// Kind name to what it checks, for the checklist prompt.
     pub check_kinds: BTreeMap<String, String>,
     pub checklist_prompt: String,
     pub judge_prompt: String,
     pub fix_request: String,
+    pub app_items: Vec<AppItem>,
 }
 
 impl Default for BriefCheckConfig {
@@ -52,11 +84,13 @@ impl Default for BriefCheckConfig {
             ask_wait_seconds: 0,
             max_reply_tokens: 0,
             meta_phrases: Vec::new(),
+            leak_patterns: Vec::new(),
             zero_money_pattern: String::new(),
             check_kinds: BTreeMap::new(),
             checklist_prompt: String::new(),
             judge_prompt: String::new(),
             fix_request: String::new(),
+            app_items: Vec::new(),
         }
     }
 }
@@ -68,6 +102,18 @@ impl BriefCheckConfig {
         } else {
             self.round_estimate_idr.without_example_files
         }
+    }
+
+    /// The patterns of leaked text that compile (one that does not is logged and left out).
+    pub(crate) fn leaks(&self) -> Vec<Regex> {
+        self.leak_patterns
+            .iter()
+            .filter_map(|pattern| {
+                Regex::new(pattern)
+                    .map_err(|error| log::error!("brief_check.yaml leak pattern `{pattern}` is not valid: {error}"))
+                    .ok()
+            })
+            .collect()
     }
 
     /// The pattern of a zero money value; `None` when the file's pattern does not compile.

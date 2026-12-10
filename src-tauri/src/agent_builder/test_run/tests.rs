@@ -195,6 +195,7 @@ async fn a_fixture_test_runs_the_agent_and_previews_what_it_would_send() {
         mode: Mode::Fixture,
         trusted_hosts: &trusted,
         example_paths: &[],
+        agent_id: None,
         language: Language::English,
     };
     let execution = execute(&plan, &setup).await;
@@ -263,6 +264,7 @@ async fn a_failing_step_is_reported_with_the_steps_not_reached() {
         mode: Mode::Fixture,
         trusted_hosts: &trusted,
         example_paths: &[],
+        agent_id: None,
         language: Language::Indonesian,
     };
     let plan = plan(BROKEN, Mode::Fixture, &trusted, None).unwrap();

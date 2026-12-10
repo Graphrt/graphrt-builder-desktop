@@ -361,9 +361,18 @@ pub(crate) struct ChatExtras {
     pictures: Vec<String>,
     /// The knowledge base made for the files that go into the agent's knowledge.
     pub knowledge_base: Option<knowledge_files::KnowledgeBaseRef>,
+    /// The request was written by the app (the fix after the check against the request), not typed by the person: it
+    /// is a change, and the questions the app asks of a person's message (where the data comes from, which account) are
+    /// not asked of it.
+    pub from_the_app: bool,
 }
 
 impl ChatExtras {
+    /// The extras of a request the app writes itself ([`ChatExtras::from_the_app`]).
+    pub(crate) fn from_the_app() -> Self {
+        Self { from_the_app: true, ..Self::default() }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.notes.is_empty() && self.pictures.is_empty() && self.knowledge_base.is_none()
     }

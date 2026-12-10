@@ -298,6 +298,24 @@ fn write_markets_once(db: &Database, agent: &Agent, root: &Path) {
     extras::write_once(root, &[(markets::PATH.to_owned(), text)]);
 }
 
+/// The text of `config/markets.csv` a run of the agent reads: the file of its project folder (the person's own edits
+/// included), else the text the builder made. `None` when the agent has neither. The test runs and the check against
+/// the request put it in their own work folder, as a real run has it in the agent's workspace.
+///
+/// # Errors
+/// Storage errors; a file that cannot be read counts as none.
+pub fn rates_text(db: &Database, agent_id: &str) -> AppResult<Option<String>> {
+    if let Some(folder) = project_folder(db, agent_id)? {
+        if let Ok(text) = std::fs::read_to_string(folder.join(crate::agent_builder::markets::PATH)) {
+            return Ok(Some(text));
+        }
+    }
+    Ok(match db.get_agent_setting(agent_id, MARKETS_KEY)? {
+        Some(Json::String(text)) => Some(text),
+        _ => None,
+    })
+}
+
 /// Keeps the text of `config/markets.csv` the builder made for the agent, and (when the agent has a folder) writes it
 /// there, replacing the file: the person gave new rates in a message. The folder's record is refreshed so the file is
 /// not taken for a hand edit.

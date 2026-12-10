@@ -1,0 +1,867 @@
+version: "1"
+name: monthly-crm-channel-report
+description: >-
+  Monthly report on CRM channel performance per country, filled into last month's
+  deck.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Month (YYYY-MM)
+    - variable: markets
+      type: text-input
+      required: true
+      label: DF values to cover, separated by commas
+    - variable: detail
+      type: file
+      required: true
+      label: Detail report workbook (Excel)
+    - variable: segments
+      type: file
+      required: true
+      label: Segment and campaign workbook (Excel)
+    - variable: transactions
+      type: file
+      required: true
+      label: Raw transactions (CSV)
+    - variable: skus
+      type: file
+      required: true
+      label: SKU sales (Parquet)
+    - variable: last_deck
+      type: file
+      required: true
+      label: Last month's deck (PowerPoint)
+  - id: crm_blocks
+    type: excel-csv.extract_blocks
+    title: Read the CRM summary tab
+    input: uploads/{{#start.detail#}}
+    sheet: summary not welcom
+    name_from: first_value
+    digest: true
+  - id: new_existing_blocks
+    type: excel-csv.extract_blocks
+    title: Read the New Vs Existing tab
+    input: uploads/{{#start.detail#}}
+    sheet: New Vs Existing
+    digest: true
+  - id: uplift_blocks
+    type: excel-csv.extract_blocks
+    title: Read the Uplift tab
+    input: uploads/{{#start.detail#}}
+    sheet: Uplift
+    digest: true
+  - id: read_segments
+    type: excel-csv.read
+    title: Read the segment summary
+    input: uploads/{{#start.segments#}}
+    sheet: Segment Summary Collab
+    header_row: 1
+    max_rows: 1000
+  - id: read_uplift_summary
+    type: excel-csv.read
+    title: Read the uplift summary
+    input: uploads/{{#start.segments#}}
+    sheet: Uplift Summary
+    header_row: 1
+    max_rows: 1000
+  - id: numbers
+    type: duckdb.query
+    title: Compute the numbers per country
+    tables:
+      tx:
+        path: uploads/{{#start.transactions#}}
+        hash_columns:
+        - customer_email
+        - increment_id
+        drop_columns:
+        - customer_firstname
+        - customer_lastname
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+        keep_columns:
+        - ordertime
+        - customer_email
+        - increment_id
+        - GMV
+        - campaign
+        - type
+        - DF
+        - Country
+        - Email_open
+        - WA_camp_read
+        - CRM
+      sku:
+        path: uploads/{{#start.skus#}}
+        drop_columns:
+        - customer_firstname
+        - customer_lastname
+        - telephone
+        - increment_id_1
+        - email
+        - customer_email
+        - increment_id
+        keep_columns:
+        - ordertime
+        - GMV
+        - campaign
+        - type
+        - DF
+        - Country
+        - Email_open
+        - WA_camp_read
+        - CRM
+        - gmv_sku
+        - qty_sku
+        - sku_name
+      seg:
+        rows: "{{#read_segments.data.rows#}}"
+      upl:
+        rows: "{{#read_uplift_summary.data.rows#}}"
+      markets:
+        path: config/markets.csv
+    params:
+      month: "{{#start.month#}}"
+      df_list: "{{#start.markets#}}"
+    queries:
+    - name: df_wanted
+      sql: >-
+        SELECT lower(trim(v)) AS df FROM (SELECT unnest(string_split($df_list, ',')) AS
+        v) WHERE trim(v) <> ''
+    - name: this_month
+      sql: >-
+        SELECT DF AS df, Country AS country, count(DISTINCT customer_email) AS
+        customers_all, count(DISTINCT customer_email) FILTER (WHERE CRM) AS crm_customers,
+        count(DISTINCT customer_email) FILTER (WHERE Email_open) AS email_open_customers,
+        count(DISTINCT customer_email) FILTER (WHERE WA_camp_read) AS wa_read_customers,
+        count(DISTINCT customer_email) FILTER (WHERE Email_open AND WA_camp_read) AS
+        both_channel_customers, count(DISTINCT increment_id) FILTER (WHERE CRM) AS crm_orders,
+        round(sum(GMV), 2) AS gmv_local_all, round(coalesce(sum(GMV) FILTER (WHERE CRM), 0),
+        2) AS crm_gmv_local FROM tx WHERE left(CAST(ordertime AS VARCHAR), 7) = $month
+        AND lower(trim(DF)) IN (SELECT df FROM df_wanted) GROUP BY DF, Country
+    - name: last_month
+      sql: >-
+        SELECT DF AS df, Country AS country, round(sum(GMV) FILTER (WHERE CRM), 2) AS
+        crm_gmv_local_prev FROM tx WHERE left(CAST(ordertime AS VARCHAR), 7) =
+        strftime(CAST($month || '-01' AS DATE) - INTERVAL 1 MONTH, '%Y-%m') AND lower(trim(DF)) IN
+        (SELECT df FROM df_wanted) GROUP BY DF, Country
+    - name: per_country
+      sql: >-
+        SELECT t.df, t.country, m.currency, t.customers_all, t.crm_customers,
+        t.email_open_customers, t.wa_read_customers, t.both_channel_customers, t.crm_orders,
+        t.gmv_local_all, t.crm_gmv_local, l.crm_gmv_local_prev, round(t.crm_gmv_local *
+        TRY_CAST(m.rate_to_usd AS DOUBLE), 2) AS crm_sales_usd, round(t.crm_customers /
+        nullif(t.customers_all, 0), 4) AS crm_customer_share, round(t.crm_gmv_local /
+        nullif(t.gmv_local_all, 0), 4) AS crm_sales_share, round((t.crm_gmv_local -
+        l.crm_gmv_local_prev) / nullif(l.crm_gmv_local_prev, 0), 4) AS change FROM this_month t LEFT
+        JOIN last_month l ON l.country = t.country AND l.df = t.df LEFT JOIN markets m ON
+        m.country = t.country
+    - name: per_channel
+      sql: >-
+        SELECT DF AS df, Country AS country, 'Email' AS channel, count(DISTINCT
+        customer_email) FILTER (WHERE Email_open) AS customers, round(sum(GMV) FILTER (WHERE
+        Email_open) / nullif(sum(GMV), 0), 4) AS sales_share FROM tx WHERE
+        left(CAST(ordertime AS VARCHAR), 7) = $month AND lower(trim(DF)) IN (SELECT df FROM df_wanted)
+        GROUP BY DF, Country UNION ALL SELECT DF AS df, Country AS country, 'WA' AS channel,
+        count(DISTINCT customer_email) FILTER (WHERE WA_camp_read) AS customers,
+        round(sum(GMV) FILTER (WHERE WA_camp_read) / nullif(sum(GMV), 0), 4) AS sales_share FROM
+        tx WHERE left(CAST(ordertime AS VARCHAR), 7) = $month AND lower(trim(DF)) IN
+        (SELECT df FROM df_wanted) GROUP BY DF, Country
+    - name: per_segment
+      sql: >-
+        SELECT "DF Segment" AS df_segment, "Segment" AS segment, sum("Unique
+        Recipient") AS recipients, sum("Unique Open") AS opens, sum("Unique Click") AS clicks,
+        sum("New Customers") AS new_customers, sum("Existing Customers") AS
+        existing_customers FROM seg GROUP BY "DF Segment", "Segment"
+    - name: per_campaign
+      sql: >-
+        SELECT "Campaign" AS campaign, "Type" AS type, "Total Recipients" AS
+        recipients, "total control" AS control_size, "Total Unique Customer" AS converted, "Total
+        TRX" AS transactions, "Total GMV" AS gmv_local FROM upl
+    - name: top_skus
+      sql: >-
+        SELECT Country AS country, sku_name, round(sum(gmv_sku), 2) AS gmv_local,
+        sum(qty_sku) AS units FROM sku WHERE left(CAST(ordertime AS VARCHAR), 7) = $month AND
+        lower(trim(DF)) IN (SELECT df FROM df_wanted) GROUP BY Country, sku_name QUALIFY
+        row_number() OVER (PARTITION BY Country ORDER BY sum(gmv_sku) DESC) <= 5
+    sql: "SELECT {'month': $month, 'markets_named': (SELECT count(*) FROM df_wanted), 'countries': coalesce((SELECT list(p ORDER BY p.crm_sales_usd DESC NULLS LAST) FROM per_country p), []), 'channels': coalesce((SELECT list(ch ORDER BY ch.country, ch.channel) FROM per_channel ch), []), 'segments': coalesce((SELECT list(s ORDER BY s.recipients DESC) FROM per_segment s), []), 'campaigns': coalesce((SELECT list(c ORDER BY c.gmv_local DESC NULLS LAST) FROM per_campaign c), []), 'top_skus': coalesce((SELECT list(k ORDER BY k.country, k.gmv_local DESC) FROM top_skus k), [])} AS facts"
+  - id: numbers_check
+    type: text-check
+    title: Make sure the numbers hold no email or phone
+    text:
+    - numbers
+    - data
+    - value
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: crm_check
+    type: text-check
+    title: Make sure the CRM tab holds no email or phone
+    text:
+    - crm_blocks
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: new_existing_check
+    type: text-check
+    title: Make sure the New Vs Existing tab holds no email or phone
+    text:
+    - new_existing_blocks
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: uplift_check
+    type: text-check
+    title: Make sure the Uplift tab holds no email or phone
+    text:
+    - uplift_blocks
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: must_have
+    type: rule-check
+    title: Stop if data is missing
+    values:
+      facts:
+      - numbers
+      - data
+      - value
+    rules:
+    - id: no_countries
+      when: facts.countries | length == 0
+      severity: error
+      message: "No CRM sales found for {{ facts.month }}: check the month and the DF values."
+    - id: countries_missing
+      when: facts.countries | length < facts.markets_named
+      severity: error
+      message: >-
+        Only {{ facts.countries | length }} of {{ facts.markets_named }} DF values have
+        data in raw-transactions.csv.
+    on_fail: error
+  - id: warnings
+    type: rule-check
+    title: Check each country and campaign
+    values:
+      facts:
+      - numbers
+      - data
+      - value
+    rules:
+    - id: no_rate
+      for_each: facts.countries
+      when: item.crm_sales_usd is none
+      severity: warning
+      section: "{{ item.country }}"
+      message: "No USD rate for {{ item.country }}: add it to config/markets.csv."
+    - id: extreme_change
+      for_each: facts.countries
+      when: item.change is number and (item.change > 0.5 or item.change < -0.5)
+      severity: warning
+      section: "{{ item.country }}"
+      message: "CRM sales of {{ item.country }} changed by {{ (item.change * 100) | round(1) }}% from last month: check before calling it a trend."
+    - id: no_previous
+      for_each: facts.countries
+      when: item.crm_gmv_local_prev is none
+      severity: warning
+      section: "{{ item.country }}"
+      message: No previous month data for {{ item.country }} in raw-transactions.csv.
+    - id: small_control
+      for_each: facts.campaigns
+      when: item.control_size is number and item.control_size < 30
+      severity: warning
+      section: "{{ item.campaign }}"
+      message: "{{ item.campaign }} has a control group of {{ item.control_size }}: its uplift is not reliable."
+    - id: no_sales
+      for_each: facts.campaigns
+      when: item.recipients is number and item.recipients > 0 and not item.gmv_local
+      severity: warning
+      section: "{{ item.campaign }}"
+      message: "{{ item.campaign }} reached {{ item.recipients }} recipients but has no sales in Uplift Summary."
+    - id: channel_overlap
+      for_each: facts.countries
+      when: item.both_channel_customers is number and item.both_channel_customers > 0
+      severity: info
+      section: "{{ item.country }}"
+      message: "{{ item.both_channel_customers }} customers of {{ item.country }} used both Email and WA and count under both."
+    on_fail: output
+  - id: write
+    type: llm
+    title: Write the report per country
+    model:
+      provider: graphrt
+      name: graphrt-auto
+      completion_params:
+        temperature: 0.2
+    prompt_template:
+    - role: system
+      text: |-
+        You write the monthly CRM channel report of Aurora Run in English. Use only the numbers in the facts and the tabs below, each under the country it belongs to. Write one entry for each item of the facts list `countries`, in the order of the list, none left out, and quote its key numbers (CRM customers, CRM sales in USD, share of all customers and sales, change from last month). Each entry has four short paragraphs: overall, campaign, segment and SKU performance. The campaign paragraph also states the contribution of the Email and WA channels of that country from the list `channels` (customers and share of sales, noting that a customer in both channels counts under both). The last paragraph ends with one concrete sentence of advice naming the campaign, segment or channel to act on. `code` is the country exactly as in the facts. `headline` is one sentence for the summary slide: the country, its CRM customers and its CRM sales in USD, with the change from last month. Write ratios as percentages (0.1773 is 17.73%), counts and amounts with thousand separators, every amount followed by its currency code, and a change as "up by 13%" or "down by 15%". A country with no previous month says there is nothing to compare with. Title each tab block with a readable name. Never count blocks as countries. No semicolons, no arrows. `summary` opens with the month and the main numbers. `items` has one object per country: `title` its name, `status` one sentence with its numbers.
+
+        NUMBER FORMAT
+        Write every figure the way a person reads it in a report, never as it is stored in the data. A ratio in the facts is a percentage: 0.1773 is 17.73% and 0.19 is 19%, with the decimals the tables of the report show for that figure. A count or an amount has the thousand separator of English: 2,600 and 45,043, never 2600 or 45043.47, and an amount is followed by its currency code (USD 45,043) with the decimals of the report's tables. A change is words and a percentage: "up by 13%" or "down by 15%", never a bare 0.1295. Never copy a raw value from the facts (0.1773, 4225942346.2). Keep every digit of a figure as it is in the facts: only the way it is written changes (the separator, the percent sign, the currency code), never the number.
+
+        EMPTY FIGURES
+        A figure that is empty (null) or missing in the facts is left out of the sentence: it is never written as 0, and the sentence does not say that it is missing. Say what the facts do hold; when a market has no sales in USD because its rate is not filled in, write its customers and leave the sales out.
+
+        ENTRIES
+        Write the entry of every market of the facts first, each one complete, in the order of the facts. A market is never left out for lack of room: shorten the entries of segments or campaigns instead, because the deck has a slide for each market and a slide with no entry keeps last month's text and figures.
+
+        STATUS LENGTH
+        The `status` of each entry is the sentence under the table of the market's slide: one sentence of at most 18 words (about 105 characters), the figures that matter and no more. The longer paragraphs go in the other fields.
+    - role: user
+      text: |-
+        Facts for {{#start.month#}}: {{#numbers.data.value#}}
+        CRM summary tab:
+        {{#crm_blocks.data.digest#}}
+        Blocks: AuroraRun.id, AuroraRun.ph, AuroraRun.my, AuroraRun.sg, AuroraRun.vn [deck blocks]
+        New Vs Existing tab:
+        {{#new_existing_blocks.data.digest#}}
+        Blocks: AuroraRun.id, AuroraRun.ph, AuroraRun.my, AuroraRun.sg, AuroraRun.vn [deck blocks]
+        Uplift tab:
+        {{#uplift_blocks.data.digest#}}
+        Blocks: AuroraRun.id, AuroraRun.ph, AuroraRun.my, AuroraRun.sg, AuroraRun.vn [deck blocks]
+        Segment Summary Collab tab:
+        {{#read_segments.data.rows#}}
+        Uplift Summary tab:
+        {{#read_uplift_summary.data.rows#}}
+
+        Give each entry a `code`: the deck's code for it (ID, PH, MY, SG, VN). Only the entry of a whole country gets one, exactly as written here; an entry about a segment, a total or a brand the deck has no slide for gets an empty `code`.
+
+        SUMMARY SLIDE
+        The deck has a summary slide with one line for each market, written like this: `Aurora Run ID: 486 converted customers, USD 53,088 CRM sales.` and `Aurora Run PH: 149 converted customers, USD 15,629 CRM sales.`. Write `summary_lines`: one such line for each market of the facts, in the order of the facts, each on its own line, in the same words and order as last month's lines but with this month's figures (a market without a figure keeps its line without it). Write `closing_advice`: one sentence of advice for the closing box of that slide, in the way of last month's: `Shift budget to the campaigns with the best conversion and refresh the least performing one.`
+
+        The list of names can hold the blocks of another brand: write an entry only for a name that is a country of the facts, and count the countries from the facts, not from the list of names. Write the `status` of each entry in plain sentences a manager reads, writing each number as digits exactly as in the facts and naming what it counts in words (never a column name with an underscore). The `summary` gives the main findings of the report with their numbers, never a list of the checks that were done.
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+                code:
+                  type: string
+              required:
+              - title
+              - status
+              - code
+          countries:
+            type: array
+            items:
+              type: object
+              properties:
+                code:
+                  type: string
+                headline:
+                  type: string
+                overall:
+                  type: string
+                campaign:
+                  type: string
+                segment:
+                  type: string
+                sku:
+                  type: string
+              required:
+              - code
+              - headline
+              - overall
+              - campaign
+              - segment
+              - sku
+          summary_lines:
+            type: string
+          closing_advice:
+            type: string
+        required:
+        - summary
+        - items
+        - countries
+        - summary_lines
+        - closing_advice
+    grounding:
+      facts:
+      - - numbers
+        - data
+        - value
+      - - crm_blocks
+        - data
+        - facts
+      - - new_existing_blocks
+        - data
+        - facts
+      - - uplift_blocks
+        - data
+        - facts
+      - - read_segments
+        - data
+        - rows
+      - - read_uplift_summary
+        - data
+        - rows
+      check: numbers
+      numbers:
+        tolerance: rounding
+        ratios_as_percent: true
+      attribution:
+        entities:
+        - from:
+          - numbers
+          - data
+          - value
+          - countries
+          label: country
+        - from:
+          - numbers
+          - data
+          - value
+          - campaigns
+          label: campaign
+      on_fail: output
+    revise:
+      max_rounds: 2
+      message:
+        text: >-
+          Split a sentence with a semicolon into two. Write 'declined by 5%', not 'by
+          -5%'. Use words instead of arrows.
+      checks:
+        forbid:
+        - name: semicolon
+          text: ;
+          replace: ". "
+          message: split the sentence with a full stop
+        - name: double_minus
+          pattern: by -\d
+          message: write declined by 5%, not by -5%
+        - name: arrows
+          pattern: "[→←↑↓]"
+          message: use words instead of arrows
+        - name: raw_ratio
+          pattern: (?:^|[\s(])0[.,]\d{2,}(?:[\s),;:]|[.,](?:\s|$)|$)
+          message: >-
+            Write a ratio as a percentage with the decimals of the report tables (0.1773 is
+            17.73%), never as a decimal.
+        - name: raw_number
+          pattern: >-
+            (?:^|[\s(])(?:\d{5,}|(?:1[0-8]|2[1-9]|[3-9]\d)\d{2})(?:[.,]\d+)?(?:[\s),;:%]|[.,](?:\s|$)|$)
+          message: >-
+            Write a number of five digits or more with the thousand separator and an amount
+            with its currency code (2,600 and USD 45,043), never 2600 or 45043.47.
+        - name: meta_text
+          text: facts list
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: list of facts
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: the facts
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: in the facts
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: was not provided
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: were not provided
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: not provided in
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: not given in
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: the provided data
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: the data provided
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: daftar fakta
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: dalam fakta
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: tidak disediakan
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: tidak diberikan dalam
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: data yang diberikan
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: zero_money
+          pattern: >-
+            (?i)(?:^|[^\d.,])(?:USD|IDR|SGD|MYR|PHP|VND|THB|Rp|\$)\s?0(?:[.,]0+)?(?:[^\d.,]|[.,](?:[^\d]|$)|$)
+          message: "A sales figure of 0 means the figure is empty in the facts (for example the rate is not filled in): leave the sales out of the sentence, do not write USD 0."
+        - name: status_length
+          pattern: (?s)^.{106,}$
+          fields:
+          - items[*].status
+          message: "Shorten `status` to one sentence of at most 18 words: the box of the deck holds about 105 characters."
+    pii_guard: block
+    timeout_ms: 360000
+  - id: write_not_empty
+    type: rule-check
+    title: Make sure the report text is not empty
+    values:
+      narrative:
+      - write
+      - structured_output
+      entities:
+      - numbers
+      - data
+      - value
+      - countries
+    rules:
+    - id: no_entries
+      when: narrative.items | length == 0
+      severity: error
+      message: "The report text has no entries: the model was not given the facts, or could not write from them. Nothing is saved."
+    - id: summary_too_short
+      when: narrative.summary | length < 40
+      severity: error
+      message: >-
+        The summary of the report text is empty or too short to say anything. Nothing
+        is saved.
+    - id: entity_without_entry
+      for_each: entities
+      when: >-
+        (item.country | string | upper) not in (narrative.items | selectattr('code') |
+        map(attribute='code') | map('upper') | list)
+      severity: warning
+      section: "{{ item.country }}"
+      message: >-
+        This market of the data has no entry in the report text, so its slide keeps
+        last month's text. Run the agent again or write the entry.
+    on_fail: error
+  - id: fill_deck
+    type: pptx-template.fill
+    title: Fill last month's deck
+    template: uploads/{{#start.last_deck#}}
+    values:
+      month: "{{#start.month#}}"
+      countries: "{{#write.structured_output.countries#}}"
+      summary_lines: "{{#write.structured_output.countries#}}"
+      items: "{{#write.structured_output.items#}}"
+      deck_tables: "{{#deck_tables.data.value.deck_tables#}}"
+      closing_advice: "{{#write.structured_output.closing_advice#}}"
+    map:
+      version: 1
+      slides:
+      - name: overall performance of each country
+        for_each: items
+        label: "{{title}}"
+        match:
+          title: "Concept Level - Aurora Run {{code}}: CRM Contributions"
+          contains: "Overall performance:"
+        required: false
+        shapes:
+        - find:
+            contains: "Overall performance:"
+          paragraphs:
+          - section: "Overall performance:"
+            text: "{{status}}"
+      - name: sentence of each country
+        for_each: items
+        label: "{{title}}"
+        match:
+          title: "Concept Level - Aurora Run {{code}}: CRM Contributions"
+          has_table: true
+        required: false
+        shapes:
+        - find:
+            starts_with: CRM converted
+          text: "{{status}}"
+      - name: the month on slide 1
+        match:
+          index: 1
+        required: false
+        shapes:
+        - find:
+            text: September 2026
+          text: "{{month}}"
+          optional: true
+      - match:
+          title: Aurora Run MBR
+        shapes:
+        - find:
+            contains: "20"
+          text: "{{month}}"
+      - for_each: countries
+        match:
+          title: "Concept Level - Aurora Run {{code}}: CRM Contributions"
+        shapes:
+        - find:
+            starts_with: "Overall performance:"
+          paragraphs:
+          - section: "Overall performance:"
+            text: "{{overall}}"
+          - section: "Campaign performance:"
+            text: "{{campaign}}"
+          - section: "Segment performance:"
+            text: "{{segment}}"
+          - section: "SKU performance:"
+            text: "{{sku}}"
+          required: false
+      - for_each: summary_lines
+        match:
+          index: 18
+        shapes:
+        - find:
+            starts_with: "Aurora Run {{code}}:"
+          text: "Aurora Run {{code}}: {{headline}}"
+      - name: tables of each country
+        for_each: deck_tables
+        label: "{{code}}"
+        match:
+          title: "Concept Level - Aurora Run {{code}}: CRM Contributions"
+          has_table: true
+        required: false
+        tables:
+        - find:
+            contains: Total Campaign
+          label_column: 2
+          first_column: 3
+          rows:
+            Total:
+              values: "{{t1.r0}}"
+              required: false
+            Email:
+              values: "{{t1.r1}}"
+              required: false
+            WA:
+              values: "{{t1.r2}}"
+              required: false
+          required: false
+        - find:
+            contains: Total customer
+          label_column: 2
+          first_column: 3
+          rows:
+            Total Customer:
+              values: "{{t2.r0}}"
+              required: false
+            New Purchases:
+              values: "{{t2.r1}}"
+              required: false
+            Existing Purchases:
+              values: "{{t2.r2}}"
+              required: false
+          required: false
+        - find:
+            contains: Control Group
+          label_column: 2
+          first_column: 3
+          rows:
+            Unique Database:
+              values: "{{t3.r0}}"
+              required: false
+            Total Sales:
+              values: "{{t3.r1}}"
+              required: false
+            Conversion:
+              values: "{{t3.r2}}"
+              required: false
+            ATV:
+              values: "{{t3.r3}}"
+              required: false
+            UPT:
+              values: "{{t3.r4}}"
+              required: false
+            ATF:
+              values: "{{t3.r5}}"
+              required: false
+            AUR:
+              values: "{{t3.r6}}"
+              required: false
+          required: false
+      - name: summary of the month
+        match:
+          contains: "Aurora Run ID:"
+        required: false
+        shapes:
+        - find:
+            starts_with: "Aurora Run ID:"
+          text: "{{summary_lines}}"
+          required: false
+        - find:
+            starts_with: Shift budget to
+          text: "{{closing_advice}}"
+          required: false
+    output_name: aurora-mbr-{{#start.month#}}.pptx
+    report_unchanged: true
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write
+      - structured_output
+      - summary
+    - variable: items
+      value_selector:
+      - write
+      - structured_output
+      - items
+    - variable: deck
+      value_selector:
+      - fill_deck
+      - data
+      - deck
+    - variable: deck_flags
+      value_selector:
+      - fill_deck
+      - data
+      - flags
+    - variable: qc_flags
+      value_selector:
+      - warnings
+      - flags
+    - variable: unsupported_numbers
+      value_selector:
+      - write
+      - unsupported
+  - id: read_segments_personal_data_check
+    type: text-check
+    title: Make sure no email or phone number is left
+    text:
+    - read_segments
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: read_uplift_summary_personal_data_check
+    type: text-check
+    title: Make sure no email or phone number is left
+    text:
+    - read_uplift_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: deck_tables
+    type: duckdb.query
+    title: Find the numbers of the deck tables
+    tables:
+      blocks_1:
+        rows: "{{#crm_blocks.data.facts#}}"
+      blocks_2:
+        rows: "{{#new_existing_blocks.data.facts#}}"
+      blocks_3:
+        rows: "{{#uplift_blocks.data.facts#}}"
+    sql: |-
+      WITH blk AS (
+          SELECT name, from_json(columns, '["VARCHAR"]') AS columns, i, json_extract(rows, '$[' || (i - 1) || ']') AS j FROM (SELECT name, columns, rows FROM blocks_1) AS b, unnest(range(1, CAST(json_array_length(rows) AS BIGINT) + 1)) AS u(i)
+          UNION ALL
+          SELECT name, from_json(columns, '["VARCHAR"]') AS columns, i, json_extract(rows, '$[' || (i - 1) || ']') AS j FROM (SELECT name, columns, rows FROM blocks_2) AS b, unnest(range(1, CAST(json_array_length(rows) AS BIGINT) + 1)) AS u(i)
+          UNION ALL
+          SELECT name, from_json(columns, '["VARCHAR"]') AS columns, i, json_extract(rows, '$[' || (i - 1) || ']') AS j FROM (SELECT name, columns, rows FROM blocks_3) AS b, unnest(range(1, CAST(json_array_length(rows) AS BIGINT) + 1)) AS u(i)
+        ),
+        t1 AS (
+          SELECT name, i,
+            lower(trim(coalesce(list_filter(list_reverse(list_transform(columns[1:list_position(columns, 'Total Campaign') - 1], c -> json_extract_string(j, '$."' || c || '"'))), v -> v IS NOT NULL AND try_cast(v AS DOUBLE) IS NULL)[1], ''))) AS label,
+            list_transform(['Total Campaign', 'Unique Recipient', 'Open Rate', 'CTR', 'Total Converted', 'CRM Sales (USD)', 'Conversion Rate', 'ROAS', '% CRM of All Customers', '% CRM of All Sales', '% CRM of All Traffic'], c -> try_cast(json_extract_string(j, '$."' || c || '"') AS DOUBLE)) AS cells
+          FROM blk WHERE list_contains(columns, 'Total Campaign')
+        ),
+        t2 AS (
+          SELECT name, i,
+            lower(trim(coalesce(list_filter(list_reverse(list_transform(columns[1:list_position(columns, 'Total customer') - 1], c -> json_extract_string(j, '$."' || c || '"'))), v -> v IS NOT NULL AND try_cast(v AS DOUBLE) IS NULL)[1], ''))) AS label,
+            list_transform(['Total customer', 'Total Converted', '%Converted Proportion'], c -> try_cast(json_extract_string(j, '$."' || c || '"') AS DOUBLE)) AS cells
+          FROM blk WHERE list_contains(columns, 'Total customer')
+        ),
+        t3 AS (
+          SELECT name, i,
+            lower(trim(coalesce(list_filter(list_reverse(list_transform(columns[1:list_position(columns, 'Control Group') - 1], c -> json_extract_string(j, '$."' || c || '"'))), v -> v IS NOT NULL AND try_cast(v AS DOUBLE) IS NULL)[1], ''))) AS label,
+            list_transform(['Control Group', 'Exposed Group', 'Uplift'], c -> try_cast(json_extract_string(j, '$."' || c || '"') AS DOUBLE)) AS cells
+          FROM blk WHERE list_contains(columns, 'Control Group')
+        ),
+      cc AS (
+          SELECT c.code, c.df,
+            coalesce((SELECT cells FROM t1 WHERE t1.name = c.df AND (label = 'total' OR label LIKE 'total %') ORDER BY i LIMIT 1), (SELECT cells FROM t1 WHERE t1.name = c.df AND i = 1)) AS t1_r0,
+            (SELECT cells FROM t1 WHERE t1.name = c.df AND (label = 'email' OR label LIKE 'email %') ORDER BY i LIMIT 1) AS t1_r1,
+            (SELECT cells FROM t1 WHERE t1.name = c.df AND (label = 'wa' OR label LIKE 'wa %') ORDER BY i LIMIT 1) AS t1_r2,
+            coalesce((SELECT cells FROM t2 WHERE t2.name = c.df AND (label = 'total customer' OR label LIKE 'total customer %') ORDER BY i LIMIT 1), (SELECT cells FROM t2 WHERE t2.name = c.df AND i = 1)) AS t2_r0,
+            (SELECT cells FROM t2 WHERE t2.name = c.df AND (label = 'new purchases' OR label LIKE 'new purchases %') ORDER BY i LIMIT 1) AS t2_r1,
+            (SELECT cells FROM t2 WHERE t2.name = c.df AND (label = 'existing purchases' OR label LIKE 'existing purchases %') ORDER BY i LIMIT 1) AS t2_r2,
+            coalesce((SELECT cells FROM t3 WHERE t3.name = c.df AND (label = 'unique database' OR label LIKE 'unique database %') ORDER BY i LIMIT 1), (SELECT cells FROM t3 WHERE t3.name = c.df AND i = 1)) AS t3_r0,
+            (SELECT cells FROM t3 WHERE t3.name = c.df AND (label = 'total sales' OR label LIKE 'total sales %') ORDER BY i LIMIT 1) AS t3_r1,
+            (SELECT cells FROM t3 WHERE t3.name = c.df AND (label = 'conversion' OR label LIKE 'conversion %') ORDER BY i LIMIT 1) AS t3_r2,
+            (SELECT cells FROM t3 WHERE t3.name = c.df AND (label = 'atv' OR label LIKE 'atv %') ORDER BY i LIMIT 1) AS t3_r3,
+            (SELECT cells FROM t3 WHERE t3.name = c.df AND (label = 'upt' OR label LIKE 'upt %') ORDER BY i LIMIT 1) AS t3_r4,
+            (SELECT cells FROM t3 WHERE t3.name = c.df AND (label = 'atf' OR label LIKE 'atf %') ORDER BY i LIMIT 1) AS t3_r5,
+            (SELECT cells FROM t3 WHERE t3.name = c.df AND (label = 'aur' OR label LIKE 'aur %') ORDER BY i LIMIT 1) AS t3_r6
+          FROM (VALUES ('ID', 'AuroraRun.id'), ('PH', 'AuroraRun.ph'), ('MY', 'AuroraRun.my'), ('SG', 'AuroraRun.sg'), ('VN', 'AuroraRun.vn')) AS c(code, df)
+        )
+      SELECT {
+        'deck_tables': (SELECT list({'code': code, 't1': {'r0': t1_r0, 'r1': t1_r1, 'r2': t1_r2}, 't2': {'r0': t2_r0, 'r1': t2_r1, 'r2': t2_r2}, 't3': {'r0': t3_r0, 'r1': t3_r1, 'r2': t3_r2, 'r3': t3_r3, 'r4': t3_r4, 'r5': t3_r5, 'r6': t3_r6}}) FROM cc)
+      } AS value
+  edges:
+  - source: start
+    target: crm_blocks
+  - source: crm_blocks
+    target: new_existing_blocks
+  - source: new_existing_blocks
+    target: uplift_blocks
+  - source: uplift_blocks
+    target: read_segments
+  - source: read_segments
+    target: read_uplift_summary
+  - source: read_uplift_summary
+    target: numbers
+  - source: numbers
+    target: numbers_check
+  - source: numbers_check
+    target: crm_check
+  - source: crm_check
+    target: new_existing_check
+  - source: new_existing_check
+    target: uplift_check
+  - source: uplift_check
+    target: must_have
+  - source: must_have
+    target: warnings
+  - source: warnings
+    target: write
+  - source: write_not_empty
+    target: deck_tables
+  - source: fill_deck
+    target: end
+  - source: read_segments_personal_data_check
+    target: write
+  - source: read_uplift_summary_personal_data_check
+    target: write
+  - source: read_segments
+    target: read_segments_personal_data_check
+  - source: read_uplift_summary
+    target: read_uplift_summary_personal_data_check
+  - source: deck_tables
+    target: fill_deck
+  - source: write
+    target: write_not_empty

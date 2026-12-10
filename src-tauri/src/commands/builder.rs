@@ -77,7 +77,6 @@ pub async fn build_agent(
                 &agent.id,
                 &input_files,
                 &report,
-                &state.data_dir,
             )
             .await
             {
