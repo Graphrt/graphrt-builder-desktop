@@ -36,9 +36,9 @@ export function keepTabFocusInside(event: KeyboardEvent, dialog: HTMLElement): v
  * Moves focus into the dialog when it opens and back to whatever had focus before
  * when it closes (if that element is still on the page).
  *
- * @param initialFocusRef - Element focused on open, e.g. the primary button (RefObject<HTMLElement>)
+ * @param initialFocusRef - Element focused on open, e.g. the primary button (RefObject<HTMLElement | null>)
  */
-export function useFocusOnOpenAndRestore(initialFocusRef: RefObject<HTMLElement>): void {
+export function useFocusOnOpenAndRestore(initialFocusRef: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     const previouslyFocusedElement = document.activeElement instanceof HTMLElement ? document.activeElement : null
     initialFocusRef.current?.focus()

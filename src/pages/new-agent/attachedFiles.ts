@@ -78,7 +78,7 @@ export interface AttachedFiles {
   /** What went wrong with the last pick, drop or upload; null otherwise. */
   notice: string | null
   /** Props for the hidden file input that serves the browser preview and Studio. */
-  browserInput: { ref: React.RefObject<HTMLInputElement>; onChange: (event: ChangeEvent<HTMLInputElement>) => void }
+  browserInput: { ref: React.RefObject<HTMLInputElement | null>; onChange: (event: ChangeEvent<HTMLInputElement>) => void }
 }
 
 /**

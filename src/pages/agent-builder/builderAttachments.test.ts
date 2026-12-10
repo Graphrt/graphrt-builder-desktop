@@ -1,6 +1,9 @@
 import type { ChatFileOutcome } from '@/api/types'
 import { hasAcceptedExtension } from '@/lib/fileDrop'
-import { attachmentsRequest, builderChatDropAccept, builderChatExtensions, chipsOf, describeRefusal, pastedImageFiles, type BuilderAttachment } from './builderAttachments'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { resetSampleAgents } from '@/api/sampleBackend/agents'
+import { resetSampleBuilder } from '@/api/sampleBackend/builder'
+import { attachmentsRequest, builderChatDropAccept, builderChatExtensions, chipsOf, describeRefusal, pastedImageFiles, useBuilderAttachments, type BuilderAttachment } from './builderAttachments'
 
 function item(overrides: Partial<BuilderAttachment> & Pick<BuilderAttachment, 'source'>): BuilderAttachment {
   return { id: 'file-1', name: 'a.pdf', kind: 'document', sizeBytes: 10, thumbnail: null, ...overrides }
@@ -63,5 +66,37 @@ describe('describeRefusal', () => {
     const text = describeRefusal(outcome({ problem: 'model_sees_no_pictures', model: 'gpt-3.5-turbo' }))
     expect(text).toContain('gpt-3.5-turbo')
     expect(text).toContain('Choose another model')
+  })
+})
+
+describe('useBuilderAttachments and the agent', () => {
+  beforeEach(() => {
+    resetSampleAgents()
+    resetSampleBuilder()
+  })
+
+  async function renderWithFile(agentId: string | null) {
+    const hook = renderHook(({ id }: { id: string | null }) => useBuilderAttachments(id), { initialProps: { id: agentId } })
+    act(() => hook.result.current.addPaths(['price list.pdf']))
+    await waitFor(() => expect(hook.result.current.items).toHaveLength(1))
+    return hook
+  }
+
+  it('keeps a file picked while the agent was still loading', async () => {
+    const hook = await renderWithFile(null)
+    hook.rerender({ id: 'maps-leads' })
+    expect(hook.result.current.items).toHaveLength(1)
+  })
+
+  it('starts another agent with no files, also when nothing was known in between', async () => {
+    const hook = await renderWithFile('maps-leads')
+    hook.rerender({ id: 'other-agent' })
+    expect(hook.result.current.items).toHaveLength(0)
+
+    const second = await renderWithFile('maps-leads')
+    second.rerender({ id: null })
+    expect(second.result.current.items).toHaveLength(1)
+    second.rerender({ id: 'other-agent' })
+    expect(second.result.current.items).toHaveLength(0)
   })
 })

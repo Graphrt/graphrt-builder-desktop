@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type JSX, type ReactNode } from 'react'
 import { cancelGoogleCloudSignIn, connectAwsProfile, connectDeployAccount, listAwsProfiles, openDeployLink, readKubeconfigContexts, signInGoogleCloud } from '@/api/deploy'
 import { deployProviderNames, type AwsProfile, type DeployAccount, type DeployAccountInput, type DeployLink, type DeployProvider } from '@/api/deployTypes'
 import { pickFilePaths } from '@/api/fileDrop'

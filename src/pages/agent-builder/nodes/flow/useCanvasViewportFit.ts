@@ -93,10 +93,10 @@ export function canvasFitPadding(insetLeft: number, room: CanvasRoom = {}): Canv
 /**
  * The size of `ref`'s element, kept current with a ResizeObserver; null until measured.
  *
- * @param ref - The element (RefObject<HTMLElement>)
+ * @param ref - The element (RefObject<HTMLElement | null>)
  * @param isReady - False while the element is not rendered yet (boolean)
  */
-export function useElementSize(ref: RefObject<HTMLElement>, isReady = true): CanvasSize | null {
+export function useElementSize(ref: RefObject<HTMLElement | null>, isReady = true): CanvasSize | null {
   const [size, setSize] = useState<CanvasSize | null>(null)
   useEffect(() => {
     const element = ref.current
@@ -120,7 +120,7 @@ export interface CanvasFocusRequest {
 }
 
 interface ViewportFitOptions {
-  containerRef: RefObject<HTMLDivElement>
+  containerRef: RefObject<HTMLDivElement | null>
   /** False until the canvas is drawn (the container exists). */
   isReady: boolean
   /** Px of the canvas covered on the left by a floating panel. */

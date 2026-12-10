@@ -82,12 +82,16 @@ export function AgentCardMenu({ agent, onRename, onDelete }: AgentCardMenuProps)
           onKeyDown={handleMenuKeyDown}
           className="absolute right-0 top-9 z-10 flex min-w-40 flex-col overflow-hidden rounded-[10px] border border-line bg-surface py-1 shadow-[0_8px_24px_rgba(0,0,0,0.12)]"
         >
-          <button ref={(element) => (itemRefs.current[0] = element)} type="button" role="menuitem" disabled={!canChange} title={cannotChangeReason ?? undefined} onClick={() => choose(onRename)} className={`${menuItemClassNames} disabled:cursor-not-allowed disabled:opacity-50`}>
+          <button ref={(element) => {
+            itemRefs.current[0] = element
+          }} type="button" role="menuitem" disabled={!canChange} title={cannotChangeReason ?? undefined} onClick={() => choose(onRename)} className={`${menuItemClassNames} disabled:cursor-not-allowed disabled:opacity-50`}>
             <Icon name="edit" size={14} />
             {t.rename}
           </button>
           <button
-            ref={(element) => (itemRefs.current[1] = element)}
+            ref={(element) => {
+            itemRefs.current[1] = element
+          }}
             type="button"
             role="menuitem"
             disabled={!canChange}

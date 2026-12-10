@@ -44,7 +44,7 @@ export interface BrowserDropHandlers {
 }
 
 export interface FileDropZoneState {
-  zoneRef: RefObject<HTMLDivElement>
+  zoneRef: RefObject<HTMLDivElement | null>
   dragState: FileDragState
   /** Why the last drop (or the current drag) was refused; null when nothing was. */
   rejection: string | null

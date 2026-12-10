@@ -51,7 +51,7 @@ export interface CanvasMenuCommands {
 
 export interface CanvasContextMenuOptions {
   graph: AgentGraph
-  containerRef: RefObject<HTMLDivElement>
+  containerRef: RefObject<HTMLDivElement | null>
   selectedNodeIds: string[]
   onSelectionChange: (nodeIds: string[]) => void
   isMac: boolean

@@ -21,7 +21,7 @@ export interface CanvasShortcutsOptions {
   isMac: boolean
   /** A context menu is open: it handles the keys itself. */
   isMenuOpen: boolean
-  containerRef: RefObject<HTMLDivElement>
+  containerRef: RefObject<HTMLDivElement | null>
   selectedNodeIds: string[]
   selectedEdgeIds: string[]
   motion: { duration: number }
