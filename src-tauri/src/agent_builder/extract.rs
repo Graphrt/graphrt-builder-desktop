@@ -214,6 +214,9 @@ fn clean_question(line: &str) -> Option<String> {
     if text.is_empty() || is_placeholder || says_none {
         return None;
     }
+    // A line over the limit is cut at a sentence, keeping the one that asks; only a sentence longer than the limit is
+    // cut at a word.
+    let text = super::derivable_questions::condense_within(text, MAX_QUESTION_CHARS);
     let mut question = String::new();
     for word in text.split_whitespace() {
         if question.chars().count() + 1 + word.chars().count() > MAX_QUESTION_CHARS {
@@ -455,6 +458,18 @@ mod tests {
                 "Which brands go in the deck?",
             ]
         );
+    }
+
+    #[test]
+    fn a_long_question_line_keeps_the_sentence_that_asks() {
+        let line = format!(
+            "- Slides 4, 7 and 10 show the best campaign of each country. {}Which figure puts them in order?",
+            "The sheet has these columns and the figures are listed below it. ".repeat(6)
+        );
+        let found = questions(&format!("Questions:\n{line}\n"));
+        assert_eq!(found.len(), 1);
+        assert!(found[0].ends_with("Which figure puts them in order?"), "{}", found[0]);
+        assert!(found[0].chars().count() <= MAX_QUESTION_CHARS, "{}", found[0]);
     }
 
     #[test]

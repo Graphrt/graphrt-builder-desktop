@@ -34,6 +34,7 @@ mod figures;
 mod fixture_run;
 mod language;
 mod report;
+mod round27;
 use crate::engine::{RunEventPayload, RunEventSink, RunManager};
 use crate::plugins::download::HttpsDownloader;
 use crate::plugins::events::PluginEventSink;

@@ -397,13 +397,12 @@ pub(super) fn map_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Option<
     let mut problems = Vec::new();
     for step in nodes.iter().filter(|node| is_fill(node)) {
         let id = step.get("id").and_then(Json::as_str).unwrap_or("?");
-        // A map that is a list (a model wrote the rules of one slide as the whole map, round 20) is no map.
-        // The same list written as text (`map: '[{"find": ...}]'`, round 23): the run stopped at the step with "No file at".
-        let list_as_text = step
-            .get("map")
-            .and_then(Json::as_str)
-            .is_some_and(|text| serde_json::from_str::<Json>(text.trim()).is_ok_and(|parsed| parsed.is_array()));
-        if step.get("map").is_some_and(Json::is_array) || list_as_text {
+        // A map written as a text is the map it holds, whether it is YAML over several lines or JSON on one (round 27's
+        // p1 ended with `map: '{"version":1,...}'` that nothing took for a map: the run stopped with "No file at").
+        let inline = step.get("map").and_then(crate::deck_map::inline_map);
+        // A map that is a list (a model wrote the rules of one slide as the whole map, round 20; the same list written
+        // as text, round 23) is no map.
+        if inline.as_ref().is_some_and(Json::is_array) {
             problems.push(format!(
                 "the map of step `{id}` is a list: a template map is a mapping with `version: 1` and `slides:`, where \
                  each slide has a `match` (`index`, `title`, `contains`) and `shapes` or `tables`; each shape has a \
@@ -412,10 +411,21 @@ pub(super) fn map_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Option<
             ));
             continue;
         }
-        let Some(map) = step.get("map").filter(|map| map.is_object()) else { continue };
+        // A text that looks like a map and is none (a path never has a line break or starts with a brace).
+        if let Some(text) = step.get("map").and_then(Json::as_str) {
+            if inline.is_none() && (text.contains('\n') || text.trim_start().starts_with(['{', '['])) {
+                problems.push(format!(
+                    "the map of step `{id}` is a text that is neither the path of a file nor a map written in YAML or \
+                     JSON, so the run would stop with \"No file at\". Write the map as a mapping in the document (`map:` \
+                     with `version: 1` and `slides:` under it)"
+                ));
+                continue;
+            }
+        }
+        let Some(map) = inline.filter(Json::is_object) else { continue };
         let Some(deck) = super::deck_places::deck_of(step, nodes, files) else { continue };
         let Some(facts) = deck.deck_facts.as_ref() else { continue };
-        let reading = read_map(map, facts);
+        let reading = read_map(&map, facts);
         let mut found: Vec<String> = Vec::new();
         if !reading.unknown_keys.is_empty() {
             found.push(format!("the plugin does not know {}", reading.unknown_keys.join(", ")));

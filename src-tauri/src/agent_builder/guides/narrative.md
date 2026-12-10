@@ -20,3 +20,7 @@
     step per entity: one failure then stays with its entity.
   - Long rules (the style, how to fix each issue) are the person's to edit later: write them as the plain sentences of
     the instruction and the `revise.message`, in the language of the text. The app moves long text to files of the project.
+  - Figures in the text are written as a person reads them, in the language of the text: a ratio of the facts is a
+    percentage (0.1773 is 17.73%), a count or an amount has the thousand separator (2,600 and USD 45,043), a change is
+    "up by 13%" or "down by 15%". Never a raw value of the facts (0.1773, 4225942346.2). The app adds this rule and a check
+    for raw figures to the step; write the sentences of the instruction the same way.

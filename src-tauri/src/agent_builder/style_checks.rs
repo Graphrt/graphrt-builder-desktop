@@ -70,7 +70,7 @@ fn bans_in(request: &str) -> Vec<&'static Ban> {
 }
 
 /// Whether the step writes the text of a report: a model step with a grounded answer, or titled `items`.
-fn writes_report_text(step: &Json) -> bool {
+pub(super) fn writes_report_text(step: &Json) -> bool {
     step.get("grounding").is_some_and(|grounding| !grounding.is_null())
         || step.pointer("/structured_output/schema/properties").and_then(Json::as_object).is_some_and(|properties| {
             properties.values().any(|field| field.pointer("/items/properties/title").is_some())

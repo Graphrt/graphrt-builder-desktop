@@ -170,6 +170,7 @@ mod served_log;
 #[cfg(test)]
 pub(crate) use served_log::line as served_log_line;
 mod input_defaults;
+mod number_format;
 #[cfg(test)]
 mod session_tests;
 mod shape;
@@ -696,9 +697,13 @@ pub(crate) async fn build_agent_in(
         .into_iter()
         .chain(needs::key_questions(&agent.flow_yaml, &questions, language))
         .collect();
+    // What the app asks itself is told apart from the builder's own questions: it is not shortened or dropped for them.
+    let mut from_the_app: Vec<String> = app_questions.clone();
     questions.extend(app_questions);
     // The account to read from comes first: it decides which plugin the agent needs.
-    questions.splice(0..0, provider_choice::fallback_question(&provider_choices, &questions, language));
+    let account_questions = provider_choice::fallback_question(&provider_choices, &questions, language);
+    from_the_app.extend(account_questions.iter().cloned());
+    questions.splice(0..0, account_questions);
     // A deck the agent cannot fill is asked about first: the run would end with the template unchanged.
     let deck_questions = attached
         .as_ref()
@@ -712,6 +717,7 @@ pub(crate) async fn build_agent_in(
     if !deck_questions.is_empty() {
         asked_by_the_app.push("deck");
     }
+    from_the_app.extend(deck_questions.iter().cloned());
     questions.splice(0..0, deck_questions);
     // The brands a file holds and the money of its markets: what the numbers cover and which currency
     // they are in is the person's to say, with the values listed from their own file.
@@ -735,16 +741,21 @@ pub(crate) async fn build_agent_in(
         .unwrap_or_default();
     let (data_questions, data_topics) = data_questions;
     asked_by_the_app.extend(data_topics.iter().filter(|(_, asked)| *asked).map(|(topic, _)| *topic));
+    from_the_app.extend(data_questions.iter().cloned());
     questions.splice(0..0, data_questions);
     // A question of the builder about a subject the app asked about is not asked twice.
     questions = question_topics::without_asked(questions, &subjects, &asked_by_the_app);
     // A file the person asked for that the agent does not make is asked about, not left unsaid.
     // (once: not again when the builder asked about that file in its own words)
     if !questions.iter().any(|question| output_file::asks_about_the_file(question)) {
-        questions.extend(output_file::question(description, &agent.flow_yaml, language));
+        let file_question = output_file::question(description, &agent.flow_yaml, language);
+        from_the_app.extend(file_question.iter().cloned());
+        questions.extend(file_question);
     }
-    questions.truncate(MAX_CHAT_QUESTIONS);
-    let questions: Vec<String> = questions.iter().map(|question| derivable_questions::condense(question)).collect();
+    // The app's own questions stay whole and keep their place in the chat; the builder's are shortened and the ones
+    // beyond the limit go first (round 27: the question about the campaign slides was cut after its first sentence, the
+    // one that asked nothing).
+    let questions = derivable_questions::fit_for_chat(questions, &from_the_app, MAX_CHAT_QUESTIONS);
     let explanation = extract::with_questions(&explanation, &questions);
     let explanation = data_source::with_opening_line(&explanation, data_source::opening_line(source, language));
     history::record_build(db, &agent, &explanation);
@@ -1523,6 +1534,8 @@ async fn draft_keeping_last(
         // A rule of writing the person gave ("no semicolons") is a check of the report step, not only a sentence.
         let flow_yaml =
             style_checks::add_style_checks(flow_yaml, job, language::text_language(job).unwrap_or(language));
+        // The figures of the text are written as a report shows them (percent, thousand separator, currency code).
+        let flow_yaml = number_format::add_number_format(flow_yaml, language::text_language(job).unwrap_or(language));
         // The narrative is told the style of the paragraphs of the deck it fills (tone, order, closing advice).
         let flow_yaml =
             style_examples::add_style_examples(flow_yaml, files, language::text_language(job).unwrap_or(language));
@@ -1791,7 +1804,7 @@ async fn draft_keeping_last(
         let repeated = last_repair.as_ref().is_some_and(|(last, length)| *last == problem && *length == messages.len());
         let request = if repeated {
             messages.truncate(messages.len() - 2);
-            prompt::repeated_repair_request(&problem, &help)
+            prompt::repeated_repair_request(&problem, &help, repair::named_steps(&problem, &flow_yaml).as_deref())
         } else {
             prompt::repair_request(&problem, &help)
         };
