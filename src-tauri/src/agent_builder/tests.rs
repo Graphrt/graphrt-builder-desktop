@@ -284,8 +284,13 @@ async fn the_same_problem_again_replaces_the_last_repair_round_instead_of_stacki
     assert_eq!(requests[1].messages.len(), 4);
     assert_eq!(requests[2].messages.len(), 4, "the repeated problem replaces the last round");
     let repeated = requests[2].messages[3].text();
-    assert!(repeated.starts_with("Your last document still has the same problem"), "{repeated}");
-    assert!(!requests[1].messages[3].text().starts_with("Your last document still has the same problem"));
+    // Round 27: the same words got the same document back (two paid rounds that changed nothing). The request says the
+    // document did not change and shows the step the problem names, as it stands, with the change to make to it.
+    assert!(repeated.starts_with("The document you sent is not fixed"), "{repeated}");
+    assert!(repeated.contains("sending it again changes nothing"), "{repeated}");
+    assert!(repeated.contains("Change exactly these lines of the step the problem names"), "{repeated}");
+    assert!(repeated.contains("```yaml"), "the step is shown: {repeated}");
+    assert!(!requests[1].messages[3].text().starts_with("The document you sent is not fixed"));
 }
 
 #[tokio::test]
@@ -1061,7 +1066,9 @@ async fn a_report_job_is_drafted_in_full_with_the_report_guide_and_its_questions
             fields.remove("report_unchanged");
         }
     }
-    let example_document: serde_json::Value = serde_saphyr::from_str(&REPORT_FROM_DATA).unwrap();
+    // ... and the paragraph and the checks for the figures of the text (`number_format`) that every report step gets.
+    let with_figure_rules = number_format::add_number_format(REPORT_FROM_DATA.to_string(), language::Language::English);
+    let example_document: serde_json::Value = serde_saphyr::from_str(&with_figure_rules).unwrap();
     assert_eq!(built_document, example_document, "the example is accepted as it is");
     let requests = mock.requests();
     assert_eq!(requests.len(), 1, "no plan call and no repair round");

@@ -94,23 +94,65 @@ pub(super) fn without_derivable(questions: Vec<String>, request: &str) -> Vec<St
         .collect()
 }
 
-/// `question` cut to whole sentences within [`MAX_QUESTION_CHARS`]; the first sentence is always kept.
+/// `question` cut to whole sentences within [`MAX_QUESTION_CHARS`]; the first sentence is always kept, and so is the
+/// first sentence that asks something when the sentences kept ask nothing (a long opening that says where the question
+/// comes from must not leave the person with no question).
 pub(super) fn condense(question: &str) -> String {
+    condense_within(question, MAX_QUESTION_CHARS)
+}
+
+/// [`condense`] with the limit given.
+pub(super) fn condense_within(question: &str, max: usize) -> String {
     let question = question.trim();
-    if question.chars().count() <= MAX_QUESTION_CHARS {
+    if question.chars().count() <= max {
         return question.to_owned();
     }
-    let mut kept = String::new();
-    for sentence in sentences(question) {
-        if !kept.is_empty() && kept.chars().count() + sentence.chars().count() + 1 > MAX_QUESTION_CHARS {
+    let all = sentences(question);
+    let join = |parts: &[&str]| parts.join(" ");
+    let mut kept: Vec<&str> = Vec::new();
+    for sentence in &all {
+        let length = join(&kept).chars().count() + sentence.chars().count() + 1;
+        if !kept.is_empty() && length > max {
             break;
         }
-        if !kept.is_empty() {
-            kept.push(' ');
-        }
-        kept.push_str(sentence);
+        kept.push(sentence);
     }
-    kept
+    if !kept.iter().any(|sentence| sentence.ends_with('?')) {
+        if let Some(asking) = all.iter().skip(kept.len()).find(|sentence| sentence.ends_with('?')) {
+            // The sentences in the middle give way to the one that asks, and the first stays.
+            while kept.len() > 1 && join(&kept).chars().count() + asking.chars().count() + 1 > max {
+                kept.pop();
+            }
+            kept.push(asking);
+        }
+    }
+    join(&kept)
+}
+
+/// The questions of the first reply as the chat shows them, at most `max`: those in `from_the_app` are kept as they
+/// are (they say what to answer in their later sentences) and come first when there are more than `max` questions, the
+/// others are [`condense`]d and fill what is left. The order of `questions` stays.
+pub(super) fn fit_for_chat(questions: Vec<String>, from_the_app: &[String], max: usize) -> Vec<String> {
+    let mut room = max;
+    let mut chosen = vec![false; questions.len()];
+    for (index, question) in questions.iter().enumerate() {
+        if room > 0 && from_the_app.contains(question) {
+            chosen[index] = true;
+            room -= 1;
+        }
+    }
+    for (index, question) in questions.iter().enumerate() {
+        if room > 0 && !chosen[index] && !from_the_app.contains(question) {
+            chosen[index] = true;
+            room -= 1;
+        }
+    }
+    questions
+        .into_iter()
+        .zip(chosen)
+        .filter(|(_, kept)| *kept)
+        .map(|(question, _)| if from_the_app.contains(&question) { question } else { condense(&question) })
+        .collect()
 }
 
 /// The sentences of `text`: cut after `.`, `?` or `!` followed by a space.

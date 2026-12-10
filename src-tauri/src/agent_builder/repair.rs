@@ -53,6 +53,31 @@ pub(super) fn format_help(problem: &str, flow_yaml: &str) -> Vec<String> {
     sections
 }
 
+/// Most steps a repeated repair request shows, and most characters of each, so it stays short.
+const MAX_SHOWN_STEPS: usize = 2;
+const MAX_SHOWN_CHARS: usize = 1_800;
+
+/// The steps of `flow_yaml` the problem names (`` node `fill_deck` ``), as they stand in the document, each in its own
+/// fence: what a model that sent the same document twice needs to see to change the right lines. `None` when the
+/// problem names no step of the document.
+pub(super) fn named_steps(problem: &str, flow_yaml: &str) -> Option<String> {
+    let document = serde_saphyr::from_str::<Json>(flow_yaml).ok()?;
+    let nodes = document.pointer("/graph/nodes").and_then(Json::as_array)?;
+    let mut shown: Vec<String> = Vec::new();
+    for (name, _) in backticked_names(problem) {
+        let Some(node) = nodes.iter().find(|node| node.get("id").and_then(Json::as_str) == Some(name)) else {
+            continue;
+        };
+        let Ok(text) = serde_saphyr::to_string(node) else { continue };
+        let text: String = text.chars().take(MAX_SHOWN_CHARS).collect();
+        let block = format!("```yaml\n{}\n```", text.trim_end());
+        if !shown.contains(&block) && shown.len() < MAX_SHOWN_STEPS {
+            shown.push(block);
+        }
+    }
+    (!shown.is_empty()).then(|| shown.join("\n\n"))
+}
+
 /// `(step id, selector)` for each selector of `flow_yaml` with fewer than two names.
 fn short_selectors(flow_yaml: &str) -> Vec<(String, String)> {
     let Ok(document) = serde_saphyr::from_str::<Json>(flow_yaml) else { return Vec::new() };
@@ -116,6 +141,15 @@ mod tests {
 
     const DRAFT: &str =
         "graph:\n  nodes:\n    - { id: handoff, type: end }\n    - { id: tidy, type: template-transform }\n";
+
+    #[test]
+    fn the_steps_a_problem_names_are_shown_as_they_stand() {
+        let shown = named_steps("workflow error: node `tidy` (template-transform): bad field `x`", DRAFT).unwrap();
+        assert!(shown.starts_with("```yaml") && shown.contains("template-transform"), "{shown}");
+        assert!(!shown.contains("handoff"), "only the step the problem names: {shown}");
+        assert_eq!(named_steps("the numbers are wrong", DRAFT), None);
+        assert_eq!(named_steps("node `nobody` failed", DRAFT), None, "a name that is no step of the document");
+    }
 
     #[test]
     fn shows_the_section_of_the_node_type_graphrt_names() {

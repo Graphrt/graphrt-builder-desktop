@@ -1,0 +1,330 @@
+//! Round 27's agents, through the build and the run with no real model.
+//!
+//! Round 27 measured the builder through the router once: p2 ran to a deck whose narrative boxes held raw figures
+//! ("CRM customer share 0.1773", "GMV local 4225942346.2"), the question about the campaign slides reached the person
+//! without its question, and p1 ended with a deck map written as one line of JSON that nothing took for a map. These
+//! tests give the build the documents of that round (`round27_fixtures`, the final documents the builder kept) as the
+//! model's replies and run what comes out to the deck: the plugins of the app, a scripted model for the narrative.
+//! They need the dataset (`GRAPHRT_REPORT_DATA`), the plugins in the app's data folder and node; without them they
+//! say so and pass.
+
+use std::sync::Arc;
+
+use graphrt_llm::mock::MockModel;
+
+use super::fixture_run::{plugin_folder, Quiet, Scripted};
+use super::report::{data_dir_if_set, report_inputs, run_report};
+use crate::agent_files::AgentFiles;
+use crate::credentials::CredentialStore;
+use crate::engine::RunManager;
+use crate::storage::models::AgentKind;
+use crate::storage::Database;
+
+/// p1 of round 27 as the build kept it (its deck map is `'{"version":1,"slides":[...]}'`, a text).
+const P1: &str = include_str!("../round27_fixtures/p1-agent.yaml");
+/// p2 of round 27 (five turns) as the build kept it.
+const P2: &str = include_str!("../round27_fixtures/p2-agent.yaml");
+
+const FILES: [&str; 5] = [
+    "template-detail-report.xlsx",
+    "monthly-segment-campaign.xlsx",
+    "raw-transactions.csv",
+    "sku-2026-10.parquet",
+    "aurora-mbr-2026-09.pptx",
+];
+
+/// The plugins linked into a rig and the dataset, or `None` (with a word on why) on a computer that has none.
+async fn rig() -> Option<(crate::plugins::tests::Fixture, std::path::PathBuf)> {
+    let plugins = ["duckdb", "excel-csv", "local-files", "pptx-template"];
+    let (Some(data), true) =
+        (data_dir_if_set(), plugins.iter().all(|name| plugin_folder(name).join("graphrt-plugin.json").is_file()))
+    else {
+        eprintln!("the dataset or a plugin of the agent is not on this computer: skipped");
+        return None;
+    };
+    if std::process::Command::new("node").arg("--version").output().is_err() {
+        eprintln!("node is not installed here: skipped");
+        return None;
+    }
+    let rig = crate::plugins::tests::Fixture::new();
+    for name in plugins {
+        rig.service.link_project_plugin(&plugin_folder(name)).await.unwrap();
+    }
+    rig.service.activate();
+    crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::report_catalog())));
+    Some((rig, data))
+}
+
+fn builder_replying(replies: &[String]) -> (Arc<MockModel>, super::super::BuilderModel) {
+    let mock = Arc::new(MockModel::new(replies.iter().map(|reply| MockModel::text(reply)).collect()));
+    let builder = super::super::BuilderModel {
+        model: mock.clone(),
+        choice: super::super::ModelChoice {
+            provider: crate::credentials::ModelProvider::Anthropic,
+            name: "claude-haiku-4-5".into(),
+        },
+        available_providers: vec!["anthropic".into()],
+    };
+    (mock, builder)
+}
+
+fn reply(document: &str) -> String {
+    format!("This builds the monthly CRM report.\nAgent name: CRM report\n```yaml\n{document}```\n")
+}
+
+/// `document` with the model steps served by the scripted model (as `openai`), and the steps of plugins this computer
+/// does not have taken out (the findings file of p1 is written by `text-compare`).
+fn for_the_rig(document: &str) -> String {
+    let mut parsed: serde_json::Value = serde_saphyr::from_str(document).unwrap();
+    let mut gone: Vec<String> = Vec::new();
+    for node in parsed.pointer_mut("/graph/nodes").and_then(|nodes| nodes.as_array_mut()).unwrap() {
+        if node["type"] == "llm" {
+            node["model"] = serde_json::json!({ "provider": "openai", "name": "gpt-4o-mini" });
+        }
+        if node["type"] == "text-compare.render_report" || node["id"] == "save_qc_report" {
+            gone.push(node["id"].as_str().unwrap().to_owned());
+        }
+    }
+    parsed["graph"]["nodes"].as_array_mut().unwrap().retain(|node| !gone.iter().any(|id| node["id"] == id.as_str()));
+    for node in parsed["graph"]["nodes"].as_array_mut().unwrap() {
+        if node["type"] == "end" {
+            if let Some(outputs) = node.get_mut("outputs").and_then(|outputs| outputs.as_array_mut()) {
+                outputs.retain(|output| output["variable"] != "qc_report_file");
+            }
+        }
+    }
+    let edges = parsed["graph"]["edges"].as_array_mut().unwrap();
+    let before = edges.len();
+    edges.retain(|edge| !gone.iter().any(|id| edge["source"] == id.as_str() || edge["target"] == id.as_str()));
+    if edges.len() != before {
+        edges.push(serde_json::json!({ "source": "fill_deck", "target": "end" }));
+    }
+    serde_saphyr::to_string(&parsed).unwrap()
+}
+
+/// The texts of one slide of the deck the run made.
+fn slide_texts(deck: &str, slide: u32) -> Vec<String> {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(deck).unwrap()).unwrap();
+    let mut xml = String::new();
+    zip.by_name(&format!("ppt/slides/slide{slide}.xml")).unwrap().read_to_string(&mut xml).unwrap();
+    xml.split("<a:t>").skip(1).filter_map(|part| part.split("</a:t>").next()).map(str::to_owned).collect()
+}
+
+/// What the narrative step answers: first the raw figures the facts hold, then, when it is asked again, the same
+/// entries as a report writes them. `codes` is the deck's code of each country.
+fn narrative(codes: &[&str], raw: bool) -> String {
+    let entry = |code: &&str| {
+        let status = if raw {
+            format!("{code} has 2600 customers and 2987 orders with GMV local 4225942346.2. CRM customer share 0.1773 and CRM sales share 0.1705. CRM sales change is down 0.1515.")
+        } else {
+            format!("{code} has 2,600 customers and 2,987 orders with sales of IDR 4,225,942,346. CRM customer share is 17.73% and CRM sales share 17.05%. CRM sales are down by 15%.")
+        };
+        serde_json::json!({ "title": format!("Country {code}"), "code": code, "status": status,
+            "overall": status, "campaign": "Run the Payday campaign again.", "segment": "Keep the new customers.", "sku": "Push the top SKU." })
+    };
+    let items: Vec<serde_json::Value> = codes.iter().map(entry).collect();
+    serde_json::json!({
+        "summary": if raw { "CRM customer share 0.1773 in October 2026 across the five markets." } else { "CRM customer share is 17.73% in October 2026 across the five markets." },
+        "items": items,
+        "countries": items,
+        "segments": [{ "df_segment": "All", "segment": "All", "text": "Customers are steady." }],
+    })
+    .to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_round_27_p2_agent_asks_the_campaign_question_whole_and_runs_to_a_deck_with_figures_as_a_report_writes_them(
+) {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let Some((rig, data)) = rig().await else { return };
+    let paths: Vec<String> = FILES.iter().map(|name| data.join(name).display().to_string()).collect();
+    let (mock, builder) = builder_replying(&[reply(P2), reply(P2)]);
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let request = super::super::BuildRequest {
+        description: "I want a monthly report on how our CRM channels performed. We have an Excel file with the numbers per country.".into(),
+        kind: Some(AgentKind::Task),
+        example_files: paths.clone(),
+        ..Default::default()
+    };
+    let built = super::super::build_agent_with_model(&db, &builder, request, &|_| {}).await;
+    for (n, request) in mock.requests().iter().enumerate().skip(1) {
+        eprintln!(
+            "R27-P2-REPAIR {n}: {}",
+            request.messages.last().unwrap().text().chars().take(700).collect::<String>()
+        );
+    }
+    let agent = built.unwrap();
+    let said =
+        db.list_builder_messages(&agent.id).unwrap().last().and_then(|m| m.explanation.clone()).unwrap_or_default();
+    // The question reaches the person with the sentences that ask (round 27: only the first sentence was left).
+    assert!(said.contains("show the best and the worst campaign of each country"), "{said}");
+    assert!(said.contains("Which figure puts the campaigns in order"), "the question is whole: {said}");
+    assert!(said.contains("And which column is the topic?"), "{said}");
+    // The narrative step is told how figures are written and checked for raw ones.
+    assert!(agent.flow_yaml.contains("NUMBER FORMAT"), "the instruction names the format of figures");
+    assert!(agent.flow_yaml.contains("raw_ratio") && agent.flow_yaml.contains("raw_number"));
+
+    // The person answers: the model writes the step of the best and the worst campaign (made-up campaigns here).
+    let answered = {
+        let mut document: serde_json::Value = serde_saphyr::from_str(&agent.flow_yaml).unwrap();
+        let rows: Vec<String> = ["ID", "PH", "MY", "SG", "VN"]
+            .iter()
+            .map(|code| {
+                format!(
+                    "('{code}', '20261001_EDM_{code}_Best Campaign', 'Payday', '61.20%', '3.10%', '0.900%', '20261002_EDM_{code}_Worst Campaign', 'Birthday', '21.20%', '0.40%', '0.050%')"
+                )
+            })
+            .collect();
+        let sql = format!(
+            "SELECT {{'campaign_slides': coalesce((SELECT list({{'code': code, 'best': {{'name': bn, 'topic': bt, 'open_rate': bo, 'ctr': bc, 'conversion': bv}}, 'worst': {{'name': wn, 'topic': wt, 'open_rate': wo, 'ctr': wc, 'conversion': wv}}}}) FROM (VALUES {}) AS t(code, bn, bt, bo, bc, bv, wn, wt, wo, wc, wv)), [])}} AS value",
+            rows.join(", ")
+        );
+        let nodes = document["graph"]["nodes"].as_array_mut().unwrap();
+        nodes.push(serde_json::json!({ "id": "campaign_slides", "type": "duckdb.query", "title": "Best and worst campaign", "sql": sql }));
+        let edges = document["graph"]["edges"].as_array_mut().unwrap();
+        edges.push(serde_json::json!({ "source": "start", "target": "campaign_slides" }));
+        edges.push(serde_json::json!({ "source": "campaign_slides", "target": "fill_deck" }));
+        serde_saphyr::to_string(&document).unwrap()
+    };
+    mock.push(MockModel::text(&format!(
+        "I added the best and the worst campaign by the figure you named.\n```yaml\n{answered}```\n"
+    )));
+    let revision = super::super::revise_agent_with_model(
+        &db,
+        &builder,
+        &agent.id,
+        "About the campaign slides: put the campaigns in order by `Total Unique Customer` (the highest is the best) and the topic is the column `Type`.",
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert!(!revision.explanation.contains("Which figure puts the campaigns in order"), "{}", revision.explanation);
+    assert!(
+        revision.agent.flow_yaml.contains("best and worst campaign of each country"),
+        "the app's rule fills the boxes"
+    );
+
+    // The run: the narrative first writes raw figures, is asked again by the check, and writes them as a report does.
+    let codes = ["ID", "PH", "MY", "SG", "VN"];
+    let model = Arc::new(MockModel::new(vec![
+        MockModel::text(&narrative(&codes, true)),
+        MockModel::text(&narrative(&codes, false)),
+        MockModel::text(&narrative(&codes, false)),
+    ]));
+    let credentials = Arc::new(CredentialStore::in_memory());
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, "sk-test").unwrap();
+    db.update_agent_flow(&agent.id, &for_the_rig(&revision.agent.flow_yaml), "rig").unwrap();
+    let agent = db.get_agent(&agent.id).unwrap();
+    let rates =
+        "country,currency,rate_to_usd\nID,IDR,0.000061\nPH,PHP,0.017\nMY,MYR,0.21\nSG,SGD,0.75\nVN,VND,0.00004\n";
+    crate::projects::built::save_markets(&db, &agent.id, rates).unwrap();
+    let app_data = tempfile::tempdir().unwrap();
+    crate::projects::built::attach(&db, app_data.path(), &agent).unwrap();
+    let files = tempfile::tempdir().unwrap();
+    let runs = RunManager::new(db.clone(), credentials, Arc::new(Quiet))
+        .with_model_registry_source(Arc::new(Scripted(model.clone())))
+        .with_agent_files(Arc::new(AgentFiles::new(files.path())));
+    let inputs = report_inputs(&agent.flow_yaml, &data);
+    let out = tempfile::tempdir().unwrap();
+    let (_, outcome) = run_report(&db, &runs, &rig.service, &agent, inputs, &data, out.path()).await.unwrap();
+    eprintln!("R27-P2-RUN {} {:?} model calls {}", outcome.status, outcome.error, model.requests().len());
+    assert_eq!(outcome.status, "succeeded", "{:?} {:?}", outcome.error, outcome.questions);
+    assert!(model.requests().len() >= 2, "the raw figures were sent back to the model");
+    let asked_again = model.requests()[1].messages.last().unwrap().text();
+    assert!(asked_again.contains("percentage") || asked_again.contains("thousand separator"), "{asked_again}");
+    let deck = outcome.outputs["deck"].as_str().unwrap_or_default().to_owned();
+    assert!(deck.ends_with(".pptx"), "{}", outcome.outputs);
+    let all: Vec<String> = (1..=8).flat_map(|slide| slide_texts(&deck, slide)).collect();
+    assert!(all.iter().any(|text| text.contains("17.73%")), "the narrative boxes hold formatted figures: {all:?}");
+    assert!(
+        !all.iter().any(|text| text.contains("0.1773") || text.contains("4225942346.2")),
+        "no raw figure reached the deck: {all:?}"
+    );
+    // The campaign boxes of slide 4 are filled from the answer.
+    let campaigns = slide_texts(&deck, 4);
+    assert!(campaigns.iter().any(|text| text.contains("Best Campaign")), "slide 4: {campaigns:?}");
+    assert!(
+        campaigns.iter().any(|text| text.contains("Payday")),
+        "the topic comes from the column the person named: {campaigns:?}"
+    );
+    crate::plugins::active::publish(None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_round_27_p1_agent_keeps_its_deck_map_as_a_map_and_runs_to_the_deck() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let Some((rig, data)) = rig().await else { return };
+    // The document of the build is as the model wrote it last: the map is one line of JSON.
+    assert!(P1.contains("map: \"{\\\"version\\\":1"), "the fixture has the map as a text");
+    let paths: Vec<String> = FILES.iter().map(|name| data.join(name).display().to_string()).collect();
+    let (mock, builder) = builder_replying(&[reply(P1), reply(P1), reply(P1), reply(P1)]);
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let request = super::super::BuildRequest {
+        description: "Tiap tanggal 3 jam 9 pagi saya perlu report CRM bulanan buat brand Aurora Run di lima negara. Narasinya Bahasa Inggris, tanpa titik koma.".into(),
+        kind: Some(AgentKind::Task),
+        example_files: paths,
+        ..Default::default()
+    };
+    let built = super::super::build_agent_with_model(&db, &builder, request, &|_| {}).await;
+    for (n, request) in mock.requests().iter().enumerate().skip(1) {
+        eprintln!(
+            "R27-P1-REPAIR {n}: {}",
+            request.messages.last().unwrap().text().chars().take(700).collect::<String>()
+        );
+    }
+    let agent = built.unwrap();
+    let document: serde_json::Value = serde_saphyr::from_str(&agent.flow_yaml).unwrap();
+    let fill =
+        document["graph"]["nodes"].as_array().unwrap().iter().find(|n| n["type"] == "pptx-template.fill").unwrap();
+    assert!(fill["map"].is_object(), "the map is a mapping now, not a text: {}", fill["map"]);
+    assert!(
+        fill["map"]["slides"].as_array().is_some_and(|slides| slides.len() > 1),
+        "the app's rules for the tables are in it"
+    );
+
+    let codes = ["ID", "PH", "MY", "SG", "VN"];
+    let model = Arc::new(MockModel::new(vec![
+        MockModel::text(&narrative(&codes, false)),
+        MockModel::text(&narrative(&codes, false)),
+        MockModel::text(&narrative(&codes, false)),
+    ]));
+    let credentials = Arc::new(CredentialStore::in_memory());
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, "sk-test").unwrap();
+    db.update_agent_flow(&agent.id, &for_the_rig(&agent.flow_yaml), "rig").unwrap();
+    let agent = db.get_agent(&agent.id).unwrap();
+    let rates =
+        "country,currency,rate_to_usd\nID,IDR,0.000061\nPH,PHP,0.017\nMY,MYR,0.21\nSG,SGD,0.75\nVN,VND,0.00004\n";
+    crate::projects::built::save_markets(&db, &agent.id, rates).unwrap();
+    let app_data = tempfile::tempdir().unwrap();
+    crate::projects::built::attach(&db, app_data.path(), &agent).unwrap();
+    let files = tempfile::tempdir().unwrap();
+    let runs = RunManager::new(db.clone(), credentials, Arc::new(Quiet))
+        .with_model_registry_source(Arc::new(Scripted(model)))
+        .with_agent_files(Arc::new(AgentFiles::new(files.path())));
+    // The Test form is filled with the defaults of the agent: the countries are `id,ph,my,sg,vn`, not the DF values.
+    let inputs = report_inputs(&agent.flow_yaml, &data);
+    if let Some(countries) = inputs.get("countries") {
+        assert_eq!(countries, "id,ph,my,sg,vn", "the harness leaves the agent's default as it is");
+    }
+    let out = tempfile::tempdir().unwrap();
+    let (_, outcome) = run_report(&db, &runs, &rig.service, &agent, inputs, &data, out.path()).await.unwrap();
+    eprintln!("R27-P1-RUN {} {:?}", outcome.status, outcome.error);
+    assert_eq!(outcome.status, "succeeded", "{:?} {:?}", outcome.error, outcome.questions);
+    let deck = outcome.outputs["deck"].as_str().unwrap_or_default().to_owned();
+    assert!(deck.ends_with(".pptx"), "{}", outcome.outputs);
+    let all: Vec<String> = (1..=8).flat_map(|slide| slide_texts(&deck, slide)).collect();
+    assert!(all.iter().any(|text| text.contains("17.73%")), "{all:?}");
+    crate::plugins::active::publish(None);
+}
+
+/// Round 27's p1: the harness filled `countries` (default `id,ph,my,sg,vn`) with the storefronts of the brand column, no
+/// row matched and the run stopped at its own check. The Test form keeps the default the agent gives; an input with no
+/// default is still filled from its label.
+#[test]
+fn the_test_form_keeps_the_default_of_a_text_input() {
+    let flow = "graph:\n  nodes:\n    - id: start\n      type: start\n      variables:\n        - { variable: countries, type: text-input, required: true, default: \"id,ph,my,sg,vn\", label: Negara }\n        - { variable: month, type: text-input, required: true, label: \"Bulan report (YYYY-MM)\" }\n";
+    let inputs = report_inputs(flow, std::path::Path::new("/nonexistent-data"));
+    assert_eq!(inputs["countries"], "id,ph,my,sg,vn");
+    assert_eq!(inputs["month"], "2026-10", "an input with no default is filled from its label");
+}

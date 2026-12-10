@@ -126,13 +126,13 @@ that run is green.
 
 ### Tests that need the fictional dataset and the plugins
 
-`fixture_run`, `revision_trial` and `dry_run` run the real duckdb, excel-csv and pptx-template plugins on a fictional
+`fixture_run`, `round27`, `revision_trial` and `dry_run` run the real duckdb, excel-csv and pptx-template plugins on a fictional
 dataset and are skipped (they pass) when it is not there, so `cargo test` alone does not run them. Run them before a
 pull request that touches `src-tauri/src/agent_builder/`, `deck_map/` or `projects/`:
 
 ```sh
 uv run --with openpyxl --with pyarrow --with python-pptx python src-tauri/fixtures/report-dataset/make_dataset.py --out /tmp/report-data --small
-GRAPHRT_REPORT_DATA=/tmp/report-data/data cargo test --manifest-path src-tauri/Cargo.toml --lib -- fixture_run revision_trial dry_run
+GRAPHRT_REPORT_DATA=/tmp/report-data/data cargo test --manifest-path src-tauri/Cargo.toml --lib -- fixture_run round27 revision_trial dry_run
 ```
 
 `real_plugins` (the outreach loop with the real `state-store` and `whatsapp-web`, no account linked) is skipped the same
