@@ -485,11 +485,11 @@ fn fill_required(value: &mut serde_json::Value, schema: &serde_json::Value) {
 /// Runs `document` (as built) to the deck with a scripted narrative that first writes raw figures. Returns the outcome,
 /// the number of model calls and the texts of slides 1 to 8 of the deck.
 async fn run_to_the_deck(
+    rig: &crate::plugins::tests::Fixture,
+    data: &std::path::Path,
     document: &str,
     inputs: impl Fn(&mut serde_json::Value),
 ) -> (super::report::Outcome, usize, Vec<String>) {
-    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
-    let (rig, data) = rig().await.expect("the dataset and the plugins");
     let document =
         super::super::number_format::add_number_format(document.to_owned(), super::super::language::Language::English);
     let codes = ["ID", "PH", "MY", "SG", "VN"];
@@ -534,25 +534,23 @@ async fn run_to_the_deck(
     let runs = RunManager::new(db.clone(), credentials, Arc::new(Quiet))
         .with_model_registry_source(Arc::new(Scripted(model.clone())))
         .with_agent_files(Arc::new(AgentFiles::new(files.path())));
-    let mut filled = report_inputs(&agent.flow_yaml, &data);
+    let mut filled = report_inputs(&agent.flow_yaml, data);
     inputs(&mut filled);
     let out = tempfile::tempdir().unwrap();
-    let (_, outcome) = run_report(&db, &runs, &rig.service, &agent, filled, &data, out.path()).await.unwrap();
+    let (_, outcome) = run_report(&db, &runs, &rig.service, &agent, filled, data, out.path()).await.unwrap();
     let calls = model.requests().len();
     let texts = match outcome.outputs["deck"].as_str() {
         Some(deck) if deck.ends_with(".pptx") => (1..=8).flat_map(|slide| slide_texts(deck, slide)).collect(),
         _ => Vec::new(),
     };
-    crate::plugins::active::publish(None);
     (outcome, calls, texts)
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_round_29_agents_are_given_the_time_of_every_round_and_run_to_a_deck_with_formatted_figures() {
-    if rig().await.is_none() {
-        return;
-    }
-    crate::plugins::active::publish(None);
+    // The plugins published for the run are the process's: one test at a time holds them.
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let Some((rig, data)) = rig().await else { return };
     // p1 as built: the narrative step has the checks and one call's time; the next change of the agent mends that.
     let before: serde_json::Value = serde_saphyr::from_str(P1_ROUND29).unwrap();
     let write = before["graph"]["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "write").unwrap();
@@ -566,11 +564,12 @@ async fn the_round_29_agents_are_given_the_time_of_every_round_and_run_to_a_deck
     assert_eq!(write["timeout_ms"], 360_000);
 
     for (name, document) in [("p1", P1_ROUND29), ("p2", P2_ROUND29)] {
-        let (outcome, calls, texts) = run_to_the_deck(document, |_| {}).await;
+        let (outcome, calls, texts) = run_to_the_deck(&rig, &data, document, |_| {}).await;
         eprintln!("R29-{name}-RUN {} {:?} model calls {calls}", outcome.status, outcome.error);
         assert_eq!(outcome.status, "succeeded", "{name}: {:?} {:?}", outcome.error, outcome.questions);
         assert!(calls >= 2, "{name}: the raw figures were sent back");
         assert!(texts.iter().any(|text| text.contains("17.73%")), "{name}: {texts:?}");
         assert!(!texts.iter().any(|text| text.contains("0.1773")), "{name}: no raw figure");
     }
+    crate::plugins::active::publish(None);
 }
