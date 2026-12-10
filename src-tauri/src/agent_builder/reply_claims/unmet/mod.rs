@@ -60,6 +60,9 @@ pub(in crate::agent_builder) enum Unmet {
     NewInput,
     /// A file or picture to send, while no step of a plugin that sends files is in the document.
     SendFile,
+    /// A link or an email address the steps that write held before the change, gone after it,
+    /// while the message did not ask to take anything out.
+    LostValue,
 }
 
 /// Words that ask to send something.
@@ -147,6 +150,39 @@ pub(in crate::agent_builder) fn given_values(instruction: &str) -> Vec<String> {
         }
     }
     values
+}
+
+/// The links and email addresses in the prompts of the model steps of a document, as written.
+fn written_values(nodes: &[Json]) -> Vec<String> {
+    let mut values: Vec<String> = Vec::new();
+    for node in nodes {
+        if !matches!(node.get("type").and_then(Json::as_str), Some("llm" | "agent")) {
+            continue;
+        }
+        // The values of a prompt are links and addresses, never a name: `given_values` reads those.
+        for value in given_values(&node.to_string().replace("\\n", " ").replace('"', " ")) {
+            if (value.contains("://") || value.contains('@')) && !values.contains(&value) {
+                values.push(value);
+            }
+        }
+    }
+    values
+}
+
+/// The links and email addresses the model steps of `before_yaml` held that `after_yaml` holds
+/// nowhere, when `instruction` does not ask to take something out. Seen 2026-12-10: a change that
+/// split the writing step in two (analyse, then write) lost the link and the address the person
+/// had asked for two messages earlier.
+///
+/// @example a prompt with `https://catalystlabs.id` before and none after, for "analyse the
+/// business first", gives `["https://catalystlabs.id"]`; for "hapus link itu", nothing.
+pub(in crate::agent_builder) fn values_lost(instruction: &str, before_yaml: &str, after_yaml: &str) -> Vec<String> {
+    let lowered = instruction.to_lowercase();
+    if words(&lowered).iter().any(|word| TAKE_OUT_WORDS.contains(word)) {
+        return Vec::new();
+    }
+    let after = after_yaml.to_lowercase();
+    written_values(&nodes(before_yaml)).into_iter().filter(|value| !after.contains(&value.to_lowercase())).collect()
 }
 
 /// Words that say something is taken out of the text.
@@ -258,6 +294,9 @@ pub(in crate::agent_builder) fn of_change_from(
     if !values_not_in(instruction, after_yaml).is_empty() {
         unmet.push(Unmet::GivenValue);
     }
+    if before_yaml.is_some_and(|before| !values_lost(instruction, before, after_yaml).is_empty()) {
+        unmet.push(Unmet::LostValue);
+    }
     let same_inputs = before_yaml.is_some_and(|before| input_names(&self::nodes(before)) == input_names(&nodes));
     if same_inputs && asks_for_an_input(instruction) {
         unmet.push(Unmet::NewInput);
@@ -292,6 +331,12 @@ pub(in crate::agent_builder) fn request(unmet: &[Unmet]) -> String {
             }
             Unmet::GivenValue => {
                 "The message gives values the text must carry (a link, an email address, the person's name), and the                  new document does not hold them. Write each of them, word for word, into the prompt of the step that                  writes the text (who the sender is, the link and the address to end with), not only into the                  requirements"
+            }
+            Unmet::LostValue => {
+                "The prompts of the document you were given held a link or an email address that the new document \
+                 holds nowhere, and the message did not ask to take it out: the person asked for it in an earlier \
+                 message. Compare the two documents and write each of them back, word for word, into the prompt of \
+                 the step that writes the text now"
             }
             Unmet::SendFile => {
                 "The message asks to send a file or a picture, and no step of the new document sends one: a model \
@@ -332,6 +377,13 @@ pub(in crate::agent_builder) fn sentence(item: Unmet, language: Language) -> Str
             .to_owned(),
         (Unmet::GivenValue, false) => "The name, link or email address you gave is not written into the step that \
                                        writes the text yet, so the result may not carry it."
+            .to_owned(),
+        (Unmet::LostValue, true) => "Link atau alamat email yang sebelumnya ada di teks agen hilang dalam perubahan \
+                                     ini, padahal Anda tidak memintanya dihapus. Sebutkan lagi dan saya tulis kembali."
+            .to_owned(),
+        (Unmet::LostValue, false) => "A link or an email address the agent's text held before is gone after this \
+                                      change, although you did not ask to remove it. Name it again and I will put it \
+                                      back."
             .to_owned(),
         (Unmet::SendFile, true) => "File atau gambar yang Anda minta dikirim belum dikirim oleh langkah mana pun: \
                                     belum ada langkah pengirim file di agen ini."

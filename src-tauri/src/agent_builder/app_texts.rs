@@ -82,6 +82,7 @@ pub(crate) fn untitled_step_title(kind: &str, language: Language) -> Option<&'st
         "answer" => "Balas",
         "tool" => "Pakai alat",
         "code" => "Jalankan kode",
+        "delay" => "Tunggu sebentar",
         _ => return None,
     })
 }

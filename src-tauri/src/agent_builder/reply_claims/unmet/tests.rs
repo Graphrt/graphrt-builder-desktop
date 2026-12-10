@@ -118,3 +118,32 @@ fn a_file_asked_to_be_sent_needs_a_step_that_sends_files() {
     assert!(request(&[Unmet::SendFile]).contains("a model step that reads a file does not send it"));
     assert!(sentence(Unmet::SendFile, Indonesian).contains("belum ada langkah pengirim file"));
 }
+
+const WITH_LINK: &str = "graph:\n  nodes:\n    - id: write\n      type: llm\n      prompt_template:\n        - { role: system, text: \"Selalu sertakan https://catalystlabs.id dan email partnership@catalystlabs.id.\" }\n    - id: fetch\n      type: http-request\n      url: https://api.example.test/v1\n";
+
+/// A change that split the writing step in two lost what the person asked for two messages before.
+#[test]
+fn a_link_and_an_address_the_prompts_held_stay_through_a_change_that_did_not_ask_them_gone() {
+    let rewritten = WITH_LINK.replace(
+        "Selalu sertakan https://catalystlabs.id dan email partnership@catalystlabs.id.",
+        "Tulis pesan hangat.",
+    );
+    let asked = "harus analisa dulu dari sisi bisnisnya";
+    assert_eq!(values_lost(asked, WITH_LINK, &rewritten), ["https://catalystlabs.id", "partnership@catalystlabs.id"]);
+    assert_eq!(of_change_from(asked, Some(WITH_LINK), &rewritten), [Unmet::LostValue]);
+    assert!(request(&[Unmet::LostValue]).contains("write each of them back, word for word"));
+    assert!(sentence(Unmet::LostValue, Indonesian).contains("hilang dalam perubahan ini"));
+    assert!(sentence(Unmet::LostValue, English).contains("is gone after this change"));
+
+    // Kept, moved to another step, or asked to go: nothing is held against the change.
+    assert_eq!(of_change_from(asked, Some(WITH_LINK), WITH_LINK), []);
+    let moved = rewritten.replace(
+        "type: http-request",
+        "type: llm\n      instruction: \"Akhiri dengan https://catalystlabs.id dan partnership@catalystlabs.id\"",
+    );
+    assert_eq!(values_lost(asked, WITH_LINK, &moved), Vec::<String>::new());
+    assert_eq!(values_lost("hapus link dan emailnya", WITH_LINK, &rewritten), Vec::<String>::new());
+    // An address a request step calls is not a value of the text.
+    let other_api = WITH_LINK.replace("https://api.example.test/v1", "https://api.other.test/v2");
+    assert_eq!(values_lost(asked, WITH_LINK, &other_api), Vec::<String>::new());
+}

@@ -358,3 +358,28 @@ pub(crate) fn asked_sentences(fixture: &Fixture) -> Vec<String> {
         .filter_map(|body| body["q"].as_str().map(str::to_owned))
         .collect()
 }
+
+/// The outreach starter names `state-store` in its last sentences, past what the search reads.
+#[test]
+fn a_plugin_the_request_names_in_full_is_listed_first_whatever_the_ranking_says() {
+    use crate::plugins::plugin_search::{with_plugins_named_in_full, PluginHit, SearchOutcome};
+    let catalog = maps_whatsapp_catalog();
+    let hit = |name: &str| PluginHit { name: name.into(), version: None, score: Some(0.6), reason: None, entry: None };
+    let ranked =
+        || SearchOutcome { hits: vec![hit("whatsapp-api"), hit("whatsapp-web")], source: SearchSource::Service };
+    let listed = |job: &str| {
+        let outcome = with_plugins_named_in_full(ranked(), job, Some(&catalog));
+        outcome.hits.into_iter().map(|hit| hit.name).collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        listed("Send with the whatsapp-web plugin. Remember the numbers with the State-Store plugin."),
+        ["whatsapp-web", "state-store", "whatsapp-api"],
+        "named plugins first, in catalog order, each once"
+    );
+    // A word that only holds the name, or the words of a name apart, name no plugin.
+    assert_eq!(listed("keep the state, store nothing in state-stores"), ["whatsapp-api", "whatsapp-web"]);
+    assert_eq!(listed("send a WhatsApp message"), ["whatsapp-api", "whatsapp-web"]);
+    let unchanged = with_plugins_named_in_full(ranked(), "use the state-store plugin", None);
+    assert_eq!(unchanged.hits.len(), 2, "no catalog, nothing to add");
+}

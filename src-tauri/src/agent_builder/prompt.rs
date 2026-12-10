@@ -61,14 +61,15 @@ pub(super) const EXAMPLE_FIGURES_WITH_SOURCES: &str = include_str!("../../fixtur
 const DOMAIN_GUIDES: &[&str] = &[
     include_str!("guides/run_outputs.md"), // end-node outputs: summary, items, counters
     include_str!("guides/exact_work.md"),  // exact work is computed, inputs are used, the writer gets the whole item
-    include_str!("guides/asking.md"),      // values the job gives, secrets vs settings, asking instead of guessing
-    include_str!("guides/chatbot.md"),     // chatbot conversations
+    include_str!("guides/sending_many.md"), // one approval per item, a pause between sends, what was sent in earlier runs
+    include_str!("guides/asking.md"),       // values the job gives, secrets vs settings, asking instead of guessing
+    include_str!("guides/chatbot.md"),      // chatbot conversations
     include_str!("guides/agents_as_tools.md"), // other agents as tool steps and team members
-    include_str!("guides/knowledge.md"),   // knowledge-retrieval over the user's knowledge bases
+    include_str!("guides/knowledge.md"),    // knowledge-retrieval over the user's knowledge bases
     include_str!("guides/trusted_lookups.md"), // read-only lookups on trusted hosts, "Trust <host>" proposals
     include_str!("guides/plugin_triggers.md"), // agents started by plugin events (start inputs = event fields)
-    include_str!("guides/visuals.md"),     // cards, charts, tables, KPI tiles and diagrams from the ui-render plugin
-    include_str!("guides/files.md"),       // reading attached files and pictures, handing files back
+    include_str!("guides/visuals.md"),      // cards, charts, tables, KPI tiles and diagrams from the ui-render plugin
+    include_str!("guides/files.md"),        // reading attached files and pictures, handing files back
 ];
 
 /// Prefix of the line carrying the agent's display name in a build reply.
@@ -90,9 +91,10 @@ const SHARED_RULES: &str = "\
 - The `start` node declares, as inputs, everything a person may want to change between runs: places, \
 search keywords, the message or offer to send, how many items. Never hard-code those. Give each input a plain `label`.
 - Any step that contacts people or acts for the user in the outside world (sends a message, WhatsApp, SMS, \
-email or post, submits a form) or spends money (orders, pays, books) must come right after a `human-input` step \
+email or post, submits a form) or spends money (orders, pays, books) must come after a `human-input` step \
 that shows exactly what will be sent or bought, with actions such as `send` and `skip`. Connect only the approving \
-action to that step. Inside an `iteration` that contains `human-input`, set `is_parallel: false`.
+action to that step. One such step covers the steps that follow it for the same item (a message and its files): \
+do not ask again before each of them. Inside an `iteration` that contains `human-input`, set `is_parallel: false`.
 - The app also counts as sending: any `http-request` (GET included) whose URL, params, headers, authorization or \
 body reads a `{{#…#}}` value (except a read-only lookup on a trusted host, see below), `tool` steps and plugin \
 steps that change something, and `agent` steps with such tools unless `require_approval` lists each of them. \

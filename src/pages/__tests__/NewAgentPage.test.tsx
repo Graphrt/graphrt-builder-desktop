@@ -429,7 +429,7 @@ describe('NewAgentPage', () => {
   })
 
   it('asks for the steps the builder needs in the Maps → WhatsApp brief', () => {
-    for (const phrase of ['google-maps-scraper', 'whatsapp-web', 'Ask me before sending', 'no spam', 'run report', 'never more than 20']) {
+    for (const phrase of ['google-maps-scraper', 'whatsapp-web', 'state-store', 'random pause', 'Ask me before sending', 'no spam', 'run report', 'never more than 20']) {
       expect(mapsWhatsAppTemplate.prompt).toContain(phrase)
     }
   })

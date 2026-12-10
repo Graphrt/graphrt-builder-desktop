@@ -67,6 +67,14 @@ pub(super) const UNUSED_INPUT: &str = "unused_input";
 /// A picked file handed to a plugin the app cannot give files to ([`super::exact_work`]).
 pub(super) const PICKED_FILE: &str = "picked_file";
 
+/// A second approval of what the person already approved for the same item ([`super::repeated_approval`]).
+pub(super) const REPEATED_APPROVAL: &str = "repeated_approval";
+
+/// Ids of earlier runs that are read and never written ([`super::run_memory`]).
+pub(super) const NEVER_MARKED: &str = "never_marked";
+/// Ids read from a field of a list ([`super::run_memory`]).
+pub(super) const LIST_FIELD_IDS: &str = "list_field_ids";
+
 /// Each waivable check, the words its message always has, and what the person is told.
 const WAIVERS: &[(&str, &str)] = &[
     (TABLE_AS_COLUMN, "is read as a column, but"),
@@ -91,6 +99,9 @@ const WAIVERS: &[(&str, &str)] = &[
     (NUMBER_FIELD, "takes a number and reads the text of step"),
     (UNUSED_INPUT, "An input the run asks for must be used by a step that acts on it"),
     (PICKED_FILE, "is given the picked file"),
+    (REPEATED_APPROVAL, "the person already approved this item there"),
+    (NEVER_MARKED, "so nothing is ever remembered"),
+    (LIST_FIELD_IDS, "A list has no such field"),
 ];
 
 /// Whether a check is about what the numbers cover and not about a draft that breaks: it is sent back
@@ -98,7 +109,16 @@ const WAIVERS: &[(&str, &str)] = &[
 pub(super) fn is_soft(key: &str) -> bool {
     matches!(
         key,
-        PERIOD | BRANDS | MONEY_SUM | MONEY_NAME | DECK_STALE | INPUT_KIND | BRAND_VALUES | ATTRIBUTION | PARTS
+        PERIOD
+            | BRANDS
+            | MONEY_SUM
+            | MONEY_NAME
+            | DECK_STALE
+            | INPUT_KIND
+            | BRAND_VALUES
+            | ATTRIBUTION
+            | PARTS
+            | REPEATED_APPROVAL
     )
 }
 
@@ -184,6 +204,14 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
             "ada input yang diminta saat run tetapi belum dipakai langkah mana pun",
             "the run asks for an input that no step uses yet",
         ),
+        NEVER_MARKED => (
+            "agen membaca daftar yang sudah pernah diproses tetapi tidak pernah mencatat yang baru, jadi run berikutnya mengulang semuanya",
+            "the agent reads the list of what was handled before and never adds to it, so the next run does everything again",
+        ),
+        LIST_FIELD_IDS => (
+            "daftar id untuk mengingat antar-run dibaca dari tempat yang kosong, jadi tidak ada yang dilewati",
+            "the ids used to remember between runs are read from an empty place, so nothing is left out",
+        ),
         PICKED_FILE => (
             "file yang dipilih saat run diberikan ke plugin yang belum bisa membukanya, jadi langkah itu akan gagal",
             "a file picked for the run is handed to a plugin that cannot open it yet, so that step will fail",
@@ -196,6 +224,20 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
             "sebuah input file dibaca langkah yang mengambil jenis file lain, jadi run bisa berhenti di awal",
             "a file input is read by a step that takes another kind of file, so the run can stop at its start",
         ),
+        REPEATED_APPROVAL => {
+            return match language {
+                Language::Indonesian => format!(
+                    "Agen menanyakan persetujuan lagi di langkah{at} untuk hal yang sudah Anda setujui di pertanyaan \
+                     sebelumnya. Agen tetap jalan, hanya ada satu pertanyaan tambahan per item. Minta saya \
+                     menggabungkan kedua pertanyaan itu kalau Anda tidak menginginkannya."
+                ),
+                _ => format!(
+                    "The agent asks for your approval again in step{at} about something you already approved in the \
+                     question before it. It works, with one more question per item. Ask me to merge the two questions \
+                     if you do not want it."
+                ),
+            };
+        }
         DECK_STALE => {
             let slides = slides_in(problem);
             return match language {
@@ -243,6 +285,8 @@ fn label(key: &str, language: Language) -> &'static str {
         (DECK_STALE, true) => "teks deck yang tidak diisi peta",
         (ATTRIBUTION, false) => "the owner of each number in the text",
         (ATTRIBUTION, true) => "pemilik tiap angka di teks",
+        (REPEATED_APPROVAL, false) => "the second approval of the same item",
+        (REPEATED_APPROVAL, true) => "persetujuan kedua untuk item yang sama",
         (_, false) => "another check",
         (_, true) => "pemeriksaan lain",
     }

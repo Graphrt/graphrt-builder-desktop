@@ -36,6 +36,11 @@ const kindIconPaths: Record<string, ReactNode> = {
       <path d="M12 7v5l3 2" />
     </>
   ),
+  delay: (
+    <>
+      <path d="M7 3h10M7 21h10M8 3v4l4 5 4-5V3M8 21v-4l4-5 4 5v4" />
+    </>
+  ),
   iteration: <path d="M4 12a8 8 0 0114-5.3L20 9M20 4v5h-5M20 12a8 8 0 01-14 5.3L4 15M4 20v-5h5" />,
   loop: <path d="M4 12a8 8 0 0114-5.3L20 9M20 4v5h-5M20 12a8 8 0 01-14 5.3L4 15M4 20v-5h5" />,
   'loop-end': <rect x="6" y="6" width="12" height="12" rx="2" />,

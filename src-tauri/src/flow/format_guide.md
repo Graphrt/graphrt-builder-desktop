@@ -161,6 +161,10 @@ code: |
 outputs: { count: { type: number } }       # types: string, number, boolean, any (a list or an object)
 ```
 
+`delay` - waits before the next step (a pause between the messages of a loop); outputs `waited_seconds`.
+A new random pick between the two each time it runs (numbers or templates), or `seconds: 10` for a fixed wait:
+`{ id: pause, type: delay, min_seconds: "{{#start.shortest_pause#}}", max_seconds: "{{#start.longest_pause#}}" }`
+
 `list-operator` - outputs `result`, `first_record`:
 ```yaml
 variable: [find, json, results]

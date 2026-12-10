@@ -595,3 +595,38 @@ async fn an_approval_that_was_only_noted_is_asked_for_once_and_then_told_apart_f
     assert!(result.explanation.contains("Agent requirements updated"), "{}", result.explanation);
     assert!(!result.explanation.contains("Saya"), "one language in a reply: {}", result.explanation);
 }
+
+/// gpt-5.4-mini changed five steps and wrote no word about it (outreach retest, 2026-12-09).
+#[tokio::test]
+async fn a_change_with_no_word_about_it_is_asked_for_the_sentences_and_never_shown_empty() {
+    let db = Database::open_in_memory().unwrap();
+    let wordless = |title: &str| format!("```yaml\n{}```\n", flow_titled(title));
+    let (mock, builder) = builder_replaying(vec![
+        build_reply(),
+        // The document alone, then the sentences when asked for them.
+        wordless("Tulis sapaan hangat"),
+        "Saya ubah langkah penulisnya supaya sapaannya lebih hangat.".to_owned(),
+        // The document alone, and nothing again when asked: the app says what changed.
+        wordless("Tulis sapaan singkat"),
+        "  ".to_owned(),
+    ]);
+    let agent = built_agent(&db, &builder).await;
+
+    let said =
+        revise_agent_with_model(&db, &builder, &agent.id, "Buat sapaannya lebih hangat ya", &|_| {}).await.unwrap();
+    let silent =
+        revise_agent_with_model(&db, &builder, &agent.id, "Buat sapaannya lebih singkat ya", &|_| {}).await.unwrap();
+
+    assert_eq!(said.explanation, "Saya ubah langkah penulisnya supaya sapaannya lebih hangat.");
+    assert!(said.agent.flow_yaml.contains("title: Tulis sapaan hangat"), "the change is kept");
+    // The ask carries the person's message and what changed, and asks for no document.
+    let ask = mock.requests()[2].messages.last().map(|message| message.text()).unwrap_or_default();
+    assert!(ask.contains("Buat sapaannya lebih hangat ya") && ask.contains("Tulis sapaan hangat"), "{ask}");
+    assert!(ask.contains("in Indonesian") && ask.contains("without markdown, code, YAML"), "{ask}");
+    assert_eq!(mock.requests()[2].messages.len(), 2, "the sentences are asked for alone, not in the build chat");
+
+    assert!(silent.explanation.starts_with("Perubahan yang Anda minta sudah dibuat. "), "{}", silent.explanation);
+    assert!(silent.explanation.contains("Tulis sapaan singkat"), "{}", silent.explanation);
+    assert!(silent.agent.flow_yaml.contains("title: Tulis sapaan singkat"), "the change is kept");
+    assert_eq!(mock.requests().len(), 5);
+}

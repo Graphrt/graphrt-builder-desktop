@@ -1,7 +1,8 @@
 name: Fixtures with data
 
 # The tests of the report builder that run the real plugins (duckdb, excel-csv, pptx-template) on a fictional dataset:
-# `fixture_run`, `revision_trial`, `dry_run`. `ci.yml` skips them (they need the dataset and the plugins on the
+# `fixture_run`, `revision_trial`, `dry_run`, and the tests of the outreach loop with its real plugins (`real_plugins`:
+# state-store across two runs, and a picked file up to the file check of whatsapp-web, with no account linked). `ci.yml` skips them (they need the dataset and the plugins on the
 # machine), and two changes once went green there while they broke two of these tests.
 #
 # NOT a required check, and not part of `ci-ok`: a failure here is a red mark on the pull request and never holds a
@@ -17,6 +18,7 @@ on:
   pull_request:
     paths:
       - "src-tauri/src/agent_builder/**"
+      - "src-tauri/src/engine/**"
       - "src-tauri/src/deck_map/**"
       - "src-tauri/src/projects/**"
       - "src-tauri/fixtures/report-dataset/**"
@@ -80,7 +82,24 @@ jobs:
             cp -r "$RUNNER_TEMP/src-$name/$name" "$plugins/$name"
           done
           ls "$plugins"
+      # The plugins of the outreach loop as source folders (`engine/tests/real_plugins.rs` links a copy of each). The
+      # browser lets whatsapp-web get as far as its login screen; no account is linked, so nothing is sent.
+      - name: Get the plugins of the outreach loop
+        run: |
+          sources="$RUNNER_TEMP/plugin-sources"
+          mkdir -p "$sources"
+          for pair in state-store:state-store-v1.0.0 whatsapp-web:whatsapp-web-v0.3.3-experimental.1; do
+            name="${pair%%:*}"; tag="${pair##*:}"
+            git clone --quiet --depth 1 --branch "$tag" https://github.com/Graphrt/graphrt-plugins.git "$RUNNER_TEMP/src-$name"
+            if [ -f "$RUNNER_TEMP/src-$name/$name/package-lock.json" ]; then
+              (cd "$RUNNER_TEMP/src-$name/$name" && npm ci --omit=dev --no-audit --no-fund)
+            fi
+            cp -r "$RUNNER_TEMP/src-$name/$name" "$sources/$name"
+          done
+          (cd "$sources/whatsapp-web" && npx playwright install --with-deps chromium)
+          ls "$sources"
       - name: Fixture tests
         env:
           GRAPHRT_REPORT_DATA: ${{ runner.temp }}/dataset/data
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib -- fixture_run revision_trial dry_run
+          GRAPHRT_PLUGIN_SOURCES: ${{ runner.temp }}/plugin-sources
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib -- fixture_run revision_trial dry_run real_plugins

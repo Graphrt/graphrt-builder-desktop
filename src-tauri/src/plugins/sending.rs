@@ -112,6 +112,10 @@ const LOCAL_WORK_KINDS: &[&str] = &[
     // texts in, numbers and Markdown out: no network, no files
     "text-compare.compare",
     "text-compare.render_report",
+    // what the agent remembers between runs, in a file on this computer: no network, no secrets
+    "state-store.filter_unseen",
+    "state-store.is_seen",
+    "state-store.mark_seen",
 ];
 
 /// Whether a plugin node kind (`whatsapp-api.send_text`) sends or changes

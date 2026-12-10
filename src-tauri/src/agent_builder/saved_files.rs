@@ -124,7 +124,8 @@ mod tests {
     }
 
     fn reply(flow_yaml: &str) -> String {
-        format!("Agent name: Monthly Store Report\n```yaml\n{flow_yaml}```\n")
+        // With an opening sentence: a reply with no words is asked for them (`empty_reply`), one more call.
+        format!("The report is made per store.\nAgent name: Monthly Store Report\n```yaml\n{flow_yaml}```\n")
     }
 
     /// The report example retitled, so a revision changes something.

@@ -222,7 +222,7 @@ async fn the_maps_fixture_becomes_a_graph_with_ports_containers_and_inputs() {
 
     assert_eq!(graph.name.as_deref(), Some("maps-whatsapp-outreach"));
     let inputs: Vec<&str> = graph.inputs.iter().map(|input| input.name.as_str()).collect();
-    assert_eq!(inputs, ["area", "business_type", "offer", "max_results"]);
+    assert_eq!(inputs, ["area", "business_type", "offer", "max_results", "shortest_pause", "longest_pause"]);
     assert!(graph.problems.iter().all(|problem| problem.severity == ProblemSeverity::Warning), "{:?}", graph.problems);
 
     let approval = node(&graph, "approve_message");
@@ -251,7 +251,7 @@ async fn the_maps_fixture_becomes_a_graph_with_ports_containers_and_inputs() {
 
     let send_edge = graph.edges.iter().find(|edge| edge.target == "send_message").unwrap();
     assert_eq!((send_edge.source_handle.as_str(), send_edge.unused), ("send", false));
-    assert_eq!(send_edge.id, "approve_message-send_message-6");
+    assert_eq!(send_edge.id, "approve_message-send_message-8");
     assert_eq!(send_edge.document_id, None);
     let plain_edge = graph.edges.iter().find(|edge| edge.source == "start").unwrap();
     assert_eq!(plain_edge.source_handle, "source");
@@ -273,7 +273,7 @@ fn a_plugin_step_without_its_plugin_is_flagged_not_installed() {
         .filter(|problem| problem.code == problem_codes::PLUGIN_NOT_INSTALLED)
         .filter_map(|problem| problem.node_id.as_deref())
         .collect();
-    assert_eq!(not_installed, ["search_maps", "send_message"]);
+    assert_eq!(not_installed, ["search_maps", "not_sent_before", "send_message", "remember_sent"]);
 }
 
 #[test]

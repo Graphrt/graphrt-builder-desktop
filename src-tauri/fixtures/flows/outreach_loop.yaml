@@ -7,6 +7,8 @@
 # - the writing step gets every field of the item it writes about;
 # - the person can change the message in the approval, and what is sent is that text;
 # - every item ends with a status (sent, skipped, failed), so the run report is counted;
+# - one approval per item, and a pause between two sends that the person sets (`delay`), never
+#   a fixed rhythm;
 # - the model step sets no `max_tokens`: a small cap copied from an example is spent by the
 #   thinking of newer models and the message comes back empty.
 version: "1"
@@ -24,6 +26,8 @@ graph:
         - { variable: area, type: text-input, required: true, label: Area to search }
         - { variable: offer, type: paragraph, required: true, label: Offer to send }
         - { variable: max_cafes, type: number, required: false, default: 10, label: Most cafes to contact (up to 20) }
+        - { variable: shortest_pause, type: number, required: false, default: 5, label: Shortest pause between messages (seconds) }
+        - { variable: longest_pause, type: number, required: false, default: 15, label: Longest pause between messages (seconds) }
 
     # "At most 20" is arithmetic: a code step, not a model and not a chain of branches.
     - id: limit
@@ -119,6 +123,14 @@ graph:
       template: "sent"
       variables: [{ variable: status_code, value_selector: [send_message, status_code] }]
 
+    # A pause before the next cafe, picked anew between the two bounds each time. A skipped cafe does not wait.
+    - id: pause
+      type: delay
+      title: Wait before the next message
+      parent: each_cafe
+      min_seconds: "{{#start.shortest_pause#}}"
+      max_seconds: "{{#start.longest_pause#}}"
+
     - id: mark_skipped
       type: template-transform
       title: Note that it was skipped
@@ -193,7 +205,8 @@ graph:
     - { source: approve_message, target: send_message, handle: send }
     - { source: approve_message, target: mark_skipped, handle: skip }
     - { source: send_message, target: mark_sent }
-    - { source: mark_sent, target: item_status }
+    - { source: mark_sent, target: pause }
+    - { source: pause, target: item_status }
     - { source: mark_skipped, target: item_status }
     - { source: each_cafe, target: count_results }
     - { source: count_results, target: end }
