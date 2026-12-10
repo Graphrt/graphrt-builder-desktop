@@ -42,6 +42,8 @@ const kindHintWidthPx = 340
  * while the pointer is over the choice, while the keyboard focus is on it, and after a tap
  * (a tap picks the choice); moving the pointer away, Escape or a press outside the group closes it. Each radio is
  * described by its hint (`aria-describedby`) for screen readers.
+ * The hint looks like the other popups of the app (the list of `Select`): the surface colour with a thin border
+ * and a soft shadow, so it is not a white box in the dark theme.
  */
 function AgentKindPicker({ selectedKind, onSelect }: { selectedKind: KindChoice; onSelect: (kind: KindChoice) => void }) {
   const t = messages().newAgent
@@ -134,7 +136,7 @@ function AgentKindPicker({ selectedKind, onSelect }: { selectedKind: KindChoice;
             role="tooltip"
             hidden={openKey !== option.key}
             style={{ left: hintPlace.left, top: hintPlace.top, width: kindHintWidthPx }}
-            className="pointer-events-none absolute z-10 box-border max-w-full rounded-lg bg-ink px-3 py-2 text-[12px] font-normal leading-[1.5] text-inverse shadow-md"
+            className="pointer-events-none absolute z-10 box-border max-w-full rounded-[10px] border border-line-strong bg-surface px-3 py-2 text-[12px] font-normal leading-[1.5] text-ink-2 shadow-[0_8px_24px_rgba(0,0,0,0.14)]"
           >
             {t.kindHints[option.key]}
           </span>
