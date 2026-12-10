@@ -33,6 +33,9 @@
 mod answered_questions;
 mod app_texts;
 mod approval_order;
+pub mod ask_first;
+#[cfg(test)]
+mod ask_first_tests;
 #[cfg(test)]
 mod attached_roles_tests;
 mod block_checks;
@@ -51,6 +54,7 @@ mod credit_wait;
 mod cross_source;
 mod currency;
 mod customer_count;
+mod data_qc;
 mod data_source;
 mod deck_campaigns;
 mod deck_map;
@@ -98,6 +102,7 @@ pub mod file_roles;
 mod file_structure;
 mod filter_change;
 mod guided;
+mod handmade_steps;
 pub mod history;
 mod input_files;
 mod input_kinds;
@@ -257,6 +262,10 @@ pub struct BuildRequest {
     /// The knowledge base the command made for `knowledge_files`; never sent by the screen.
     #[serde(skip)]
     pub knowledge_base: Option<knowledge_files::KnowledgeBaseRef>,
+    /// The person's answer to the questions asked before the build ([`ask_first`]): the build then fills the
+    /// agent that waited. Never sent by the screen.
+    #[serde(skip)]
+    pub answered: Option<ask_first::Answered>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -470,6 +479,24 @@ pub(crate) async fn build_agent_in(
     on_progress: ProgressSink<'_>,
     data_dir: Option<&std::path::Path>,
 ) -> AppResult<Agent> {
+    build_core(db, builder, request, on_progress, data_dir).await.map(|built| built.agent)
+}
+
+/// What a build made: the agent and what the chat says about it.
+struct Built {
+    agent: Agent,
+    explanation: String,
+}
+
+/// The build itself. A request that was answered ([`BuildRequest::answered`]) fills the agent that waited for the
+/// answer and leaves the chat to its caller; any other makes a new agent and writes the first reply of its chat.
+async fn build_core(
+    db: &Database,
+    builder: &BuilderModel,
+    request: BuildRequest,
+    on_progress: ProgressSink<'_>,
+    data_dir: Option<&std::path::Path>,
+) -> AppResult<Built> {
     let description = request.description.trim();
     if description.is_empty() {
         return Err(AppError::InvalidInput("describe what the agent should do".into()));
@@ -492,21 +519,62 @@ pub(crate) async fn build_agent_in(
     // Which app sends is the person's choice: the options when the job leaves it open.
     // A job that says "do not send" gets no sending options at all.
     let no_sending = data_source::forbids_sending(description);
-    let channel_choices = if no_sending {
-        Vec::new()
-    } else {
-        channels::channels_to_choose(description, &channels::available_channels())
+    // The job as the person told it: the request, and what they answered when the app asked before building.
+    let told = match &request.answered {
+        Some(answered) => format!("{description}\n\n{}", answered.answer.trim()),
+        None => description.to_owned(),
     };
+    let told = told.as_str();
+    let all_channels = if no_sending { Vec::new() } else { channels::available_channels() };
+    let channel_choices = channels::channels_to_choose(told, &all_channels);
     // Which account a job that reads email (or a calendar) reads from: asked when several plugins fit.
     let provider_facts = provider_choice::available_facts();
-    let provider_choices = provider_choice::choices_to_ask(description, &provider_facts, &[]);
+    let provider_choices = provider_choice::choices_to_ask(told, &provider_facts, &[]);
     // Where the input data comes from: asked, confirmed or named in the chat's first line. The
-    // account question stands in for it while that is open.
-    let source = if provider_choices.is_empty() {
-        data_source::detect(description, !request.example_files.is_empty())
-    } else {
-        data_source::Source::None
+    // account question stands in for it while that is open. An answer given before the build is the source.
+    let source = match &request.answered {
+        Some(answered) => match data_source::answer(&answered.answer) {
+            data_source::Source::Open => data_source::Source::None,
+            named => named,
+        },
+        None if provider_choices.is_empty() => data_source::detect(description, !request.example_files.is_empty()),
+        None => data_source::Source::None,
     };
+    // What decides a plugin is asked before anything is drafted ([`ask_first`]): the agent waits for the answer.
+    if ask_first::may_hold(&request) {
+        // An app two plugins cover ("WhatsApp") is asked in the reply of the draft, as before; a job that names
+        // no app at all, and an email with no account, are asked first.
+        let unnamed_channels: &[channels::Channel] =
+            if channels::names_none(description, &all_channels) { &channel_choices } else { &[] };
+        let email_senders = if no_sending {
+            Vec::new()
+        } else {
+            provider_choice::email_senders_to_ask(description, &provider_choice::all_facts())
+        };
+        let open = ask_first::Open {
+            source,
+            scheduled: guided::schedule_in_words(description).is_some()
+                || schedule_change::requested(description, language).is_some(),
+            channels: unnamed_channels,
+            providers: &provider_choices,
+            email_senders: &email_senders,
+        };
+        let suggested = if ask_first::asks_the_source(&open) {
+            ask_first::suggested_sources(description).await
+        } else {
+            Vec::new()
+        };
+        let questions = ask_first::questions(&open, &suggested, language);
+        if !questions.is_empty() {
+            log::info!(
+                "the job leaves {} question(s) open that decide a plugin: asked before building",
+                questions.len()
+            );
+            let agent = ask_first::ask(db, &request, kind, language, &questions)?;
+            report(on_progress, BuildStage::Done, ask_first::done_message(language));
+            return Ok(Built { agent, explanation: ask_first::message(&questions, language) });
+        }
+    }
     log::info!("building a {kind:?} agent with {}/{}", provider_name(builder.choice.provider), builder.choice.name);
     // A local model fills in a small plan and the app writes the document; anything
     // that path does not cover, or does not get a usable plan for, is drafted in full.
@@ -531,10 +599,14 @@ pub(crate) async fn build_agent_in(
         Some(guided) => (guided.draft, guided.schedule),
         None => {
             // The example files' names count as job words: `transactions.csv` picks the report guide.
-            let job = [description.to_owned(), file_structure::example_file_names(&request.example_files).join(" ")]
-                .join(" ");
-            // Only the request goes to the plugin search, never the file names.
-            let plugins = crate::plugins::plugin_prompt::for_builder(description, &job, &[]).await;
+            let job = [told.to_owned(), file_structure::example_file_names(&request.example_files).join(" ")].join(" ");
+            // Only the request goes to the plugin search, never the file names. An answer given before the build
+            // comes first: the search reads the first 300 characters, and the answer names the service.
+            let search_text = match &request.answered {
+                Some(answered) => format!("{}\n{description}", answered.answer.trim()),
+                None => description.to_owned(),
+            };
+            let plugins = crate::plugins::plugin_prompt::for_builder(&search_text, &job, &[]).await;
             let messages = vec![
                 Message::system(prompt::build_system_prompt(&builder.choice, &job)),
                 Message::user(with_request_context(
@@ -549,9 +621,13 @@ pub(crate) async fn build_agent_in(
                         [
                             channels::request_note(&channel_choices),
                             provider_choice::request_note(&provider_choices),
-                            provider_choice::named_note(description, &provider_facts),
+                            provider_choice::named_note(told, &provider_facts),
                             no_sending.then(data_source::no_sending_note),
-                            data_source::request_note(source),
+                            request.answered.as_ref().map(ask_first::answer_note),
+                            match &request.answered {
+                                Some(_) => data_source::answer_note(source),
+                                None => data_source::request_note(source),
+                            },
                             schedule_change::drafting_note(description, language),
                             plugins.note.clone(),
                             background_note.clone(),
@@ -567,6 +643,7 @@ pub(crate) async fn build_agent_in(
             let columns = attached.as_ref().map(|files| files.columns.as_slice()).unwrap_or_default();
             let example_files = attached.as_ref().map(|files| files.files.as_slice()).unwrap_or_default();
             let context = DraftContext {
+                plugins: Some(&plugins),
                 trusted_hosts: &trusted_hosts,
                 agents: &agents,
                 columns,
@@ -584,11 +661,12 @@ pub(crate) async fn build_agent_in(
             let drafted =
                 draft_keeping_last(builder, messages, on_progress, "Drafting the steps", context, &mut last_document)
                     .await;
-            if let Some(kept) =
+            // (not for an agent that waited for an answer: it keeps waiting, and the next message builds it)
+            if let Some(kept) = request.answered.is_none().then_some(()).and_then(|()| {
                 kept_draft::keep_after_refusal(db, &drafted, last_document.as_deref(), description, language, kind)
-            {
+            }) {
                 report(on_progress, BuildStage::Done, kept_draft::done_message(language));
-                return Ok(kept);
+                return Ok(Built { agent: kept, explanation: String::new() });
             }
             let draft =
                 explained_failure(drafted, builder, description, language, &attached_names(example_files)).await?;
@@ -611,10 +689,26 @@ pub(crate) async fn build_agent_in(
         .find(|lines| !lines.is_empty())
         .unwrap_or_default();
     let schedule_text = schedule.as_ref().map(|schedule| guided::schedule_text(schedule, language));
-    let agent =
-        db.create_agent(NewAgent { name, kind, description: description.to_owned(), flow_yaml: draft.flow_yaml })?;
+    let agent = match &request.answered {
+        // The agent that waited for the answer gets its steps and its name.
+        Some(answered) => {
+            db.update_agent_flow(&answered.agent_id, &draft.flow_yaml, ask_first::built_summary(language))?;
+            db.rename_agent(&answered.agent_id, &name)?
+        }
+        None => {
+            db.create_agent(NewAgent { name, kind, description: description.to_owned(), flow_yaml: draft.flow_yaml })?
+        }
+    };
     // What the person asked for stays with the agent: every later change is told it.
-    let new_brief = brief::Brief::for_new_agent(description, language, schedule_text.as_deref(), &brief_lines);
+    let mut new_brief = brief::Brief::for_new_agent(description, language, schedule_text.as_deref(), &brief_lines);
+    // The account the person chose when asked before the build stays in the brief, as an answer in the chat does.
+    if let Some(answered) = &request.answered {
+        let asked = provider_choice::choices_to_ask(description, &provider_facts, &[]);
+        let selections = provider_choice::selected_by(&answered.answer, &asked.iter().collect::<Vec<_>>());
+        if !selections.is_empty() {
+            new_brief.set("provider", Some(&provider_choice::merged_brief_text(None, &selections)));
+        }
+    }
     if let Err(error) = brief::save(db, &agent.id, &new_brief) {
         log::warn!("could not keep the brief of agent {}: {error}", agent.id);
     }
@@ -774,9 +868,47 @@ pub(crate) async fn build_agent_in(
     } else {
         explanation
     };
-    history::record_build(db, &agent, &explanation);
+    // The chat of an agent that waited already holds the question: its caller writes the answer and this reply.
+    if request.answered.is_none() {
+        history::record_build(db, &agent, &explanation);
+    }
     report(on_progress, BuildStage::Done, &done_message);
-    Ok(agent)
+    Ok(Built { agent, explanation })
+}
+
+/// The first message of the chat of an agent that was asked a question before its build ([`ask_first`]) is the
+/// answer: the agent is built from its request and that answer, as a new agent is, into the agent that waited.
+async fn build_after_answer(
+    db: &Database,
+    builder: &BuilderModel,
+    agent: &Agent,
+    pending: ask_first::Pending,
+    answer: &str,
+    on_progress: ProgressSink<'_>,
+) -> AppResult<RevisionResult> {
+    let language = language::detect(&pending.request.description);
+    let request = BuildRequest {
+        answered: Some(ask_first::Answered {
+            agent_id: agent.id.clone(),
+            question: pending.question,
+            answer: answer.to_owned(),
+        }),
+        ..pending.request
+    };
+    let built = build_core(db, builder, request, on_progress, None).await?;
+    ask_first::forget(db, &agent.id);
+    let changed_step_ids = flow::summarize_flow(&built.agent.flow_yaml)
+        .map(|summary| {
+            summary.steps.into_iter().map(|step| step.id).filter(|id| id != "start" && id != "end").collect()
+        })
+        .unwrap_or_default();
+    Ok(RevisionResult {
+        agent: built.agent,
+        summary: ask_first::built_summary(language).to_owned(),
+        changed_step_ids,
+        explanation: built.explanation,
+        changed_files: Vec::new(),
+    })
 }
 
 /// Most questions the builder's first reply asks: its own, then the app's.
@@ -846,6 +978,10 @@ pub(crate) async fn revise_agent_with_extras(
     // A file of the project folder edited by hand since the last look is read first (a new
     // version), so the change starts from what the folder says.
     let agent = crate::projects::fresh(db, db.get_agent(agent_id)?);
+    // An agent that was asked a question before its build has no steps to change: this message is the answer.
+    if let Some(pending) = ask_first::pending(db, &agent) {
+        return build_after_answer(db, builder, &agent, pending, instruction, on_progress).await;
+    }
     let before = current_summary(&agent);
     let messages = db.list_builder_messages(agent_id)?;
     let recent_chat = intent::recent_chat_note(&messages);
@@ -1044,6 +1180,7 @@ pub(crate) async fn revise_agent_with_extras(
             let kept_approvals = needs::approval_ids(&agent.flow_yaml);
             let whole_job = format!("{}\n{instruction}", agent.description);
             let context = DraftContext {
+                plugins: Some(&plugins),
                 trusted_hosts: &trusted_hosts,
                 agents: &agents,
                 columns,
@@ -1437,6 +1574,7 @@ async fn draft_keeping_last(
         unchanged,
         change,
         samples,
+        plugins,
         knowledge_base,
     } = context;
     let is_a_change = unchanged.is_some();
@@ -1700,6 +1838,16 @@ async fn draft_keeping_last(
             }
             other => other,
         };
+        // A step written by hand for what a plugin found for the job does (asked of the plugin search).
+        let validated = match validated {
+            Ok(summary) if !waived.contains(&waivers::HANDMADE) => {
+                match handmade_steps::problem(&flow_yaml, job, unchanged, plugins).await {
+                    Some(problem) => Err(problem),
+                    None => Ok(summary),
+                }
+            }
+            other => other,
+        };
         let validated = match (validated, samples) {
             (Ok(summary), Some(samples)) => match dry_run::check(&flow_yaml, files, samples, language).await {
                 dry_run::Outcome::Problem(problem)
@@ -1881,6 +2029,9 @@ struct DraftContext<'a> {
     /// Where the example files are, to try the steps that need no model on them: the build's own
     /// paths, or the ones the agent kept for its revisions.
     samples: Option<dry_run::Samples<'a>>,
+    /// The plugins the search found for the job and the prompt listed ([`handmade_steps`]); `None` when the
+    /// prompt was not made from a search (a plan, a measure of the checks alone).
+    plugins: Option<&'a crate::plugins::plugin_prompt::PluginPrompt>,
     /// The knowledge base of the person's knowledge files: a draft must read it (a new agent only).
     knowledge_base: Option<&'a knowledge_files::KnowledgeBaseRef>,
 }
@@ -2215,6 +2366,7 @@ fn validate_draft_waiving(
         gate(waivers::REPEATED_APPROVAL, repeated_approval::problem(flow_yaml)),
         gate(waivers::NEVER_MARKED, run_memory::never_marked(flow_yaml)),
         gate(waivers::LIST_FIELD_IDS, run_memory::ids_from_a_list_field(flow_yaml)),
+        gate(waivers::DATA_QC, data_qc::problem(flow_yaml, trust.request)),
     ]
     .into_iter()
     .flatten()

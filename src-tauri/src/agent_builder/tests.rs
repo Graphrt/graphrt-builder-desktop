@@ -1547,6 +1547,8 @@ async fn a_draft_calling_one_of_the_users_agents_is_accepted() {
 
 #[tokio::test]
 async fn a_revision_cannot_make_an_agent_call_itself() {
+    // No catalog of another test: a plugin of it could stand in for the hand written requests of the second draft.
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
     let db = test_database();
     let agent = db
         .create_agent(NewAgent {
@@ -1914,7 +1916,8 @@ async fn a_build_lists_the_plugins_the_marketplace_search_suggests_as_candidates
     let (fixture, service) = crate::plugins::tests::plugin_search::published_search_service();
     crate::plugins::active::publish_search(Some(service));
     let db = test_database();
-    let (mock, builder) = mock_builder(&[fenced_reply("Echo", APPROVAL_LOOP)]);
+    // (a draft with no `http-request`: the search of the fixture ranks its one plugin for any text, a step by hand too)
+    let (mock, builder) = mock_builder(&[fenced_reply("Echo", SIMPLE_ANSWER)]);
 
     let built = build_agent_with_model(&db, &builder, request("Echo a note back to me", None), &|_| {}).await;
     crate::plugins::active::publish_search(None);
@@ -1940,9 +1943,9 @@ async fn a_build_when_the_search_is_down_uses_the_word_matcher_without_an_error(
     crate::plugins::active::publish_search(Some(service));
     crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::not_installed_catalog())));
     let db = test_database();
-    let (mock, builder) = mock_builder(&[fenced_reply("Mail", APPROVAL_LOOP)]);
+    let (mock, builder) = mock_builder(&[fenced_reply("Mail", SIMPLE_ANSWER)]);
 
-    let built = build_agent_with_model(&db, &builder, request("Send an offer by mail", None), &|_| {}).await;
+    let built = build_agent_with_model(&db, &builder, request("Write an offer for the mail", None), &|_| {}).await;
     crate::plugins::active::publish_search(None);
     crate::plugins::active::publish_catalog(None);
 
@@ -1951,7 +1954,10 @@ async fn a_build_when_the_search_is_down_uses_the_word_matcher_without_an_error(
     assert!(system_and_context(&mock.requests()[0]).contains("Plugin `fixture-mail` (not installed yet)"));
     assert!(messages[1].text().contains("matched by words only"), "{}", messages[1].text());
     let asked = crate::plugins::tests::plugin_search::asked_sentences(&fixture);
-    assert!(asked.iter().filter(|sentence| sentence.as_str() == "Send an offer by mail").count() <= 1, "{asked:?}");
+    assert!(
+        asked.iter().filter(|sentence| sentence.as_str() == "Write an offer for the mail").count() <= 1,
+        "{asked:?}"
+    );
 }
 
 #[tokio::test]

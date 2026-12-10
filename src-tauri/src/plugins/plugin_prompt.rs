@@ -10,7 +10,7 @@ use super::active;
 use super::host::PluginState;
 use super::models::CatalogIndex;
 use super::plugin_search::{local_hits, with_plugins_named_in_full, SearchOutcome, SearchSource};
-use super::prompt_guide::{plugin_guide, plugin_note, MAX_LISTED_PLUGINS};
+use super::prompt_guide::{plugin_guide, plugin_note, with_data_check_plugin, MAX_LISTED_PLUGINS};
 
 /// How many plugins the search is asked for; the prompt lists fewer.
 const SEARCH_K: usize = MAX_LISTED_PLUGINS + 2;
@@ -22,6 +22,8 @@ pub(crate) struct PluginPrompt {
     pub guide: String,
     /// The note for the request, when some plugin may fit.
     pub note: Option<String>,
+    /// The names of the plugins the search found for the job, best first: what the builder was shown.
+    pub found: Vec<String>,
 }
 
 /// The prompts for `outcome` (the search's or the local matcher's hits) over the given installed
@@ -37,6 +39,7 @@ pub(crate) fn compose(
     PluginPrompt {
         guide: plugin_guide(plugins, catalog, job, outcome, used),
         note: plugin_note(plugins, catalog, job, outcome),
+        found: outcome.hits.iter().map(|hit| hit.name.clone()).collect(),
     }
 }
 
@@ -47,13 +50,27 @@ pub(crate) async fn for_builder(search_text: &str, job: &str, used: &[String]) -
     let installed = active::current();
     let plugins = installed.as_ref().map(|snapshot| snapshot.plugins.as_slice()).unwrap_or_default();
     let catalog = active::current_catalog();
-    let outcome = match active::current_search() {
-        Some(service) => service.search_plugins(search_text, SEARCH_K).await,
-        None => {
-            SearchOutcome { hits: local_hits(job, plugins, catalog.as_deref(), SEARCH_K), source: SearchSource::Local }
-        }
-    };
+    let outcome = fitting(search_text, job, SEARCH_K).await;
     // A plugin the person names in full is listed whatever the ranking says.
     let outcome = with_plugins_named_in_full(outcome, &format!("{search_text}\n{job}"), catalog.as_deref());
+    // The checks of data a job asks for are counted with `duckdb`: listed whatever the ranking says.
+    let outcome =
+        SearchOutcome { hits: with_data_check_plugin(outcome.hits, job, catalog.as_deref()), source: outcome.source };
     compose(plugins, catalog.as_deref(), job, &outcome, used)
+}
+
+/// The plugins that fit `search_text`, best first, at most `k`: the marketplace search's answer, and the local word
+/// matcher over `job` when there is no search (offline, switched off, a test). The one retrieval every part of the
+/// builder asks: the prompts ([`for_builder`]), the question asked before a build and the check of a step written by
+/// hand. An answer is cached for a day, so asking the same text again sends nothing.
+pub(crate) async fn fitting(search_text: &str, job: &str, k: usize) -> SearchOutcome {
+    match active::current_search() {
+        Some(service) => service.search_plugins(search_text, k).await,
+        None => {
+            let installed = active::current();
+            let plugins = installed.as_ref().map(|snapshot| snapshot.plugins.as_slice()).unwrap_or_default();
+            let catalog = active::current_catalog();
+            SearchOutcome { hits: local_hits(job, plugins, catalog.as_deref(), k), source: SearchSource::Local }
+        }
+    }
 }

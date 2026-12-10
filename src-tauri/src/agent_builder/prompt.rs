@@ -61,6 +61,7 @@ pub(super) const EXAMPLE_FIGURES_WITH_SOURCES: &str = include_str!("../../fixtur
 const DOMAIN_GUIDES: &[&str] = &[
     include_str!("guides/run_outputs.md"), // end-node outputs: summary, items, counters
     include_str!("guides/exact_work.md"),  // exact work is computed, inputs are used, the writer gets the whole item
+    include_str!("guides/data_checks.md"), // checks of data: counted by duckdb.query, decided by rule-check
     include_str!("guides/sending_many.md"), // one approval per item, a pause between sends, what was sent in earlier runs
     include_str!("guides/asking.md"),       // values the job gives, secrets vs settings, asking instead of guessing
     include_str!("guides/chatbot.md"),      // chatbot conversations

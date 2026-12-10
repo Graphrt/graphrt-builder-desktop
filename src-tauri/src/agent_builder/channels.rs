@@ -140,6 +140,13 @@ pub(super) fn channels_to_choose(job: &str, channels: &[Channel]) -> Vec<Channel
     }
 }
 
+/// Whether `job` names none of `channels`: it reaches out to people and leaves the app wholly open, so the
+/// choice is between every channel there is and not between two plugins of one app.
+pub(super) fn names_none(job: &str, channels: &[Channel]) -> bool {
+    let words = job_words(job);
+    !channels.iter().any(|channel| channel_words(channel).iter().any(|word| words.contains(word)))
+}
+
 /// The note added to a build request when the person has to choose the channel: the
 /// options, so the model can say how they differ and suggest one.
 pub(super) fn request_note(choices: &[Channel]) -> Option<String> {

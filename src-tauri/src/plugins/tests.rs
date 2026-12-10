@@ -353,6 +353,17 @@ pub(crate) fn mail_catalog(only: &[&str]) -> super::models::CatalogIndex {
     catalog_of_entries(&serde_json::to_string(&entries).unwrap())
 }
 
+/// A catalog of the real `currency-rates` entry (description, node kinds and fields copied from its manifest in
+/// graphrt-plugins) next to the mail and chat plugins of [`mail_catalog`], never installed.
+pub(crate) fn rates_catalog() -> super::models::CatalogIndex {
+    let mut entries: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../fixtures/plugins/catalog-rates.json")).unwrap();
+    let mail: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../fixtures/plugins/catalog-mail.json")).unwrap();
+    entries.extend(mail);
+    catalog_of_entries(&serde_json::to_string(&entries).unwrap())
+}
+
 /// A catalog of the real `duckdb`, `excel-csv` and `pptx-template` entries (node kinds,
 /// fields and outputs copied from their manifests in graphrt-plugins), never installed.
 pub(crate) fn report_catalog() -> super::models::CatalogIndex {

@@ -86,7 +86,7 @@ use models::{
 };
 pub(crate) use placeholder::{catalog_config_problem, catalog_config_schema, catalog_output_names};
 pub use prompt_guide::installed_plugins_guide;
-pub(crate) use prompt_guide::plugins_aliased_by;
+pub(crate) use prompt_guide::{asks_for_data_checks, plugins_aliased_by};
 pub use sending::{is_sending_operation, is_sending_plugin_kind};
 
 use crate::credentials::CredentialStore;
