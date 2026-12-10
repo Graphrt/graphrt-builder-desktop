@@ -258,3 +258,58 @@ fn the_tier_a_call_is_pinned_to_comes_from_the_yaml_and_a_new_agents_first_draft
     .unwrap();
     assert!(open.tiers.first_draft_of_a_change.is_empty(), "an empty tier leaves the pick to the router");
 }
+
+const DOCUMENT: &str = "version: \"1\"\nname: report\ngraph:\n  nodes:\n    - id: start\n      type: start\n    - id: end\n      type: end\n      outputs: []\n  edges:\n    - source: start\n      target: end\n    - source: start\n      target: end\n";
+
+fn document_of(reply: &str) -> serde_json::Value {
+    serde_saphyr::from_str(&super::super::extract::workflow_yaml(reply)).expect("the document parses")
+}
+
+/// Round 29, calls 11 and 17: the first part ended on `  -`, the rest began with a new fence, and the joined document
+/// had "-```yaml" in the middle of the edges.
+#[test]
+fn a_continuation_that_opens_a_new_fence_is_joined_into_one_document() {
+    let at = DOCUMENT.find("    - source: start\n      target: end\n    - source").unwrap()
+        + "    - source: start\n      target: end\n".len();
+    let (first, rest) = DOCUMENT.split_at(at + "    -".len());
+    let written = format!("Here is the agent.\n```yaml\n{first}");
+    let chunk = format!("```yaml\n{}```\n", rest.trim_start_matches(' ').replacen(" source", "    source", 1));
+    let joined = join_continuation(&written, &chunk);
+    assert!(!joined.contains("-```"), "{joined}");
+    assert_eq!(joined.matches("```").count(), 2, "one fence opens it and one closes it: {joined}");
+    assert_eq!(document_of(&joined)["graph"]["edges"].as_array().unwrap().len(), 2);
+}
+
+/// Round 29, call 14: the first part ended on `target:` (the space after it was trimmed) and the rest began with the
+/// value: `target:country_list` is not YAML.
+#[test]
+fn a_continuation_that_starts_at_a_value_gets_the_space_the_first_part_lost() {
+    let at = DOCUMENT.rfind("target: end").unwrap() + "target:".len();
+    let (first, rest) = DOCUMENT.split_at(at);
+    let written = format!("```yaml\n{first}");
+    let chunk = format!("{}```\n", rest.trim_start());
+    let joined = join_continuation(&written, &chunk);
+    assert!(joined.contains("target: end"), "{joined}");
+    assert_eq!(document_of(&joined)["graph"]["edges"][1]["target"], "end");
+}
+
+#[test]
+fn a_continuation_that_repeats_the_end_of_the_first_part_is_not_written_twice() {
+    let at = DOCUMENT.find("      target: end\n    - source").unwrap();
+    let (first, rest) = DOCUMENT.split_at(at + "      target: end\n".len());
+    let written = format!("```yaml\n{first}");
+    // It starts again from the line before.
+    let chunk = format!("      target: end\n{rest}```\n");
+    let joined = join_continuation(&written, &chunk);
+    assert_eq!(document_of(&joined)["graph"]["edges"].as_array().unwrap().len(), 2, "{joined}");
+}
+
+#[test]
+fn a_clean_continuation_is_joined_as_it_was_and_one_that_cannot_be_mended_is_kept_plain() {
+    let (first, rest) = DOCUMENT.split_at(DOCUMENT.find("  edges:").unwrap());
+    let written = format!("```yaml\n{first}");
+    let chunk = format!("{rest}```\n");
+    assert_eq!(join_continuation(&written, &chunk), format!("{written}{chunk}"));
+    // Nothing makes this a document: the plain join is what the repair rounds are given.
+    assert_eq!(join_continuation("```yaml\nnot a doc", ": [broken"), "```yaml\nnot a doc: [broken");
+}

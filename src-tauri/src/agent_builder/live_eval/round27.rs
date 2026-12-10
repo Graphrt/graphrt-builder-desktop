@@ -540,7 +540,7 @@ async fn run_to_the_deck(
     let (_, outcome) = run_report(&db, &runs, &rig.service, &agent, filled, data, out.path()).await.unwrap();
     let calls = model.requests().len();
     let texts = match outcome.outputs["deck"].as_str() {
-        Some(deck) if deck.ends_with(".pptx") => (1..=8).flat_map(|slide| slide_texts(deck, slide)).collect(),
+        Some(deck) if deck.ends_with(".pptx") => (1..=16).flat_map(|slide| slide_texts(deck, slide)).collect(),
         _ => Vec::new(),
     };
     (outcome, calls, texts)
@@ -570,6 +570,94 @@ async fn the_round_29_agents_are_given_the_time_of_every_round_and_run_to_a_deck
         assert!(calls >= 2, "{name}: the raw figures were sent back");
         assert!(texts.iter().any(|text| text.contains("17.73%")), "{name}: {texts:?}");
         assert!(!texts.iter().any(|text| text.contains("0.1773")), "{name}: no raw figure");
+        // Malaysia and Vietnam (round 29's p2 left their slides with last month's text): their entries fill their slides.
+        for code in ["MY", "VN"] {
+            assert!(
+                texts.iter().any(|text| text.starts_with(&format!("{code} has 2,600 customers"))),
+                "{name}: the slide of {code} holds its entry: {texts:?}"
+            );
+        }
     }
     crate::plugins::active::publish(None);
+}
+
+/// The rule the app adds for the markets of the facts that have no entry (`narrative_check`), run by the engine: it
+/// names Malaysia and Vietnam when the text has entries for the other three (round 29's p2), and nothing when it has all.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_rule_for_a_market_without_an_entry_is_run_by_the_engine() {
+    let flow = super::super::narrative_check::add_not_empty_checks(
+        r#"version: "1"
+name: coverage
+graph:
+  nodes:
+    - { id: start, type: start, variables: [{ variable: facts, type: json, required: true, label: facts }] }
+    - id: write
+      type: llm
+      model: { provider: openai, name: gpt-4o-mini }
+      prompt_template: [{ role: user, text: "Write {{#start.facts#}}" }]
+      grounding:
+        facts: [[start, facts]]
+        check: numbers
+        on_fail: output
+        attribution: { entities: [{ from: [start, facts, countries], label: country }] }
+      structured_output_enabled: true
+      structured_output:
+        schema:
+          type: object
+          properties:
+            summary: { type: string }
+            items: { type: array, items: { type: object, properties: { title: { type: string }, status: { type: string }, code: { type: string } } } }
+          required: [summary, items]
+    - { id: end, type: end, outputs: [{ variable: notes, value_selector: [write_not_empty, notes] }] }
+  edges:
+    - { source: start, target: write }
+    - { source: write_not_empty, target: end }
+"#
+        .to_owned(),
+    );
+    let facts = serde_json::json!({ "countries": [
+        {"country": "ID"}, {"country": "PH"}, {"country": "MY"}, {"country": "SG"}, {"country": "VN"}] });
+    let entries = |codes: &[&str]| {
+        let items: Vec<serde_json::Value> = codes
+            .iter()
+            .map(|code| serde_json::json!({ "title": code, "status": "x", "code": code }))
+            .chain([serde_json::json!({ "title": "Champions", "status": "x", "code": "" })])
+            .collect();
+        serde_json::json!({ "summary": "A summary of the month that is long enough to pass the check.", "items": items }).to_string()
+    };
+    for (codes, named, not_named) in [
+        (&["SG", "PH", "id"][..], vec!["MY", "VN"], vec!["SG", "PH", "ID"]),
+        (&["ID", "PH", "MY", "SG", "VN"][..], vec![], vec!["ID", "MY"]),
+    ] {
+        let model = Arc::new(MockModel::new(vec![MockModel::text(&entries(codes))]));
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let credentials = Arc::new(CredentialStore::in_memory());
+        credentials.set_api_key(crate::credentials::ModelProvider::Openai, "sk-test").unwrap();
+        let agent = db
+            .create_agent(crate::storage::models::NewAgent {
+                name: "coverage".into(),
+                kind: AgentKind::Task,
+                description: String::new(),
+                flow_yaml: flow.clone(),
+            })
+            .unwrap();
+        let files = tempfile::tempdir().unwrap();
+        let runs = RunManager::new(db.clone(), credentials, Arc::new(Quiet))
+            .with_model_registry_source(Arc::new(Scripted(model)))
+            .with_agent_files(Arc::new(AgentFiles::new(files.path())));
+        let rig = crate::plugins::tests::Fixture::new();
+        let out = tempfile::tempdir().unwrap();
+        let (_, outcome) =
+            run_report(&db, &runs, &rig.service, &agent, serde_json::json!({ "facts": facts }), out.path(), out.path())
+                .await
+                .unwrap();
+        assert_eq!(outcome.status, "succeeded", "{:?}", outcome.error);
+        let notes = outcome.outputs["notes"].as_str().unwrap_or_default().to_owned();
+        for market in &named {
+            assert!(notes.contains(market) && notes.contains("no entry"), "{market}: {notes}");
+        }
+        for market in &not_named {
+            assert!(!notes.contains(&format!("{market}:")), "{market} has its entry: {notes}");
+        }
+    }
 }

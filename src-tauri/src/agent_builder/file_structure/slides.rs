@@ -147,15 +147,39 @@ pub(super) fn structure(path: &Path) -> Result<String, String> {
     let mut lines = vec![format!("- PowerPoint deck, {} slides", slide_parts.len())];
     let mut any_mark = false;
     let mut seen_tables: Vec<String> = Vec::new();
+    // The slides of a deck repeat (one per market): a slide with the layout of an earlier one is named in one line
+    // with it, and not described again, so the slides that do not repeat (the summary, the closing ones) are seen.
+    let mut layouts: Vec<(String, usize, Vec<usize>)> = Vec::new();
+    let mut described: Vec<(usize, String)> = Vec::new();
     for (index, part) in slide_parts.iter().take(MAX_SLIDES).enumerate() {
-        let line = match read_part(&mut deck, part).map(|xml| parse_slide(&xml)) {
+        match read_part(&mut deck, part).map(|xml| parse_slide(&xml)) {
             Some(Ok(slide)) => {
                 any_mark |= !slide.marks.is_empty();
-                slide_line(index + 1, &slide, &mut seen_tables)
+                let layout = layout_of(&slide);
+                match layouts.iter_mut().find(|(seen, ..)| *seen == layout) {
+                    Some((_, _, repeats)) if slide.tables.iter().all(|table| table.rows > 0) => {
+                        repeats.push(index + 1);
+                    }
+                    _ => {
+                        layouts.push((layout, index + 1, Vec::new()));
+                        described.push((index + 1, slide_line(index + 1, &slide, &mut seen_tables)));
+                    }
+                }
             }
-            Some(Err(_)) | None => format!("- Slide {}: could not be read", index + 1),
-        };
+            Some(Err(_)) | None => described.push((index + 1, format!("- Slide {}: could not be read", index + 1))),
+        }
+    }
+    for (number, line) in described {
         lines.push(line);
+        if let Some((_, _, repeats)) = layouts.iter().find(|(_, first, _)| *first == number) {
+            if !repeats.is_empty() {
+                let list: Vec<String> = repeats.iter().map(usize::to_string).collect();
+                lines.push(format!(
+                    "- Slides {} have the same boxes, tables and labels as slide {number} (the titles name the other markets)",
+                    list.join(", ")
+                ));
+            }
+        }
     }
     if slide_parts.len() > MAX_SLIDES {
         lines.push(format!("- and {} more slides", slide_parts.len() - MAX_SLIDES));
@@ -180,6 +204,14 @@ pub(super) fn marks(path: &Path) -> Option<Vec<String>> {
         }
     }
     Some(found)
+}
+
+/// What makes two slides the same layout: their boxes, the size of their tables and their labels, not the title.
+fn layout_of(slide: &Slide) -> String {
+    let tables: Vec<String> = slide.tables.iter().map(|table| format!("{}x{}", table.rows, table.columns)).collect();
+    let labels: Vec<&String> =
+        slide.texts.iter().filter(|text| text.ends_with(':') && text.chars().count() <= 40).collect();
+    format!("{:?}|{}|{:?}", slide.boxes, tables.join(","), labels)
 }
 
 fn slide_line(number: usize, slide: &Slide, seen_tables: &mut Vec<String>) -> String {

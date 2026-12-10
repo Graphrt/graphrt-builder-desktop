@@ -174,6 +174,8 @@ mod served_log;
 pub(crate) use served_log::line as served_log_line;
 mod input_defaults;
 mod number_format;
+mod report_text_rules;
+mod revise_shape;
 #[cfg(test)]
 mod session_tests;
 mod shape;
@@ -1478,6 +1480,8 @@ async fn draft_keeping_last(
         let flow_yaml = whole_response::read_whole_responses(flow_yaml);
         // A template map written as a text (`map: |`) is a map: an object, as the guide says, checked against the deck.
         let flow_yaml = crate::deck_map::maps_as_objects(&flow_yaml);
+        // `revise.message` is a field with `text`; a model writes the sentence itself.
+        let flow_yaml = revise_shape::message_as_text_field(flow_yaml);
         // An index in a selector (`rows, 0, facts`) is a text to graphrt.
         let flow_yaml = selector_parts::quote_indexes(flow_yaml);
         // A step no edge touches can never run: it is taken out, and the person is told.
@@ -1555,6 +1559,12 @@ async fn draft_keeping_last(
             style_checks::add_style_checks(flow_yaml, job, language::text_language(job).unwrap_or(language));
         // The figures of the text are written as a report shows them (percent, thousand separator, currency code).
         let flow_yaml = number_format::add_number_format(flow_yaml, language::text_language(job).unwrap_or(language));
+        // What the text must not say (its own input), the sentence under the table of a market, an entry for each market.
+        let flow_yaml = report_text_rules::add_report_text_rules(
+            flow_yaml,
+            files,
+            language::text_language(job).unwrap_or(language),
+        );
         // The narrative is told the style of the paragraphs of the deck it fills (tone, order, closing advice).
         let flow_yaml =
             style_examples::add_style_examples(flow_yaml, files, language::text_language(job).unwrap_or(language));
@@ -2319,7 +2329,11 @@ async fn ask_model_for(
                     let refusal = crate::graphrt_credit::CreditRefusal::from_message(&detail);
                     return Err(refusal.map_or_else(|| AppError::Model(detail), AppError::CreditRefused));
                 }
-                written.push_str(&response.text);
+                written = if continuations == 0 {
+                    response.text.clone()
+                } else {
+                    reply_limits::join_continuation(&written, &response.text)
+                };
                 // Stopped at the output limit, not at the end of what it had to say: ask for the rest only (the
                 // document is not written again; the repair rounds would pay for all of it a second time).
                 if response.finish_reason == Some(graphrt_llm::FinishReason::Length)

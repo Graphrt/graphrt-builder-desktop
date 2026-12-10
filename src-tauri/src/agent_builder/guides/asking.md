@@ -40,3 +40,8 @@
 - Where the data comes from is the one question that always comes first when the job names data and no source. After
   it, at most two more questions, each one or two short sentences with the options named in a few words and the one you
   suggest. Never explain how the agent works inside a question.
+- A column, tab or figure the person named in their message is not asked about again: check it yourself against the
+  columns and tabs of the attached files (they are listed in the note about the request) and use it. Round 29 answered
+  "put the campaigns in order by `Total Converted`, the topic is `DF / Type`" with a question whether those columns
+  exist. Ask again only when a column the person named is in none of the files, and then name the columns the file does
+  have.

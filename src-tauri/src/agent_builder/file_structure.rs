@@ -299,21 +299,38 @@ fn structure_note(files: &[ExampleFile]) -> String {
 /// [`structure_note`] and the column names of the files' tables (sheets, CSV headers,
 /// Parquet schemas).
 fn structure_note_and_columns(files: &[ExampleFile]) -> (String, Vec<String>, Vec<ExampleFileInfo>) {
-    let share = MAX_NOTE_BYTES / files.len().max(1);
     let mut infos = Vec::new();
-    let note = files
+    let sections: Vec<String> = files
         .iter()
         .enumerate()
         .map(|(index, file)| {
             let mut info = ExampleFileInfo { name: file.name.clone(), ..ExampleFileInfo::default() };
             let section = file_section(index + 1, file, &mut info);
             infos.push(info);
-            cut_to_bytes(&section, share)
+            section
         })
-        .collect::<Vec<_>>()
-        .join("\n");
+        .collect();
+    let shares = shares_of(&sections.iter().map(String::len).collect::<Vec<_>>(), MAX_NOTE_BYTES);
+    let note =
+        sections.iter().zip(shares).map(|(section, share)| cut_to_bytes(section, share)).collect::<Vec<_>>().join("\n");
     let columns = infos.iter().flat_map(|info| info.columns.iter().cloned()).collect();
     (note, columns, infos)
+}
+
+/// What each section may take of `total` bytes: a short one takes what it needs, and what it leaves is shared by the
+/// longer ones (round 29: a deck of 19 slides got a fifth of the note, as many bytes as a CSV of five columns, and the
+/// model saw slides 1 to 3 of it).
+fn shares_of(sizes: &[usize], total: usize) -> Vec<usize> {
+    let mut shares = vec![0; sizes.len()];
+    let mut order: Vec<usize> = (0..sizes.len()).collect();
+    order.sort_by_key(|index| sizes[*index]);
+    let mut left = total;
+    for (position, index) in order.iter().enumerate() {
+        let fair = left / (sizes.len() - position);
+        shares[*index] = sizes[*index].min(fair);
+        left -= shares[*index];
+    }
+    shares
 }
 
 fn file_section(number: usize, file: &ExampleFile, info: &mut ExampleFileInfo) -> String {

@@ -117,5 +117,66 @@ pub(super) fn cut_by_balance_detail(written_tokens: u64, asked: u32) -> String {
     )
 }
 
+/// The reply with `chunk`, what the model wrote after being asked for the rest, joined to `written`, what it wrote
+/// before it stopped at the output limit.
+///
+/// Round 29 joined them with nothing between, and the document that came out did not parse four times in one turn: the
+/// continuation opened a new fence inside the document (`  -` + "```yaml" + `    source: ...`), and the first part ended
+/// on a space the stream had trimmed (`target:` + `country_list` became `target:country_list`). Each cost a repair
+/// round that wrote the whole document again. The chunk is read as a document continues: its leading fence goes, and the
+/// join is the first of a few that makes the document parse (as it is; with the space a trimmed end had; on a new line;
+/// without a few words the chunk repeats from the end of the first part). When none parses, the plain join is kept and
+/// the repair rounds see the document as before.
+pub(super) fn join_continuation(written: &str, chunk: &str) -> String {
+    let stripped = without_leading_fence(chunk);
+    let mut variants: Vec<String> = vec![stripped.to_owned()];
+    if let Some(rest) = without_repeated_end(written, stripped) {
+        variants.push(rest);
+    }
+    let mut candidates: Vec<String> = Vec::new();
+    for variant in &variants {
+        candidates.push(format!("{written}{variant}"));
+        // The end of the first part lost its space (`key:` / `-`), and the chunk starts at the value on the same line.
+        let first_line_trimmed = match variant.split_once('\n') {
+            Some((first, rest)) => format!("{}\n{rest}", first.trim_start()),
+            None => variant.trim_start().to_owned(),
+        };
+        candidates.push(format!("{written} {first_line_trimmed}"));
+        candidates.push(format!("{written}\n{variant}"));
+    }
+    candidates.iter().find(|candidate| parses(candidate)).cloned().unwrap_or_else(|| format!("{written}{stripped}"))
+}
+
+/// `chunk` without the fence that opens it (` ```yaml ` and the line break after it).
+fn without_leading_fence(chunk: &str) -> &str {
+    let trimmed = chunk.trim_start_matches([' ', '\t', '\r', '\n']);
+    let Some(after) = trimmed.strip_prefix("```") else { return chunk };
+    // The language word and the rest of that line.
+    match after.split_once('\n') {
+        Some((line, rest)) if line.trim().chars().all(|c| c.is_ascii_alphanumeric()) => rest,
+        _ => chunk,
+    }
+}
+
+/// `chunk` without its start when it repeats the end of `written` (some words, at least 12 characters).
+fn without_repeated_end(written: &str, chunk: &str) -> Option<String> {
+    let tail_start = written.len().saturating_sub(300);
+    let tail_start = (tail_start..written.len()).find(|at| written.is_char_boundary(*at))?;
+    let tail = &written[tail_start..];
+    (12..=tail.len().min(chunk.len())).rev().find_map(|length| {
+        let start = tail.len() - length;
+        if !tail.is_char_boundary(start) || !chunk.is_char_boundary(length) {
+            return None;
+        }
+        (tail[start..] == chunk[..length]).then(|| chunk[length..].to_owned())
+    })
+}
+
+/// Whether the workflow document of `reply` is YAML that parses to a mapping with a `graph`.
+fn parses(reply: &str) -> bool {
+    let document = super::extract::workflow_yaml(reply);
+    serde_saphyr::from_str::<serde_json::Value>(&document).is_ok_and(|value| value.get("graph").is_some())
+}
+
 #[cfg(test)]
 mod tests;

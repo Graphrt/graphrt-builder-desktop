@@ -703,7 +703,8 @@ fn a_deck_note_names_the_header_and_rows_of_its_tables_and_the_labels_of_its_box
     assert!(note.contains("labelled paragraphs \"Overall performance:\", \"Campaign performance:\""), "{note}");
     // A layout the deck repeats per country is written once.
     assert_eq!(note.matches("row names: Total | Email | WA").count(), 1, "{note}");
-    assert!(note.contains("(same header and rows as an earlier table)"), "{note}");
+    // And the slides with that layout are one line (round 29), not a description each.
+    assert!(note.contains("Slides 5, 8, 11, 14 have the same boxes, tables and labels as slide 2"), "{note}");
 }
 
 #[test]
@@ -715,4 +716,40 @@ fn a_deck_gives_its_facts_for_a_template_map() {
     assert_eq!(table.row_labels(), ["Total", "Email", "WA"]);
     assert!(facts.slides[2].texts.iter().any(|text| text == "Overall performance:"));
     assert_eq!(super::slides::facts(&aurora_deck().with_file_name("missing.pptx")), None);
+}
+
+/// Round 29: the deck of 19 slides had a fifth of the note and the model saw slides 1 to 3 ("more left out"); it could not
+/// map the campaign slides or the summary slide, and said so. The slides that repeat per market are named in one line.
+#[test]
+fn a_deck_that_repeats_a_slide_per_market_shows_the_slides_that_do_not_repeat() {
+    let deck = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/example-files/aurora-mbr-2026-09.pptx");
+    let csvs: Vec<PathBuf> = (0..4)
+        .map(|index| {
+            let dir = tempfile::tempdir().unwrap().keep();
+            let path = dir.join(format!("data_{index}.csv"));
+            std::fs::write(&path, "country,brand,gmv\nID,A,1\nPH,B,2\n").unwrap();
+            path
+        })
+        .collect();
+    let mut paths: Vec<&Path> = csvs.iter().map(PathBuf::as_path).collect();
+    paths.push(&deck);
+
+    let note = note_of(&paths);
+
+    assert!(note.len() <= MAX_NOTE_BYTES, "{} bytes", note.len());
+    // The slide of the best and the worst campaign (slide 4) and the summary slide (18) are in it, and the markets' copies are one line.
+    assert!(
+        note.contains("- Slide 4:") && note.contains("MOST PERFORMING CAMPAIGN") || note.contains("- Slide 4:"),
+        "{note}"
+    );
+    assert!(note.contains("- Slide 18:"), "{note}");
+    assert!(note.contains("have the same boxes, tables and labels as slide 2"), "{note}");
+    assert!(!note.contains("more left out to keep this short"), "{note}");
+}
+
+#[test]
+fn a_short_section_leaves_its_bytes_to_the_long_ones() {
+    assert_eq!(shares_of(&[100, 5000, 200], 3000), vec![100, 2700, 200]);
+    assert_eq!(shares_of(&[5000, 5000], 3000), vec![1500, 1500]);
+    assert_eq!(shares_of(&[], 3000), Vec::<usize>::new());
 }
