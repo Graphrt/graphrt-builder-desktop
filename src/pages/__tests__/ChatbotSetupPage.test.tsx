@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { resetSampleAgents, sampleAgentsBackend } from '@/api/sampleBackend/agents'
 import { resetSampleChatbotSetups, sampleChatbotSetupBackend } from '@/api/sampleBackend/chatbotSetup'
 import { resetSampleConversations, sampleConversationsBackend } from '@/api/sampleBackend/conversations'
@@ -9,6 +9,7 @@ import { resetSampleKnowledge } from '@/api/sampleBackend/knowledge'
 import { resetSampleTrustedHosts } from '@/api/sampleBackend/trustedHosts'
 import { ChatbotSetupPage } from '../ChatbotSetupPage'
 import { chooseOption } from '@/test/selectUtils'
+import { agentPath, chatbotSetupPath } from '@/routes'
 
 function renderChatbotSetup() {
   return render(
@@ -33,6 +34,24 @@ describe('ChatbotSetupPage', () => {
     resetSampleKnowledge()
     resetSampleDeploy()
     resetSampleTrustedHosts()
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('opens the builder chat of a chatbot that waits for the answer to the builder question', async () => {
+    const setup = await sampleChatbotSetupBackend.getChatbotSetup('catering-assistant')
+    vi.spyOn(sampleChatbotSetupBackend, 'getChatbotSetup').mockResolvedValue({ ...setup, waitingForAnswer: true })
+    render(
+      <MemoryRouter initialEntries={[chatbotSetupPath('catering-assistant')]}>
+        <Routes>
+          <Route path={agentPath('builder', 'catering-assistant')} element={<p>Builder chat</p>} />
+          <Route path="*" element={<ChatbotSetupPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Builder chat')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Persona' })).not.toBeInTheDocument()
   })
 
   it('shows the chatbot name and the setup sections', async () => {

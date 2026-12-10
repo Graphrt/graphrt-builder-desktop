@@ -182,3 +182,16 @@ async fn a_thin_request_with_an_example_file_is_not_held() {
     let _ = build_agent_with_model(&db, &builder, request, &|_| {}).await;
     assert!(!mock.requests().is_empty(), "the file says what the job is: the model is asked to draft");
 }
+
+#[tokio::test]
+async fn the_setup_of_a_chatbot_that_waits_says_so_until_the_answer_builds_it() {
+    let db = Database::open_in_memory().unwrap();
+    let (agent, _, _) = built(&db, "Buatkan saya chatbot", &[]).await;
+    let setup = |db: &Database| crate::chatbot_setup::get_chatbot_setup(db, &agent.id, &|_| false.into()).unwrap();
+    assert!(setup(&db).waiting_for_answer, "the screen opens the chat, where the questions are");
+
+    let answer = "Toko Kue Bu Rina, jawab harga dan jam buka dari file PDF, lewat WhatsApp";
+    let draft = chatbot_reply("Chatbot Toko Kue Bu Rina", &format!("- job: {JOB_LINE}"));
+    said(&db, &agent.id, answer, &[draft]).await;
+    assert!(!setup(&db).waiting_for_answer, "built: the setup opens as usual");
+}
