@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { resetSampleTeamActivity } from '@/api/sampleBackend/teamActivity'
 import { resetStudioSessionForTests } from '@/host/webSession'
 import { setHostKindForTests, webHost } from '@/host'
@@ -18,7 +18,8 @@ describe('RunComments', () => {
     expect(await screen.findByText('Prices look right to me, go ahead.')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Write a comment for your team'), { target: { value: 'Send it after lunch' } })
     fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
-    expect(await screen.findByText('Send it after lunch')).toBeInTheDocument()
+    // The text box shows the text too, so look for it in the list of comments.
+    expect(await within(screen.getByRole('list')).findByText('Send it after lunch')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(screen.queryByText('Send it after lunch')).not.toBeInTheDocument())
   })

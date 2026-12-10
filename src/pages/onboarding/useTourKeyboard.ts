@@ -2,7 +2,7 @@ import { useEffect, useRef, type RefObject } from 'react'
 import { keepTabFocusInside } from './useDialogFocusTrap'
 
 interface TourKeyboardHandlers {
-  dialogRef: RefObject<HTMLElement>
+  dialogRef: RefObject<HTMLElement | null>
   onEscape: () => void
   onPrevious: () => void
   onNext: () => void

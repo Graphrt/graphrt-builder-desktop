@@ -131,7 +131,7 @@ export interface BuilderAttachments {
   /** Empties the list for sending and returns what was in it. */
   takeForSending: () => BuilderAttachment[]
   /** Props for the hidden file input that serves the browser preview and Studio. */
-  browserInput: { ref: RefObject<HTMLInputElement>; onChange: (event: ChangeEvent<HTMLInputElement>) => void }
+  browserInput: { ref: RefObject<HTMLInputElement | null>; onChange: (event: ChangeEvent<HTMLInputElement>) => void }
 }
 
 /**
@@ -150,7 +150,15 @@ export function useBuilderAttachments(agentId: string | null): BuilderAttachment
   const browserInputRef = useRef<HTMLInputElement>(null)
   const nextId = useRef(1)
 
+  // Another agent starts with no files. The agent arriving while the page loads (null, then its
+  // id) is not another agent: files picked meanwhile stay. Compared with the last agent that was
+  // known, so A, null while B loads, then B still starts B empty.
+  const lastAgentIdRef = useRef(agentId)
   useEffect(() => {
+    if (agentId === null) return
+    const lastAgentId = lastAgentIdRef.current
+    lastAgentIdRef.current = agentId
+    if (lastAgentId === null || lastAgentId === agentId) return
     setItems([])
     setNotices([])
   }, [agentId])

@@ -78,7 +78,7 @@ export function NodeCanvas(props: NodeCanvasProps) {
 }
 
 /** Where a step lands when no position is known: a little up-left of the canvas centre. */
-function useFallbackPoint(containerRef: RefObject<HTMLDivElement>) {
+function useFallbackPoint(containerRef: RefObject<HTMLDivElement | null>) {
   const reactFlow = useReactFlow<StepFlowNode, StepFlowEdge>()
   return useCallback(() => {
     const box = containerRef.current?.getBoundingClientRect()

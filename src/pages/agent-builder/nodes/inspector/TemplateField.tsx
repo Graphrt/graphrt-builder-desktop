@@ -57,7 +57,7 @@ function insertTextAtCaret(editor: HTMLElement, text: string, onChange: (templat
 
 interface ChipEditorProps {
   id: string
-  editorRef: RefObject<HTMLDivElement>
+  editorRef: RefObject<HTMLDivElement | null>
   ariaLabel: string | undefined
   placeholder?: string
   multiline: boolean

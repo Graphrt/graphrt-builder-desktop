@@ -100,7 +100,7 @@ describe('Dev and prod in Studio', () => {
     renderEnvironments()
     expect(await screen.findByText('Dev is ready. Promote it to prod so your apps can use it.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Promote to prod' })).not.toBeInTheDocument()
-    expect(screen.getByText('Only the owner or an operator can change dev and prod.')).toBeInTheDocument()
+    expect(await screen.findByText('Only the owner or an operator can change dev and prod.')).toBeInTheDocument()
   })
 
   it('gives dev a key of its own and takes it away again', async () => {

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import type { JSX } from 'react'
 import { getOnboardingTourStatus, saveOnboardingTourStatus } from '@/api/onboardingTour'
 import { resetSampleAgents } from '@/api/sampleBackend/agents'
 import { resetSampleAppSettings } from '@/api/sampleBackend/appSettings'
