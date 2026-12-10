@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
-use super::config::BriefCheckConfig;
+use super::config::{AppItem, AppWhen, BriefCheckConfig};
 
 /// Id of the item the app adds to a check with example files: the agent runs on them without an error.
 pub(crate) const RUN_ITEM_ID: &str = "run";
@@ -28,6 +28,12 @@ pub(crate) enum Check {
     NoMetaText,
     /// The agent writes a file with this extension.
     OutputFile { extension: String },
+    /// The result names each of these terms (`a|b`: one of several spellings), outside leaked text.
+    Mentions { terms: Vec<String> },
+    /// No slide with figures still holds the template's figures (last period's).
+    DeckRefreshed,
+    /// No paragraph the template does not have is repeated on two slides (each entry has its own text).
+    DistinctEntries,
     /// Read by the judge model.
     Judge,
 }
@@ -124,7 +130,7 @@ pub(crate) fn parse(reply: &str, max_items: usize) -> Option<Checklist> {
             .get("id")
             .and_then(Json::as_str)
             .map(str::trim)
-            .filter(|id| !id.is_empty() && *id != RUN_ITEM_ID)
+            .filter(|id| !id.is_empty() && !is_app_id(id))
             .map_or_else(|| format!("c{}", index + 1), str::to_owned);
         if items.iter().any(|item: &Item| item.id == id) {
             continue;
@@ -143,35 +149,46 @@ fn is_complete(check: &Check) -> bool {
         Check::EachValue { column } => !column.trim().is_empty(),
         Check::SlidesChanged { slides } => slides.iter().any(|slide| !slide.trim().is_empty()),
         Check::OutputFile { extension } => !extension.trim().trim_start_matches('.').is_empty(),
+        Check::Mentions { terms } => terms.iter().any(|term| !term.trim().is_empty()),
         _ => true,
     }
 }
 
+/// Whether `id` is the id of an item of the app (the run, or one of `app_items`): a model's item never takes one.
+pub(crate) fn is_app_id(id: &str) -> bool {
+    id == RUN_ITEM_ID || id.starts_with("app_")
+}
+
 impl Checklist {
-    /// The checklist with the app's own item first: with example files, the agent must run on them.
-    pub(crate) fn with_app_items(mut self, with_example_files: bool, indonesian: bool) -> Self {
-        if with_example_files && !self.items.iter().any(|item| item.check == Check::RunOk) {
-            let text = if indonesian {
-                "Agent berjalan dengan file contoh tanpa error"
-            } else {
-                "The agent runs on the example files without an error"
-            };
-            self.items.insert(
-                0,
-                Item { id: RUN_ITEM_ID.to_owned(), text: text.to_owned(), required: true, check: Check::RunOk },
-            );
-        }
+    /// The checklist with the app's own items first (`app_items` of `brief_check.yaml`), those whose `when` fits.
+    pub(crate) fn with_app_items(
+        mut self,
+        app_items: &[AppItem],
+        fits: impl Fn(AppWhen) -> bool,
+        indonesian: bool,
+    ) -> Self {
+        let mine: Vec<Item> = app_items
+            .iter()
+            .filter(|item| fits(item.when) && !self.items.iter().any(|known| known.id == item.id))
+            .map(|item| Item {
+                id: item.id.clone(),
+                text: if indonesian { item.text.id.clone() } else { item.text.en.clone() },
+                required: item.required,
+                check: item.check.clone(),
+            })
+            .collect();
+        self.items.splice(0..0, mine);
         self
     }
 
-    /// Without a run the app has no result to check: every item but the run is read from the agent's steps by the
-    /// judge, and the run item is left out.
+    /// Without a run the app has no result to check: every item but the app's own is read from the agent's steps by
+    /// the judge, and the app's are left out.
     pub(crate) fn for_document_only(&self) -> Self {
         Self {
             items: self
                 .items
                 .iter()
-                .filter(|item| item.check != Check::RunOk)
+                .filter(|item| !is_app_id(&item.id))
                 .map(|item| Item { check: Check::Judge, ..item.clone() })
                 .collect(),
         }

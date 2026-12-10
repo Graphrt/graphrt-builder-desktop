@@ -28,6 +28,9 @@ The app and Put it online run graphrt 0.15.0.
 
 ### Fixed
 
+- **The check of a new agent reads what the deck really says**: it now adds its own items to every build from example files. The result must hold no raw data of a step and no file path (round 31's p2 showed a model's JSON on its Summary slide, p1 the template's path on its first slide). No slide with figures may still show the template's figures (p1's contribution and Summary slides, and the campaign slides of both, were last month's). No paragraph may be repeated on the slides of other entries (p1 had one country's paragraph on all five). A checklist item can also ask that the result names given words, such as the channels, outside leaked text. The checklist no longer adds a schedule or anything else the request does not name.
+- **The check's trial run has the agent's rates**: the run on the example files had no `config/markets.csv`, so a report that converts money failed there when the person's run would not. The test runs now put the agent's rates in their work folder, as a real run does.
+- **The check's fix reaches the builder**: its request went through the questions the app asks of a person's message, was answered "Where does the input data come from?" without a model, and the check stopped as if the builder had asked. A request of the app is now always a change for the builder.
 - **The checklist of a long request is no longer lost**: the check against the request asked the cheap model for at most 1,500 tokens, and the ten items of a long Indonesian request did not fit, so the reply was cut and no item was kept (round 31's p1). The limit is now 4,000, items are asked to stay under 20 words, and a reply that is cut anyway keeps the items it wrote in full.
 - **Taking an agent offline on AWS works again with the new tools**: graphrt 0.14.0 looked for the schedules of the agent in a group that is not its own and stopped. 0.15.0 fixes it (graphrt#355).
 

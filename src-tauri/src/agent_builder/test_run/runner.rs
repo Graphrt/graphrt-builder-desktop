@@ -116,6 +116,9 @@ pub(in crate::agent_builder) struct Setup<'a> {
     pub trusted_hosts: &'a TrustedHosts,
     /// Example files the agent was built from, given to its `file` inputs in order.
     pub example_paths: &'a [String],
+    /// The agent that runs, for the files of its project a real run has in its workspace (`config/markets.csv`).
+    /// `None` for a document that is not an agent yet.
+    pub agent_id: Option<&'a str>,
     pub language: Language,
 }
 
@@ -148,6 +151,13 @@ async fn run(plan: &Plan, setup: &Setup<'_>) -> Execution {
     let output = root.join(crate::agent_files::REPORTS_DIR);
     if let Err(error) = std::fs::create_dir_all(root.join("uploads")).and_then(|()| std::fs::create_dir_all(&output)) {
         return Execution::not_run(format!("could not set up a work folder ({error})"));
+    }
+    // The rates a report reads (`config/markets.csv`) are in the agent's workspace on a real run: here too. Round 31's
+    // check against the request failed its run on the missing file, a failure the person's run never has.
+    if let Some(agent_id) = setup.agent_id {
+        if let Err(error) = put_rates(setup.db, agent_id, &plan.yaml, &root) {
+            return Execution::not_run(format!("could not put the rates file in the work folder ({error})"));
+        }
     }
     for (name, path) in plan.file_inputs.iter().zip(setup.example_paths) {
         let source = Path::new(path.trim());
@@ -200,6 +210,32 @@ async fn run(plan: &Plan, setup: &Setup<'_>) -> Execution {
     let mut execution = collect(engine.run(run_input)).await;
     execution.files = output_files(&output);
     execution
+}
+
+/// Writes the agent's `config/markets.csv` below `root` when its document reads it and the agent has one.
+pub(in crate::agent_builder) fn put_rates(
+    db: &Database,
+    agent_id: &str,
+    flow_yaml: &str,
+    root: &Path,
+) -> std::io::Result<()> {
+    use crate::agent_builder::markets;
+    if !markets::reads_file(flow_yaml) {
+        return Ok(());
+    }
+    let text = match crate::projects::built::rates_text(db, agent_id) {
+        Ok(Some(text)) => text,
+        Ok(None) => return Ok(()),
+        Err(error) => {
+            log::warn!("the rates of agent {agent_id} could not be read for a test run: {error}");
+            return Ok(());
+        }
+    };
+    let target = root.join(markets::PATH);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(target, text)
 }
 
 /// Keys and secrets that exist only for this run: a model key for the fixture provider and a

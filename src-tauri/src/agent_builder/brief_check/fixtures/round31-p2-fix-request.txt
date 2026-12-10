@@ -1,0 +1,13 @@
+The check of the agent against the person's request found what its result still lacks. Change the steps so that
+the result has each of these, without changing anything else. If one of them needs something only the person can
+give (data the files do not hold, a rate, an account), ask one short question instead of guessing.
+- The agent runs on the example files without an error (step `numbers` failed: `tables.markets.path`: no file at "config/markets.csv" inside the allowed directories)
+
+You may answer with only the steps you change instead of the whole document: one ```yaml fence that holds a patch,
+with any of these keys (no `graph:` key):
+replace_steps: [steps written in full, each with the `id` of the step it replaces]
+add_steps: [new steps written in full]
+remove_steps: [ids of steps to take out]
+add_edges: [{source: id, target: id}]
+remove_edges: [{source: id, target: id}]
+Every step you do not name stays exactly as it is. Write the whole document only when most of it changes.

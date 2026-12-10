@@ -79,6 +79,32 @@ impl Evidence {
         evidence
     }
 
+    /// Every paragraph the run made, with where it is (`slide 3 of report.pptx`, `result of step write`).
+    pub(crate) fn paragraphs(&self) -> Vec<(String, String)> {
+        let mut found = Vec::new();
+        for piece in &self.texts {
+            found.extend(
+                piece
+                    .text
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .map(|line| (piece.source.clone(), line.to_owned())),
+            );
+        }
+        for (name, deck) in &self.decks {
+            for slide in &deck.slides {
+                let place = format!("slide {} of {name}", slide.number);
+                found.extend(
+                    slide.texts.iter().filter(|text| !text.trim().is_empty()).map(|text| (place.clone(), text.clone())),
+                );
+                for table in &slide.tables {
+                    found.extend(table.cells.iter().map(|row| (place.clone(), row.join(" | "))));
+                }
+            }
+        }
+        found
+    }
+
     /// Every text the run made, the slides included, for the app's own checks.
     pub(crate) fn all_text(&self) -> String {
         let mut parts: Vec<String> = self.texts.iter().map(|piece| piece.text.clone()).collect();

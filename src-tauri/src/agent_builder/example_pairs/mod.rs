@@ -123,6 +123,7 @@ async fn run_once(
         mode: rewrite::Mode::Real,
         trusted_hosts: &trusted,
         example_paths: input_paths,
+        agent_id: Some(agent_id),
         language,
     };
     let execution = runner::execute(&plan, &setup).await;

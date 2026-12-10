@@ -86,8 +86,15 @@ pub(crate) async fn on_examples(
         Ok(yaml) => yaml,
         Err(reason) => return RunOutcome::not_run(reason),
     };
-    let setup =
-        runner::Setup { db, credentials, mode: rewrite::Mode::Real, trusted_hosts: &trusted, example_paths, language };
+    let setup = runner::Setup {
+        db,
+        credentials,
+        mode: rewrite::Mode::Real,
+        trusted_hosts: &trusted,
+        example_paths,
+        agent_id: Some(agent_id),
+        language,
+    };
     let execution = runner::execute(&plan, &setup).await;
     let end = match &execution.ended {
         runner::Ended::Succeeded => RunEnd::Succeeded,

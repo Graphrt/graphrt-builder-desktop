@@ -122,3 +122,61 @@ async fn the_cost_limit_keeps_the_last_draft() {
     let chat = format!("{:?}", db.list_builder_messages(&agent.id).unwrap());
     assert!(chat.contains("cost limit"), "{chat}");
 }
+
+const ROUND31_P2_FLOW: &str = include_str!("brief_check/fixtures/round31-p2-flow-t1.yaml");
+const ROUND31_P2_FIX: &str = include_str!("brief_check/fixtures/round31-p2-fix-request.txt");
+
+fn round31_p2_agent(db: &Database) -> Agent {
+    db.create_agent(NewAgent {
+        name: "Monthly CRM Channel Report".into(),
+        kind: AgentKind::Task,
+        description: "I want a monthly report on how our CRM channels performed. We have an Excel file with the numbers per country.".into(),
+        flow_yaml: ROUND31_P2_FLOW.into(),
+    })
+    .unwrap()
+}
+
+/// Round 31 (defect A): the check's run of p2 failed at `numbers` with no `config/markets.csv` in its work folder. The
+/// test runs now put the agent's rates there, as a real run has them in the agent's workspace.
+#[test]
+fn a_test_run_has_the_rates_of_the_agent_in_its_work_folder() {
+    let db = Database::open_in_memory().unwrap();
+    let agent = round31_p2_agent(&db);
+    let root = tempfile::tempdir().unwrap();
+    test_run::runner::put_rates(&db, &agent.id, ROUND31_P2_FLOW, root.path()).unwrap();
+    assert!(!root.path().join(markets::PATH).exists(), "an agent without rates gets no file");
+
+    let rates = "market,currency,usd_per_unit\nid,IDR,0.000061\nvn,VND,0.000039\n";
+    crate::projects::built::save_markets(&db, &agent.id, rates).unwrap();
+    test_run::runner::put_rates(&db, &agent.id, ROUND31_P2_FLOW, root.path()).unwrap();
+    assert_eq!(std::fs::read_to_string(root.path().join(markets::PATH)).unwrap(), rates);
+
+    let other = tempfile::tempdir().unwrap();
+    test_run::runner::put_rates(&db, &agent.id, APPROVAL_LOOP, other.path()).unwrap();
+    assert!(!other.path().join(markets::PATH).exists(), "a document that reads no rates gets none");
+}
+
+/// Round 31 (defect B): the check's fix request of p2 was answered by the app, "Where does the input data come
+/// from?", with no model call, and taken for the builder's question. As a request of the app it now reaches the model.
+#[tokio::test]
+async fn the_fix_request_of_the_check_reaches_the_model() {
+    let db = Database::open_in_memory().unwrap();
+    let agent = round31_p2_agent(&db);
+    // As a message of the person, the app asks about the data source itself (what round 31 met).
+    let (person_mock, builder) = builder_replaying(vec![]);
+    let as_typed = revise_agent_with_model(&db, &builder, &agent.id, ROUND31_P2_FIX, &|_| {}).await.unwrap();
+    assert_eq!(person_mock.requests().len(), 0);
+    assert!(as_typed.explanation.contains("Where does the input data come from"), "{}", as_typed.explanation);
+
+    let reply = "No change: the rates file `config/markets.csv` is filled by the app before the run.";
+    let (mock, builder) = builder_replaying(vec![reply.to_owned()]);
+    // (The test has none of the agent's plugins, so what the model answers may not pass the checks: what matters here
+    // is that the model, not the app, answers.)
+    let from_the_app = revise_from_the_app(&db, &builder, &agent.id, ROUND31_P2_FIX, &|_| {}).await;
+    assert!(!mock.requests().is_empty(), "the builder's model is asked");
+    if let Ok(revision) = &from_the_app {
+        assert!(!revision.explanation.contains("Where does the input data come from"), "{}", revision.explanation);
+    }
+    let sent = format!("{:?}", mock.requests()[0].messages);
+    assert!(sent.contains("config/markets.csv"), "the request reached the model");
+}

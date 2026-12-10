@@ -28,7 +28,6 @@ mod tests;
 pub(crate) mod tools;
 
 use std::future::Future;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -125,7 +124,12 @@ async fn make_checklist(
     if made.is_none() {
         log::warn!("the checklist model gave no item: {}", evidence::cut(&reply, 300));
     }
-    Some(made?.with_app_items(setup.with_example_files, language == Language::Indonesian))
+    let has_deck = setup.files.iter().any(|file| file.deck_facts.is_some());
+    let fits = |when: config::AppWhen| match when {
+        config::AppWhen::ExampleFiles => setup.with_example_files,
+        config::AppWhen::Deck => setup.with_example_files && has_deck,
+    };
+    Some(made?.with_app_items(&config.app_items, fits, language == Language::Indonesian))
 }
 
 /// The judge's verdicts on `items`, from `evidence` (empty when there is nothing to judge or the call failed).
@@ -435,7 +439,6 @@ pub async fn check_new_agent(
     agent_id: &str,
     example_files: &[String],
     on_progress: &(dyn Fn(BuildProgress) + Send + Sync),
-    data_dir: &Path,
 ) -> AppResult<Option<BriefCheckResult>> {
     let config = config::config();
     let choice = crate::credentials::default_model(credentials, db)?;
@@ -479,15 +482,14 @@ pub async fn check_new_agent(
         let Ok(before) = db.get_agent(agent_id).map(|agent| agent.current_version) else {
             return FixOutcome::NoChange;
         };
-        let revision =
-            match super::revise_agent_from_chat(db, credentials, agent_id, &request, on_progress, Some(data_dir)).await
-            {
-                Ok(revision) => revision,
-                Err(error) => {
-                    log::warn!("the fix after the check against the request failed: {error}");
-                    return FixOutcome::NoChange;
-                }
-            };
+        let revision = match super::revise_from_the_app_in_chat(db, credentials, agent_id, &request, on_progress).await
+        {
+            Ok(revision) => revision,
+            Err(error) => {
+                log::warn!("the fix after the check against the request failed: {error}");
+                return FixOutcome::NoChange;
+            }
+        };
         if revision.agent.current_version != before {
             FixOutcome::Changed(Fixed { summary: revision.summary, previous_version: before })
         } else if revision.explanation.contains('?') {

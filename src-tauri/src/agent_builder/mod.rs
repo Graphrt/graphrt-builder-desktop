@@ -992,6 +992,35 @@ fn app_side_change(current: &str, instruction: &str, language: language::Languag
     (with_rules != current || schedule_asked).then_some(with_rules)
 }
 
+/// A change the app asks for itself (the fix after the check against the request), with an explicit model: read as a
+/// change, never answered by the questions the app asks of a person's message. Round 31's fix was answered "Where does
+/// the input data come from?" without a model call, and the check took it for the builder's question.
+pub(crate) async fn revise_from_the_app(
+    db: &Database,
+    builder: &BuilderModel,
+    agent_id: &str,
+    instruction: &str,
+    on_progress: ProgressSink<'_>,
+) -> AppResult<RevisionResult> {
+    let extras = chat_files::ChatExtras::from_the_app();
+    revise_agent_with_extras(db, builder, agent_id, instruction, &extras, on_progress).await
+}
+
+/// [`revise_from_the_app`] with the person's model, saved to the chat history like a typed change and stoppable.
+pub(crate) async fn revise_from_the_app_in_chat(
+    db: &Database,
+    credentials: &CredentialStore,
+    agent_id: &str,
+    instruction: &str,
+    on_progress: ProgressSink<'_>,
+) -> AppResult<RevisionResult> {
+    let builder = resolve_builder_model(db, credentials)?;
+    let revision = revise_from_the_app(db, &builder, agent_id, instruction, on_progress);
+    stoppable_revision_with_history(db, agent_id, instruction, revision)
+        .await
+        .map_err(|error| offer_other_models(error, db, credentials, &builder.choice))
+}
+
 /// [`revise_agent`] with an explicit model.
 pub(crate) async fn revise_agent_with_model(
     db: &Database,
@@ -1060,7 +1089,7 @@ pub(crate) async fn revise_agent_with_extras(
         written => written,
     };
     // A question or a complaint is answered; the agent stays as it is until the person says what to change.
-    let message_intent = intent::classify(instruction);
+    let message_intent = if extras.from_the_app { intent::Intent::Change } else { intent::classify(instruction) };
     if message_intent != intent::Intent::Change {
         let request = intent::answer_request(
             message_intent,
@@ -1097,7 +1126,7 @@ pub(crate) async fn revise_agent_with_extras(
     let earlier_choices = provider_choice::choices_to_ask(&agent.description, &provider_facts, &settled_plugins);
     let selections =
         provider_choice::selected_by(instruction, &provider_choice::already_asked(&earlier_choices, &earlier_replies));
-    if selections.is_empty() {
+    if selections.is_empty() && !extras.from_the_app {
         if let Some(question) = provider_choice::revision_question(
             instruction,
             &provider_facts,
@@ -1127,8 +1156,9 @@ pub(crate) async fn revise_agent_with_extras(
             .flatten()
             .reduce(|first, second| format!("{first}\n{second}"));
     // A change that names input data without a source asks for it first (once) and changes nothing.
-    if let Some(question) =
-        data_source::revision_question(instruction, &agent.description, &earlier_replies, change_language)
+    if let Some(question) = (!extras.from_the_app)
+        .then(|| data_source::revision_question(instruction, &agent.description, &earlier_replies, change_language))
+        .flatten()
     {
         return Ok(RevisionResult {
             agent,

@@ -48,6 +48,15 @@ meta_phrases:
   - daftar fakta
   - sebagai ai
 
+# Text that leaked into what the agent made (`no_meta_text`), as regular expressions: raw JSON of a model's answer
+# (round 31's p2 put `{"code":"ID","headline":...}` on its Summary slide) and a path of this computer (round 31's p1
+# put the template's path on its first slide).
+leak_patterns:
+  - '\{\s*"[A-Za-z_][A-Za-z0-9_]*"\s*:'
+  - '(?:^|[\s(|"''])/(?:home|Users|tmp|var|mnt|opt|private)/\S+'
+  - '\b[A-Za-z]:\\\S+'
+  - '\buploads/\S+\.(?:xlsx|csv|pptx|parquet|pdf|docx)\b'
+
 # A money value of zero (`no_zero_money`): a figure that should have come from the data and did not. "USD 0" and
 # "0 USD" match; "USD 0.6M" and "10 USD" do not.
 zero_money_pattern: '(?i)(?:\b(?:usd|idr|rp\.?|sgd|myr|vnd|thb|php|eur)\s?|\$\s?)0(?:[.,]0+)?(?:[^\d.,]|[.,](?:\s|$)|$)|(?:^|\s)0(?:[.,]0+)?\s?(?:usd|idr|sgd|myr|vnd)\b'
@@ -63,6 +72,9 @@ check_kinds:
   no_zero_money: no money amount in the result is zero
   no_meta_text: no instruction words or placeholders ("facts list", "{{", "sample text") are in the result
   output_file: the agent writes a file of this type; give `extension` (pptx, xlsx, pdf, docx, csv, md)
+  mentions: >-
+    the result names each of these words (a channel, a section, a part the request names); give `terms`, and write
+    `a|b` for one of several spellings (`WhatsApp|WA`)
   judge: anything else, read by a person-like check of the result
 
 checklist_prompt: |-
@@ -75,6 +87,8 @@ checklist_prompt: |-
   - Mark an item `required: true` when the request says it outright; `false` when it is only implied.
   - Give each item a `check` from this list when one fits, otherwise `{"kind": "judge"}`:
   {check_kinds}
+  - Only what the request or its brief says. Never add a schedule, a time, a channel, a recipient or a number the
+    request does not name: the app checks the schedule itself.
   - Write each item in the language of the request.
   - Answer with JSON only: {"items": [{"id": "c1", "text": "...", "required": true, "check": {"kind": "..."}}]}
 
@@ -89,3 +103,35 @@ fix_request: |-
   The check of the agent against the person's request found what its result still lacks. Change the steps so that
   the result has each of these, without changing anything else. If one of them needs something only the person can
   give (data the files do not hold, a rate, an account), ask one short question instead of guessing.
+
+# The app's own items, checked by program on every run that fits (`when`): `example_files` (the agent ran on example
+# files), `deck` (one of the example files is a deck the agent fills). They are left out when there is no run.
+app_items:
+  - id: run
+    when: example_files
+    required: true
+    check: { kind: run_ok }
+    text:
+      en: The agent runs on the example files without an error
+      id: Agent berjalan dengan file contoh tanpa error
+  - id: app_no_leak
+    when: example_files
+    required: true
+    check: { kind: no_meta_text }
+    text:
+      en: What the agent makes holds no instruction words, raw data of a step or file paths
+      id: Hasil agent tidak memuat kata instruksi, data mentah langkah, atau path file
+  - id: app_fresh_figures
+    when: deck
+    required: true
+    check: { kind: deck_refreshed }
+    text:
+      en: Every slide with figures shows this period's figures, not last period's
+      id: Setiap slide berangka memuat angka periode ini, bukan periode lalu
+  - id: app_own_paragraphs
+    when: deck
+    required: true
+    check: { kind: distinct_entries }
+    text:
+      en: Each slide has its own text, no paragraph repeated on the slides of other entries
+      id: Tiap slide punya teks sendiri, tidak ada paragraf yang diulang di slide entri lain
