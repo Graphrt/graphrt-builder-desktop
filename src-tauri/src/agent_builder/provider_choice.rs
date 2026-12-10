@@ -176,6 +176,38 @@ pub(super) fn available_facts() -> Vec<PluginFacts> {
     facts_of(&crate::plugins::operations::offered_operations(), crate::plugins::active::current_catalog().as_deref())
 }
 
+/// [`available_facts`] with every node kind of the catalog besides: an operation the plans leave out because a
+/// required field is a list or an object (the recipients `to` of `gmail-api.send_message`) is still something the
+/// plugin does. Which plugins send email is read here, not from the plans' operations: once the details of the
+/// catalog arrive, the sending operations of Gmail and Outlook have such fields, and the question about the account
+/// that sends was no longer asked.
+pub(super) fn all_facts() -> Vec<PluginFacts> {
+    with_catalog_kinds(available_facts(), crate::plugins::active::current_catalog().as_deref())
+}
+
+/// `facts` with the node kinds of `catalog` that they do not hold yet.
+pub(super) fn with_catalog_kinds(mut facts: Vec<PluginFacts>, catalog: Option<&CatalogIndex>) -> Vec<PluginFacts> {
+    for entry in catalog.map(|catalog| catalog.plugins.as_slice()).unwrap_or_default() {
+        let kinds = entry.nodes.iter().filter_map(|node| node.kind.split_once('.').map(|(_, name)| name.to_owned()));
+        match facts.iter_mut().find(|facts| facts.name == entry.name) {
+            Some(existing) => {
+                for kind in kinds {
+                    if !existing.operations.contains(&kind) {
+                        existing.operations.push(kind);
+                    }
+                }
+            }
+            None => facts.push(PluginFacts {
+                name: entry.name.clone(),
+                title: entry.display_name.clone().unwrap_or_else(|| entry.name.clone()),
+                description: entry.description.clone(),
+                operations: kinds.collect(),
+            }),
+        }
+    }
+    facts
+}
+
 /// [`available_facts`] over given operations and catalog.
 pub(super) fn facts_of(operations: &[OfferedOperation], catalog: Option<&CatalogIndex>) -> Vec<PluginFacts> {
     let mut facts: Vec<PluginFacts> = Vec::new();

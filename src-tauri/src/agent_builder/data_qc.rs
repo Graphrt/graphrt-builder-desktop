@@ -44,16 +44,17 @@ pub(super) fn problem(flow_yaml: &str, job: &str) -> Option<String> {
         _ => "it has no `rule-check` step that decides",
     };
     let counting = if can_count {
-        "Count what each check needs in SQL in a `duckdb.query` step (a table is a file, or `rows` read from the \
-         step that fetched the data): duplicates as `count(*) - count(DISTINCT <key>)`, empty values as `count(*) \
-         FILTER (WHERE <column> IS NULL)` for each column that must be filled, and two totals that must match side \
-         by side with their difference. Then"
+        "Count what each check needs in SQL in a `duckdb.query` step (a table is a file, or `{ rows: \
+         \"{{#<step that fetched>.data.rows#}}\" }`), whose last `sql` returns one row with one value: `SELECT \
+         {'duplicates': count(*) - count(DISTINCT <key>), 'empty_<column>': count(*) FILTER (WHERE <column> IS \
+         NULL), 'total_gap': <total> - <other total>} AS checks FROM <table>`. Then"
     } else {
         "Then"
     };
     Some(format!(
         "The job asks for checks of its data, and the draft does not make them with the built-in steps: \
-         {missing}. {counting} decide in a `rule-check` step whose `values` read those counts: one rule per check, \
+         {missing}. {counting} decide in a `rule-check` step whose `values` read those counts (`checks: [<counting \
+         step>, data, value]`, a `duckdb.query` has no output `rows`): one rule per check, \
          `severity: error` for what must stop, a `message` that names the count, `on_fail: output`, and an `if-else` \
          on its `passed` output so the steps after it run only when the checks pass and the other branch ends with \
          its `notes` for the person. A model step or a `code` step never counts or decides them: a model only \

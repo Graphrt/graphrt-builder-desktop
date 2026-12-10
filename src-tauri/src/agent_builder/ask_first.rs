@@ -383,6 +383,19 @@ mod sender_tests {
     }
 
     #[test]
+    fn a_sending_operation_the_plans_leave_out_still_makes_a_plugin_a_sender() {
+        // The plans offer no operation of any plugin here (as when a required field is a list): the catalog's node
+        // kinds still say who sends email.
+        let catalog = crate::plugins::tests::mail_catalog(&[]);
+        let facts = crate::agent_builder::provider_choice::with_catalog_kinds(Vec::new(), Some(&catalog));
+        let rate =
+            "Pantau harga kurs USD ke IDR setiap hari jam 9 dan kirim email ke saya kalau kursnya di atas 16.500.";
+        let senders: Vec<String> = email_senders_to_ask(rate, &facts).into_iter().map(|p| p.plugin).collect();
+        assert_eq!(senders, ["gmail-api", "microsoft-graph", "email"]);
+        assert!(email_senders_to_ask(rate, &[]).is_empty());
+    }
+
+    #[test]
     fn a_named_account_a_mailbox_that_is_read_and_a_job_that_sends_no_email_are_not_asked() {
         assert!(senders("Kirim email dari Gmail saya kalau kurs di atas 16.500").is_empty());
         assert!(senders("Summarize important emails and send them to Telegram at 07:00").is_empty());

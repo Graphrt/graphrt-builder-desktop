@@ -545,8 +545,11 @@ async fn build_core(
         // no app at all, and an email with no account, are asked first.
         let unnamed_channels: &[channels::Channel] =
             if channels::names_none(description, &all_channels) { &channel_choices } else { &[] };
-        let email_senders =
-            if no_sending { Vec::new() } else { provider_choice::email_senders_to_ask(description, &provider_facts) };
+        let email_senders = if no_sending {
+            Vec::new()
+        } else {
+            provider_choice::email_senders_to_ask(description, &provider_choice::all_facts())
+        };
         let open = ask_first::Open {
             source,
             scheduled: guided::schedule_in_words(description).is_some()

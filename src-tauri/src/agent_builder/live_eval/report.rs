@@ -309,8 +309,9 @@ pub(super) async fn plugin_service(
         downloader: Arc::new(HttpsDownloader::for_official_catalog().unwrap()),
         events: Arc::new(QuietSink),
     });
-    // As the app does at start: drafts may then use catalog plugins that are not installed.
-    let service = start_like_the_app(service);
+    // As the app does at start: the marketplace is searched for the plugins of a job (without it, the search was the
+    // local word matcher, which the app only uses offline), and drafts may use catalog plugins that are not installed.
+    let service = start_like_the_app(service.with_marketplace(crate::plugins::DEFAULT_MARKETPLACE_URL));
     service.catalog(true).await.expect("the plugin catalog");
     service
 }
