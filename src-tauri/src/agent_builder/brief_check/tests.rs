@@ -1,0 +1,676 @@
+//! The check against the request with no real model: the checklist and the judge are scripted replies, the run is a
+//! made result shaped like round 30's p2 deck (its failures N27, N32, N34, the campaign slide and N28), and the fix
+//! is a version saved by hand. No cell of the person's data is in these fixtures.
+
+use std::sync::{Arc, Mutex};
+
+use graphrt_llm::mock::MockModel;
+
+use super::checklist::{self, Check, Checklist, Item};
+use super::config::{self, BriefCheckConfig};
+use super::evidence::{self, Evidence, Piece};
+use super::program::{self, Known, RunEnd, Verdict};
+use super::rounds::{self, Checked, Fixed, Stop};
+use super::run::{self, RunOutcome};
+use super::{check_agent, rupiah, Setup};
+use crate::agent_builder::build_spend::{self, Meter, Tokens};
+use crate::agent_builder::file_structure::{DeckFacts, ExampleFileInfo, SlideFacts, ValueColumn, ValueColumnKind};
+use crate::agent_builder::{BuildProgress, BuildStage};
+use crate::storage::models::{AgentKind, NewAgent};
+use crate::storage::Database;
+
+const P2_GOLDEN: &str = include_str!("fixtures/p2-golden-checklist.json");
+const P1_GOLDEN: &str = include_str!("fixtures/p1-golden-checklist.json");
+const P2_AGENT: &str = include_str!("../round29_fixtures/p2-agent.yaml");
+const COUNTRIES: [&str; 5] = ["Indonesia", "Philippines", "Malaysia", "Singapore", "Vietnam"];
+
+fn golden(text: &str) -> Checklist {
+    serde_json::from_str(text).unwrap()
+}
+
+fn slide(number: usize, title: &str, texts: &[&str]) -> SlideFacts {
+    SlideFacts {
+        number,
+        title: Some(title.to_owned()),
+        texts: std::iter::once(title).chain(texts.iter().copied()).map(str::to_owned).collect(),
+        tables: Vec::new(),
+    }
+}
+
+/// Last month's deck, as the person gave it.
+fn template() -> DeckFacts {
+    DeckFacts {
+        slides: vec![
+            slide(1, "Summary", &["September: GMV USD 4.1M, up 3% on August"]),
+            slide(2, "Campaign Indonesia", &["September campaigns: Payday Sale, 9.9"]),
+            slide(3, "Markets", &["Indonesia led the month."]),
+        ],
+    }
+}
+
+fn example_files() -> Vec<ExampleFileInfo> {
+    vec![
+        ExampleFileInfo {
+            name: "aurora-mbr-2026-09.pptx".into(),
+            deck_facts: Some(template()),
+            ..ExampleFileInfo::default()
+        },
+        ExampleFileInfo {
+            name: "raw-transactions.csv".into(),
+            value_columns: vec![ValueColumn {
+                column: "Country".into(),
+                kind: ValueColumnKind::Market,
+                values: COUNTRIES.iter().map(|country| (*country).to_owned()).collect(),
+            }],
+            ..ExampleFileInfo::default()
+        },
+    ]
+}
+
+/// Round 30 p2 as it reached the person: the Summary and the campaign slide left at September, Malaysia and Vietnam
+/// without a paragraph, a sale of USD 0 where the rate was missing, and the words of the prompt in the deck.
+fn round30_deck() -> Evidence {
+    Evidence {
+        texts: Vec::new(),
+        decks: vec![(
+            "aurora-mbr-2026-10.pptx".into(),
+            DeckFacts {
+                slides: vec![
+                    slide(1, "Summary", &["September: GMV USD 4.1M, up 3% on August"]),
+                    slide(2, "Campaign Indonesia", &["September campaigns: Payday Sale, 9.9"]),
+                    slide(
+                        3,
+                        "Markets",
+                        &[
+                            "Indonesia: GMV USD 1.9M, up 5%.",
+                            "Philippines: CRM sales of USD 0 this month.",
+                            "Singapore: from the facts list, GMV held steady.",
+                        ],
+                    ),
+                ],
+            },
+        )],
+        files: vec!["aurora-mbr-2026-10.pptx".into()],
+    }
+}
+
+/// The same deck once fixed.
+fn fixed_deck() -> Evidence {
+    Evidence {
+        texts: Vec::new(),
+        decks: vec![(
+            "aurora-mbr-2026-10.pptx".into(),
+            DeckFacts {
+                slides: vec![
+                    slide(1, "Summary", &["October: GMV USD 4.4M, up 7% on September"]),
+                    slide(2, "Campaign Indonesia", &["October campaigns: 10.10, Halloween"]),
+                    slide(
+                        3,
+                        "Markets",
+                        &[
+                            "Indonesia: GMV USD 1.9M, up 5%.",
+                            "Philippines: CRM sales not available (no rate given).",
+                            "Malaysia: GMV USD 0.6M, up 2%.",
+                            "Singapore: GMV held steady at USD 0.8M.",
+                            "Vietnam: GMV USD 0.4M, up 9%.",
+                        ],
+                    ),
+                ],
+            },
+        )],
+        files: vec!["aurora-mbr-2026-10.pptx".into()],
+    }
+}
+
+fn verdicts_of(checklist: &Checklist, end: &RunEnd, result: &Evidence) -> Vec<Verdict> {
+    let files = example_files();
+    let known = Known { files: &files };
+    checklist.items.iter().filter_map(|item| program::check(item, end, result, &known, config::config())).collect()
+}
+
+fn failed_ids(verdicts: &[Verdict]) -> Vec<&str> {
+    verdicts.iter().filter(|verdict| !verdict.pass).map(|verdict| verdict.id.as_str()).collect()
+}
+
+#[test]
+fn the_config_reads() {
+    let config = config::config();
+    assert_eq!(config.providers, ["graphrt"]);
+    assert_eq!(config.judge_model, "claude-haiku-5-5", "the owner chose Haiku 5.5 of the lite tier");
+    assert_eq!(config.max_repairs, 2);
+    assert!(config.zero_money().is_some());
+    let prompt = checklist::system_prompt(config);
+    assert!(prompt.contains("`each_value`") && prompt.contains("At most 10 items"), "{prompt}");
+}
+
+#[test]
+fn the_golden_checklists_read_and_fail_on_round_30_and_pass_once_fixed() {
+    let p2 = golden(P2_GOLDEN);
+    let broken = verdicts_of(&p2, &RunEnd::Succeeded, &round30_deck());
+    assert_eq!(failed_ids(&broken), ["c2", "c3", "c4", "c5", "c6"], "{broken:#?}");
+    let reasons: Vec<&str> = broken.iter().map(|verdict| verdict.reason.as_str()).collect();
+    let all = reasons.join(" | ");
+    for expected in ["\"Malaysia\", \"Vietnam\"", "\"Summary\"", "\"Campaign Indonesia\"", "USD 0", "\"facts list\""] {
+        assert!(all.contains(expected), "{expected} missing from {all}");
+    }
+    assert!(!all.contains("Indonesia\", "), "a country with a paragraph is not named as missing: {all}");
+    let fixed = verdicts_of(&p2, &RunEnd::Succeeded, &fixed_deck());
+    assert!(failed_ids(&fixed).is_empty(), "{fixed:#?}");
+    // The judged item is left to the judge.
+    assert!(!fixed.iter().any(|verdict| verdict.id == "c7"));
+
+    let p1 = golden(P1_GOLDEN);
+    assert_eq!(failed_ids(&verdicts_of(&p1, &RunEnd::Succeeded, &round30_deck())), ["c2", "c3", "c4"]);
+    assert!(failed_ids(&verdicts_of(&p1, &RunEnd::Succeeded, &fixed_deck())).is_empty());
+}
+
+/// Rounds 19, 21 and 24 failed when the agent ran (a rule's "length of none", `pii_detected`, "string has no method
+/// split"): a failed run fails the run item with the step and the error, and leaves the rest undecided.
+#[test]
+fn a_run_that_fails_fails_the_run_item_only() {
+    let p2 = golden(P2_GOLDEN);
+    for error in ["length of none", "pii_detected: phone in prompt", "string has no method split"] {
+        let end = RunEnd::Failed { step: "empty_countries".into(), error: error.into() };
+        let verdicts = verdicts_of(&p2, &end, &Evidence::default());
+        assert_eq!(verdicts.len(), 1, "{verdicts:?}");
+        assert_eq!(verdicts[0].id, "run");
+        assert!(!verdicts[0].pass);
+        assert!(verdicts[0].reason.contains("empty_countries") && verdicts[0].reason.contains(error), "{verdicts:?}");
+    }
+}
+
+#[test]
+fn a_check_the_app_cannot_decide_is_left_to_the_judge() {
+    let item = |check: Check| Item { id: "x".into(), text: "x".into(), required: true, check };
+    let files = example_files();
+    let known = Known { files: &files };
+    let deck = fixed_deck();
+    let config = config::config();
+    assert!(program::check(
+        &item(Check::EachValue { column: "Brand".into() }),
+        &RunEnd::Succeeded,
+        &deck,
+        &known,
+        config
+    )
+    .is_none());
+    assert!(program::check(
+        &item(Check::SlidesChanged { slides: vec!["Appendix".into()] }),
+        &RunEnd::Succeeded,
+        &deck,
+        &known,
+        config
+    )
+    .is_none());
+    // A slide named by its number.
+    let by_number = program::check(
+        &item(Check::SlidesChanged { slides: vec!["2".into()] }),
+        &RunEnd::Succeeded,
+        &round30_deck(),
+        &known,
+        config,
+    );
+    assert!(by_number.is_some_and(|verdict| !verdict.pass));
+    let file = program::check(
+        &item(Check::OutputFile { extension: ".xlsx".into() }),
+        &RunEnd::Succeeded,
+        &deck,
+        &known,
+        config,
+    )
+    .unwrap();
+    assert!(!file.pass && file.reason.contains("aurora-mbr-2026-10.pptx"), "{file:?}");
+}
+
+#[test]
+fn the_checklist_reply_is_read_leniently_and_safely() {
+    let reply = r#"Here it is:
+```json
+{"items": [
+  {"id": "c1", "text": "Every market has a paragraph", "required": true, "check": {"kind": "each_value", "column": "Country"}},
+  {"id": "c2", "text": "Slides updated", "required": true, "check": {"kind": "slides_changed", "slides": []}},
+  {"id": "run", "text": "It runs", "required": true, "check": {"kind": "run_ok"}},
+  {"id": "c1", "text": "Duplicate id", "check": {"kind": "judge"}},
+  {"text": "", "check": {"kind": "judge"}},
+  {"text": "Sent on the 3rd at 9", "check": {"kind": "telepathy"}}
+]}
+```"#;
+    let parsed = checklist::parse(reply, 10).unwrap();
+    let kinds: Vec<(&str, &Check, bool)> =
+        parsed.items.iter().map(|item| (item.id.as_str(), &item.check, item.required)).collect();
+    assert_eq!(
+        kinds,
+        [
+            ("c1", &Check::EachValue { column: "Country".into() }, true),
+            ("c2", &Check::Judge, true),
+            ("c3", &Check::Judge, true),
+            ("c6", &Check::Judge, false),
+        ],
+        "an incomplete or unknown check is judged, the app's own item and kind are the app's"
+    );
+    assert_eq!(checklist::parse(reply, 2).unwrap().items.len(), 2);
+    assert!(checklist::parse("no json here", 10).is_none());
+    assert!(checklist::parse(r#"{"items": []}"#, 10).is_none());
+
+    let with_run = parsed.clone().with_app_items(true, true);
+    assert_eq!(with_run.items[0].id, checklist::RUN_ITEM_ID);
+    assert_eq!(with_run.items[0].text, "Agent berjalan dengan file contoh tanpa error");
+    assert_eq!(parsed.clone().with_app_items(false, false).items.len(), parsed.items.len());
+    let document_only = with_run.for_document_only();
+    assert!(document_only.items.iter().all(|item| item.check == Check::Judge));
+    assert!(!document_only.items.iter().any(|item| item.id == checklist::RUN_ITEM_ID));
+}
+
+#[test]
+fn the_judge_reply_gives_verdicts_only_for_what_it_judged() {
+    let items = [
+        Item { id: "c7".into(), text: "a".into(), required: false, check: Check::Judge },
+        Item { id: "c8".into(), text: "b".into(), required: true, check: Check::Judge },
+        Item { id: "c9".into(), text: "c".into(), required: true, check: Check::Judge },
+    ];
+    let asked: Vec<&Item> = items.iter().collect();
+    let reply = r#"{"results": [{"id": "c7", "pass": true}, {"id": "c8", "pass": false, "reason": "no paragraph; write to budi@example.com"}, {"id": "c9"}]}"#;
+    let verdicts = super::judge::parse(reply, &asked);
+    assert_eq!(verdicts.len(), 2, "an item without a pass is not judged: {verdicts:?}");
+    assert!(verdicts[0].pass);
+    assert!(!verdicts[1].pass && verdicts[1].reason.contains("[EMAIL]") && !verdicts[1].reason.contains("budi@"));
+    assert!(super::judge::parse("I cannot tell", &asked).is_empty());
+}
+
+#[test]
+fn the_judge_reads_masked_text_and_never_a_table() {
+    let evidence = Evidence {
+        texts: vec![
+            Piece {
+                source: "result of step narrative".into(),
+                text: "Call Budi at +62 812 3456 7890 or budi@example.com".into(),
+            },
+            Piece { source: "table detail.xlsx".into(), text: "secret-cell-value\t42".into() },
+        ],
+        decks: Vec::new(),
+        files: vec!["detail.xlsx".into()],
+    };
+    let judged = evidence.for_judge(10_000);
+    assert!(judged.contains("[EMAIL]") && judged.contains("[PHONE]"), "{judged}");
+    assert!(!judged.contains("budi@example.com") && !judged.contains("3456"), "{judged}");
+    assert!(!judged.contains("secret-cell-value"), "a table's cells never reach the judge: {judged}");
+    assert!(judged.contains("detail.xlsx"), "it is named: {judged}");
+    // The app's own checks read the table.
+    assert!(evidence.all_text().contains("secret-cell-value"));
+    assert!(evidence::cut("abcdef", 3).starts_with("abc ["));
+    assert_eq!(Evidence::default().for_judge(100), "(the run made no text and no file)");
+}
+
+#[test]
+fn the_trial_run_moves_credit_model_steps_to_the_cheap_model_only() {
+    let moved = run::on_cheap_model(P2_AGENT, "claude-haiku-5-5").unwrap();
+    assert!(!moved.contains("graphrt-auto"), "every Graphrt Credit step asks for the cheap model");
+    assert!(moved.contains("claude-haiku-5-5"));
+    let own_key = "version: \"1\"\ngraph:\n  nodes:\n  - id: write\n    type: llm\n    model:\n      provider: openai\n      name: gpt-4o\n";
+    assert!(run::on_cheap_model(own_key, "claude-haiku-5-5").unwrap().contains("gpt-4o"), "the person's own key stays");
+    assert!(run::on_cheap_model("graph: [", "x").is_err());
+}
+
+#[test]
+fn rupiah_is_written_the_indonesian_way() {
+    assert_eq!(rupiah(38_249.6), "Rp 38.250");
+    assert_eq!(rupiah(75_000.0), "Rp 75.000");
+    assert_eq!(rupiah(950.0), "Rp 950");
+    assert_eq!(rupiah(1_234_567.0), "Rp 1.234.567");
+}
+
+// ---- The stopping rules, with scripted checks and fixes ----
+
+fn item(id: &str, required: bool) -> Item {
+    Item { id: id.into(), text: format!("item {id}"), required, check: Check::Judge }
+}
+
+fn verdict(id: &str, pass: bool) -> Verdict {
+    Verdict { id: id.into(), pass, reason: if pass { String::new() } else { format!("{id} missing") } }
+}
+
+/// Runs the rounds over scripted checks; returns the outcome and the fix requests.
+async fn scripted(
+    items: &[Item],
+    checks: Vec<Checked>,
+    gate: Vec<Option<Stop>>,
+    fixes_change: bool,
+) -> (rounds::Outcome, Vec<String>) {
+    let checks = Mutex::new(checks.into_iter());
+    let gate = Mutex::new(gate.into_iter());
+    let requests = Mutex::new(Vec::new());
+    let version = Mutex::new(1_i64);
+    let outcome = rounds::run(
+        items,
+        2,
+        "Fix these:",
+        || {
+            let next = checks.lock().unwrap().next().expect("a check was scripted");
+            async move { next }
+        },
+        || {
+            let next = gate.lock().unwrap().next().flatten();
+            async move { next }
+        },
+        |request: String| {
+            requests.lock().unwrap().push(request);
+            let mut version = version.lock().unwrap();
+            let before = *version;
+            *version += 1;
+            async move { fixes_change.then(|| Fixed { summary: "changed".into(), previous_version: before }) }
+        },
+    )
+    .await;
+    (outcome, requests.into_inner().unwrap())
+}
+
+fn checked(verdicts: Vec<Verdict>) -> Checked {
+    Checked { verdicts, not_checked: None }
+}
+
+/// Round 30 p1: the same problem six times. Now: one fix, the same item fails again, stop.
+#[tokio::test]
+async fn the_same_failure_after_a_fix_stops_the_rounds() {
+    let items = [item("a", true), item("b", true)];
+    let same = || checked(vec![verdict("a", true), verdict("b", false)]);
+    let (outcome, requests) =
+        scripted(&items, vec![same(), same(), same(), same(), same(), same()], vec![], true).await;
+    assert_eq!(outcome.stop, Stop::NoProgress);
+    assert_eq!(outcome.fixes.len(), 1);
+    assert_eq!(outcome.checks, 2);
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].starts_with("Fix these:\n- item b (b missing)"), "{}", requests[0]);
+}
+
+#[tokio::test]
+async fn a_fix_that_makes_it_worse_goes_back_to_the_version_before() {
+    let items = [item("a", true), item("b", true)];
+    let first = checked(vec![verdict("a", true), verdict("b", false)]);
+    let worse = checked(vec![verdict("a", false), verdict("b", false)]);
+    let (outcome, _) = scripted(&items, vec![first.clone(), worse], vec![], true).await;
+    assert_eq!(outcome.stop, Stop::Worse);
+    assert_eq!(outcome.restore, Some(1));
+    assert_eq!(outcome.verdicts, first.verdicts, "the verdicts are those of the version kept");
+    // A fix after which the agent no longer runs is worse too.
+    let broken = Checked { verdicts: Vec::new(), not_checked: Some("a plugin is missing".into()) };
+    let (outcome, _) = scripted(&items, vec![first, broken], vec![], true).await;
+    assert_eq!((outcome.stop, outcome.restore), (Stop::Worse, Some(1)));
+}
+
+#[tokio::test]
+async fn a_fix_that_trades_one_failure_for_fewer_is_kept() {
+    let items = [item("a", true), item("b", true), item("c", true)];
+    let first = checked(vec![verdict("a", true), verdict("b", false), verdict("c", false)]);
+    let better = checked(vec![verdict("a", false), verdict("b", true), verdict("c", true)]);
+    let passed = checked(vec![verdict("a", true), verdict("b", true), verdict("c", true)]);
+    let (outcome, requests) = scripted(&items, vec![first, better, passed], vec![], true).await;
+    assert_eq!(outcome.stop, Stop::Passed);
+    assert_eq!(outcome.fixes.len(), 2);
+    assert!(requests[1].contains("item a") && !requests[1].contains("item b"), "{requests:?}");
+}
+
+#[tokio::test]
+async fn the_gate_and_the_limits_stop_the_rounds() {
+    let items = [item("a", true), item("b", false)];
+    let failing = || checked(vec![verdict("a", false), verdict("b", false)]);
+    let (outcome, requests) = scripted(&items, vec![failing()], vec![Some(Stop::OutOfBudget)], true).await;
+    assert_eq!((outcome.stop, requests.len()), (Stop::OutOfBudget, 0));
+    let (outcome, _) = scripted(&items, vec![failing()], vec![Some(Stop::Declined)], true).await;
+    assert_eq!(outcome.stop, Stop::Declined);
+    let (outcome, _) = scripted(&items, vec![failing()], vec![], false).await;
+    assert_eq!(outcome.stop, Stop::NoChange);
+    // Only the optional item fails: nothing to fix.
+    let (outcome, requests) =
+        scripted(&items, vec![checked(vec![verdict("a", true), verdict("b", false)])], vec![], true).await;
+    assert_eq!((outcome.stop, requests.len()), (Stop::Passed, 0));
+    // Two fixes, each better, then still failing: out of repairs.
+    let items = [item("a", true), item("b", true), item("c", true)];
+    let (outcome, _) = scripted(
+        &items,
+        vec![
+            checked(vec![verdict("a", false), verdict("b", false), verdict("c", false)]),
+            checked(vec![verdict("a", true), verdict("b", false), verdict("c", false)]),
+            checked(vec![verdict("a", true), verdict("b", true), verdict("c", false)]),
+        ],
+        vec![],
+        true,
+    )
+    .await;
+    assert_eq!((outcome.stop, outcome.fixes.len()), (Stop::OutOfRepairs, 2));
+    let (outcome, _) =
+        scripted(&items, vec![Checked { verdicts: Vec::new(), not_checked: Some("no key".into()) }], vec![], true)
+            .await;
+    assert_eq!(outcome.stop, Stop::NotChecked("no key".into()));
+}
+
+// ---- The whole check of an agent, with a scripted cheap model and a made run ----
+
+fn database_with_agent() -> (Database, String) {
+    let db = Database::open_in_memory().unwrap();
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Monthly CRM report".into(),
+            kind: AgentKind::Task,
+            description: "Every month, make the CRM channel report per country into last month's deck.".into(),
+            flow_yaml: P2_AGENT.into(),
+        })
+        .unwrap();
+    (db, agent.id)
+}
+
+fn run_with(evidence: Evidence) -> RunOutcome {
+    RunOutcome {
+        end: RunEnd::Succeeded,
+        evidence,
+        tokens: vec![Tokens { prompt: 15_000, completion: 4_000, ..Tokens::default() }; 4],
+        not_run: None,
+    }
+}
+
+/// The checklist reply: the golden p2 items without the app's own.
+fn checklist_reply() -> String {
+    let mut golden = golden(P2_GOLDEN);
+    golden.items.retain(|item| item.check != Check::RunOk);
+    serde_json::to_string(&golden).unwrap()
+}
+
+fn test_config() -> BriefCheckConfig {
+    BriefCheckConfig { ask_wait_seconds: 1, ..config::config().clone() }
+}
+
+#[tokio::test]
+async fn round_30_p2_is_caught_fixed_and_told_with_its_cost() {
+    let (db, agent_id) = database_with_agent();
+    let cheap = Arc::new(MockModel::new(vec![
+        MockModel::text(&checklist_reply()),
+        MockModel::text(r#"{"results": [{"id": "c7", "pass": false, "reason": "the paragraphs give no change"}]}"#),
+        MockModel::text(r#"{"results": [{"id": "c7", "pass": true}]}"#),
+    ]));
+    let config = test_config();
+    let files = example_files();
+    let meter = Meter::with_limits(75_000, 50_000);
+    let messages = Mutex::new(Vec::new());
+    let on_progress = |progress: BuildProgress| messages.lock().unwrap().push((progress.stage, progress.message));
+    let setup = Setup {
+        db: &db,
+        agent_id: &agent_id,
+        config: &config,
+        cheap: build_spend::MeteredModel::wrap(cheap.clone()),
+        meter: meter.clone(),
+        on_progress: &on_progress,
+        files: &files,
+        structure_note: Some("aurora-mbr-2026-09.pptx: slides Summary, Campaign Indonesia, Markets"),
+        with_example_files: true,
+    };
+    let runs = Mutex::new(vec![round30_deck(), fixed_deck()].into_iter());
+    let run = |_flow: String| {
+        let next = runs.lock().unwrap().next().expect("two runs");
+        async move { run_with(next) }
+    };
+    let requests = Mutex::new(Vec::new());
+    let fix = |request: String| {
+        requests.lock().unwrap().push(request);
+        let before = db.get_agent(&agent_id).unwrap().current_version;
+        db.update_agent_flow(&agent_id, &P2_AGENT.replace("Monthly CRM", "Monthly CRM (fixed)"), "fixed").unwrap();
+        async move { Some(Fixed { summary: "filled the slides".into(), previous_version: before }) }
+    };
+    let result = build_spend::metered(meter.clone(), check_agent(&setup, run, fix)).await.unwrap().unwrap();
+
+    assert!(result.passed, "{}", result.summary);
+    let requests = requests.into_inner().unwrap();
+    assert_eq!(requests.len(), 1);
+    for expected in ["Malaysia", "Vietnam", "Summary", "Campaign Indonesia", "USD 0", "facts list", "no change"] {
+        assert!(requests[0].contains(expected), "{expected} missing from the fix request: {}", requests[0]);
+    }
+    assert!(result.summary.starts_with("Check against your request: 8 of 8 items met."), "{}", result.summary);
+    assert!(result.summary.contains("Build cost: about Rp ") && result.summary.contains("(limit Rp 75.000)"));
+    // The checklist call saw the request and the structure, the judge the masked deck, never a cell.
+    let asked = cheap.requests();
+    assert_eq!(asked.len(), 3);
+    assert_eq!(asked[0].model, "claude-haiku-5-5");
+    let judge_text = format!("{:?}", asked[1].messages);
+    assert!(judge_text.contains("Malaysia") || judge_text.contains("Philippines"), "the judge reads the deck");
+    // What was spent: two runs of four cheap calls and the cheap model's three calls, all on the build's meter.
+    let spent = meter.spent_idr();
+    assert!(spent > 0.0 && spent < 5_000.0, "{spent}");
+    // The checklist is kept with the agent, and the chat holds the outcome.
+    assert!(db.get_agent_setting(&agent_id, checklist::SETTING_KEY).unwrap().is_some());
+    let stages: Vec<BuildStage> = messages.into_inner().unwrap().into_iter().map(|(stage, _)| stage).collect();
+    assert!(stages.contains(&BuildStage::Repairing) && stages.last() == Some(&BuildStage::Done), "{stages:?}");
+}
+
+#[tokio::test]
+async fn a_round_past_the_limit_is_not_started_and_a_no_stops_the_fixing() {
+    for (limit, confirm_above, expected) in [
+        (1_000_u64, 0_u64, "another fix would pass the build's cost limit"),
+        (75_000, 0, "the extra cost was not approved"),
+    ] {
+        let (db, agent_id) = database_with_agent();
+        let cheap = Arc::new(MockModel::new(vec![
+            MockModel::text(&checklist_reply()),
+            MockModel::text(r#"{"results": [{"id": "c7", "pass": true}]}"#),
+        ]));
+        let config = test_config();
+        let files = example_files();
+        let meter = Meter::with_limits(limit, confirm_above);
+        let on_progress = |_: BuildProgress| {};
+        let setup = Setup {
+            db: &db,
+            agent_id: &agent_id,
+            config: &config,
+            cheap: cheap.clone(),
+            meter,
+            on_progress: &on_progress,
+            files: &files,
+            structure_note: None,
+            with_example_files: true,
+        };
+        let run = |_flow: String| async { run_with(round30_deck()) };
+        let fixed = Mutex::new(0);
+        let fix = |_request: String| {
+            *fixed.lock().unwrap() += 1;
+            async { None }
+        };
+        let result = check_agent(&setup, run, fix).await.unwrap().unwrap();
+        assert!(!result.passed);
+        assert_eq!(*fixed.lock().unwrap(), 0, "no fix was paid");
+        assert!(result.summary.contains(expected), "{}", result.summary);
+        assert!(result.summary.contains("✗ Every country in the data has its own paragraph"), "{}", result.summary);
+    }
+}
+
+#[tokio::test]
+async fn without_example_files_the_judge_reads_the_steps() {
+    let (db, agent_id) = database_with_agent();
+    let cheap = Arc::new(MockModel::new(vec![
+        MockModel::text(
+            r#"{"items": [{"id": "c1", "text": "Runs on the 3rd at 9", "required": true, "check": {"kind": "judge"}}, {"id": "c2", "text": "Writes a deck", "required": true, "check": {"kind": "output_file", "extension": "pptx"}}]}"#,
+        ),
+        MockModel::text(r#"{"results": [{"id": "c1", "pass": true}, {"id": "c2", "pass": true}]}"#),
+    ]));
+    let config = test_config();
+    let on_progress = |_: BuildProgress| {};
+    let setup = Setup {
+        db: &db,
+        agent_id: &agent_id,
+        config: &config,
+        cheap: cheap.clone(),
+        meter: Meter::with_limits(25_000, 50_000),
+        on_progress: &on_progress,
+        files: &[],
+        structure_note: None,
+        with_example_files: false,
+    };
+    let run = |_flow: String| async { panic!("no run without example files") };
+    let fix = |_request: String| async { None };
+    let result = check_agent(&setup, run, fix).await.unwrap().unwrap();
+    assert!(result.passed, "{}", result.summary);
+    assert!(result.summary.contains("2 of 2"), "{}", result.summary);
+    let judge_text = format!("{:?}", cheap.requests()[1].messages);
+    assert!(judge_text.contains("workflow document") && judge_text.contains("graph"), "the steps are what is judged");
+}
+
+#[tokio::test]
+async fn an_agent_that_cannot_run_here_has_its_steps_checked_and_the_reason_told() {
+    let (db, agent_id) = database_with_agent();
+    let cheap =
+        Arc::new(MockModel::new(vec![MockModel::text(&checklist_reply()), MockModel::text(r#"{"results": []}"#)]));
+    let config = test_config();
+    let files = example_files();
+    let on_progress = |_: BuildProgress| {};
+    let setup = Setup {
+        db: &db,
+        agent_id: &agent_id,
+        config: &config,
+        cheap,
+        meter: Meter::with_limits(75_000, 50_000),
+        on_progress: &on_progress,
+        files: &files,
+        structure_note: None,
+        with_example_files: true,
+    };
+    let run = |_flow: String| async {
+        RunOutcome { not_run: Some("pptx-template is not installed yet".into()), ..run_with(Evidence::default()) }
+    };
+    let fix = |_request: String| async { None };
+    let result = check_agent(&setup, run, fix).await.unwrap().unwrap();
+    assert!(result.summary.contains("pptx-template is not installed yet"), "{}", result.summary);
+    assert!(result.summary.contains("could not be checked"), "{}", result.summary);
+}
+
+/// The research report's target: a p2 build with one round of fixing stays under Rp 55,000 (tokens of rounds 29/30).
+#[test]
+fn a_simulated_p2_build_stays_under_its_target() {
+    let meter = Meter::with_limits(75_000, 50_000);
+    let call = |model: &str, prompt: u64, completion: u64| {
+        meter.add(model, Tokens { prompt, completion, ..Tokens::default() })
+    };
+    call("claude-opus-5-5", 38_000, 13_000); // first draft
+    call("claude-sonnet-5-5", 48_000, 8_000); // one repair of the draft
+    call("claude-haiku-5-5", 6_000, 1_000); // checklist
+    for _ in 0..4 {
+        call("claude-haiku-5-5", 15_000, 4_000); // trial run
+    }
+    call("claude-haiku-5-5", 25_000, 2_000); // judge
+    call("claude-sonnet-5-5", 48_000, 8_000); // fix after the check
+    for _ in 0..4 {
+        call("claude-haiku-5-5", 15_000, 4_000); // run again
+    }
+    call("claude-haiku-5-5", 25_000, 2_000); // judge again
+    let spent = meter.spent_idr();
+    assert!(spent < 55_000.0, "{spent}");
+    assert!(spent > 20_000.0, "{spent}");
+}
+
+#[test]
+fn a_zero_money_amount_is_told_from_a_small_one() {
+    let pattern = config::config().zero_money().unwrap();
+    for zero in
+        ["CRM sales of USD 0 this month.", "sales USD 0.", "Rp 0,00 in October", "$0 spent", "0 USD", "total IDR0"]
+    {
+        assert!(pattern.is_match(zero), "{zero}");
+    }
+    for not_zero in ["GMV USD 0.6M", "USD 0,5 juta", "10 USD", "USD 100", "1.0 USD", "Rp 0.25M", "2020 sales"] {
+        assert!(!pattern.is_match(not_zero), "{not_zero}");
+    }
+}

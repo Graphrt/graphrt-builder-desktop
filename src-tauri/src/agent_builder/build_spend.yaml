@@ -1,0 +1,36 @@
+# What one build of a new agent may spend on models, and how the app prices a call to say so. The person sees the
+# rupiah spent against the limit on the build screen; the checks after the draft (`brief_check`) stop before a round
+# that would pass the limit, and ask the person before one that would pass `confirm_above_idr`. Edit this file to change
+# the limits or the prices; no code needed.
+
+budget:
+  # Limit of a build from example files (the agent is tried on them with a cheap model and its result is read).
+  with_example_files_idr: 75000
+  # Limit of a build without example files.
+  without_example_files_idr: 25000
+  # Above this much, the person is asked before the build spends more.
+  confirm_above_idr: 50000
+
+# Rupiah per US dollar of a model's list price, as Graphrt Credit bills it: the exchange rate with its buffer, divided by
+# what is left after the margin, the payment fee and the tax (pricing/2026-12-07.json: 18,407 x 1.05 / (1 - 0.30 -
+# 0.015 - 0.0991) = about 33,000). An estimate: the wallet holds what was really charged.
+idr_per_usd: 33000
+
+# List prices in US dollars per million tokens. Tokens read from the prompt cache are priced `cache_read`, tokens written
+# to it `cache_write`; the rest of the prompt is `input`.
+models:
+  claude-haiku-5-5: { input: 0.10, output: 0.50, cache_read: 0.01, cache_write: 0.125 }
+  gpt-4o-mini: { input: 0.15, output: 0.60, cache_read: 0.075, cache_write: 0.15 }
+  gemini-2.5-flash-lite: { input: 0.10, output: 0.40, cache_read: 0.01, cache_write: 0.10 }
+  claude-sonnet-5-5: { input: 2.00, output: 10.00, cache_read: 0.10, cache_write: 2.50 }
+  gemini-3.1-pro-preview: { input: 2.00, output: 12.00, cache_read: 0.20, cache_write: 2.00 }
+  claude-opus-5-5: { input: 4.00, output: 20.00, cache_read: 0.20, cache_write: 5.00 }
+
+# The model whose price stands for a router tier, when a call names the tier but not the model it was priced as.
+tiers:
+  lite: claude-haiku-5-5
+  standard: claude-sonnet-5-5
+  pro: claude-opus-5-5
+
+# The price of a call whose model is not in the list above (the person's own key to another model).
+default_model: claude-sonnet-5-5

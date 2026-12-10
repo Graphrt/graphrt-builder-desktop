@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { buildAgent } from '@/api/builder'
-import type { Agent, BuildProgress, BuildRequest, BuildStage, DraftPreview } from '@/api/types'
+import type { Agent, BuildProgress, BuildRequest, BuildSpendNotice, BuildStage, DraftPreview } from '@/api/types'
 import { toError } from '@/lib/errors'
 
 /**
@@ -28,6 +28,8 @@ export interface AgentBuildState {
   buildError: Error | null
   /** The build asked a question before making any step: the agent's chat holds it, so the chat opens next. */
   asksFirst: boolean
+  /** What the build has spent so far against its limit, as last reported. */
+  spend: BuildSpendNotice | null
 }
 
 const initialBuildState: AgentBuildState = {
@@ -39,6 +41,7 @@ const initialBuildState: AgentBuildState = {
   builtAgent: null,
   buildError: null,
   asksFirst: false,
+  spend: null,
 }
 
 /**
@@ -55,6 +58,7 @@ export function applyBuildProgress(buildState: AgentBuildState, progress: BuildP
     runningItemIndex: Math.max(buildState.runningItemIndex, stageIndex),
     stageMessages: { ...buildState.stageMessages, [progress.stage]: progress.message },
     asksFirst: buildState.asksFirst || progress.asksFirst === true,
+    spend: progress.spend ?? buildState.spend,
   }
   if (!progress.draft) return nextState
   return {

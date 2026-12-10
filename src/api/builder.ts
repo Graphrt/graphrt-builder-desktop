@@ -71,6 +71,18 @@ export function inspectBuilderAttachments(attachments: ChatAttachments, alreadyA
 }
 
 /**
+ * The person's answer to a build that asks before spending more (`BuildSpendNotice.question`).
+ *
+ * @param questionId - The question's id (string)
+ * @param approve - True to let the build spend up to the amount asked (boolean)
+ * @returns False when no build waits for this question any more (Promise<boolean>)
+ */
+export function answerBuildSpend(questionId: string, approve: boolean): Promise<boolean> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return Promise.resolve(false)
+  return callBackend('answer_build_spend', { questionId, approve })
+}
+
+/**
  * "Stop the builder": cancels the agent's running chat change. Its `reviseAgent` call then
  * rejects with `stopped`, nothing is saved, the Nodes view can edit again and the chat
  * notes "Stopped by you".

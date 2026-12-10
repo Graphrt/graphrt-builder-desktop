@@ -1,0 +1,86 @@
+# The check of a new agent against what the person asked for (`brief_check`), after the draft is valid:
+#
+# 1. A cheap model turns the request into a short checklist of things that can be checked.
+# 2. With example files, the agent is run on them once, with every model step on the cheap model and nothing sent;
+#    without them, the agent's steps are what is checked.
+# 3. Items with a program check are checked by the app; the others by the cheap model, which reads only the agent's
+#    own text results with personal data masked (never the cells of the person's files).
+# 4. Items that fail go back to the builder as one change, at most `max_repairs` times, within the build's limit
+#    (`build_spend.yaml`).
+#
+# Edit this file to change the models, the limits, the checks or the words sent to the model; no code needed.
+
+# Builders on these providers get the check (the cheap models below are named by the Graphrt router).
+providers: [graphrt]
+# The model that writes the checklist and judges the items, and the one the agent's model steps run on in the trial.
+checklist_model: claude-haiku-5-5
+judge_model: claude-haiku-5-5
+run_model: claude-haiku-5-5
+# Most items of a checklist (the app's own items come on top).
+max_items: 10
+# Most changes the builder is asked for after a failed check.
+max_repairs: 2
+# What a round of checking and fixing costs before one was measured, in rupiah (a fix by the builder, a run, a judge
+# call). After a round the measured cost is used.
+round_estimate_idr:
+  with_example_files: 12000
+  without_example_files: 7000
+# Most characters of the agent's results the judge reads.
+evidence_chars: 12000
+# How long the build waits for the person's yes to spend above the amount that asks, in seconds.
+ask_wait_seconds: 300
+# Longest output of the checklist and the judge calls, in tokens.
+max_reply_tokens: 1500
+
+# Phrases that are words to the agent, not to the reader, and must not be in what it makes (`no_meta_text`).
+meta_phrases:
+  - facts list
+  - the facts above
+  - as an ai
+  - sample text
+  - "{{"
+  - "}}"
+  - lorem ipsum
+  - daftar fakta
+  - sebagai ai
+
+# A money value of zero (`no_zero_money`): a figure that should have come from the data and did not. "USD 0" and
+# "0 USD" match; "USD 0.6M" and "10 USD" do not.
+zero_money_pattern: '(?i)(?:\b(?:usd|idr|rp\.?|sgd|myr|vnd|thb|php|eur)\s?|\$\s?)0(?:[.,]0+)?(?:[^\d.,]|[.,](?:\s|$)|$)|(?:^|\s)0(?:[.,]0+)?\s?(?:usd|idr|sgd|myr|vnd)\b'
+
+# The checks the app can make itself. The checklist model picks one for an item when it fits; anything else is judged.
+check_kinds:
+  each_value: >-
+    every value of one column of the example files is named in the result (each market, each brand, each store);
+    give `column`
+  slides_changed: >-
+    these slides of the template deck hold new text in the result (not last period's); give `slides` (slide titles or
+    numbers)
+  no_zero_money: no money amount in the result is zero
+  no_meta_text: no instruction words or placeholders ("facts list", "{{", "sample text") are in the result
+  output_file: the agent writes a file of this type; give `extension` (pptx, xlsx, pdf, docx, csv, md)
+  judge: anything else, read by a person-like check of the result
+
+checklist_prompt: |-
+  You turn a request for an automated agent into a short checklist that its result can be checked against.
+
+  Rules:
+  - At most {max_items} items. Each item is one thing the request asks for that a result either has or lacks:
+    "every market in the data has a paragraph", "the Summary slide states this month's figures", "the email is in
+    Indonesian". Not style, not wording, not things nobody asked for.
+  - Mark an item `required: true` when the request says it outright; `false` when it is only implied.
+  - Give each item a `check` from this list when one fits, otherwise `{"kind": "judge"}`:
+  {check_kinds}
+  - Write each item in the language of the request.
+  - Answer with JSON only: {"items": [{"id": "c1", "text": "...", "required": true, "check": {"kind": "..."}}]}
+
+judge_prompt: |-
+  You check what an automated agent made against a checklist of what the person asked for.
+  For each item, decide from the evidence only. An item passes when the evidence clearly shows it; when the evidence
+  does not show it, it fails. Placeholders such as [EMAIL] are masked personal data, not a fault.
+  Keep each reason to one short sentence that names what is missing or wrong, in the language of the item.
+  Answer with JSON only: {"results": [{"id": "c1", "pass": true, "reason": "..."}]}
+
+fix_request: |-
+  The check of the agent against the person's request found what its result still lacks. Change the steps so that
+  the result has each of these, without changing anything else:

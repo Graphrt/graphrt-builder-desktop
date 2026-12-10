@@ -50,6 +50,8 @@ pub(in crate::agent_builder) struct Execution {
     pub outputs: IndexMap<String, Json>,
     /// Model calls that were really made (steps that report tokens).
     pub model_calls: u32,
+    /// The tokens of those calls, one entry per step (for what the build spent).
+    pub tokens: Vec<crate::agent_builder::build_spend::Tokens>,
     /// The files the run wrote to the agent's output folder (name, bytes), read before the work
     /// folder is removed.
     pub files: Vec<(String, Vec<u8>)>,
@@ -85,6 +87,7 @@ impl Execution {
             succeeded: Vec::new(),
             outputs: IndexMap::new(),
             model_calls: 0,
+            tokens: Vec::new(),
             files: Vec::new(),
         }
     }
@@ -237,8 +240,9 @@ async fn collect(mut stream: impl futures::Stream<Item = Event> + Unpin) -> Exec
             Event::NodeSucceeded { node_id, outputs: step_outputs, usage, .. } => {
                 let given: serde_json::Map<String, Json> =
                     step_outputs.iter().map(|(name, value)| (name.to_owned(), value.to_json())).collect();
-                if usage.is_some_and(|usage| usage.total_tokens > 0) {
+                if let Some(usage) = usage.filter(|usage| usage.total_tokens > 0) {
                     so_far.model_calls += 1;
+                    so_far.tokens.push(crate::agent_builder::build_spend::Tokens::from(&usage));
                 }
                 so_far.outputs.insert(node_id.to_string(), Json::Object(given));
                 so_far.succeeded.push(node_id.to_string());

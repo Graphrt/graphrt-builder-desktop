@@ -42,7 +42,9 @@ mod block_checks;
 mod block_queries;
 mod blocks_unnest;
 mod brief;
+pub mod brief_check;
 mod broken_check;
+pub mod build_spend;
 mod cell_format;
 mod channels;
 pub mod chat_files;
@@ -459,6 +461,8 @@ fn resolve_builder_model(db: &Database, credentials: &CredentialStore) -> AppRes
     let available_providers = registry.names().map(str::to_owned).collect();
     // One conversation for the router: the draft and every repair of this build or revision.
     let model = crate::graphrt_credit::SessionModel::new_conversation(model);
+    // What the calls cost is counted on the meter of the build they are made in (none outside a build).
+    let model = build_spend::MeteredModel::wrap(model);
     Ok(BuilderModel { model, choice, available_providers })
 }
 
