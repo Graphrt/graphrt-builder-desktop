@@ -1068,6 +1068,8 @@ async fn a_report_job_is_drafted_in_full_with_the_report_guide_and_its_questions
     }
     // ... and the paragraph and the checks for the figures of the text (`number_format`) that every report step gets.
     let with_figure_rules = number_format::add_number_format(REPORT_FROM_DATA.to_string(), language::Language::English);
+    let with_figure_rules =
+        report_text_rules::add_report_text_rules(with_figure_rules, &[], language::Language::English);
     let example_document: serde_json::Value = serde_saphyr::from_str(&with_figure_rules).unwrap();
     assert_eq!(built_document, example_document, "the example is accepted as it is");
     let requests = mock.requests();

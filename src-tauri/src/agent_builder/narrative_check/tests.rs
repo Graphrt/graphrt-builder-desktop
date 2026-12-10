@@ -84,3 +84,51 @@ fn a_step_that_has_a_revise_or_no_structured_output_is_left_alone() {
     let text = "graph:\n  nodes:\n    - { id: write, type: llm }\n";
     assert_eq!(add_schema_retry(text.to_owned()), text);
 }
+
+const DECK_REPORT: &str = r"
+graph:
+  nodes:
+    - { id: start, type: start }
+    - id: write
+      type: llm
+      grounding:
+        facts: [[numbers, data, value]]
+        check: numbers
+        attribution: { entities: [{ from: [numbers, data, value, countries], label: country }] }
+      structured_output_enabled: true
+      structured_output:
+        schema:
+          type: object
+          properties:
+            summary: { type: string }
+            items: { type: array, items: { type: object, properties: { title: { type: string }, status: { type: string }, code: { type: string } } } }
+    - { id: fill, type: pptx-template.fill }
+    - { id: end, type: end }
+  edges:
+    - { source: start, target: write }
+    - { source: write, target: fill }
+    - { source: fill, target: end }
+";
+
+/// Round 29's p2: entries for SG, PH and ID and none for MY and VN.
+#[test]
+fn a_market_of_the_data_with_no_entry_in_the_text_is_named() {
+    let made = add_not_empty_checks(DECK_REPORT.to_owned());
+    let document: Json = serde_saphyr::from_str(&made).unwrap();
+    let check =
+        document["graph"]["nodes"].as_array().unwrap().iter().find(|node| node["id"] == "write_not_empty").unwrap();
+    assert_eq!(check["values"]["entities"], serde_json::json!(["numbers", "data", "value", "countries"]));
+    let rule = check["rules"].as_array().unwrap().iter().find(|rule| rule["id"] == "entity_without_entry").unwrap();
+    assert_eq!(rule["severity"], "warning", "a missing market is said, the run goes on");
+    // The engine reads the expression (it has `selectattr`, `map` and `upper`).
+    assert_eq!(super::super::rule_expressions::unknown_call_problem(&made), None);
+    // A narrative without the deck's code, or without entities, gets only the rules it had.
+    for plain in [
+        REPORT.to_owned(),
+        DECK_REPORT
+            .replace("attribution: { entities: [{ from: [numbers, data, value, countries], label: country }] }", "{}"),
+    ] {
+        let made = add_not_empty_checks(plain);
+        assert!(!made.contains("entity_without_entry"), "{made}");
+    }
+}

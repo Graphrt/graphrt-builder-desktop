@@ -29,6 +29,18 @@ fn entries_of(step: &Json) -> Option<(String, bool)> {
     Some((list, summary))
 }
 
+/// The key of the facts list an `attribution` names as entities (`[numbers, data, value, countries]`) and the key that
+/// names each of them (`country`), for a narrative whose entries carry the deck's `code`: the lists the entries are to
+/// cover, one entry for each.
+fn entities_with_codes(step: &Json, list: &str) -> Option<(Vec<String>, String)> {
+    step.pointer(&format!("/structured_output/schema/properties/{list}/items/properties/code"))?;
+    let entity = step.pointer("/grounding/attribution/entities")?.as_array()?.first()?;
+    let from: Vec<String> =
+        entity.get("from")?.as_array()?.iter().filter_map(|part| part.as_str().map(str::to_owned)).collect();
+    let label = entity.get("label")?.as_str()?.to_owned();
+    (from.len() >= 3 && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).then_some((from, label))
+}
+
 /// `flow_yaml` with a `rule-check` after each grounded model step that writes a list of entries.
 pub(super) fn add_not_empty_checks(flow_yaml: String) -> String {
     let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
@@ -54,9 +66,23 @@ pub(super) fn add_not_empty_checks(flow_yaml: String) -> String {
                 "message": "The summary of the report text is empty or too short to say anything. Nothing is saved.",
             }));
         }
+        let mut values = json!({ "narrative": [id, "structured_output"] });
+        // Round 29: the text had entries for three of five markets, and the slides of the other two kept last month's
+        // text. Each entity of the facts that the deck has a slide for is named when it has no entry.
+        if let Some((from, label)) = entities_with_codes(step, &list) {
+            values["entities"] = json!(from);
+            rules.push(json!({
+                "id": "entity_without_entry",
+                "for_each": "entities",
+                "when": format!("(item.{label} | string | upper) not in (narrative.{list} | selectattr('code') | map(attribute='code') | map('upper') | list)"),
+                "severity": "warning",
+                "section": format!("{{{{ item.{label} }}}}"),
+                "message": "This market of the data has no entry in the report text, so its slide keeps last month's text. Run the agent again or write the entry.",
+            }));
+        }
         let node = json!({
             "id": check, "type": "rule-check", "title": "Make sure the report text is not empty",
-            "values": { "narrative": [id, "structured_output"] }, "rules": rules, "on_fail": "error",
+            "values": values, "rules": rules, "on_fail": "error",
         });
         added.push((id.to_owned(), check));
         if let Some(list) =

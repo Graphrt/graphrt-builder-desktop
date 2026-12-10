@@ -90,15 +90,20 @@ pub(super) fn map_of(family: &Family, items: &str) -> Json {
 /// The sentence of the slide of each country that holds its table (`CRM converted 486 customers ... in sales.`): last
 /// month's text stayed there, because only the slide with the labelled paragraphs was filled. It is found by its first
 /// words (the slide has no other text but the title and the footer) and filled with the entry of the country.
-pub(super) fn insight_rule(deck: &DeckFacts, family: &Family, items: &str) -> Option<Json> {
+/// The sentence of last month's slide of the first country that holds its table: the box the narrative's `status` fills.
+pub(super) fn table_sentence<'a>(deck: &'a DeckFacts, family: &Family) -> Option<&'a String> {
     let code = family.codes.first()?;
     let title = family.title.replace("{{code}}", code);
     let slide =
         deck.slides.iter().find(|slide| slide.title.as_deref() == Some(title.as_str()) && !slide.tables.is_empty())?;
-    let sentence = slide
+    slide
         .texts
         .iter()
-        .find(|text| text.as_str() != title && !text.starts_with('\u{a9}') && text.split_whitespace().count() >= 6)?;
+        .find(|text| text.as_str() != title && !text.starts_with('\u{a9}') && text.split_whitespace().count() >= 6)
+}
+
+pub(super) fn insight_rule(deck: &DeckFacts, family: &Family, items: &str) -> Option<Json> {
+    let sentence = table_sentence(deck, family)?;
     let start: Vec<&str> = sentence.split_whitespace().take(2).collect();
     Some(json!({
         "name": "sentence of each country",
