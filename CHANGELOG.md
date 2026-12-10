@@ -20,9 +20,6 @@ The app and Put it online run graphrt 0.15.0.
 ### Changed
 
 - **Repair rounds stop when the same problem keeps coming back**: after a problem returns once and the targeted round naming its steps does not fix it either, the build stops there instead of using every round left (round 30's p1 spent six rounds on one problem). A repair round that would pass the build's cost limit is not started either; a new agent then keeps its last draft and the chat says why.
-
-### Changed
-
 - **The builder asks before it builds when the answer decides a plugin**: an agent that runs on a schedule and does not say where its data comes from, an email with no account to send it from (Gmail, Outlook or another provider over SMTP), and a message to people with no app named are now asked first. The agent waits in the chat with no steps and is built from your answer, instead of being built on a pasted input and asked afterwards. No model is used to ask.
 - **The builder asks before it builds from a request that says too little**: "Buatkan saya chatbot" or "make me an agent" no longer becomes an agent built on a guess (a chatbot for a made-up shop). Any kind of agent is asked first, with no model call: a chatbot what the business is, what it answers, where its answers come from and where customers chat; other agents what they do, where their data comes from, what the result is and when they run. The chat opens with the questions and the answer builds the agent. A new chatbot's setup now opens on what it should do as the builder wrote it, and on its tone, instead of the words of the request.
 - **A chatbot that waits for your answer opens its chat**: a chatbot the builder asked about before building it now opens the builder chat with the questions when it is opened from the sidebar, not an empty setup.

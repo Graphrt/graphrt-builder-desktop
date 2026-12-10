@@ -454,6 +454,10 @@ pub async fn check_new_agent(
     }
     let with_example_files = !example_files.is_empty();
     let meter = build_spend::current().unwrap_or_else(|| Meter::for_build(with_example_files));
+    // A build that stopped at its cost limit kept its last draft unchecked: the check would spend past the limit.
+    if meter.limit_reached() {
+        return Ok(None);
+    }
     let saved = super::saved_files::load(db, agent_id)?;
     let files = saved.as_ref().map(|saved| saved.files.clone()).unwrap_or_default();
     let setup = Setup {
