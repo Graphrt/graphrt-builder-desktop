@@ -10,11 +10,5 @@ ignore = [
     # its own. The app never calls `glib::VariantStrIter`. Drop this once Tauri moves to
     # a newer gtk-rs.
     "RUSTSEC-2024-0429",
-    # calamine 0.38: crafted .xls / .xlsb / .ods files cause panics and unbounded allocations
-    # (fixed in 0.39, which the app's own `calamine` dependency uses). The 0.38 copy comes in
-    # through graphrt-doc (graphrt v0.12.1: the document reader of the knowledge and file tools),
-    # which the app cannot bump on its own. The person's own files are the only input. Drop
-    # this when the graphrt pin moves to a release that uses calamine 0.39.
-    "RUSTSEC-2026-0628",
 ]
 
