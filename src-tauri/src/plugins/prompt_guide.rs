@@ -60,6 +60,78 @@ const CATALOG_ALIASES: &[(&[&str], &[&str])] = &[
 /// Two-word phrases that select plugins like [`CATALOG_ALIASES`] ("data export").
 const CATALOG_ALIAS_PHRASES: &[(&str, &str, &[&str])] = &[("data", "export", &["duckdb", "excel-csv"])];
 
+/// Words of a job that ask for a check of its data.
+const DATA_CHECK_WORDS: &[&str] = &[
+    "qc",
+    "duplikat",
+    "duplikasi",
+    "duplicate",
+    "duplicates",
+    "mismatch",
+    "mismatches",
+    "rekonsiliasi",
+    "reconcile",
+    "reconciliation",
+    "null",
+    "nulls",
+];
+/// Pairs of words of a job that ask for a check of its data ("quality check", "nilai kosong", "tidak cocok").
+const DATA_CHECK_PHRASES: &[(&str, &[&str])] = &[
+    ("quality", &["check", "checks", "control"]),
+    ("kualitas", &["data"]),
+    ("cek", &["kualitas"]),
+    ("kontrol", &["kualitas"]),
+    ("nilai", &["kosong"]),
+    ("data", &["kosong", "validation"]),
+    ("kolom", &["kosong"]),
+    ("missing", &["value", "values"]),
+    ("empty", &["value", "values"]),
+    ("tidak", &["cocok"]),
+    ("validasi", &["data"]),
+];
+/// The plugin that counts for the checks of a job that asks for them.
+const DATA_CHECK_PLUGIN: &str = "duckdb";
+
+/// Whether the job asks for checks of its data (duplicates, empty values, totals that must match, "QC"): those are
+/// counted by `duckdb.query` and decided by `rule-check` (`agent_builder::data_qc`), so `duckdb` is listed for the
+/// job whatever the search ranks ([`with_data_check_plugin`]).
+///
+/// @example "lakukan quality check (duplikat, nilai kosong, total tidak cocok)" is true; "summarize my inbox" is not.
+pub(crate) fn asks_for_data_checks(job: &str) -> bool {
+    let job_words = words(job);
+    job_words.iter().any(|word| DATA_CHECK_WORDS.contains(&word.as_str()))
+        || job_words.windows(2).any(|pair| {
+            DATA_CHECK_PHRASES.iter().any(|(first, seconds)| pair[0] == *first && seconds.contains(&pair[1].as_str()))
+        })
+}
+
+/// `hits` with the `duckdb` plugin of `catalog` in it when `job` asks for checks of its data and the search did not
+/// rank it: the checks are counted with it, so the builder must see its fields.
+pub(crate) fn with_data_check_plugin(
+    mut hits: Vec<super::plugin_search::PluginHit>,
+    job: &str,
+    catalog: Option<&CatalogIndex>,
+) -> Vec<super::plugin_search::PluginHit> {
+    if !asks_for_data_checks(job) || hits.iter().any(|hit| hit.name == DATA_CHECK_PLUGIN) {
+        return hits;
+    }
+    let Some(entry) = catalog.and_then(|catalog| catalog.plugins.iter().find(|entry| entry.name == DATA_CHECK_PLUGIN))
+    else {
+        return hits;
+    };
+    hits.insert(
+        0,
+        super::plugin_search::PluginHit {
+            name: entry.name.clone(),
+            version: Some(entry.version.clone()),
+            score: None,
+            reason: None,
+            entry: Some(entry.clone()),
+        },
+    );
+    hits
+}
+
 /// The catalog plugins the job's words ask for through [`CATALOG_ALIASES`], in table order (the
 /// offline fallback and the report-job check; never the marketplace answer).
 ///

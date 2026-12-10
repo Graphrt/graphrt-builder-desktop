@@ -635,6 +635,7 @@ async fn full_document_build(db: &Database, builder: &BuilderModel, request: Bui
     let agents = super::callable_agents(db, None)?;
     let trusted_hosts = TrustedHosts::none();
     let context = DraftContext {
+        plugins: None,
         trusted_hosts: &trusted_hosts,
         agents: &agents,
         columns: &[],

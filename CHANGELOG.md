@@ -11,6 +11,12 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 The app and Put it online run graphrt 0.15.0.
 
+### Changed
+
+- **The builder asks before it builds when the answer decides a plugin**: an agent that runs on a schedule and does not say where its data comes from, an email with no account to send it from (Gmail, Outlook or another provider over SMTP), and a message to people with no app named are now asked first. The agent waits in the chat with no steps and is built from your answer, instead of being built on a pasted input and asked afterwards. No model is used to ask.
+- **Plugins instead of steps written by hand**: a step that calls a web service by hand (for example a free exchange rate address) is sent back to the builder when a plugin the plugin search found for the job does it (for example Currency Rates), so the agent shows the plugin in its Needs.
+- **Data checks with the steps the app has**: a job that asks for checks of its data (duplicates, empty values, totals that must match, QC) gets them counted with DuckDB and decided with a Rule check step, not by a model.
+
 ### Fixed
 
 - **Taking an agent offline on AWS works again with the new tools**: graphrt 0.14.0 looked for the schedules of the agent in a group that is not its own and stopped. 0.15.0 fixes it (graphrt#355).

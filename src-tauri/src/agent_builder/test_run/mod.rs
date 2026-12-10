@@ -351,6 +351,10 @@ pub async fn test_agent(
     let agent = db.get_agent(agent_id)?;
     let language = language::detect(&agent.description);
     let source = source_kind(db, &agent);
+    // An agent that was asked a question before its build has no steps: nothing to run until it is answered.
+    if super::ask_first::is_waiting(db, agent_id) {
+        return Ok(not_run_report(mode, source, super::ask_first::waiting_reason(language)));
+    }
     let example_paths = super::saved_files::load(db, agent_id)?.map(|saved| saved.paths).unwrap_or_default();
     let announce = |stage: BuildStage, message: &str| {
         on_progress(BuildProgress { stage, message: message.to_owned(), draft: None, credit: None })

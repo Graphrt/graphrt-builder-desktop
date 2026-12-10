@@ -240,7 +240,10 @@ pub(super) fn reads(job: &str, topic: &Topic) -> bool {
         let before = &words[index.saturating_sub(3)..index];
         let after = words.get(index + 1).map(String::as_str);
         let verb = index == 0 || after.is_some_and(|next| VERB_FOLLOWERS.contains(&next));
-        let destination = before.iter().any(|earlier| DESTINATION_WORDS.contains(&earlier.as_str()));
+        // "kirim email ke saya", "send an email": an email the job sends is where it writes, not a mailbox it reads.
+        let destination = before
+            .iter()
+            .any(|earlier| DESTINATION_WORDS.contains(&earlier.as_str()) || SEND_CUES.contains(&earlier.as_str()));
         let near = |words: &[String]| words.iter().any(|word| DATA_NEIGHBOURS.contains(&word.as_str()));
         let after_words = &words[index + 1..(index + 4).min(words.len())];
         let data = near(before) || near(after_words);
@@ -287,6 +290,88 @@ fn naming_words(provider: &Provider, topic: &Topic) -> Vec<String> {
     found.sort();
     found.dedup();
     found
+}
+
+/// Words of a job that say it sends something.
+const SEND_CUES: &[&str] =
+    &["send", "sends", "sending", "notify", "kirim", "kirimkan", "kirimi", "mengirim", "kabari", "beritahu"];
+/// How people know a plugin that sends email, when its title is a product name or a protocol: in English, then in
+/// Indonesian.
+const FRIENDLY_SENDERS: &[(&str, &str, &str)] = &[
+    ("gmail-api", "Gmail", "Gmail"),
+    ("microsoft-graph", "Outlook or Microsoft 365", "Outlook atau Microsoft 365"),
+    ("email", "another provider over SMTP", "penyedia lain lewat SMTP"),
+];
+
+/// The plugins to choose between for a job that sends by email without saying from which account, when more
+/// than one plugin of the catalog sends email: Gmail, Outlook and the generic SMTP plugin are equals, and the
+/// builder used to take SMTP on its own or to write the email and never send it. Empty when the job does not
+/// send by email, names its provider, also reads the mailbox (that question settles the account), or one
+/// plugin fits.
+///
+/// @example "email me when the rate is above 16,500" with three email plugins gives the three
+/// @example "send it from my Gmail" gives none
+pub(super) fn email_senders_to_ask(job: &str, facts: &[PluginFacts]) -> Vec<Provider> {
+    let Some(topic) = TOPICS.iter().find(|topic| topic.id == "email") else { return Vec::new() };
+    let job_words = words(job);
+    let about_email = job_words.iter().any(|word| topic.words.contains(&word.as_str()));
+    let sends = job_words.iter().enumerate().any(|(index, word)| {
+        SEND_CUES.contains(&word.as_str())
+            // "email me", "email the report": the topic word as the verb.
+            || (topic.words.contains(&word.as_str())
+                && job_words.get(index + 1).is_some_and(|next| VERB_FOLLOWERS.contains(&next.as_str())))
+    });
+    if !about_email || !sends || reads(job, topic) {
+        return Vec::new();
+    }
+    let mut senders: Vec<Provider> = facts
+        .iter()
+        .filter(|plugin| {
+            let text = format!("{} {} {}", plugin.name, plugin.title, plugin.description).to_lowercase();
+            topic.plugin_stems.iter().any(|stem| text.contains(stem))
+                && plugin.operations.iter().any(|operation| {
+                    let parts: Vec<&str> = operation.split(['_', '-']).collect();
+                    parts.first() == Some(&"send") && parts.iter().skip(1).any(|part| topic.object_words.contains(part))
+                })
+        })
+        .map(|plugin| Provider {
+            plugin: plugin.name.clone(),
+            title: plugin.title.clone(),
+            description: plugin.description.clone(),
+        })
+        .collect();
+    senders.sort_by_key(|provider| {
+        FRIENDLY_SENDERS.iter().position(|(plugin, _, _)| *plugin == provider.plugin).unwrap_or(FRIENDLY_SENDERS.len())
+    });
+    if senders.len() < 2 || !named_in(job, topic, &senders).is_empty() {
+        return Vec::new();
+    }
+    senders
+}
+
+/// The question about which account sends the email, with the options of [`email_senders_to_ask`].
+pub(super) fn email_sender_question(senders: &[Provider], language: Language) -> Option<String> {
+    if senders.is_empty() {
+        return None;
+    }
+    let options: Vec<String> = senders
+        .iter()
+        .take(MAX_OPTIONS)
+        .map(|provider| {
+            FRIENDLY_SENDERS.iter().find(|(plugin, _, _)| *plugin == provider.plugin).map_or_else(
+                || provider.title.clone(),
+                |(_, english, indonesian)| match language {
+                    Language::Indonesian => (*indonesian).to_owned(),
+                    _ => (*english).to_owned(),
+                },
+            )
+        })
+        .collect();
+    let options = options.join(", ");
+    Some(match language {
+        Language::Indonesian => format!("Email-nya dikirim dari akun mana? Pilihan: {options}."),
+        _ => format!("Which email account should send it? Options: {options}."),
+    })
 }
 
 /// The note for a request whose job names the one provider among several: use that plugin.
@@ -351,7 +436,8 @@ pub(super) fn fallback_question(choices: &[Choice], questions: &[String], langua
     let open: Vec<&Choice> = choices.iter().filter(|choice| !is_asked_in(choice, questions)).collect();
     let first = open.first()?;
     // One short question per reply: the next topic is asked after this one is answered.
-    let options: Vec<String> = first.providers.iter().take(MAX_OPTIONS).map(shown_title).collect();
+    let options: Vec<String> =
+        first.providers.iter().take(MAX_OPTIONS).map(|provider| shown_title_in(provider, language)).collect();
     let options = options.join(", ");
     Some(match (first.topic.id, language) {
         ("email", Language::Indonesian) => format!(
@@ -481,6 +567,15 @@ fn shown_title(provider: &Provider) -> String {
         .iter()
         .find(|(plugin, _)| *plugin == provider.plugin)
         .map_or_else(|| provider.title.clone(), |(_, title)| (*title).to_owned())
+}
+
+/// [`shown_title`] for a question the person reads, in their language.
+fn shown_title_in(provider: &Provider, language: Language) -> String {
+    match (provider.plugin.as_str(), language) {
+        ("microsoft-graph", Language::Indonesian) => "Outlook atau Microsoft 365".to_owned(),
+        ("email", Language::Indonesian) => "penyedia lain lewat IMAP".to_owned(),
+        _ => shown_title(provider),
+    }
 }
 
 fn capitalized(text: &str) -> String {
@@ -653,6 +748,7 @@ mod tests {
         assert!(!english.contains("SMTP"), "{english}");
         let indonesian = fallback_question(&choices, &[], Language::Indonesian).unwrap();
         assert!(indonesian.starts_with("Email-nya dibaca dari akun mana?"), "{indonesian}");
+        assert!(indonesian.contains("Gmail, Outlook atau Microsoft 365, penyedia lain lewat IMAP"), "{indonesian}");
         assert!(!english.contains('\u{2192}') && !indonesian.contains('\u{2192}'));
     }
 

@@ -175,6 +175,8 @@ fn plan_quoting(field: &str, words: &str) -> String {
 
 #[tokio::test]
 async fn jobs_out_of_a_plans_reach_and_teams_are_drafted_in_full() {
+    // No catalog of another test: a sending app of the catalog would be asked before the build ([`ask_first`]).
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
     for (description, field, words) in [
         // Repeats over a list.
         ("Send each customer in my list a reminder", "for_each", "each customer in my list"),

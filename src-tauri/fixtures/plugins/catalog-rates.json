@@ -1,0 +1,148 @@
+[
+ {
+  "name": "currency-rates",
+  "display_name": "Currency Rates",
+  "version": "1.0.1",
+  "description": "Exchange rates from Frankfurter (ECB and other central banks, no API key): latest, historical, time series, pair rates and conversion",
+  "tarball_url": "https://plugins.example.test/currency-rates-1.0.1.tar.gz",
+  "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "size_bytes": 4096,
+  "permissions": {
+   "network": true,
+   "secrets": false
+  },
+  "node": ">=20",
+  "nodes": [
+   {
+    "kind": "currency-rates.get_latest_rates",
+    "title": "Latest exchange rates",
+    "description": "Latest reference rates for a base currency: rows of {date, base, quote, rate}",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "base": {
+       "type": "string",
+       "description": "Base currency, e.g. USD (default EUR)",
+       "minLength": 3
+      },
+      "quotes": {
+       "type": "array",
+       "description": "Target currencies, e.g. [IDR, EUR] (default: all)",
+       "maxItems": 200,
+       "items": {
+        "type": "string"
+       }
+      },
+      "providers": {
+       "type": "array",
+       "description": "Only rates of these providers, e.g. [ECB] (see list_providers; default: Frankfurter's blend)",
+       "maxItems": 20,
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": []
+    },
+    "outputs": [
+     {
+      "name": "data",
+      "type": "any",
+      "description": "API result"
+     },
+     {
+      "name": "next_cursor",
+      "type": "string",
+      "description": "Cursor for the next page, empty when there is none"
+     }
+    ]
+   },
+   {
+    "kind": "currency-rates.get_pair_rate",
+    "title": "Exchange rate for a pair",
+    "description": "One rate {date, base, quote, rate}: 1 base = rate quote, latest or on a date",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "base": {
+       "type": "string",
+       "description": "Base currency, e.g. USD",
+       "minLength": 3
+      },
+      "quote": {
+       "type": "string",
+       "description": "Quote currency, e.g. IDR",
+       "minLength": 3
+      },
+      "date": {
+       "type": "string",
+       "description": "Date, YYYY-MM-DD (default: latest)"
+      }
+     },
+     "required": [
+      "base",
+      "quote"
+     ]
+    },
+    "outputs": [
+     {
+      "name": "data",
+      "type": "any",
+      "description": "API result"
+     },
+     {
+      "name": "next_cursor",
+      "type": "string",
+      "description": "Cursor for the next page, empty when there is none"
+     }
+    ]
+   },
+   {
+    "kind": "currency-rates.convert",
+    "title": "Convert an amount",
+    "description": "Convert an amount between currencies with the latest (or a dated) reference rate: {amount, from, to, date, rate, result}",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "amount": {
+       "type": "number",
+       "minimum": 0,
+       "description": "Amount in the `from` currency"
+      },
+      "from": {
+       "type": "string",
+       "minLength": 3,
+       "description": "Currency of the amount, e.g. USD"
+      },
+      "to": {
+       "type": "string",
+       "minLength": 3,
+       "description": "Currency to convert into, e.g. IDR"
+      },
+      "date": {
+       "type": "string",
+       "description": "Use the rate of this date, YYYY-MM-DD (default: latest)"
+      }
+     },
+     "required": [
+      "amount",
+      "from",
+      "to"
+     ]
+    },
+    "outputs": [
+     {
+      "name": "data",
+      "type": "any",
+      "description": "API result"
+     },
+     {
+      "name": "next_cursor",
+      "type": "string",
+      "description": "Cursor for the next page, empty when there is none"
+     }
+    ]
+   }
+  ]
+ }
+]

@@ -75,6 +75,11 @@ pub(super) const NEVER_MARKED: &str = "never_marked";
 /// Ids read from a field of a list ([`super::run_memory`]).
 pub(super) const LIST_FIELD_IDS: &str = "list_field_ids";
 
+/// An `http-request` written by hand for what a listed plugin does ([`super::handmade_steps`]).
+pub(super) const HANDMADE: &str = "handmade";
+/// Checks of data the job asks for that are not made with `duckdb.query` and `rule-check` ([`super::data_qc`]).
+pub(super) const DATA_QC: &str = "data_qc";
+
 /// Each waivable check, the words its message always has, and what the person is told.
 const WAIVERS: &[(&str, &str)] = &[
     (TABLE_AS_COLUMN, "is read as a column, but"),
@@ -102,6 +107,8 @@ const WAIVERS: &[(&str, &str)] = &[
     (REPEATED_APPROVAL, "the person already approved this item there"),
     (NEVER_MARKED, "so nothing is ever remembered"),
     (LIST_FIELD_IDS, "A list has no such field"),
+    (HANDMADE, "that is written by hand, and the listed plugin"),
+    (DATA_QC, "does not make them with the built-in steps"),
 ];
 
 /// Whether a check is about what the numbers cover and not about a draft that breaks: it is sent back
@@ -119,6 +126,7 @@ pub(super) fn is_soft(key: &str) -> bool {
             | ATTRIBUTION
             | PARTS
             | REPEATED_APPROVAL
+            | HANDMADE
     )
 }
 
@@ -211,6 +219,14 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
         LIST_FIELD_IDS => (
             "daftar id untuk mengingat antar-run dibaca dari tempat yang kosong, jadi tidak ada yang dilewati",
             "the ids used to remember between runs are read from an empty place, so nothing is left out",
+        ),
+        HANDMADE => (
+            "ada langkah yang memanggil alamat web langsung padahal katalog punya plugin untuk itu (minta saya menggantinya dengan plugin kalau mau)",
+            "a step calls a web address by hand although the catalog has a plugin for it (ask me to use the plugin instead if you want)",
+        ),
+        DATA_QC => (
+            "cek kualitas data belum memakai langkah bawaan (duckdb dan rule-check), jadi hasilnya bisa berbeda tiap run",
+            "the checks of the data do not use the built-in steps (duckdb and rule-check), so their result can differ from run to run",
         ),
         PICKED_FILE => (
             "file yang dipilih saat run diberikan ke plugin yang belum bisa membukanya, jadi langkah itu akan gagal",
