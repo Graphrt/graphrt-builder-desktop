@@ -1547,6 +1547,8 @@ async fn a_draft_calling_one_of_the_users_agents_is_accepted() {
 
 #[tokio::test]
 async fn a_revision_cannot_make_an_agent_call_itself() {
+    // No catalog of another test: a plugin of it could stand in for the hand written requests of the second draft.
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
     let db = test_database();
     let agent = db
         .create_agent(NewAgent {

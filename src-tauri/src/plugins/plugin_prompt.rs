@@ -24,8 +24,6 @@ pub(crate) struct PluginPrompt {
     pub note: Option<String>,
     /// The names of the plugins the search found for the job, best first: what the builder was shown.
     pub found: Vec<String>,
-    /// Whether the local word matcher answered, not the marketplace search.
-    pub by_words: bool,
 }
 
 /// The prompts for `outcome` (the search's or the local matcher's hits) over the given installed
@@ -42,7 +40,6 @@ pub(crate) fn compose(
         guide: plugin_guide(plugins, catalog, job, outcome, used),
         note: plugin_note(plugins, catalog, job, outcome),
         found: outcome.hits.iter().map(|hit| hit.name.clone()).collect(),
-        by_words: outcome.source == SearchSource::Local,
     }
 }
 

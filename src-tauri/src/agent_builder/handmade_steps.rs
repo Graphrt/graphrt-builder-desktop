@@ -10,8 +10,8 @@
 //! ([`crate::plugins::plugin_prompt::fitting`]), and a plugin counts only when both answers hold it. The job's
 //! answer says the plugin belongs to this job (the model was shown it), the step's answer says it is what this
 //! step does. The job's answer is the one the prompt was made from, so only the step is asked. Without the
-//! search (offline, switched off) the local word matcher answers, and only the step's answer counts: it matches
-//! the plugin's own words, which a step names ("exchange rate", the service of its address) and a job rarely does.
+//! search (offline, switched off) the local word matcher answers both, and the same rule holds: a plugin the prompt
+//! did not list is never named.
 //!
 //! The check is new and can be wrong (a plugin that lacks the one operation the step needs), so it is waivable and
 //! soft ([`super::waivers::HANDMADE`]): sent back once, then given up with a sentence to the person.
@@ -93,9 +93,9 @@ pub(super) async fn problem(
         return None;
     }
     let used = super::prompt::plugin_names_in(flow_yaml);
-    // The local word matcher (no search: offline, switched off) only finds a plugin whose own words the text holds,
-    // and the words of a job rarely are those: there, the step's answer alone decides.
-    let shown_for_the_job = |name: &str| shown.by_words || shown.found.iter().any(|found| found == name);
+    // Only a plugin the prompt listed counts: the message says the model was shown it, and a plugin of a catalog the
+    // builder never saw for this job is not one it could have used.
+    let shown_for_the_job = |name: &str| shown.found.iter().any(|found| found == name);
     let mut problems = Vec::new();
     for step in &steps {
         let words = format!("{} {}", step.title, service_words(&step.host).join(" "));
@@ -147,15 +147,28 @@ mod tests {
         "    - id: rate\n      type: currency-rates.get_latest_rates\n      title: Get the exchange rate\n      \
                              base: USD\n      quotes: [IDR]";
 
-    /// [`problem`] against the catalog of the tests, with the prompt a build of `job` gets (one test at a time holds
-    /// the catalog).
-    async fn checked(flow_yaml: &str, job: &str, unchanged: Option<&str>) -> Option<String> {
+    /// What the marketplace search lists for the rate job (its answer for the Indonesian sentence, best first).
+    const LISTED: &[&str] = &["email", "currency-rates"];
+
+    /// [`problem`] against the catalog of the tests, with a prompt that listed `listed` (one test at a time holds the
+    /// catalog). The step itself is asked of the local word matcher, as without the search.
+    async fn checked_listing(flow_yaml: &str, job: &str, unchanged: Option<&str>, listed: &[&str]) -> Option<String> {
         let _guard = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
         crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(crate::plugins::tests::rates_catalog())));
         let shown = crate::plugins::plugin_prompt::for_builder(job, job, &[]).await;
+        let shown = PluginPrompt { found: listed.iter().map(|name| (*name).to_owned()).collect(), ..shown };
         let found = problem(flow_yaml, job, unchanged, Some(&shown)).await;
         crate::plugins::active::publish_catalog(None);
         found
+    }
+
+    async fn checked(flow_yaml: &str, job: &str, unchanged: Option<&str>) -> Option<String> {
+        checked_listing(flow_yaml, job, unchanged, LISTED).await
+    }
+
+    #[tokio::test]
+    async fn a_plugin_the_prompt_did_not_list_is_never_named() {
+        assert_eq!(checked_listing(&flow(BY_HAND), RATE_JOB, None, &["email"]).await, None);
     }
 
     #[test]
