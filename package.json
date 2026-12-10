@@ -1,6 +1,6 @@
 {
   "name": "graphrt-builder-desktop",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "private": true,
   "description": "graphrt desktop app: build, test and run automation agents on your computer (macOS, Windows, Linux)",
   "license": "Apache-2.0",

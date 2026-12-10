@@ -9,7 +9,9 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
-The app and Put it online run graphrt 0.14.0.
+## [0.4.9] - 2026-12-10
+
+Put it online runs graphrt 0.14.0. The app itself runs graphrt main after 0.14.0, for the Wait step (`delay`, graphrt#353).
 
 ### Added
 
