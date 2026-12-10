@@ -197,7 +197,7 @@ pub fn get_chatbot_setup(db: &Database, agent_id: &str, is_connected: ChannelLin
     let is_saved = saved.is_some();
     let settings = match saved {
         Some(settings) => settings,
-        None => default_settings(&agent, &records::list_knowledge_bases(db)?),
+        None => default_settings(&agent, load_starting_persona(db, &agent.id), &records::list_knowledge_bases(db)?),
     };
     let channels = describe_channels(&settings, is_connected);
     Ok(ChatbotSetup { agent_id: agent.id, settings, is_saved, channels })
@@ -341,10 +341,58 @@ fn ensure_chatbot(db: &Database, agent_id: &str) -> AppResult<Agent> {
     Ok(agent)
 }
 
-/// Defaults for a never-saved chatbot: its name, what the owner asked for when building
-/// it (the agent's description, as a starting point to edit), every rule on, and the
-/// knowledge bases its retrieval steps already search.
-fn default_settings(agent: &Agent, knowledge_bases: &[StoredKnowledgeBase]) -> ChatbotSettings {
+/// What the builder wrote for a new chatbot's setup: what it should do and its tone, in place of the raw request
+/// (item 367: "Buatkan saya chatbot" was shown as what the chatbot should do). Kept until the setup is saved.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StartingPersona {
+    pub instructions: String,
+    /// One of [`TONES`], or empty.
+    pub tone: String,
+}
+
+/// `agent_settings` key of the [`StartingPersona`].
+const STARTING_PERSONA_KEY: &str = "chatbot_starting_persona";
+
+/// The tones the setup offers (the stored tone is the English instruction the bot reads).
+pub const TONES: &[&str] = &["Friendly, casual Indonesian", "Formal"];
+
+/// Keeps what the builder wrote for the setup of the new chatbot `agent_id`. A tone the setup does not offer is
+/// left out; empty instructions keep the request as the starting point.
+///
+/// # Errors
+/// Storage errors.
+pub fn save_starting_persona(db: &Database, agent_id: &str, instructions: &str, tone: &str) -> AppResult<()> {
+    let tone = TONES.iter().find(|offered| offered.eq_ignore_ascii_case(tone.trim())).copied().unwrap_or_default();
+    let starting = StartingPersona {
+        instructions: instructions.trim().chars().take(MAX_INSTRUCTIONS_CHARS).collect(),
+        tone: tone.to_owned(),
+    };
+    if starting == StartingPersona::default() {
+        return Ok(());
+    }
+    db.set_agent_setting(agent_id, STARTING_PERSONA_KEY, &serde_json::to_value(&starting)?)
+}
+
+fn load_starting_persona(db: &Database, agent_id: &str) -> StartingPersona {
+    match db.get_agent_setting(agent_id, STARTING_PERSONA_KEY) {
+        Ok(Some(stored)) => serde_json::from_value(stored).unwrap_or_default(),
+        Ok(None) => StartingPersona::default(),
+        Err(error) => {
+            log::warn!("could not read the starting persona of chatbot {agent_id}: {error}");
+            StartingPersona::default()
+        }
+    }
+}
+
+/// Defaults for a never-saved chatbot: its name, what it should do and its tone as the builder wrote them (else
+/// what the owner asked for when building it, the agent's description, as a starting point to edit), every rule
+/// on, and the knowledge bases its retrieval steps already search.
+fn default_settings(
+    agent: &Agent,
+    starting: StartingPersona,
+    knowledge_bases: &[StoredKnowledgeBase],
+) -> ChatbotSettings {
     let referenced = overlay::referenced_dataset_ids(&agent.flow_yaml);
     let knowledge_base_ids = knowledge_bases
         .iter()
@@ -354,8 +402,12 @@ fn default_settings(agent: &Agent, knowledge_bases: &[StoredKnowledgeBase]) -> C
     ChatbotSettings {
         persona: ChatbotPersona {
             display_name: agent.name.clone(),
-            instructions: agent.description.trim().chars().take(MAX_INSTRUCTIONS_CHARS).collect(),
-            ..ChatbotPersona::default()
+            instructions: if starting.instructions.is_empty() {
+                agent.description.trim().chars().take(MAX_INSTRUCTIONS_CHARS).collect()
+            } else {
+                starting.instructions
+            },
+            tone: starting.tone,
         },
         handoff_rules: HandoffRules::default(),
         knowledge_base_ids,

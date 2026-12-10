@@ -366,6 +366,8 @@ export interface BuildProgress {
   draft?: DraftPreview | null
   /** A step Graphrt Credit asks to confirm: the build waits for the person's answer in the credit dialog. */
   credit?: CreditRequiredDetails | null
+  /** Set on the last update of a build that asked first: the agent has no steps yet and its chat holds the question. */
+  asksFirst?: boolean | null
 }
 
 export interface RevisionResult {

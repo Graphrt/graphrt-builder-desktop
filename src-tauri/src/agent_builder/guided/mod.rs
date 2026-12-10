@@ -433,6 +433,7 @@ impl Planning<'_> {
                             output_tokens: estimate_tokens(reply.len()),
                         }),
                         credit: None,
+                        asks_first: None,
                     });
                     return Ok(Some(Planned::Ready(Box::new(plan), valid_draft)));
                 }
@@ -705,6 +706,7 @@ impl Planning<'_> {
                             message: stage_message.to_owned(),
                             draft: Some(draft),
                             credit: None,
+                            asks_first: None,
                         });
                     })
                     .await

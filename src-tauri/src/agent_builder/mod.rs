@@ -204,6 +204,9 @@ mod text_fit;
 mod text_language_fix;
 mod unused_env;
 mod unused_tables;
+mod vague_request;
+#[cfg(test)]
+mod vague_request_tests;
 mod value_reads;
 mod waivers;
 mod whole_response;
@@ -291,6 +294,10 @@ pub struct BuildProgress {
     /// asked for the model, so no screen needs a new line for it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credit: Option<CreditNotice>,
+    /// Set on the last progress of a build that saved an agent with no steps and a question in its chat
+    /// ([`ask_first`]): the screen opens that chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks_first: Option<bool>,
 }
 
 /// What the confirmation dialog of Graphrt Credit needs (the same words as its `credit_required` error).
@@ -540,6 +547,17 @@ async fn build_core(
         None if provider_choices.is_empty() => data_source::detect(description, !request.example_files.is_empty()),
         None => data_source::Source::None,
     };
+    // A request too thin to build from is asked about before anything is drafted ([`vague_request`]), whatever the
+    // kind: the model would make up the rest (item 367: "Buatkan saya chatbot" became "Chatbot Toko Sederhana").
+    if ask_first::may_hold(&request) && vague_request::holds(&request, kind) {
+        let questions = vague_request::questions(kind, language);
+        if !questions.is_empty() {
+            log::info!("the request says too little to build a {kind:?} agent from: asked before building");
+            let agent = ask_first::ask_about_thin_request(db, &request, kind, language, &questions)?;
+            report_asked_first(on_progress, language);
+            return Ok(Built { agent, explanation: vague_request::message(&questions, language) });
+        }
+    }
     // What decides a plugin is asked before anything is drafted ([`ask_first`]): the agent waits for the answer.
     if ask_first::may_hold(&request) {
         // An app two plugins cover ("WhatsApp") is asked in the reply of the draft, as before; a job that names
@@ -571,7 +589,7 @@ async fn build_core(
                 questions.len()
             );
             let agent = ask_first::ask(db, &request, kind, language, &questions)?;
-            report(on_progress, BuildStage::Done, ask_first::done_message(language));
+            report_asked_first(on_progress, language);
             return Ok(Built { agent, explanation: ask_first::message(&questions, language) });
         }
     }
@@ -688,6 +706,13 @@ async fn build_core(
         .map(|reply| brief::parse_build_lines(reply))
         .find(|lines| !lines.is_empty())
         .unwrap_or_default();
+    // A chatbot's `job` and `tone` lines are its setup's starting persona, not standing requirements.
+    let (persona_lines, brief_lines): (Vec<_>, Vec<_>) = brief_lines
+        .into_iter()
+        .partition(|line| kind == AgentKind::Chatbot && matches!(line.key.as_str(), "job" | "tone"));
+    let persona_line = |key: &str| {
+        persona_lines.iter().find(|line| line.key == key).and_then(|line| line.text.clone()).unwrap_or_default()
+    };
     let schedule_text = schedule.as_ref().map(|schedule| guided::schedule_text(schedule, language));
     let agent = match &request.answered {
         // The agent that waited for the answer gets its steps and its name.
@@ -711,6 +736,18 @@ async fn build_core(
     }
     if let Err(error) = brief::save(db, &agent.id, &new_brief) {
         log::warn!("could not keep the brief of agent {}: {error}", agent.id);
+    }
+    // What a chatbot's setup shows as what it should do is a task the builder wrote, never the raw request; after an
+    // answer to a thin request with no `job` line, the request and the answer together.
+    if kind == AgentKind::Chatbot {
+        let job = persona_line("job");
+        let job = match (&request.answered, job.is_empty()) {
+            (Some(_), true) => told.to_owned(),
+            _ => job,
+        };
+        if let Err(error) = crate::chatbot_setup::save_starting_persona(db, &agent.id, &job, &persona_line("tone")) {
+            log::warn!("could not keep the starting persona of chatbot {}: {error}", agent.id);
+        }
     }
     // Revisions (chat changes, "fix this step") need the files' structure as much as the build did.
     if let Some(files) = &attached {
@@ -892,6 +929,7 @@ async fn build_after_answer(
             agent_id: agent.id.clone(),
             question: pending.question,
             answer: answer.to_owned(),
+            reason: pending.reason,
         }),
         ..pending.request
     };
@@ -2428,7 +2466,13 @@ async fn ask_model_for(
     change: bool,
 ) -> AppResult<String> {
     let send_preview = |draft: DraftPreview| {
-        on_progress(BuildProgress { stage, message: message.to_owned(), draft: Some(draft), credit: None });
+        on_progress(BuildProgress {
+            stage,
+            message: message.to_owned(),
+            draft: Some(draft),
+            credit: None,
+            asks_first: None,
+        });
     };
     let mut retried = false;
     let mut confirmations = 0;
@@ -2558,5 +2602,17 @@ fn with_plugin_note(message: &str, flow_yaml: &str) -> String {
 }
 
 fn report(on_progress: ProgressSink<'_>, stage: BuildStage, message: &str) {
-    on_progress(BuildProgress { stage, message: message.to_owned(), draft: None, credit: None });
+    on_progress(BuildProgress { stage, message: message.to_owned(), draft: None, credit: None, asks_first: None });
+}
+
+/// The last progress of a build that ends with a question ([`ask_first`]): the screen opens the agent's chat, where
+/// the question is, instead of a chatbot's setup or a test run.
+fn report_asked_first(on_progress: ProgressSink<'_>, language: language::Language) {
+    on_progress(BuildProgress {
+        stage: BuildStage::Done,
+        message: ask_first::done_message(language).to_owned(),
+        draft: None,
+        credit: None,
+        asks_first: Some(true),
+    });
 }

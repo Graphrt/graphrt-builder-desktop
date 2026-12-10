@@ -22,6 +22,9 @@
 //!
 //! A build with knowledge files or an example of the result is not held back: those are indexed and compared
 //! right after the build, and the questions are asked in its reply as before.
+//!
+//! A request too thin to build from at all ("Buatkan saya chatbot") waits the same way, with the questions of
+//! [`super::vague_request`] ([`Reason::ThinRequest`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +55,19 @@ pub struct Answered {
     pub question: String,
     /// What the person replied.
     pub answer: String,
+    /// Why the app asked.
+    pub reason: Reason,
+}
+
+/// Why a build waits for an answer: it decides what the answer note tells the model.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    /// The answer decides a plugin (the source, the account, the app that sends).
+    #[default]
+    Plugin,
+    /// The request says too little to build from ([`super::vague_request`]).
+    ThinRequest,
 }
 
 /// What an agent that waits for its answer keeps.
@@ -59,6 +75,9 @@ pub struct Answered {
 pub(super) struct Pending {
     pub request: BuildRequest,
     pub question: String,
+    /// (agents that waited before this existed were all asked about a plugin)
+    #[serde(default)]
+    pub reason: Reason,
 }
 
 /// What a job leaves open that decides a plugin.
@@ -190,16 +209,45 @@ pub(super) fn ask(
     language: Language,
     questions: &[String],
 ) -> AppResult<Agent> {
+    let name = extract::humanize_name(&extract::name_from_description(request.description.trim()));
+    save_waiting(db, request, kind, language, name, message(questions, language), Reason::Plugin)
+}
+
+/// [`ask`] for a request too thin to build from ([`super::vague_request`]): its own questions and message, and a
+/// plain name in the place of the request's first words.
+///
+/// # Errors
+/// Storage errors.
+pub(super) fn ask_about_thin_request(
+    db: &Database,
+    request: &BuildRequest,
+    kind: AgentKind,
+    language: Language,
+    questions: &[String],
+) -> AppResult<Agent> {
+    let name = super::vague_request::waiting_name(kind, language).to_owned();
+    let question = super::vague_request::message(questions, language);
+    save_waiting(db, request, kind, language, name, question, Reason::ThinRequest)
+}
+
+fn save_waiting(
+    db: &Database,
+    request: &BuildRequest,
+    kind: AgentKind,
+    language: Language,
+    name: String,
+    question: String,
+    reason: Reason,
+) -> AppResult<Agent> {
     let description = request.description.trim();
-    let name = extract::humanize_name(&extract::name_from_description(description));
     let agent = db.create_agent(NewAgent {
         flow_yaml: crate::blank_agent::blank_flow_yaml(&name),
         name,
         kind,
         description: description.to_owned(),
     })?;
-    let question = message(questions, language);
-    let pending = Pending { request: BuildRequest { kind: Some(kind), ..request.clone() }, question: question.clone() };
+    let pending =
+        Pending { request: BuildRequest { kind: Some(kind), ..request.clone() }, question: question.clone(), reason };
     db.set_agent_setting(&agent.id, SETTING, &serde_json::to_value(&pending).unwrap_or_default())?;
     if let Err(error) = brief::save(db, &agent.id, &brief::Brief::for_new_agent(description, language, None, &[])) {
         log::warn!("could not keep the brief of agent {}: {error}", agent.id);
@@ -240,6 +288,9 @@ pub(super) fn forget(db: &Database, agent_id: &str) {
 
 /// The note of the build request that carries the answer to the model.
 pub(super) fn answer_note(answered: &Answered) -> String {
+    if answered.reason == Reason::ThinRequest {
+        return super::vague_request::answer_note(&answered.question, &answered.answer);
+    }
     format!(
         "Asked before this build: the app asked the person\n<<<\n{}\n>>>\nand they answered\n<<<\n{}\n>>>\nBuild the \
          agent on that answer. Read the data with a step of the plugin of the service or account they named and send \
@@ -346,7 +397,8 @@ mod tests {
         assert!(may_hold(&plain));
         assert!(!may_hold(&BuildRequest { knowledge_files: vec!["a.pdf".into()], ..plain.clone() }));
         assert!(!may_hold(&BuildRequest { expected_files: vec!["a.pptx".into()], ..plain.clone() }));
-        let answered = Answered { agent_id: "a".into(), question: "q".into(), answer: "Gmail".into() };
+        let answered =
+            Answered { agent_id: "a".into(), question: "q".into(), answer: "Gmail".into(), reason: Reason::Plugin };
         assert!(!may_hold(&BuildRequest { answered: Some(answered), ..plain }));
     }
 }

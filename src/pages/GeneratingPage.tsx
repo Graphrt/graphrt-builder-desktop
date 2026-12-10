@@ -7,7 +7,7 @@ import { Button, joinClassNames } from '@/components/ui'
 import { useFlowSummary } from '@/hooks/useFlowSummary'
 import { useFollowNewContent } from '@/hooks/useFollowNewContent'
 import { describeError } from '@/lib/agentDisplay'
-import { agentOpenPath, connectionsTabPath, routePaths } from '@/routes'
+import { agentOpenPath, agentPath, connectionsTabPath, routePaths } from '@/routes'
 import { BuildProgressChecklist, type BuildChecklistItem } from './agent-builder/BuildProgressChecklist'
 import { readBuildRequest } from './agent-builder/buildRequestState'
 import { testRunRequestState } from './agent-builder/testRunRequest'
@@ -144,11 +144,11 @@ function BuildErrorNotice({ buildError, onRetry }: { buildError: Error; onRetry:
  *
  * @returns Whether the screen holds for plugin setup (boolean)
  */
-function useOpenBuiltAgentWhenReady(builtAgent: Agent | null, pluginSetup: PluginSetupState): boolean {
+function useOpenBuiltAgentWhenReady(builtAgent: Agent | null, pluginSetup: PluginSetupState, asksFirst: boolean): boolean {
   const navigate = useNavigate()
   const [isHeldForPlugins, setIsHeldForPlugins] = useState(false)
   const { isReady, loadError } = pluginSetup
-  const openPath = builtAgent ? agentOpenPath(builtAgent.id, builtAgent.kind) : null
+  const openPath = builtAgent ? builtAgentPath(builtAgent, asksFirst) : null
   const opensAtOnce = openPath !== null && !isHeldForPlugins && (isReady === true || loadError !== null)
 
   useEffect(() => {
@@ -157,11 +157,25 @@ function useOpenBuiltAgentWhenReady(builtAgent: Agent | null, pluginSetup: Plugi
 
   useEffect(() => {
     if (!opensAtOnce || !openPath) return
-    const timeoutId = window.setTimeout(() => navigate(openPath, { state: builtAgent?.kind === 'chatbot' ? undefined : testRunRequestState }), openBuilderDelayMs)
+    // An agent that waits for an answer has no step to test yet, and a chatbot's setup has no test run.
+    const opensTestRun = builtAgent?.kind !== 'chatbot' && !asksFirst
+    const timeoutId = window.setTimeout(() => navigate(openPath, { state: opensTestRun ? testRunRequestState : undefined }), openBuilderDelayMs)
     return () => window.clearTimeout(timeoutId)
-  }, [opensAtOnce, openPath, navigate, builtAgent?.kind])
+  }, [opensAtOnce, openPath, navigate, builtAgent?.kind, asksFirst])
 
   return isHeldForPlugins
+}
+
+/**
+ * Where a finished build opens: the agent's chat when the build asked a question first (the question is there,
+ * whatever the kind), else a chatbot's setup or the builder.
+ *
+ * @param builtAgent - The saved agent (Agent)
+ * @param asksFirst - Whether the build asked before making any step (boolean)
+ * @returns The path to open (string)
+ */
+export function builtAgentPath(builtAgent: Agent, asksFirst: boolean): string {
+  return asksFirst ? agentPath('builder', builtAgent.id) : agentOpenPath(builtAgent.id, builtAgent.kind)
 }
 
 /** Under the setup cards on screen 03: always lets the user go on (to the steps, or a chatbot's setup). */
@@ -177,8 +191,9 @@ function ContinueButton({ agent, isReady }: { agent: Agent; isReady: boolean }) 
   )
 }
 
-function describeAgentColumnStatus(builtAgent: Agent | null, isHeldForPlugins: boolean): string {
+function describeAgentColumnStatus(builtAgent: Agent | null, isHeldForPlugins: boolean, asksFirst: boolean): string {
   if (!builtAgent) return messages().newAgent.stepsAppearHereAsTheyAre
+  if (asksFirst) return messages().newAgent.questionFirstOpeningTheChat
   if (isHeldForPlugins) return messages().newAgent.allStepsReadySetUpIts
   return builtAgent.kind === 'chatbot' ? messages().newAgent.chatbotReadyOpeningItsSetup : messages().newAgent.allStepsReadyOpeningTheBuilder
 }
@@ -209,7 +224,7 @@ function AgentBuildScreen({ buildRequest }: { buildRequest: BuildRequest }) {
     <DraftStepCards stepTitles={buildState.draft?.stepTitles ?? []} minimumCardCount={placeholderStepCount} isWriting={readActiveDraft(buildState) !== null} />
   )
   const pluginSetup = usePluginSetup(builtAgent?.id ?? null)
-  const isHeldForPlugins = useOpenBuiltAgentWhenReady(builtAgent, pluginSetup)
+  const isHeldForPlugins = useOpenBuiltAgentWhenReady(builtAgent, pluginSetup, buildState.asksFirst)
   const sidebarStatus = buildError ? messages().newAgent.buildStopped : builtAgent ? messages().newAgent.ready : messages().newAgent.building
 
   return (
@@ -234,7 +249,7 @@ function AgentBuildScreen({ buildRequest }: { buildRequest: BuildRequest }) {
 
       <section aria-label={messages().newAgent.agent} className={`box-border flex min-w-0 flex-[1_1_440px] flex-col bg-subtle ${splitPaneColumnClassName}`}>
         <PanelHeader>
-          <span className="text-body">{describeAgentColumnStatus(builtAgent, isHeldForPlugins)}</span>
+          <span className="text-body">{describeAgentColumnStatus(builtAgent, isHeldForPlugins, buildState.asksFirst)}</span>
         </PanelHeader>
         <div className={`flex flex-col gap-6 p-6 ${splitPaneScrollClassName}`}>
           <h1 className="m-0 text-[22px] font-semibold">{builtAgent?.name ?? messages().newAgent.newAgent}</h1>
