@@ -71,7 +71,7 @@ pub(crate) struct Setup<'a> {
 }
 
 fn progress(on_progress: ProgressSink<'_>, stage: BuildStage, message: &str) {
-    on_progress(BuildProgress { stage, message: message.to_owned(), draft: None, credit: None });
+    on_progress(BuildProgress { stage, message: message.to_owned(), draft: None, credit: None, asks_first: None });
 }
 
 fn words(language: Language, indonesian: &str, english: &str) -> String {
@@ -406,6 +406,10 @@ pub async fn check_new_agent(
         log::info!("the check against the request has no {provider} model");
         return Ok(None);
     };
+    // An agent that waits for the answer to the builder's question has no steps to check yet.
+    if super::ask_first::is_waiting(db, agent_id) {
+        return Ok(None);
+    }
     let with_example_files = !example_files.is_empty();
     let meter = build_spend::current().unwrap_or_else(|| Meter::for_build(with_example_files));
     let saved = super::saved_files::load(db, agent_id)?;
