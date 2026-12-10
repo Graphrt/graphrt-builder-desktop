@@ -368,6 +368,16 @@ export interface BuildProgress {
   credit?: CreditRequiredDetails | null
   /** Set on the last update of a build that asked first: the agent has no steps yet and its chat holds the question. */
   asksFirst?: boolean | null
+  /** What the build has spent on models so far against its limit (new agents only). */
+  spend?: BuildSpendNotice | null
+}
+
+/** The rupiah a build has spent against its limit, and the question while it waits to spend more. */
+export interface BuildSpendNotice {
+  spentIdr: number
+  limitIdr: number
+  /** Present while the build waits for a yes to pass `aboveIdr` (answered with `answerBuildSpend`). */
+  question?: { id: string; uptoIdr: number; aboveIdr: number } | null
 }
 
 export interface RevisionResult {

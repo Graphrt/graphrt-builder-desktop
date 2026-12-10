@@ -19,8 +19,8 @@ mod parquet;
 mod slides;
 pub use slides::{DeckFacts, SlideFacts, TableFacts};
 
-/// The facts of the deck at `path`, for the tests of what is written from them.
-#[cfg(test)]
+/// The facts of the deck at `path`: for the tests of what is written from them, and for the check of a deck an
+/// agent made against the request (`brief_check`).
 pub(super) fn deck_facts_of(path: &Path) -> Option<DeckFacts> {
     slides::facts(path)
 }

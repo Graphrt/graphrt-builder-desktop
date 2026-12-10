@@ -11,6 +11,11 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 The app and Put it online run graphrt 0.15.0.
 
+### Added
+
+- **A new agent is checked against what you asked for**: after the draft is valid, a cheap model (Claude Haiku 5.5 of Graphrt Credit) makes a short checklist from your request, such as "every country in the data has its own paragraph" or "the Summary slide states this month's figures". With example files the agent then runs on them once, its model steps on the cheap model and nothing sent, and the app checks what it made: each value named, the slides you named changed, no money amount of zero, no instruction words in the result, the file written. The cheap model reads the rest from the agent's text results with personal data masked; the cells of your files never go to a model. What fails goes back to the builder as one change, at most twice. The chat lists each item with a mark. Only for builds on Graphrt Credit; the models, checks and words are in `brief_check.yaml`.
+- **What a build costs is on the build screen**: one line shows the rupiah spent so far against the build's limit (Rp 75,000 with example files, Rp 25,000 without). Before the checks would take the build past Rp 50,000 you are asked, and a fix that would pass the limit is not started. The limits and prices are in `build_spend.yaml`.
+
 ### Changed
 
 - **The builder asks before it builds when the answer decides a plugin**: an agent that runs on a schedule and does not say where its data comes from, an email with no account to send it from (Gmail, Outlook or another provider over SMTP), and a message to people with no app named are now asked first. The agent waits in the chat with no steps and is built from your answer, instead of being built on a pasted input and asked afterwards. No model is used to ask.

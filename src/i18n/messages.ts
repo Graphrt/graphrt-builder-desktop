@@ -39,6 +39,7 @@ import { projects } from './locales/projects'
 import { studio } from './locales/studio'
 import { admin } from './locales/admin'
 import { graphrtCredit } from './locales/graphrtCredit'
+import { buildSpend } from './locales/buildSpend'
 import { notifications } from './locales/notifications'
 
 /**
@@ -86,6 +87,7 @@ const english = {
   studio: studio.en,
   admin: admin.en,
   graphrtCredit: graphrtCredit.en,
+  buildSpend: buildSpend.en,
   notifications: notifications.en,
 }
 
@@ -132,6 +134,7 @@ const indonesian: Messages = {
   studio: studio.id,
   admin: admin.id,
   graphrtCredit: graphrtCredit.id,
+  buildSpend: buildSpend.id,
   notifications: notifications.id,
 }
 

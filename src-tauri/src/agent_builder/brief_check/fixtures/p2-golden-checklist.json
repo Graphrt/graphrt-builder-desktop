@@ -1,0 +1,12 @@
+{
+  "items": [
+    { "id": "run", "text": "The agent runs on the example files without an error", "required": true, "check": { "kind": "run_ok" } },
+    { "id": "c1", "text": "The report is a deck made from last month's deck", "required": true, "check": { "kind": "output_file", "extension": "pptx" } },
+    { "id": "c2", "text": "Every country in the data has its own paragraph", "required": true, "check": { "kind": "each_value", "column": "Country" } },
+    { "id": "c3", "text": "The Summary slide states this month's summary", "required": true, "check": { "kind": "slides_changed", "slides": ["Summary"] } },
+    { "id": "c4", "text": "The campaign slide of Indonesia shows this month's campaigns", "required": true, "check": { "kind": "slides_changed", "slides": ["Campaign Indonesia"] } },
+    { "id": "c5", "text": "No sales figure is shown as zero when the rate is missing", "required": true, "check": { "kind": "no_zero_money" } },
+    { "id": "c6", "text": "No instruction words reach the deck", "required": true, "check": { "kind": "no_meta_text" } },
+    { "id": "c7", "text": "Each paragraph names the month's GMV and its change", "required": false, "check": { "kind": "judge" } }
+  ]
+}

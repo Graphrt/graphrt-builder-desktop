@@ -9,6 +9,7 @@ import { useFollowNewContent } from '@/hooks/useFollowNewContent'
 import { describeError } from '@/lib/agentDisplay'
 import { agentOpenPath, agentPath, connectionsTabPath, routePaths } from '@/routes'
 import { BuildProgressChecklist, type BuildChecklistItem } from './agent-builder/BuildProgressChecklist'
+import { BuildSpendNotice } from './agent-builder/BuildSpendNotice'
 import { readBuildRequest } from './agent-builder/buildRequestState'
 import { testRunRequestState } from './agent-builder/testRunRequest'
 import { PanelHeader, UserChatBubble } from './agent-builder/ChatBubbles'
@@ -237,6 +238,7 @@ function AgentBuildScreen({ buildRequest }: { buildRequest: BuildRequest }) {
           <UserChatBubble>{buildRequest.description}</UserChatBubble>
           <BuildProgressChecklist items={createChecklistItems(buildState)} runningItemIndex={runningItemIndex} />
           <BuilderExplanationReply buildState={buildState} />
+          <BuildSpendNotice spend={buildState.spend} />
           {buildError && <BuildErrorNotice buildError={buildError} onRetry={retry} />}
           {builtAgent && (
             <PluginRequirementsMessage

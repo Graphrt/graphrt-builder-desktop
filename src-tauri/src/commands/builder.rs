@@ -1,6 +1,7 @@
 use crate::host::Channel;
 use crate::host::State;
 
+use crate::agent_builder::build_spend::{self, Meter, SpendNotice};
 use crate::agent_builder::chat_files::{self, ChatAttachments, ChatFileOutcome};
 use crate::agent_builder::file_roles::{self, FileRoleSuggestion};
 use crate::agent_builder::knowledge_files;
@@ -10,19 +11,34 @@ use crate::flow::{self, FlowSummary};
 use crate::state::AppState;
 use crate::storage::models::{Agent, BuilderMessage};
 
+/// One update of screen 03: the progress of the build and what it has spent so far against its limit
+/// (`build_spend`), with the question while it waits for the person's yes to spend more.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildUpdate {
+    #[serde(flatten)]
+    progress: BuildProgress,
+    spend: SpendNotice,
+}
+
 /// Progress arrives on `on_progress` while the agent is drafted (screen 03).
 #[crate::host::command]
 pub async fn build_agent(
     state: State<'_, AppState>,
     mut request: BuildRequest,
-    on_progress: Channel<BuildProgress>,
+    on_progress: Channel<BuildUpdate>,
 ) -> AppResult<Agent> {
     if request.description.trim().is_empty() {
         return Err(AppError::InvalidInput("describe what the agent should do".into()));
     }
-    let report = move |progress: BuildProgress| {
-        // A closed channel only means the screen was left; building continues.
-        let _ = on_progress.send(progress);
+    // What the build spends on models, against the limit of a build with or without example files.
+    let meter = Meter::for_build(!request.example_files.is_empty());
+    let report = {
+        let meter = meter.clone();
+        move |progress: BuildProgress| {
+            // A closed channel only means the screen was left; building continues.
+            let _ = on_progress.send(BuildUpdate { progress, spend: meter.notice() });
+        }
     };
     // The builder lists catalog plugins too; a slow network only delays this briefly.
     state.plugins.refresh_catalog_for_builder().await;
@@ -32,25 +48,45 @@ pub async fn build_agent(
         knowledge_files::create_for_build(&state.knowledge, &request.description, &request.knowledge_files)?;
     let knowledge_base = request.knowledge_base.clone();
     let (input_files, expected_files) = (request.example_files.clone(), request.expected_files.clone());
-    let built =
-        agent_builder::build_agent(&state.db, &state.credentials, request, &report, Some(&state.data_dir)).await;
-    // An example of the result: the agent is run on the example input and improved until it matches.
-    // What it finds is told in the chat; a build that could not be checked is still a build.
-    if let (Ok(agent), false) = (&built, expected_files.is_empty()) {
-        if let Err(error) = agent_builder::example_pairs::match_examples(
-            &state.db,
-            &state.credentials,
-            &agent.id,
-            &input_files,
-            &expected_files,
-            &report,
-            &state.data_dir,
-        )
-        .await
-        {
-            log::warn!("could not check agent {} against the example: {error}", agent.id);
+    let built = build_spend::metered(meter, async {
+        let built =
+            agent_builder::build_agent(&state.db, &state.credentials, request, &report, Some(&state.data_dir)).await;
+        // An example of the result: the agent is run on the example input and improved until it matches.
+        // What it finds is told in the chat; a build that could not be checked is still a build.
+        if let (Ok(agent), false) = (&built, expected_files.is_empty()) {
+            if let Err(error) = agent_builder::example_pairs::match_examples(
+                &state.db,
+                &state.credentials,
+                &agent.id,
+                &input_files,
+                &expected_files,
+                &report,
+                &state.data_dir,
+            )
+            .await
+            {
+                log::warn!("could not check agent {} against the example: {error}", agent.id);
+            }
         }
-    }
+        // The check against the request: a checklist from it, a cheap run on the example files, a judge of what
+        // the agent made, and a fix for what it lacks, within the build's limit.
+        if let Ok(agent) = &built {
+            if let Err(error) = agent_builder::brief_check::check_new_agent(
+                &state.db,
+                &state.credentials,
+                &agent.id,
+                &input_files,
+                &report,
+                &state.data_dir,
+            )
+            .await
+            {
+                log::warn!("could not check agent {} against the request: {error}", agent.id);
+            }
+        }
+        built
+    })
+    .await;
     let built = built.and_then(|agent| state.db.get_agent(&agent.id));
     match (&built, &knowledge_base) {
         (Ok(agent), Some(base)) => knowledge_files::start_indexing(&state.knowledge, base, &agent.name),
@@ -58,6 +94,13 @@ pub async fn build_agent(
         _ => {}
     }
     built
+}
+
+/// The person's answer to a build that asks before spending more than the amount that asks (`build_spend.yaml`).
+/// Returns false when no build waits for this question.
+#[crate::host::command]
+pub fn answer_build_spend(question_id: String, approve: bool) -> bool {
+    build_spend::answer(&question_id, approve)
 }
 
 /// What each attached file is for (an example of the input, background for the builder, or knowledge
