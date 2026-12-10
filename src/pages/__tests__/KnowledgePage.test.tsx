@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom'
 import { BackendError } from '@/api/client'
 import { resetSampleKnowledge, sampleKnowledgeBackend } from '@/api/sampleBackend/knowledge'
+import { setHostKindForTests, webHost } from '@/host'
 import { routePaths } from '@/routes'
 import { dropBrowserFiles } from '@/test/fileDropTestUtils'
 import { KnowledgePage, nameForNewKnowledgeBase } from '../KnowledgePage'
@@ -25,7 +26,22 @@ describe('KnowledgePage', () => {
   })
 
   afterEach(() => {
+    setHostKindForTests(null)
     vi.restoreAllMocks()
+  })
+
+  it('says the knowledge is stored on this computer in the desktop app', async () => {
+    renderKnowledge()
+    expect(await screen.findByText(/Everything is indexed and stored on this computer/)).toBeInTheDocument()
+  })
+
+  it("says the knowledge is stored in the team's Studio on Graphrt Studio, not on this computer", async () => {
+    setHostKindForTests('web')
+    vi.spyOn(webHost, 'invoke').mockRejectedValue(new Error('no team server in this test'))
+    vi.spyOn(webHost, 'listen').mockResolvedValue(() => {})
+    renderKnowledge()
+    expect(await screen.findByText(/Everything is indexed and stored in your team's Studio/)).toBeInTheDocument()
+    expect(screen.queryByText(/on this computer/)).not.toBeInTheDocument()
   })
 
   it('shows loading, then the knowledge bases linking to their detail', async () => {
