@@ -5,7 +5,7 @@
 # A provider not listed gets `default`. Edit this file to follow a provider; no code needed.
 default: 8192
 providers:
-  graphrt: 16000      # the router holds back the price of the whole limit and asks to confirm a big hold: start lower (see `after_a_cut`)
+  graphrt: 32000      # the router's own maximum (400 max_tokens_too_large at 32,768); owner decision after round 29: a change turn's document reached 16,000 tokens four times and each cut cost about eight calls
   anthropic: 32000
   gemini: 32768
   openai: 16384
