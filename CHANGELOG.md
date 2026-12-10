@@ -28,6 +28,7 @@ The app and Put it online run graphrt 0.14.0.
 - **The Maps to WhatsApp starter** asks for the pause and for leaving out the numbers already messaged, and its run report counts them.
 - **Put it online uses the graphrt CLI 0.14.0** (was 0.12.1): the command line tool the app downloads for a deploy is the 0.14.0 release, which can run an AWS Lambda agent on a schedule (`--schedule`, graphrt#337) and prints the new key of `add-api-key` (graphrt#343). The runtime inside the app is unchanged.
 - **New agent says what each kind of agent is, and uses the full width of the page**: under Advanced options, every choice of "Kind of agent" (Let Graphrt decide, Do a task, Answer customers, Chain agents, Agent team) shows a short hint with an example when you point at it, reach it with the keyboard or tap it. The description box, Advanced options and the templates are now as wide as Home and Runs, not a narrow column in the middle.
+- **The hint of a kind of agent looks like the other popups**: in the dark theme the hint under "Kind of agent" on New agent was a white box. It now has the colour of the page with a thin border and a soft shadow, like the list of a dropdown, in the light and the dark theme.
 
 ## [0.4.8] - 2026-12-09
 
