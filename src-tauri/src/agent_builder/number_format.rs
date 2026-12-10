@@ -18,6 +18,17 @@ const TEXT: &str = include_str!("number_format.md");
 /// The first words of the paragraph, to tell that the step was told already.
 pub(super) const MARK: &str = "NUMBER FORMAT";
 
+/// What one call of a model may take, in milliseconds: the engine's own limit for a node. A step that is asked again
+/// for a revision makes a call for each round, so its limit is this for each of them (round 29: p1's narrative was asked
+/// again for the figures it wrote raw, three calls of 40 to 60 seconds did not fit the 120 seconds of one, and the run
+/// stopped at the step before the deck).
+pub(super) const CALL_MS: u64 = 120_000;
+
+/// The time a step that may be revised `rounds` times is given: a call for the answer and one for each revision.
+pub(super) fn timeout_for(rounds: u64, call_ms: u64) -> u64 {
+    (rounds + 1) * call_ms
+}
+
 /// A shape of a raw number and what to tell the model to do with it.
 struct Raw {
     name: &'static str,
@@ -100,26 +111,33 @@ fn tell(step: &mut Json, text: &str) -> bool {
     true
 }
 
-/// The `forbid` entries for the shapes of a raw number on `step`. Whether it changed.
+/// The `forbid` entries for the shapes of a raw number on `step`, and the time the revisions need. Whether it changed.
 fn check(step: &mut Json, language: Language) -> bool {
     let Some(fields) = step.as_object_mut() else { return false };
-    let revise = fields.entry("revise").or_insert_with(|| json!({}));
-    let Some(revise) = revise.as_object_mut() else { return false };
-    let checks = revise.entry("checks").or_insert_with(|| json!({}));
-    let Some(checks) = checks.as_object_mut() else { return false };
-    let forbid = checks.entry("forbid").or_insert_with(|| json!([]));
-    let Some(forbid) = forbid.as_array_mut() else { return false };
-    let mut added = false;
-    for raw in RAW {
-        if forbid.iter().any(|entry| entry.get("name").and_then(Json::as_str) == Some(raw.name)) {
-            continue;
+    let (added, rounds) = {
+        let revise = fields.entry("revise").or_insert_with(|| json!({}));
+        let Some(revise) = revise.as_object_mut() else { return false };
+        let checks = revise.entry("checks").or_insert_with(|| json!({}));
+        let Some(checks) = checks.as_object_mut() else { return false };
+        let forbid = checks.entry("forbid").or_insert_with(|| json!([]));
+        let Some(forbid) = forbid.as_array_mut() else { return false };
+        let mut added = false;
+        for raw in RAW {
+            if forbid.iter().any(|entry| entry.get("name").and_then(Json::as_str) == Some(raw.name)) {
+                continue;
+            }
+            let message = if language == Language::Indonesian { raw.indonesian } else { raw.english };
+            forbid.push(json!({ "name": raw.name, "pattern": raw.pattern, "message": message }));
+            added = true;
         }
-        let message = if language == Language::Indonesian { raw.indonesian } else { raw.english };
-        forbid.push(json!({ "name": raw.name, "pattern": raw.pattern, "message": message }));
-        added = true;
-    }
-    if added {
-        revise.entry("max_rounds").or_insert_with(|| json!(2));
+        if added {
+            revise.entry("max_rounds").or_insert_with(|| json!(2));
+        }
+        (added, revise.get("max_rounds").and_then(Json::as_u64).unwrap_or(1))
+    };
+    // A step that is asked again makes a call for each round: the limit of one call is not enough for all of them.
+    if added && fields.get("timeout_ms").is_none() {
+        fields.insert("timeout_ms".to_owned(), json!(timeout_for(rounds, CALL_MS)));
     }
     added
 }
