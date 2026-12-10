@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { addSamplePairedPhone, resetSamplePhoneAccess } from '@/api/sampleBackend/phoneAccess'
 import { setLocale } from '@/i18n/locale'
@@ -44,8 +44,9 @@ describe('PhoneAccessSection', () => {
 
     act(() => void addSamplePairedPhone("Ana's phone"))
     expect(await screen.findByText("Ana's phone was paired")).toBeInTheDocument()
-    expect(screen.queryByRole('img', { name: 'Pairing code' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument()
+    // The list of phones loads on its own, after the activity: wait for it to hide the code.
+    await waitFor(() => expect(screen.queryByRole('img', { name: 'Pairing code' })).not.toBeInTheDocument())
+    expect(await screen.findByRole('button', { name: 'Remove' })).toBeInTheDocument()
   })
 
   it('removes a phone after a confirmation and lists it in the activity', async () => {
