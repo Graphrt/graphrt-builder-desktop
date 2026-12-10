@@ -133,18 +133,56 @@ pub(super) fn key_of(label: &str) -> String {
     words.join("_")
 }
 
+/// The words of a column that counts or sums campaigns, not one that names them (`Total Campaign`, `Jumlah campaign`).
+const COUNT_WORDS: &[&str] = &["total", "jumlah", "count", "number", "num", "sum", "n "];
+/// Words of the columns of a sheet of campaigns: what a campaign sent and what it got.
+const CAMPAIGN_FIGURES: &[&str] =
+    &["recipient", "open", "click", "ctr", "convert", "delivered", "send", "sent", "trx", "gmv", "control"];
+
+/// The column of `columns` that names a campaign (`Campaign`, `Campaign name`, `Name`, `Nama`), as how sure it is
+/// (2 for the exact words, 1 for another column that has `campaign` and does not count them) and the column.
+fn name_column(columns: &[String]) -> Option<(u8, &String)> {
+    columns
+        .iter()
+        .filter_map(|column| {
+            let lowered = column.trim().to_lowercase();
+            let exact = matches!(lowered.as_str(), "name" | "nama" | "campaign" | "campaign name" | "nama campaign");
+            let counts = COUNT_WORDS.iter().any(|word| lowered.starts_with(word));
+            if exact {
+                Some((2, column))
+            } else if lowered.contains("campaign") && !counts {
+                Some((1, column))
+            } else {
+                None
+            }
+        })
+        .max_by_key(|(sure, _)| *sure)
+}
+
 /// The sheet of the example workbooks that lists campaigns: one with a column that names the campaign and at least two
-/// more columns. Its columns, but the name's, are what the person picks from.
+/// more columns, and the most columns of what a campaign sends and gets. Its columns, but the name's, are what the
+/// person picks from. Round 30's question sent the person to the summary sheet of the CRM workbook, whose `Total
+/// Campaign` counts campaigns, and not to the sheet of the campaigns.
 fn campaign_sheet(files: &[ExampleFileInfo]) -> Option<(&str, &str, Vec<&str>)> {
-    files.iter().flat_map(|file| file.sheet_columns.iter().map(move |sheet| (file, sheet))).find_map(|(file, sheet)| {
-        let name = sheet.columns.iter().find(|column| {
-            let lowered = column.to_lowercase();
-            lowered == "name" || lowered.contains("campaign") || lowered == "nama"
-        })?;
-        let others: Vec<&str> =
-            sheet.columns.iter().filter(|column| *column != name && !column.is_empty()).map(String::as_str).collect();
-        (others.len() >= 2).then_some((file.name.as_str(), sheet.sheet.as_str(), others))
-    })
+    files
+        .iter()
+        .flat_map(|file| file.sheet_columns.iter().map(move |sheet| (file, sheet)))
+        .filter_map(|(file, sheet)| {
+            let (sure, name) = name_column(&sheet.columns)?;
+            let others: Vec<&str> = sheet
+                .columns
+                .iter()
+                .filter(|column| *column != name && !column.is_empty())
+                .map(String::as_str)
+                .collect();
+            let figures = others
+                .iter()
+                .filter(|column| CAMPAIGN_FIGURES.iter().any(|word| column.to_lowercase().contains(word)))
+                .count();
+            (others.len() >= 2).then_some(((sure, figures), (file.name.as_str(), sheet.sheet.as_str(), others)))
+        })
+        .max_by_key(|(rank, _)| *rank)
+        .map(|(_, found)| found)
 }
 
 /// Whether the draft has the step that gives the campaigns of each country.

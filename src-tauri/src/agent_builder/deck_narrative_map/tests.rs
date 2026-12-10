@@ -144,3 +144,46 @@ fn the_sentence_of_each_countrys_table_slide_is_filled_from_its_entry() {
     assert_eq!(rule["shapes"][0]["find"]["starts_with"], "CRM converted");
     assert_eq!(rule["shapes"][0]["text"], "{{status}}");
 }
+
+/// Round 30: the app's rule and the model's wrote the `Overall performance:` paragraph of every country, and the plugin
+/// flagged 62 `shape_missing` and `paragraph_missing`.
+#[test]
+fn a_paragraph_the_rule_of_the_app_writes_is_not_written_again_by_the_model() {
+    let app = map_of(&family_of(&aurora()).unwrap(), "narrative");
+    let model = json!({
+        "version": 1,
+        "slides": [{
+            "name": "narrative of each country",
+            "for_each": "narrative",
+            "match": { "title": "Concept Level - Aurora Run {{code}}: CRM Contributions" },
+            "shapes": [{
+                "find": { "contains": "Overall performance:" },
+                "paragraphs": [
+                    { "section": "Overall performance:", "text": "{{overall}}" },
+                    { "section": "Campaign performance:", "text": "{{campaign}}" },
+                    { "section": "Segment performance:", "text": "{{segment}}" }
+                ]
+            }]
+        }]
+    });
+    let merged = merge_maps(&app, &model);
+    let slides = merged["slides"].as_array().unwrap();
+    let sections: Vec<String> = slides
+        .iter()
+        .flat_map(|slide| slide["shapes"].as_array().cloned().unwrap_or_default())
+        .flat_map(|shape| shape["paragraphs"].as_array().cloned().unwrap_or_default())
+        .map(|paragraph| paragraph["section"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(sections.iter().filter(|section| *section == "Overall performance:").count(), 1, "{sections:?}");
+    assert!(
+        sections.contains(&"Campaign performance:".to_owned()) && sections.contains(&"Segment performance:".to_owned())
+    );
+    // The app's is the one that stays.
+    assert_eq!(merged["slides"][0]["shapes"][0]["paragraphs"][0]["text"], "{{status}}");
+    // A model rule that only repeated the app's goes.
+    let only_repeat = json!({ "version": 1, "slides": [{
+        "for_each": "narrative", "match": { "title": "Concept Level - Aurora Run {{code}}: CRM Contributions" },
+        "shapes": [{ "find": { "contains": "Overall performance:" }, "paragraphs": [{ "section": "Overall performance:", "text": "{{overall}}" }] }]
+    }]});
+    assert_eq!(merge_maps(&app, &only_repeat)["slides"].as_array().unwrap().len(), 1);
+}

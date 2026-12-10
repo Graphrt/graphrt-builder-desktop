@@ -98,3 +98,32 @@ fn a_document_with_no_report_step_is_left_alone() {
     let plain = "graph:\n  nodes:\n    - { id: a, type: start }\n    - id: b\n      type: llm\n      prompt_template: [{ role: user, text: hi }]\n";
     assert_eq!(add_report_text_rules(plain.to_owned(), &files(), Language::English), plain);
 }
+
+/// Round 30: "CRM sales of USD 0" in the slide of a market whose rate was not filled in.
+#[test]
+fn a_sales_figure_of_zero_is_asked_again_and_the_instruction_says_an_empty_figure_is_left_out() {
+    let mended = add_report_text_rules(P2.to_owned(), &files(), Language::English);
+    let write = step(&mended, &narrative_id(P2));
+    let rule = write["revise"]["checks"]["forbid"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "zero_money")
+        .expect("zero money is checked");
+    let pattern = regex::Regex::new(rule["pattern"].as_str().unwrap()).unwrap();
+    for zero in [
+        "Indonesia achieved 461 CRM customers with CRM sales of USD 0 and a share of 17.73%.",
+        "sales of USD 0.",
+        "sales were Rp 0, down",
+        "sales of $0.00 this month",
+        "USD0",
+    ] {
+        assert!(pattern.is_match(zero), "{zero}");
+    }
+    for fine in ["sales of USD 45,043", "sales of USD 0.5 million", "USD 10", "USD 1,0", "a 0 USD plan", "ROAS 0.95x"] {
+        assert!(!pattern.is_match(fine), "{fine}");
+    }
+    let system = write["prompt_template"][0]["text"].as_str().unwrap();
+    assert!(system.contains("EMPTY FIGURES") && system.contains("never written as 0"), "{system}");
+    assert!(add_report_text_rules(P2.to_owned(), &files(), Language::Indonesian).contains("ANGKA KOSONG"));
+}
