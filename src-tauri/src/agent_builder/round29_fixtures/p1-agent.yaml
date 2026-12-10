@@ -1,0 +1,784 @@
+version: "1"
+name: aurora-run-monthly-crm-report
+description: >-
+  Report CRM bulanan Aurora Run untuk lima negara, angka dicek dulu, narasi
+  Inggris, disetujui sebelum deck dibuat.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Bulan report (YYYY-MM)
+    - variable: countries
+      type: text-input
+      required: false
+      default: ID,PH,MY,SG,VN
+      label: Kode negara (pisahkan dengan koma)
+    - variable: dfs
+      type: text-input
+      required: true
+      label: Nilai kolom DF yang dihitung (pisahkan dengan koma)
+    - variable: brand_name
+      type: text-input
+      required: true
+      default: Aurora Run
+      label: Nilai kolom brand yang dihitung
+    - variable: detail
+      type: file
+      required: true
+      label: Ringkasan CRM per negara (Excel)
+    - variable: segment
+      type: file
+      required: true
+      label: Performa segmen dan campaign (Excel)
+    - variable: transactions
+      type: file
+      required: true
+      label: Export transaksi mentah (CSV)
+    - variable: sku
+      type: file
+      required: true
+      label: Transaksi per SKU (Parquet)
+    - variable: last_deck
+      type: file
+      required: true
+      label: Deck bulan lalu (PowerPoint)
+  - id: crm
+    type: excel-csv.extract_blocks
+    title: Baca tab ringkasan CRM
+    input: uploads/{{#start.detail#}}
+    sheet: summary not welcom
+    name_from: first_value
+    digest: true
+  - id: new_existing
+    type: excel-csv.extract_blocks
+    title: Baca tab New Vs Existing
+    input: uploads/{{#start.detail#}}
+    sheet: New Vs Existing
+    name_from: first_value
+    digest: true
+  - id: uplift
+    type: excel-csv.extract_blocks
+    title: Baca tab Uplift
+    input: uploads/{{#start.detail#}}
+    sheet: Uplift
+    name_from: first_value
+    digest: true
+  - id: read_segments
+    type: excel-csv.read
+    title: Baca sheet Segment Summary Collab
+    input: uploads/{{#start.segment#}}
+    sheet: Segment Summary Collab
+    header_row: 1
+    max_rows: 1000
+  - id: read_campaigns
+    type: excel-csv.read
+    title: Baca sheet Uplift Summary
+    input: uploads/{{#start.segment#}}
+    sheet: Uplift Summary
+    header_row: 1
+    max_rows: 200
+  - id: numbers
+    type: duckdb.query
+    title: Hitung angka per negara, segmen dan campaign
+    tables:
+      transactions:
+        path: uploads/{{#start.transactions#}}
+        hash_columns:
+        - customer_email
+        - increment_id
+        drop_columns:
+        - customer_firstname
+        - customer_lastname
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+        keep_columns:
+        - ordertime
+        - customer_email
+        - increment_id
+        - GMV
+        - campaign
+        - type
+        - DF
+        - Country
+        - Email_delivered
+        - Automation_wa
+        - Automation_email
+        - WA_camp_delivered
+        - brand
+        - CRM
+      sku:
+        path: uploads/{{#start.sku#}}
+        drop_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        keep_columns:
+        - ordertime
+        - GMV
+        - campaign
+        - type
+        - DF
+        - Country
+        - Email_delivered
+        - Automation_wa
+        - Automation_email
+        - WA_camp_delivered
+        - brand
+        - CRM
+        - gmv_sku
+        - qty_sku
+        - brand_name
+        - sku_name
+      segments:
+        rows: "{{#read_segments.data.rows#}}"
+      campaigns:
+        rows: "{{#read_campaigns.data.rows#}}"
+      markets:
+        path: config/markets.csv
+    params:
+      month: "{{#start.month#}}"
+      countries: "{{#start.countries#}}"
+      dfs: "{{#start.dfs#}}"
+      brand_name: "{{#start.brand_name#}}"
+    queries:
+    - name: trx
+      sql: >-
+        SELECT upper(trim(Country)) AS code, customer_email, increment_id, GMV, CRM,
+        Email_delivered, Automation_email, WA_camp_delivered, Automation_wa,
+        strftime(CAST(ordertime AS DATE), '%Y-%m') AS ym FROM transactions WHERE brand = $brand_name
+        AND DF IN (SELECT trim(x) FROM unnest(string_split($dfs, ',')) t(x)) AND
+        upper(trim(Country)) IN (SELECT upper(trim(x)) FROM unnest(string_split($countries, ','))
+        t(x)) AND strftime(CAST(ordertime AS DATE), '%Y-%m') IN ($month,
+        strftime(CAST($month || '-01' AS DATE) - INTERVAL 1 MONTH, '%Y-%m'))
+    - name: per_country
+      sql: >-
+        SELECT t.code, count(DISTINCT t.customer_email) FILTER (WHERE t.ym = $month) AS
+        customers, count(DISTINCT t.increment_id) FILTER (WHERE t.ym = $month) AS
+        orders, round(sum(t.GMV) FILTER (WHERE t.ym = $month), 2) AS gmv_local,
+        any_value(m.currency) AS currency, round(sum(t.GMV) FILTER (WHERE t.ym = $month) *
+        any_value(TRY_CAST(m.rate_to_usd AS DOUBLE)), 2) AS gmv_usd, count(DISTINCT t.customer_email)
+        FILTER (WHERE t.ym = $month AND t.CRM) AS crm_customers, count(DISTINCT
+        t.customer_email) FILTER (WHERE t.ym = $month AND (t.Email_delivered OR
+        t.Automation_email)) AS email_customers, count(DISTINCT t.customer_email) FILTER (WHERE t.ym =
+        $month AND (t.WA_camp_delivered OR t.Automation_wa)) AS wa_customers,
+        round(sum(t.GMV) FILTER (WHERE t.ym = $month AND t.CRM), 2) AS crm_gmv_local, round(sum(t.GMV)
+        FILTER (WHERE t.ym <> $month), 2) AS gmv_local_previous, round((sum(t.GMV) FILTER
+        (WHERE t.ym = $month) - sum(t.GMV) FILTER (WHERE t.ym <> $month)) /
+        nullif(sum(t.GMV) FILTER (WHERE t.ym <> $month), 0), 4) AS gmv_change FROM trx t LEFT JOIN
+        markets m ON upper(trim(m.country)) = t.code GROUP BY t.code
+    - name: top_sku
+      sql: >-
+        SELECT upper(trim(Country)) AS code, sku_name, sum(qty_sku) AS units,
+        round(sum(gmv_sku), 2) AS gmv_sku_local FROM sku WHERE brand = $brand_name AND DF IN
+        (SELECT trim(x) FROM unnest(string_split($dfs, ',')) t(x)) AND upper(trim(Country)) IN
+        (SELECT upper(trim(x)) FROM unnest(string_split($countries, ',')) t(x)) AND
+        strftime(TRY_CAST(ordertime AS DATE), '%Y-%m') = $month GROUP BY 1, 2
+    - name: per_segment
+      sql: >-
+        SELECT "DF Segment" AS df_segment, "Segment" AS segment, sum(TRY_CAST("Unique
+        Recipient" AS DOUBLE)) AS recipients, sum(TRY_CAST("Unique Open" AS DOUBLE)) AS
+        opens, sum(TRY_CAST("Unique Click" AS DOUBLE)) AS clicks, sum(TRY_CAST("TRX
+        Delivery" AS DOUBLE)) AS trx, sum(TRY_CAST("New Customers" AS DOUBLE)) AS new_customers,
+        sum(TRY_CAST("Existing Customers" AS DOUBLE)) AS existing_customers,
+        round(sum(TRY_CAST("TRX Delivery" AS DOUBLE)) / nullif(sum(TRY_CAST("Unique Recipient" AS
+        DOUBLE)), 0), 4) AS conversion_rate FROM segments GROUP BY 1, 2
+    - name: per_campaign
+      sql: >-
+        SELECT "Campaign" AS campaign, "Type" AS type, TRY_CAST("Total TRX" AS DOUBLE)
+        AS trx, TRY_CAST("Total Unique Customer" AS DOUBLE) AS customers, TRY_CAST("Total
+        GMV" AS DOUBLE) AS gmv_sheet_usd, TRY_CAST(avg_open AS DOUBLE) AS open_rate,
+        TRY_CAST(avg_ctr AS DOUBLE) AS ctr, TRY_CAST("Total Recipients" AS DOUBLE) AS
+        recipients, TRY_CAST("total control" AS DOUBLE) AS control_size FROM campaigns
+    sql: |-
+      SELECT {'month': $month, 'countries': coalesce((SELECT list({'code': p.code, 'customers': p.customers, 'orders': p.orders,
+        'currency': p.currency, 'gmv_local': p.gmv_local, 'gmv_usd': p.gmv_usd, 'crm_customers': p.crm_customers,
+        'email_customers': p.email_customers, 'wa_customers': p.wa_customers, 'crm_gmv_local': p.crm_gmv_local,
+        'gmv_local_previous': p.gmv_local_previous, 'gmv_change': p.gmv_change,
+        'top_sku': coalesce((SELECT list({'sku_name': s.sku_name, 'units': s.units, 'gmv_sku_local': s.gmv_sku_local} ORDER BY s.units DESC)[1:5] FROM top_sku s WHERE s.code = p.code), [])}
+        ORDER BY p.code) FROM per_country p), []),
+      'segments': coalesce((SELECT list({'df_segment': g.df_segment, 'segment': g.segment, 'recipients': g.recipients,
+        'opens': g.opens, 'clicks': g.clicks, 'trx': g.trx, 'new_customers': g.new_customers,
+        'existing_customers': g.existing_customers, 'conversion_rate': g.conversion_rate} ORDER BY g.trx DESC) FROM per_segment g), []),
+      'campaigns': coalesce((SELECT list({'campaign': c.campaign, 'type': c.type, 'trx': c.trx, 'customers': c.customers,
+        'gmv_sheet_usd': c.gmv_sheet_usd, 'open_rate': c.open_rate, 'ctr': c.ctr, 'recipients': c.recipients,
+        'control_size': c.control_size} ORDER BY c.gmv_sheet_usd DESC) FROM per_campaign c), [])} AS facts
+  - id: match_sources
+    type: code
+    title: Cocokkan Email + WA dengan total CRM
+    code_language: javascript
+    variables:
+    - variable: blocks
+      value_selector:
+      - crm
+      - data
+      - facts
+    - variable: facts
+      value_selector:
+      - numbers
+      - data
+      - value
+    code: |
+      function main({ blocks, facts }) {
+        const num = (v) => (typeof v === "number" ? v : Number(String(v ?? "").replace(/[^0-9.-]/g, "")));
+        const checks = ((facts && facts.countries) || []).map((c) => {
+          const block = (blocks || []).find((b) => String(b.name || "").toLowerCase().endsWith("." + c.code.toLowerCase()));
+          const row = (label) => block && (block.rows || []).find((r) => String(Object.values(r)[0] ?? "").trim().toLowerCase() === label);
+          const email = row("email") ? num(row("email")["Total Converted"]) : null;
+          const wa = row("wa") ? num(row("wa")["Total Converted"]) : null;
+          return {
+            code: c.code,
+            found_in_summary: Boolean(block),
+            summary_email_plus_wa: email === null || wa === null ? null : email + wa,
+            transactions_crm_customers: c.crm_customers,
+          };
+        });
+        return { checks };
+      }
+    outputs:
+      checks:
+        type: any
+  - id: no_personal_data
+    type: text-check
+    title: Pastikan tidak ada email atau nomor HP di angka
+    text:
+    - numbers
+    - data
+    - value
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: crm_check
+    type: text-check
+    title: Pastikan tab ringkasan CRM bersih dari email dan HP
+    text:
+    - crm
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: new_existing_check
+    type: text-check
+    title: Pastikan tab New Vs Existing bersih dari email dan HP
+    text:
+    - new_existing
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: uplift_check
+    type: text-check
+    title: Pastikan tab Uplift bersih dari email dan HP
+    text:
+    - uplift
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: must_have_data
+    type: rule-check
+    title: Hentikan kalau data negara kosong
+    values:
+      facts:
+      - numbers
+      - data
+      - value
+    rules:
+    - id: no_countries
+      when: facts.countries | length == 0
+      severity: error
+      message: "Tidak ada transaksi Aurora Run untuk bulan ini: cek bulan dan file CSV."
+    - id: missing_countries
+      when: facts.countries | length < 5
+      severity: error
+      message: "Hanya {{ facts.countries | length }} dari 5 negara punya transaksi: export ulang negara yang hilang."
+    on_fail: error
+  - id: data_checks
+    type: rule-check
+    title: Cek angka per negara
+    values:
+      facts:
+      - numbers
+      - data
+      - value
+      sources:
+      - match_sources
+      - checks
+    rules:
+    - id: crm_total_mismatch
+      for_each: sources
+      when: >-
+        item.summary_email_plus_wa is number and item.summary_email_plus_wa !=
+        item.transactions_crm_customers
+      severity: warning
+      section: "{{ item.code }}"
+      message: "{{ item.code }}: Email + WA di ringkasan CRM ({{ item.summary_email_plus_wa }}) tidak sama dengan pelanggan CRM di transaksi ({{ item.transactions_crm_customers }})."
+    - id: missing_summary_block
+      for_each: sources
+      when: not item.found_in_summary or item.summary_email_plus_wa is none
+      severity: warning
+      section: "{{ item.code }}"
+      message: "{{ item.code }}: baris Email atau WA tidak ada di tab summary not welcom, export ulang negara itu."
+    - id: no_rate
+      for_each: facts.countries
+      when: item.gmv_usd is none
+      severity: warning
+      section: "{{ item.code }}"
+      message: "{{ item.code }}: belum ada kurs di config/markets.csv, GMV USD tidak dihitung."
+    - id: extreme_change
+      for_each: facts.countries
+      when: item.gmv_change is number and (item.gmv_change > 0.5 or item.gmv_change < -0.5)
+      severity: warning
+      section: "{{ item.code }}"
+      message: "{{ item.code }}: GMV berubah {{ (item.gmv_change * 100) | round(1) }}% dari bulan lalu, cek dulu sebelum disebut tren."
+    - id: no_previous
+      for_each: facts.countries
+      when: item.gmv_local_previous is none
+      severity: warning
+      section: "{{ item.code }}"
+      message: "{{ item.code }}: tidak ada data bulan lalu untuk dibandingkan."
+    - id: small_control
+      for_each: facts.campaigns
+      when: item.control_size is number and item.control_size < 30
+      severity: warning
+      section: "{{ item.campaign }}"
+      message: "{{ item.campaign }}: control group hanya {{ item.control_size }}, uplift tidak bisa dipercaya."
+    - id: no_sales
+      for_each: facts.campaigns
+      when: item.recipients is number and item.recipients > 0 and not item.gmv_sheet_usd
+      severity: warning
+      section: "{{ item.campaign }}"
+      message: "{{ item.campaign }}: ada penerima tapi tidak ada penjualan."
+    on_fail: output
+  - id: write
+    type: llm
+    title: Tulis narasi report
+    model:
+      provider: graphrt
+      name: graphrt-auto
+      completion_params:
+        temperature: 0.2
+    prompt_template:
+    - role: system
+      text: |-
+        You write the monthly CRM report of the brand Aurora Run in English. Short, confident sentences, every claim backed by a number. Use only numbers from the facts and the summary tabs below, never invent one. Write percentages as percentages (0.1773 is 17.73%), counts and amounts with thousand separators and every amount followed by its currency code. Say "up by" or "down by", never a minus sign after "by". No semicolons, no arrows. Write one entry in `countries` for each country of facts.countries, in its order, none left out, with its customers, orders, sales (gmv_local with its currency, gmv_usd), CRM customers, Email and WA customers and change from last month. Each entry has `overall`, `campaign`, `segment` and `sku` paragraphs. `facts.countries` has no segment or campaign column: use it only for the overall summary and the country's own numbers. Segment and campaign numbers (`facts.segments`, `facts.campaigns`, the summary tabs) have no country column: quote them in `segments`, in the campaign and segment paragraphs as figures of the whole brand, and never as a country's own number. Campaign sales (`gmv_sheet_usd`) are USD from the workbook. Write one entry in `segments` for each segment of facts.segments. Close every paragraph and entry with one concrete sentence of advice that names the flow, campaign or segment to act on. Title each country with the brand and the country in words. `summary` opens with the month and its main numbers. `items` has one object per country with `title` and `status` (its sentence with its numbers). Also fill `deck_title_month`, the month as "Month YYYY", `headline`, one sentence on the whole brand, and `campaign_note`, a sentence on the strongest campaign by gmv_sheet_usd with its numbers.
+
+        NUMBER FORMAT
+        Write every figure the way a person reads it in a report, never as it is stored in the data. A ratio in the facts is a percentage: 0.1773 is 17.73% and 0.19 is 19%, with the decimals the tables of the report show for that figure. A count or an amount has the thousand separator of English: 2,600 and 45,043, never 2600 or 45043.47, and an amount is followed by its currency code (USD 45,043) with the decimals of the report's tables. A change is words and a percentage: "up by 13%" or "down by 15%", never a bare 0.1295. Never copy a raw value from the facts (0.1773, 4225942346.2).
+    - role: user
+      text: |-
+        Month: {{#start.month#}}
+        Facts: {{#numbers.data.value#}}
+        CRM summary tab:
+        {{#crm.data.digest#}}
+        Countries in the CRM tab: {{#crm.data.names#}}
+        New vs Existing tab:
+        {{#new_existing.data.digest#}}
+        Uplift tab:
+        {{#uplift.data.digest#}}
+        Check flags: {{#data_checks.flags#}}
+        Segment Summary Collab tab:
+        {{#read_segments.data.rows#}}
+        Uplift Summary tab:
+        {{#read_campaigns.data.rows#}}
+
+        Give each entry a `code`: the deck's code for it (ID, PH, MY, SG, VN). Only the entry of a whole country gets one, exactly as written here; an entry about a segment, a total or a brand the deck has no slide for gets an empty `code`.
+
+        Put the entries for the segments of a country right after that country's entry, and name the country in each segment's title. The list of names can hold the blocks of another brand: write an entry only for a name that is a country of the facts, and count the countries from the facts, not from the list of names. Give each entry a title in words (the country or segment spelled out), never a code or a label copied from a sheet. Write the `status` of each entry in plain sentences a manager reads, writing each number as digits exactly as in the facts and naming what it counts in words (never a column name with an underscore), and end it with one sentence of concrete advice that rests on the facts only. The `summary` gives the main findings of the report with their numbers, never a list of the checks that were done.
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+          deck_title_month:
+            type: string
+          headline:
+            type: string
+          campaign_note:
+            type: string
+          countries:
+            type: array
+            items:
+              type: object
+              properties:
+                code:
+                  type: string
+                title:
+                  type: string
+                insight:
+                  type: string
+                overall:
+                  type: string
+                campaign:
+                  type: string
+                segment:
+                  type: string
+                sku:
+                  type: string
+              required:
+              - code
+              - title
+              - insight
+              - overall
+              - campaign
+              - segment
+              - sku
+          segments:
+            type: array
+            items:
+              type: object
+              properties:
+                segment:
+                  type: string
+                text:
+                  type: string
+              required:
+              - segment
+              - text
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+              required:
+              - title
+              - status
+        required:
+        - summary
+        - deck_title_month
+        - headline
+        - campaign_note
+        - countries
+        - segments
+        - items
+    grounding:
+      facts:
+      - - numbers
+        - data
+        - value
+      - - crm
+        - data
+        - facts
+      - - new_existing
+        - data
+        - facts
+      - - uplift
+        - data
+        - facts
+      - - read_segments
+        - data
+        - rows
+      - - read_campaigns
+        - data
+        - rows
+      check: numbers
+      numbers:
+        tolerance: rounding
+        ratios_as_percent: true
+      attribution:
+        entities:
+        - from:
+          - numbers
+          - data
+          - value
+          - countries
+          label: code
+        - from:
+          - numbers
+          - data
+          - value
+          - segments
+          label: segment
+        - from:
+          - numbers
+          - data
+          - value
+          - campaigns
+          label: campaign
+      on_fail: output
+    revise:
+      max_rounds: 2
+      checks:
+        forbid:
+        - name: semicolon
+          text: ;
+          replace: ". "
+          message: use a full stop instead of a semicolon
+        - name: double_minus
+          pattern: by -\d
+          message: write declined by 5%, not by -5%
+        - name: arrows
+          pattern: "[→←↑↓]"
+          message: no arrow characters
+        - name: raw_ratio
+          pattern: (?:^|[\s(])0[.,]\d{2,}(?:[\s),;:]|[.,](?:\s|$)|$)
+          message: >-
+            Write a ratio as a percentage with the decimals of the report tables (0.1773 is
+            17.73%), never as a decimal.
+        - name: raw_number
+          pattern: >-
+            (?:^|[\s(])(?:\d{5,}|(?:1[0-8]|2[1-9]|[3-9]\d)\d{2})(?:[.,]\d+)?(?:[\s),;:%]|[.,](?:\s|$)|$)
+          message: >-
+            Write a number of five digits or more with the thousand separator and an amount
+            with its currency code (2,600 and USD 45,043), never 2600 or 45043.47.
+    pii_guard: block
+  - id: write_not_empty
+    type: rule-check
+    title: Make sure the report text is not empty
+    values:
+      narrative:
+      - write
+      - structured_output
+    rules:
+    - id: no_entries
+      when: narrative.countries | length == 0
+      severity: error
+      message: "The report text has no entries: the model was not given the facts, or could not write from them. Nothing is saved."
+    - id: summary_too_short
+      when: narrative.summary | length < 40
+      severity: error
+      message: >-
+        The summary of the report text is empty or too short to say anything. Nothing
+        is saved.
+    on_fail: error
+  - id: approve
+    type: human-input
+    title: Minta persetujuan saya
+    prompt: |-
+      Report CRM {{#start.month#}} siap. Ringkasan: {{#write.structured_output.summary#}}
+
+      Per negara: {{#write.structured_output.items#}}
+
+      Temuan pengecekan angka: {{#data_checks.flags#}}
+      Angka yang tidak ada di data: {{#write.unsupported#}}
+
+      Buat deck dan simpan?
+    actions:
+    - id: approve
+      title: Setujui dan simpan
+      outcome: approve
+    - id: skip
+      title: Jangan simpan
+      outcome: reject
+  - id: fill_deck
+    type: pptx-template.fill
+    title: Isi deck bulan lalu
+    template: uploads/{{#start.last_deck#}}
+    values:
+      month: "{{#start.month#}}"
+      month_title: "{{#write.structured_output.deck_title_month#}}"
+      headline: "{{#write.structured_output.headline#}}"
+      campaign_note: "{{#write.structured_output.campaign_note#}}"
+      countries: "{{#write.structured_output.countries#}}"
+      items: "{{#write.structured_output.countries#}}"
+    map:
+      version: 1
+      slides:
+      - name: overall performance of each country
+        for_each: items
+        label: "{{title}}"
+        match:
+          title: "Concept Level - Aurora Run {{code}}: CRM Contributions"
+          contains: "Overall performance:"
+        required: false
+        shapes:
+        - find:
+            contains: "Overall performance:"
+          paragraphs:
+          - section: "Overall performance:"
+            text: "{{status}}"
+      - name: sentence of each country
+        for_each: items
+        label: "{{title}}"
+        match:
+          title: "Concept Level - Aurora Run {{code}}: CRM Contributions"
+          has_table: true
+        required: false
+        shapes:
+        - find:
+            starts_with: CRM converted
+          text: "{{status}}"
+      - name: the month on slide 1
+        match:
+          index: 1
+        required: false
+        shapes:
+        - find:
+            text: September 2026
+          text: "{{month}}"
+          optional: true
+    output_name: aurora-run-mbr-{{#start.month#}}.pptx
+    report_unchanged: true
+  - id: qc_report
+    type: text-compare.render_report
+    title: Write the QC report
+    report_title: QC report {{#start.month#}}
+    sections:
+    - heading: Checks run
+      items:
+      - no countries (error)
+      - missing countries (error)
+      - crm total mismatch (warning, for each entry)
+      - missing summary block (warning, for each entry)
+      - no rate (warning, for each entry)
+      - extreme change (warning, for each entry)
+      - no previous (warning, for each entry)
+      - small control (warning, for each entry)
+      - no sales (warning, for each entry)
+      - no entries (error)
+      - summary too short (error)
+    - heading: Flags of must have data
+      items: "{{#must_have_data.flags#}}"
+    - heading: Flags of data checks
+      items: "{{#data_checks.flags#}}"
+    - heading: Flags of write not empty
+      items: "{{#write_not_empty.flags#}}"
+    - heading: Numbers in the text that the facts do not hold
+      items: "{{#write.unsupported#}}"
+  - id: save_qc_report
+    type: local-files.write_file
+    title: Save the QC report
+    path: reports/qc-{{#start.month#}}.md
+    content: "{{#qc_report.data.markdown#}}"
+    overwrite: true
+    create_parents: true
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write
+      - structured_output
+      - summary
+    - variable: items
+      value_selector:
+      - write
+      - structured_output
+      - items
+    - variable: deck
+      value_selector:
+      - fill_deck
+      - data
+      - deck
+    - variable: deck_flags
+      value_selector:
+      - fill_deck
+      - data
+      - flags
+    - variable: qc_flags
+      value_selector:
+      - data_checks
+      - flags
+    - variable: unsupported_numbers
+      value_selector:
+      - write
+      - unsupported
+    - variable: qc_report_file
+      value_selector:
+      - save_qc_report
+      - data
+      - path
+  - id: end_skipped
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write
+      - structured_output
+      - summary
+    - variable: qc_flags
+      value_selector:
+      - data_checks
+      - flags
+  - id: read_segments_personal_data_check
+    type: text-check
+    title: Make sure no email or phone number is left
+    text:
+    - read_segments
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: read_campaigns_personal_data_check
+    type: text-check
+    title: Make sure no email or phone number is left
+    text:
+    - read_campaigns
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  edges:
+  - source: start
+    target: crm
+  - source: crm
+    target: new_existing
+  - source: new_existing
+    target: uplift
+  - source: uplift
+    target: read_segments
+  - source: read_segments
+    target: read_campaigns
+  - source: read_campaigns
+    target: numbers
+  - source: numbers
+    target: no_personal_data
+  - source: no_personal_data
+    target: crm_check
+  - source: crm_check
+    target: new_existing_check
+  - source: new_existing_check
+    target: uplift_check
+  - source: uplift_check
+    target: must_have_data
+  - source: must_have_data
+    target: match_sources
+  - source: match_sources
+    target: data_checks
+  - source: data_checks
+    target: write
+  - source: write_not_empty
+    target: approve
+  - source: approve
+    target: fill_deck
+    handle: approve
+  - source: approve
+    target: end_skipped
+    handle: skip
+  - source: fill_deck
+    target: qc_report
+  - source: read_segments_personal_data_check
+    target: write
+  - source: read_campaigns_personal_data_check
+    target: write
+  - source: read_segments
+    target: read_segments_personal_data_check
+  - source: read_campaigns
+    target: read_campaigns_personal_data_check
+  - source: write
+    target: write_not_empty
+  - source: qc_report
+    target: save_qc_report
+  - source: save_qc_report
+    target: end

@@ -441,3 +441,135 @@ graph:
     assert_eq!(calls, 3, "the answer and two revisions");
     assert!(done.outputs["text"].as_str().unwrap_or_default().contains("17.73%"), "{}", done.outputs);
 }
+
+/// Round 29's p1 and p2 as the build kept them. p1's run stopped at its narrative step ("node timed out after 120000
+/// ms": the step is asked again for raw figures and its limit was one call's); p2's ran to the deck.
+const P1_ROUND29: &str = include_str!("../round29_fixtures/p1-agent.yaml");
+const P2_ROUND29: &str = include_str!("../round29_fixtures/p2-agent.yaml");
+
+/// `value` with each property its `schema` requires and it lacks, in objects and in the objects of lists.
+fn fill_required(value: &mut serde_json::Value, schema: &serde_json::Value) {
+    match schema["type"].as_str() {
+        Some("object") => {
+            let Some(fields) = value.as_object_mut() else { return };
+            for name in schema["required"].as_array().into_iter().flatten().filter_map(|name| name.as_str()) {
+                if !fields.contains_key(name) {
+                    let sub = &schema["properties"][name];
+                    fields.insert(
+                        name.to_owned(),
+                        match sub["type"].as_str() {
+                            Some("number") | Some("integer") => serde_json::json!(0),
+                            Some("array") => serde_json::json!([]),
+                            Some("boolean") => serde_json::json!(false),
+                            Some("object") => serde_json::json!({}),
+                            _ => serde_json::json!("October 2026"),
+                        },
+                    );
+                }
+            }
+            for (name, sub) in schema["properties"].as_object().into_iter().flatten() {
+                if let Some(inner) = fields.get_mut(name) {
+                    fill_required(inner, sub);
+                }
+            }
+        }
+        Some("array") => {
+            for item in value.as_array_mut().into_iter().flatten() {
+                fill_required(item, &schema["items"]);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Runs `document` (as built) to the deck with a scripted narrative that first writes raw figures. Returns the outcome,
+/// the number of model calls and the texts of slides 1 to 8 of the deck.
+async fn run_to_the_deck(
+    rig: &crate::plugins::tests::Fixture,
+    data: &std::path::Path,
+    document: &str,
+    inputs: impl Fn(&mut serde_json::Value),
+) -> (super::report::Outcome, usize, Vec<String>) {
+    let document =
+        super::super::number_format::add_number_format(document.to_owned(), super::super::language::Language::English);
+    let codes = ["ID", "PH", "MY", "SG", "VN"];
+    // The properties the step's schema requires that the scripted entries do not have (the app adds some: the month of
+    // the title slide, an insight for each country) are filled with a text of the right type.
+    let parsed: serde_json::Value = serde_saphyr::from_str(&document).unwrap();
+    let schema = parsed["graph"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["id"] == "write")
+        .and_then(|node| node.pointer("/structured_output/schema"))
+        .cloned()
+        .unwrap_or_default();
+    let complete = |raw: bool| {
+        let mut answer: serde_json::Value = serde_json::from_str(&narrative(&codes, raw)).unwrap();
+        fill_required(&mut answer, &schema);
+        answer.to_string()
+    };
+    let model = Arc::new(MockModel::new(vec![
+        MockModel::text(&complete(true)),
+        MockModel::text(&complete(false)),
+        MockModel::text(&complete(false)),
+    ]));
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let credentials = Arc::new(CredentialStore::in_memory());
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, "sk-test").unwrap();
+    let agent = db
+        .create_agent(crate::storage::models::NewAgent {
+            name: "round 29".into(),
+            kind: AgentKind::Task,
+            description: String::new(),
+            flow_yaml: for_the_rig(&document),
+        })
+        .unwrap();
+    let rates =
+        "country,currency,rate_to_usd\nID,IDR,0.000061\nPH,PHP,0.017\nMY,MYR,0.21\nSG,SGD,0.75\nVN,VND,0.00004\n";
+    crate::projects::built::save_markets(&db, &agent.id, rates).unwrap();
+    let app_data = tempfile::tempdir().unwrap();
+    crate::projects::built::attach(&db, app_data.path(), &agent).unwrap();
+    let files = tempfile::tempdir().unwrap();
+    let runs = RunManager::new(db.clone(), credentials, Arc::new(Quiet))
+        .with_model_registry_source(Arc::new(Scripted(model.clone())))
+        .with_agent_files(Arc::new(AgentFiles::new(files.path())));
+    let mut filled = report_inputs(&agent.flow_yaml, data);
+    inputs(&mut filled);
+    let out = tempfile::tempdir().unwrap();
+    let (_, outcome) = run_report(&db, &runs, &rig.service, &agent, filled, data, out.path()).await.unwrap();
+    let calls = model.requests().len();
+    let texts = match outcome.outputs["deck"].as_str() {
+        Some(deck) if deck.ends_with(".pptx") => (1..=8).flat_map(|slide| slide_texts(deck, slide)).collect(),
+        _ => Vec::new(),
+    };
+    (outcome, calls, texts)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_round_29_agents_are_given_the_time_of_every_round_and_run_to_a_deck_with_formatted_figures() {
+    // The plugins published for the run are the process's: one test at a time holds them.
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let Some((rig, data)) = rig().await else { return };
+    // p1 as built: the narrative step has the checks and one call's time; the next change of the agent mends that.
+    let before: serde_json::Value = serde_saphyr::from_str(P1_ROUND29).unwrap();
+    let write = before["graph"]["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "write").unwrap();
+    assert!(write["timeout_ms"].is_null() && write["revise"]["max_rounds"] == 2, "the document of the round");
+    let mended = super::super::number_format::add_number_format(
+        P1_ROUND29.to_owned(),
+        super::super::language::Language::English,
+    );
+    let after: serde_json::Value = serde_saphyr::from_str(&mended).unwrap();
+    let write = after["graph"]["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "write").unwrap();
+    assert_eq!(write["timeout_ms"], 360_000);
+
+    for (name, document) in [("p1", P1_ROUND29), ("p2", P2_ROUND29)] {
+        let (outcome, calls, texts) = run_to_the_deck(&rig, &data, document, |_| {}).await;
+        eprintln!("R29-{name}-RUN {} {:?} model calls {calls}", outcome.status, outcome.error);
+        assert_eq!(outcome.status, "succeeded", "{name}: {:?} {:?}", outcome.error, outcome.questions);
+        assert!(calls >= 2, "{name}: the raw figures were sent back");
+        assert!(texts.iter().any(|text| text.contains("17.73%")), "{name}: {texts:?}");
+        assert!(!texts.iter().any(|text| text.contains("0.1773")), "{name}: no raw figure");
+    }
+    crate::plugins::active::publish(None);
+}
