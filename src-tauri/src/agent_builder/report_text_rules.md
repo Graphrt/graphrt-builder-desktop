@@ -12,6 +12,14 @@ The `status` of each entry is the sentence under the table of the market's slide
 ## status id
 `status` tiap entri adalah kalimat di bawah tabel slide pasar itu: satu kalimat, paling banyak {words} kata (sekitar {chars} karakter), hanya angka yang penting. Paragraf yang lebih panjang masuk ke bidang lain.
 
+## empty en
+EMPTY FIGURES
+A figure that is empty (null) or missing in the facts is left out of the sentence: it is never written as 0, and the sentence does not say that it is missing. Say what the facts do hold; when a market has no sales in USD because its rate is not filled in, write its customers and leave the sales out.
+
+## empty id
+ANGKA KOSONG
+Angka yang kosong (null) atau tidak ada di fakta dihilangkan dari kalimat: tidak pernah ditulis 0, dan kalimat tidak menyebut bahwa angka itu tidak ada. Tulis apa yang ada di fakta; bila sebuah pasar tidak punya penjualan dalam USD karena kurs belum diisi, tulis pelanggannya dan hilangkan penjualannya.
+
 ## phrases
 facts list
 list of facts

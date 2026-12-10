@@ -129,6 +129,91 @@ fn code_sentence(codes: &[String], language: Language) -> String {
     }
 }
 
+/// `slides` without a paragraph (`section`, `starts_with` or `index` of a box that `find` names, on slides with the same
+/// title and list) that an earlier rule writes already: the rule of the app is first, so it is the one that stays. Round
+/// 30's deck had the `Overall performance:` paragraph written twice (the app's and the model's) and the plugin flagged
+/// `shape_missing` for each country: the second rule looks for a label that the first has replaced. A rule left with no
+/// shape and no table goes.
+fn without_repeated_paragraphs(slides: Vec<Json>) -> Vec<Json> {
+    let mut written: Vec<(String, String, String)> = Vec::new();
+    let mut kept: Vec<Json> = Vec::with_capacity(slides.len());
+    for mut slide in slides {
+        let place = format!(
+            "{}|{}",
+            slide.pointer("/match/title").map(Json::to_string).unwrap_or_default(),
+            slide.get("for_each").map(Json::to_string).unwrap_or_default()
+        );
+        let had_shapes = slide.get("shapes").and_then(Json::as_array).is_some_and(|shapes| !shapes.is_empty());
+        // A rule over the slides of one title (a title that the slide of the table and the slide of the paragraphs share)
+        // reaches both: the box of the paragraphs is missing on the slide of the table, and that is not a flag.
+        let broad = slide.get("for_each").is_some()
+            && slide.get("match").is_some_and(|found| {
+                found.get("title").is_some()
+                    && ["contains", "has_table", "index", "lacks"].iter().all(|key| found.get(*key).is_none())
+            });
+        if broad {
+            if let Some(shapes) = slide.get_mut("shapes").and_then(Json::as_array_mut) {
+                for shape in shapes.iter_mut().filter(|shape| shape.get("required").is_none()) {
+                    shape["required"] = json!(false);
+                }
+            }
+        }
+        if let Some(shapes) = slide.get_mut("shapes").and_then(Json::as_array_mut) {
+            for shape in shapes.iter_mut() {
+                let find = shape.get("find").map(Json::to_string).unwrap_or_default();
+                let Some(paragraphs) = shape.get_mut("paragraphs").and_then(Json::as_array_mut) else { continue };
+                paragraphs.retain(|paragraph| {
+                    let which = ["section", "starts_with", "index"]
+                        .iter()
+                        .find_map(|key| paragraph.get(*key).map(|value| format!("{key}={value}")));
+                    let Some(which) = which else { return true };
+                    let key = (place.clone(), find.clone(), which);
+                    if written.contains(&key) {
+                        false
+                    } else {
+                        written.push(key);
+                        true
+                    }
+                });
+            }
+            shapes.retain(|shape| {
+                shape.get("paragraphs").and_then(Json::as_array).is_none_or(|paragraphs| !paragraphs.is_empty())
+            });
+        }
+        let has_shapes = slide.get("shapes").and_then(Json::as_array).is_some_and(|shapes| !shapes.is_empty());
+        let has_tables = slide.get("tables").and_then(Json::as_array).is_some_and(|tables| !tables.is_empty());
+        // A rule whose only shapes were repeats is dropped; a rule that never had shapes (a table rule) stays.
+        if had_shapes && !has_shapes && !has_tables {
+            continue;
+        }
+        kept.push(slide);
+    }
+    kept
+}
+
+/// `flow_yaml` with no paragraph written twice in the map of a fill step (see [`without_repeated_paragraphs`]); the
+/// document as it is when none is. Applied to the whole map after every rule is in, also for an agent built before.
+pub(super) fn drop_repeated_paragraphs(flow_yaml: String) -> String {
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let Some(nodes) = document.get_mut("graph").and_then(|graph| graph.get_mut("nodes")).and_then(Json::as_array_mut)
+    else {
+        return flow_yaml;
+    };
+    let mut changed = false;
+    for step in nodes.iter_mut().filter(|node| node.get("type").and_then(Json::as_str) == Some(FILL)) {
+        let Some(slides) = step.pointer("/map/slides").and_then(Json::as_array).cloned() else { continue };
+        let deduped = without_repeated_paragraphs(slides.clone());
+        if deduped != slides {
+            step["map"]["slides"] = Json::Array(deduped);
+            changed = true;
+        }
+    }
+    if !changed {
+        return flow_yaml;
+    }
+    serde_saphyr::to_string(&Json::Object(document)).unwrap_or(flow_yaml)
+}
+
 /// The map of the app and the map of the model for one deck, as one map: every rule of the app, then every rule of the
 /// model; where both write the same box or table (the same `find` on slides with the same `match`) the model's rule is
 /// the one that stays. A slide only one of them has is kept as it is. Round 20's model wrote one rule for one paragraph
@@ -154,7 +239,7 @@ pub(super) fn merge_maps(app: &Json, model: &Json) -> Json {
             slides[at][field] = Json::Array(ours);
         }
     }
-    json!({ "version": 1, "slides": slides })
+    json!({ "version": 1, "slides": without_repeated_paragraphs(slides) })
 }
 
 /// The value of the fill step that holds the month of the report (`{{#start.month#}}`): the one whose input is named

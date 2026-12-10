@@ -107,15 +107,24 @@ fn slide_texts(deck: &str, slide: u32) -> Vec<String> {
     use std::io::Read;
     let mut zip = zip::ZipArchive::new(std::fs::File::open(deck).unwrap()).unwrap();
     let mut xml = String::new();
-    zip.by_name(&format!("ppt/slides/slide{slide}.xml")).unwrap().read_to_string(&mut xml).unwrap();
+    let Ok(mut part) = zip.by_name(&format!("ppt/slides/slide{slide}.xml")) else { return Vec::new() };
+    part.read_to_string(&mut xml).unwrap();
     xml.split("<a:t>").skip(1).filter_map(|part| part.split("</a:t>").next()).map(str::to_owned).collect()
 }
 
 /// What the narrative step answers: first the raw figures the facts hold, then, when it is asked again, the same
 /// entries as a report writes them. `codes` is the deck's code of each country.
 fn narrative(codes: &[&str], raw: bool) -> String {
+    narrative_of(codes, Some(raw))
+}
+
+/// [`narrative`], or with no figure in the entries (`None`) for an agent whose number check names the owner of each figure.
+fn narrative_of(codes: &[&str], raw: Option<bool>) -> String {
+    let raw_figures = raw.unwrap_or(false);
     let entry = |code: &&str| {
-        let status = if raw {
+        let status = if raw.is_none() {
+            format!("{code} had a steady month for its CRM channels.")
+        } else if raw_figures {
             format!("{code} has 2600 customers and 2987 orders with GMV local 4225942346.2. CRM customer share 0.1773 and CRM sales share 0.1705. CRM sales change is down 0.1515.")
         } else {
             format!("{code} has 2,600 customers and 2,987 orders with sales of IDR 4,225,942,346. CRM customer share is 17.73% and CRM sales share 17.05%. CRM sales are down by 15%.")
@@ -125,10 +134,12 @@ fn narrative(codes: &[&str], raw: bool) -> String {
     };
     let items: Vec<serde_json::Value> = codes.iter().map(entry).collect();
     serde_json::json!({
-        "summary": if raw { "CRM customer share 0.1773 in October 2026 across the five markets." } else { "CRM customer share is 17.73% in October 2026 across the five markets." },
+        "summary": if raw_figures { "CRM customer share 0.1773 in October 2026 across the five markets." } else if raw.is_none() { "The CRM channels of October 2026 across the five markets." } else { "CRM customer share is 17.73% in October 2026 across the five markets." },
         "items": items,
         "countries": items,
         "segments": [{ "df_segment": "All", "segment": "All", "text": "Customers are steady." }],
+        "summary_lines": codes.iter().map(|code| format!("Aurora Run {code}: CRM customers held steady.")).collect::<Vec<_>>().join("\n"),
+        "closing_advice": "Shift budget to the campaigns with the best conversion and refresh the weakest one.",
     })
     .to_string()
 }
@@ -490,6 +501,17 @@ async fn run_to_the_deck(
     document: &str,
     inputs: impl Fn(&mut serde_json::Value),
 ) -> (super::report::Outcome, usize, Vec<String>) {
+    run_to_the_deck_with(rig, data, document, inputs, true).await
+}
+
+/// [`run_to_the_deck`], with `figures: false` for an agent whose entries may state no figure of a market.
+async fn run_to_the_deck_with(
+    rig: &crate::plugins::tests::Fixture,
+    data: &std::path::Path,
+    document: &str,
+    inputs: impl Fn(&mut serde_json::Value),
+    figures: bool,
+) -> (super::report::Outcome, usize, Vec<String>) {
     let document =
         super::super::number_format::add_number_format(document.to_owned(), super::super::language::Language::English);
     let codes = ["ID", "PH", "MY", "SG", "VN"];
@@ -505,7 +527,8 @@ async fn run_to_the_deck(
         .cloned()
         .unwrap_or_default();
     let complete = |raw: bool| {
-        let mut answer: serde_json::Value = serde_json::from_str(&narrative(&codes, raw)).unwrap();
+        let mut answer: serde_json::Value =
+            serde_json::from_str(&narrative_of(&codes, if figures { Some(raw) } else { None })).unwrap();
         fill_required(&mut answer, &schema);
         answer.to_string()
     };
@@ -540,7 +563,7 @@ async fn run_to_the_deck(
     let (_, outcome) = run_report(&db, &runs, &rig.service, &agent, filled, data, out.path()).await.unwrap();
     let calls = model.requests().len();
     let texts = match outcome.outputs["deck"].as_str() {
-        Some(deck) if deck.ends_with(".pptx") => (1..=16).flat_map(|slide| slide_texts(deck, slide)).collect(),
+        Some(deck) if deck.ends_with(".pptx") => (1..=19).flat_map(|slide| slide_texts(deck, slide)).collect(),
         _ => Vec::new(),
     };
     (outcome, calls, texts)
@@ -660,4 +683,136 @@ graph:
             assert!(!notes.contains(&format!("{market}:")), "{market} has its entry: {notes}");
         }
     }
+}
+
+const P2_ROUND30: &str = include_str!("../round31_fixtures/p2-agent.yaml");
+const P1_LIST_MAP_REPLY: &str = include_str!("../round31_fixtures/p1-list-map-reply.txt");
+
+/// Round 30's p2 saved agent through the build again: the app writes the rule of the summary slide (slide 18: a line for each
+/// market and a closing sentence) and asks the narrative for them, and the run fills them (the slide kept last month's).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_summary_slide_is_filled_from_the_narrative_and_the_map_has_no_paragraph_twice() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let Some((rig, data)) = rig().await else { return };
+    let paths: Vec<String> = FILES.iter().map(|name| data.join(name).display().to_string()).collect();
+    let (_, builder) = builder_replying(&[reply(P2_ROUND30), reply(P2_ROUND30), reply(P2_ROUND30)]);
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let request = super::super::BuildRequest {
+        description: "I want a monthly report on how our CRM channels performed.".into(),
+        kind: Some(AgentKind::Task),
+        example_files: paths,
+        ..Default::default()
+    };
+    let agent = super::super::build_agent_with_model(&db, &builder, request, &|_| {}).await.unwrap();
+    assert!(agent.flow_yaml.contains("summary of the month") && agent.flow_yaml.contains("closing_advice"));
+    // The paragraph of the label is written by one rule only.
+    let document: serde_json::Value = serde_saphyr::from_str(&agent.flow_yaml).unwrap();
+    let fill =
+        document["graph"]["nodes"].as_array().unwrap().iter().find(|n| n["type"] == "pptx-template.fill").unwrap();
+    let overall = fill["map"]["slides"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|slide| slide["shapes"].as_array().cloned().unwrap_or_default())
+        .flat_map(|shape| shape["paragraphs"].as_array().cloned().unwrap_or_default())
+        .filter(|paragraph| paragraph["section"] == "Overall performance:")
+        .count();
+    assert_eq!(overall, 1, "the app's rule is the only one that writes the overall paragraph");
+    let (outcome, _, texts) = run_to_the_deck_with(&rig, &data, &agent.flow_yaml, |_| {}, false).await;
+    assert_eq!(outcome.status, "succeeded", "{:?}", outcome.error);
+    eprintln!(
+        "R31-FLAGS {:?}",
+        outcome.outputs["deck_flags"].as_array().map(|flags| flags
+            .iter()
+            .filter(|f| f["message"].to_string().contains("ummary"))
+            .map(|f| f["message"].clone())
+            .collect::<Vec<_>>())
+    );
+    eprintln!(
+        "R31-SUMMARY {:?}",
+        texts.iter().filter(|t| t.starts_with("Aurora Run ") || t.starts_with("Shift")).collect::<Vec<_>>()
+    );
+    for code in ["ID", "MY", "VN"] {
+        assert!(
+            texts.iter().any(|text| *text == format!("Aurora Run {code}: CRM customers held steady.")),
+            "the summary slide holds the line of {code}: {texts:?}"
+        );
+    }
+    assert!(!texts.iter().any(|text| text.starts_with("Aurora Run ID: 486 converted")), "last month's line is gone");
+    assert!(
+        texts.iter().any(|text| text.starts_with("Shift budget to the campaigns with the best conversion and refresh")),
+        "{texts:?}"
+    );
+    let flags = outcome.outputs["deck_flags"].as_array().cloned().unwrap_or_default();
+    let missing: Vec<&serde_json::Value> = flags
+        .iter()
+        .filter(|flag| flag["code"] == "shape_missing" && flag["message"].to_string().contains("Overall performance"))
+        .collect();
+    assert!(missing.is_empty(), "no shape_missing for a paragraph written twice: {missing:?}");
+    crate::plugins::active::publish(None);
+}
+
+/// Round 30's p1: the model wrote the deck map as a list, seven times. After #469 the answer is the deck check's (a map is a
+/// mapping with `version` and `slides`), not "must be of type string", and an agent with a map that is a mapping goes on to the deck.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deck_map_written_as_a_list_gets_the_shape_of_a_map_and_the_agent_runs_to_the_deck() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let Some((rig, data)) = rig().await else { return };
+    let paths: Vec<String> = FILES.iter().map(|name| data.join(name).display().to_string()).collect();
+    // The last document of round 30's p1 had the map as a list (`map: |` with a YAML list) and more problems of its own; the
+    // saved agent of round 29 is the same job with every other part valid, so the list goes into it.
+    assert!(P1_LIST_MAP_REPLY.contains("map: |") && P1_LIST_MAP_REPLY.contains("- for_each: narratives"));
+    let list_block = {
+        let start = P1_LIST_MAP_REPLY.find("      map: |\n").unwrap();
+        let end = P1_LIST_MAP_REPLY[start..].find("      output_name:").unwrap() + start;
+        P1_LIST_MAP_REPLY[start..end].replacen("      map: |", "    map: |", 1)
+    };
+    let with_list = {
+        let line_start = P1_ROUND29.find("    map:\n").expect("the map of the saved agent");
+        // The block of the map: the lines below it that are indented deeper than the key.
+        let mut line_end = line_start + "    map:\n".len();
+        while P1_ROUND29[line_end..].starts_with("     ") {
+            line_end += P1_ROUND29[line_end..].find('\n').unwrap() + 1;
+        }
+        format!("{}{list_block}{}", &P1_ROUND29[..line_start], &P1_ROUND29[line_end..])
+    };
+    let on_anthropic = |text: &str| {
+        text.replace("provider: graphrt", "provider: anthropic").replace("name: graphrt-auto", "name: claude-haiku-4-5")
+    };
+    let (mock, builder) = builder_replying(&[
+        reply(&on_anthropic(&with_list)),
+        reply(&on_anthropic(P1_ROUND29)),
+        reply(&on_anthropic(P1_ROUND29)),
+        reply(&on_anthropic(P1_ROUND29)),
+    ]);
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let request = super::super::BuildRequest {
+        description: "Tiap tanggal 3 jam 9 pagi saya perlu report CRM bulanan buat brand Aurora Run di lima negara. Narasinya Bahasa Inggris.".into(),
+        kind: Some(AgentKind::Task),
+        example_files: paths,
+        ..Default::default()
+    };
+    let built = super::super::build_agent_with_model(&db, &builder, request, &|_| {}).await;
+    let requests = mock.requests();
+    for (n, request) in requests.iter().enumerate().skip(1) {
+        eprintln!(
+            "R31-P1-REPAIR {n}: {}",
+            request.messages.last().unwrap().text().chars().take(600).collect::<String>()
+        );
+    }
+    let first_repair = requests.get(1).map(|request| request.messages.last().unwrap().text()).unwrap_or_default();
+    assert!(
+        first_repair.contains("is a list: a template map is a mapping with `version: 1` and `slides:`"),
+        "{first_repair}"
+    );
+    assert!(!first_repair.contains("must be of type string"), "{first_repair}");
+    let agent = built.unwrap();
+    let document: serde_json::Value = serde_saphyr::from_str(&agent.flow_yaml).unwrap();
+    let fill =
+        document["graph"]["nodes"].as_array().unwrap().iter().find(|n| n["type"] == "pptx-template.fill").unwrap();
+    assert!(fill["map"].is_object(), "{}", fill["map"]);
+    let (outcome, _, texts) = run_to_the_deck(&rig, &data, &agent.flow_yaml, |_| {}).await;
+    assert_eq!(outcome.status, "succeeded", "{:?} {:?}", outcome.error, outcome.questions);
+    assert!(texts.iter().any(|text| text.contains("17.73%")), "{texts:?}");
+    crate::plugins::active::publish(None);
 }

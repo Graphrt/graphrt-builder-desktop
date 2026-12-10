@@ -57,6 +57,7 @@ mod deck_map;
 mod deck_narrative_map;
 mod deck_places;
 mod deck_stale;
+mod deck_summary;
 mod deck_tables;
 mod deck_values;
 mod derivable_questions;
@@ -1545,6 +1546,11 @@ async fn draft_keeping_last(
         // The tables of that deck are filled from the same blocks of the template workbook.
         let flow_yaml = deck_tables::add_table_fill(flow_yaml, files);
         let flow_yaml = deck_campaigns::add_campaign_rule(flow_yaml, files);
+        // A paragraph the map writes twice (the app's rule and the model's) is written once, by the first.
+        let flow_yaml = deck_narrative_map::drop_repeated_paragraphs(flow_yaml);
+        // The summary slide (one line for each market and a closing sentence) is filled from the narrative.
+        let flow_yaml =
+            deck_summary::add_summary_rules(flow_yaml, files, language::text_language(job).unwrap_or(language));
         let flow_yaml = deck_places::add_deck_guard(flow_yaml, files, language);
         // The narrative of a report is told what an entry and a title are, from the words of the request.
         let flow_yaml =

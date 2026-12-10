@@ -20,8 +20,11 @@ const TEXT: &str = include_str!("report_text_rules.md");
 const FILL: &str = "pptx-template.fill";
 /// The first words of the paragraphs, to tell that the step was told already.
 pub(super) const ENTRIES_MARK: &str = "ENTRIES";
-pub(super) const ENTRIES_MARK_ID: &str = "ENTRI";
 const STATUS_MARK: &str = "STATUS LENGTH";
+const EMPTY_MARK: &str = "EMPTY FIGURES";
+/// An amount of money written as zero (`USD 0`, `Rp 0`, `$0.00`, `IDR 0`), as a whole word and not part of a longer number.
+const ZERO_MONEY: &str =
+    r"(?i)(?:^|[^\d.,])(?:USD|IDR|SGD|MYR|PHP|VND|THB|Rp|\$)\s?0(?:[.,]0+)?(?:[^\d.,]|[.,](?:[^\d]|$)|$)";
 
 /// A section of the file (`entries en`, `status id`, `phrases`) as one text.
 fn section(name: &str) -> String {
@@ -77,6 +80,7 @@ pub(super) fn add_report_text_rules(flow_yaml: String, files: &[ExampleFileInfo]
     }
     let entries = section(&format!("entries {}", lang(language)));
     let status = section(&format!("status {}", lang(language)));
+    let empty = section(&format!("empty {}", lang(language)));
     let mut changed = false;
     for step in nodes
         .iter_mut()
@@ -85,7 +89,7 @@ pub(super) fn add_report_text_rules(flow_yaml: String, files: &[ExampleFileInfo]
     {
         let id = step.get("id").and_then(Json::as_str).unwrap_or_default().to_owned();
         let limit = sentences.iter().find(|(narrative, ..)| *narrative == id).cloned();
-        let mut blocks: Vec<(String, String)> = Vec::new();
+        let mut blocks: Vec<(String, String)> = vec![(EMPTY_MARK.to_owned(), empty.clone())];
         if step.pointer("/grounding/attribution/entities").is_some() {
             blocks.push((ENTRIES_MARK.to_owned(), entries.clone()));
         }
@@ -110,7 +114,9 @@ pub(super) fn add_report_text_rules(flow_yaml: String, files: &[ExampleFileInfo]
 fn tell(step: &mut Json, mark: &str, text: &str) -> bool {
     let Some(messages) = step.get_mut("prompt_template").and_then(Json::as_array_mut) else { return false };
     let first_word = text.lines().next().unwrap_or_default().trim();
-    let marker = if text.starts_with(ENTRIES_MARK) || text.starts_with(ENTRIES_MARK_ID) { first_word } else { mark };
+    // A paragraph of the file that opens with a line in capitals carries its own marker.
+    let own = first_word.chars().any(char::is_alphabetic) && first_word == first_word.to_uppercase();
+    let marker = if own { first_word } else { mark };
     if text.is_empty()
         || messages.iter().any(|message| message.get("text").and_then(Json::as_str).is_some_and(|t| t.contains(marker)))
     {
@@ -147,6 +153,15 @@ fn check(step: &mut Json, limit: Option<&(String, String, usize, usize)>, langua
             for phrase in phrases() {
                 forbid.push(json!({ "name": "meta_text", "text": phrase, "message": message }));
             }
+            added = true;
+        }
+        if !forbid.iter().any(|entry| entry.get("name").and_then(Json::as_str) == Some("zero_money")) {
+            let message = if language == Language::Indonesian {
+                "Penjualan 0 berarti angkanya kosong di fakta (misalnya kurs belum diisi): hilangkan penjualannya dari kalimat, jangan menulis USD 0."
+            } else {
+                "A sales figure of 0 means the figure is empty in the facts (for example the rate is not filled in): leave the sales out of the sentence, do not write USD 0."
+            };
+            forbid.push(json!({ "name": "zero_money", "pattern": ZERO_MONEY, "message": message }));
             added = true;
         }
         if let Some((_, items, words, chars)) = limit {

@@ -82,3 +82,31 @@ fn once_the_step_is_there_the_map_fills_the_boxes_from_its_lists() {
     // Without the step the map is left as it is.
     assert_eq!(add_campaign_rule("graph: { nodes: [] }".into(), &files()), "graph: { nodes: [] }");
 }
+
+/// Round 30: the question named the sheet `summary not welcom` of the CRM workbook (a `Total Campaign` column counts
+/// campaigns) and listed its columns, not the sheet of the campaigns of the other workbook.
+#[test]
+fn the_sheet_of_the_campaigns_is_not_a_summary_sheet_that_counts_them() {
+    let mut files = files();
+    files.insert(
+        1,
+        ExampleFileInfo {
+            name: "template-detail-report.xlsx".into(),
+            sheet_columns: vec![crate::agent_builder::file_structure::SheetColumns {
+                sheet: "summary not welcom".into(),
+                columns: ["DF / Type", "Total Campaign", "Unique Recipient", "Open Rate", "CTR", "Total Converted"]
+                    .map(String::from)
+                    .to_vec(),
+            }],
+            ..ExampleFileInfo::default()
+        },
+    );
+    let (file, sheet, columns) = campaign_sheet(&files).unwrap();
+    assert_eq!((file, sheet), ("template-detail-report.xlsx", "campaign_detail"));
+    assert!(columns.contains(&"Total Recipients") && !columns.contains(&"Name"));
+    let asked = question("graph:\n  nodes: []\n", &files, Language::English).unwrap();
+    assert!(asked.contains("the sheet `campaign_detail`") && !asked.contains("summary not welcom"), "{asked}");
+    // A workbook with only the summary sheet is not a sheet of campaigns: `Total Campaign` names nothing.
+    files.remove(2);
+    assert!(campaign_sheet(&files).is_none(), "{:?}", campaign_sheet(&files));
+}
