@@ -7,7 +7,11 @@ fn choice(provider: ModelProvider) -> ModelChoice {
 
 #[test]
 fn the_limit_follows_the_provider_and_a_workflow_document_always_fits() {
-    assert_eq!(limit(&choice(ModelProvider::Graphrt)), 32000, "the router's maximum: round 29's document of 17,000 tokens was cut at 16,000 four times in one turn");
+    assert_eq!(
+        limit(&choice(ModelProvider::Graphrt)),
+        32000,
+        "the router's maximum: round 29's document of 17,000 tokens was cut at 16,000 four times in one turn"
+    );
     assert_eq!(limit_after_a_cut(&choice(ModelProvider::Graphrt)), 32000);
     assert_eq!(limit_after_a_cut(&choice(ModelProvider::Openai)), 16384, "a provider with no raise keeps its limit");
     assert_eq!(limit(&choice(ModelProvider::Openai)), 16384);
@@ -60,7 +64,11 @@ async fn a_reply_that_stopped_at_the_limit_is_continued_not_written_again() {
     assert_eq!(reply, format!("{CUT}{rest}"), "the two parts are one reply, and the document is not asked for again");
     let requests = mock.requests();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].max_tokens, Some(32000), "the router's maximum from the first request (owner decision after round 29)");
+    assert_eq!(
+        requests[0].max_tokens,
+        Some(32000),
+        "the router's maximum from the first request (owner decision after round 29)"
+    );
     // The draft and the request for the rest both ask the router for the configured reasoning effort.
     if std::env::var(super::super::reasoning_effort::ENV).is_err() {
         assert_eq!(requests[0].extra["reasoning_effort"], "low");
