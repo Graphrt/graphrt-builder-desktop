@@ -1,7 +1,7 @@
 name: Fixtures with data
 
 # The tests of the report builder that run the real plugins (duckdb, excel-csv, pptx-template) on a fictional dataset:
-# `fixture_run`, `revision_trial`, `dry_run`. `ci.yml` skips them (they need the dataset and the plugins on the
+# `fixture_run`, `round27`, `revision_trial`, `dry_run`. `ci.yml` skips them (they need the dataset and the plugins on the
 # machine), and two changes once went green there while they broke two of these tests.
 #
 # NOT a required check, and not part of `ci-ok`: a failure here is a red mark on the pull request and never holds a
@@ -83,4 +83,4 @@ jobs:
       - name: Fixture tests
         env:
           GRAPHRT_REPORT_DATA: ${{ runner.temp }}/dataset/data
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib -- fixture_run revision_trial dry_run
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib -- fixture_run round27 revision_trial dry_run

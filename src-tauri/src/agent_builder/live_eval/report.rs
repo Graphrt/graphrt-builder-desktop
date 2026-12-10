@@ -246,6 +246,16 @@ pub(super) fn report_inputs(flow_yaml: &str, data: &Path) -> serde_json::Value {
             inputs.insert(input.name, value.clone());
             continue;
         }
+        // The Test form is filled with the agent's own default and the person leaves it as it is (round 27: the agent's
+        // `countries` default `id,ph,my,sg,vn` was replaced by the storefronts of the brand column, and the run read no row).
+        if let (true, Some(serde_json::Value::String(default))) =
+            (matches!(input.input_type.as_str(), "text-input" | "paragraph"), &input.default_value)
+        {
+            if !default.trim().is_empty() {
+                inputs.insert(input.name, json!(default));
+                continue;
+            }
+        }
         let asked_for = format!("{} {}", input.name, input.label).to_lowercase();
         let mentions = |words: &[&str]| words.iter().any(|word| asked_for.contains(word));
         let value = match input.input_type.as_str() {

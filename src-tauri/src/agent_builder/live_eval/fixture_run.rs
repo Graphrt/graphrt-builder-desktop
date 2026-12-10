@@ -39,7 +39,7 @@ const AGENT_ROUND24: &str = include_str!("../round24_fixtures/p2-agent.yaml");
 const AGENT_ROUND21: &str = include_str!("../round21_fixtures/p2-agent.yaml");
 
 #[derive(Debug)]
-struct Quiet;
+pub(super) struct Quiet;
 
 impl RunEventSink for Quiet {
     fn send(&self, _payload: RunEventPayload) {}
@@ -47,7 +47,7 @@ impl RunEventSink for Quiet {
 
 /// Serves the scripted model as `openai` (the provider of the fixture's model step).
 #[derive(Debug)]
-struct Scripted(Arc<dyn ChatModel>);
+pub(super) struct Scripted(pub(super) Arc<dyn ChatModel>);
 
 impl ModelRegistrySource for Scripted {
     fn build_registry(&self, _credentials: &CredentialStore, _db: &Database) -> AppResult<graphrt_llm::ModelRegistry> {
@@ -64,7 +64,7 @@ fn narrative() -> String {
     .to_string()
 }
 
-fn plugin_folder(name: &str) -> PathBuf {
+pub(super) fn plugin_folder(name: &str) -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/share/com.graphrt.desktop/plugins").join(name)
 }
 

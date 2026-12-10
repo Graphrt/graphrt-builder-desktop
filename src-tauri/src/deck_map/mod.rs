@@ -19,15 +19,17 @@ pub const MAPS_DIR: &str = "deck-maps";
 /// The step kinds that take a `map`.
 const KINDS: &[&str] = &["pptx-template.fill", "pptx-template.read"];
 
-/// The template map a deck step's `map` holds, when it holds one and not a path: the object itself, or a text of
-/// several lines that is YAML (a model writes `map: |` with the map in it; the plugin would read that
-/// text as the path of a file and fail with "No file at ...", which is what the runs of round 20 did).
+/// The template map a deck step's `map` holds, when it holds one and not a path: the object itself, a list (a wrong
+/// map, which the builder sends back with the shape of a right one), or a text that is such a structure: several
+/// lines of YAML (a model writes `map: |` with the map in it), or one line of JSON (`map: '{"version":1,...}'`, round
+/// 27). The plugin would read such a text as the path of a file and fail with "No file at ...", which is what the runs
+/// of rounds 20 and 27 did. A path never has a line break and never starts with `{` or `[`.
 pub fn inline_map(value: &Json) -> Option<Json> {
     match value {
-        Json::Object(_) => Some(value.clone()),
-        Json::String(text) if text.contains('\n') => {
-            // A text of several lines is never a path: it is the map, right or wrong (a wrong one is sent back by
-            // the builder, which checks its shape).
+        Json::Object(_) | Json::Array(_) => Some(value.clone()),
+        Json::String(text) if text.contains('\n') || text.trim_start().starts_with(['{', '[']) => {
+            // Such a text is never a path: it is the map, right or wrong (a wrong one is sent back by the builder,
+            // which checks its shape).
             let parsed = serde_saphyr::from_str::<Json>(text).ok()?;
             (parsed.is_object() || parsed.is_array()).then_some(parsed)
         }
@@ -181,6 +183,31 @@ mod tests {
             inline_map(&Json::String("- find: x\n  text: y\n".into())).is_some(),
             "a list is a wrong map, not a path"
         );
+    }
+
+    #[test]
+    fn a_map_written_as_one_line_of_json_is_a_map_too() {
+        // Round 27's p1: the repair rounds ended with `map: '{"version":1,"slides":[...]}'`, which nothing took for a map
+        // and the run stopped at the step with "No file at".
+        let object = r#"{"version":1,"slides":[{"match":{"index":1},"shapes":[]}]}"#;
+        let found = inline_map(&Json::String(object.into())).expect("a map");
+        assert_eq!(found["version"], 1);
+        assert!(inline_map(&Json::String(format!("  {object}"))).is_some(), "leading spaces do not matter");
+        let list = r#"[{"slide":{"title":"A"}}]"#;
+        assert!(inline_map(&Json::String(list.into())).is_some_and(|map| map.is_array()), "a list is a wrong map");
+        assert!(inline_map(&Json::Array(vec![])).is_some(), "so is a list written as YAML");
+        assert!(inline_map(&Json::String("{not json".into())).is_none());
+        assert!(inline_map(&Json::String("maps/deck.yaml".into())).is_none());
+
+        let flow = format!(
+            "graph:\n  nodes:\n    - id: fill\n      type: pptx-template.fill\n      template: uploads/a.pptx\n      map: '{object}'\n"
+        );
+        let document: Json = serde_saphyr::from_str(&maps_as_objects(&flow)).unwrap();
+        assert!(document["graph"]["nodes"][0]["map"].is_object(), "the text is the map as an object now");
+        let folder = tempfile::tempdir().unwrap();
+        let run = materialize(&flow, folder.path()).unwrap();
+        assert!(run.contains("map: deck-maps/fill.yaml"), "{run}");
+        assert!(folder.path().join("deck-maps/fill.yaml").is_file());
     }
 
     #[test]

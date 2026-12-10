@@ -188,7 +188,29 @@ fn a_list_written_as_text_is_no_map_either() {
     let text = serde_json::json!(r#"[{"find":{"starts_with":"Month"},"text":"{{month}}"}]"#);
     let problem = map_problem(&flow_with(&text, VALUES), &attached()).unwrap();
     assert!(problem.contains("is a list") && problem.contains("`version: 1` and `slides:`"), "{problem}");
-    // A map that is a file path, and text that is not a list, are not judged.
+    // A map that is a file path is not judged.
     assert_eq!(map_problem(&flow_with(&serde_json::json!("deck-maps/fill.yaml"), VALUES), &attached()), None);
-    assert_eq!(map_problem(&flow_with(&serde_json::json!("[not json"), VALUES), &attached()), None);
+}
+
+/// Round 27's p1: the build ended with `map: '{"version":1,"slides":[...]}'`, a map on one line of JSON. Nothing took it
+/// for a map: it was not checked against the deck and the run stopped with "No file at".
+#[test]
+fn a_map_written_as_one_line_of_json_is_judged_like_an_object() {
+    let reaches_nothing = serde_json::json!(r#"{"version":1,"slides":[{"match":{"index":1}}]}"#);
+    let problem = map_problem(&flow_with(&reaches_nothing, VALUES), &attached()).unwrap();
+    assert!(problem.contains("reaches no table row, box or paragraph"), "{problem}");
+    // The same map as an object and as a text of JSON is judged the same.
+    let wrong = r#"{"version":1,"slides":[{"match":{"index":1},"shapes":[{"find":{"starts_with":"Month"},"text":"{{month}}"}]}]}"#;
+    let as_object: serde_json::Value = serde_json::from_str(wrong).unwrap();
+    let from_object = map_problem(&flow_with(&as_object, VALUES), &attached());
+    assert!(from_object.as_ref().is_some_and(|text| text.contains("has no place for")), "{from_object:?}");
+    assert_eq!(map_problem(&flow_with(&serde_json::json!(wrong), VALUES), &attached()), from_object);
+}
+
+#[test]
+fn a_text_that_is_neither_a_path_nor_a_map_is_sent_back() {
+    let problem = map_problem(&flow_with(&serde_json::json!("[not json"), VALUES), &attached()).unwrap();
+    assert!(problem.contains("neither the path of a file nor a map"), "{problem}");
+    let lines = serde_json::json!("just words\nover two lines");
+    assert!(map_problem(&flow_with(&lines, VALUES), &attached()).is_some());
 }
