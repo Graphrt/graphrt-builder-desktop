@@ -634,8 +634,10 @@ mod map_tests {
     /// Round 30's p1: seven repair rounds on "config field `map` must be of type string", the model writing the map as a
     /// list each time. The config check does not judge a map written in the document (the deck check does, with the shape
     /// of a right one).
-    #[test]
-    fn a_deck_map_written_in_the_document_is_not_a_config_problem() {
+    #[tokio::test]
+    async fn a_deck_map_written_in_the_document_is_not_a_config_problem() {
+        // The catalog is the process's: one test at a time holds it.
+        let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
         let flow = |map: &str| {
             format!(
                 "version: \"1\"\nname: t\ngraph:\n  nodes:\n    - {{ id: start, type: start }}\n    - id: fill\n      type: pptx-template.fill\n      template: uploads/a.pptx\n      map: {map}\n  edges: []\n"
