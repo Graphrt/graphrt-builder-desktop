@@ -38,6 +38,7 @@ pub(crate) struct Budget {
     pub with_example_files_idr: u64,
     pub without_example_files_idr: u64,
     pub confirm_above_idr: u64,
+    pub repair_estimate_idr: u64,
 }
 
 /// `build_spend.yaml`.
@@ -59,6 +60,7 @@ impl Default for SpendConfig {
                 with_example_files_idr: 75_000,
                 without_example_files_idr: 25_000,
                 confirm_above_idr: 50_000,
+                repair_estimate_idr: 6_000,
             },
             idr_per_usd: 33_000.0,
             models: BTreeMap::from([("claude-sonnet-5-5".to_owned(), sonnet)]),
@@ -174,6 +176,8 @@ struct State {
     /// The person agreed to spend above `confirm_above_idr`.
     confirmed_above: bool,
     question: Option<SpendQuestion>,
+    /// A round was not started because it would pass the limit.
+    limit_reached: bool,
 }
 
 /// The spend of one build.
@@ -227,6 +231,16 @@ impl Meter {
         } else {
             Allowance::Go
         }
+    }
+
+    /// Notes that a round was not started because of the limit.
+    pub(crate) fn mark_limit_reached(&self) {
+        self.state().limit_reached = true;
+    }
+
+    /// Whether a round was not started because of the limit.
+    pub(crate) fn limit_reached(&self) -> bool {
+        self.state().limit_reached
     }
 
     /// What the screen shows now.
@@ -283,6 +297,25 @@ pub fn answer(id: &str, yes: bool) -> bool {
         None => false,
     }
 }
+
+/// Whether a repair round of a draft may start in the build running now: always outside a build; inside one, when it
+/// fits the limit, and above the amount that asks once the person said yes (`tell` shows the question). A round the
+/// limit (or the person) stops is noted on the meter ([`Meter::limit_reached`]).
+pub(crate) async fn may_repair(tell: impl FnOnce()) -> bool {
+    let Some(meter) = current() else { return true };
+    let allowed = match meter.allows(config().budget.repair_estimate_idr as f64) {
+        Allowance::Go => true,
+        Allowance::Stop => false,
+        Allowance::Ask { upto_idr } => meter.ask(upto_idr, ASK_WAIT, tell).await,
+    };
+    if !allowed {
+        meter.mark_limit_reached();
+    }
+    allowed
+}
+
+/// How long a build waits for the person's yes to spend above the amount that asks.
+pub(crate) const ASK_WAIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(300) };
 
 tokio::task_local! {
     static METER: Arc<Meter>;

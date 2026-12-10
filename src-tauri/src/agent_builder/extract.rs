@@ -75,6 +75,11 @@ fn fences_on_their_own_lines(text: &str) -> String {
 }
 
 /// Every fenced block; an unterminated last fence runs to the end of the text.
+/// The fenced blocks of a reply as (info string, body), for readers of other block kinds (`step_patch`).
+pub(super) fn fenced_bodies(text: &str) -> Vec<(String, String)> {
+    fenced_blocks(text).into_iter().map(|block| (block.language, block.body)).collect()
+}
+
 fn fenced_blocks(text: &str) -> Vec<FencedBlock> {
     let mut blocks = Vec::new();
     let mut current: Option<FencedBlock> = None;

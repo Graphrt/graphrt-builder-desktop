@@ -15,6 +15,11 @@ The app and Put it online run graphrt 0.15.0.
 
 - **A new agent is checked against what you asked for**: after the draft is valid, a cheap model (Claude Haiku 5.5 of Graphrt Credit) makes a short checklist from your request, such as "every country in the data has its own paragraph" or "the Summary slide states this month's figures". With example files the agent then runs on them once, its model steps on the cheap model and nothing sent, and the app checks what it made: each value named, the slides you named changed, no money amount of zero, no instruction words in the result, the file written. The cheap model reads the rest from the agent's text results with personal data masked; the cells of your files never go to a model. What fails goes back to the builder as one change, at most twice. The chat lists each item with a mark. Only for builds on Graphrt Credit; the models, checks and words are in `brief_check.yaml`.
 - **What a build costs is on the build screen**: one line shows the rupiah spent so far against the build's limit (Rp 75,000 with example files, Rp 25,000 without). Before the checks would take the build past Rp 50,000 you are asked, and a fix that would pass the limit is not started. The limits and prices are in `build_spend.yaml`.
+- **The check of a new agent fixes step by step, and stops when it gets nowhere**: a fix after the check shows the builder what the agent made (personal data masked) and may send only the steps it changes instead of the whole document; the app puts them in by step id and checks the result like any draft. Chat changes and their repair rounds may do the same. The check stops when a fix leaves the same items failing, undoes a fix that makes it worse, stops when the builder asks you something, and whatever ends it keeps the best version it checked.
+
+### Changed
+
+- **Repair rounds stop when the same problem keeps coming back**: after a problem returns once and the targeted round naming its steps does not fix it either, the build stops there instead of using every round left (round 30's p1 spent six rounds on one problem). A repair round that would pass the build's cost limit is not started either; a new agent then keeps its last draft and the chat says why.
 
 ### Changed
 

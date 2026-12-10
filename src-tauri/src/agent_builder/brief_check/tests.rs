@@ -10,7 +10,7 @@ use super::checklist::{self, Check, Checklist, Item};
 use super::config::{self, BriefCheckConfig};
 use super::evidence::{self, Evidence, Piece};
 use super::program::{self, Known, RunEnd, Verdict};
-use super::rounds::{self, Checked, Fixed, Stop};
+use super::rounds::{self, Checked, FixOutcome, Fixed, Stop};
 use super::run::{self, RunOutcome};
 use super::{check_agent, rupiah, Setup};
 use crate::agent_builder::build_spend::{self, Meter, Tokens};
@@ -329,43 +329,54 @@ fn verdict(id: &str, pass: bool) -> Verdict {
     Verdict { id: id.into(), pass, reason: if pass { String::new() } else { format!("{id} missing") } }
 }
 
-/// Runs the rounds over scripted checks; returns the outcome and the fix requests.
+/// Runs the rounds over scripted checks (each checks the version the fixes reached, starting at 1); returns the
+/// outcome and the verdicts each fix was given.
 async fn scripted(
     items: &[Item],
     checks: Vec<Checked>,
     gate: Vec<Option<Stop>>,
-    fixes_change: bool,
-) -> (rounds::Outcome, Vec<String>) {
+    fix_outcome: FixOutcome,
+) -> (rounds::Outcome, Vec<Vec<Verdict>>) {
     let checks = Mutex::new(checks.into_iter());
     let gate = Mutex::new(gate.into_iter());
-    let requests = Mutex::new(Vec::new());
+    let asked = Mutex::new(Vec::new());
     let version = Mutex::new(1_i64);
     let outcome = rounds::run(
         items,
         2,
-        "Fix these:",
         || {
             let next = checks.lock().unwrap().next().expect("a check was scripted");
+            let next = Checked { version: *version.lock().unwrap(), ..next };
             async move { next }
         },
         || {
             let next = gate.lock().unwrap().next().flatten();
             async move { next }
         },
-        |request: String| {
-            requests.lock().unwrap().push(request);
+        |verdicts: Vec<Verdict>| {
+            asked.lock().unwrap().push(verdicts);
             let mut version = version.lock().unwrap();
             let before = *version;
-            *version += 1;
-            async move { fixes_change.then(|| Fixed { summary: "changed".into(), previous_version: before }) }
+            let outcome = match &fix_outcome {
+                FixOutcome::Changed(_) => {
+                    *version += 1;
+                    FixOutcome::Changed(Fixed { summary: "changed".into(), previous_version: before })
+                }
+                other => other.clone(),
+            };
+            async move { outcome }
         },
     )
     .await;
-    (outcome, requests.into_inner().unwrap())
+    (outcome, asked.into_inner().unwrap())
+}
+
+fn changes() -> FixOutcome {
+    FixOutcome::Changed(Fixed { summary: String::new(), previous_version: 0 })
 }
 
 fn checked(verdicts: Vec<Verdict>) -> Checked {
-    Checked { verdicts, not_checked: None }
+    Checked { verdicts, not_checked: None, version: 0 }
 }
 
 /// Round 30 p1: the same problem six times. Now: one fix, the same item fails again, stop.
@@ -373,13 +384,15 @@ fn checked(verdicts: Vec<Verdict>) -> Checked {
 async fn the_same_failure_after_a_fix_stops_the_rounds() {
     let items = [item("a", true), item("b", true)];
     let same = || checked(vec![verdict("a", true), verdict("b", false)]);
-    let (outcome, requests) =
-        scripted(&items, vec![same(), same(), same(), same(), same(), same()], vec![], true).await;
+    let (outcome, asked) =
+        scripted(&items, vec![same(), same(), same(), same(), same(), same()], vec![], changes()).await;
     assert_eq!(outcome.stop, Stop::NoProgress);
     assert_eq!(outcome.fixes.len(), 1);
     assert_eq!(outcome.checks, 2);
-    assert_eq!(requests.len(), 1);
-    assert!(requests[0].starts_with("Fix these:\n- item b (b missing)"), "{}", requests[0]);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(outcome.restore, None, "the version after the fix is as good as the one before: it stays");
+    let request = rounds::fix_request("Fix these:", &items, &asked[0]);
+    assert!(request.starts_with("Fix these:\n- item b (b missing)"), "{request}");
 }
 
 #[tokio::test]
@@ -387,13 +400,13 @@ async fn a_fix_that_makes_it_worse_goes_back_to_the_version_before() {
     let items = [item("a", true), item("b", true)];
     let first = checked(vec![verdict("a", true), verdict("b", false)]);
     let worse = checked(vec![verdict("a", false), verdict("b", false)]);
-    let (outcome, _) = scripted(&items, vec![first.clone(), worse], vec![], true).await;
+    let (outcome, _) = scripted(&items, vec![first.clone(), worse], vec![], changes()).await;
     assert_eq!(outcome.stop, Stop::Worse);
     assert_eq!(outcome.restore, Some(1));
     assert_eq!(outcome.verdicts, first.verdicts, "the verdicts are those of the version kept");
     // A fix after which the agent no longer runs is worse too.
-    let broken = Checked { verdicts: Vec::new(), not_checked: Some("a plugin is missing".into()) };
-    let (outcome, _) = scripted(&items, vec![first, broken], vec![], true).await;
+    let broken = Checked { verdicts: Vec::new(), not_checked: Some("a plugin is missing".into()), version: 0 };
+    let (outcome, _) = scripted(&items, vec![first, broken], vec![], changes()).await;
     assert_eq!((outcome.stop, outcome.restore), (Stop::Worse, Some(1)));
 }
 
@@ -403,26 +416,45 @@ async fn a_fix_that_trades_one_failure_for_fewer_is_kept() {
     let first = checked(vec![verdict("a", true), verdict("b", false), verdict("c", false)]);
     let better = checked(vec![verdict("a", false), verdict("b", true), verdict("c", true)]);
     let passed = checked(vec![verdict("a", true), verdict("b", true), verdict("c", true)]);
-    let (outcome, requests) = scripted(&items, vec![first, better, passed], vec![], true).await;
+    let (outcome, asked) = scripted(&items, vec![first, better, passed], vec![], changes()).await;
     assert_eq!(outcome.stop, Stop::Passed);
     assert_eq!(outcome.fixes.len(), 2);
-    assert!(requests[1].contains("item a") && !requests[1].contains("item b"), "{requests:?}");
+    assert_eq!(outcome.restore, None);
+    let second = rounds::fix_request("Fix:", &items, &asked[1]);
+    assert!(second.contains("item a") && !second.contains("item b"), "{second}");
+}
+
+/// Whatever ends the rounds, the best version checked is kept, not the last one: here the last fix left the same
+/// required item failing (no progress) and broke an optional one.
+#[tokio::test]
+async fn the_rounds_keep_the_best_version() {
+    let items = [item("a", true), item("b", true), item("d", false)];
+    let first = checked(vec![verdict("a", false), verdict("b", false), verdict("d", true)]);
+    let best = checked(vec![verdict("a", false), verdict("b", true), verdict("d", true)]);
+    let last = checked(vec![verdict("a", false), verdict("b", true), verdict("d", false)]);
+    let (outcome, _) = scripted(&items, vec![first, best.clone(), last], vec![], changes()).await;
+    assert_eq!(outcome.stop, Stop::NoProgress);
+    assert_eq!(outcome.restore, Some(2), "version 2 was the best checked");
+    assert_eq!(outcome.verdicts, best.verdicts);
 }
 
 #[tokio::test]
-async fn the_gate_and_the_limits_stop_the_rounds() {
+async fn the_gate_the_builder_and_the_limits_stop_the_rounds() {
     let items = [item("a", true), item("b", false)];
     let failing = || checked(vec![verdict("a", false), verdict("b", false)]);
-    let (outcome, requests) = scripted(&items, vec![failing()], vec![Some(Stop::OutOfBudget)], true).await;
-    assert_eq!((outcome.stop, requests.len()), (Stop::OutOfBudget, 0));
-    let (outcome, _) = scripted(&items, vec![failing()], vec![Some(Stop::Declined)], true).await;
+    let (outcome, asked) = scripted(&items, vec![failing()], vec![Some(Stop::OutOfBudget)], changes()).await;
+    assert_eq!((outcome.stop, asked.len()), (Stop::OutOfBudget, 0));
+    let (outcome, _) = scripted(&items, vec![failing()], vec![Some(Stop::Declined)], changes()).await;
     assert_eq!(outcome.stop, Stop::Declined);
-    let (outcome, _) = scripted(&items, vec![failing()], vec![], false).await;
+    let (outcome, _) = scripted(&items, vec![failing()], vec![], FixOutcome::NoChange).await;
     assert_eq!(outcome.stop, Stop::NoChange);
+    // The builder asked the person: the rounds wait for the answer in the chat.
+    let (outcome, asked) = scripted(&items, vec![failing()], vec![], FixOutcome::Asked).await;
+    assert_eq!((outcome.stop, asked.len()), (Stop::NeedsAnswer, 1));
     // Only the optional item fails: nothing to fix.
-    let (outcome, requests) =
-        scripted(&items, vec![checked(vec![verdict("a", true), verdict("b", false)])], vec![], true).await;
-    assert_eq!((outcome.stop, requests.len()), (Stop::Passed, 0));
+    let (outcome, asked) =
+        scripted(&items, vec![checked(vec![verdict("a", true), verdict("b", false)])], vec![], changes()).await;
+    assert_eq!((outcome.stop, asked.len()), (Stop::Passed, 0));
     // Two fixes, each better, then still failing: out of repairs.
     let items = [item("a", true), item("b", true), item("c", true)];
     let (outcome, _) = scripted(
@@ -433,13 +465,12 @@ async fn the_gate_and_the_limits_stop_the_rounds() {
             checked(vec![verdict("a", true), verdict("b", true), verdict("c", false)]),
         ],
         vec![],
-        true,
+        changes(),
     )
     .await;
     assert_eq!((outcome.stop, outcome.fixes.len()), (Stop::OutOfRepairs, 2));
-    let (outcome, _) =
-        scripted(&items, vec![Checked { verdicts: Vec::new(), not_checked: Some("no key".into()) }], vec![], true)
-            .await;
+    let not_checked = Checked { verdicts: Vec::new(), not_checked: Some("no key".into()), version: 0 };
+    let (outcome, _) = scripted(&items, vec![not_checked], vec![], changes()).await;
     assert_eq!(outcome.stop, Stop::NotChecked("no key".into()));
 }
 
@@ -512,7 +543,7 @@ async fn round_30_p2_is_caught_fixed_and_told_with_its_cost() {
         requests.lock().unwrap().push(request);
         let before = db.get_agent(&agent_id).unwrap().current_version;
         db.update_agent_flow(&agent_id, &P2_AGENT.replace("Monthly CRM", "Monthly CRM (fixed)"), "fixed").unwrap();
-        async move { Some(Fixed { summary: "filled the slides".into(), previous_version: before }) }
+        async move { FixOutcome::Changed(Fixed { summary: "filled the slides".into(), previous_version: before }) }
     };
     let result = build_spend::metered(meter.clone(), check_agent(&setup, run, fix)).await.unwrap().unwrap();
 
@@ -522,6 +553,22 @@ async fn round_30_p2_is_caught_fixed_and_told_with_its_cost() {
     for expected in ["Malaysia", "Vietnam", "Summary", "Campaign Indonesia", "USD 0", "facts list", "no change"] {
         assert!(requests[0].contains(expected), "{expected} missing from the fix request: {}", requests[0]);
     }
+    assert!(requests[0].contains("What the agent made on the example files"), "read_output: {}", requests[0]);
+    assert!(requests[0].contains("replace_steps"), "the fix may send only the steps it changes");
+    assert_eq!(
+        result.tools,
+        [
+            "run_cheap",
+            "check_brief",
+            "read_output",
+            "search_plugins",
+            "patch_steps",
+            "validate",
+            "dry_run",
+            "run_cheap",
+            "check_brief"
+        ]
+    );
     assert!(result.summary.starts_with("Check against your request: 8 of 8 items met."), "{}", result.summary);
     assert!(result.summary.contains("Build cost: about Rp ") && result.summary.contains("(limit Rp 75.000)"));
     // The checklist call saw the request and the structure, the judge the masked deck, never a cell.
@@ -569,7 +616,7 @@ async fn a_round_past_the_limit_is_not_started_and_a_no_stops_the_fixing() {
         let fixed = Mutex::new(0);
         let fix = |_request: String| {
             *fixed.lock().unwrap() += 1;
-            async { None }
+            async { FixOutcome::NoChange }
         };
         let result = check_agent(&setup, run, fix).await.unwrap().unwrap();
         assert!(!result.passed);
@@ -602,7 +649,7 @@ async fn without_example_files_the_judge_reads_the_steps() {
         with_example_files: false,
     };
     let run = |_flow: String| async { panic!("no run without example files") };
-    let fix = |_request: String| async { None };
+    let fix = |_request: String| async { FixOutcome::NoChange };
     let result = check_agent(&setup, run, fix).await.unwrap().unwrap();
     assert!(result.passed, "{}", result.summary);
     assert!(result.summary.contains("2 of 2"), "{}", result.summary);
@@ -632,7 +679,7 @@ async fn an_agent_that_cannot_run_here_has_its_steps_checked_and_the_reason_told
     let run = |_flow: String| async {
         RunOutcome { not_run: Some("pptx-template is not installed yet".into()), ..run_with(Evidence::default()) }
     };
-    let fix = |_request: String| async { None };
+    let fix = |_request: String| async { FixOutcome::NoChange };
     let result = check_agent(&setup, run, fix).await.unwrap().unwrap();
     assert!(result.summary.contains("pptx-template is not installed yet"), "{}", result.summary);
     assert!(result.summary.contains("could not be checked"), "{}", result.summary);

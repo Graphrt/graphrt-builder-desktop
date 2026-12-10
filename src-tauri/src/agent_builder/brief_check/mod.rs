@@ -25,6 +25,7 @@ pub(crate) mod rounds;
 pub(crate) mod run;
 #[cfg(test)]
 mod tests;
+pub(crate) mod tools;
 
 use std::future::Future;
 use std::path::Path;
@@ -43,7 +44,8 @@ use crate::storage::Database;
 use checklist::{Check, Checklist, Item};
 use config::BriefCheckConfig;
 use program::{Known, RunEnd, Verdict};
-use rounds::{Checked, Fixed, Outcome, Stop};
+use rounds::{Checked, FixOutcome, Fixed, Outcome, Stop};
+use tools::{Tool, ToolLog};
 
 /// The end of the check, for the screen and the tests.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +54,8 @@ pub struct BriefCheckResult {
     pub passed: bool,
     /// What the chat says, in the person's language.
     pub summary: String,
+    /// The tools used, in order ([`tools::Tool::name`]).
+    pub tools: Vec<&'static str>,
 }
 
 /// What the check needs from the app besides the model and the agent's own run.
@@ -148,7 +152,7 @@ async fn judged(setup: &Setup<'_>, items: &[&Item], title: &str, evidence: &str)
 async fn check_document(setup: &Setup<'_>, checklist: &Checklist) -> Checked {
     let flow_yaml = match setup.db.get_agent(setup.agent_id) {
         Ok(agent) => agent.flow_yaml,
-        Err(error) => return Checked { verdicts: Vec::new(), not_checked: Some(error.to_string()) },
+        Err(error) => return Checked { verdicts: Vec::new(), not_checked: Some(error.to_string()), version: 0 },
     };
     let document_only = checklist.for_document_only();
     let items: Vec<&Item> = document_only.items.iter().collect();
@@ -156,6 +160,7 @@ async fn check_document(setup: &Setup<'_>, checklist: &Checklist) -> Checked {
     Checked {
         verdicts: judged(setup, &items, "The agent's steps (workflow document)", &steps).await,
         not_checked: None,
+        version: 0,
     }
 }
 
@@ -207,9 +212,10 @@ where
     Run: Fn(String) -> RunFuture,
     RunFuture: Future<Output = run::RunOutcome>,
     Fix: FnMut(String) -> FixFuture,
-    FixFuture: Future<Output = Option<Fixed>>,
+    FixFuture: Future<Output = FixOutcome>,
 {
     let agent = setup.db.get_agent(setup.agent_id)?;
+    let tool_log = ToolLog::default();
     let language = language::detect(&agent.description);
     progress(
         setup.on_progress,
@@ -228,19 +234,26 @@ where
     }
 
     let run_note: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    // What the last run made, for the builder when it fixes (`read_output`).
+    let last_output: std::sync::Mutex<Option<evidence::Evidence>> = std::sync::Mutex::new(None);
     let check_message =
         words(language, "Mencoba agent dan mengecek hasilnya", "Trying the agent and checking its result");
-    let (run, run_note_ref, checklist_ref, check_message) = (&run, &run_note, &checklist, &check_message);
+    let (run, run_note_ref, checklist_ref, check_message, tool_log_ref, last_output_ref) =
+        (&run, &run_note, &checklist, &check_message, &tool_log, &last_output);
     let check = move || {
         progress(setup.on_progress, BuildStage::Checking, check_message);
         async move {
-            if !setup.with_example_files {
-                return check_document(setup, checklist_ref).await;
-            }
-            let flow_yaml = match setup.db.get_agent(setup.agent_id) {
-                Ok(agent) => agent.flow_yaml,
-                Err(error) => return Checked { verdicts: Vec::new(), not_checked: Some(error.to_string()) },
+            let (flow_yaml, version) = match setup.db.get_agent(setup.agent_id) {
+                Ok(agent) => (agent.flow_yaml, agent.current_version),
+                Err(error) => {
+                    return Checked { verdicts: Vec::new(), not_checked: Some(error.to_string()), version: 0 };
+                }
             };
+            if !setup.with_example_files {
+                tool_log_ref.used(&[Tool::CheckBrief]);
+                return Checked { version, ..check_document(setup, checklist_ref).await };
+            }
+            tool_log_ref.used(&tools::CHECK_ROUND);
             let outcome = run(flow_yaml).await;
             for tokens in &outcome.tokens {
                 setup.meter.add(&setup.config.run_model, *tokens);
@@ -251,9 +264,13 @@ where
                 if let Ok(mut note) = run_note_ref.lock() {
                     *note = Some(reason.clone());
                 }
-                return check_document(setup, checklist_ref).await;
+                return Checked { version, ..check_document(setup, checklist_ref).await };
             }
-            Checked { verdicts: check_run(setup, checklist_ref, &outcome).await, not_checked: None }
+            let verdicts = check_run(setup, checklist_ref, &outcome).await;
+            if let Ok(mut output) = last_output_ref.lock() {
+                *output = Some(outcome.evidence);
+            }
+            Checked { verdicts, not_checked: None, version }
         }
     };
     // A round (a fix and the check after it) is estimated at what the last one cost; before one was measured, at the
@@ -270,12 +287,25 @@ where
         may_spend(setup, estimate, language)
     };
     let fix_message = words(language, "Memperbaiki agar sesuai permintaan", "Fixing what the request still lacks");
-    let fixing = |request: String| {
+    let fixing = |verdicts: Vec<Verdict>| {
         progress(setup.on_progress, BuildStage::Repairing, &fix_message);
-        fix(request)
+        tool_log.used(&tools::FIX_ROUND);
+        let output = last_output
+            .lock()
+            .ok()
+            .and_then(|output| tools::read_output(output.as_ref(), setup.config.read_output_chars));
+        let request = tools::fix_request(&setup.config.fix_request, &checklist.items, &verdicts, output.as_deref());
+        let tool_log = &tool_log;
+        let asked = fix(request);
+        async move {
+            let outcome = asked.await;
+            if outcome == FixOutcome::Asked {
+                tool_log.used(&[Tool::AskUser]);
+            }
+            outcome
+        }
     };
-    let outcome =
-        rounds::run(&checklist.items, setup.config.max_repairs, &setup.config.fix_request, check, gate, fixing).await;
+    let outcome = rounds::run(&checklist.items, setup.config.max_repairs, check, gate, fixing).await;
     if let Some(version) = outcome.restore {
         setup.db.restore_agent_version(setup.agent_id, version)?;
     }
@@ -284,7 +314,7 @@ where
     let latest = setup.db.get_agent(setup.agent_id)?;
     super::history::record_note(setup.db, &latest, &summary);
     progress(setup.on_progress, BuildStage::Done, &first_line(&summary));
-    Ok(Some(BriefCheckResult { passed: outcome.stop == Stop::Passed, summary }))
+    Ok(Some(BriefCheckResult { passed: outcome.stop == Stop::Passed, summary, tools: tool_log.names() }))
 }
 
 fn first_line(text: &str) -> String {
@@ -367,8 +397,20 @@ fn closing_words(
         }
         (Stop::Declined, true) => Some("Saya berhenti karena biaya tambahan tidak disetujui.".to_owned()),
         (Stop::Declined, false) => Some("I stopped because the extra cost was not approved.".to_owned()),
+        (Stop::NoChange, true) if meter.limit_reached() => {
+            Some("Saya berhenti karena perbaikan berikutnya akan melewati batas biaya build.".to_owned())
+        }
+        (Stop::NoChange, false) if meter.limit_reached() => {
+            Some("I stopped because another fix would pass the build's cost limit.".to_owned())
+        }
         (Stop::NoChange, true) => Some("Saya belum menemukan perubahan untuk butir yang gagal.".to_owned()),
         (Stop::NoChange, false) => Some("I could not find a change for the items that failed.".to_owned()),
+        (Stop::NeedsAnswer, true) => {
+            Some("Saya perlu jawaban Anda atas pertanyaan di chat sebelum memperbaiki sisanya.".to_owned())
+        }
+        (Stop::NeedsAnswer, false) => {
+            Some("I need your answer to the question in the chat before I fix the rest.".to_owned())
+        }
     };
     lines.extend(stop);
     let spent = rupiah(meter.spent_idr());
@@ -430,13 +472,26 @@ pub async fn check_new_agent(
         run::on_examples(db, credentials, agent_id, &flow_yaml, example_files, &config.run_model, language).await
     };
     let fix = |request: String| async move {
-        let before = db.get_agent(agent_id).ok()?.current_version;
-        let revision = super::revise_agent_from_chat(db, credentials, agent_id, &request, on_progress, Some(data_dir))
-            .await
-            .map_err(|error| log::warn!("the fix after the check against the request failed: {error}"))
-            .ok()?;
-        (revision.agent.current_version != before)
-            .then_some(Fixed { summary: revision.summary, previous_version: before })
+        let Ok(before) = db.get_agent(agent_id).map(|agent| agent.current_version) else {
+            return FixOutcome::NoChange;
+        };
+        let revision =
+            match super::revise_agent_from_chat(db, credentials, agent_id, &request, on_progress, Some(data_dir)).await
+            {
+                Ok(revision) => revision,
+                Err(error) => {
+                    log::warn!("the fix after the check against the request failed: {error}");
+                    return FixOutcome::NoChange;
+                }
+            };
+        if revision.agent.current_version != before {
+            FixOutcome::Changed(Fixed { summary: revision.summary, previous_version: before })
+        } else if revision.explanation.contains('?') {
+            // The builder asked the person (its reply is in the chat) instead of changing the agent.
+            FixOutcome::Asked
+        } else {
+            FixOutcome::NoChange
+        }
     };
     check_agent(&setup, run, fix).await
 }
