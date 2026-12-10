@@ -35,6 +35,33 @@ mod fixture_run;
 mod language;
 mod report;
 mod round27;
+
+/// Writes what the trial runs of the builds since the last call did, one line each, for the report of a round: whether the
+/// steps were run on the example files, and when they were not, why (`TRIAL ran`, `TRIAL skipped: <the sentence the person
+/// got>`). Round 27 had the trial skipped in every build and the report did not say.
+pub(super) fn print_trials(label: &str, paths: &[String]) -> Vec<crate::agent_builder::dry_run::TrialRecord> {
+    let trials = crate::agent_builder::dry_run::take_records(paths);
+    if trials.is_empty() {
+        println!("TRIAL {label}: no trial run (the build had no example file to try)");
+    }
+    for trial in &trials {
+        let installed = if trial.installed.is_empty() {
+            String::new()
+        } else {
+            format!(" (installed {})", trial.installed.join(", "))
+        };
+        let reason = if trial.reason.is_empty() { String::new() } else { format!(": {}", trial.reason) };
+        println!("TRIAL {label}: {}{reason}{installed}", trial.status);
+    }
+    trials
+}
+
+/// [`report::start_like_the_app`] for the tests of the trial run.
+pub(super) fn start_like_the_app_for_tests(
+    service: crate::plugins::PluginService,
+) -> std::sync::Arc<crate::plugins::PluginService> {
+    report::start_like_the_app(service)
+}
 use crate::engine::{RunEventPayload, RunEventSink, RunManager};
 use crate::plugins::download::HttpsDownloader;
 use crate::plugins::events::PluginEventSink;

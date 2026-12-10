@@ -112,29 +112,124 @@ impl ModelRegistrySource for TrialModels {
     }
 }
 
+/// Why the plugins a trial needs could not be installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum InstallFailure {
+    /// The config does not let the trial install them (or one of them is not on its list).
+    NotAllowed,
+    /// The app published no plugin service (a harness, a test).
+    NoService,
+    /// The plugin catalog or the download did not answer (no internet connection).
+    Unreachable,
+    /// The installs took longer than the config allows.
+    TimedOut,
+    /// The service refused or failed the install, with its short reason.
+    Refused(String),
+}
+
+/// What installs the plugins a trial lacks: the app's own installer in a real build, a stand-in in a test.
+pub(super) type Installer =
+    dyn Fn(Vec<String>) -> futures::future::BoxFuture<'static, Result<(), InstallFailure>> + Send + Sync;
+
+/// What one trial did, for the report of a round: whether it ran, and when it did not, why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TrialRecord {
+    /// `ran`, `found a problem`, `nothing to try` or `skipped`.
+    pub status: &'static str,
+    /// Why it was skipped (the sentence the person gets), or the problem it found; empty when it ran clean.
+    pub reason: String,
+    /// The plugins it installed itself before it could run.
+    pub installed: Vec<String>,
+    /// The example files it was given (a test or a harness takes the records of its own build).
+    pub paths: Vec<String>,
+}
+
+static RECORDS: std::sync::Mutex<Vec<TrialRecord>> = std::sync::Mutex::new(Vec::new());
+
+/// The trials of the builds that were given the example files `paths`, oldest first, taken out (a harness writes them in
+/// the report of the round; builds that run side by side keep their own).
+#[cfg(test)]
+pub(crate) fn take_records(paths: &[String]) -> Vec<TrialRecord> {
+    let mut records = match RECORDS.lock() {
+        Ok(records) => records,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let (mine, others): (Vec<TrialRecord>, Vec<TrialRecord>) =
+        std::mem::take(&mut *records).into_iter().partition(|record| record.paths == paths);
+    *records = others;
+    mine
+}
+
+fn record(trial: TrialRecord) {
+    log::info!(
+        "trial run: {}{}{}",
+        trial.status,
+        if trial.reason.is_empty() { String::new() } else { format!(": {}", trial.reason) },
+        if trial.installed.is_empty() { String::new() } else { format!(" (installed {})", trial.installed.join(", ")) }
+    );
+    match RECORDS.lock() {
+        Ok(mut records) => records.push(trial),
+        Err(poisoned) => poisoned.into_inner().push(trial),
+    }
+}
+
 /// Runs the draft of `flow_yaml` on the example files at `samples.paths`: the model steps answered by a made-up model,
 /// the approvals passed, the steps that send or change something left out. `files` is their structure (to tell which
-/// file a `file` input stands for). A plugin the trial needs is installed first when the config allows it.
+/// file a `file` input stands for). A plugin the trial needs is installed first when the config allows it, as the app
+/// installs a plugin; when that fails the person is told the agent was not tried, and why.
 pub(super) async fn check(
     flow_yaml: &str,
     files: &[ExampleFileInfo],
     samples: Samples<'_>,
     language: Language,
 ) -> Outcome {
+    check_with(flow_yaml, files, samples, language, &|names| Box::pin(install_missing(names))).await
+}
+
+/// [`check`] with the installer given.
+pub(super) async fn check_with(
+    flow_yaml: &str,
+    files: &[ExampleFileInfo],
+    samples: Samples<'_>,
+    language: Language,
+    install: &Installer,
+) -> Outcome {
+    let mut installed: Vec<String> = Vec::new();
+    let (outcome, ran) = try_the_draft(flow_yaml, files, samples, language, install, &mut installed).await;
+    let (status, reason) = match (&outcome, ran) {
+        (Outcome::Passed, true) => ("ran", String::new()),
+        (Outcome::Passed, false) => ("nothing to try", String::new()),
+        (Outcome::Problem(problem), _) => ("found a problem", problem.chars().take(300).collect()),
+        (Outcome::Skipped(note), _) => ("skipped", note.clone()),
+    };
+    record(TrialRecord { status, reason, installed, paths: samples.paths.to_vec() });
+    outcome
+}
+
+/// The trial itself. The second value says whether the steps were run (a draft with nothing to try is not).
+async fn try_the_draft(
+    flow_yaml: &str,
+    files: &[ExampleFileInfo],
+    samples: Samples<'_>,
+    language: Language,
+    install: &Installer,
+    installed: &mut Vec<String>,
+) -> (Outcome, bool) {
     let config = trial_config();
     // A file input with no example file leaves out the steps that read it; the rest is tried.
     let mut left_out: Vec<String> = Vec::new();
     let (subflow, inputs) = loop {
         let Some(subflow) = subflow::select(flow_yaml, subflow::Mode::Full(config), &left_out) else {
-            return Outcome::Passed;
+            return (Outcome::Passed, false);
         };
         match inputs_for(&subflow, flow_yaml, files, samples.paths) {
             Ok(inputs) => break (subflow, inputs),
             Err(InputsError::NoExample(name)) if !left_out.contains(&name) => left_out.push(name),
             Err(InputsError::NoExample(name)) => {
-                return Outcome::Skipped(skipped_sentence(&format!("it has no example file for `{name}`"), language))
+                let reason = format!("it has no example file for `{name}`");
+                return (Outcome::Skipped(skipped_sentence(&reason, language)), false);
             }
-            Err(InputsError::Other(reason)) => return Outcome::Skipped(skipped_sentence(&reason, language)),
+            Err(InputsError::Other(reason)) => return (Outcome::Skipped(skipped_sentence(&reason, language)), false),
         }
     };
     let mut outputs = StepOutputs::new();
@@ -147,63 +242,110 @@ pub(super) async fn check(
         run_collecting(samples.db, &subflow, inputs.clone(), rates.as_deref(), &mut outputs),
     )
     .await;
+    let mut not_installed: Option<InstallFailure> = None;
     if let Ok(Err(Failure::Missing(names))) = &ended {
-        if install_missing(names).await {
-            outputs.clear();
-            ended = tokio::time::timeout(
-                limit,
-                run_collecting(samples.db, &subflow, inputs, rates.as_deref(), &mut outputs),
-            )
-            .await;
+        match install(names.clone()).await {
+            Ok(()) => {
+                installed.extend(names.iter().cloned());
+                outputs.clear();
+                ended = tokio::time::timeout(
+                    limit,
+                    run_collecting(samples.db, &subflow, inputs, rates.as_deref(), &mut outputs),
+                )
+                .await;
+            }
+            Err(failure) => not_installed = Some(failure),
         }
     }
     // What the steps gave before the run ended is compared with what the later steps read, also
     // when a step after them failed: a rule that cannot read its facts is how that looks.
     let read_problem = || outputs_problem(flow_yaml, &outputs).map_or(Outcome::Passed, Outcome::Problem);
     match ended {
-        Err(_) => Outcome::Skipped(skipped_sentence(
-            &format!("it took longer than {} seconds", config.time_limit_seconds),
-            language,
-        )),
-        Ok(Ok(())) => read_problem(),
+        Err(_) => (
+            Outcome::Skipped(skipped_sentence(
+                &format!("it took longer than {} seconds", config.time_limit_seconds),
+                language,
+            )),
+            false,
+        ),
+        Ok(Ok(())) => (read_problem(), true),
         Ok(Err(Failure::Missing(names))) => {
-            let reason =
-                format!("{} {} not installed yet", names.join(", "), if names.len() == 1 { "is" } else { "are" });
+            let reason = not_installed_reason(&names, not_installed.as_ref(), language);
             log::info!("the trial run could not start: {reason}");
-            Outcome::Skipped(skipped_sentence(&reason, language))
+            (Outcome::Skipped(skipped_sentence(&reason, language)), false)
         }
         Ok(Err(Failure::NotRun(reason))) => {
             log::info!("the trial run of the draft could not start: {reason}");
-            Outcome::Skipped(skipped_sentence(&short(&reason), language))
+            (Outcome::Skipped(skipped_sentence(&short(&reason), language)), false)
         }
         Ok(Err(Failure::Step { id, error, error_type })) => match step_failure(&subflow, &id, &error, &error_type) {
-            Outcome::Passed => read_problem(),
-            other => other,
+            Outcome::Passed => (read_problem(), true),
+            other => (other, true),
         },
     }
 }
 
-/// Installs the plugins the trial lacks, from the official catalog with the permissions each declares, when the config
-/// lists them and allows it. Returns whether every one of them is installed now.
-async fn install_missing(names: &[String]) -> bool {
+/// Why the trial could not start for lack of `names`, said to a person: that the agent was not tried and what they can do.
+fn not_installed_reason(names: &[String], failure: Option<&InstallFailure>, language: Language) -> String {
+    let list = names.join(", ");
+    let is = names.len() == 1;
+    match (language, failure) {
+        (Language::Indonesian, Some(InstallFailure::Unreachable)) => format!(
+            "{list} belum bisa diunduh sekarang (tidak ada koneksi internet atau katalog tidak menjawab), jadi agen ini belum diuji jalan. Sambungkan internet lalu minta saya mencoba lagi, atau periksa hasil run pertamanya dengan teliti"
+        ),
+        (Language::Indonesian, Some(InstallFailure::TimedOut)) => format!(
+            "memasang {list} memakan waktu terlalu lama, jadi agen ini belum diuji jalan. Pasang dari halaman Plugin lalu minta saya mencoba lagi, atau periksa hasil run pertamanya dengan teliti"
+        ),
+        (Language::Indonesian, Some(InstallFailure::Refused(detail))) => format!(
+            "{list} gagal dipasang ({detail}), jadi agen ini belum diuji jalan. Pasang dari halaman Plugin lalu minta saya mencoba lagi"
+        ),
+        (Language::Indonesian, _) => format!("{list} belum terpasang, jadi agen ini belum diuji jalan"),
+        (_, Some(InstallFailure::Unreachable)) => format!(
+            "{list} could not be downloaded just now (no internet connection, or the plugin catalog did not answer), so the agent has not been trial-run. Connect and ask me to try again, or check its first run closely"
+        ),
+        (_, Some(InstallFailure::TimedOut)) => format!(
+            "installing {list} took too long, so the agent has not been trial-run. Install {} from the Plugins page and ask me to try again, or check its first run closely",
+            if is { "it" } else { "them" }
+        ),
+        (_, Some(InstallFailure::Refused(detail))) => format!(
+            "{list} could not be installed ({detail}), so the agent has not been trial-run. Install {} from the Plugins page and ask me to try again",
+            if is { "it" } else { "them" }
+        ),
+        (_, _) => format!("{list} {} not installed yet, so the agent has not been trial-run", if is { "is" } else { "are" }),
+    }
+}
+
+/// Installs the plugins the trial lacks, from the official catalog with the permissions each declares (the way the
+/// Install button of the app does), when the config lists them and allows it.
+async fn install_missing(names: Vec<String>) -> Result<(), InstallFailure> {
     let config = trial_config();
     if !config.install_plugins || names.iter().any(|name| !config.installable.contains(name)) {
-        return false;
+        return Err(InstallFailure::NotAllowed);
     }
-    let Some(service) = crate::plugins::active::current_search() else { return false };
+    let Some(service) = crate::plugins::active::current_search() else { return Err(InstallFailure::NoService) };
     let work = async {
-        let catalog = service.catalog(false).await.ok()?;
-        for name in names {
-            let entry = catalog.plugins.iter().find(|entry| &entry.name == name)?;
-            service.install(name, &entry.permissions.clone()).await.ok()?;
+        let catalog = service.catalog(false).await.map_err(|error| {
+            log::info!("the trial run could not read the plugin catalog: {error}");
+            InstallFailure::Unreachable
+        })?;
+        for name in &names {
+            let entry = catalog
+                .plugins
+                .iter()
+                .find(|entry| &entry.name == name)
+                .ok_or_else(|| InstallFailure::Refused(format!("{name} is not in the catalog")))?;
+            service.install(name, &entry.permissions.clone()).await.map_err(|error| {
+                log::info!("the trial run could not install {name}: {error}");
+                InstallFailure::Refused(short(&error.to_string()))
+            })?;
         }
-        Some(())
+        Ok(())
     };
     match tokio::time::timeout(Duration::from_secs(config.install_seconds), work).await {
-        Ok(Some(())) => true,
-        _ => {
-            log::info!("the trial run could not install {}", names.join(", "));
-            false
+        Ok(result) => result,
+        Err(_) => {
+            log::info!("the trial run could not install {} in time", names.join(", "));
+            Err(InstallFailure::TimedOut)
         }
     }
 }
