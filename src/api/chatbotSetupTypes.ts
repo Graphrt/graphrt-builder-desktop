@@ -56,4 +56,6 @@ export interface ChatbotSetup {
   /** False until saved once; until then the bot runs its steps unchanged. */
   isSaved: boolean
   channels: ChatbotChannel[]
+  /** No steps yet: the builder asked a question before building it and waits for the answer in its chat. */
+  waitingForAnswer?: boolean
 }

@@ -175,6 +175,10 @@ pub struct ChatbotSetup {
     /// False until saved once; until then the bot runs its flow unchanged.
     pub is_saved: bool,
     pub channels: Vec<ChatbotChannel>,
+    /// The chatbot has no steps yet: the builder asked a question before building it and waits for the answer
+    /// in its chat, so the screen opens that chat instead of this setup.
+    #[serde(default)]
+    pub waiting_for_answer: bool,
 }
 
 /// The saved settings of a chatbot, or `None` when never saved.
@@ -200,7 +204,8 @@ pub fn get_chatbot_setup(db: &Database, agent_id: &str, is_connected: ChannelLin
         None => default_settings(&agent, load_starting_persona(db, &agent.id), &records::list_knowledge_bases(db)?),
     };
     let channels = describe_channels(&settings, is_connected);
-    Ok(ChatbotSetup { agent_id: agent.id, settings, is_saved, channels })
+    let waiting_for_answer = crate::agent_builder::ask_first::is_waiting(db, &agent.id);
+    Ok(ChatbotSetup { agent_id: agent.id, settings, is_saved, channels, waiting_for_answer })
 }
 
 /// Validates and stores the settings; the next bot reply uses them.

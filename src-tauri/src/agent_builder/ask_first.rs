@@ -274,8 +274,9 @@ pub(super) fn pending(db: &Database, agent: &Agent) -> Option<Pending> {
     serde_json::from_value(saved).ok()
 }
 
-/// [`pending`] by id, as a yes or no (the test run of an agent that waits has nothing to run).
-pub(super) fn is_waiting(db: &Database, agent_id: &str) -> bool {
+/// [`pending`] by id, as a yes or no (the test run of an agent that waits has nothing to run, and a chatbot that
+/// waits opens its chat, not its setup: `chatbot_setup::ChatbotSetup::waiting_for_answer`).
+pub(crate) fn is_waiting(db: &Database, agent_id: &str) -> bool {
     db.get_agent(agent_id).ok().and_then(|agent| pending(db, &agent)).is_some()
 }
 

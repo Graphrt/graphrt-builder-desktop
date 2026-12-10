@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { setAgentStatus } from '@/api/agents'
 import type { DeploymentStatus } from '@/api/deployTypes'
 import type { Agent } from '@/api/types'
@@ -155,6 +155,9 @@ export function ChatbotSetupPage() {
     event.preventDefault()
     void form.save()
   }
+
+  // A chatbot that waits for the answer to the builder's question has nothing to set up yet: its chat holds the question.
+  if (form.savedSetup?.waitingForAnswer) return <Navigate to={agentPath('builder', agentId)} replace />
 
   return (
     <AppShell agents={{ kind: 'list', activeAgentId: agentId }} mainClassName="flex flex-col">
