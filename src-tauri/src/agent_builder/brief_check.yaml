@@ -6,7 +6,8 @@
 # 3. Items with a program check are checked by the app; the others by the cheap model, which reads only the agent's
 #    own text results with personal data masked (never the cells of the person's files).
 # 4. Items that fail go back to the builder as one change, at most `max_repairs` times, within the build's limit
-#    (`build_spend.yaml`).
+#    (`build_spend.yaml`): with what the agent made (masked), and the offer to send only the steps that change
+#    (`step_patch.yaml`). The tools of a round and their order are in `brief_check/tools.rs`.
 #
 # Edit this file to change the models, the limits, the checks or the words sent to the model; no code needed.
 
@@ -27,6 +28,8 @@ round_estimate_idr:
   without_example_files: 7000
 # Most characters of the agent's results the judge reads.
 evidence_chars: 12000
+# Most characters of the agent's results the builder reads when it fixes (`read_output`, masked as for the judge).
+read_output_chars: 2500
 # How long the build waits for the person's yes to spend above the amount that asks, in seconds.
 ask_wait_seconds: 300
 # Longest output of the checklist and the judge calls, in tokens.
@@ -83,4 +86,5 @@ judge_prompt: |-
 
 fix_request: |-
   The check of the agent against the person's request found what its result still lacks. Change the steps so that
-  the result has each of these, without changing anything else:
+  the result has each of these, without changing anything else. If one of them needs something only the person can
+  give (data the files do not hold, a rate, an account), ask one short question instead of guessing.

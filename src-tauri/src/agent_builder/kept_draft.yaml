@@ -1,12 +1,23 @@
-# What the build says when the person did not confirm a Graphrt Credit step and the model had already written
-# a document: the last draft is kept as an agent and the chat says how to go on. Edit the words here.
+# What the build says when the person did not confirm a Graphrt Credit step (or another repair round would pass the
+# build's cost limit, `budget_*`) and the model had already written a document: the last draft is kept as an agent
+# and the chat says how to go on. Edit the words here.
 en:
+  budget_done: "Stopped at the build's cost limit: the last draft is saved"
+  budget_chat: >-
+    I stopped before this draft was finished, because another round of fixing would have passed the cost limit of a
+    build. The last draft is saved as this agent and is not checked to the end, so it may not run yet. Write
+    "continue" and I will finish it from here, or change it by hand.
   done: "Stopped at your choice: the last draft is saved"
   chat: >-
     I stopped before this draft was finished, because the step that needed your confirmation of Graphrt Credit was
     not confirmed. The last draft is saved as this agent and is not checked to the end, so it may not run yet.
     Write "continue" and I will finish it from here (you will be asked to confirm again), or change it by hand.
 id:
+  budget_done: "Berhenti di batas biaya build: draf terakhir tersimpan"
+  budget_chat: >-
+    Aku berhenti sebelum draf ini selesai, karena satu putaran perbaikan lagi akan melewati batas biaya build. Draf
+    terakhir tersimpan sebagai agen ini dan belum diperiksa sampai akhir, jadi mungkin belum bisa jalan. Tulis
+    "lanjutkan" dan aku selesaikan dari sini, atau ubah sendiri.
   done: "Dihentikan atas pilihanmu: draf terakhir tersimpan"
   chat: >-
     Aku berhenti sebelum draf ini selesai, karena langkah yang meminta konfirmasi Graphrt Credit tidak kamu

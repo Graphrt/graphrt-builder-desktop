@@ -1,0 +1,17 @@
+# Changing an agent step by step (`step_patch`): instead of writing the whole workflow document again, the builder may
+# send only the steps it changes. The app puts them into the document by their `id`, then checks the whole document as
+# it checks any draft. Round 29's p2 wrote a document of 16,000 tokens four times in one turn; a patch is the steps
+# that change. Edit the words here; no code needed.
+
+# Said after a request to change an agent that exists (a fix after the check against the request, a repair round of a
+# change): the builder may answer with a patch.
+offer: |-
+  You may answer with only the steps you change instead of the whole document: one ```yaml fence that holds a patch,
+  with any of these keys (no `graph:` key):
+  replace_steps: [steps written in full, each with the `id` of the step it replaces]
+  add_steps: [new steps written in full]
+  remove_steps: [ids of steps to take out]
+  add_edges: [{source: id, target: id}]
+  remove_edges: [{source: id, target: id}]
+  Every step you do not name stays exactly as it is. Write the whole document only when most of it changes.
+

@@ -1,4 +1,5 @@
-//! A build that ends because the person did not confirm a Graphrt Credit step keeps its last draft.
+//! A build that ends because the person did not confirm a Graphrt Credit step keeps its last draft, and so does one
+//! that ends because another repair round would pass the build's cost limit (`build_spend`, item 370).
 //!
 //! The sixteenth round's build was lost at its sixth call: the five calls before it had written a document, and the
 //! refusal threw it away. Now the document the model wrote last is saved as an agent (the words of the chat are in
@@ -20,12 +21,19 @@ use crate::storage::Database;
 struct Words {
     done: String,
     chat: String,
+    budget_done: String,
+    budget_chat: String,
 }
 
 #[derive(Debug, Deserialize)]
 struct Texts {
     en: Words,
     id: Words,
+}
+
+/// Whether the build running now stopped its repair rounds at its cost limit.
+fn stopped_at_the_limit() -> bool {
+    super::build_spend::current().is_some_and(|meter| meter.limit_reached())
 }
 
 fn words(language: Language) -> &'static Words {
@@ -42,7 +50,11 @@ fn words(language: Language) -> &'static Words {
 
 /// The progress message of a build that stopped with its draft kept.
 pub(super) fn done_message(language: Language) -> &'static str {
-    &words(language).done
+    if stopped_at_the_limit() {
+        &words(language).budget_done
+    } else {
+        &words(language).done
+    }
 }
 
 /// Saves `last_document` as the agent of a build that `drafted` says was refused by Graphrt Credit; `None` (and
@@ -55,7 +67,8 @@ pub(super) fn keep_after_refusal(
     language: Language,
     kind: AgentKind,
 ) -> Option<Agent> {
-    if !matches!(drafted, Err(AppError::CreditRefused(_))) {
+    let at_the_limit = matches!(drafted, Err(AppError::DraftNotValid { .. })) && stopped_at_the_limit();
+    if !matches!(drafted, Err(AppError::CreditRefused(_))) && !at_the_limit {
         return None;
     }
     let document = last_document?;
@@ -77,7 +90,8 @@ pub(super) fn keep_after_refusal(
     if let Err(error) = brief::save(db, &agent.id, &brief::Brief::for_new_agent(description, language, None, &[])) {
         log::warn!("could not keep the brief of agent {}: {error}", agent.id);
     }
-    history::record_note(db, &agent, &words(language).chat);
+    let chat = if at_the_limit { &words(language).budget_chat } else { &words(language).chat };
+    history::record_note(db, &agent, chat);
     Some(agent)
 }
 

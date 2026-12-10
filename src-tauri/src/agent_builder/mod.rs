@@ -48,6 +48,8 @@ pub mod build_spend;
 mod cell_format;
 mod channels;
 pub mod chat_files;
+#[cfg(test)]
+mod check_fix_tests;
 pub(crate) mod config_split;
 mod context_files;
 #[cfg(test)]
@@ -195,6 +197,7 @@ mod sql_help;
 mod sql_mends;
 mod sql_params;
 mod step_outputs;
+mod step_patch;
 pub mod stop;
 mod stuck_fixes;
 mod style_checks;
@@ -234,6 +237,9 @@ pub const MAX_REPAIR_ATTEMPTS: usize = 2;
 /// Repair attempts of a build from example files: its drafts are checked against the files'
 /// sheets and columns, so more things can need a fix.
 const MAX_REPAIR_ATTEMPTS_WITH_FILES: usize = 7;
+/// Times in a row the same problem may come back after a repair round before the rounds stop: once is answered with a
+/// targeted round naming the steps ([`prompt::repeated_repair_request`]), twice ends them.
+const MAX_SAME_PROBLEM_RETURNS: usize = 2;
 /// Times a reply without a workflow document is asked for again (these do not count as repairs).
 const MAX_DOCUMENT_RETRIES: usize = 2;
 /// The problem shown when the model never sends the document.
@@ -1649,10 +1655,19 @@ async fn draft_keeping_last(
     let mut waived: Vec<&'static str> = Vec::new();
     // The soft checks ([`waivers::is_soft`]) that were sent back once: they get one repair round.
     let mut soft_sent: Vec<&'static str> = Vec::new();
+    // How many rounds in a row the model returned the problem it was just sent back with.
+    let mut same_problem_returns = 0;
     loop {
         let check_message = if repair_attempts == 0 { "Checking the steps" } else { "Checking it again" };
         report(on_progress, BuildStage::Checking, check_message);
-        let written = extract::workflow_yaml(&reply);
+        // A change may come as the steps that change (a patch): they are put into the document it starts from, and
+        // a patch that does not apply leaves that document as it was and goes back as the problem of the round.
+        let patched = step_patch::document_of(&reply, last_document.as_deref().or(unchanged));
+        let written = match (&patched, last_document.as_deref().or(unchanged)) {
+            (Some(Ok(document)), _) => document.clone(),
+            (Some(Err(_)), Some(base)) => base.to_owned(),
+            _ => extract::workflow_yaml(&reply),
+        };
         // `text: Ringkas ini: {{#a.b#}}` breaks the YAML; quoting it is always the fix.
         let written = shape::quote_plain_text_values(written);
         let written = flow::quote_text_fields(&written).unwrap_or(written);
@@ -1813,7 +1828,7 @@ async fn draft_keeping_last(
         // A reply with no workflow document (a question, or a sentence about what was fixed) is
         // asked for again with the last document in front of the model, and does not use up a
         // repair attempt: it fixed nothing, and the repairs that follow still get their rounds.
-        if !extract::has_workflow_document(&reply) {
+        if !extract::has_workflow_document(&reply) && patched.is_none() {
             // A message that asks, complains or is unclear is answered, and the agent stays as it is.
             if let (Some(current), true) = (unchanged, intent::is_no_change(&reply)) {
                 let summary = flow::summarize_flow(current)
@@ -1849,12 +1864,13 @@ async fn draft_keeping_last(
         }
         *last_document = Some(flow_yaml.clone());
         // A step that only works out a value nobody reads does nothing for the job.
-        let validated = validate_draft_waiving(&flow_yaml, builder, &trust, &waived).and_then(|summary| {
-            match draft_audit::unused_result_problem(&flow_yaml, unchanged) {
+        let patch_problem = patched.and_then(Result::err).map(Err);
+        let validated = patch_problem
+            .unwrap_or_else(|| validate_draft_waiving(&flow_yaml, builder, &trust, &waived))
+            .and_then(|summary| match draft_audit::unused_result_problem(&flow_yaml, unchanged) {
                 Some(problem) => Err(problem),
                 None => Ok(summary),
-            }
-        });
+            });
         // The files the person chose as knowledge are only used when a step reads their base.
         let validated = match (validated, knowledge_base) {
             (Ok(summary), Some(base)) => match knowledge_files::problem(&flow_yaml, base) {
@@ -1955,6 +1971,7 @@ async fn draft_keeping_last(
         // The same problem twice, or the last round: a check the app can give up is given up and the
         // person told, instead of a model call with a larger request that gets the same document.
         let returned_again = last_repair.as_ref().is_some_and(|(last, _)| *last == problem);
+        same_problem_returns = if returned_again { same_problem_returns + 1 } else { 0 };
         // A check about what the numbers cover (month, brands, money, deck texts) gets one round: a
         // model that is sent back with a long list rewrites more than it was asked (the first real
         // measure ended with a broken deck map), so a soft check that fires again is given up at once.
@@ -2023,6 +2040,22 @@ async fn draft_keeping_last(
         if repair_attempts >= max_repairs {
             return Err(AppError::DraftNotValid { problem, explanation: None });
         }
+        // The same problem back after the targeted round too: more rounds of it only cost (round 30's p1 spent six
+        // rounds on one problem). The build ends here, as at the last round.
+        if same_problem_returns >= MAX_SAME_PROBLEM_RETURNS {
+            log::info!("the model returned the same problem {} times: no more repair rounds", same_problem_returns + 1);
+            return Err(AppError::DraftNotValid { problem, explanation: None });
+        }
+        // A repair round that would pass the build's limit is not started (the person is asked above the amount that
+        // asks); a new agent then keeps its last draft (`kept_draft`).
+        if !build_spend::may_repair(|| {
+            report(on_progress, BuildStage::Repairing, "Waiting for your answer about the cost")
+        })
+        .await
+        {
+            log::info!("a repair round would pass the build's cost limit: no more repair rounds");
+            return Err(AppError::DraftNotValid { problem, explanation: None });
+        }
         repair_attempts += 1;
         report(on_progress, BuildStage::Repairing, "Fixing a problem in the draft");
         let help = repair::format_help(&problem, &flow_yaml);
@@ -2033,6 +2066,8 @@ async fn draft_keeping_last(
         } else {
             prompt::repair_request(&problem, &help)
         };
+        // A change may send only the steps it mends.
+        let request = step_patch::with_patch_offer(request, is_a_change);
         // The earlier drafts are not sent again: the last document is the one to fix.
         draft_history::drop_earlier_drafts(&mut messages, first_repair_message);
         messages.push(Message::assistant(reply));

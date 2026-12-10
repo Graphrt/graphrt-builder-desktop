@@ -1,0 +1,134 @@
+//! A change to an agent sent as the steps that change (a patch), not as the whole document again (item 370, stage 2).
+//!
+//! A change of an agent that exists (a chat change, a fix after the check against the request, their repair rounds) may
+//! be answered with one fenced YAML block holding `replace_steps`, `add_steps`, `remove_steps`, `add_edges` and
+//! `remove_edges` and no `graph:`. [`document_of`] puts it into the document the change starts from, by step `id`; the
+//! result then goes through every check and mend of a draft like a whole document would. A reply with a whole document
+//! is read as before, and a patch that does not apply (a step id that is not there) is a problem of the draft, said
+//! back to the model like any other.
+
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+use serde_json::{Map, Value as Json};
+
+const CONFIG: &str = include_str!("step_patch.yaml");
+
+/// The keys a patch may hold.
+const PATCH_KEYS: [&str; 5] = ["replace_steps", "add_steps", "remove_steps", "add_edges", "remove_edges"];
+
+#[derive(Debug, Deserialize)]
+struct Words {
+    offer: String,
+}
+
+fn words() -> &'static Words {
+    static PARSED: OnceLock<Words> = OnceLock::new();
+    PARSED.get_or_init(|| {
+        serde_saphyr::from_str::<Words>(CONFIG).unwrap_or_else(|error| {
+            log::error!("step_patch.yaml is not valid: {error}");
+            Words { offer: String::new() }
+        })
+    })
+}
+
+/// `request` with the offer to answer with a patch, for a change of an agent that exists (`is_a_change`).
+pub(super) fn with_patch_offer(request: String, is_a_change: bool) -> String {
+    let offer = words().offer.trim();
+    if !is_a_change || offer.is_empty() {
+        return request;
+    }
+    format!("{}\n\n{offer}", request.trim_end())
+}
+
+/// The patch in a reply: a fenced block whose top keys are patch keys and that is not a workflow document.
+fn patch_in(reply: &str) -> Option<Map<String, Json>> {
+    super::extract::fenced_bodies(reply).into_iter().find_map(|(_, body)| {
+        if body.lines().any(|line| line.starts_with("graph:")) {
+            return None;
+        }
+        let value: Json = serde_saphyr::from_str(&body).ok()?;
+        let fields = value.as_object()?;
+        let is_patch = !fields.is_empty() && fields.keys().all(|key| PATCH_KEYS.contains(&key.as_str()));
+        is_patch.then(|| fields.clone())
+    })
+}
+
+fn id_of(node: &Json) -> Option<&str> {
+    node.get("id").and_then(Json::as_str)
+}
+
+fn edge_key(edge: &Json) -> Option<(String, String)> {
+    Some((edge.get("source")?.as_str()?.to_owned(), edge.get("target")?.as_str()?.to_owned()))
+}
+
+fn list<'a>(patch: &'a Map<String, Json>, key: &str) -> Result<&'a [Json], String> {
+    match patch.get(key) {
+        None | Some(Json::Null) => Ok(&[]),
+        Some(Json::Array(items)) => Ok(items),
+        Some(_) => Err(format!("the patch's `{key}` is not a list")),
+    }
+}
+
+/// Applies `patch` to the workflow document `base`.
+///
+/// # Errors
+/// A sentence for the model when a step to replace or remove is not in the document, a step has no `id`, or a new step
+/// takes an id that is there already.
+fn apply(base: &str, patch: &Map<String, Json>) -> Result<String, String> {
+    let mut document: Json =
+        serde_saphyr::from_str(base).map_err(|error| format!("the document cannot be read ({error})"))?;
+    let graph = document.get_mut("graph").and_then(Json::as_object_mut).ok_or("the document has no `graph`")?;
+    let mut nodes: Vec<Json> = graph.get("nodes").and_then(Json::as_array).cloned().unwrap_or_default();
+    let mut edges: Vec<Json> = graph.get("edges").and_then(Json::as_array).cloned().unwrap_or_default();
+
+    for step in list(patch, "replace_steps")? {
+        let id = id_of(step).ok_or("a step of `replace_steps` has no `id`")?;
+        let at = nodes
+            .iter()
+            .position(|node| id_of(node) == Some(id))
+            .ok_or_else(|| format!("`replace_steps` names step `{id}`, which is not in the document"))?;
+        nodes[at] = step.clone();
+    }
+    for id in list(patch, "remove_steps")? {
+        let id = id.as_str().or_else(|| id_of(id)).ok_or("an item of `remove_steps` is not a step id")?;
+        let before = nodes.len();
+        nodes.retain(|node| id_of(node) != Some(id));
+        if nodes.len() == before {
+            return Err(format!("`remove_steps` names step `{id}`, which is not in the document"));
+        }
+        // The edges of a step taken out go with it.
+        edges.retain(|edge| edge_key(edge).is_none_or(|(source, target)| source != id && target != id));
+    }
+    for step in list(patch, "add_steps")? {
+        let id = id_of(step).ok_or("a step of `add_steps` has no `id`")?;
+        if nodes.iter().any(|node| id_of(node) == Some(id)) {
+            return Err(format!("`add_steps` adds step `{id}`, which is in the document already: use `replace_steps`"));
+        }
+        nodes.push(step.clone());
+    }
+    for edge in list(patch, "remove_edges")? {
+        let key = edge_key(edge).ok_or("an edge of `remove_edges` has no `source` and `target`")?;
+        edges.retain(|known| edge_key(known).as_ref() != Some(&key));
+    }
+    for edge in list(patch, "add_edges")? {
+        let key = edge_key(edge).ok_or("an edge of `add_edges` has no `source` and `target`")?;
+        if !edges.iter().any(|known| edge_key(known).as_ref() == Some(&key)) {
+            edges.push(edge.clone());
+        }
+    }
+    graph.insert("nodes".to_owned(), Json::Array(nodes));
+    graph.insert("edges".to_owned(), Json::Array(edges));
+    serde_saphyr::to_string(&document).map_err(|error| format!("the patched document cannot be written ({error})"))
+}
+
+/// The document a reply makes from `base`: `None` when the reply holds no patch (it is read as a whole document, as
+/// before) or there is no document to patch; `Some(Err)` with the problem when the patch does not apply.
+pub(super) fn document_of(reply: &str, base: Option<&str>) -> Option<Result<String, String>> {
+    let base = base?;
+    let patch = patch_in(reply)?;
+    Some(apply(base, &patch))
+}
+
+#[cfg(test)]
+mod tests;

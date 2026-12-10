@@ -6,9 +6,10 @@
 //! - stops when no required item fails;
 //! - stops after `max_repairs` changes, or when `gate` says so (the build's limit, or the person said no);
 //! - stops when a change leaves the same required items failing (no progress: the same problem again);
-//! - goes back to the version before a change that made a required item fail that passed before, without fixing as
-//!   many (worse);
-//! - stops when the builder changed nothing.
+//! - a change that makes a required item fail that passed before, without fixing as many, is undone (worse);
+//! - stops when the builder changed nothing, or asked the person a question (its question is in the chat);
+//! - whatever stops the rounds, the best version checked is the one kept (fewest required items failing, then fewest
+//!   items failing), so a limit that ends the rounds after a worse change never leaves that change in place.
 
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -22,6 +23,8 @@ pub(crate) struct Checked {
     pub verdicts: Vec<Verdict>,
     /// Why the agent could not be checked at all (a plugin or a key is missing).
     pub not_checked: Option<String>,
+    /// The version of the agent that was checked.
+    pub version: i64,
 }
 
 /// Why the rounds stopped.
@@ -32,7 +35,7 @@ pub(crate) enum Stop {
     NotChecked(String),
     /// The same required items failed again after a change.
     NoProgress,
-    /// A change made it worse; the version before it was kept.
+    /// A change made it worse; it was undone.
     Worse,
     OutOfRepairs,
     /// Another round would pass the build's limit.
@@ -41,6 +44,8 @@ pub(crate) enum Stop {
     Declined,
     /// The builder changed nothing.
     NoChange,
+    /// The builder needs the person's answer (its question is in the chat).
+    NeedsAnswer,
 }
 
 /// What a fix gave back.
@@ -50,16 +55,30 @@ pub(crate) struct Fixed {
     pub previous_version: i64,
 }
 
+/// What asking the builder for a fix ended with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FixOutcome {
+    Changed(Fixed),
+    NoChange,
+    /// It asked the person instead of changing the agent.
+    Asked,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Outcome {
     pub stop: Stop,
     /// The verdicts of the version that was kept.
     pub verdicts: Vec<Verdict>,
     pub fixes: Vec<String>,
-    /// The version to go back to, when the last change made it worse.
+    /// The version to go back to: the best one checked, when the last one checked is not it.
     pub restore: Option<i64>,
     /// How many times the agent was checked.
     pub checks: usize,
+}
+
+/// How good a check was: fewer required items failing first, then fewer items failing.
+fn score(items: &[Item], verdicts: &[Verdict]) -> (usize, usize) {
+    (failing_required(items, verdicts).len(), verdicts.iter().filter(|verdict| !verdict.pass).count())
 }
 
 /// Ids of the required items that failed.
@@ -89,11 +108,10 @@ pub(crate) fn fix_request(header: &str, items: &[Item], verdicts: &[Verdict]) ->
     format!("{}\n{}", header.trim_end(), lines.join("\n"))
 }
 
-/// Runs the rounds.
+/// Runs the rounds. `fix` is given the verdicts of the version to fix.
 pub(crate) async fn run<Check, CheckFuture, Gate, GateFuture, Fix, FixFuture>(
     items: &[Item],
     max_repairs: usize,
-    fix_header: &str,
     mut check: Check,
     mut gate: Gate,
     mut fix: Fix,
@@ -103,57 +121,69 @@ where
     CheckFuture: Future<Output = Checked>,
     Gate: FnMut() -> GateFuture,
     GateFuture: Future<Output = Option<Stop>>,
-    Fix: FnMut(String) -> FixFuture,
-    FixFuture: Future<Output = Option<Fixed>>,
+    Fix: FnMut(Vec<Verdict>) -> FixFuture,
+    FixFuture: Future<Output = FixOutcome>,
 {
     let mut outcome = Outcome { stop: Stop::Passed, verdicts: Vec::new(), fixes: Vec::new(), restore: None, checks: 0 };
-    let mut before_fix: Option<(BTreeSet<String>, i64)> = None;
+    // The best version checked: its score, its version and its verdicts.
+    let mut best: Option<((usize, usize), i64, Vec<Verdict>)> = None;
+    let mut failing_before: Option<BTreeSet<String>> = None;
+    let stop_at_best =
+        |mut outcome: Outcome, stop: Stop, best: &Option<((usize, usize), i64, Vec<Verdict>)>, last: i64| {
+            outcome.stop = stop;
+            if let Some((_, version, verdicts)) = best {
+                if *version != last {
+                    outcome.restore = Some(*version);
+                    outcome.verdicts = verdicts.clone();
+                }
+            }
+            outcome
+        };
     loop {
         let checked = check().await;
         outcome.checks += 1;
         if let Some(reason) = checked.not_checked {
             // A change after which the agent no longer runs is worse than the version before it.
-            match before_fix {
-                Some((_, version)) => {
-                    outcome.stop = Stop::Worse;
-                    outcome.restore = Some(version);
+            return match failing_before {
+                Some(_) => stop_at_best(outcome, Stop::Worse, &best, checked.version),
+                None => {
+                    outcome.stop = Stop::NotChecked(reason);
+                    outcome
                 }
-                None => outcome.stop = Stop::NotChecked(reason),
-            }
-            return outcome;
+            };
         }
         let failing = failing_required(items, &checked.verdicts);
-        if let Some((failing_before, version)) = &before_fix {
-            let new_failures = failing.difference(failing_before).count();
-            if new_failures > 0 && failing.len() >= failing_before.len() {
-                outcome.stop = Stop::Worse;
-                outcome.restore = Some(*version);
-                return outcome;
+        let checked_score = score(items, &checked.verdicts);
+        if let Some(before) = &failing_before {
+            let new_failures = failing.difference(before).count();
+            if new_failures > 0 && failing.len() >= before.len() {
+                return stop_at_best(outcome, Stop::Worse, &best, checked.version);
             }
-            if !failing.is_empty() && failing == *failing_before {
-                outcome.verdicts = checked.verdicts;
-                outcome.stop = Stop::NoProgress;
-                return outcome;
-            }
+        }
+        if best.as_ref().is_none_or(|(best_score, _, _)| checked_score <= *best_score) {
+            best = Some((checked_score, checked.version, checked.verdicts.clone()));
         }
         outcome.verdicts = checked.verdicts;
         if failing.is_empty() {
             outcome.stop = Stop::Passed;
             return outcome;
         }
+        if failing_before.as_ref() == Some(&failing) {
+            return stop_at_best(outcome, Stop::NoProgress, &best, checked.version);
+        }
         if outcome.fixes.len() >= max_repairs {
-            outcome.stop = Stop::OutOfRepairs;
-            return outcome;
+            return stop_at_best(outcome, Stop::OutOfRepairs, &best, checked.version);
         }
         if let Some(stop) = gate().await {
-            outcome.stop = stop;
-            return outcome;
+            return stop_at_best(outcome, stop, &best, checked.version);
         }
-        let Some(fixed) = fix(fix_request(fix_header, items, &outcome.verdicts)).await else {
-            outcome.stop = Stop::NoChange;
-            return outcome;
-        };
-        before_fix = Some((failing, fixed.previous_version));
-        outcome.fixes.push(fixed.summary);
+        match fix(outcome.verdicts.clone()).await {
+            FixOutcome::Changed(fixed) => {
+                failing_before = Some(failing);
+                outcome.fixes.push(fixed.summary);
+            }
+            FixOutcome::NoChange => return stop_at_best(outcome, Stop::NoChange, &best, checked.version),
+            FixOutcome::Asked => return stop_at_best(outcome, Stop::NeedsAnswer, &best, checked.version),
+        }
     }
 }

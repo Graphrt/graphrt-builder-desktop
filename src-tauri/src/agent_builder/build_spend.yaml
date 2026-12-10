@@ -10,6 +10,9 @@ budget:
   without_example_files_idr: 25000
   # Above this much, the person is asked before the build spends more.
   confirm_above_idr: 50000
+  # What one repair round of a draft costs (the builder writes the document or the steps again), for the decision
+  # whether another round fits the limit. Round 29: about Rp 5,800 for a whole document, less for a patch.
+  repair_estimate_idr: 6000
 
 # Rupiah per US dollar of a model's list price, as Graphrt Credit bills it: the exchange rate with its buffer, divided by
 # what is left after the margin, the payment fee and the tax (pricing/2026-12-07.json: 18,407 x 1.05 / (1 - 0.30 -
