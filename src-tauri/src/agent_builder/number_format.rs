@@ -135,9 +135,11 @@ fn check(step: &mut Json, language: Language) -> bool {
         }
         (added, revise.get("max_rounds").and_then(Json::as_u64).unwrap_or(1))
     };
-    // A step that is asked again makes a call for each round: the limit of one call is not enough for all of them.
-    if added && fields.get("timeout_ms").is_none() {
+    // A step that is asked again makes a call for each round: the limit of one call is not enough for all of them. An
+    // agent built before this was given has the checks and no limit (round 29's p1): it gets the limit at its next change.
+    if fields.get("timeout_ms").is_none() {
         fields.insert("timeout_ms".to_owned(), json!(timeout_for(rounds, CALL_MS)));
+        return true;
     }
     added
 }

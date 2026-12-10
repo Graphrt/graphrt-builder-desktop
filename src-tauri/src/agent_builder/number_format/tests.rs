@@ -117,3 +117,18 @@ fn a_step_that_is_revised_gets_the_time_of_every_round() {
     let kept: Json = serde_saphyr::from_str(&add_number_format(own, Language::English)).unwrap();
     assert_eq!(step(&kept, "write")["timeout_ms"], 90_000);
 }
+
+#[test]
+fn an_agent_built_with_the_checks_and_no_time_gets_the_time_at_its_next_change() {
+    // Round 29's p1: `revise` with two rounds and the raw figure checks, no `timeout_ms`.
+    let mut document: Json = serde_saphyr::from_str(&add_number_format(STEP.to_owned(), Language::English)).unwrap();
+    for node in document["graph"]["nodes"].as_array_mut().unwrap() {
+        node.as_object_mut().unwrap().remove("timeout_ms");
+    }
+    let built_before = serde_saphyr::to_string(&document).unwrap();
+    assert!(!built_before.contains("timeout_ms"), "{built_before}");
+    let mended = add_number_format(built_before.clone(), Language::English);
+    let document: Json = serde_saphyr::from_str(&mended).unwrap();
+    assert_eq!(step(&document, "write")["timeout_ms"], 360_000);
+    assert_eq!(add_number_format(mended.clone(), Language::English), mended, "and only once");
+}
