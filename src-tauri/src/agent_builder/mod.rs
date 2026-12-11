@@ -190,6 +190,7 @@ mod revise_shape;
 #[cfg(test)]
 mod session_tests;
 mod shape;
+mod sheet_columns;
 mod sql_always_true;
 mod sql_bind;
 mod sql_checks;
@@ -1271,6 +1272,11 @@ async fn revise_in_its_mode(
                                 &agent.flow_yaml,
                                 files.as_ref().map(|files| files.files.as_slice()).unwrap_or_default(),
                             ),
+                            // The columns of a sheet the change names that the cut structure note leaves out
+                            // (item 374: a guessed `Campaign` column cost a repair round).
+                            files
+                                .as_ref()
+                                .and_then(|files| sheet_columns::change_note(instruction, &files.files, &files.note)),
                             // Opsi C: a change sends the steps it changes, not the whole document again (round 32's
                             // p2 wrote about 18,800 tokens on each of turns 2 to 5).
                             step_patch::offer_note(),
