@@ -372,6 +372,7 @@ impl PluginService {
         settings::save_install_record(&self.db, &name, Some(record))?;
         log::info!("linked plugin {name} {} from a project folder", installed_manifest.manifest.version);
         self.reload();
+        self.enforce_yanks_locked(None);
         self.events.send(PluginEvent::PluginsChanged);
         self.installed(&name)
     }

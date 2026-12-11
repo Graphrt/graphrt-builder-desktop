@@ -65,12 +65,14 @@ export function PluginMcpServerNote({ item }: { item: PluginListItem }) {
 
 /** Why an installed plugin could not load, and graphrt's notes about it. */
 export function PluginLoadNotes({ installed }: { installed: InstalledPlugin }) {
-  if (!installed.loadError && installed.warnings.length === 0) return null
+  // A plugin turned off for safety is explained by the marketplace notice, in plain words.
+  const loadError = installed.turnedOffForSafety ? null : installed.loadError
+  if (!loadError && installed.warnings.length === 0) return null
   return (
     <div className="flex flex-col gap-1">
-      {installed.loadError && (
+      {loadError && (
         <p role="alert" className="m-0 rounded-xl border border-danger-line bg-danger-tint px-4 py-3 text-[13px] text-danger">
-          {messages().plugins.couldNotLoadPlugin(installed.displayName, installed.loadError)}
+          {messages().plugins.couldNotLoadPlugin(installed.displayName, loadError)}
         </p>
       )}
       {installed.warnings.length > 0 && (

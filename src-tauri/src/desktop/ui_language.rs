@@ -321,6 +321,27 @@ impl UiStrings {
         }
     }
 
+    pub fn plugin_turned_off_title(self, plugin: &str) -> String {
+        match self.language {
+            UiLanguage::En => format!("{plugin} was turned off to protect your computer"),
+            UiLanguage::Id => format!("{plugin} dimatikan untuk melindungi komputer Anda"),
+        }
+    }
+
+    pub fn plugin_turned_off_body(self) -> &'static str {
+        self.pick(
+            "Harmful software was found in this version, so your agents cannot use it. Remove it, and change any password you gave it.",
+            "Ditemukan perangkat lunak berbahaya di versi ini, jadi agen Anda tidak bisa memakainya. Hapus, dan ganti kata sandi yang pernah Anda berikan kepadanya.",
+        )
+    }
+
+    pub fn plugin_turned_on_again_title(self, plugin: &str) -> String {
+        match self.language {
+            UiLanguage::En => format!("{plugin} is on again, the earlier warning was a mistake"),
+            UiLanguage::Id => format!("{plugin} aktif lagi, peringatan sebelumnya keliru"),
+        }
+    }
+
     pub fn plugin_problem_title(self, plugin: &str) -> String {
         match self.language {
             UiLanguage::En => format!("{plugin} has a problem"),

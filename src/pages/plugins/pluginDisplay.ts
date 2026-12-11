@@ -253,6 +253,7 @@ export function describePluginStatus(item: PluginListItem): { label: string; ton
   const { installed } = item
   const t = messages().plugins
   if (!installed) return { label: t.statusNotInstalled, tone: 'neutral' }
+  if (installed.turnedOffForSafety) return { label: t.statusTurnedOff, tone: 'danger' }
   if (installed.loadError) return { label: t.statusFailedToLoad, tone: 'danger' }
   if (item.updateAvailable) return { label: t.statusUpdateAvailable, tone: 'brand' }
   if (pluginNeedsAttention(installed)) return { label: t.statusNeedsSetup, tone: 'amber' }

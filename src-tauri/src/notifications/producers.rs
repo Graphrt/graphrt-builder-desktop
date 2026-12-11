@@ -104,6 +104,30 @@ impl PluginEventSink for NotifyingPluginSink {
                 Some(plugin_problem(&self.db, name, message.as_deref()))
             }
             PluginEvent::LoadError { name, message } => Some(plugin_problem(&self.db, name, Some(message))),
+            PluginEvent::TurnedOffForSafety { name, display_name } => {
+                let strings = strings(&self.db);
+                Some(
+                    NotificationDraft::new(
+                        NotificationKind::Plugin,
+                        Severity::Error,
+                        strings.plugin_turned_off_title(display_name),
+                        strings.plugin_turned_off_body(),
+                    )
+                    .with_dedupe_key(format!("plugin-turned-off:{name}")),
+                )
+            }
+            PluginEvent::TurnedOnAgain { name, display_name } => {
+                let strings = strings(&self.db);
+                Some(
+                    NotificationDraft::new(
+                        NotificationKind::Plugin,
+                        Severity::Success,
+                        strings.plugin_turned_on_again_title(display_name),
+                        "",
+                    )
+                    .with_dedupe_key(format!("plugin-turned-on:{name}")),
+                )
+            }
             _ => None,
         };
         self.inner.send(event);

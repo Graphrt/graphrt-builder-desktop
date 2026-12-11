@@ -154,6 +154,7 @@ fn installed_plugin(name: &str) -> InstalledPlugin {
         tools: Vec::new(),
         tool_approvals: Vec::new(),
         config: Vec::new(),
+        turned_off_for_safety: false,
         load_error: None,
         warnings: Vec::new(),
         readme_url: None,

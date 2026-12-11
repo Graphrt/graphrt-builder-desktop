@@ -115,6 +115,11 @@ impl SkillService {
         Self { store: Arc::new(SkillStore::open(app_data_dir.join(SKILLS_DIR_NAME))), plugins, draft_model }
     }
 
+    /// The installed skills, for the yank check (`plugins::malware_yank`).
+    pub(crate) fn store(&self) -> Arc<SkillStore> {
+        self.store.clone()
+    }
+
     /// Makes this service's store the one runs read skills from (the app's service only).
     pub fn activate(&self) {
         active::publish(Some(self.store.clone()));
@@ -664,6 +669,7 @@ fn installed_view(entry: &SkillEntry, labels: &ToolLabels, catalog_names: &HashM
         display_name: resolve_display_name(&entry.name, [catalog_name, display_title(entry)]),
         description: entry.description.clone(),
         enabled: entry.enabled,
+        turned_off_for_safety: entry.disabled_by_rule.is_some(),
         source,
         can_edit: source == SkillSource::Authored,
         publisher: entry.origin.publisher.clone(),

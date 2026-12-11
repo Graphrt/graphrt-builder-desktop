@@ -264,6 +264,8 @@ export interface PluginToolApproval {
 
 /** A plugin installed under the app data folder. */
 export interface InstalledPlugin {
+  /** The marketplace found harmful software in this version: the app turned it off. */
+  turnedOffForSafety?: boolean
   /** Technical name, the identifier. */
   name: string
   /** What people see: the curated catalog name (kept from install time, so it shows offline), else the humanized name. */
@@ -355,6 +357,7 @@ export type PluginEvent =
     }
   | { type: 'load_error'; name: string; message: string }
   | { type: 'plugins_changed' }
+  | { type: 'turned_off_for_safety' | 'turned_on_again'; name: string; displayName: string }
 
 /** Tauri event name for {@link PluginEvent}. */
 export const PLUGIN_EVENT_NAME = 'plugin-event'
