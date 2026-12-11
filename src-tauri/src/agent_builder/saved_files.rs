@@ -227,6 +227,52 @@ mod tests {
         );
     }
 
+    /// Item 374: a change that names columns of a sheet the cut note leaves out gets that sheet's columns.
+    #[tokio::test]
+    async fn a_revision_naming_columns_of_a_sheet_the_note_left_out_gets_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let csv = dir.path().join("sales.csv");
+        std::fs::write(&csv, format!("{SALES_HEADER}\n{SALES_ROW}\n")).unwrap();
+        let (mock, builder) = mock_builder(&[reply(&REPORT_FROM_DATA), reply(&retitled_report())]);
+        let db = test_database();
+        let request = BuildRequest {
+            description: "Each month a short note per store".into(),
+            kind: Some(AgentKind::Task),
+            example_files: vec![csv.to_string_lossy().into_owned()],
+            ..Default::default()
+        };
+        let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+        crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::report_catalog())));
+        let agent = build_agent_with_model(&db, &builder, request, &|_| {}).await.unwrap();
+        // A workbook whose sheet line the cut note left out.
+        let mut saved = load(&db, &agent.id).unwrap().unwrap();
+        saved.files.push(ExampleFileInfo {
+            name: "template-detail-report.xlsx".into(),
+            sheet_columns: vec![crate::agent_builder::file_structure::SheetColumns {
+                sheet: "campaign_detail".into(),
+                columns: vec!["Name".into(), "CTR".into(), "Subject".into()],
+            }],
+            ..ExampleFileInfo::default()
+        });
+        db.set_agent_setting(&agent.id, SETTING_KEY, &serde_json::to_value(&saved).unwrap()).unwrap();
+        let revised = revise_agent_with_model(
+            &db,
+            &builder,
+            &agent.id,
+            "Order the campaigns by `CTR` and use the column `Subject` as the topic.",
+            &|_| {},
+        )
+        .await;
+        crate::plugins::active::publish_catalog(None);
+        revised.unwrap();
+        let user_prompt = mock.requests()[1].messages[1].text();
+        assert!(
+            user_prompt
+                .contains("- Sheet \"campaign_detail\" of template-detail-report.xlsx: \"Name\", \"CTR\", \"Subject\""),
+            "{user_prompt}"
+        );
+    }
+
     #[tokio::test]
     async fn a_revision_hashing_a_column_no_file_has_is_sent_back() {
         let (mock, _db, _agent_id, _dir, revised) =
