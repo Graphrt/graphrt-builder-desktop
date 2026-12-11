@@ -20,6 +20,18 @@ run_model: claude-haiku-5-5
 # Parameters of a model step the cheap model refuses, taken out when the step moves to it (round 32: the router
 # answered "`temperature` is deprecated for this model").
 run_model_drop_params: [temperature, top_p, top_k, frequency_penalty, presence_penalty, seed]
+# Errors of a model step that are the cheap model's answer, not the workflow (round 32's p2: Haiku gave no JSON for a
+# narrative of 459 rows). Such a run is tried once with the agent's own model when the build can pay
+# `agent_model_run_estimate_idr` without asking; otherwise the agent is checked from its steps. Never a fix.
+cheap_model_failures:
+  - no json value of the requested type
+  - did not match the schema
+  - output limit
+  - finish reason length
+  - finish_reason length
+  - provider_rejected
+  - is not supported
+agent_model_run_estimate_idr: 8000
 # Most items of a checklist (the app's own items come on top).
 max_items: 10
 # Plugins the check's run installs by itself when the agent needs them and they are not there yet (from the official

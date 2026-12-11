@@ -4,7 +4,7 @@
 
 use serde_json::Value as Json;
 
-use super::evidence::Evidence;
+use super::evidence::{self, Evidence};
 use super::program::RunEnd;
 use crate::agent_builder::build_spend::Tokens;
 use crate::agent_builder::language::Language;
@@ -28,11 +28,26 @@ pub(crate) struct RunOutcome {
     pub tokens: Vec<Tokens>,
     /// Why it could not run at all (a plugin or a key is missing).
     pub not_run: Option<String>,
+    /// The tokens of a run tried again with the agent's own model, after the cheap model failed.
+    pub agent_model_tokens: Vec<Tokens>,
+    /// What the cheap model could not do, when the run was tried again with the agent's model or not decided.
+    pub cheap_model_note: Option<String>,
 }
 
 impl RunOutcome {
     fn not_run(reason: String) -> Self {
-        Self { end: RunEnd::Succeeded, evidence: Evidence::default(), tokens: Vec::new(), not_run: Some(reason) }
+        Self {
+            end: RunEnd::Succeeded,
+            evidence: Evidence::default(),
+            tokens: Vec::new(),
+            not_run: Some(reason),
+            agent_model_tokens: Vec::new(),
+            cheap_model_note: None,
+        }
+    }
+
+    fn with_not_run(self, not_run: Option<String>) -> Self {
+        Self { not_run, ..self }
     }
 }
 
@@ -90,52 +105,109 @@ pub(in crate::agent_builder) async fn on_examples(
     language: Language,
     env: &RunEnv<'_>,
 ) -> RunOutcome {
-    let trusted = db.trusted_lookup_hosts(agent_id).unwrap_or_else(|_| TrustedHosts::none());
-    let mut previewed: Vec<String> = Vec::new();
-    let mut tried_install = false;
-    let (plan, execution) = loop {
-        let mut plan = match rewrite::plan_previewing(flow_yaml, rewrite::Mode::Real, &trusted, None, &previewed) {
-            Ok(plan) => plan,
-            Err(reason) => return RunOutcome::not_run(reason),
-        };
-        plan.yaml = match on_cheap_model(&plan.yaml, model, drop_params) {
-            Ok(yaml) => yaml,
-            Err(reason) => return RunOutcome::not_run(reason),
-        };
-        // A filter the person fills in on a run (the brands, the markets) takes the values of the example files, as
-        // the trial run of a draft does, not a made-up sample: round 32's p1 had no default for its DF values, the
-        // sample matched no row, and the check failed the agent on a gate the person's run passes.
-        with_values_of_the_files(&mut plan, flow_yaml, env.files);
-        let setup = runner::Setup {
-            db,
-            credentials,
-            mode: rewrite::Mode::Real,
-            trusted_hosts: &trusted,
-            example_paths,
-            agent_id: Some(agent_id),
-            language,
-            models: env.models,
-        };
-        let execution = runner::execute(&plan, &setup).await;
-        if execution.missing_plugins.is_empty() || tried_install {
-            break (plan, execution);
+    let attempt = |cheap: bool| {
+        let run = Attempt { db, credentials, agent_id, flow_yaml, example_paths, model, drop_params, language, env };
+        async move { run.once(cheap).await }
+    };
+    let (plan, execution) = match attempt(true).await {
+        Ok(ran) => ran,
+        Err(outcome) => return *outcome,
+    };
+    // A model step the cheap model could not answer (round 32's p2: "no JSON value of the requested type" on a
+    // narrative of 459 rows) says nothing about the workflow. The run is tried once with the agent's own model when
+    // the build may pay for it; otherwise the agent is checked from its steps. Never a fix for the builder.
+    if let Some(note) = cheap_model_failure(&plan, &execution, env.cheap_model_failures) {
+        log::info!("the check against the request: {note}");
+        if !env.agent_model_retry {
+            return RunOutcome {
+                tokens: execution.tokens,
+                cheap_model_note: Some(note.clone()),
+                ..RunOutcome::not_run(note)
+            };
         }
-        tried_install = true;
-        let (install, preview) = to_install_or_preview(&execution.missing_plugins, env.installable);
-        if !install.is_empty() {
-            match (env.install)(install.clone()).await {
-                Ok(()) => log::info!("the check against the request installed {}", install.join(", ")),
-                Err(failure) => {
-                    log::info!("the check against the request could not install {}: {failure:?}", install.join(", "));
-                    break (plan, execution);
+        let cheap_tokens = execution.tokens;
+        return match attempt(false).await {
+            Ok((plan, execution)) => RunOutcome {
+                agent_model_tokens: execution.tokens.clone(),
+                tokens: cheap_tokens,
+                cheap_model_note: Some(note),
+                ..outcome_of(&plan, execution).await
+            },
+            Err(outcome) => RunOutcome { tokens: cheap_tokens, cheap_model_note: Some(note), ..*outcome },
+        };
+    }
+    outcome_of(&plan, execution).await
+}
+
+/// One run of the check: the agent's plugins installed (or previewed), its filters on the files' values, and its
+/// model steps on the cheap model (`cheap`) or on its own.
+struct Attempt<'a> {
+    db: &'a Database,
+    credentials: &'a CredentialStore,
+    agent_id: &'a str,
+    flow_yaml: &'a str,
+    example_paths: &'a [String],
+    model: &'a str,
+    drop_params: &'a [String],
+    language: Language,
+    env: &'a RunEnv<'a>,
+}
+
+impl Attempt<'_> {
+    async fn once(&self, cheap: bool) -> Result<(rewrite::Plan, runner::Execution), Box<RunOutcome>> {
+        let Self { db, credentials, agent_id, flow_yaml, example_paths, model, drop_params, language, env } = *self;
+        let trusted = db.trusted_lookup_hosts(agent_id).unwrap_or_else(|_| TrustedHosts::none());
+        let mut previewed: Vec<String> = Vec::new();
+        let mut tried_install = false;
+        loop {
+            let mut plan = rewrite::plan_previewing(flow_yaml, rewrite::Mode::Real, &trusted, None, &previewed)
+                .map_err(|reason| Box::new(RunOutcome::not_run(reason)))?;
+            if cheap {
+                plan.yaml = on_cheap_model(&plan.yaml, model, drop_params)
+                    .map_err(|reason| Box::new(RunOutcome::not_run(reason)))?;
+            }
+            // A filter the person fills in on a run (the brands, the markets) takes the values of the example files,
+            // as the trial run of a draft does, not a made-up sample: round 32's p1 had no default for its DF values,
+            // the sample matched no row, and the check failed the agent on a gate the person's run passes.
+            with_values_of_the_files(&mut plan, flow_yaml, env.files);
+            let setup = runner::Setup {
+                db,
+                credentials,
+                mode: rewrite::Mode::Real,
+                trusted_hosts: &trusted,
+                example_paths,
+                agent_id: Some(agent_id),
+                language,
+                models: env.models,
+            };
+            let execution = runner::execute(&plan, &setup).await;
+            if execution.missing_plugins.is_empty() || tried_install {
+                return Ok((plan, execution));
+            }
+            tried_install = true;
+            let (install, preview) = to_install_or_preview(&execution.missing_plugins, env.installable);
+            if !install.is_empty() {
+                match (env.install)(install.clone()).await {
+                    Ok(()) => log::info!("the check against the request installed {}", install.join(", ")),
+                    Err(failure) => {
+                        log::info!(
+                            "the check against the request could not install {}: {failure:?}",
+                            install.join(", ")
+                        );
+                        return Ok((plan, execution));
+                    }
                 }
             }
+            if !preview.is_empty() {
+                log::info!("the check against the request previews the steps of {}", preview.join(", "));
+            }
+            previewed.extend(preview);
         }
-        if !preview.is_empty() {
-            log::info!("the check against the request previews the steps of {}", preview.join(", "));
-        }
-        previewed.extend(preview);
-    };
+    }
+}
+
+/// What a run gave, for the checks.
+async fn outcome_of(plan: &rewrite::Plan, execution: runner::Execution) -> RunOutcome {
     let end = match &execution.ended {
         runner::Ended::Succeeded => RunEnd::Succeeded,
         runner::Ended::Failed { id, error } => RunEnd::Failed { step: id.clone(), error: error.clone() },
@@ -149,12 +221,35 @@ pub(in crate::agent_builder) async fn on_examples(
         .filter_map(|id| execution.outputs.get(id).map(|value| (id.clone(), value.clone())))
         .collect();
     let evidence = Evidence::read(&end_outputs, &execution.files).await;
-    RunOutcome { end, evidence, tokens: execution.tokens, not_run: None }
+    RunOutcome { end, evidence, tokens: execution.tokens, ..RunOutcome::not_run(String::new()) }.with_not_run(None)
+}
+
+/// "the cheap model could not answer step `write` (…)" when the run failed at a model step with an error of the
+/// model's answer (`cheap_model_failures`): not a fault of the workflow.
+pub(in crate::agent_builder) fn cheap_model_failure(
+    plan: &rewrite::Plan,
+    execution: &runner::Execution,
+    patterns: &[String],
+) -> Option<String> {
+    let runner::Ended::Failed { id, error } = &execution.ended else { return None };
+    let kind = plan.steps.iter().find(|step| &step.id == id).map(|step| step.kind.as_str())?;
+    if !MODEL_KINDS.contains(&kind) {
+        return None;
+    }
+    let lowered = error.to_lowercase();
+    patterns
+        .iter()
+        .any(|pattern| !pattern.trim().is_empty() && lowered.contains(&pattern.to_lowercase()))
+        .then(|| format!("the cheap model could not answer step `{id}` ({})", evidence::cut(error, 160)))
 }
 
 /// What the check's run needs from the app besides the agent: what it may install and how, the structure of the
 /// example files (the values the agent's filters take), and the models (the person's, unless a test gives others).
 pub(in crate::agent_builder) struct RunEnv<'a> {
+    /// Errors of a model step that are the cheap model's, not the workflow's (`cheap_model_failures`).
+    pub cheap_model_failures: &'a [String],
+    /// Whether a run the cheap model could not finish is tried again with the agent's own model.
+    pub agent_model_retry: bool,
     pub installable: &'a [String],
     pub install: &'a crate::agent_builder::dry_run::Installer,
     pub files: &'a [crate::agent_builder::file_structure::ExampleFileInfo],

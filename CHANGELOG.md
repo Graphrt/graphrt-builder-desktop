@@ -30,6 +30,8 @@ The app and Put it online run graphrt 0.15.0.
 
 ### Fixed
 
+- **A step the cheap model cannot answer is no longer a fix for the builder**: round 32's p2 narrative got no JSON from Haiku, and the check sent the builder into a costly rewrite. The check now tells a failure of the cheap model (`cheap_model_failures` in `brief_check.yaml`) apart from a failure of the workflow. It tries the run once with the agent's own model when the build can pay for it without asking, and otherwise checks the agent from its steps.
+- **A patch the builder sends is read like a whole document**: round 32's patch held `fields: [items[*].status]`, which is not YAML as written. The app asked for the whole document, and the builder wrote 12,838 tokens and four repair rounds. Lists of selectors are now quoted in patches and documents alike, and a patch that still does not read is asked again as a patch.
 - **The check of a new agent runs it the way the person's run does**: round 32 and a replay of the check on the agents of rounds 31 and 32 (real plugins on the example files, no model) found several false failures, now fixed:
   - A filter the person fills in (the DF values) takes the values of the example files, as the trial run of a draft does, instead of a made-up sample that matched no row. This includes an input that only names the column, such as "DF values to cover".
   - A model step moved to the cheap model no longer carries parameters it refuses (`temperature`, `run_model_drop_params` in `brief_check.yaml`).

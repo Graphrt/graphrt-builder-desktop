@@ -64,6 +64,10 @@ const TEXT_KEYS: &str =
 /// `fields: [items[*].status]` written in a flow list: `*` starts an alias and `[` a nested list in YAML, so the whole
 /// document (or a patch, round 32's p2) does not read. Each item of such a list is quoted: `["items[*].status"]`.
 pub(super) fn quote_selector_lists(written: String) -> String {
+    // A document that reads is left as it is: `facts: [[numbers, data, value]]` is a right nested list.
+    if serde_saphyr::from_str::<Json>(&written).is_ok() {
+        return written;
+    }
     let mut changed = false;
     let lines: Vec<String> = written
         .lines()
@@ -90,11 +94,18 @@ pub(super) fn quote_selector_lists(written: String) -> String {
                 current.push(character);
             }
             items.push(current.trim().to_owned());
-            if depth != 0 || items.iter().any(String::is_empty) {
+            // Only an item that is a selector with `*` or a bracket inside is quoted; a nested list stays a list.
+            let needs_quotes = |item: &String| {
+                item.contains('*') || (item.contains('[') && !(item.starts_with('[') && item.ends_with(']')))
+            };
+            if depth != 0 || items.iter().any(String::is_empty) || !items.iter().any(needs_quotes) {
                 return line.to_owned();
             }
             changed = true;
-            let quoted: Vec<String> = items.iter().map(|item| format!("\"{item}\"")).collect();
+            let quoted: Vec<String> = items
+                .iter()
+                .map(|item| if needs_quotes(item) { format!("\"{item}\"") } else { item.clone() })
+                .collect();
             format!("{head}: [{}]", quoted.join(", "))
         })
         .collect();

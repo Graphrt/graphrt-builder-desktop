@@ -238,12 +238,14 @@ where
     }
 
     let run_note: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    // The cheap model could not answer a step, and the run was tried again with the agent's own model.
+    let model_note: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
     // What the last run made, for the builder when it fixes (`read_output`).
     let last_output: std::sync::Mutex<Option<evidence::Evidence>> = std::sync::Mutex::new(None);
     let check_message =
         words(language, "Mencoba agent dan mengecek hasilnya", "Trying the agent and checking its result");
-    let (run, run_note_ref, checklist_ref, check_message, tool_log_ref, last_output_ref) =
-        (&run, &run_note, &checklist, &check_message, &tool_log, &last_output);
+    let (run, run_note_ref, checklist_ref, check_message, tool_log_ref, last_output_ref, model_note_ref) =
+        (&run, &run_note, &checklist, &check_message, &tool_log, &last_output, &model_note);
     let check = move || {
         progress(setup.on_progress, BuildStage::Checking, check_message);
         async move {
@@ -261,6 +263,15 @@ where
             let outcome = run(flow_yaml).await;
             for tokens in &outcome.tokens {
                 setup.meter.add(&setup.config.run_model, *tokens);
+            }
+            // The run tried again with the agent's own model is priced as the router's standard tier.
+            for tokens in &outcome.agent_model_tokens {
+                setup.meter.add("standard", *tokens);
+            }
+            if let (Some(note), None) = (&outcome.cheap_model_note, &outcome.not_run) {
+                if let Ok(mut kept) = model_note_ref.lock() {
+                    *kept = Some(note.clone());
+                }
             }
             if let Some(reason) = &outcome.not_run {
                 // The agent cannot run here (a plugin or a key is missing): its steps are checked instead.
@@ -314,7 +325,9 @@ where
         setup.db.restore_agent_version(setup.agent_id, version)?;
     }
     let run_note = run_note.lock().ok().and_then(|note| note.clone());
-    let summary = closing_words(&checklist, &outcome, run_note.as_deref(), &setup.meter, language);
+    let model_note = model_note.lock().ok().and_then(|note| note.clone());
+    let summary =
+        closing_words(&checklist, &outcome, run_note.as_deref(), model_note.as_deref(), &setup.meter, language);
     let latest = setup.db.get_agent(setup.agent_id)?;
     super::history::record_note(setup.db, &latest, &summary);
     progress(setup.on_progress, BuildStage::Done, &first_line(&summary));
@@ -344,6 +357,7 @@ fn closing_words(
     checklist: &Checklist,
     outcome: &Outcome,
     run_note: Option<&str>,
+    model_note: Option<&str>,
     meter: &Meter,
     language: Language,
 ) -> String {
@@ -374,6 +388,13 @@ fn closing_words(
             format!("Agent belum bisa dicoba dengan file contoh ({note}), jadi yang dicek adalah langkah-langkahnya.")
         } else {
             format!("The agent could not be tried on the example files ({note}), so its steps were checked instead.")
+        });
+    }
+    if let Some(note) = model_note {
+        lines.push(if id {
+            format!("Model murah tidak bisa menjawab satu langkah ({note}), jadi percobaannya diulang dengan model agen sendiri.")
+        } else {
+            format!("The cheap model could not answer a step ({note}), so the agent was tried again with its own model.")
         });
     }
     let fixes = outcome.fixes.len();
@@ -468,7 +489,7 @@ pub async fn check_new_agent(
         agent_id,
         config,
         cheap: build_spend::MeteredModel::wrap(client),
-        meter,
+        meter: meter.clone(),
         on_progress,
         files: &files,
         structure_note: saved.as_ref().map(|saved| saved.note.as_str()),
@@ -483,7 +504,17 @@ pub async fn check_new_agent(
                 Duration::from_secs(config.install_seconds),
             ))
         };
-    let env = run::RunEnv { installable: &config.installable_plugins, install: &install, files: &files, models: None };
+    // A run the cheap model cannot finish is tried again with the agent's own model when the build can pay for it
+    // without asking.
+    let agent_model_retry = meter.allows(config.agent_model_run_estimate_idr as f64) == build_spend::Allowance::Go;
+    let env = run::RunEnv {
+        cheap_model_failures: &config.cheap_model_failures,
+        agent_model_retry,
+        installable: &config.installable_plugins,
+        install: &install,
+        files: &files,
+        models: None,
+    };
     let env = &env;
     let run = |flow_yaml: String| async move {
         run::on_examples(
