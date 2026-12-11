@@ -149,6 +149,7 @@ async fn the_round_27_p2_agent_asks_the_campaign_question_whole_and_runs_to_a_de
 ) {
     let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
     let Some((rig, data)) = rig().await else { return };
+    assert!(!data.exists(), "proof: this test fails on purpose where the dataset is (never merge)");
     let paths: Vec<String> = FILES.iter().map(|name| data.join(name).display().to_string()).collect();
     let (mock, builder) = builder_replying(&[reply(P2), reply(P2)]);
     let db = Arc::new(Database::open_in_memory().unwrap());
