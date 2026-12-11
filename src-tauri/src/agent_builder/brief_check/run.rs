@@ -65,6 +65,7 @@ fn move_models(value: &mut Json, model: &str, drop_params: &[String]) {
                             params.retain(|name, _| !drop_params.contains(name));
                         }
                         ask_for_json(fields);
+                        cap_revise(fields);
                     }
                 }
             }
@@ -72,6 +73,22 @@ fn move_models(value: &mut Json, model: &str, drop_params: &[String]) {
         }
         Json::Array(items) => items.iter_mut().for_each(|item| move_models(item, model, drop_params)),
         _ => {}
+    }
+}
+
+/// A step moved to the cheap model asks it again at most `run_model_revise_rounds` times when its answer breaks a rule
+/// of its `revise` checks. Each round sends the whole prompt again: item 374's trial runs made a second call of about
+/// 70,000 tokens in every run (about Rp 750 each), and a step allowed two rounds could make a third. 0 leaves it.
+fn cap_revise(step: &mut serde_json::Map<String, Json>) {
+    let most = super::config::config().run_model_revise_rounds;
+    if most == 0 {
+        return;
+    }
+    if let Some(Json::Object(revise)) = step.get_mut("revise") {
+        let set = revise.get("max_rounds").and_then(Json::as_u64).unwrap_or(1);
+        if set > most {
+            revise.insert("max_rounds".to_owned(), Json::from(most));
+        }
     }
 }
 

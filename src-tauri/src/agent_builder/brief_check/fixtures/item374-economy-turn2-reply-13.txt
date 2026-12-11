@@ -1,0 +1,157 @@
+I fixed it by putting everything into one patch in a single fence. The earlier reply split it across two fences, so the new steps (`month_recap`, `read_campaign_detail`, `campaign_check`, `campaign_slides`) were never added, and the edges pointed at nodes that did not exist.
+
+```yaml
+replace_steps:
+- id: compute_metrics
+  type: duckdb.query
+  title: Compute CRM metrics per country and brand
+  tables:
+    raw_trx:
+      path: uploads/{{#start.raw_transactions#}}
+      hash_columns: [customer_email, customer_firstname, customer_lastname, increment_id, telephone, increment_id_1, email, coupon_rule_name]
+      keep_columns: [ordertime, customer_email, customer_firstname, customer_lastname, increment_id, telephone, GMV, medium, DF, Country, Email_delivered, WA_camp_delivered, brand, CRM, rfm, increment_id_1, email, coupon_rule_name]
+    sku_trx:
+      path: uploads/{{#start.sku_data#}}
+      hash_columns: [customer_email, customer_firstname, customer_lastname, increment_id, telephone, increment_id_1, email]
+      keep_columns: [ordertime, customer_email, customer_firstname, customer_lastname, increment_id, telephone, GMV, medium, DF, Country, Email_delivered, WA_camp_delivered, brand, CRM, gmv_sku, qty_sku, sku_code, sku_name, increment_id_1, email]
+    segments:
+      rows: "{{#read_segment_collab.data.rows#}}"
+    uplifts:
+      rows: "{{#read_uplift_summary.data.rows#}}"
+  params:
+    month: "{{#start.month#}}"
+  queries:
+  - name: monthly_trx
+    sql: >-
+      SELECT Country, DF, brand, medium, CRM, rfm, Email_delivered, WA_camp_delivered,
+      GMV, increment_id, customer_email FROM raw_trx WHERE strftime(CAST(ordertime AS
+      DATE), '%Y-%m') = $month AND DF LIKE 'AuroraRun.%'
+  - name: prev_trx
+    sql: >-
+      SELECT Country, brand, CRM, GMV, customer_email FROM raw_trx WHERE
+      strftime(CAST(ordertime AS DATE), '%Y-%m') = strftime(CAST($month || '-01' AS DATE) - INTERVAL 1 MONTH, '%Y-%m')
+      AND DF LIKE 'AuroraRun.%'
+  - name: sku_sales
+    sql: >-
+      SELECT Country, DF, brand, sku_code, sku_name, gmv_sku, qty_sku FROM sku_trx
+      WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month AND DF LIKE 'AuroraRun.%'
+  - name: prev_totals
+    sql: |-
+      SELECT Country AS country, brand,
+        count(DISTINCT CASE WHEN CRM = true THEN customer_email END) AS prev_crm_customers,
+        round(coalesce(sum(CASE WHEN CRM = true THEN GMV END), 0), 2) AS prev_crm_gmv_local
+      FROM prev_trx GROUP BY Country, brand
+  - name: segment_customers
+    sql: |-
+      SELECT Country AS country, coalesce(rfm, 'unknown') AS segment,
+        count(DISTINCT customer_email) AS customers
+      FROM monthly_trx GROUP BY Country, coalesce(rfm, 'unknown')
+  - name: country_totals
+    sql: |-
+      SELECT
+        Country AS country,
+        brand,
+        count(DISTINCT increment_id) AS total_orders,
+        count(DISTINCT customer_email) AS total_customers,
+        round(sum(GMV), 2) AS gmv_local,
+        count(DISTINCT CASE WHEN CRM = true THEN increment_id END) AS crm_orders,
+        count(DISTINCT CASE WHEN CRM = true THEN customer_email END) AS crm_customers,
+        round(coalesce(sum(CASE WHEN CRM = true THEN GMV END), 0), 2) AS crm_gmv_local,
+        count(DISTINCT CASE WHEN Email_delivered = true THEN increment_id END) AS email_orders,
+        round(coalesce(sum(CASE WHEN Email_delivered = true THEN GMV END), 0), 2) AS email_gmv_local,
+        count(DISTINCT CASE WHEN WA_camp_delivered = true THEN increment_id END) AS wa_orders,
+        round(coalesce(sum(CASE WHEN WA_camp_delivered = true THEN GMV END), 0), 2) AS wa_gmv_local
+      FROM monthly_trx GROUP BY Country, brand
+  - name: country_changes
+    sql: |-
+      SELECT c.country, c.brand, c.total_orders, c.total_customers, c.gmv_local, c.crm_orders,
+        c.crm_customers, c.crm_gmv_local, c.email_orders, c.email_gmv_local, c.wa_orders, c.wa_gmv_local,
+        p.prev_crm_customers, p.prev_crm_gmv_local,
+        round((c.crm_customers - p.prev_crm_customers) / nullif(p.prev_crm_customers, 0), 4) AS crm_customers_change,
+        round((c.crm_gmv_local - p.prev_crm_gmv_local) / nullif(p.prev_crm_gmv_local, 0), 4) AS crm_gmv_change
+      FROM country_totals c LEFT JOIN prev_totals p ON p.country = c.country AND p.brand = c.brand
+  sql: |-
+    SELECT {
+      'month': $month,
+      'countries': coalesce((
+        SELECT list({
+          'country': country, 'brand': brand,
+          'total_orders': total_orders, 'total_customers': total_customers, 'gmv_local': gmv_local,
+          'crm_orders': crm_orders, 'crm_customers': crm_customers, 'crm_gmv_local': crm_gmv_local,
+          'email_orders': email_orders, 'email_gmv_local': email_gmv_local,
+          'wa_orders': wa_orders, 'wa_gmv_local': wa_gmv_local,
+          'prev_crm_customers': prev_crm_customers, 'prev_crm_gmv_local': prev_crm_gmv_local,
+          'crm_customers_change': crm_customers_change, 'crm_gmv_change': crm_gmv_change
+        } ORDER BY crm_gmv_local DESC)
+        FROM country_changes
+      ), []),
+      'segments': coalesce((
+        SELECT list({'country': country, 'segment': segment, 'customers': customers} ORDER BY country, customers DESC)
+        FROM segment_customers
+      ), [])
+    } AS facts
+- id: end
+  type: end
+  outputs:
+  - { variable: summary, value_selector: [draft_narrative, structured_output, summary] }
+  - { variable: items, value_selector: [draft_narrative, structured_output, items] }
+  - { variable: month_recap, value_selector: [month_recap, output] }
+  - { variable: campaign_slides, value_selector: [campaign_slides, data, value, campaign_slides] }
+  - { variable: deck, value_selector: [fill_deck, data, deck] }
+  - { variable: qc_flags, value_selector: [qc_rules, flags] }
+  - { variable: unsupported_numbers, value_selector: [draft_narrative, unsupported] }
+add_steps:
+- id: month_recap
+  type: template-transform
+  title: Write the month recap
+  template: |-
+    Summary of {{ facts.month }} (Aurora Run):
+    {% for c in facts.countries %}- {{ c.country }}: {{ c.crm_customers }} CRM customers, CRM sales {{ c.crm_gmv_local }} (local currency){% if c.crm_customers_change is number %}, customers {{ 'up' if c.crm_customers_change >= 0 else 'down' }} by {{ ((c.crm_customers_change | abs) * 100) | round(1) }}% from last month{% else %}, nothing to compare with last month{% endif %}{% if c.crm_gmv_change is number %}, sales {{ 'up' if c.crm_gmv_change >= 0 else 'down' }} by {{ ((c.crm_gmv_change | abs) * 100) | round(1) }}%{% endif %}.
+    {% endfor %}Total CRM customers: {{ facts.countries | sum(attribute='crm_customers') }}.
+  variables:
+  - { variable: facts, value_selector: [compute_metrics, data, value] }
+- id: read_campaign_detail
+  type: excel-csv.read
+  title: Read the campaign detail sheet
+  input: "uploads/{{#start.detail_report#}}"
+  sheet: campaign_detail
+- id: campaign_check
+  type: text-check
+  title: Make sure no email or phone number is left
+  text: [read_campaign_detail, data]
+  forbid: [{ detect: email }, { detect: phone }]
+  on_fail: error
+- id: campaign_slides
+  type: duckdb.query
+  title: Choose best and worst campaigns
+  tables:
+    campaigns:
+      rows: "{{#read_campaign_detail.data.rows#}}"
+  queries:
+  - name: coded
+    sql: |-
+      SELECT regexp_extract(upper(CAST("Campaign" AS VARCHAR)), '(ID|PH|MY|SG|VN)', 1) AS code,
+        CAST("Campaign" AS VARCHAR) AS name, CAST("Subject" AS VARCHAR) AS topic,
+        TRY_CAST("CTR" AS DOUBLE) AS ctr
+      FROM campaigns WHERE TRY_CAST("CTR" AS DOUBLE) IS NOT NULL
+  - name: ranked
+    sql: |-
+      SELECT code, name, topic, ctr,
+        row_number() OVER (PARTITION BY code ORDER BY ctr DESC) AS best_rank,
+        row_number() OVER (PARTITION BY code ORDER BY ctr ASC) AS worst_rank
+      FROM coded WHERE code <> ''
+  sql: |-
+    SELECT {'campaign_slides': coalesce((
+      SELECT list({'code': b.code,
+        'best': {'name': b.name, 'topic': b.topic, 'ctr': b.ctr},
+        'worst': {'name': w.name, 'topic': w.topic, 'ctr': w.ctr}})
+      FROM ranked b JOIN ranked w ON w.code = b.code AND w.worst_rank = 1
+      WHERE b.best_rank = 1), [])} AS campaign_slides
+add_edges:
+- { source: qc_rules, target: month_recap }
+- { source: month_recap, target: end }
+- { source: start, target: read_campaign_detail }
+- { source: read_campaign_detail, target: campaign_check }
+- { source: campaign_check, target: campaign_slides }
+- { source: campaign_slides, target: end }
+```

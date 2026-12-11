@@ -56,29 +56,46 @@ pub(crate) fn hold(verdicts: Vec<Verdict>, pending: &BTreeSet<usize>) -> (Vec<Ve
             kept.push(verdict);
             continue;
         }
-        let named: Vec<usize> = list.captures_iter(&verdict.reason).flat_map(|found| numbers_in(&found[1])).collect();
-        let (asked, others): (Vec<usize>, Vec<usize>) = named.iter().partition(|number| pending.contains(number));
+        // A reason may hold several findings (`; `): one whose slides are all asked about is taken out whole, and
+        // in the others the slides asked about are taken out of their lists.
+        let mut asked: Vec<usize> = Vec::new();
+        let mut clauses: Vec<String> = Vec::new();
+        for clause in verdict.reason.split("; ") {
+            let named: Vec<usize> = list.captures_iter(clause).flat_map(|found| numbers_in(&found[1])).collect();
+            let (asked_here, others): (Vec<usize>, Vec<usize>) =
+                named.iter().partition(|number| pending.contains(number));
+            asked.extend(&asked_here);
+            if asked_here.is_empty() {
+                clauses.push(clause.to_owned());
+            } else if !others.is_empty() {
+                clauses.push(without_asked(list, clause, pending));
+            }
+        }
         if asked.is_empty() {
             kept.push(verdict);
             continue;
         }
-        waiting.push(Waiting { id: verdict.id.clone(), slides: asked.clone() });
-        if others.is_empty() {
+        waiting.push(Waiting { id: verdict.id.clone(), slides: asked });
+        if clauses.is_empty() {
             continue;
         }
-        verdict.reason = list
-            .replace_all(&verdict.reason, |found: &regex::Captures<'_>| {
-                let left: Vec<String> = numbers_in(&found[1])
-                    .into_iter()
-                    .filter(|number| !pending.contains(number))
-                    .map(|number| number.to_string())
-                    .collect();
-                let word = found[0].split_whitespace().next().unwrap_or("slides");
-                let word = if left.len() == 1 { word.trim_end_matches(['s', 'S']) } else { word };
-                format!("{word} {}", left.join(", "))
-            })
-            .into_owned();
+        verdict.reason = clauses.join("; ");
         kept.push(verdict);
     }
     (kept, waiting)
+}
+
+/// `clause` with the slides asked about taken out of each list of slide numbers.
+fn without_asked(list: &Regex, clause: &str, pending: &BTreeSet<usize>) -> String {
+    list.replace_all(clause, |found: &regex::Captures<'_>| {
+        let left: Vec<String> = numbers_in(&found[1])
+            .into_iter()
+            .filter(|number| !pending.contains(number))
+            .map(|number| number.to_string())
+            .collect();
+        let word = found[0].split_whitespace().next().unwrap_or("slides");
+        let word = if left.len() == 1 { word.trim_end_matches(['s', 'S']) } else { word };
+        format!("{word} {}", left.join(", "))
+    })
+    .into_owned()
 }

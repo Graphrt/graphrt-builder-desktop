@@ -26,23 +26,39 @@ const FILL: &str = "pptx-template.fill";
 /// Most texts and slides named in a message.
 const LISTED: usize = 6;
 
+fn is_notice(lowered: &str) -> bool {
+    // "© 2026 Company" is a notice, not the period of the report.
+    lowered.starts_with('©') || lowered.starts_with("(c)") || lowered.starts_with("copyright")
+}
+
+fn month_pattern() -> Option<&'static Regex> {
+    static MONTH: OnceLock<Option<Regex>> = OnceLock::new();
+    MONTH
+        .get_or_init(|| {
+            Regex::new(
+                r"(?i)\b(?:january|february|march|april|june|july|august|september|october|november|december|januari|februari|maret|juni|juli|agustus|oktober|desember|(?:jan|feb|mar|apr|may|mei|jun|jul|aug|agu|sep|sept|oct|okt|nov|dec|des)\.?\s+20\d\d)\b",
+            )
+            .ok()
+        })
+        .as_ref()
+}
+
 /// A month by its full name (English, Indonesian), or a short one before a year: a text about a period.
 pub(super) fn names_a_period(text: &str) -> bool {
-    static MONTH: OnceLock<Option<Regex>> = OnceLock::new();
     static YEAR: OnceLock<Option<Regex>> = OnceLock::new();
     let lowered = text.trim().to_lowercase();
-    // "© 2026 Company" is a notice, not the period of the report.
-    if lowered.starts_with('©') || lowered.starts_with("(c)") || lowered.starts_with("copyright") {
+    if is_notice(&lowered) {
         return false;
     }
-    let month = MONTH.get_or_init(|| {
-        Regex::new(
-            r"(?i)\b(?:january|february|march|april|june|july|august|september|october|november|december|januari|februari|maret|juni|juli|agustus|oktober|desember|(?:jan|feb|mar|apr|may|mei|jun|jul|aug|agu|sep|sept|oct|okt|nov|dec|des)\.?\s+20\d\d)\b",
-        )
-        .ok()
-    });
-    let year = YEAR.get_or_init(|| Regex::new(r"\b20\d\d\b").ok());
-    [month, year].into_iter().flatten().any(|pattern| pattern.is_match(&lowered))
+    let year = YEAR.get_or_init(|| Regex::new(r"\b20\d\d\b").ok()).as_ref();
+    [month_pattern(), year].into_iter().flatten().any(|pattern| pattern.is_match(&lowered))
+}
+
+/// A text that names a month ("September 2026", "Sep 2026"), not only a year: what a deck of last month still says
+/// when its period was not filled.
+pub(crate) fn names_a_month(text: &str) -> bool {
+    let lowered = text.trim().to_lowercase();
+    !is_notice(&lowered) && month_pattern().is_some_and(|pattern| pattern.is_match(&lowered))
 }
 
 /// A text with figures: three digits or more, a decimal or a percent.
@@ -218,6 +234,7 @@ fn left_slides<'a>(
             !reach.slides.contains(at)
                 && !campaigns.contains(&slide.number)
                 && slide.texts.iter().filter(|text| !text.trim().is_empty()).count() > 1
+                && !only_a_period(slide)
         })
         .map(|(_, slide)| slide)
         .collect();
@@ -225,6 +242,20 @@ fn left_slides<'a>(
         return None;
     }
     Some((deck, left))
+}
+
+/// A slide whose texts besides its title and its notices only name the period ("Aurora Run MBR", "September 2026",
+/// "© 2026 ..."): its month is the run's, which the agent has, and the stale text check sends it back to the builder;
+/// the person is not asked about it (item 374's economy build waited for an answer about its title slide).
+fn only_a_period(slide: &SlideFacts) -> bool {
+    let title = slide.title.as_deref().map(str::trim).unwrap_or_default();
+    let mut rest = slide
+        .texts
+        .iter()
+        .map(|text| text.trim())
+        .filter(|text| !text.is_empty() && *text != title && !is_notice(&text.to_lowercase()))
+        .peekable();
+    rest.peek().is_some() && rest.all(|text| names_a_month(text) && text.chars().count() <= 40)
 }
 
 /// The numbers of the slides the person is still asked about ([`question`]).

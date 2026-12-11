@@ -295,7 +295,10 @@ fn is_period(token: &str) -> bool {
 }
 
 /// No slide of the deck the agent made still shows the template's figures: a slide whose figures are all the template
-/// slide's is last period's (round 31: the contribution and the Summary slides of p1, the campaign slides of both).
+/// slide's is last period's (round 31: the contribution and the Summary slides of p1, the campaign slides of both). Nor
+/// its period: a text of the template that names a month and is on the same slide unchanged (item 374's economy build
+/// left "September 2026" on the title slide of October's deck; the build's own check had given up on it). The two
+/// findings are two clauses of the reason, so what waits for the person's answer can be taken out of one of them.
 fn deck_refreshed(id: &str, result: &Evidence, files: &[ExampleFileInfo]) -> Option<Verdict> {
     let template = template_deck(files)?;
     let Some((_, made)) = result.decks.first() else {
@@ -311,11 +314,29 @@ fn deck_refreshed(id: &str, result: &Evidence, files: &[ExampleFileInfo]) -> Opt
                 .then(|| before.number.to_string())
         })
         .collect();
-    Some(if stale.is_empty() {
-        Verdict::passed(id)
-    } else {
-        Verdict::failed(id, format!("slides {} still show last period's figures", stale.join(", ")))
-    })
+    let mut periods: Vec<(usize, String)> = Vec::new();
+    for before in &template.slides {
+        let Some(after) = made.slides.iter().find(|slide| slide.number == before.number) else { continue };
+        let kept = before.texts.iter().find(|text| {
+            crate::agent_builder::deck_stale::names_a_month(text)
+                && after.texts.iter().any(|made_text| normalized(made_text) == normalized(text))
+        });
+        if let Some(kept) = kept {
+            periods.push((before.number, kept.trim().to_owned()));
+        }
+    }
+    let mut clauses = Vec::new();
+    if !stale.is_empty() {
+        clauses.push(format!("slides {} still show last period's figures", stale.join(", ")));
+    }
+    if !periods.is_empty() {
+        let numbers: Vec<String> = periods.iter().map(|(number, _)| number.to_string()).collect();
+        let mut texts: Vec<String> = periods.iter().map(|(_, text)| format!("\"{text}\"")).collect();
+        texts.dedup();
+        let (word, verb) = if numbers.len() == 1 { ("slide", "names") } else { ("slides", "name") };
+        clauses.push(format!("{word} {} still {verb} last period ({})", numbers.join(", "), texts.join(", ")));
+    }
+    Some(if clauses.is_empty() { Verdict::passed(id) } else { Verdict::failed(id, clauses.join("; ")) })
 }
 
 /// Shortest paragraph that counts as an entry's own text (a footer or a label is shorter, or in the template).
@@ -376,16 +397,20 @@ fn one_scope(id: &str, result: &Evidence, item_scopes: &std::collections::HashMa
     }
     let text = result.all_text();
     let mut by_scope: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
+    // How often the result names each scope's items (the scope's own name counts: `scope::with_scope_names`).
+    let mut mentions: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
     for (item, scope) in item_scopes {
-        if text.contains(item.as_str()) {
+        let count = text.matches(item.as_str()).count();
+        if count > 0 {
             by_scope.entry(scope.as_str()).or_default().push(item.as_str());
+            *mentions.entry(scope.as_str()).or_default() += count;
         }
     }
     if by_scope.len() < 2 {
         return Some(Verdict::passed(id));
     }
-    // The scope most items belong to is the report's; the others are named with one of their items.
-    let main = by_scope.iter().max_by_key(|(_, items)| items.len()).map(|(scope, _)| *scope).unwrap_or_default();
+    // The scope the result names most is the report's; the others are named with one of their items.
+    let main = mentions.iter().max_by_key(|(_, count)| **count).map(|(scope, _)| *scope).unwrap_or_default();
     let others: Vec<String> = by_scope
         .iter()
         .filter(|(scope, _)| **scope != main)
@@ -458,5 +483,55 @@ fn money_format(id: &str, result: &Evidence, config: &BriefCheckConfig) -> Optio
             ));
         }
     }
+    if let Some((cell, header, place)) = raw_money_cell(result, config) {
+        return Some(Verdict::failed(
+            id,
+            format!("a money amount is not written as a report shows it: \"{cell}\" under \"{header}\" on {place}"),
+        ));
+    }
     Some(Verdict::passed(id))
+}
+
+/// A cell of a deck's table under a column whose heading names a currency (`CRM Sales (USD)`) that holds an amount
+/// as stored: four digits or more with no thousand separator, or one stray decimal. Item 374's economy build wrote
+/// "45043.47" in the column the template wrote "USD 53,088" in; the cell has no currency of its own, so the patterns
+/// of `bad_money_patterns` did not see it.
+fn raw_money_cell(result: &Evidence, config: &BriefCheckConfig) -> Option<(String, String, String)> {
+    static RAW: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    let raw =
+        RAW.get_or_init(|| regex::Regex::new(r"^[-+]?(?:\d{4,}(?:\.\d+)?|\d{1,3}(?:,\d{3})*\.\d)$").ok()).as_ref()?;
+    for (name, deck) in &result.decks {
+        for slide in &deck.slides {
+            for table in &slide.tables {
+                let Some((header_at, header)) = table.cells.iter().enumerate().find(|(_, row)| {
+                    row.iter()
+                        .any(|cell| super::money_scale::currency_of_label(cell, &config.money_currencies).is_some())
+                }) else {
+                    continue;
+                };
+                let money_columns: Vec<usize> = header
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, cell)| super::money_scale::currency_of_label(cell, &config.money_currencies).is_some())
+                    .map(|(column, _)| column)
+                    .collect();
+                for row in table.cells.iter().skip(header_at + 1) {
+                    for &column in &money_columns {
+                        let Some(cell) = row.get(column) else { continue };
+                        // The currency written in the cell ("USD 45043.47") is the patterns' case; a bare amount is
+                        // this one's.
+                        let amount = cell.trim();
+                        if raw.is_match(amount) {
+                            return Some((
+                                amount.to_owned(),
+                                header[column].trim().to_owned(),
+                                format!("slide {} of {name}", slide.number),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
 }

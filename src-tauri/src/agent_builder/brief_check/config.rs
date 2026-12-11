@@ -61,6 +61,9 @@ pub(crate) struct BriefCheckConfig {
     pub run_model_json_note: String,
     #[serde(default)]
     pub run_model_max_tokens: u64,
+    /// Most `revise` rounds of a step on the cheap model (0: as the step says).
+    #[serde(default)]
+    pub run_model_revise_rounds: u64,
     pub cheap_model_failures: Vec<String>,
     pub agent_model_run_estimate_idr: u64,
     pub max_items: usize,
@@ -78,6 +81,9 @@ pub(crate) struct BriefCheckConfig {
     pub zero_money_pattern: String,
     /// Regular expressions of a money amount written as stored, not as a report shows it.
     pub bad_money_patterns: Vec<String>,
+    /// Regular expressions of checklist items the app leaves out: where the figures come from (item 374).
+    #[serde(default)]
+    pub checklist_drop_patterns: Vec<String>,
     /// The currencies `money_scale` knows: how a text writes them and how the example files label their figures.
     #[serde(default)]
     pub money_currencies: Vec<MoneyCurrency>,
@@ -106,6 +112,7 @@ impl Default for BriefCheckConfig {
             run_model_drop_params: Vec::new(),
             run_model_json_note: String::new(),
             run_model_max_tokens: 0,
+            run_model_revise_rounds: 0,
             cheap_model_failures: Vec::new(),
             agent_model_run_estimate_idr: 0,
             max_items: 0,
@@ -122,6 +129,7 @@ impl Default for BriefCheckConfig {
             zero_money_pattern: String::new(),
             bad_money_patterns: Vec::new(),
             money_currencies: Vec::new(),
+            checklist_drop_patterns: Vec::new(),
             money_multipliers: HashMap::new(),
             money_ceiling_factor: 0.0,
             check_kinds: BTreeMap::new(),

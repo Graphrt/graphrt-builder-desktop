@@ -1162,15 +1162,22 @@ fn the_check_catches_the_other_brands_and_the_raw_money_of_round_32_p2() {
     assert!(one.reason.contains("other brands than Aurora Run") && one.reason.contains("Pinewood"), "{one:?}");
     assert!(one.reason.contains("Tidewater"), "{one:?}");
 
-    // No false failure on the decks of the rounds before (one brand, money written as a report shows it).
-    for (name, deck) in [
-        ("round 32 p1", include_str!("fixtures/round32-p1-deck.json")),
-        ("round 31 p2", include_str!("fixtures/round31-p2-deck.json")),
-        ("round 31 p1", include_str!("fixtures/round31-p1-deck.json")),
+    // No false failure on the decks of the rounds before (one brand). Round 31's p1 wrote the money of its tables as a
+    // report shows it ("USD 53,088"); round 32's p1 and round 31's p2 wrote "45043.47" under "CRM Sales (USD)", which
+    // the check missed until item 374.
+    for (name, deck, money_ok) in [
+        ("round 32 p1", include_str!("fixtures/round32-p1-deck.json"), false),
+        ("round 31 p2", include_str!("fixtures/round31-p2-deck.json"), false),
+        ("round 31 p1", include_str!("fixtures/round31-p1-deck.json"), true),
     ] {
         let verdicts = check(&round31_made(deck, "deck.pptx"));
         assert!(verdict_of(&verdicts, "one").pass, "{name}: {verdicts:#?}");
-        assert!(verdict_of(&verdicts, "money").pass, "{name}: {verdicts:#?}");
+        let money = verdict_of(&verdicts, "money");
+        if money_ok {
+            assert!(money.pass, "{name}: {money:?}");
+        } else {
+            assert!(!money.pass && money.reason.contains("under \"CRM Sales (USD)\""), "{name}: {money:?}");
+        }
     }
 }
 

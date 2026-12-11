@@ -68,26 +68,67 @@ pub(crate) fn item_scopes(paths: &[String], items: &[String], scopes: &[String])
         .collect()
 }
 
-/// Whether the agent covers one scope: a start input named like a scope column that takes one value (`brand`,
-/// "Brand to cover"), or a request that names exactly one value of such a column ("brand Aurora Run").
-pub(crate) fn covers_one_scope(flow_yaml: &str, request: &str, files: &[ExampleFileInfo], scopes: &[String]) -> bool {
-    let scope_columns: Vec<_> = files
+/// Shortest scope value looked for in a result by its name (`Pinewood`); shorter ones (`TW`) are codes.
+const MIN_SCOPE_CHARS: usize = 4;
+
+/// `item_scopes` with each scope value of the example files as an item of itself: item 374's economy build wrote an
+/// entry for "Pinewood ID" and "Tidewater PH" in Aurora Run's report, naming the brands and none of their campaigns.
+pub(crate) fn with_scope_names(
+    mut item_scopes: HashMap<String, String>,
+    files: &[ExampleFileInfo],
+    scopes: &[String],
+) -> HashMap<String, String> {
+    for value in scope_values(files, scopes) {
+        if value.chars().count() >= MIN_SCOPE_CHARS {
+            item_scopes.entry(value.clone()).or_insert(value);
+        }
+    }
+    item_scopes
+}
+
+/// The values of the example files' columns named like a scope (`brand`).
+fn scope_values(files: &[ExampleFileInfo], scopes: &[String]) -> BTreeSet<String> {
+    files
         .iter()
         .flat_map(|file| file.value_columns.iter())
         .filter(|column| column.kind == ValueColumnKind::Scope)
         .filter(|column| scopes.iter().any(|scope| column.column.trim_matches('"').eq_ignore_ascii_case(scope)))
-        .collect();
-    if scope_columns.is_empty() {
+        .flat_map(|column| column.values.iter())
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .collect()
+}
+
+/// The words of a name or a label: `brand_filter` and "Brand or DF to filter" both hold `brand`.
+fn words_of(text: &str) -> Vec<String> {
+    text.split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Whether the agent covers one scope: a start input named like a scope column (`brand`, `brand_filter`, "Brand to
+/// cover"), a request that names exactly one value of such a column ("brand Aurora Run"), or a deck of last month that
+/// names exactly one ("Aurora Run MBR": item 374's economy build had an optional `brand_filter`, and the report was
+/// Aurora Run's deck).
+pub(crate) fn covers_one_scope(flow_yaml: &str, request: &str, files: &[ExampleFileInfo], scopes: &[String]) -> bool {
+    let values = scope_values(files, scopes);
+    if values.is_empty() {
         return false;
     }
-    let lowered = request.to_lowercase();
-    let named: BTreeSet<&str> = scope_columns
+    let named_in = |text: &str| -> BTreeSet<&str> {
+        let lowered = text.to_lowercase();
+        values.iter().filter(|value| lowered.contains(&value.to_lowercase())).map(String::as_str).collect()
+    };
+    if named_in(request).len() == 1 {
+        return true;
+    }
+    let deck_texts: Vec<String> = files
         .iter()
-        .flat_map(|column| column.values.iter())
-        .filter(|value| !value.trim().is_empty() && lowered.contains(&value.to_lowercase()))
-        .map(String::as_str)
+        .filter_map(|file| file.deck_facts.as_ref())
+        .flat_map(|deck| deck.slides.iter().flat_map(|slide| slide.texts.iter().cloned()))
         .collect();
-    if named.len() == 1 {
+    if !deck_texts.is_empty() && named_in(&deck_texts.join("\n")).len() == 1 {
         return true;
     }
     let Ok(document) = serde_saphyr::from_str::<Json>(flow_yaml) else { return false };
@@ -98,8 +139,10 @@ pub(crate) fn covers_one_scope(flow_yaml: &str, request: &str, files: &[ExampleF
         .and_then(|start| start.get("variables").and_then(Json::as_array).cloned())
         .unwrap_or_default();
     variables.iter().any(|variable| {
-        let name = variable.get("variable").and_then(Json::as_str).unwrap_or_default().to_lowercase();
-        scopes.iter().any(|scope| name == scope.to_lowercase())
+        let name = variable.get("variable").and_then(Json::as_str).unwrap_or_default();
+        let label = variable.get("label").and_then(Json::as_str).unwrap_or_default();
+        let words = words_of(&format!("{name} {label}"));
+        scopes.iter().any(|scope| words.contains(&scope.to_lowercase()))
     })
 }
 
