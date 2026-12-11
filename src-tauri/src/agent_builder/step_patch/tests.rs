@@ -124,3 +124,40 @@ fn a_patch_of_round_29_p2_is_a_fraction_of_the_document() {
     assert!(patch_tokens < 8_000, "{patch_tokens}");
     assert!(patch_tokens * 2 < document_tokens, "{patch_tokens} vs {document_tokens}");
 }
+
+/// Round 32's p2: the fix after the check came back as a patch of the `write` step, with a check that lists
+/// `fields: [items[*].status]` (not YAML as written). The app asked for the whole document instead, and the builder
+/// wrote 12,838 tokens and four repair rounds. The patch is now read.
+#[test]
+fn the_patch_of_round_32_p2_is_read() {
+    let reply = include_str!("../brief_check/fixtures/round32-p2-fix-reply.txt");
+    let patch = patch_in(reply).expect("the patch is read");
+    let steps = patch.get("replace_steps").and_then(Json::as_array).expect("replace_steps");
+    assert_eq!(steps[0]["id"], "write");
+    assert!(reply.contains("fields: [items[*].status]"));
+    let mended = super::super::shape::quote_selector_lists("      fields: [items[*].status, b]\n".to_owned());
+    assert_eq!(mended, "      fields: [\"items[*].status\", b]\n");
+    let untouched = "      fields: [a, b]\n".to_owned();
+    assert_eq!(super::super::shape::quote_selector_lists(untouched.clone()), untouched);
+    let nested = "  facts: [[numbers, data, value]]\n  bad: [items[*].x]\n".to_owned();
+    assert_eq!(
+        super::super::shape::quote_selector_lists(nested),
+        "  facts: [[numbers, data, value]]\n  bad: [\"items[*].x\"]\n",
+        "a nested list stays a list"
+    );
+}
+
+/// A patch that does not read even after the mends is asked again with the reader's words, never the whole document.
+#[test]
+fn an_unreadable_patch_is_asked_again() {
+    let broken = "```yaml\nreplace_steps:\n- id: write\n  type: llm\n  prompt: [unclosed\n```";
+    let error = unreadable_patch(broken).expect("the patch does not read");
+    let request = patch_again_request(&error);
+    assert!(
+        request.contains("could not be read as YAML") && request.contains("Do not write the whole document"),
+        "{request}"
+    );
+    let round32 = include_str!("../brief_check/fixtures/round32-p2-fix-reply.txt");
+    assert!(unreadable_patch(round32).is_none(), "round 32's patch reads after the mends");
+    assert!(unreadable_patch(&format!("```yaml\n{SMALL}```")).is_none(), "a whole document is not a patch");
+}

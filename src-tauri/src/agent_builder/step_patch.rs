@@ -20,6 +20,7 @@ const PATCH_KEYS: [&str; 5] = ["replace_steps", "add_steps", "remove_steps", "ad
 #[derive(Debug, Deserialize)]
 struct Words {
     offer: String,
+    patch_again: String,
 }
 
 fn words() -> &'static Words {
@@ -27,7 +28,7 @@ fn words() -> &'static Words {
     PARSED.get_or_init(|| {
         serde_saphyr::from_str::<Words>(CONFIG).unwrap_or_else(|error| {
             log::error!("step_patch.yaml is not valid: {error}");
-            Words { offer: String::new() }
+            Words { offer: String::new(), patch_again: String::new() }
         })
     })
 }
@@ -47,6 +48,9 @@ fn patch_in(reply: &str) -> Option<Map<String, Json>> {
         if body.lines().any(|line| line.starts_with("graph:")) {
             return None;
         }
+        // The same mends as a whole document gets before it is read (round 32's p2 wrote `[items[*].status]`).
+        let body = super::shape::quote_selector_lists(body);
+        let body = super::shape::quote_plain_text_values(body);
         let value: Json = serde_saphyr::from_str(&body).ok()?;
         let fields = value.as_object()?;
         let is_patch = !fields.is_empty() && fields.keys().all(|key| PATCH_KEYS.contains(&key.as_str()));
@@ -68,6 +72,30 @@ fn list<'a>(patch: &'a Map<String, Json>, key: &str) -> Result<&'a [Json], Strin
         Some(Json::Array(items)) => Ok(items),
         Some(_) => Err(format!("the patch's `{key}` is not a list")),
     }
+}
+
+/// The reader's words about a patch in `reply` that does not read as YAML (even after the mends a document gets): a
+/// fenced block with no `graph:` whose lines start with a patch key. `None` when there is no such block.
+pub(super) fn unreadable_patch(reply: &str) -> Option<String> {
+    super::extract::fenced_bodies(reply).into_iter().find_map(|(_, body)| {
+        if body.lines().any(|line| line.starts_with("graph:")) {
+            return None;
+        }
+        let is_patch_like = body.lines().any(|line| PATCH_KEYS.iter().any(|key| line.starts_with(&format!("{key}:"))));
+        if !is_patch_like {
+            return None;
+        }
+        let body = super::shape::quote_plain_text_values(super::shape::quote_selector_lists(body));
+        serde_saphyr::from_str::<Json>(&body).err().map(|error| {
+            let words = error.to_string();
+            words.lines().next().unwrap_or_default().chars().take(200).collect()
+        })
+    })
+}
+
+/// The request for the patch again, when [`unreadable_patch`] found one.
+pub(super) fn patch_again_request(error: &str) -> String {
+    words().patch_again.replace("{error}", error)
 }
 
 /// Applies `patch` to the workflow document `base`.

@@ -15,3 +15,9 @@ offer: |-
   remove_edges: [{source: id, target: id}]
   Every step you do not name stays exactly as it is. Write the whole document only when most of it changes.
 
+
+# Said when a reply holds a patch that does not read as YAML (round 32's p2: `fields: [items[*].status]`), instead of
+# asking for the whole document again. `{error}` is the reader's own words.
+patch_again: |-
+  The patch in that reply could not be read as YAML ({error}). Send the same patch again in one ```yaml fence, with
+  every text that holds `*`, `[`, `{` or `: ` in double quotes. Do not write the whole document.

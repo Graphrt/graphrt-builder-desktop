@@ -61,6 +61,64 @@ const TEXT_KEYS: &str =
 /// `written` with each plain text value that breaks the YAML (`text: Ringkas ini: {{#a.b#}}`,
 /// "mapping values are not allowed") written in double quotes; returned as it is when it
 /// already parses, or when quoting does not make it parse.
+/// `fields: [items[*].status]` written in a flow list: `*` starts an alias and `[` a nested list in YAML, so the whole
+/// document (or a patch, round 32's p2) does not read. Each item of such a list is quoted: `["items[*].status"]`.
+pub(super) fn quote_selector_lists(written: String) -> String {
+    // A document that reads is left as it is: `facts: [[numbers, data, value]]` is a right nested list.
+    if serde_saphyr::from_str::<Json>(&written).is_ok() {
+        return written;
+    }
+    let mut changed = false;
+    let lines: Vec<String> = written
+        .lines()
+        .map(|line| {
+            let Some((head, rest)) = line.split_once(": [") else { return line.to_owned() };
+            let Some(inner) = rest.trim_end().strip_suffix(']') else { return line.to_owned() };
+            if !(inner.contains('*') || inner.contains('[')) || inner.contains('"') || inner.contains('\'') {
+                return line.to_owned();
+            }
+            // Items split at the commas outside brackets.
+            let mut items = Vec::new();
+            let (mut depth, mut current) = (0_i32, String::new());
+            for character in inner.chars() {
+                match character {
+                    '[' => depth += 1,
+                    ']' => depth -= 1,
+                    ',' if depth == 0 => {
+                        items.push(current.trim().to_owned());
+                        current.clear();
+                        continue;
+                    }
+                    _ => {}
+                }
+                current.push(character);
+            }
+            items.push(current.trim().to_owned());
+            // Only an item that is a selector with `*` or a bracket inside is quoted; a nested list stays a list.
+            let needs_quotes = |item: &String| {
+                item.contains('*') || (item.contains('[') && !(item.starts_with('[') && item.ends_with(']')))
+            };
+            if depth != 0 || items.iter().any(String::is_empty) || !items.iter().any(needs_quotes) {
+                return line.to_owned();
+            }
+            changed = true;
+            let quoted: Vec<String> = items
+                .iter()
+                .map(|item| if needs_quotes(item) { format!("\"{item}\"") } else { item.clone() })
+                .collect();
+            format!("{head}: [{}]", quoted.join(", "))
+        })
+        .collect();
+    if !changed {
+        return written;
+    }
+    let mut mended = lines.join("\n");
+    if written.ends_with('\n') {
+        mended.push('\n');
+    }
+    mended
+}
+
 pub(super) fn quote_plain_text_values(written: String) -> String {
     if serde_saphyr::from_str::<Json>(&written).is_ok() {
         return written;

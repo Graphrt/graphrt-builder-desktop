@@ -501,6 +501,8 @@ fn run_with(evidence: Evidence) -> RunOutcome {
         evidence,
         tokens: vec![Tokens { prompt: 15_000, completion: 4_000, ..Tokens::default() }; 4],
         not_run: None,
+        agent_model_tokens: Vec::new(),
+        cheap_model_note: None,
     }
 }
 
@@ -1025,4 +1027,35 @@ fn the_path_of_the_saved_file_is_not_a_leak_but_a_path_on_a_slide_is() {
     assert!(program::check(&leak, &RunEnd::Succeeded, &saved, &known, config::config()).unwrap().pass);
     let on_a_slide = round31_made(include_str!("fixtures/round31-p1-deck.json"), "deck.pptx");
     assert!(!program::check(&leak, &RunEnd::Succeeded, &on_a_slide, &known, config::config()).unwrap().pass);
+}
+
+/// J (round 32's p2): the narrative step failed on the cheap model ("no JSON value of the requested type"). That is
+/// the cheap model's failure, not the workflow's; a failure of a data step stays the workflow's.
+#[test]
+fn a_model_step_the_cheap_model_could_not_answer_is_told_apart_from_a_failed_workflow() {
+    use crate::agent_builder::test_run::{rewrite, runner};
+    let flow = include_str!("fixtures/round32-p2-flow-before-fix.yaml");
+    let trusted = crate::flow::TrustedHosts::none();
+    let plan = rewrite::plan(flow, rewrite::Mode::Real, &trusted, None).unwrap();
+    let failed = |id: &str, error: &str| runner::Execution {
+        ended: runner::Ended::Failed { id: id.into(), error: error.into() },
+        succeeded: Vec::new(),
+        outputs: Default::default(),
+        model_calls: 0,
+        missing_plugins: Vec::new(),
+        tokens: Vec::new(),
+        files: Vec::new(),
+    };
+    let patterns = &config::config().cheap_model_failures;
+    let note = run::cheap_model_failure(
+        &plan,
+        &failed("write", "model output contains no JSON value of the requested type"),
+        patterns,
+    );
+    assert!(note.as_deref().is_some_and(|note| note.contains("step `write`")), "{note:?}");
+    let data_step = plan.steps.iter().find(|step| step.kind == "duckdb.query").unwrap().id.clone();
+    assert!(
+        run::cheap_model_failure(&plan, &failed(&data_step, "no JSON value of the requested type"), patterns).is_none()
+    );
+    assert!(run::cheap_model_failure(&plan, &failed("write", "rule check failed"), patterns).is_none());
 }

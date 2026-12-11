@@ -1698,8 +1698,8 @@ async fn draft_keeping_last(
             (Some(Err(_)), Some(base)) => base.to_owned(),
             _ => extract::workflow_yaml(&reply),
         };
-        // `text: Ringkas ini: {{#a.b#}}` breaks the YAML; quoting it is always the fix.
-        let written = shape::quote_plain_text_values(written);
+        // `text: Ringkas ini: {{#a.b#}}` breaks the YAML; quoting it is always the fix. So does `[items[*].status]`.
+        let written = shape::quote_plain_text_values(shape::quote_selector_lists(written));
         let written = flow::quote_text_fields(&written).unwrap_or(written);
         let flow_yaml = use_available_models(written, builder);
         // A model step that reads a guessed path into a response gets the whole response instead.
@@ -1880,8 +1880,18 @@ async fn draft_keeping_last(
             log::info!("the reply has no workflow document (ask {document_retries})");
             log::debug!(target: "graphrt_lib::agent_builder::invalid_drafts", "the reply without a document:\n{reply}");
             report(on_progress, BuildStage::Repairing, "Asking for the workflow document again");
+            // A change whose patch did not read gets the patch asked again, not the whole document (round 32's p2 wrote
+            // 12,838 tokens and four repair rounds after a patch with `[items[*].status]`).
+            let unreadable = step_patch::unreadable_patch(&reply).filter(|_| is_a_change);
             messages.push(Message::assistant(reply));
-            messages.push(Message::user(prompt::missing_document_request(last_document.as_deref())));
+            let again = match unreadable {
+                Some(error) => step_patch::patch_again_request(&error),
+                None => step_patch::with_patch_offer(
+                    prompt::missing_document_request(last_document.as_deref()),
+                    is_a_change,
+                ),
+            };
+            messages.push(Message::user(again));
             reply = ask_model(
                 builder,
                 &messages,
