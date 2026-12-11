@@ -815,6 +815,7 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
     notifications::daily_summary::spawn(db.clone(), notifications.clone());
     notifications::producers::spawn_credit_watch(notifications.clone(), db.clone(), credentials.clone());
     plugins::auto_update::spawn(plugins.clone());
+    plugins::malware_yank::spawn(plugins.clone(), skills.store());
     let plugin_triggers =
         Arc::new(plugin_triggers::PluginTriggerService::new(db.clone(), plugins.clone(), runs.clone()));
     plugin_triggers.spawn();

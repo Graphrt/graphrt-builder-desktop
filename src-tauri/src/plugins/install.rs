@@ -116,6 +116,8 @@ pub(super) fn finish_install(
     }
     let target = plugins_dir.join(&name);
     swap_into_place(&dir, &target, &staging.path)?;
+    // What was said about the version that was there (a yank included) is not about this one.
+    super::malware_yank::forget(plugins_dir, &name)?;
     // Through `read_plugin`, so a project link loads from its project folder.
     read_plugin(&target).map_err(AppError::Internal)
 }

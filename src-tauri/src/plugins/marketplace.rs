@@ -30,7 +30,7 @@ use std::time::{Duration, SystemTime};
 
 use graphrt_plugin::marketplace::{
     now_unix_seconds, parse_utc_seconds, select_version, verify_head, verify_statement, Channel, Head, HeadEntry,
-    MarketplaceError, ReleaseKind, SignedHead, SignedStatement, MAX_HEAD_BYTES, MAX_STATEMENT_BYTES,
+    MarketplaceError, ReleaseKind, SignedHead, SignedStatement, VerifiedHead, MAX_HEAD_BYTES, MAX_STATEMENT_BYTES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -88,7 +88,7 @@ pub(super) enum MarketplaceFetchError {
 #[derive(Debug)]
 pub(super) struct FetchedHead {
     pub signed: SignedHead,
-    pub head: Head,
+    pub verified: VerifiedHead,
     pub public_key: String,
     state: State,
     pub highest_seen: Option<u64>,
@@ -97,7 +97,7 @@ pub(super) struct FetchedHead {
 impl FetchedHead {
     /// Remembers this head's `seq` as the lowest any later head may have (rollback protection).
     pub fn remember(mut self, source: &MarketplaceSource) {
-        let seq = self.head.seq.max(self.highest_seen.unwrap_or(0));
+        let seq = self.verified.head.seq.max(self.highest_seen.unwrap_or(0));
         remember_seq(source, &mut self.state, self.public_key, seq);
     }
 }
@@ -221,7 +221,8 @@ impl PluginService {
         let base = &source.base_url;
         let keys = self.catalog_files.keys.shared().map_err(MarketplaceFetchError::Refused)?;
         let fetched = self.fetch_verified_head(source, timeout).await?;
-        let FetchedHead { signed, head, public_key, mut state, highest_seen } = fetched;
+        let FetchedHead { signed, verified, public_key, mut state, highest_seen } = fetched;
+        let head = &verified.head;
         let mut statements = Vec::new();
         for (section, kind) in [("plugins", ReleaseKind::Plugin), ("skills", ReleaseKind::Skill)] {
             statements.extend(self.fetch_statements(base, section, None, timeout).await?);
@@ -229,10 +230,10 @@ impl PluginService {
             // (pre-releases of names that have a stable version) is not offered and not kept.
             if head.section(kind).values().any(is_prerelease_only) {
                 let beta = self.fetch_statements(base, section, Some(Channel::Beta), timeout).await?;
-                statements.extend(beta.into_iter().filter(|(statement, _)| names_a_prerelease_only(&head, statement)));
+                statements.extend(beta.into_iter().filter(|(statement, _)| names_a_prerelease_only(head, statement)));
             }
         }
-        let mut index = build_index(&keys, &head, &statements)
+        let mut index = build_index(&keys, head, &statements)
             .map_err(|error| MarketplaceFetchError::Refused(refused(base, &error)))?;
         catalog::restrict_asset_urls(&mut index, &self.catalog_files.asset_prefixes);
         remember_seq(source, &mut state, public_key, head.seq.max(highest_seen.unwrap_or(0)));
@@ -246,7 +247,7 @@ impl PluginService {
             Ok(bytes) => catalog::write_cache(&source.saved, &bytes),
             Err(error) => log::warn!("could not save the marketplace catalog: {error}"),
         }
-        self.remember_head(head);
+        self.remember_head(verified);
         self.refresh_downloads(base, timeout).await;
         Ok(index)
     }
@@ -313,14 +314,14 @@ impl PluginService {
             .map_err(|error| MarketplaceFetchError::Refused(refused(base, &MarketplaceError::from(error))))?;
         let state = read_state(&source.state);
         let highest_seen = state.marketplaces.get(base).and_then(|keys| keys.get(&public_key)).copied();
-        let head = match verify_head(&keys, &signed, now_unix_seconds(), highest_seen) {
-            Ok(head) => head.head,
+        let verified = match verify_head(&keys, &signed, now_unix_seconds(), highest_seen) {
+            Ok(head) => head,
             Err(error @ MarketplaceError::Expired { .. }) => {
                 return Err(MarketplaceFetchError::Unavailable(AppError::InvalidInput(error.to_string())))
             }
             Err(error) => return Err(MarketplaceFetchError::Refused(refused(base, &error))),
         };
-        Ok(FetchedHead { signed, head, public_key, state, highest_seen })
+        Ok(FetchedHead { signed, verified, public_key, state, highest_seen })
     }
 
     /// The saved marketplace catalog and when it was saved, verified again; `None` when there
@@ -349,7 +350,7 @@ impl PluginService {
             let head = verify_head(&keys, &signed, generated, None).map_err(|error| error.to_string())?;
             let mut index = build_index(&keys, &head.head, &saved.statements).map_err(|error| error.to_string())?;
             catalog::restrict_asset_urls(&mut index, &self.catalog_files.asset_prefixes);
-            self.remember_head_if_newer(head.head);
+            self.remember_head_if_newer(head);
             Ok(index)
         })();
         match result {
@@ -424,23 +425,29 @@ impl PluginService {
         }
     }
 
-    pub(super) fn remember_head(&self, head: Head) {
+    /// Keeps a head that verified and wakes the yank enforcement (see `malware_yank`).
+    pub(super) fn remember_head(&self, head: VerifiedHead) {
         if let Ok(mut slot) = self.marketplace_head.lock() {
             *slot = Some(head);
         }
+        self.head_changed.notify_one();
     }
 
     /// Keeps a saved head only when nothing newer was fetched this session.
-    pub(super) fn remember_head_if_newer(&self, head: Head) {
+    pub(super) fn remember_head_if_newer(&self, head: VerifiedHead) {
         if let Ok(mut slot) = self.marketplace_head.lock() {
-            if slot.as_ref().is_none_or(|known| known.seq < head.seq) {
+            if slot.as_ref().is_none_or(|known| known.head.seq < head.head.seq) {
                 *slot = Some(head);
             }
         }
     }
 
-    pub(super) fn known_head(&self) -> Option<Head> {
+    pub(super) fn known_verified_head(&self) -> Option<VerifiedHead> {
         self.marketplace_head.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    pub(super) fn known_head(&self) -> Option<Head> {
+        self.known_verified_head().map(|verified| verified.head)
     }
 
     /// Fills `deprecated` and `installed_version_yanked` of the catalog view from the head.

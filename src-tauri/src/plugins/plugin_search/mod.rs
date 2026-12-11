@@ -276,10 +276,10 @@ impl PluginService {
             super::marketplace::MarketplaceFetchError::Unavailable(error) => Setback::Service(error.to_string()),
             super::marketplace::MarketplaceFetchError::Refused(error) => Setback::Untrusted(error.to_string()),
         })?;
-        let head = fetched.head.clone();
+        let verified = fetched.verified.clone();
         fetched.remember(source);
-        self.remember_head_if_newer(head.clone());
-        Ok(head)
+        self.remember_head_if_newer(verified.clone());
+        Ok(verified.head)
     }
 
     fn breaker_allows(&self) -> bool {

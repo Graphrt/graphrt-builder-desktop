@@ -71,6 +71,8 @@ pub(super) fn build_engine_recorded(
     let RunScope { agent_id, trusted_hosts, files, plugin_env } = *scope;
     // Plugin tools the owner lets run without asking (the plugin page) do not pause the run.
     let flow_yaml = &crate::agent_graph::auto_approve::with_auto_approved(flow_yaml)?;
+    // Before the missing plugins check: a plugin turned off as harmful is not one to install.
+    crate::plugins::malware_yank::check_not_turned_off(flow_yaml)?;
     ensure_plugins_installed(flow_yaml)?;
     // Code of an imported project's plugins is still what the person approved.
     crate::plugins::check_project_plugins_before_run(flow_yaml)?;
@@ -82,8 +84,11 @@ pub(super) fn build_engine_recorded(
         Some(env) => crate::plugins::run_env::run_plugins(env)?,
         None => None,
     };
+    // Held by the engine, so a plugin yanked while this runs can still be stopped.
+    let mut in_use = crate::plugins::malware_yank::PluginsInUse::current();
     let mut registry = match run_plugins {
         Some(run_plugins) => {
+            in_use.add(run_plugins.live);
             for (provider, runtime) in run_plugins.tools.providers() {
                 tools.add(provider, runtime.clone());
             }
@@ -119,7 +124,7 @@ pub(super) fn build_engine_recorded(
         }
         None => (models, tools),
     };
-    let services = Services::new().with(models).with(http_client).with(tools);
+    let services = Services::new().with(models).with(http_client).with(tools).with(in_use);
     // Knowledge bases for the `knowledge-retrieval` node (stores open on first search).
     let services = services.with(crate::knowledge::knowledge_service_for_runs(db, credentials)?);
     // Files the user chose for `file` / `file-list` inputs (and data URLs), then the

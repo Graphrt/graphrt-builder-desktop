@@ -82,6 +82,8 @@ export interface SkillReview {
 }
 
 export interface InstalledSkill {
+  /** The marketplace found harmful instructions in this version: the app turned it off. */
+  turnedOffForSafety?: boolean
   name: string
   displayName: string
   description: string

@@ -57,7 +57,16 @@ pub(crate) struct Published {
 
 /// Serves a marketplace with these plugin versions (`stable` = the last one), `seq` and yanked versions.
 pub(crate) fn publish_marketplace(fixture: &Fixture, versions: &[&str], seq: u64, yanked: &[&str]) -> Published {
-    publish_marketplace_with(fixture, versions, seq, yanked, None)
+    publish_marketplace_with(fixture, versions, seq, &with_reason(yanked, "broken"), None)
+}
+
+fn with_reason<'a>(versions: &[&'a str], reason: &'a str) -> Vec<(&'a str, &'a str)> {
+    versions.iter().map(|version| (*version, reason)).collect()
+}
+
+/// [`publish_marketplace`] with each yanked version's own reason (`security:malware: ...` is malware).
+pub(super) fn publish_marketplace_reasons(fixture: &Fixture, versions: &[&str], seq: u64, yanked: &[(&str, &str)]) {
+    publish_marketplace_with(fixture, versions, seq, yanked, None);
 }
 
 /// Serves a marketplace whose plugin is only published as a pre-release, the way the experimental
@@ -66,7 +75,7 @@ pub(crate) fn publish_marketplace(fixture: &Fixture, versions: &[&str], seq: u64
 /// are in the `beta` listing.
 pub(crate) fn publish_prerelease_only(fixture: &Fixture, versions: &[&str], seq: u64) -> Published {
     let withdrawn: Vec<&str> = versions.iter().copied().filter(|version| !version.contains('-')).collect();
-    let published = publish_marketplace_with(fixture, versions, seq, &withdrawn, None);
+    let published = publish_marketplace_with(fixture, versions, seq, &with_reason(&withdrawn, "broken"), None);
     let prereleases: Vec<(String, String)> = versions
         .iter()
         .zip(&published.statements)
@@ -78,12 +87,29 @@ pub(crate) fn publish_prerelease_only(fixture: &Fixture, versions: &[&str], seq:
     published
 }
 
+/// A head that pins and yanks one skill, and no plugin.
+pub(super) fn publish_marketplace_with_skill(fixture: &Fixture, seq: u64, skill: &str, version: &str, reason: &str) {
+    let head = format!(
+        "{}\n",
+        serde_json::json!({"schema": "graphrt.head/1", "seq": seq, "generated_at": "2026-12-01T00:00:00Z",
+                           "expires_at": "2099-01-01T00:00:00Z", "plugins": {},
+                           "skills": {skill: {"stable": null, "beta": null, "statements": {version: "0"},
+                                              "yanked": {version: reason}, "deprecated": null}}})
+    );
+    let signature =
+        sign_with_comment(head.as_bytes(), &format!("graphrt head seq={seq} sha256={}", sha_hex(head.as_bytes())));
+    fixture.downloader.serve_raw(
+        &format!("{MARKET}/v1/head"),
+        serde_json::to_vec(&serde_json::json!({"head": head, "signature": signature})).unwrap(),
+    );
+}
+
 /// [`publish_marketplace`] with a deprecation; every version's statement and tarball are served too.
 fn publish_marketplace_with(
     fixture: &Fixture,
     versions: &[&str],
     seq: u64,
-    yanked: &[&str],
+    yanked: &[(&str, &str)],
     deprecated: Option<&str>,
 ) -> Published {
     let mut pins = serde_json::Map::new();
@@ -106,7 +132,7 @@ fn publish_marketplace_with(
         statements.push((text, signature));
     }
     let yanked: serde_json::Map<String, serde_json::Value> =
-        yanked.iter().map(|version| ((*version).to_owned(), "broken".into())).collect();
+        yanked.iter().map(|(version, reason)| ((*version).to_owned(), (*reason).into())).collect();
     // A withdrawn version is never what a channel points at.
     let stable = versions.iter().rev().find(|version| !version.contains('-') && !yanked.contains_key(**version));
     let beta = versions.iter().rev().find(|version| version.contains('-'));
@@ -477,7 +503,7 @@ async fn an_installed_version_that_is_withdrawn_and_a_deprecated_plugin_are_flag
     service.catalog(true).await.unwrap();
     service.install_version(PLUGIN, "0.9.0", &echo_catalog_permissions()).await.unwrap();
 
-    publish_marketplace_with(&fixture, &["0.9.0", "1.0.0"], 4, &["0.9.0"], Some("Use another echo plugin"));
+    publish_marketplace_with(&fixture, &["0.9.0", "1.0.0"], 4, &[("0.9.0", "broken")], Some("Use another echo plugin"));
     let catalog = service.catalog(true).await.unwrap();
 
     let entry = catalog.plugins.iter().find(|plugin| plugin.name == PLUGIN).unwrap();

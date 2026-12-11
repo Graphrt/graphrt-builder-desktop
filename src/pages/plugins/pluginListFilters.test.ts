@@ -169,6 +169,22 @@ describe('marketplace search ranking and notices', () => {
     expect(applyTabAndSearch(items, { ...filters, searchText: '' }, ['postgres']).map((item) => item.name)).toEqual(['duckdb', 'postgres', 'slack'])
   })
 
+  it('says a plugin was turned off for safety instead of showing a load error', () => {
+    const [item] = buildPluginListItems(
+      {
+        plugins: [catalogEntry('echo', { installedVersion: '1.0.0', installedVersionYanked: 'security:malware: osv MAL-1' })],
+        generatedAt: null,
+        fromCache: false,
+        fetchedAt: null,
+        fetchError: null,
+      },
+      [installedPlugin('echo', { turnedOffForSafety: true, loadError: 'Turned off' })],
+    )
+
+    expect(describePluginStatus(item)).toEqual({ label: 'Turned off for your safety', tone: 'danger' })
+    expect(pluginMarketplaceBadge(item)).toBeNull()
+  })
+
   it('carries yank and deprecation into the list and the card badge', () => {
     const items = buildPluginListItems(
       {

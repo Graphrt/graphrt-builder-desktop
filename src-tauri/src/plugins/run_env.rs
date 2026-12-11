@@ -52,6 +52,8 @@ pub(crate) struct RunPlugins {
     pub registry: graphrt_core::Registry,
     /// Those plugins' tool providers (they replace the shared ones).
     pub tools: ToolRegistry,
+    /// Their own processes, which `malware_yank` stops like the shared ones.
+    pub live: Option<std::sync::Arc<super::malware_yank::LiveHost>>,
 }
 
 /// The registries of a run with `env`; `None` when no installed plugin gets another value.
@@ -112,7 +114,8 @@ pub(super) fn run_plugins_of(
         let own = own.clone();
         registry.register_described(descriptor, move |doc| own.build(doc));
     }
-    Ok(Some(RunPlugins { registry, tools }))
+    let live = snapshot.live.as_ref().map(|live| live.beside(host.revoker()));
+    Ok(Some(RunPlugins { registry, tools, live }))
 }
 
 /// `prepared` with the run's values; `None` when nothing changes.

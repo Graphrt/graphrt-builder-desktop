@@ -84,7 +84,7 @@ graphrt-rag = { git = "https://github.com/Graphrt/graphrt", tag = "v0.15.0", def
 # (sync state and lock shared with `graphrt serve`). Documents go through the app's own indexing.
 graphrt-connect = { git = "https://github.com/Graphrt/graphrt", tag = "v0.15.0", default-features = false, features = ["web", "api", "google-drive", "notion", "sharepoint", "sqlite"] }
 # Plugins: node kinds and tools from external processes (graphrt-plugins catalog)
-graphrt-plugin = { git = "https://github.com/Graphrt/graphrt", tag = "v0.15.0", default-features = false, features = ["process", "http", "yaml", "mcp-presets", "timeout-diagnosis", "environments", "catalog-signature", "sandbox"] }
+graphrt-plugin = { git = "https://github.com/Graphrt/graphrt", tag = "v0.15.0", default-features = false, features = ["process", "http", "yaml", "mcp-presets", "timeout-diagnosis", "environments", "catalog-signature", "sandbox", "yank-disable"] }
 # MCP servers configured in Connections > Advanced: their tools for `tool` / `agent` nodes (stdio and Streamable HTTP)
 graphrt-mcp = { git = "https://github.com/Graphrt/graphrt", tag = "v0.15.0" }
 # "My own server": exporting an agent as a portable .grt bundle for `graphrt serve` (no WebAssembly plugins)
@@ -118,7 +118,7 @@ graphrt-collab = { git = "https://github.com/Graphrt/graphrt", tag = "v0.15.0", 
 # Python environments of project plugins (`plugin-env`, graphrt#233/#239: a pinned `uv` prepares
 # the interpreter and locked packages). Only those features: no workflow runner of the CLI and
 # none of its `serve` routes are used.
-graphrt-cli = { git = "https://github.com/Graphrt/graphrt", tag = "v0.15.0", default-features = false, features = ["web-push", "approvals", "plugin-env"] }
+graphrt-cli = { git = "https://github.com/Graphrt/graphrt", tag = "v0.15.0", default-features = false, features = ["web-push", "approvals", "plugin-env", "plugin-yank", "skills"] }
 # The small HTTP server of Phone access (the same axum version graphrt serve uses).
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"], optional = true }
 # Graphrt Studio: AES-256-GCM / HKDF for the server's secret store (ring, as rustls and

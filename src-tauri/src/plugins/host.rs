@@ -28,6 +28,7 @@ use std::sync::Arc;
 use graphrt_core::tool::ToolRegistry;
 use graphrt_plugin::{LoadedManifest, PluginHost, Runtime};
 
+use super::malware_yank::{self, LiveHost};
 use super::models::{PluginNodeInfo, PluginPermissions, SettingDeclaration};
 use super::ready_agents::{self, ReadyAgent};
 use super::setting_spec;
@@ -54,6 +55,8 @@ pub(crate) struct PluginState {
     /// Runs on Node (`"command": "node"`), so it needs the plugin runtime.
     pub needs_node: bool,
     pub load_error: Option<String>,
+    /// The marketplace yanked the installed version as malware: never loaded (see `malware_yank`).
+    pub turned_off: bool,
     pub warnings: Vec<String>,
     /// `runtime: mcp`: the MCP server the plugin declares, with its builder guide.
     pub mcp_server: Option<PluginMcpServer>,
@@ -108,6 +111,8 @@ pub(crate) struct PluginSnapshot {
     /// What [`Self::host`] was built from, for a run that gives some plugins other settings
     /// (see `run_env`).
     pub(super) build: HostBuild,
+    /// Lets `malware_yank` stop this host's plugin processes while something still runs on it.
+    pub(super) live: Option<Arc<LiveHost>>,
 }
 
 /// The manifests the host holds as it got them (the app's policy applied, see
@@ -128,7 +133,13 @@ impl std::fmt::Debug for PluginSnapshot {
 
 impl PluginSnapshot {
     pub fn empty() -> Self {
-        Self { host: PluginHost::new(), tools: ToolRegistry::new(), plugins: Vec::new(), build: HostBuild::default() }
+        Self {
+            host: PluginHost::new(),
+            tools: ToolRegistry::new(),
+            plugins: Vec::new(),
+            build: HostBuild::default(),
+            live: None,
+        }
     }
 
     /// Registers the loaded plugins' node kinds into `registry`. Never fails
@@ -176,7 +187,13 @@ pub(crate) struct HostInputs<'a> {
 pub(crate) fn build_snapshot(plugins_dir: &Path, inputs: &HostInputs<'_>) -> PluginSnapshot {
     let mut states = Vec::new();
     let mut loadable = Vec::new();
+    // Turned off as harmful: listed with the reason, never read into the host, wherever the folder is.
+    let turned_off = malware_yank::turned_off(plugins_dir);
+    states.extend(turned_off.iter().map(|(name, block)| turned_off_state(plugins_dir, name, block)));
     for dir in plugin_dirs(plugins_dir) {
+        if dir.file_name().and_then(|name| name.to_str()).is_some_and(|name| turned_off.contains_key(name)) {
+            continue;
+        }
         match read_plugin(&dir) {
             Ok(manifest) => {
                 let mut state = state_from_manifest(&manifest, inputs.trusted);
@@ -209,7 +226,8 @@ pub(crate) fn build_snapshot(plugins_dir: &Path, inputs: &HostInputs<'_>) -> Plu
     states.sort_by(|left, right| left.name.cmp(&right.name));
     attach_host_warnings(&host, &mut states);
     let build = HostBuild { prepared, trusted: inputs.trusted.clone(), environments: inputs.environments.clone() };
-    PluginSnapshot { host, tools, plugins: states, build }
+    let live = Some(LiveHost::track(plugins_dir, host.revoker()));
+    PluginSnapshot { host, tools, plugins: states, build, live }
 }
 
 /// Builds a host from every loadable plugin not excluded, checking
@@ -336,6 +354,7 @@ fn state_from_manifest(manifest: &LoadedManifest, trusted: &BTreeSet<String>) ->
         trusted: trusted.contains(&plugin.name),
         needs_node: matches!(&plugin.runtime, Runtime::Process(process) if process.command == NODE_COMMAND),
         load_error: None,
+        turned_off: false,
         warnings: Vec::new(),
         mcp_server: match &plugin.runtime {
             Runtime::Mcp(runtime) => {
@@ -389,6 +408,7 @@ fn failed_state(dir: &Path, message: String) -> PluginState {
         // Unknown for a folder that does not load; every catalog plugin runs on Node.
         needs_node: true,
         load_error: Some(message),
+        turned_off: false,
         warnings: Vec::new(),
         mcp_server: None,
         templates: Vec::new(),
@@ -396,6 +416,25 @@ fn failed_state(dir: &Path, message: String) -> PluginState {
         ready_agents: Vec::new(),
         project_link: None,
     }
+}
+
+/// The entry of a plugin turned off as harmful: its manifest is read (never run) for what the screens and
+/// Remove need (the settings it asked for, the steps agents use of it).
+fn turned_off_state(plugins_dir: &Path, name: &str, block: &malware_yank::TurnedOff) -> PluginState {
+    let dir = block.quarantined_to.clone().unwrap_or_else(|| plugins_dir.join(name));
+    let mut state = match LoadedManifest::from_dir(&dir) {
+        Ok(manifest) => state_from_manifest(&manifest, &BTreeSet::new()),
+        Err(_) => failed_state(&dir, String::new()),
+    };
+    name.clone_into(&mut state.name);
+    state.version.clone_from(&block.version);
+    state.turned_off = true;
+    state.load_error = Some(malware_yank::reason(&block.version));
+    state.needs_node = false;
+    state.templates = Vec::new();
+    state.ready_agents = Vec::new();
+    state.mcp_server = None;
+    state
 }
 
 /// The manifest command that means "the plugin runtime (Node)".

@@ -38,6 +38,7 @@ pub(crate) mod host;
 mod icons;
 mod install;
 mod job_match;
+pub(crate) mod malware_yank;
 pub(crate) mod marketplace;
 pub mod models;
 pub(crate) mod operations;
@@ -213,7 +214,9 @@ pub struct PluginService {
     /// reads only the static index.
     marketplace: Option<marketplace::MarketplaceSource>,
     /// The last verified marketplace head (fetched or saved): yanks, deprecations, versions.
-    marketplace_head: Mutex<Option<graphrt_plugin::marketplace::Head>>,
+    marketplace_head: Mutex<Option<graphrt_plugin::marketplace::VerifiedHead>>,
+    /// Woken when a head was remembered, so a yank in it is applied at once (see `malware_yank`).
+    head_changed: tokio::sync::Notify,
     /// Download counts per plugin from the marketplace (`/v1/stats`, unsigned display data).
     marketplace_downloads: Mutex<std::collections::HashMap<String, marketplace::DownloadCounts>>,
     /// The marketplace plugin search: cache, breaker and switch (see [`plugin_search`]).
@@ -296,6 +299,7 @@ impl PluginService {
             app_version: app_requirement::APP_VERSION.to_owned(),
             marketplace: None,
             marketplace_head: Mutex::new(None),
+            head_changed: tokio::sync::Notify::new(),
             marketplace_downloads: Mutex::new(std::collections::HashMap::new()),
             plugin_search: plugin_search::SearchState::new(&config.app_data_dir),
         };
@@ -459,7 +463,8 @@ impl PluginService {
             environments: Some(environments::offline_provider(&self.runtimes_dir)),
         };
         let snapshot = Arc::new(build_snapshot(&self.plugins_dir, &inputs));
-        for plugin in &snapshot.plugins {
+        // A plugin turned off as harmful is told once, by `malware_yank`, not as a load error.
+        for plugin in snapshot.plugins.iter().filter(|plugin| !plugin.turned_off) {
             if let Some(message) = &plugin.load_error {
                 log::warn!("plugin {} could not be loaded: {message}", plugin.name);
                 self.events.send(PluginEvent::LoadError { name: plugin.name.clone(), message: message.clone() });
@@ -733,6 +738,7 @@ impl PluginService {
                     tool_approvals: tool_approvals::tool_approvals(&plugin.tool_specs, auto_approved.get(&plugin.name)),
                     config,
                     load_error: plugin.load_error.clone(),
+                    turned_off_for_safety: plugin.turned_off,
                     warnings: plugin.warnings.clone(),
                     readme_url: record.readme_url,
                     icon_url: record.icon_url,
@@ -957,6 +963,8 @@ impl PluginService {
             self.send_progress(name, stage, None, message);
         }
         if result.is_ok() {
+            // A version that was yanked meanwhile is turned off before anything runs it.
+            self.enforce_yanks_locked(None);
             self.events.send(PluginEvent::PluginsChanged);
         }
         result
@@ -1082,7 +1090,12 @@ impl PluginService {
             self.snapshot().plugin(name).map(|plugin| plugin.permissions.env.clone()).unwrap_or_default();
         // An MCP preset's server is signed out (tokens revoked) while its record is still there.
         crate::mcp::plugin_servers::sign_out_plugin_server(&self.db, &self.credentials, name).await;
-        install::remove_plugin_dir(&self.plugins_dir, name)?;
+        // The folder of a plugin turned off as harmful may be in quarantine already.
+        let quarantined = !self.plugins_dir.join(name).exists() && malware_yank::is_turned_off(&self.plugins_dir, name);
+        if !quarantined {
+            install::remove_plugin_dir(&self.plugins_dir, name)?;
+        }
+        malware_yank::forget(&self.plugins_dir, name)?;
         for variable in requested_env {
             if let Err(error) = self.credentials.delete_plugin_config(name, &variable) {
                 log::warn!("could not delete the {variable} setting of plugin {name}: {error}");
@@ -1124,6 +1137,17 @@ impl PluginService {
                 Err(error) => log::warn!("could not remove plugin {name}: {error}"),
             }
         }
+        if remove_settings {
+            // A plugin in quarantine has no folder in the loop above, and its settings go too.
+            for plugin in snapshot.plugins.iter().filter(|plugin| plugin.turned_off) {
+                for variable in &plugin.permissions.env {
+                    if let Err(error) = self.credentials.delete_plugin_config(&plugin.name, variable) {
+                        log::warn!("could not delete the {variable} setting of plugin {}: {error}", plugin.name);
+                    }
+                }
+            }
+        }
+        removed_count += malware_yank::remove_all(&self.plugins_dir);
         if let Err(error) = std::fs::remove_dir_all(&self.plugin_data_dir) {
             if error.kind() != std::io::ErrorKind::NotFound {
                 log::warn!("could not remove the plugin data folder: {error}");
@@ -1274,7 +1298,12 @@ impl PluginService {
                 return Vec::new();
             }
         };
-        self.snapshot().plugins.iter().filter(|plugin| !local_names.contains(&plugin.name)).cloned().collect()
+        self.snapshot()
+            .plugins
+            .iter()
+            .filter(|plugin| !local_names.contains(&plugin.name) && !plugin.turned_off)
+            .cloned()
+            .collect()
     }
 
     fn require_installed(&self, name: &str) -> AppResult<()> {

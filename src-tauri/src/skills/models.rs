@@ -147,6 +147,8 @@ pub struct InstalledSkill {
     pub description: String,
     /// Off: no agent is offered this skill.
     pub enabled: bool,
+    /// The marketplace found harmful instructions in this version: the app turned it off.
+    pub turned_off_for_safety: bool,
     pub source: SkillSource,
     /// Whether it was written in the app, so its wording can be changed there.
     pub can_edit: bool,

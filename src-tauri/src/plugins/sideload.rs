@@ -386,6 +386,7 @@ impl PluginService {
         settings::save_install_record(&self.db, &name, Some(record))?;
         log::info!("installed plugin {name} {} from {}", manifest.manifest.version, path.trim());
         self.reload();
+        self.enforce_yanks_locked(None);
         self.events.send(PluginEvent::PluginsChanged);
         self.installed(&name)
     }

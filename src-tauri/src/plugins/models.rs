@@ -680,6 +680,8 @@ pub struct InstalledPlugin {
     pub tool_approvals: Vec<super::tool_approvals::PluginToolApproval>,
     pub config: Vec<PluginConfigStatus>,
     pub load_error: Option<String>,
+    /// The marketplace found harmful software in this version: the app turned it off.
+    pub turned_off_for_safety: bool,
     pub warnings: Vec<String>,
     pub readme_url: Option<String>,
     /// The catalog's icon link at install time (see [`PluginCatalogEntry::icon_url`]).
@@ -732,6 +734,18 @@ pub enum PluginEvent {
         message: String,
     },
     PluginsChanged,
+    /// The marketplace found harmful software in an installed plugin or skill; the app turned it off.
+    #[serde(rename_all = "camelCase")]
+    TurnedOffForSafety {
+        name: String,
+        display_name: String,
+    },
+    /// The marketplace took that back; it is on again.
+    #[serde(rename_all = "camelCase")]
+    TurnedOnAgain {
+        name: String,
+        display_name: String,
+    },
 }
 
 /// What the app remembers about an installed plugin beyond its manifest

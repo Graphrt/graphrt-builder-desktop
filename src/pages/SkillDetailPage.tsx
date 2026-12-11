@@ -225,7 +225,7 @@ export function SkillDetailPage() {
             )}
           </div>
           <label className="flex cursor-pointer items-center gap-2.5 text-[14px] font-medium text-ink">
-            <input type="checkbox" checked={skill.enabled} onChange={(event) => void toggleEnabled(event.target.checked)} className="size-4 shrink-0 accent-ink" />
+            <input type="checkbox" checked={skill.enabled} disabled={skill.turnedOffForSafety} onChange={(event) => void toggleEnabled(event.target.checked)} className="size-4 shrink-0 accent-ink" />
             {t.detail.enabledLabel(skill.displayName)}
           </label>
           <span className="pl-[26px] text-[12px] text-muted">{t.detail.enabledHint}</span>
@@ -236,6 +236,7 @@ export function SkillDetailPage() {
           )}
         </Card>
         <SectionCard heading={t.detail.agentsHeading}>
+          {skill.turnedOffForSafety && <p role="alert" className="m-0 text-[13px] text-danger">{t.detail.turnedOffForSafety(skill.displayName)}</p>}
           {!skill.enabled && <p className="m-0 text-[13px] text-amber-strong">{t.agents.skillIsOff}</p>}
           <AgentSkillPicker skillName={skill.name} />
         </SectionCard>

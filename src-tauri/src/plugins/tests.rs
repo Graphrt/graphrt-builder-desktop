@@ -24,6 +24,7 @@ mod auto_update;
 mod catalog_plugins;
 mod catalog_signature;
 mod catalog_v2;
+mod malware_yank;
 pub(crate) mod marketplace;
 mod mcp_presets;
 mod permissions;

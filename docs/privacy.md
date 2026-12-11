@@ -40,6 +40,13 @@ against the plugins on this computer and the saved catalog, which finds fewer pl
 copes less well with everyday Indonesian. It does the same when the service cannot be
 reached.
 
+## The check for harmful plugins
+
+When plugins or skills are installed, the app asks `plugins.graphrt.com` for its signed
+list of releases at start and every 6 hours while it is open, to turn off a version that
+was found to contain harmful software. The request carries nothing about you or your
+plugins; the check against what is installed happens on your computer.
+
 ## Crash reports are local
 
 When Graphrt crashes (a backend panic) or a screen hits an error it cannot handle, a

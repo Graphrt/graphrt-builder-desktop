@@ -15,6 +15,17 @@ import type { PluginListItem } from './pluginDisplay'
  */
 export function PluginMarketplaceNotice({ item }: { item: PluginListItem }) {
   const t = messages().plugins
+  if (item.installed?.turnedOffForSafety) {
+    return (
+      <div role="alert" className="flex gap-3 rounded-[14px] border border-danger-line bg-danger-tint px-4 py-3">
+        <Icon name="alert" size={16} className="mt-px shrink-0 text-danger" />
+        <div className="flex min-w-0 flex-col gap-0.5 text-[13px] leading-normal text-danger">
+          <b className="font-semibold">{t.turnedOffTitle(item.installed.displayName)}</b>
+          <span>{t.turnedOffBody(item.installed.version)}</span>
+        </div>
+      </div>
+    )
+  }
   const withdrawn = item.installed && item.installedVersionYanked ? item.installedVersionYanked : null
   if (!withdrawn && !item.deprecated) return null
   return (
@@ -41,6 +52,8 @@ export function PluginMarketplaceNotice({ item }: { item: PluginListItem }) {
 /** The small badge a plugin card shows for a withdrawn installed version or a deprecated plugin. */
 export function pluginMarketplaceBadge(item: PluginListItem): string | null {
   const t = messages().plugins
+  // The status badge already says why a plugin was turned off.
+  if (item.installed?.turnedOffForSafety) return null
   if (item.installed && item.installedVersionYanked) return t.withdrawnBadge
   if (item.deprecated) return t.deprecatedBadge
   return null
