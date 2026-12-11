@@ -5,6 +5,10 @@ fn aurora() -> DeckFacts {
     super::super::file_structure::deck_facts_of(&path).unwrap()
 }
 
+fn lines() -> Vec<String> {
+    ["Topic", "Open rate", "CTR", "Conversion"].map(String::from).to_vec()
+}
+
 fn files() -> Vec<ExampleFileInfo> {
     vec![
         ExampleFileInfo {
@@ -101,14 +105,14 @@ fn the_sheet_of_the_campaigns_is_not_a_summary_sheet_that_counts_them() {
             ..ExampleFileInfo::default()
         },
     );
-    let (file, sheet, columns) = campaign_sheet(&files).unwrap();
+    let (file, sheet, columns) = campaign_sheet(&files, &lines()).unwrap();
     assert_eq!((file, sheet), ("template-detail-report.xlsx", "campaign_detail"));
     assert!(columns.contains(&"Total Recipients") && !columns.contains(&"Name"));
     let asked = question("graph:\n  nodes: []\n", &files, Language::English).unwrap();
     assert!(asked.contains("the sheet `campaign_detail`") && !asked.contains("summary not welcom"), "{asked}");
     // A workbook with only the summary sheet is not a sheet of campaigns: `Total Campaign` names nothing.
     files.remove(2);
-    assert!(campaign_sheet(&files).is_none(), "{:?}", campaign_sheet(&files));
+    assert!(campaign_sheet(&files, &lines()).is_none(), "{:?}", campaign_sheet(&files, &lines()));
 }
 
 /// Round 30: the campaigns of Indonesia have no code in their name and the query left the market out.
@@ -127,4 +131,40 @@ fn a_market_of_the_deck_with_no_campaign_entry_is_sent_back_by_the_trial() {
     assert_eq!(coverage_problem(&outputs(&["ID", "PH", "MY", "SG", "VN"]), &files), None);
     assert_eq!(coverage_problem(&outputs(&[]), &files), None, "an empty report is said by its own checks");
     assert_eq!(coverage_problem(&std::collections::HashMap::new(), &files), None);
+}
+
+/// Round 33: the question offered `Segment Summary Collab` of the campaign workbook (a `Campaign` column and seven columns
+/// of opens, clicks and transactions) and not `campaign_detail`, whose `Open Rate` and `CTR` are lines of the slides. The
+/// person's answer then named columns of neither, and the builder left the campaign slides as last month's.
+#[test]
+fn the_sheet_with_the_lines_of_the_slides_is_offered_before_one_with_more_figures() {
+    let mut files = files();
+    files.push(ExampleFileInfo {
+        name: "monthly-segment-campaign.xlsx".into(),
+        sheet_columns: vec![crate::agent_builder::file_structure::SheetColumns {
+            sheet: "Segment Summary Collab".into(),
+            columns: [
+                "Campaign",
+                "DF Segment",
+                "Segment",
+                "Unique Recipient",
+                "Unique Open",
+                "Unique Click",
+                "TRX Delivery",
+                "TRX Delivery Only",
+                "TRX Open Only",
+                "TRX Click Only",
+                "New Customers",
+                "Existing Customers",
+            ]
+            .map(String::from)
+            .to_vec(),
+        }],
+        ..ExampleFileInfo::default()
+    });
+    let (_, sheet, _) = campaign_sheet(&files, &lines()).unwrap();
+    assert_eq!(sheet, "campaign_detail");
+    // Without lines to go by, the sheet with the most figures of a campaign is still the one.
+    let (_, sheet, _) = campaign_sheet(&files, &[]).unwrap();
+    assert_eq!(sheet, "Segment Summary Collab");
 }

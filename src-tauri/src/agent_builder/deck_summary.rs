@@ -225,12 +225,26 @@ fn ask_narrative(step: &mut Json, slide: &SummarySlide, language: Language) -> b
         }
     }
     let Some(messages) = step.get_mut("prompt_template").and_then(Json::as_array_mut) else { return changed };
+    let example =
+        slide.lines.iter().take(2).map(|line| format!("`{}`", without_figures(line))).collect::<Vec<_>>().join(" and ");
+    // A paragraph an earlier build wrote showed last month's lines with their figures, and round 33's narrative copied
+    // them onto the slide. It gets the lines without them.
+    let shown_before = slide.lines.iter().take(2).map(|line| format!("`{line}`")).collect::<Vec<_>>().join(" and ");
+    for message in messages.iter_mut() {
+        let Some(text) = message.get("text").and_then(Json::as_str) else { continue };
+        if (text.contains(MARK) || text.contains(MARK_ID)) && text.contains(&shown_before) && shown_before != example {
+            let wording = wording(language);
+            let note = wording.split("{example}").nth(1).and_then(|rest| rest.split(". ").next()).unwrap_or_default();
+            let mended = text.replace(&shown_before, &format!("{example}{note}"));
+            message["text"] = json!(mended);
+            changed = true;
+        }
+    }
     if messages.iter().any(|message| {
         message.get("text").and_then(Json::as_str).is_some_and(|text| text.contains(MARK) || text.contains(MARK_ID))
     }) {
         return changed;
     }
-    let example = slide.lines.iter().take(2).map(|line| format!("`{line}`")).collect::<Vec<_>>().join(" and ");
     let closing = slide.closing.as_deref().map(|text| format!("`{text}`")).unwrap_or_default();
     let paragraph = wording(language).replace("{example}", &example).replace("{closing}", &closing);
     let target = messages.iter_mut().rev().find(|message| message.get("role").and_then(Json::as_str) == Some("user"));
@@ -242,6 +256,16 @@ fn ask_narrative(step: &mut Json, slide: &SummarySlide, language: Language) -> b
         None => messages.push(json!({ "role": "user", "text": paragraph })),
     }
     true
+}
+
+/// `line` with each figure as `N`: the example shows the words and the order of a line, not last month's figures, which a
+/// model copies (round 33's Summary slide kept September's figures although the facts had October's).
+fn without_figures(line: &str) -> String {
+    static FIGURE: std::sync::OnceLock<Option<Regex>> = std::sync::OnceLock::new();
+    match FIGURE.get_or_init(|| Regex::new(r"\d(?:[\d.,]*\d)?").ok()) {
+        Some(figure) => figure.replace_all(line, "N").into_owned(),
+        None => line.to_owned(),
+    }
 }
 
 #[cfg(test)]

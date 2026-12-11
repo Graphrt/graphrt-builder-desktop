@@ -27,6 +27,7 @@ pub(crate) mod scope;
 #[cfg(test)]
 mod tests;
 pub(crate) mod tools;
+pub(crate) mod waiting;
 
 use std::future::Future;
 use std::sync::Arc;
@@ -174,16 +175,16 @@ async fn judged(setup: &Setup<'_>, items: &[&Item], title: &str, evidence: &str)
 async fn check_document(setup: &Setup<'_>, checklist: &Checklist) -> Checked {
     let flow_yaml = match setup.db.get_agent(setup.agent_id) {
         Ok(agent) => agent.flow_yaml,
-        Err(error) => return Checked { verdicts: Vec::new(), not_checked: Some(error.to_string()), version: 0 },
+        Err(error) => {
+            return Checked { not_checked: Some(error.to_string()), ..Checked::default() };
+        }
     };
     let document_only = checklist.for_document_only();
     let items: Vec<&Item> = document_only.items.iter().collect();
-    let steps = evidence::cut(&flow_yaml, setup.config.evidence_chars * 2);
-    Checked {
-        verdicts: judged(setup, &items, "The agent's steps (workflow document)", &steps).await,
-        not_checked: None,
-        version: 0,
-    }
+    let steps = evidence::cut(&flow_yaml, setup.config.evidence_chars);
+    let verdicts = judged(setup, &items, "The agent's steps (workflow document)", &steps).await;
+    let (verdicts, waiting) = waiting::hold(verdicts, &waiting::pending_slides(&flow_yaml, setup.files));
+    Checked { verdicts, not_checked: None, version: 0, waiting }
 }
 
 /// The verdicts of what a run made: the app's checks first, the judge for the rest.
@@ -281,7 +282,7 @@ where
             let (flow_yaml, version) = match setup.db.get_agent(setup.agent_id) {
                 Ok(agent) => (agent.flow_yaml, agent.current_version),
                 Err(error) => {
-                    return Checked { verdicts: Vec::new(), not_checked: Some(error.to_string()), version: 0 };
+                    return Checked { not_checked: Some(error.to_string()), ..Checked::default() };
                 }
             };
             if !setup.with_example_files {
@@ -289,6 +290,8 @@ where
                 return Checked { version, ..check_document(setup, checklist_ref).await };
             }
             tool_log_ref.used(&tools::CHECK_ROUND);
+            // The slides the app asks the person about in this version: what fails on them waits for the answer.
+            let pending = waiting::pending_slides(&flow_yaml, setup.files);
             let outcome = run(flow_yaml).await;
             for tokens in &outcome.tokens {
                 setup.meter.add(&setup.config.run_model, *tokens);
@@ -311,10 +314,11 @@ where
                 return Checked { version, ..check_document(setup, checklist_ref).await };
             }
             let verdicts = check_run(setup, checklist_ref, &outcome, item_scopes_ref).await;
+            let (verdicts, waiting) = waiting::hold(verdicts, &pending);
             if let Ok(mut output) = last_output_ref.lock() {
                 *output = Some(outcome.evidence);
             }
-            Checked { verdicts, not_checked: None, version }
+            Checked { verdicts, not_checked: None, version, waiting }
         }
     };
     // A round (a fix and the check after it) is estimated at what the last one cost; before one was measured, at the
@@ -360,7 +364,8 @@ where
     let latest = setup.db.get_agent(setup.agent_id)?;
     super::history::record_note(setup.db, &latest, &summary);
     progress(setup.on_progress, BuildStage::Done, &first_line(&summary));
-    Ok(Some(BriefCheckResult { passed: outcome.stop == Stop::Passed, summary, tools: tool_log.names() }))
+    let passed = outcome.stop == Stop::Passed && outcome.waiting.is_empty();
+    Ok(Some(BriefCheckResult { passed, summary, tools: tool_log.names() }))
 }
 
 fn first_line(text: &str) -> String {
@@ -379,6 +384,16 @@ pub(crate) fn rupiah(amount: f64) -> String {
         grouped.push(digit);
     }
     format!("Rp {grouped}")
+}
+
+/// `waits for your answer about slides 4, 7`.
+fn waiting_words(slides: &[usize], indonesian: bool) -> String {
+    let numbers = slides.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
+    if indonesian {
+        format!("slide {numbers} menunggu jawaban Anda")
+    } else {
+        format!("slides {numbers} wait for your answer")
+    }
 }
 
 /// What the chat says after the check, in the person's language.
@@ -404,12 +419,28 @@ fn closing_words(
         format!("Check against your request: {passed} of {} items met.", judged.len())
     }];
     for (item, verdict) in &judged {
-        lines.push(match verdict {
-            Some(verdict) if verdict.pass => format!("✓ {}", item.text),
-            Some(verdict) if verdict.reason.trim().is_empty() => format!("✗ {}", item.text),
-            Some(verdict) => format!("✗ {} ({})", item.text, verdict.reason.trim()),
-            None if id => format!("? {} (belum bisa dicek)", item.text),
-            None => format!("? {} (could not be checked)", item.text),
+        let waits = outcome.waiting.iter().find(|waiting| waiting.id == item.id);
+        lines.push(match (verdict, waits) {
+            (None, Some(waits)) => format!("… {} ({})", item.text, waiting_words(&waits.slides, id)),
+            (Some(verdict), Some(waits)) if !verdict.pass => {
+                format!("✗ {} ({}; {})", item.text, verdict.reason.trim(), waiting_words(&waits.slides, id))
+            }
+            (verdict, _) => match verdict {
+                Some(verdict) if verdict.pass => format!("✓ {}", item.text),
+                Some(verdict) if verdict.reason.trim().is_empty() => format!("✗ {}", item.text),
+                Some(verdict) => format!("✗ {} ({})", item.text, verdict.reason.trim()),
+                None if id => format!("? {} (belum bisa dicek)", item.text),
+                None => format!("? {} (could not be checked)", item.text),
+            },
+        });
+    }
+    if !outcome.waiting.is_empty() {
+        lines.push(if id {
+            "Butir bertanda … menunggu jawaban Anda atas pertanyaan di chat: slide itu diisi setelah Anda menjawab."
+                .to_owned()
+        } else {
+            "The items marked … wait for your answer to the question in the chat: those slides are filled once you answer."
+                .to_owned()
         });
     }
     if let Some(note) = run_note {

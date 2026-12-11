@@ -382,7 +382,7 @@ fn changes() -> FixOutcome {
 }
 
 fn checked(verdicts: Vec<Verdict>) -> Checked {
-    Checked { verdicts, not_checked: None, version: 0 }
+    Checked { verdicts, ..Checked::default() }
 }
 
 /// Round 30 p1: the same problem six times. Now: one fix, the same item fails again, stop.
@@ -411,7 +411,7 @@ async fn a_fix_that_makes_it_worse_goes_back_to_the_version_before() {
     assert_eq!(outcome.restore, Some(1));
     assert_eq!(outcome.verdicts, first.verdicts, "the verdicts are those of the version kept");
     // A fix after which the agent no longer runs is worse too.
-    let broken = Checked { verdicts: Vec::new(), not_checked: Some("a plugin is missing".into()), version: 0 };
+    let broken = Checked { not_checked: Some("a plugin is missing".into()), ..Checked::default() };
     let (outcome, _) = scripted(&items, vec![first, broken], vec![], changes()).await;
     assert_eq!((outcome.stop, outcome.restore), (Stop::Worse, Some(1)));
 }
@@ -475,7 +475,7 @@ async fn the_gate_the_builder_and_the_limits_stop_the_rounds() {
     )
     .await;
     assert_eq!((outcome.stop, outcome.fixes.len()), (Stop::OutOfRepairs, 2));
-    let not_checked = Checked { verdicts: Vec::new(), not_checked: Some("no key".into()), version: 0 };
+    let not_checked = Checked { not_checked: Some("no key".into()), ..Checked::default() };
     let (outcome, _) = scripted(&items, vec![not_checked], vec![], changes()).await;
     assert_eq!(outcome.stop, Stop::NotChecked("no key".into()));
 }
@@ -1229,4 +1229,137 @@ fn the_one_brand_item_is_for_an_agent_of_one_brand() {
         std::slice::from_ref(&brands),
         &scopes
     ));
+}
+
+/// Round 33's p2 (defect M): a text result of about 10,700 characters and 19 slides. The judge read the first 12,000
+/// characters, the cut fell on slide 3, and it failed "the concept table and the uplift comparison of each country"
+/// because it saw them for Indonesia only. Every slide is in what it reads now, with its tables, and a part that does
+/// not fit whole is marked.
+#[tokio::test]
+async fn the_judge_sees_every_slide_of_round_33_and_a_cut_part_is_marked() {
+    let end: serde_json::Value = serde_json::from_str(include_str!("fixtures/round33-p2-end.json")).unwrap();
+    let mut made = Evidence::read(&[("end".to_owned(), end)], &[]).await;
+    made.decks.push(("crm-report-2026-10.pptx".into(), round31_deck(include_str!("fixtures/round33-p2-deck.json"))));
+    made.files.push("crm-report-2026-10.pptx".into());
+    let limit = config::config().evidence_chars;
+    let judged = made.for_judge(limit);
+    assert!(judged.chars().count() <= limit + 200, "{} of {limit}", judged.chars().count());
+    for slide in 1..=19 {
+        assert!(judged.contains(&format!("crm-report-2026-10.pptx, slide {slide} ")), "slide {slide} is shown");
+    }
+    for code in ["ID", "PH", "MY", "SG", "VN"] {
+        let contributions = judged
+            .split("\n## ")
+            .find(|part| part.contains(&format!("Aurora Run {code}: CRM Contributions")) && part.contains("Uplift"))
+            .unwrap_or_else(|| panic!("the contribution slide of {code} with its uplift table: {judged}"));
+        assert!(contributions.contains("Concept") && !contributions.contains(evidence::CUT_MARK), "{contributions}");
+    }
+    // At the old 12,000 the long text result is the one cut, not the slides, and it says so.
+    let tight = made.for_judge(12_000);
+    assert!(tight.contains("crm-report-2026-10.pptx, slide 19 "), "{tight}");
+    let result = tight.split("\n## ").next().unwrap();
+    assert!(result.contains(evidence::CUT_MARK) && result.contains("more characters]"), "{result}");
+    assert!(
+        config::config().judge_prompt.contains("[cut: N more characters]"),
+        "the judge is told what the mark means"
+    );
+}
+
+#[test]
+fn a_fair_share_keeps_short_parts_whole_and_cuts_long_ones_at_a_line() {
+    let parts = vec![
+        ("## a".to_owned(), "short".to_owned()),
+        ("## b".to_owned(), (0..200).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n")),
+        ("## c".to_owned(), "x".repeat(50)),
+    ];
+    let shared = evidence::share_out(&parts, 1_200);
+    assert!(shared.contains("## a\nshort") && shared.contains(&"x".repeat(50)), "{shared}");
+    let long = shared.split("## b\n").nth(1).unwrap().split("\n\n## c").next().unwrap();
+    assert!(long.ends_with("more characters]"), "{long}");
+    let kept = long.rsplit_once(" [cut:").unwrap().0;
+    assert!(kept.lines().last().unwrap().starts_with("line "), "cut at the end of a line: {kept}");
+    assert!(shared.chars().count() <= 1_200, "{}", shared.chars().count());
+}
+
+/// Round 33's p2: the app asked which figure orders the campaigns (slides 4, 7, 10, 13, 16) and the check sent the
+/// builder twice to fix those slides, which it could not do without the answer. They wait now; the Summary slide 18,
+/// which the app does not ask about, is still a failure to fix.
+#[test]
+fn what_the_app_still_asks_about_waits_for_the_answer() {
+    let flow = include_str!("fixtures/round33-p2-flow-t1.yaml");
+    let pending = super::waiting::pending_slides(flow, &round31_files());
+    for slide in [4, 7, 10, 13, 16] {
+        assert!(pending.contains(&slide), "campaign slide {slide} is asked about: {pending:?}");
+    }
+    assert!(!pending.contains(&18), "the Summary slide has the app's rule: {pending:?}");
+    let verdicts = vec![
+        Verdict {
+            id: "app_fresh_figures".into(),
+            pass: false,
+            reason: "slides 4, 7, 10, 13, 16, 18 still show last period's figures".into(),
+        },
+        Verdict { id: "c9".into(), pass: false, reason: "Slides 4 and 7 show no campaign topic".into() },
+        Verdict { id: "c1".into(), pass: true, reason: String::new() },
+        Verdict { id: "c7".into(), pass: false, reason: "no uplift table".into() },
+    ];
+    let (kept, waiting) = super::waiting::hold(verdicts, &pending);
+    assert_eq!(kept.len(), 3, "{kept:?}");
+    assert_eq!(kept[0].reason, "slide 18 still show last period's figures");
+    assert_eq!(kept[2].reason, "no uplift table", "a reason without slides is as it was");
+    assert_eq!(waiting.len(), 2);
+    assert_eq!(waiting[0].slides, [4, 7, 10, 13, 16]);
+    assert_eq!((waiting[1].id.as_str(), waiting[1].slides.as_slice()), ("c9", [4, 7].as_slice()));
+    // Once the step that answers the question is there, nothing waits.
+    let answered =
+        flow.replacen("graph:\n  nodes:\n", "graph:\n  nodes:\n  - id: campaign_slides\n    type: duckdb.query\n", 1);
+    assert_ne!(answered, flow);
+    let pending = super::waiting::pending_slides(&answered, &round31_files());
+    assert!(!pending.contains(&4), "{pending:?}");
+}
+
+/// An item that only waits is not a failure the rounds fix: no fix is asked for, and the chat says it waits.
+#[tokio::test]
+async fn an_item_that_waits_sends_no_fix_and_the_chat_says_so() {
+    let items =
+        vec![Item { id: "app_fresh_figures".into(), text: "fresh".into(), required: true, check: Check::Judge }];
+    let fixes = Arc::new(Mutex::new(0));
+    let fixes_ref = fixes.clone();
+    let outcome = rounds::run(
+        &items,
+        2,
+        || async {
+            Checked {
+                waiting: vec![super::waiting::Waiting { id: "app_fresh_figures".into(), slides: vec![4, 7] }],
+                ..Checked::default()
+            }
+        },
+        || async { None },
+        move |_| {
+            *fixes_ref.lock().unwrap() += 1;
+            async { FixOutcome::NoChange }
+        },
+    )
+    .await;
+    assert_eq!(outcome.stop, Stop::Passed);
+    assert_eq!(*fixes.lock().unwrap(), 0, "nothing is sent to the builder");
+    let checklist = Checklist { items };
+    let words = super::closing_words(
+        &checklist,
+        &outcome,
+        None,
+        None,
+        &Meter::for_build(true),
+        crate::agent_builder::language::Language::English,
+    );
+    assert!(words.contains("… fresh (slides 4, 7 wait for your answer)"), "{words}");
+    assert!(words.contains("wait for your answer to the question in the chat"), "{words}");
+}
+
+#[test]
+fn a_short_look_shows_the_parts_in_order_and_cuts_once() {
+    let parts: Vec<(String, String)> = (1..=20).map(|n| (format!("## slide {n}"), "word ".repeat(60))).collect();
+    let shown = evidence::share_out(&parts, 2_500);
+    assert!(shown.starts_with("## slide 1\nword word"), "{shown}");
+    assert_eq!(shown.matches(evidence::CUT_MARK).count(), 1, "{shown}");
+    assert!(shown.chars().count() <= 2_600, "{}", shown.chars().count());
 }

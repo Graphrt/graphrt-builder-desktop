@@ -164,8 +164,11 @@ fn name_column(columns: &[String]) -> Option<(u8, &String)> {
 /// The sheet of the example workbooks that lists campaigns: one with a column that names the campaign and at least two
 /// more columns, and the most columns of what a campaign sends and gets. Its columns, but the name's, are what the
 /// person picks from. Round 30's question sent the person to the summary sheet of the CRM workbook, whose `Total
-/// Campaign` counts campaigns, and not to the sheet of the campaigns.
-fn campaign_sheet(files: &[ExampleFileInfo]) -> Option<(&str, &str, Vec<&str>)> {
+/// Campaign` counts campaigns, and not to the sheet of the campaigns. The sheet with the most columns named as the lines of
+/// the slides (`lines`: `Open rate`, `CTR`) comes first: round 33's question offered the segment sheet of a campaign
+/// workbook (seven columns of opens, clicks and transactions, none a line of the slide) over `campaign_detail` with `Open
+/// Rate`, `CTR` and `Subject`, and the person's answer named columns the builder could not find.
+fn campaign_sheet<'a>(files: &'a [ExampleFileInfo], lines: &[String]) -> Option<(&'a str, &'a str, Vec<&'a str>)> {
     files
         .iter()
         .flat_map(|file| file.sheet_columns.iter().map(move |sheet| (file, sheet)))
@@ -181,7 +184,11 @@ fn campaign_sheet(files: &[ExampleFileInfo]) -> Option<(&str, &str, Vec<&str>)> 
                 .iter()
                 .filter(|column| CAMPAIGN_FIGURES.iter().any(|word| column.to_lowercase().contains(word)))
                 .count();
-            (others.len() >= 2).then_some(((sure, figures), (file.name.as_str(), sheet.sheet.as_str(), others)))
+            let named = lines
+                .iter()
+                .filter(|line| others.iter().any(|column| column.trim().eq_ignore_ascii_case(line.trim())))
+                .count();
+            (others.len() >= 2).then_some(((named, sure, figures), (file.name.as_str(), sheet.sheet.as_str(), others)))
         })
         .max_by_key(|(rank, _)| *rank)
         .map(|(_, found)| found)
@@ -242,6 +249,15 @@ pub(super) fn slide_numbers(files: &[ExampleFileInfo]) -> Vec<usize> {
     deck_slides(files).map(|(_, slides)| slides.numbers).unwrap_or_default()
 }
 
+/// The campaign slides the person is still asked about: all of them until the draft has the step that answers the
+/// question ([`question`]), none after.
+pub(super) fn pending_slides(flow_yaml: &str, files: &[ExampleFileInfo]) -> Vec<usize> {
+    if has_step(flow_yaml) {
+        return Vec::new();
+    }
+    slide_numbers(files)
+}
+
 /// The question about the best and the worst campaign, until the draft has the step that answers it; `None` when the
 /// deck has no such slides or the draft has the step.
 pub(super) fn question(flow_yaml: &str, files: &[ExampleFileInfo], language: Language) -> Option<String> {
@@ -250,7 +266,7 @@ pub(super) fn question(flow_yaml: &str, files: &[ExampleFileInfo], language: Lan
     }
     let (deck, slides) = deck_slides(files)?;
     let numbers = slides.numbers.iter().take(6).map(usize::to_string).collect::<Vec<_>>().join(", ");
-    let (file, sheet, columns) = campaign_sheet(files)
+    let (file, sheet, columns) = campaign_sheet(files, &slides.lines)
         .map_or((None, None, Vec::new()), |(file, sheet, columns)| (Some(file), Some(sheet), columns));
     let choices = columns.iter().take(12).map(|column| format!("`{column}`")).collect::<Vec<_>>().join(", ");
     let lines = slides.lines.iter().map(|line| format!("`{line}`")).collect::<Vec<_>>().join(", ");
