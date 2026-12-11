@@ -119,6 +119,43 @@ pub(super) fn file_of_input<'a>(
     best_file(input_words, files)
 }
 
+/// The example file of each file input, by name and kind ([`best_file`]), in the order of `inputs`: an input no file fits
+/// alone gets the files left over, in the order they were attached. Item 374's round 2: the trial of the check against
+/// the request gave its files to the inputs in the order they were attached (`template-detail-report.xlsx` first), the
+/// agent's inputs were in another order (transactions, SKU, segments, detail report, deck), and `detail_file` got the
+/// Parquet file: the run failed on a fault the person's run never has.
+pub(super) fn paths_for_inputs(flow_yaml: &str, inputs: &[String], paths: &[String]) -> Vec<(String, String)> {
+    let nodes: Vec<Json> = serde_saphyr::from_str::<Json>(flow_yaml)
+        .ok()
+        .and_then(|document| document.pointer("/graph/nodes").and_then(Json::as_array).cloned())
+        .unwrap_or_default();
+    let file_name = |path: &String| {
+        std::path::Path::new(path.trim())
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let files: Vec<ExampleFileInfo> =
+        paths.iter().map(|path| ExampleFileInfo { name: file_name(path), ..ExampleFileInfo::default() }).collect();
+    let mut taken = vec![false; paths.len()];
+    let mut given: Vec<Option<usize>> = inputs
+        .iter()
+        .map(|input| {
+            let file = file_of_input(&nodes, input, &files)?;
+            let at = files.iter().position(|candidate| candidate.name == file.name)?;
+            (!taken[at]).then(|| {
+                taken[at] = true;
+                at
+            })
+        })
+        .collect();
+    let mut left = (0..paths.len()).filter(|at| !taken[*at]);
+    for slot in given.iter_mut().filter(|slot| slot.is_none()) {
+        *slot = left.next();
+    }
+    inputs.iter().zip(given).filter_map(|(input, at)| Some((input.clone(), paths.get(at?)?.clone()))).collect()
+}
+
 /// The start input that stands for `file`; `None` when none or several do.
 fn input_of_file(nodes: &[Json], files: &[ExampleFileInfo], file: &ExampleFileInfo) -> Option<String> {
     let mut matching = file_inputs(nodes)
@@ -185,6 +222,39 @@ pub(super) fn mend_sheet_inputs(flow_yaml: String, files: &[ExampleFileInfo]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Item 374's round 2 (economy): the agent's file inputs and the files in the order the person attached them.
+    #[test]
+    fn each_file_input_gets_its_own_file_whatever_the_order_they_were_attached_in() {
+        let flow = include_str!("brief_check/fixtures/item374-r2-economy-flow-t1.yaml");
+        let attached: Vec<String> = [
+            "template-detail-report.xlsx",
+            "monthly-segment-campaign.xlsx",
+            "raw-transactions.csv",
+            "sku-2026-10.parquet",
+            "aurora-mbr-2026-09.pptx",
+        ]
+        .iter()
+        .map(|name| format!("/data/{name}"))
+        .collect();
+        let inputs: Vec<String> = ["transactions_file", "sku_file", "segment_file", "detail_file", "last_deck"]
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
+        let given = paths_for_inputs(flow, &inputs, &attached);
+        let of = |input: &str| given.iter().find(|(name, _)| name == input).map(|(_, path)| path.as_str()).unwrap();
+        assert_eq!(of("transactions_file"), "/data/raw-transactions.csv");
+        assert_eq!(of("sku_file"), "/data/sku-2026-10.parquet");
+        assert_eq!(of("segment_file"), "/data/monthly-segment-campaign.xlsx");
+        assert_eq!(of("detail_file"), "/data/template-detail-report.xlsx");
+        assert_eq!(of("last_deck"), "/data/aurora-mbr-2026-09.pptx");
+        // An input no file fits alone gets the file left over, as before.
+        let unknown = vec!["upload".to_owned()];
+        assert_eq!(
+            paths_for_inputs("graph: {}", &unknown, &attached[..1]),
+            [("upload".to_owned(), attached[0].clone())]
+        );
+    }
 
     fn book(name: &str, sheets: &[&str]) -> ExampleFileInfo {
         ExampleFileInfo {

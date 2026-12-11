@@ -578,7 +578,7 @@ async fn round_30_p2_is_caught_fixed_and_told_with_its_cost() {
             "check_brief"
         ]
     );
-    assert!(result.summary.starts_with("Check against your request: 12 of 12 items met."), "{}", result.summary);
+    assert!(result.summary.starts_with("Check against your request: 13 of 13 items met."), "{}", result.summary);
     assert!(result.summary.contains("Build cost: about Rp ") && result.summary.contains("(limit Rp 75.000)"));
     // The checklist call saw the request and the structure, the judge the masked deck, never a cell.
     let asked = cheap.requests();
@@ -764,14 +764,15 @@ fn the_cut_checklist_of_round_31_p1_keeps_its_whole_item() {
             "app_no_leak",
             "app_fresh_figures",
             "app_money_format",
+            "app_rate_format",
             "app_money_currency",
             "app_one_scope",
             "app_own_paragraphs",
             "c1"
         ]
     );
-    assert_eq!(parsed.items[7].text, "Total Email + WA sama dengan total CRM, dan hasil pengecekannya tercatat");
-    assert!(parsed.items[7].required);
+    assert_eq!(parsed.items[8].text, "Total Email + WA sama dengan total CRM, dan hasil pengecekannya tercatat");
+    assert!(parsed.items[8].required);
 }
 
 // ---- Round 31: the decks the agents of p1 and p2 made, read by the app's own checks (no model) ----
@@ -849,8 +850,13 @@ fn the_check_catches_what_round_31_p2_put_in_its_deck() {
     assert!(leak.reason.contains("raw data of a step (JSON) on slide 18"), "{}", leak.reason);
     let stale = verdict_of(&verdicts, "app_fresh_figures");
     assert!(!stale.pass);
-    // The campaign slides only: the contribution and the Summary slides hold October's figures.
-    assert_eq!(stale.reason, "slides 4, 7, 10, 13, 16 still show last period's figures");
+    // The campaign slides, and (item 374, Q1) the "New Vs Existing" table of each contribution slide, which kept
+    // September's customers under October's concept table: the slides' figures as a whole had changed.
+    assert_eq!(
+        stale.reason,
+        "slides 4, 7, 10, 13, 16 still show last period's figures; the tables of slides 2, 5, 8, 11, 14 still show last \
+         period's figures"
+    );
     assert!(verdict_of(&verdicts, "app_own_paragraphs").pass, "every country has its own paragraph in p2");
     assert!(verdict_of(&verdicts, "c5").pass, "the tables split the channels (row Email, row WA)");
     // Outside the leaked JSON no slide text names the channels: the narrative's paragraph about them is lost.
@@ -904,9 +910,14 @@ fn a_deck_with_new_figures_and_own_paragraphs_passes() {
             *text = text.replace("202609", "202610");
         }
         for table in &mut slide.tables {
+            // Round 31's deck kept September's "New Vs Existing" table (item 374, Q1): this month's has other counts.
+            let new_vs_existing = table.cells.iter().any(|row| row.iter().any(|cell| cell == "New Purchases"));
             for row in &mut table.cells {
                 for cell in row {
                     *cell = cell.replace("202609", "202610");
+                    if new_vs_existing && cell.chars().next().is_some_and(|first| first.is_ascii_digit()) {
+                        cell.push('1');
+                    }
                 }
             }
         }

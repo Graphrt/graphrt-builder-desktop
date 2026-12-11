@@ -83,6 +83,7 @@ pub(crate) fn check(
         Check::DistinctEntries => distinct_entries(id, result, known.files),
         Check::OneScope { .. } => one_scope(id, result, known.item_scopes),
         Check::MoneyFormat => money_format(id, result, config),
+        Check::RateFormat => rate_format(id, result, config),
         Check::MoneyScale => money_scale(id, result, known.money_ceilings, config),
         Check::OutputFile { extension } => {
             let wanted = extension.trim().trim_start_matches('.').to_lowercase();
@@ -314,6 +315,21 @@ fn deck_refreshed(id: &str, result: &Evidence, files: &[ExampleFileInfo]) -> Opt
                 .then(|| before.number.to_string())
         })
         .collect();
+    // A table the agent left as the template had it: item 374's round 2 wrote October's paragraph above September's
+    // concept table, and the slide's figures as a whole were no longer the template's (Q1).
+    let tables: Vec<String> = template
+        .slides
+        .iter()
+        .filter(|before| !stale.contains(&before.number.to_string()))
+        .filter_map(|before| {
+            let after = made.slides.iter().find(|slide| slide.number == before.number)?;
+            let kept = before.tables.iter().zip(&after.tables).any(|(old, new)| {
+                let figures = figures_of(&table_text(old));
+                !figures.is_empty() && figures == figures_of(&table_text(new))
+            });
+            kept.then(|| before.number.to_string())
+        })
+        .collect();
     let mut periods: Vec<(usize, String)> = Vec::new();
     for before in &template.slides {
         let Some(after) = made.slides.iter().find(|slide| slide.number == before.number) else { continue };
@@ -329,6 +345,10 @@ fn deck_refreshed(id: &str, result: &Evidence, files: &[ExampleFileInfo]) -> Opt
     if !stale.is_empty() {
         clauses.push(format!("slides {} still show last period's figures", stale.join(", ")));
     }
+    if !tables.is_empty() {
+        let word = if tables.len() == 1 { "slide" } else { "slides" };
+        clauses.push(format!("the tables of {word} {} still show last period's figures", tables.join(", ")));
+    }
     if !periods.is_empty() {
         let numbers: Vec<String> = periods.iter().map(|(number, _)| number.to_string()).collect();
         let mut texts: Vec<String> = periods.iter().map(|(_, text)| format!("\"{text}\"")).collect();
@@ -337,6 +357,11 @@ fn deck_refreshed(id: &str, result: &Evidence, files: &[ExampleFileInfo]) -> Opt
         clauses.push(format!("{word} {} still {verb} last period ({})", numbers.join(", "), texts.join(", ")));
     }
     Some(if clauses.is_empty() { Verdict::passed(id) } else { Verdict::failed(id, clauses.join("; ")) })
+}
+
+/// The cells of a table, row by row.
+fn table_text(table: &crate::agent_builder::file_structure::TableFacts) -> String {
+    table.cells.iter().map(|row| row.join(" | ")).collect::<Vec<_>>().join("\n")
 }
 
 /// Shortest paragraph that counts as an entry's own text (a footer or a label is shorter, or in the template).
@@ -534,4 +559,30 @@ fn raw_money_cell(result: &Evidence, config: &BriefCheckConfig) -> Option<(Strin
         }
     }
     None
+}
+
+/// Every rate a person reads is a percentage (`bad_rate_patterns`): item 374's round 2 wrote "Open rate: 0.295" and
+/// "CTR: 0.0235" on its campaign slides, under a template that wrote "47.87%".
+fn rate_format(id: &str, result: &Evidence, config: &BriefCheckConfig) -> Option<Verdict> {
+    let patterns: Vec<regex::Regex> =
+        config.bad_rate_patterns.iter().filter_map(|pattern| regex::Regex::new(pattern).ok()).collect();
+    if patterns.is_empty() {
+        return None;
+    }
+    for (place, text) in result.paragraphs() {
+        // A value of a step and a table the agent wrote for itself are not what a person reads.
+        if place.starts_with("result of step") || place.starts_with("table ") {
+            continue;
+        }
+        if let Some(found) = patterns.iter().find_map(|pattern| pattern.find(&text)) {
+            return Some(Verdict::failed(
+                id,
+                format!(
+                    "a rate is written as a raw ratio, not as a percentage: \"{}\" on {place}",
+                    found.as_str().trim()
+                ),
+            ));
+        }
+    }
+    Some(Verdict::passed(id))
 }

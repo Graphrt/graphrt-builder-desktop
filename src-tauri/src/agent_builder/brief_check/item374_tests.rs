@@ -194,3 +194,47 @@ fn the_cheap_run_asks_a_step_again_once_at_most() {
     assert_eq!(rounds_of(&moved), [config.run_model_revise_rounds]);
     assert_eq!(config.run_model_revise_rounds, 1);
 }
+
+// ---- Round 2 (2026-12-12): the decks of the saved runs ----
+
+const R2_GOOD: &str = include_str!("fixtures/item374-r2-good-deck.json");
+const R2_ECONOMY: &str = include_str!("fixtures/item374-r2-economy-deck.json");
+
+/// Q1: the good build's deck wrote October's paragraph over September's concept and "New Vs Existing" tables. The
+/// slide's figures as a whole were not the template's, and the check passed it: each table is compared now.
+#[test]
+fn a_table_left_as_last_month_fails_under_a_new_paragraph() {
+    let found = verdict(Check::DeckRefreshed, &made(R2_GOOD, None), &HashMap::new());
+    assert!(!found.pass, "{found:?}");
+    assert!(
+        found.reason.contains("the tables of slides 2, 5, 8, 11, 14 still show last period's figures"),
+        "{found:?}"
+    );
+    assert!(!found.reason.contains("names last period"), "its title slide says 2026-10: {found:?}");
+    // The economy build's tables hold October's figures; its title slide does not.
+    let economy = verdict(Check::DeckRefreshed, &made(R2_ECONOMY, None), &HashMap::new());
+    assert!(!economy.reason.contains("the tables of"), "{economy:?}");
+    assert!(economy.reason.contains("slide 1 still names last period (\"September 2026\")"), "{economy:?}");
+}
+
+/// Q7: "local sales of 4,225,942,346.20" (no currency) and "Open rate: 0.295", "CTR: 0.0235" (ratios) in the good
+/// build's deck.
+#[test]
+fn money_without_its_currency_and_raw_ratios_fail() {
+    let money = verdict(Check::MoneyFormat, &made(R2_GOOD, None), &HashMap::new());
+    assert!(!money.pass && money.reason.contains("sales of 4,225,942,346.20"), "{money:?}");
+    let rates = verdict(Check::RateFormat, &made(R2_GOOD, None), &HashMap::new());
+    assert!(!rates.pass && rates.reason.contains("rate: 0.295"), "{rates:?}");
+    // The economy deck writes its rates as percentages ("Open rate: 47.87%"); its money cell is raw (P6).
+    assert!(verdict(Check::RateFormat, &made(R2_ECONOMY, None), &HashMap::new()).pass);
+    let economy = verdict(Check::MoneyFormat, &made(R2_ECONOMY, None), &HashMap::new());
+    assert!(!economy.pass && economy.reason.contains("45043.47"), "{economy:?}");
+    // No false failure on the decks of rounds 31 to 33 for the rates.
+    for json in [
+        include_str!("fixtures/round31-p2-deck.json"),
+        include_str!("fixtures/round32-p2-deck.json"),
+        include_str!("fixtures/round33-p2-deck.json"),
+    ] {
+        assert!(verdict(Check::RateFormat, &made(json, None), &HashMap::new()).pass);
+    }
+}

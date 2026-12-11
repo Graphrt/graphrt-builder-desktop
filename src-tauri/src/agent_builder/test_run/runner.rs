@@ -164,13 +164,15 @@ async fn run(plan: &Plan, setup: &Setup<'_>) -> Execution {
             return Execution::not_run(format!("could not put the rates file in the work folder ({error})"));
         }
     }
-    for (name, path) in plan.file_inputs.iter().zip(setup.example_paths) {
+    // Each file input gets the example file it stands for (by name and kind), not the one attached in its place.
+    for (name, path) in super::super::input_files::paths_for_inputs(&plan.yaml, &plan.file_inputs, setup.example_paths)
+    {
         let source = Path::new(path.trim());
         let Some(file_name) = source.file_name() else { continue };
         if let Err(error) = std::fs::copy(source, root.join("uploads").join(file_name)) {
             return Execution::not_run(format!("could not copy an example file ({error})"));
         }
-        inputs.insert(name.clone(), Value::from(path.trim().to_owned()));
+        inputs.insert(name, Value::from(path.trim().to_owned()));
     }
 
     // A deck step's template map is an object in the agent's document and a file for a run, below the agent's folder

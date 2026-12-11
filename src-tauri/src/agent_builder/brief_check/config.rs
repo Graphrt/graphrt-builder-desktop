@@ -81,6 +81,9 @@ pub(crate) struct BriefCheckConfig {
     pub zero_money_pattern: String,
     /// Regular expressions of a money amount written as stored, not as a report shows it.
     pub bad_money_patterns: Vec<String>,
+    /// Regular expressions of a rate written as a raw ratio (`rate_format`).
+    #[serde(default)]
+    pub bad_rate_patterns: Vec<String>,
     /// Regular expressions of checklist items the app leaves out: where the figures come from (item 374).
     #[serde(default)]
     pub checklist_drop_patterns: Vec<String>,
@@ -130,6 +133,7 @@ impl Default for BriefCheckConfig {
             bad_money_patterns: Vec::new(),
             money_currencies: Vec::new(),
             checklist_drop_patterns: Vec::new(),
+            bad_rate_patterns: Vec::new(),
             money_multipliers: HashMap::new(),
             money_ceiling_factor: 0.0,
             check_kinds: BTreeMap::new(),

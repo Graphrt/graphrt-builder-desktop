@@ -46,6 +46,8 @@ pub(crate) enum Check {
     MoneyFormat,
     /// No money amount is far above what the example files hold in its currency (rupiah written as dollars).
     MoneyScale,
+    /// Every rate a person reads is written as a percentage, not as a raw ratio (`bad_rate_patterns`).
+    RateFormat,
     /// Read by the judge model.
     Judge,
 }
