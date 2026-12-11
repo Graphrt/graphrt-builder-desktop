@@ -157,3 +157,47 @@ async fn the_test_run_of_an_agent_that_waits_says_to_answer_first() {
     assert_eq!(report.status, test_run::Status::NotRun);
     assert!(report.error.as_deref().unwrap().contains("jawab dulu pertanyaan di chat"), "{:?}", report.error);
 }
+
+/// Item 374: the answer to a question asked before the build is a build in the mode the person picked (the draft names
+/// the mode's draft model, its repair the repair model), and the mode is kept with the agent for its later changes.
+#[tokio::test]
+async fn the_answer_builds_in_the_mode_picked_before_the_question_and_later_changes_keep_it() {
+    let db = Database::open_in_memory().unwrap();
+    let on_credit = |replies: &[String]| {
+        let mock = Arc::new(MockModel::new(replies.iter().map(|reply| MockModel::text(reply)).collect()));
+        let builder = BuilderModel {
+            model: mock.clone(),
+            choice: ModelChoice { provider: ModelProvider::Graphrt, name: "graphrt-auto".into() },
+            available_providers: vec!["openai".into(), "graphrt".into()],
+        };
+        (mock, builder)
+    };
+    let models = |mock: &MockModel| mock.requests().iter().map(|request| request.model.clone()).collect::<Vec<_>>();
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::rates_catalog())));
+
+    let (_, builder) = on_credit(&[]);
+    let request = BuildRequest {
+        description: PIPELINE_JOB.into(),
+        kind: Some(AgentKind::Task),
+        mode: Some("economy".into()),
+        ..Default::default()
+    };
+    let economy = build_modes::StageModels::of(build_modes::config(), Some("economy"));
+    let agent = build_modes::in_mode(economy, build_agent_with_model(&db, &builder, request, &|_| {})).await.unwrap();
+    assert!(ask_first::is_waiting(&db, &agent.id));
+
+    // The answer comes as a chat message, outside any build: the mode comes from the waiting request.
+    let (mock, builder) = on_credit(&vec![draft_reply("Laporan Bulanan Klien"); 2]);
+    revise_agent_with_model(&db, &builder, &agent.id, "CRM pakai HubSpot, warehouse di BigQuery", &|_| {})
+        .await
+        .unwrap();
+    assert_eq!(models(&mock), ["gemini-3.8-flash", "gemini-3.5-flash-lite"], "a build: draft, then its repair");
+    assert_eq!(build_modes::saved_mode(&db, &agent.id).as_deref(), Some("economy"));
+
+    let retitled = draft_reply("Laporan Bulanan Klien").replace("Answer the question", "Jawab pertanyaan");
+    let (mock, builder) = on_credit(&[retitled.clone(), retitled]);
+    revise_agent_with_model(&db, &builder, &agent.id, "Ubah judul langkahnya", &|_| {}).await.unwrap();
+    assert!(models(&mock).iter().all(|model| model == "gemini-3.5-flash-lite"), "{:?}", models(&mock));
+    crate::plugins::active::publish_catalog(None);
+}

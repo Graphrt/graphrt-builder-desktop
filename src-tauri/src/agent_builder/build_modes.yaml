@@ -2,7 +2,9 @@
 # what a build of each mode costs. Edit this file to change the modes, their models or their estimates; no code needed.
 #
 # `draft` is the model of the first draft, `repair` the model of the repair rounds after it (the build's own repairs
-# and the fixes of the check against the request). An empty model leaves the call as it was: `graphrt-auto`, the
+# and the fixes of the check against the request). `change` drafts a chat change after the build (item 373 counted chat
+# turns as repair work); its repairs use `repair`. The mode an agent was built in is kept with it, and every later change
+# of that agent is made in it. An empty model leaves the call as it was: `graphrt-auto`, the
 # router picks the model, and `reply_limits.yaml` pins the tier of the repairs. A named model is asked by its name
 # (`gemini-3.8-flash`); the router then serves that model and no tier is pinned.
 #
@@ -23,6 +25,7 @@ modes:
   - id: good
     draft: ""
     repair: ""
+    change: ""
     # What a build costs, in rupiah: the low and the high end, with and without example files.
     estimate_idr:
       with_example_files: [30000, 45000]
@@ -30,6 +33,7 @@ modes:
   - id: economy
     draft: gemini-3.8-flash
     repair: gemini-3.5-flash-lite
+    change: gemini-3.5-flash-lite
     estimate_idr:
       with_example_files: [7000, 26000]
       without_example_files: [2000, 6000]

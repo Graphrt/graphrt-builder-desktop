@@ -924,6 +924,8 @@ async fn build_core(
     if request.answered.is_none() {
         history::record_build(db, &agent, &explanation);
     }
+    // The chat changes of this agent are made in the mode it was built in, also after the app is opened again.
+    build_modes::save_mode(db, &agent.id, request.mode.as_deref());
     report(on_progress, BuildStage::Done, &done_message);
     Ok(Built { agent, explanation })
 }
@@ -948,7 +950,9 @@ async fn build_after_answer(
         }),
         ..pending.request
     };
-    let built = build_core(db, builder, request, on_progress, None).await?;
+    // A build, not a change: the draft and repair models of the mode the person picked before the question.
+    let models = build_modes::StageModels::of(build_modes::config(), request.mode.as_deref());
+    let built = build_modes::in_mode(models, Box::pin(build_core(db, builder, request, on_progress, None))).await?;
     ask_first::forget(db, &agent.id);
     let changed_step_ids = flow::summarize_flow(&built.agent.flow_yaml)
         .map(|summary| {
@@ -1038,8 +1042,24 @@ pub(crate) async fn revise_agent_with_model(
 }
 
 /// [`revise_agent_with_model`] for a chat message that came with files (`chat_files`): their
-/// background note, pictures and knowledge base go to the model with the request.
+/// background note, pictures and knowledge base go to the model with the request. The change is made in the build mode
+/// the agent was built in (`build_modes.yaml`, kept with the agent).
 pub(crate) async fn revise_agent_with_extras(
+    db: &Database,
+    builder: &BuilderModel,
+    agent_id: &str,
+    instruction: &str,
+    extras: &chat_files::ChatExtras,
+    on_progress: ProgressSink<'_>,
+) -> AppResult<RevisionResult> {
+    let saved = build_modes::saved_mode(db, agent_id);
+    let models = build_modes::StageModels::for_changes(build_modes::config(), saved.as_deref());
+    // Boxed: the change's future is large, and the mode around it must not put it on the stack a second time.
+    build_modes::in_mode(models, Box::pin(revise_in_its_mode(db, builder, agent_id, instruction, extras, on_progress)))
+        .await
+}
+
+async fn revise_in_its_mode(
     db: &Database,
     builder: &BuilderModel,
     agent_id: &str,
