@@ -36,6 +36,10 @@ run_model_json_note: |-
   JSON schema, with every required field:
   {schema}
 run_model_max_tokens: 12000
+# Most rounds a model step on the cheap model is asked again when its answer breaks one of its own `revise` checks (no
+# semicolons, no raw numbers). Each round sends the whole prompt again: in item 374's trial runs every run made a second
+# call of about 70,000 tokens (about Rp 750). One round still shows what the agent's own checks do; 0 leaves the step's.
+run_model_revise_rounds: 1
 # Errors of a model step that are the cheap model's answer, not the workflow (round 32's p2: Haiku gave no JSON for a
 # narrative of 459 rows). Such a run is tried once with the agent's own model when the build can pay
 # `agent_model_run_estimate_idr` without asking; otherwise the agent is checked from its steps. Never a fix.
@@ -113,6 +117,16 @@ bad_money_patterns:
   - '(?i)\b(?:usd|idr|rp\.?|php|myr|sgd|vnd|thb|eur)\s?\d{1,3}(?:,\d{3})*\.\d(?:[^\w]|$)'
   - '(?i)\b(?:usd|idr|rp\.?|php|myr|sgd|vnd|thb|eur)\s?\d{5,}'
 
+# Checklist items the app leaves out, as regular expressions on an item's text (only items the judge would decide):
+# where the figures come from. Item 374's economy build had "The figures come from the Excel data, the transaction CSV
+# and the SKU Parquet files"; the judge failed it because the report does not name its sources, and two rounds of fixes
+# (about Rp 10,700) made the agent write its sources into the report. The steps that read the files are the build's.
+checklist_drop_patterns:
+  - '(?i)\b(?:come|comes|coming|drawn|taken|pulled|sourced|derived)\s+(?:only\s+)?from\b'
+  - '(?i)\bfrom\s+the\s+(?:[\w-]+\s+){0,3}(?:excel|csv|parquet|xlsx|files?|sheets?|workbooks?|spreadsheets?)\b'
+  - '(?i)\b(?:berasal|diambil|bersumber)\s+dari\b'
+  - '(?i)\bdari\s+(?:file\s+)?(?:excel|csv|parquet|xlsx|sheet|file)\b'
+
 # Amounts in the wrong currency (`money_scale`): item 373's small-model build wrote Indonesia's rupiah sales as
 # "USD 720,695,525.30". For each currency below, the app adds up every figure the example files label with it (a column
 # "CRM Sales (USD)", a row "Total sales (USD)"), on this computer. An amount a person reads that is more than
@@ -163,6 +177,8 @@ checklist_prompt: |-
   {check_kinds}
   - Only what the request or its brief says. Never add a schedule, a time, a channel, a recipient or a number the
     request does not name: the app checks the schedule itself.
+  - Never an item about where the figures come from, which files or sheets are read, or that the result names its
+    sources: a result shows figures, not their origin, and the app checks the steps that read the files.
   - Write each item in the language of the request.
   - Answer with JSON only: {"items": [{"id": "c1", "text": "...", "required": true, "check": {"kind": "..."}}]}
 
@@ -172,6 +188,8 @@ judge_prompt: |-
   does not show it, it fails. Placeholders such as [EMAIL] are masked personal data, not a fault.
   A part that ends with "[cut: N more characters]" is not shown whole. When what an item needs may be in the cut
   text of such a part, do not fail it: leave out "pass" for that item and give the reason "not shown whole".
+  An item about where the figures come from passes when the figures are there: never fail one because the result does
+  not name its sources or files.
   Keep each reason to one short sentence that names what is missing or wrong, in the language of the item.
   Answer with JSON only: {"results": [{"id": "c1", "pass": true, "reason": "..."}]}
 

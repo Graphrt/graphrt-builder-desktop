@@ -19,6 +19,8 @@
 pub(crate) mod checklist;
 pub(crate) mod config;
 pub(crate) mod evidence;
+#[cfg(test)]
+mod item374_tests;
 pub(crate) mod judge;
 pub(crate) mod money_scale;
 pub(crate) mod program;
@@ -136,7 +138,8 @@ async fn make_checklist(
         checklist::user_message(request, brief_lines, setup.structure_note),
     )
     .await?;
-    let made = checklist::parse(&reply, config.max_items);
+    let made = checklist::parse(&reply, config.max_items)
+        .and_then(|made| checklist::without_dropped(made, &config.checklist_drop_patterns));
     if made.is_none() {
         log::warn!("the checklist model gave no item: {}", evidence::cut(&reply, 300));
     }
@@ -279,7 +282,9 @@ where
         words(language, "Mencoba agent dan mengecek hasilnya", "Trying the agent and checking its result");
     // Which brand each campaign of the example files is of, read once on this computer.
     let item_scopes = one_scope_columns(setup.config)
-        .map(|(items, scopes)| scope::item_scopes(setup.example_paths, items, scopes))
+        .map(|(items, scopes)| {
+            scope::with_scope_names(scope::item_scopes(setup.example_paths, items, scopes), setup.files, scopes)
+        })
         .unwrap_or_default();
     let item_scopes_ref = &item_scopes;
     let money_ceilings_ref = &money_ceilings;

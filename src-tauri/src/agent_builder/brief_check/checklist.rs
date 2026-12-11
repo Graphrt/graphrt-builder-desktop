@@ -156,6 +156,27 @@ pub(crate) fn parse(reply: &str, max_items: usize) -> Option<Checklist> {
     (!items.is_empty()).then_some(Checklist { items })
 }
 
+/// `checklist` without the items whose text matches one of `patterns` (`checklist_drop_patterns`); `None` when none is
+/// left. Item 374's economy build: the item "The figures come from the Excel data, the transaction CSV and the SKU
+/// Parquet files" failed because the report does not name its sources, and two rounds of fixes (about Rp 10,700) made
+/// the agent write "figures are drawn from the Excel data" into the report. A result shows figures, not where they come
+/// from; the steps that read the files are checked by the build.
+pub(crate) fn without_dropped(checklist: Checklist, patterns: &[String]) -> Option<Checklist> {
+    let patterns: Vec<regex::Regex> = patterns.iter().filter_map(|pattern| regex::Regex::new(pattern).ok()).collect();
+    let items: Vec<Item> = checklist
+        .items
+        .into_iter()
+        .filter(|item| {
+            let dropped = item.check == Check::Judge && patterns.iter().any(|pattern| pattern.is_match(&item.text));
+            if dropped {
+                log::info!("the checklist item `{}` is left out: {}", item.id, item.text);
+            }
+            !dropped
+        })
+        .collect();
+    (!items.is_empty()).then_some(Checklist { items })
+}
+
 fn is_complete(check: &Check) -> bool {
     match check {
         Check::EachValue { column } => !column.trim().is_empty(),

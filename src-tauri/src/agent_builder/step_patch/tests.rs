@@ -81,7 +81,6 @@ fn a_patch_that_does_not_apply_says_why() {
     let cases = [
         ("```yaml\nreplace_steps:\n- id: nope\n  type: llm\n```", "`replace_steps` names step `nope`"),
         ("```yaml\nremove_steps: [nope]\n```", "`remove_steps` names step `nope`"),
-        ("```yaml\nadd_steps:\n- id: write\n  type: llm\n```", "use `replace_steps`"),
         ("```yaml\nadd_steps:\n- type: llm\n```", "has no `id`"),
         ("```yaml\nadd_steps: write\n```", "is not a list"),
     ];
@@ -160,4 +159,50 @@ fn an_unreadable_patch_is_asked_again() {
     let round32 = include_str!("../brief_check/fixtures/round32-p2-fix-reply.txt");
     assert!(unreadable_patch(round32).is_none(), "round 32's patch reads after the mends");
     assert!(unreadable_patch(&format!("```yaml\n{SMALL}```")).is_none(), "a whole document is not a patch");
+}
+
+/// Item 374's turn 2 (economy build, the change by Sonnet): the model wrote its patch in two fences, the first with a
+/// stray `replace_steps_end: null`. Only the second was read, and its edges named steps of the first (`month_recap`).
+/// The repair round after it sent those steps again with `add_steps`, and was told they were in the document. Both
+/// fences are one patch now, and a step sent again with `add_steps` replaces the one the document has.
+#[test]
+fn the_two_fence_patch_of_item_374_turn_2_is_one_patch() {
+    let base = include_str!("../brief_check/fixtures/item374-economy-flow-t1.yaml");
+    let reply = include_str!("../brief_check/fixtures/item374-economy-turn2-reply-12.txt");
+    let patched = document_of(reply, Some(base)).expect("a patch").expect("it applies");
+    let ids: Vec<String> =
+        nodes_of(&patched).iter().filter_map(|node| node["id"].as_str().map(str::to_owned)).collect();
+    for id in ["compute_metrics", "month_recap", "read_campaign_detail", "campaign_check", "campaign_slides", "end"] {
+        assert!(ids.iter().any(|known| known == id), "{id} missing from {ids:?}");
+    }
+    // Every edge names a step of the document.
+    for (source, target) in edges_of(&patched) {
+        assert!(ids.contains(&source) && ids.contains(&target), "{source} -> {target}");
+    }
+    let compute = nodes_of(&patched).into_iter().find(|node| node["id"] == "compute_metrics").unwrap();
+    assert!(serde_json::to_string(&compute).unwrap().contains("segment_customers"), "the first fence's step is in");
+
+    // The repair round's reply adds `month_recap` and the campaign steps again: they replace the ones there.
+    let repair = include_str!("../brief_check/fixtures/item374-economy-turn2-reply-13.txt");
+    let repaired = document_of(repair, Some(&patched)).expect("a patch").expect("it applies");
+    let count = |id: &str| nodes_of(&repaired).iter().filter(|node| node["id"] == id).count();
+    assert_eq!(count("month_recap"), 1);
+    assert_eq!(count("read_campaign_detail"), 1);
+}
+
+#[test]
+fn a_step_added_again_replaces_the_one_there() {
+    let reply = "```yaml\nadd_steps:\n- id: write\n  type: llm\n  title: New\n```";
+    let patched = document_of(reply, Some(SMALL)).unwrap().unwrap();
+    let writes: Vec<Json> = nodes_of(&patched).into_iter().filter(|node| node["id"] == "write").collect();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0]["title"], "New");
+}
+
+#[test]
+fn a_stray_key_with_nothing_in_it_does_not_hide_a_patch() {
+    let reply = "```yaml\nremove_steps: [write]\nreplace_steps_end: null\n```";
+    assert!(document_of(reply, Some(SMALL)).unwrap().is_ok());
+    let not_a_patch = "```yaml\nremove_steps: [write]\nother: 1\n```";
+    assert!(document_of(not_a_patch, Some(SMALL)).is_none(), "a key with a value is not a patch key");
 }

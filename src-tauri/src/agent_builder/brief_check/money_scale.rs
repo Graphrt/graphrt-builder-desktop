@@ -40,7 +40,7 @@ fn label_words(text: &str) -> Vec<String> {
 }
 
 /// The currency whose label `text` holds, when exactly one does.
-fn currency_of_label<'a>(text: &str, currencies: &'a [MoneyCurrency]) -> Option<&'a MoneyCurrency> {
+pub(crate) fn currency_of_label<'a>(text: &str, currencies: &'a [MoneyCurrency]) -> Option<&'a MoneyCurrency> {
     let words = label_words(text);
     let mut found = currencies
         .iter()

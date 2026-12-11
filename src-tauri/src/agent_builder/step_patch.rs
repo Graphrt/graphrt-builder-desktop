@@ -48,20 +48,44 @@ pub(super) fn offer_note() -> Option<String> {
     (!offer.is_empty()).then(|| offer.to_owned())
 }
 
-/// The patch in a reply: a fenced block whose top keys are patch keys and that is not a workflow document.
+/// One fenced block of a reply read as a patch: its top keys are patch keys and it is not a workflow document. A key
+/// that is not a patch key but holds nothing (`replace_steps_end: null`, item 374's turn 2) is left out.
+fn patch_of_block(body: &str) -> Option<Map<String, Json>> {
+    if body.lines().any(|line| line.starts_with("graph:")) {
+        return None;
+    }
+    // The same mends as a whole document gets before it is read (round 32's p2 wrote `[items[*].status]`).
+    let body = super::shape::quote_selector_lists(body.to_owned());
+    let body = super::shape::quote_plain_text_values(body);
+    let value: Json = serde_saphyr::from_str(&body).ok()?;
+    let fields: Map<String, Json> = value
+        .as_object()?
+        .iter()
+        .filter(|(key, value)| PATCH_KEYS.contains(&key.as_str()) || !value.is_null())
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let is_patch = !fields.is_empty() && fields.keys().all(|key| PATCH_KEYS.contains(&key.as_str()));
+    is_patch.then_some(fields)
+}
+
+/// The patch in a reply: every fenced block that is a patch ([`patch_of_block`]), joined in order. Item 374's turn 2
+/// wrote one patch in two fences (the steps in the first, the `end` and the edges in the second): read alone, the
+/// second fence added edges to steps that were in the first only.
 fn patch_in(reply: &str) -> Option<Map<String, Json>> {
-    super::extract::fenced_bodies(reply).into_iter().find_map(|(_, body)| {
-        if body.lines().any(|line| line.starts_with("graph:")) {
-            return None;
+    let mut joined: Map<String, Json> = Map::new();
+    for (_, body) in super::extract::fenced_bodies(reply) {
+        let Some(patch) = patch_of_block(&body) else { continue };
+        for (key, value) in patch {
+            match (joined.get_mut(&key), value) {
+                (Some(Json::Array(items)), Json::Array(more)) => items.extend(more),
+                (Some(_), _) => {}
+                (None, value) => {
+                    joined.insert(key, value);
+                }
+            }
         }
-        // The same mends as a whole document gets before it is read (round 32's p2 wrote `[items[*].status]`).
-        let body = super::shape::quote_selector_lists(body);
-        let body = super::shape::quote_plain_text_values(body);
-        let value: Json = serde_saphyr::from_str(&body).ok()?;
-        let fields = value.as_object()?;
-        let is_patch = !fields.is_empty() && fields.keys().all(|key| PATCH_KEYS.contains(&key.as_str()));
-        is_patch.then(|| fields.clone())
-    })
+    }
+    (!joined.is_empty()).then_some(joined)
 }
 
 fn id_of(node: &Json) -> Option<&str> {
@@ -107,8 +131,7 @@ pub(super) fn patch_again_request(error: &str) -> String {
 /// Applies `patch` to the workflow document `base`.
 ///
 /// # Errors
-/// A sentence for the model when a step to replace or remove is not in the document, a step has no `id`, or a new step
-/// takes an id that is there already.
+/// A sentence for the model when a step to replace or remove is not in the document or a step has no `id`.
 fn apply(base: &str, patch: &Map<String, Json>) -> Result<String, String> {
     let mut document: Json =
         serde_saphyr::from_str(base).map_err(|error| format!("the document cannot be read ({error})"))?;
@@ -136,10 +159,16 @@ fn apply(base: &str, patch: &Map<String, Json>) -> Result<String, String> {
     }
     for step in list(patch, "add_steps")? {
         let id = id_of(step).ok_or("a step of `add_steps` has no `id`")?;
-        if nodes.iter().any(|node| id_of(node) == Some(id)) {
-            return Err(format!("`add_steps` adds step `{id}`, which is in the document already: use `replace_steps`"));
+        // A step the document has already is the one the model means to change: a repair round patches the draft of
+        // the round before, which holds the steps the model added there (item 374's turn 2 and round 33 sent them again
+        // with `add_steps`, were told to use `replace_steps`, and a round was lost each time).
+        match nodes.iter().position(|node| id_of(node) == Some(id)) {
+            Some(at) => {
+                log::info!("`add_steps` names step `{id}`, which the document has: it replaces that step");
+                nodes[at] = step.clone();
+            }
+            None => nodes.push(step.clone()),
         }
-        nodes.push(step.clone());
     }
     for edge in list(patch, "remove_edges")? {
         let key = edge_key(edge).ok_or("an edge of `remove_edges` has no `source` and `target`")?;

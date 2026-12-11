@@ -95,8 +95,11 @@ fn a_period_is_a_month_or_a_year_and_not_a_notice() {
 fn the_slides_a_map_does_not_reach_are_asked_about_with_their_titles() {
     let asked = question(&flow(partial_map()), &[aurora()], Language::English).unwrap();
 
-    // The slides of the best and the worst campaign have a question of their own (`deck_campaigns`).
-    assert!(asked.starts_with("Slides 1, 18"), "{asked}");
+    // The slides of the best and the worst campaign have a question of their own (`deck_campaigns`). The title slide
+    // only names the month, which the agent has: it is not asked about (item 374), the stale text check sends it back.
+    assert!(asked.starts_with("Slides 18 "), "{asked}");
+    assert!(!pending_slides(&flow(partial_map()), &[aurora()]).contains(&1));
+    assert!(stale_problem(&flow(partial_map()), &[aurora()]).is_some_and(|problem| problem.contains("September 2026")));
     assert!(!asked.contains("CRM Campaigns"), "{asked}");
     assert!(asked.contains("keep last month's text and figures"), "{asked}");
     assert!(!asked.contains("Thank You"), "a closing slide has nothing to fill: {asked}");

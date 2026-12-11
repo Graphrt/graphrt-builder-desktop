@@ -254,6 +254,16 @@ async fn replay(case: &Case, data: &std::path::Path) -> (BriefCheckResult, Vec<S
             outcome.evidence.decks.len(),
             outcome.evidence.files
         );
+        // `GRAPHRT_REPLAY_DUMP`: the deck and the text results of the run, for a fixture of the app's checks.
+        if let Ok(dir) = std::env::var("GRAPHRT_REPLAY_DUMP") {
+            if let Some((_, deck)) = outcome.evidence.decks.first() {
+                let _ =
+                    std::fs::write(format!("{dir}/deck.json"), serde_json::to_string_pretty(deck).unwrap_or_default());
+            }
+            let texts: Vec<String> =
+                outcome.evidence.texts.iter().map(|piece| format!("## {}\n{}", piece.source, piece.text)).collect();
+            let _ = std::fs::write(format!("{dir}/texts.txt"), texts.join("\n\n"));
+        }
         outcome
     };
     let requests = Mutex::new(Vec::new());
@@ -396,10 +406,11 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             request: P2_REQUEST,
             flow: include_str!("../brief_check/fixtures/round33-p2-flow-t1.yaml"),
             checklist: include_str!("../brief_check/fixtures/round33-p2-checklist-reply.json"),
-            caught: &["(slides 4, 7, 10, 13, 16 wait for your answer)"],
+            // The money of the tables was written as stored in round 33's deck too (item 374's money cell check).
+            caught: &["(slides 4, 7, 10, 13, 16 wait for your answer)", "\"45043.47\" under \"CRM Sales (USD)\""],
             passed: &["✓ The agent runs on the example files without an error"],
             not_sent: &["still show last period's figures"],
-            not_said: &[],
+            not_said: &["draws its figures from the Excel file"],
             cheap_breaks: false,
             cheap_needs_asking: false,
             agent_model_retry: true,
@@ -419,9 +430,36 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             agent_model_retry: true,
             max_fixes: 1,
         },
+        Case {
+            name: "item 374 economy p2 (Gemini build, before the check)",
+            request: P2_REQUEST,
+            flow: include_str!("../brief_check/fixtures/item374-economy-flow-before-check.yaml"),
+            checklist: include_str!("../brief_check/fixtures/item374-economy-checklist-reply.json"),
+            // The round's deck kept "September 2026" on the title slide and wrote "45043.47" under "CRM Sales (USD)":
+            // both passed the check then. The title slide is the builder's to fix (the month is the run's), not a
+            // question for the person.
+            caught: &[
+                "slide 1 still names last period (\"September 2026\")",
+                "\"45043.47\" under \"CRM Sales (USD)\"",
+                "(slide 1 still names last period (\"September 2026\"); slides 4, 7, 10, 13, 16 wait for your answer)",
+            ],
+            passed: &[
+                "✓ The agent runs on the example files without an error",
+                "✓ Everything the result names (its campaigns) belongs to the one brand",
+            ],
+            not_sent: &["still show last period's figures"],
+            // The item about where the figures come from is left out (two fixes of about Rp 10,700 in the round).
+            not_said: &["The figures come from the Excel data"],
+            cheap_breaks: false,
+            cheap_needs_asking: false,
+            agent_model_retry: true,
+            max_fixes: 1,
+        },
     ];
     let mut failures = Vec::new();
-    for case in &cases {
+    // `GRAPHRT_REPLAY_ONLY`: only the cases whose name holds this text.
+    let only = std::env::var("GRAPHRT_REPLAY_ONLY").unwrap_or_default();
+    for case in cases.iter().filter(|case| case.name.contains(only.as_str())) {
         println!("== {}", case.name);
         let (result, requests) = replay(case, &data).await;
         println!("{}\n  fix requests: {}", result.summary, requests.len());
