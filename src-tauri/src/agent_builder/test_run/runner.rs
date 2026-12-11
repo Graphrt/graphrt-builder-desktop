@@ -122,6 +122,8 @@ pub(in crate::agent_builder) struct Setup<'a> {
     /// The agent that runs, for the files of its project a real run has in its workspace (`config/markets.csv`).
     /// `None` for a document that is not an agent yet.
     pub agent_id: Option<&'a str>,
+    /// The models of a [`Mode::Real`] run when not the person's own (a test of the check against the request).
+    pub models: Option<&'a dyn ModelRegistrySource>,
     pub language: Language,
 }
 
@@ -171,7 +173,14 @@ async fn run(plan: &Plan, setup: &Setup<'_>) -> Execution {
         inputs.insert(name.clone(), Value::from(path.trim().to_owned()));
     }
 
-    let plugins = crate::agent_files::abilities::local_file_plugins(&plan.yaml);
+    // A deck step's template map is an object in the agent's document and a file for a run, below the agent's folder
+    // (`deck_map`), as a real run and the trial run of a draft have it. Without it every deck step failed here with
+    // "No file at deck-maps/map.yaml" (found by the replay of the check against the request on rounds 31 and 32).
+    let yaml = match crate::deck_map::materialize(&plan.yaml, &root) {
+        Ok(yaml) => yaml,
+        Err(error) => return Execution::not_run(format!("could not write the deck map ({error})")),
+    };
+    let plugins = crate::agent_files::abilities::local_file_plugins(&yaml);
     let plugin_env = RunPluginEnv {
         project: Default::default(),
         defaults: crate::plugins::run_env::folder_defaults(&plugins, &root, &output),
@@ -181,9 +190,9 @@ async fn run(plan: &Plan, setup: &Setup<'_>) -> Execution {
     let fixture_credentials;
     let fixture_models;
     let (credentials, models): (&CredentialStore, &dyn ModelRegistrySource) = match setup.mode {
-        Mode::Real => (setup.credentials, &KeychainModelRegistrySource),
+        Mode::Real => (setup.credentials, setup.models.unwrap_or(&KeychainModelRegistrySource)),
         Mode::Fixture => {
-            fixture_credentials = match fixture_credentials_for(&plan.yaml) {
+            fixture_credentials = match fixture_credentials_for(&yaml) {
                 Ok(credentials) => credentials,
                 Err(error) => return Execution::not_run(error.to_string()),
             };
@@ -192,7 +201,7 @@ async fn run(plan: &Plan, setup: &Setup<'_>) -> Execution {
         }
     };
     let (engine, env) = match prepare_engine_and_env(
-        &plan.yaml,
+        &yaml,
         &scope,
         credentials,
         setup.db,
@@ -208,7 +217,7 @@ async fn run(plan: &Plan, setup: &Setup<'_>) -> Execution {
             return Execution { missing_plugins: missing, ..Execution::not_run(not_run_reason(error)) };
         }
     };
-    if let Err(error) = crate::engine::attach_chosen_files(&plan.yaml, &mut inputs) {
+    if let Err(error) = crate::engine::attach_chosen_files(&yaml, &mut inputs) {
         return Execution::not_run(error.to_string());
     }
     let mut run_input = RunInput::new()

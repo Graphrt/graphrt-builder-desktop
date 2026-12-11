@@ -414,7 +414,7 @@ fn inputs_for(
 /// `list_contains(string_split($brands, ','), DF)` or `Country = $country`), each with a value the example file's column
 /// holds: the agent's own default when the column holds every value of it, else the column's first values. A value the
 /// data does not hold would give empty facts and a trial that blames the draft for it (round 24).
-fn filter_inputs(nodes: &[Json], files: &[ExampleFileInfo]) -> HashMap<String, Json> {
+pub(in crate::agent_builder) fn filter_inputs(nodes: &[Json], files: &[ExampleFileInfo]) -> HashMap<String, Json> {
     use super::file_structure::ValueColumn;
     let columns: Vec<&ValueColumn> = files.iter().flat_map(|file| file.value_columns.iter()).collect();
     let mut found = HashMap::new();

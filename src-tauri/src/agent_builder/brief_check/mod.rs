@@ -483,11 +483,21 @@ pub async fn check_new_agent(
                 Duration::from_secs(config.install_seconds),
             ))
         };
-    let plugins = run::Plugins { installable: &config.installable_plugins, install: &install };
-    let plugins = &plugins;
+    let env = run::RunEnv { installable: &config.installable_plugins, install: &install, files: &files, models: None };
+    let env = &env;
     let run = |flow_yaml: String| async move {
-        run::on_examples(db, credentials, agent_id, &flow_yaml, example_files, &config.run_model, language, plugins)
-            .await
+        run::on_examples(
+            db,
+            credentials,
+            agent_id,
+            &flow_yaml,
+            example_files,
+            &config.run_model,
+            &config.run_model_drop_params,
+            language,
+            env,
+        )
+        .await
     };
     let fix = |request: String| async move {
         let Ok(before) = db.get_agent(agent_id).map(|agent| agent.current_version) else {

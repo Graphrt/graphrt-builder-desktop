@@ -306,12 +306,15 @@ fn the_judge_reads_masked_text_and_never_a_table() {
 
 #[test]
 fn the_trial_run_moves_credit_model_steps_to_the_cheap_model_only() {
-    let moved = run::on_cheap_model(P2_AGENT, "claude-haiku-5-5").unwrap();
+    let moved = run::on_cheap_model(P2_AGENT, "claude-haiku-5-5", &[]).unwrap();
     assert!(!moved.contains("graphrt-auto"), "every Graphrt Credit step asks for the cheap model");
     assert!(moved.contains("claude-haiku-5-5"));
     let own_key = "version: \"1\"\ngraph:\n  nodes:\n  - id: write\n    type: llm\n    model:\n      provider: openai\n      name: gpt-4o\n";
-    assert!(run::on_cheap_model(own_key, "claude-haiku-5-5").unwrap().contains("gpt-4o"), "the person's own key stays");
-    assert!(run::on_cheap_model("graph: [", "x").is_err());
+    assert!(
+        run::on_cheap_model(own_key, "claude-haiku-5-5", &[]).unwrap().contains("gpt-4o"),
+        "the person's own key stays"
+    );
+    assert!(run::on_cheap_model("graph: [", "x", &[]).is_err());
 }
 
 #[test]
@@ -902,4 +905,124 @@ fn the_checklist_prompt_forbids_items_the_request_does_not_name() {
     let prompt = checklist::system_prompt(config::config());
     assert!(prompt.contains("Never add a schedule"), "{prompt}");
     assert!(prompt.contains("`mentions`"), "{prompt}");
+}
+
+// ---- Round 32: the false failures of the check's run (E, F) and of the repeat check (G), from its recordings ----
+
+const ROUND32_P1_BEFORE_FIX: &str = include_str!("fixtures/round32-p1-flow-before-fix.yaml");
+
+/// E: p1's DF values had no default; the check's run gave the input a made-up sample, no row matched and the data
+/// gate failed the agent. The input now takes the DF values of the example files, as the trial run of a draft does.
+#[test]
+fn a_filter_input_of_the_check_run_takes_the_values_of_the_example_files() {
+    let files = vec![ExampleFileInfo {
+        name: "raw-transactions.csv".into(),
+        value_columns: vec![ValueColumn {
+            column: "DF".into(),
+            kind: ValueColumnKind::Scope,
+            values: ["AuroraRun.id", "AuroraRun.ph", "AuroraRun.my", "AuroraRun.sg", "AuroraRun.vn"]
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect(),
+        }],
+        ..ExampleFileInfo::default()
+    }];
+    let trusted = crate::flow::TrustedHosts::none();
+    let mut plan = crate::agent_builder::test_run::rewrite::plan(
+        ROUND32_P1_BEFORE_FIX,
+        crate::agent_builder::test_run::rewrite::Mode::Real,
+        &trusted,
+        None,
+    )
+    .unwrap();
+    let df = |plan: &crate::agent_builder::test_run::rewrite::Plan| {
+        plan.inputs.iter().find(|(name, _)| name == "df_values").map(|(_, value)| value.clone())
+    };
+    let before = df(&plan).expect("df_values is a start input");
+    assert!(!before.as_str().unwrap_or_default().contains("AuroraRun"), "the made-up sample of round 32: {before}");
+    run::with_values_of_the_files(&mut plan, ROUND32_P1_BEFORE_FIX, &files);
+    assert_eq!(df(&plan).unwrap(), "AuroraRun.id,AuroraRun.ph,AuroraRun.my,AuroraRun.sg,AuroraRun.vn");
+}
+
+/// F: the narrative step of p1 asks `temperature: 0.2`; moved to Haiku 5.5 the router refused it. The check's run now
+/// leaves out the parameters the cheap model refuses (`run_model_drop_params`), and keeps the others.
+#[test]
+fn the_cheap_model_gets_no_parameter_it_refuses() {
+    let drop = &config::config().run_model_drop_params;
+    assert!(drop.contains(&"temperature".to_owned()));
+    let moved = run::on_cheap_model(ROUND32_P1_BEFORE_FIX, "claude-haiku-5-5", drop).unwrap();
+    assert!(ROUND32_P1_BEFORE_FIX.contains("temperature: 0.2"));
+    assert!(!moved.contains("temperature"), "{moved}");
+    assert!(moved.contains("claude-haiku-5-5"));
+    let own_key = "version: \"1\"\ngraph:\n  nodes:\n  - id: write\n    type: llm\n    model:\n      provider: openai\n      name: gpt-4o\n      completion_params: { temperature: 0.3 }\n";
+    assert!(run::on_cheap_model(own_key, "claude-haiku-5-5", drop).unwrap().contains("temperature"), "own keys stay");
+}
+
+/// G: p1's deck of round 32 repeats each country's headline in its "Overall performance" box: two slides of one entry,
+/// not a repeat across entries. The repeat check passes it, and still fails round 31's p1 (one paragraph on five
+/// countries). The stale check still finds the campaign slides of September.
+#[test]
+fn a_paragraph_on_two_slides_of_one_entry_is_not_a_repeat() {
+    let made = round31_made(include_str!("fixtures/round32-p1-deck.json"), "aurora-run-mbr-2026-10.pptx");
+    let verdicts = round31_verdicts(&round31_checklist(Vec::new()), &made);
+    assert!(verdict_of(&verdicts, "app_own_paragraphs").pass, "{verdicts:#?}");
+    assert!(verdict_of(&verdicts, "app_no_leak").pass, "{verdicts:#?}");
+    let stale = verdict_of(&verdicts, "app_fresh_figures");
+    assert_eq!(stale.reason, "slides 4, 7, 10, 13, 16 still show last period's figures");
+
+    let round31 = round31_made(include_str!("fixtures/round31-p1-deck.json"), "aurora-run-mbr-2026-10.pptx");
+    let verdicts = round31_verdicts(&round31_checklist(Vec::new()), &round31);
+    assert!(!verdict_of(&verdicts, "app_own_paragraphs").pass, "round 31's p1 is still caught");
+}
+
+/// Round 31's p2 (found by the replay of the check): its DF values to cover had no default and its query only splits
+/// the list, so no filter compares it with a column. The input names the column `DF`, and gets its first values.
+#[test]
+fn an_input_that_names_a_column_of_the_files_takes_its_values() {
+    let flow = include_str!("fixtures/round31-p2-flow-t1.yaml");
+    let files = vec![ExampleFileInfo {
+        name: "raw-transactions.csv".into(),
+        value_columns: vec![ValueColumn {
+            column: "DF".into(),
+            kind: ValueColumnKind::Scope,
+            values: ["AuroraRun.id", "AuroraRun.ph", "AuroraRun.my", "AuroraRun.sg", "AuroraRun.vn", "Pinewood.id"]
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect(),
+        }],
+        ..ExampleFileInfo::default()
+    }];
+    let trusted = crate::flow::TrustedHosts::none();
+    let mut plan = crate::agent_builder::test_run::rewrite::plan(
+        flow,
+        crate::agent_builder::test_run::rewrite::Mode::Real,
+        &trusted,
+        None,
+    )
+    .unwrap();
+    run::with_values_of_the_files(&mut plan, flow, &files);
+    let markets = plan.inputs.iter().find(|(name, _)| name == "markets").map(|(_, value)| value.clone()).unwrap();
+    assert_eq!(markets, "AuroraRun.id,AuroraRun.ph,AuroraRun.my,AuroraRun.sg,AuroraRun.vn");
+    let month = plan.inputs.iter().find(|(name, _)| name == "month").map(|(_, value)| value.clone()).unwrap();
+    assert_eq!(month, "2026-10", "an input that names no column keeps its sample");
+}
+
+/// The value of an end step that is the path of the saved deck is not a leak (found by the replay of rounds 31 and
+/// 32); the same path written on a slide is.
+#[test]
+fn the_path_of_the_saved_file_is_not_a_leak_but_a_path_on_a_slide_is() {
+    let leak = Item { id: "leak".into(), text: "no leak".into(), required: true, check: Check::NoMetaText };
+    let files = example_files();
+    let known = Known { files: &files };
+    let saved = Evidence {
+        texts: vec![Piece {
+            source: "result of step end".into(),
+            text: "/home/person/agent/reports/aurora-mbr-2026-10.pptx".into(),
+        }],
+        decks: Vec::new(),
+        files: vec!["aurora-mbr-2026-10.pptx".into()],
+    };
+    assert!(program::check(&leak, &RunEnd::Succeeded, &saved, &known, config::config()).unwrap().pass);
+    let on_a_slide = round31_made(include_str!("fixtures/round31-p1-deck.json"), "deck.pptx");
+    assert!(!program::check(&leak, &RunEnd::Succeeded, &on_a_slide, &known, config::config()).unwrap().pass);
 }

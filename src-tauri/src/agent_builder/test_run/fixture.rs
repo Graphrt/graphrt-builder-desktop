@@ -169,12 +169,12 @@ fn sample_at(schema: &Json, depth: usize, key: &str) -> Json {
 
 /// The model of a test run on fixtures: it answers without a provider, a key or a cost.
 #[derive(Debug)]
-pub(super) struct FixtureModel {
+pub(in crate::agent_builder) struct FixtureModel {
     text: String,
 }
 
 impl FixtureModel {
-    pub(super) fn new(language: Language) -> Self {
+    pub(in crate::agent_builder) fn new(language: Language) -> Self {
         let text = match language {
             Language::Indonesian => "Contoh jawaban dari data uji (bukan dari model sungguhan).",
             _ => "Sample answer from test data (not from a real model).",

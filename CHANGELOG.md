@@ -30,6 +30,14 @@ The app and Put it online run graphrt 0.15.0.
 
 ### Fixed
 
+- **The check of a new agent runs it the way the person's run does**: round 32 and a replay of the check on the agents of rounds 31 and 32 (real plugins on the example files, no model) found several false failures, now fixed:
+  - A filter the person fills in (the DF values) takes the values of the example files, as the trial run of a draft does, instead of a made-up sample that matched no row. This includes an input that only names the column, such as "DF values to cover".
+  - A model step moved to the cheap model no longer carries parameters it refuses (`temperature`, `run_model_drop_params` in `brief_check.yaml`).
+  - A deck step's template map is written to the work folder before the run, as a real run does. Every deck agent failed there before ("No file at deck-maps/map.yaml"), and so did the Test card's run and the run of an example result.
+  - The path of the file the agent saved is no longer taken for a leak. A path on a slide still is.
+  - One paragraph on two slides of the same entry (a headline repeated in its box) is no longer taken for one paragraph on the slides of several entries.
+
+  On the replay, the check now finds exactly what each round's real deck got wrong (last month's figures, one paragraph on five countries, raw JSON on the Summary slide, September's campaign slides) and nothing else.
 - **The check of a new deck agent runs the agent, also before you install its plugins**: right after a build the deck's plugins (`pptx-template`, `text-compare`, `local-files`) are not installed yet, so the check could not run the agent and only read its steps (round 32's p1). The check now installs those the trial run of a draft may install (`installable_plugins` in `brief_check.yaml`), and shows the steps of any other missing plugin as what they would do, so the deck is still made and checked.
 - **The check of a new agent reads what the deck really says**: it now adds its own items to every build from example files. The result must hold no raw data of a step and no file path (round 31's p2 showed a model's JSON on its Summary slide, p1 the template's path on its first slide). No slide with figures may still show the template's figures (p1's contribution and Summary slides, and the campaign slides of both, were last month's). No paragraph may be repeated on the slides of other entries (p1 had one country's paragraph on all five). A checklist item can also ask that the result names given words, such as the channels, outside leaked text. The checklist no longer adds a schedule or anything else the request does not name.
 - **The check's trial run has the agent's rates**: the run on the example files had no `config/markets.csv`, so a report that converts money failed there when the person's run would not. The test runs now put the agent's rates in their work folder, as a real run does.
