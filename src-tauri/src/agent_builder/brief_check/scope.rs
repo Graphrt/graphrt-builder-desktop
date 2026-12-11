@@ -15,7 +15,7 @@ const MAX_ROWS: usize = 500_000;
 const MIN_ITEM_CHARS: usize = 8;
 
 /// The fields of one CSV line (double quotes and doubled quotes inside them understood).
-fn fields(line: &str) -> Vec<String> {
+pub(crate) fn fields(line: &str) -> Vec<String> {
     let mut fields = Vec::new();
     let mut current = String::new();
     let mut quoted = false;

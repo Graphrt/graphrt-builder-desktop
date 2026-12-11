@@ -57,27 +57,45 @@ fn file_inputs(nodes: &[Json]) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
+/// The kinds of file, each with the words that name it.
+const KINDS: [&[&str]; 4] = [
+    &["csv", "tsv"],
+    &["parquet"],
+    &["xlsx", "excel", "workbook", "spreadsheet"],
+    &["pptx", "powerpoint", "deck", "slides"],
+];
+
 /// Words that say what kind a file is, by its extension.
 fn kind_words(file: &ExampleFileInfo) -> &'static [&'static str] {
     match file.name.rsplit_once('.').map(|(_, extension)| extension.to_lowercase()).as_deref() {
-        Some("csv" | "tsv") => &["csv", "tsv"],
-        Some("parquet") => &["parquet"],
-        Some("xlsx" | "xlsm" | "xls") => &["xlsx", "excel", "workbook", "spreadsheet"],
-        Some("pptx") => &["pptx", "powerpoint", "deck", "slides"],
+        Some("csv" | "tsv") => KINDS[0],
+        Some("parquet") => KINDS[1],
+        Some("xlsx" | "xlsm" | "xls") => KINDS[2],
+        Some("pptx") => KINDS[3],
         _ => &[],
     }
 }
 
+fn names_any(input_words: &[String], kind: &[&str]) -> bool {
+    kind.iter().any(|word| input_words.iter().any(|candidate| candidate == word))
+}
+
 /// How well an input called `input_words` fits `file`: two for each word of the file's name, one
-/// for a word that names its kind.
+/// for a word that names its kind. Zero when the input names exactly one kind and the file is of
+/// another: item 373's `template_deck` ("Last month's deck (PowerPoint)") shared the word
+/// "template" with `template-detail-report.xlsx` and was taken for it, not for the deck.
 fn score(input_words: &[String], file: &ExampleFileInfo) -> usize {
     let stem_words: Vec<String> = words(file.name.rsplit_once('.').map_or(file.name.as_str(), |(stem, _)| stem))
         .into_iter()
         .filter(|word| word.len() > 2 && !word.chars().all(|character| character.is_ascii_digit()))
         .collect();
     let named = stem_words.iter().filter(|word| input_words.contains(word)).count() * 2;
-    let kind = usize::from(kind_words(file).iter().any(|word| input_words.iter().any(|candidate| candidate == word)));
-    named + kind
+    let of_its_kind = names_any(input_words, kind_words(file));
+    let named_kinds = KINDS.iter().filter(|kind| names_any(input_words, kind)).count();
+    if named_kinds == 1 && !of_its_kind {
+        return 0;
+    }
+    named + usize::from(of_its_kind)
 }
 
 /// The attached file that fits `input_words` best, when one does and no other fits as well.
@@ -205,6 +223,29 @@ mod tests {
             Some("monthly-segment-campaign.xlsx")
         );
         assert!(file_of_input(nodes, "missing", &files).is_none());
+    }
+
+    /// Item 373's A-p2 draft (Gemini 3.8 Flash) named the deck input `template_deck`, "Last month's deck
+    /// (PowerPoint)". By words alone it fit `template-detail-report.xlsx` best ("template", two points) and the
+    /// deck only by its kind (one point): the check's run gave the workbook to `pptx-template.fill`, and the builder
+    /// spent 14 rounds mending what was right. An input that names one kind stands only for files of that kind.
+    #[test]
+    fn an_input_that_names_a_kind_is_matched_to_a_file_of_that_kind() {
+        let flow = "graph:\n  nodes:\n    - id: start\n      type: start\n      variables:\n        - { variable: template_deck, type: file, label: \"Last month's deck (PowerPoint)\" }\n        - { variable: detail_report, type: file, label: \"Detail report workbook (Excel)\" }\n        - { variable: transactions, type: file, label: \"Raw transactions (CSV)\" }\n        - { variable: template, type: file, label: \"Template\" }\n";
+        let document: Json = serde_saphyr::from_str(flow).unwrap();
+        let nodes = document.pointer("/graph/nodes").unwrap().as_array().unwrap();
+        let files = vec![
+            book("template-detail-report.xlsx", &["summary not welcom", "Uplift"]),
+            book("monthly-segment-campaign.xlsx", &["Segments"]),
+            ExampleFileInfo { name: "aurora-mbr-2026-09.pptx".into(), ..ExampleFileInfo::default() },
+            ExampleFileInfo { name: "raw-transactions.csv".into(), ..ExampleFileInfo::default() },
+        ];
+        let file = |input: &str| file_of_input(nodes, input, &files).map(|file| file.name.as_str());
+        assert_eq!(file("template_deck"), Some("aurora-mbr-2026-09.pptx"));
+        assert_eq!(file("detail_report"), Some("template-detail-report.xlsx"));
+        assert_eq!(file("transactions"), Some("raw-transactions.csv"));
+        // An input that names no kind is matched by its words, as before.
+        assert_eq!(file("template"), Some("template-detail-report.xlsx"));
     }
 
     #[test]

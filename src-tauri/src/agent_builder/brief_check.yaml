@@ -103,6 +103,28 @@ bad_money_patterns:
   - '(?i)\b(?:usd|idr|rp\.?|php|myr|sgd|vnd|thb|eur)\s?\d{1,3}(?:,\d{3})*\.\d(?:[^\w]|$)'
   - '(?i)\b(?:usd|idr|rp\.?|php|myr|sgd|vnd|thb|eur)\s?\d{5,}'
 
+# Amounts in the wrong currency (`money_scale`): item 373's small-model build wrote Indonesia's rupiah sales as
+# "USD 720,695,525.30". For each currency below, the app adds up every figure the example files label with it (a column
+# "CRM Sales (USD)", a row "Total sales (USD)"), on this computer. An amount a person reads that is more than
+# `money_ceiling_factor` times that sum is in another currency. A currency no example file labels is not checked.
+# `written`: what stands next to an amount of it, before or after (case ignored). `labels`: words of a column or row
+# label of the example files.
+money_currencies:
+  - { code: USD, written: [usd, us$, $], labels: [usd] }
+  - { code: EUR, written: [eur, €], labels: [eur] }
+  - { code: IDR, written: [idr, rp, rp.], labels: [idr, rupiah] }
+  - { code: SGD, written: [sgd, s$], labels: [sgd] }
+  - { code: MYR, written: [myr, rm], labels: [myr] }
+  - { code: PHP, written: [php, ₱], labels: [php] }
+  - { code: VND, written: [vnd, ₫], labels: [vnd] }
+  - { code: THB, written: [thb, ฿], labels: [thb] }
+# Words after an amount that multiply it ("USD 4.4M", "Rp 12 juta").
+money_multipliers: { k: 1000, rb: 1000, ribu: 1000, m: 1000000, mn: 1000000, mio: 1000000, million: 1000000, jt: 1000000, juta: 1000000, b: 1000000000, bn: 1000000000, billion: 1000000000, miliar: 1000000000, t: 1000000000000, triliun: 1000000000000 }
+# A report adds the files' figures up in other ways (all sales from a share, several months), so an amount may be well
+# above their sum before it is wrong. Item 373: the files' USD figures add up to about USD 516,000; the largest true
+# amount was about USD 265,000, the rupiah written as dollars USD 720 million.
+money_ceiling_factor: 10
+
 # The checks the app can make itself. The checklist model picks one for an item when it fits; anything else is judged.
 check_kinds:
   each_value: >-
@@ -149,7 +171,8 @@ fix_request: |-
   give (data the files do not hold, a rate, an account), ask one short question instead of guessing.
 
 # The app's own items, checked by program on every run that fits (`when`): `example_files` (the agent ran on example
-# files), `deck` (one of the example files is a deck the agent fills). They are left out when there is no run.
+# files), `deck` (one of the example files is a deck the agent fills), `money_labels` (the example files label figures
+# with a currency of `money_currencies`). They are left out when there is no run.
 app_items:
   - id: run
     when: example_files
@@ -179,6 +202,13 @@ app_items:
     text:
       en: Every money amount is written as a report shows it (thousand separators, no stray decimal)
       id: Setiap nominal uang ditulis seperti di laporan (pemisah ribuan, tanpa desimal yang janggal)
+  - id: app_money_currency
+    when: money_labels
+    required: true
+    check: { kind: money_scale }
+    text:
+      en: Every money amount is labelled with the currency it is in (local money is not written as USD)
+      id: Setiap nominal uang diberi mata uang yang benar (uang lokal tidak ditulis USD)
   - id: app_one_scope
     when: single_scope
     required: true
