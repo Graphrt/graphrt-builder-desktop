@@ -118,10 +118,14 @@ fn is_lookup(node: &Json) -> bool {
             .is_none_or(|method| ["get", "head", "options"].contains(&method.trim().to_lowercase().as_str()))
 }
 
-fn role_of(node: &Json, mode: Mode, trusted: &TrustedHosts) -> Role {
+fn role_of(node: &Json, mode: Mode, trusted: &TrustedHosts, previewed: &[String]) -> Role {
     let kind = kind_of(node);
     if kind == "human-input" {
         return Role::Approval;
+    }
+    // A step of a plugin the run cannot have is shown as what it would do, like a step that sends.
+    if previewed.iter().any(|plugin| kind.strip_prefix(plugin.as_str()).is_some_and(|rest| rest.starts_with('.'))) {
+        return Role::DryRun;
     }
     let config: Map<String, Json> = node.as_object().cloned().unwrap_or_default();
     let sends = !matches!(kind, "start" | "end" | "answer") && crate::flow::is_sending_node(kind, &config, trusted);
@@ -149,6 +153,21 @@ pub(in crate::agent_builder) fn plan(
     trusted: &TrustedHosts,
     source: Option<Kind>,
 ) -> Result<Plan, String> {
+    plan_previewing(flow_yaml, mode, trusted, source, &[])
+}
+
+/// [`plan`] with the steps of the plugins `previewed` (names, such as `local-files`) shown as what they would do
+/// instead of run: the check against the request runs an agent whose plugin the app may not install by itself.
+///
+/// # Errors
+/// A sentence when the document cannot be read.
+pub(in crate::agent_builder) fn plan_previewing(
+    flow_yaml: &str,
+    mode: Mode,
+    trusted: &TrustedHosts,
+    source: Option<Kind>,
+    previewed: &[String],
+) -> Result<Plan, String> {
     let mut document: Json =
         serde_saphyr::from_str(flow_yaml).map_err(|error| format!("the agent's steps cannot be read ({error})"))?;
     let graph = document.get("graph").and_then(Json::as_object).ok_or("the agent has no steps")?;
@@ -156,7 +175,7 @@ pub(in crate::agent_builder) fn plan(
     let edges: Vec<Json> = graph.get("edges").and_then(Json::as_array).cloned().unwrap_or_default();
 
     let roles: HashMap<String, Role> =
-        nodes.iter().map(|node| (id_of(node).to_owned(), role_of(node, mode, trusted))).collect();
+        nodes.iter().map(|node| (id_of(node).to_owned(), role_of(node, mode, trusted, previewed))).collect();
     let is_removed = |id: &str| {
         roles.get(id) == Some(&Role::Fixture)
             && nodes.iter().any(|node| id_of(node) == id && is_outside_read(kind_of(node)))

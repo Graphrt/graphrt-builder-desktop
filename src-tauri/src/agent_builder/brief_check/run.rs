@@ -67,8 +67,15 @@ pub(crate) fn on_cheap_model(flow_yaml: &str, model: &str) -> Result<String, Str
     serde_saphyr::to_string(&document).map_err(|error| format!("the steps cannot be written ({error})"))
 }
 
-/// Runs `flow_yaml` (the agent `agent_id`) on `example_paths` with its model steps on `model`.
-pub(crate) async fn on_examples(
+/// The plugins of `missing` the check installs (on `installable`), and those whose steps it shows as what they would do.
+pub(crate) fn to_install_or_preview(missing: &[String], installable: &[String]) -> (Vec<String>, Vec<String>) {
+    missing.iter().cloned().partition(|name| installable.contains(name))
+}
+
+/// Runs `flow_yaml` (the agent `agent_id`) on `example_paths` with its model steps on `model`. Plugins it needs that are
+/// not installed are installed when `installable` lists them (`install`), and the steps of the others are previewed.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::agent_builder) async fn on_examples(
     db: &Database,
     credentials: &CredentialStore,
     agent_id: &str,
@@ -76,26 +83,49 @@ pub(crate) async fn on_examples(
     example_paths: &[String],
     model: &str,
     language: Language,
+    plugins: &Plugins<'_>,
 ) -> RunOutcome {
     let trusted = db.trusted_lookup_hosts(agent_id).unwrap_or_else(|_| TrustedHosts::none());
-    let mut plan = match rewrite::plan(flow_yaml, rewrite::Mode::Real, &trusted, None) {
-        Ok(plan) => plan,
-        Err(reason) => return RunOutcome::not_run(reason),
+    let mut previewed: Vec<String> = Vec::new();
+    let mut tried_install = false;
+    let (plan, execution) = loop {
+        let mut plan = match rewrite::plan_previewing(flow_yaml, rewrite::Mode::Real, &trusted, None, &previewed) {
+            Ok(plan) => plan,
+            Err(reason) => return RunOutcome::not_run(reason),
+        };
+        plan.yaml = match on_cheap_model(&plan.yaml, model) {
+            Ok(yaml) => yaml,
+            Err(reason) => return RunOutcome::not_run(reason),
+        };
+        let setup = runner::Setup {
+            db,
+            credentials,
+            mode: rewrite::Mode::Real,
+            trusted_hosts: &trusted,
+            example_paths,
+            agent_id: Some(agent_id),
+            language,
+        };
+        let execution = runner::execute(&plan, &setup).await;
+        if execution.missing_plugins.is_empty() || tried_install {
+            break (plan, execution);
+        }
+        tried_install = true;
+        let (install, preview) = to_install_or_preview(&execution.missing_plugins, plugins.installable);
+        if !install.is_empty() {
+            match (plugins.install)(install.clone()).await {
+                Ok(()) => log::info!("the check against the request installed {}", install.join(", ")),
+                Err(failure) => {
+                    log::info!("the check against the request could not install {}: {failure:?}", install.join(", "));
+                    break (plan, execution);
+                }
+            }
+        }
+        if !preview.is_empty() {
+            log::info!("the check against the request previews the steps of {}", preview.join(", "));
+        }
+        previewed.extend(preview);
     };
-    plan.yaml = match on_cheap_model(&plan.yaml, model) {
-        Ok(yaml) => yaml,
-        Err(reason) => return RunOutcome::not_run(reason),
-    };
-    let setup = runner::Setup {
-        db,
-        credentials,
-        mode: rewrite::Mode::Real,
-        trusted_hosts: &trusted,
-        example_paths,
-        agent_id: Some(agent_id),
-        language,
-    };
-    let execution = runner::execute(&plan, &setup).await;
     let end = match &execution.ended {
         runner::Ended::Succeeded => RunEnd::Succeeded,
         runner::Ended::Failed { id, error } => RunEnd::Failed { step: id.clone(), error: error.clone() },
@@ -110,4 +140,10 @@ pub(crate) async fn on_examples(
         .collect();
     let evidence = Evidence::read(&end_outputs, &execution.files).await;
     RunOutcome { end, evidence, tokens: execution.tokens, not_run: None }
+}
+
+/// What the check's run may install, and how.
+pub(in crate::agent_builder) struct Plugins<'a> {
+    pub installable: &'a [String],
+    pub install: &'a crate::agent_builder::dry_run::Installer,
 }

@@ -19,6 +19,13 @@ judge_model: claude-haiku-5-5
 run_model: claude-haiku-5-5
 # Most items of a checklist (the app's own items come on top).
 max_items: 10
+# Plugins the check's run installs by itself when the agent needs them and they are not there yet (from the official
+# catalog, with the permissions each declares, as the trial run of a draft does). Round 32: right after a build the
+# person had not installed the deck's plugins yet, and the check could not run the agent. A step of any other plugin
+# the computer lacks is shown as what it would do, and the rest of the agent runs.
+installable_plugins: [duckdb, excel-csv, pptx-template, text-compare]
+# Longest the installs may take, in seconds.
+install_seconds: 90
 # Most changes the builder is asked for after a failed check.
 max_repairs: 2
 # What a round of checking and fixing costs before one was measured, in rupiah (a fix by the builder, a run, a judge

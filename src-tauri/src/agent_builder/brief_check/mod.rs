@@ -475,8 +475,19 @@ pub async fn check_new_agent(
         with_example_files,
     };
     let language = db.get_agent(agent_id).map_or(Language::Unknown, |agent| language::detect(&agent.description));
+    let install =
+        |names: Vec<String>| -> futures::future::BoxFuture<'static, Result<(), super::dry_run::InstallFailure>> {
+            Box::pin(super::dry_run::install_listed(
+                names,
+                &config.installable_plugins,
+                Duration::from_secs(config.install_seconds),
+            ))
+        };
+    let plugins = run::Plugins { installable: &config.installable_plugins, install: &install };
+    let plugins = &plugins;
     let run = |flow_yaml: String| async move {
-        run::on_examples(db, credentials, agent_id, &flow_yaml, example_files, &config.run_model, language).await
+        run::on_examples(db, credentials, agent_id, &flow_yaml, example_files, &config.run_model, language, plugins)
+            .await
     };
     let fix = |request: String| async move {
         let Ok(before) = db.get_agent(agent_id).map(|agent| agent.current_version) else {

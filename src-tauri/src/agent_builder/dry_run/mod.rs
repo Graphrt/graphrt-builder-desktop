@@ -114,7 +114,7 @@ impl ModelRegistrySource for TrialModels {
 
 /// Why the plugins a trial needs could not be installed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum InstallFailure {
+pub(in crate::agent_builder) enum InstallFailure {
     /// The config does not let the trial install them (or one of them is not on its list).
     NotAllowed,
     /// The app published no plugin service (a harness, a test).
@@ -128,7 +128,7 @@ pub(super) enum InstallFailure {
 }
 
 /// What installs the plugins a trial lacks: the app's own installer in a real build, a stand-in in a test.
-pub(super) type Installer =
+pub(in crate::agent_builder) type Installer =
     dyn Fn(Vec<String>) -> futures::future::BoxFuture<'static, Result<(), InstallFailure>> + Send + Sync;
 
 /// What one trial did, for the report of a round: whether it ran, and when it did not, why.
@@ -323,7 +323,20 @@ fn not_installed_reason(names: &[String], failure: Option<&InstallFailure>, lang
 /// Install button of the app does), when the config lists them and allows it.
 async fn install_missing(names: Vec<String>) -> Result<(), InstallFailure> {
     let config = trial_config();
-    if !config.install_plugins || names.iter().any(|name| !config.installable.contains(name)) {
+    if !config.install_plugins {
+        return Err(InstallFailure::NotAllowed);
+    }
+    install_listed(names, &config.installable, Duration::from_secs(config.install_seconds)).await
+}
+
+/// Installs `names` from the official catalog with the permissions each declares (as the app's Install button does),
+/// when every one of them is in `allowed`, within `limit`. The trial run and the check against the request use it.
+pub(in crate::agent_builder) async fn install_listed(
+    names: Vec<String>,
+    allowed: &[String],
+    limit: Duration,
+) -> Result<(), InstallFailure> {
+    if names.iter().any(|name| !allowed.contains(name)) {
         return Err(InstallFailure::NotAllowed);
     }
     let Some(service) = crate::plugins::active::current_search() else { return Err(InstallFailure::NoService) };
@@ -345,7 +358,7 @@ async fn install_missing(names: Vec<String>) -> Result<(), InstallFailure> {
         }
         Ok(())
     };
-    match tokio::time::timeout(Duration::from_secs(config.install_seconds), work).await {
+    match tokio::time::timeout(limit, work).await {
         Ok(result) => result,
         Err(_) => {
             log::info!("the trial run could not install {} in time", names.join(", "));
