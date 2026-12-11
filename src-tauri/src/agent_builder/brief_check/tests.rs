@@ -1059,3 +1059,35 @@ fn a_model_step_the_cheap_model_could_not_answer_is_told_apart_from_a_failed_wor
     );
     assert!(run::cheap_model_failure(&plan, &failed("write", "rule check failed"), patterns).is_none());
 }
+
+/// Round 32's p2 (second run): `brand` ("Brand to cover") is one value the agent reads with `LIKE`; given every brand
+/// of the file joined, no row matched and the data gate failed. One value for a singular input, a list for a list.
+#[test]
+fn a_singular_input_takes_one_value_and_a_list_takes_several() {
+    let flow = include_str!("fixtures/round32-p2b-flow-before-fix.yaml");
+    let column = |name: &str, kind: ValueColumnKind, values: &[&str]| ValueColumn {
+        column: name.into(),
+        kind,
+        values: values.iter().map(|value| (*value).to_owned()).collect(),
+    };
+    let files = vec![ExampleFileInfo {
+        name: "raw-transactions.csv".into(),
+        value_columns: vec![
+            column("brand", ValueColumnKind::Scope, &["Aurora Run", "Pinewood", "Tidewater"]),
+            column("Country", ValueColumnKind::Market, &["ID", "PH", "MY", "SG", "VN"]),
+        ],
+        ..ExampleFileInfo::default()
+    }];
+    let trusted = crate::flow::TrustedHosts::none();
+    let mut plan = crate::agent_builder::test_run::rewrite::plan(
+        flow,
+        crate::agent_builder::test_run::rewrite::Mode::Real,
+        &trusted,
+        None,
+    )
+    .unwrap();
+    run::with_values_of_the_files(&mut plan, flow, &files);
+    let input = |name: &str| plan.inputs.iter().find(|(input, _)| input == name).map(|(_, value)| value.clone()).unwrap();
+    assert_eq!(input("brand"), "Aurora Run");
+    assert_eq!(input("countries"), "ID,PH,MY,SG,VN");
+}
