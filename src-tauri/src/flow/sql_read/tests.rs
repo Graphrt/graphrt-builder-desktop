@@ -114,7 +114,10 @@ fn sql_built_from_values_of_the_run_asks_first() {
     assert!(!reads("bigquery.query", json!({ "sql": ["start", "query"] })));
     assert!(!reads("bigquery.query", json!({})));
     // Values bound as parameters are not SQL.
-    assert!(reads("bigquery.query", json!({ "sql": "SELECT * FROM t WHERE a = @a", "params": { "a": "{{#start.a#}}" } })));
+    assert!(reads(
+        "bigquery.query",
+        json!({ "sql": "SELECT * FROM t WHERE a = @a", "params": { "a": "{{#start.a#}}" } })
+    ));
 }
 
 #[test]
@@ -122,4 +125,13 @@ fn other_operations_keep_their_approval_whatever_their_sql_says() {
     for kind in ["postgres.execute", "mysql.execute", "sqlite.execute", "clickhouse.execute", "github.api_request"] {
         assert!(!reads(kind, json!({ "sql": "SELECT 1", "statement": "SELECT 1" })), "{kind}");
     }
+}
+
+#[test]
+fn a_way_one_server_has_to_run_more_than_the_parser_sees_asks_first() {
+    // Snowflake's `->>` runs the next statement; the parser reads `1 ->> DELETE FROM t` as a SELECT.
+    assert!(!reads("snowflake.execute", json!({ "statement": "SELECT 1 ->> DELETE FROM t" })));
+    // A bare carriage return ends a `--` comment on the server.
+    assert!(!reads("postgres.query", json!({ "sql": "SELECT 1 -- x\r, pg_sleep(10)" })));
+    assert!(reads("postgres.query", json!({ "sql": "SELECT data ->> 'name' FROM t\r\n-- note\r\n" })));
 }

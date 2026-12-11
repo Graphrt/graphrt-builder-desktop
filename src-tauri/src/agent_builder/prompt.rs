@@ -327,14 +327,8 @@ fn append_trusted_hosts_guide(rules: String, trusted_hosts: &TrustedHosts) -> St
 }
 
 /// The query steps whose SQL the approval check reads (`flow::sql_read`).
-const QUERY_STEPS: &[&str] = &[
-    "bigquery.query",
-    "snowflake.execute",
-    "postgres.query",
-    "mysql.query",
-    "sqlite.query",
-    "clickhouse.query",
-];
+const QUERY_STEPS: &[&str] =
+    &["bigquery.query", "snowflake.execute", "postgres.query", "mysql.query", "sqlite.query", "clickhouse.query"];
 
 /// For a job with a database or warehouse: which query needs no approval.
 fn append_reading_query_guide(rules: String, plugin_guide: &str) -> String {

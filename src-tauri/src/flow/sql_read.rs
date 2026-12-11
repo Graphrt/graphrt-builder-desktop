@@ -13,9 +13,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
-use sqlparser::ast::{
-    Expr, ObjectName, ObjectNamePart, Query, SetExpr, Statement, TableFactor, Visit, Visitor,
-};
+use sqlparser::ast::{Expr, ObjectName, ObjectNamePart, Query, SetExpr, Statement, TableFactor, Visit, Visitor};
 use sqlparser::dialect::{
     BigQueryDialect, ClickHouseDialect, Dialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect, SnowflakeDialect,
 };
@@ -58,13 +56,13 @@ fn sql_of(kind: &str) -> Option<(&'static str, Box<dyn Dialect>)> {
 pub(super) fn only_reads(kind: &str, config: &Map<String, Json>) -> bool {
     let Some((field, dialect)) = sql_of(kind) else { return false };
     let Some(sql) = config.get(field).and_then(Json::as_str) else { return false };
-    is_one_reading_select(sql, dialect.as_ref())
+    is_one_reading_select(kind, sql, dialect.as_ref())
 }
 
-fn is_one_reading_select(sql: &str, dialect: &dyn Dialect) -> bool {
+fn is_one_reading_select(kind: &str, sql: &str, dialect: &dyn Dialect) -> bool {
     let sql = sql.trim();
     let sql = sql.strip_suffix(';').unwrap_or(sql);
-    if may_be_read_another_way(sql) {
+    if may_be_read_another_way(sql) || (kind == "snowflake.execute" && sql.contains("->>")) {
         return false;
     }
     let Ok(statements) = Parser::parse_sql(dialect, sql) else { return false };
@@ -73,9 +71,12 @@ fn is_one_reading_select(sql: &str, dialect: &dyn Dialect) -> bool {
 }
 
 /// Text that the parser here and the server may split differently: a second statement, a
-/// `{{#…#}}` value, comments (`/* */`, `#`, `--x`), escapes and dollar quotes.
+/// `{{#…#}}` value, comments (`/* */`, `#`, `--x`), escapes, dollar quotes and a carriage return
+/// of its own (it ends a comment for a server). Snowflake's `->>`, which runs the next statement,
+/// is refused by the caller: other databases use it to read JSON.
 fn may_be_read_another_way(sql: &str) -> bool {
     [";", "{{", "/*", "#", "\\", "$$"].iter().any(|mark| sql.contains(mark))
+        || sql.replace("\r\n", "\n").contains('\r')
         || sql.split("--").skip(1).any(|after| after.chars().next().is_some_and(|next| !next.is_whitespace()))
 }
 

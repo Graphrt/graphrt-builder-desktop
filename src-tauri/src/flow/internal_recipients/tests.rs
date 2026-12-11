@@ -3,14 +3,8 @@ use serde_json::json;
 use super::*;
 
 fn team() -> InternalRecipients {
-    InternalRecipients::parse([
-        "acme.test",
-        "owner@gmail.com",
-        "#finance",
-        "+62 812-3456-7890",
-        "-100200300",
-    ])
-    .expect("valid entries")
+    InternalRecipients::parse(["acme.test", "owner@gmail.com", "#finance", "+62 812-3456-7890", "-100200300"])
+        .expect("valid entries")
 }
 
 fn inside(kind: &str, config: serde_json::Value) -> bool {
@@ -33,11 +27,18 @@ fn an_entry_that_could_cover_strangers_or_is_not_a_recipient_is_refused() {
 
 #[test]
 fn an_email_whose_every_recipient_is_internal_stays_inside() {
-    for kind in
-        ["gmail-api.send_message", "email.send_email", "microsoft-graph.send_mail", "resend.send_email", "sendgrid.send_mail"]
-    {
+    for kind in [
+        "gmail-api.send_message",
+        "email.send_email",
+        "microsoft-graph.send_mail",
+        "resend.send_email",
+        "sendgrid.send_mail",
+    ] {
         assert!(inside(kind, json!({ "to": "ana@acme.test", "subject": "{{#start.title#}}" })), "{kind}");
-        assert!(inside(kind, json!({ "to": ["ana@ACME.test", "owner@gmail.com"], "cc": "budi@acme.test, ana@acme.test" })), "{kind}");
+        assert!(
+            inside(kind, json!({ "to": ["ana@ACME.test", "owner@gmail.com"], "cc": "budi@acme.test, ana@acme.test" })),
+            "{kind}"
+        );
     }
 }
 

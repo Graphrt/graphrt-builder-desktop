@@ -148,8 +148,8 @@ impl AppSettings {
             return Err(crate::error::AppError::InvalidInput("run history must be kept for at least 1 day".into()));
         }
         self.run_limits.validate()?;
-        let internal = InternalRecipients::parse(&self.internal_recipients)
-            .map_err(crate::error::AppError::InvalidInput)?;
+        let internal =
+            InternalRecipients::parse(&self.internal_recipients).map_err(crate::error::AppError::InvalidInput)?;
         self.run_limits.save(db)?;
         db.set_setting(KEY_INTERNAL_RECIPIENTS, &serde_json::to_string(internal.entries())?)?;
         let flags = [
