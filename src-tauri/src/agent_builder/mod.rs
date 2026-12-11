@@ -1698,8 +1698,8 @@ async fn draft_keeping_last(
             (Some(Err(_)), Some(base)) => base.to_owned(),
             _ => extract::workflow_yaml(&reply),
         };
-        // `text: Ringkas ini: {{#a.b#}}` breaks the YAML; quoting it is always the fix.
-        let written = shape::quote_plain_text_values(written);
+        // `text: Ringkas ini: {{#a.b#}}` breaks the YAML; quoting it is always the fix. So does `[items[*].status]`.
+        let written = shape::quote_plain_text_values(shape::quote_selector_lists(written));
         let written = flow::quote_text_fields(&written).unwrap_or(written);
         let flow_yaml = use_available_models(written, builder);
         // A model step that reads a guessed path into a response gets the whole response instead.

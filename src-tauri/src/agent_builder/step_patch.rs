@@ -47,6 +47,9 @@ fn patch_in(reply: &str) -> Option<Map<String, Json>> {
         if body.lines().any(|line| line.starts_with("graph:")) {
             return None;
         }
+        // The same mends as a whole document gets before it is read (round 32's p2 wrote `[items[*].status]`).
+        let body = super::shape::quote_selector_lists(body);
+        let body = super::shape::quote_plain_text_values(body);
         let value: Json = serde_saphyr::from_str(&body).ok()?;
         let fields = value.as_object()?;
         let is_patch = !fields.is_empty() && fields.keys().all(|key| PATCH_KEYS.contains(&key.as_str()));

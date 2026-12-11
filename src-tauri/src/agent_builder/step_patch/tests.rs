@@ -124,3 +124,19 @@ fn a_patch_of_round_29_p2_is_a_fraction_of_the_document() {
     assert!(patch_tokens < 8_000, "{patch_tokens}");
     assert!(patch_tokens * 2 < document_tokens, "{patch_tokens} vs {document_tokens}");
 }
+
+/// Round 32's p2: the fix after the check came back as a patch of the `write` step, with a check that lists
+/// `fields: [items[*].status]` (not YAML as written). The app asked for the whole document instead, and the builder
+/// wrote 12,838 tokens and four repair rounds. The patch is now read.
+#[test]
+fn the_patch_of_round_32_p2_is_read() {
+    let reply = include_str!("../brief_check/fixtures/round32-p2-fix-reply.txt");
+    let patch = patch_in(reply).expect("the patch is read");
+    let steps = patch.get("replace_steps").and_then(Json::as_array).expect("replace_steps");
+    assert_eq!(steps[0]["id"], "write");
+    assert!(reply.contains("fields: [items[*].status]"));
+    let mended = super::super::shape::quote_selector_lists("      fields: [items[*].status, b]\n".to_owned());
+    assert_eq!(mended, "      fields: [\"items[*].status\", \"b\"]\n");
+    let untouched = "      fields: [a, b]\n".to_owned();
+    assert_eq!(super::super::shape::quote_selector_lists(untouched.clone()), untouched);
+}

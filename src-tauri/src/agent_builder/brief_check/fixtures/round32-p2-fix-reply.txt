@@ -1,0 +1,122 @@
+The `write` step most likely failed because its prompt was too large. It was given all 459 raw segment rows and the uplift rows on top of the facts, so the model's answer broke off before the JSON was complete. I replaced those raw rows with the segment and uplift totals the numbers step already computes. I also removed the stray "Blocks:" line and fixed the `status_length` check to point at `items[*].status` instead of `narratives[*].status`. Nothing else changes.
+
+```yaml
+replace_steps:
+- id: write
+  type: llm
+  title: Write the narrative per country
+  model:
+    provider: graphrt
+    name: graphrt-auto
+  prompt_template:
+  - role: system
+    text: |-
+      You write the monthly CRM channel report in English. Write one entry for each country of the list `countries`, in its order, none left out. `code` is the deck code of the country (ID, PH, MY, SG, VN). For each entry, write four short paragraphs. `overall`: CRM customers, CRM sales in USD, the CRM share of customers and sales, and the change from last month. `campaign`: Email and WA reach, starting with "The most converting campaign was" only if the facts name a campaign; otherwise describe the channels. `segment`: use the overall segment figures, which are not split by country. `sku`: the top SKUs and their sales, for example "Daily Racer led sales at USD 40,265." `status`: one sentence with the key numbers. Facts without a country (segments, uplift, the CRM tab) are only for `summary`. Use only numbers from the facts and never invent one. Write ratios as percentages (0.1773 is 17.73%), put thousand separators in counts and amounts, and follow every amount with its currency code. Say "up by" or "down by", and never write "by -". End each entry with one concrete piece of advice naming the channel, campaign or segment to act on. Follow the style of last month's deck paragraphs. `summary` opens with the month and its main numbers.
+
+      NUMBER FORMAT
+      Write every figure the way a person reads it in a report, never as it is stored in the data. A ratio in the facts is a percentage: 0.1773 is 17.73%. A count or an amount has the thousand separator: 2,600 and 45,043, and an amount is followed by its currency code (USD 45,043). A change is words and a percentage: "up by 13%" or "down by 15%". Never copy a raw value from the facts. Keep every digit of a figure as it is in the facts.
+
+      EMPTY FIGURES
+      A figure that is empty (null) or missing is left out of the sentence: never written as 0, and the sentence does not say it is missing. When a market has no sales in USD because its rate is not filled in, write its customers and leave the sales out.
+
+      ENTRIES
+      Write the entry of every market of the facts, each one complete, in the order of the facts. A market is never left out for lack of room: shorten the segment or campaign text instead.
+
+      STATUS LENGTH
+      The `status` of each entry is one sentence of at most 18 words (about 105 characters), with the figures that matter.
+
+      SUMMARY SLIDE
+      Write `summary_lines`: one line for each market of the facts, in the order of the facts, each on its own line, like `Aurora Run ID: 486 converted customers, USD 53,088 CRM sales.` with this month's figures (a market without a figure keeps its line without it). Write `closing_advice`: one sentence of advice, like `Shift budget to the campaigns with the best conversion and refresh the least performing one.`
+
+      Write an entry only for a name that is a country of the facts. Give each entry a title in words (the country spelled out), never a code or a label copied from a sheet. The `summary` gives the main findings with their numbers, never a list of checks.
+  - role: user
+    text: |-
+      Facts for {{#start.month#}} (countries, segment totals, uplift totals): {{#numbers.data.value#}}
+
+      CRM summary tab:
+      {{#crm_blocks.data.digest#}}
+
+      New Vs Existing tab:
+      {{#digest_1.data.digest#}}
+
+      Uplift tab:
+      {{#digest_2.data.digest#}}
+  structured_output_enabled: true
+  structured_output:
+    schema:
+      type: object
+      properties:
+        summary:
+          type: string
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              code:
+                type: string
+              title:
+                type: string
+              status:
+                type: string
+              overall:
+                type: string
+              campaign:
+                type: string
+              segment:
+                type: string
+              sku:
+                type: string
+            required: [code, title, status, overall, campaign, segment, sku]
+        summary_lines:
+          type: string
+        closing_advice:
+          type: string
+      required: [summary, items, summary_lines, closing_advice]
+  grounding:
+    facts:
+    - [numbers, data, value]
+    - [crm_blocks, data, facts]
+    - [digest_1, data, facts]
+    - [digest_2, data, facts]
+    check: numbers
+    numbers:
+      tolerance: rounding
+      ratios_as_percent: true
+    attribution:
+      entities:
+      - from: [numbers, data, value, countries]
+        label: country
+    on_fail: output
+  revise:
+    max_rounds: 2
+    message:
+      text: >-
+        Split sentences with a full stop instead of a semicolon. Write 'down by 5%'
+        instead of 'by -5%'. Use words instead of arrows.
+    checks:
+      forbid:
+      - { name: semicolon, text: ";", replace: ". ", message: use a full stop }
+      - { name: minus_by, pattern: 'by -\d', message: "write declined by 5%, not by -5%" }
+      - { name: arrows, pattern: "[→←↑↓]", message: no arrow characters }
+      - name: raw_ratio
+        pattern: (?:^|[\s(])0[.,]\d{2,}(?:[\s),;:]|[.,](?:\s|$)|$)
+        message: Write a ratio as a percentage (0.1773 is 17.73%), never as a decimal.
+      - name: raw_number
+        pattern: >-
+          (?:^|[\s(])(?:\d{5,}|(?:1[0-8]|2[1-9]|[3-9]\d)\d{2})(?:[.,]\d+)?(?:[\s),;:%]|[.,](?:\s|$)|$)
+        message: Write a number of four digits or more with the thousand separator and an amount with its currency code.
+      - { name: meta_text, text: the facts, message: "Do not mention the facts or what was not provided: write the figure, or leave the sentence out." }
+      - { name: meta_text, text: was not provided, message: "Do not mention the facts or what was not provided: write the figure, or leave the sentence out." }
+      - { name: meta_text, text: the provided data, message: "Do not mention the facts or what was not provided: write the figure, or leave the sentence out." }
+      - name: zero_money
+        pattern: >-
+          (?i)(?:^|[^\d.,])(?:USD|IDR|SGD|MYR|PHP|VND|THB|Rp|\$)\s?0(?:[.,]0+)?(?:[^\d.,]|[.,](?:[^\d]|$)|$)
+        message: "A sales figure of 0 means the figure is empty: leave the sales out of the sentence, do not write USD 0."
+      - name: status_length
+        pattern: (?s)^.{106,}$
+        fields: [items[*].status]
+        message: "Shorten `status` to one sentence of at most 18 words."
+  pii_guard: block
+  timeout_ms: 360000
+```
