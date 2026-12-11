@@ -39,3 +39,4 @@ export async function planSampleCheck(runId: string): Promise<SamplePlan | null>
 export function writeSampleCheck(runId: string, consent: boolean): Promise<SampleWritten> {
   return callBackend('write_sample_check', { runId, consent })
 }
+// proof: a frontend-only change skips the fixtures job (never merged)
