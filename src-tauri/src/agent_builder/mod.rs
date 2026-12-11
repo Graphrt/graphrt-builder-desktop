@@ -1246,6 +1246,9 @@ pub(crate) async fn revise_agent_with_extras(
                                 &agent.flow_yaml,
                                 files.as_ref().map(|files| files.files.as_slice()).unwrap_or_default(),
                             ),
+                            // Opsi C: a change sends the steps it changes, not the whole document again (round 32's
+                            // p2 wrote about 18,800 tokens on each of turns 2 to 5).
+                            step_patch::offer_note(),
                         ],
                     ),
                 )),

@@ -297,9 +297,26 @@ pub(in crate::agent_builder) fn with_values_of_the_files(
         })?;
         Some(Json::String(column.values.iter().take(5).cloned().collect::<Vec<_>>().join(",")))
     };
+    // A list ("Countries to cover, separated by commas", `countries`) keeps several values; one value ("Brand to cover",
+    // `brand`, which round 32's p2 read with `LIKE`) keeps the first only: every brand joined matched no row.
+    let is_list = |name: &str| {
+        let label = variables
+            .iter()
+            .find(|variable| variable.get("variable").and_then(Json::as_str) == Some(name))
+            .and_then(|variable| variable.get("label").and_then(Json::as_str))
+            .unwrap_or_default()
+            .to_lowercase();
+        name.ends_with('s')
+            || ["comma", "separated", "koma", "dipisah", "list", "daftar"].iter().any(|word| label.contains(word))
+    };
     for (name, value) in &mut plan.inputs {
         if let Some(found) = values.get(name).cloned().or_else(|| named_column(name)) {
-            *value = found;
+            *value = match found {
+                Json::String(text) if !is_list(name) => {
+                    Json::String(text.split(',').next().unwrap_or_default().trim().to_owned())
+                }
+                other => other,
+            };
         }
     }
 }

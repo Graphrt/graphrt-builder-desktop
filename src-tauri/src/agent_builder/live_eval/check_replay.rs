@@ -196,6 +196,7 @@ async fn replay(case: &Case, data: &std::path::Path) -> (BriefCheckResult, Vec<S
         files: &files,
         structure_note: Some(attached.note.as_str()),
         with_example_files: true,
+        example_paths: &paths,
     };
     let credentials = CredentialStore::in_memory();
     credentials.set_api_key(ModelProvider::Graphrt, "replay-key").unwrap();
@@ -314,6 +315,20 @@ async fn the_check_replays_the_agents_of_rounds_31_and_32() {
             checklist: include_str!("../brief_check/fixtures/round31-p2-checklist-reply.json"),
             caught: &["slides 4, 7, 10, 13, 16 still show last period's figures"],
             passed: &["✓ The agent runs on the example files without an error", "✓ What the agent makes holds no"],
+            cheap_breaks: false,
+            agent_model_retry: true,
+            max_fixes: 1,
+        },
+        Case {
+            name: "round 32 p2, second run (one brand input)",
+            request: P2_REQUEST,
+            flow: include_str!("../brief_check/fixtures/round32-p2b-flow-before-fix.yaml"),
+            checklist: include_str!("../brief_check/fixtures/round31-p2-checklist-reply.json"),
+            caught: &[],
+            passed: &[
+                "✓ The agent runs on the example files without an error",
+                "✓ Everything the result names (its campaigns) belongs to the one brand",
+            ],
             cheap_breaks: false,
             agent_model_retry: true,
             max_fixes: 1,

@@ -146,7 +146,7 @@ or delivers), other. Only what the request says; leave out a key it does not men
 
 const REVISION_REPLY_FORMAT: &str = "\
 Start with one or two short sentences, in plain words for a non-programmer, saying what you changed (no \
-markdown); when the change leaves something open (which channel, a key a step needs), ask it there too (never what the attached files or the start inputs already answer). Then reply with the complete updated workflow document inside one ```yaml fence and nothing else. \
+markdown); when the change leaves something open (which channel, a key a step needs), ask it there too (never what the attached files or the start inputs already answer). Then reply with only the steps you change, as the patch the request describes, inside one ```yaml fence and nothing else; write the complete updated workflow document instead only when most of it changes. \
 Keep the ids of steps you do not change, and change only what the request needs: do not rewrite, rename, translate \
 or reorder anything the person did not mention, and keep their language settings as they are. Existing model nodes keep their model unless \
 the request is about the model; new model nodes follow the model rule above.\n\
@@ -463,8 +463,8 @@ pub(super) fn repair_request(problem: &str, format_help: &[String]) -> String {
     format!(
         "graphrt could not use that document. The problem:\n\n{problem}{help}\n\n\
          Fix it and reply again in the same format: one short plain sentence saying what you fixed, then, in the same \
-         reply, the complete corrected workflow document inside one ```yaml fence (the whole document, not only \
-         the steps you changed). A reply that stops after the sentence is lost."
+         reply, the complete corrected workflow document inside one ```yaml fence (for a change the message offers a \
+         patch of the steps you change instead). A reply that stops after the sentence is lost."
     )
 }
 

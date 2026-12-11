@@ -124,7 +124,7 @@ fn fixed_deck() -> Evidence {
 
 fn verdicts_of(checklist: &Checklist, end: &RunEnd, result: &Evidence) -> Vec<Verdict> {
     let files = example_files();
-    let known = Known { files: &files };
+    let known = Known { files: &files, item_scopes: &Default::default() };
     checklist.items.iter().filter_map(|item| program::check(item, end, result, &known, config::config())).collect()
 }
 
@@ -183,7 +183,7 @@ fn a_run_that_fails_fails_the_run_item_only() {
 fn a_check_the_app_cannot_decide_is_left_to_the_judge() {
     let item = |check: Check| Item { id: "x".into(), text: "x".into(), required: true, check };
     let files = example_files();
-    let known = Known { files: &files };
+    let known = Known { files: &files, item_scopes: &Default::default() };
     let deck = fixed_deck();
     let config = config::config();
     assert!(program::check(
@@ -540,6 +540,7 @@ async fn round_30_p2_is_caught_fixed_and_told_with_its_cost() {
         files: &files,
         structure_note: Some("aurora-mbr-2026-09.pptx: slides Summary, Campaign Indonesia, Markets"),
         with_example_files: true,
+        example_paths: &[],
     };
     let runs = Mutex::new(vec![round30_deck(), fixed_deck()].into_iter());
     let run = |_flow: String| {
@@ -577,7 +578,7 @@ async fn round_30_p2_is_caught_fixed_and_told_with_its_cost() {
             "check_brief"
         ]
     );
-    assert!(result.summary.starts_with("Check against your request: 11 of 11 items met."), "{}", result.summary);
+    assert!(result.summary.starts_with("Check against your request: 12 of 12 items met."), "{}", result.summary);
     assert!(result.summary.contains("Build cost: about Rp ") && result.summary.contains("(limit Rp 75.000)"));
     // The checklist call saw the request and the structure, the judge the masked deck, never a cell.
     let asked = cheap.requests();
@@ -619,6 +620,7 @@ async fn a_round_past_the_limit_is_not_started_and_a_no_stops_the_fixing() {
             files: &files,
             structure_note: None,
             with_example_files: true,
+            example_paths: &[],
         };
         let run = |_flow: String| async { run_with(round30_deck()) };
         let fixed = Mutex::new(0);
@@ -655,6 +657,7 @@ async fn without_example_files_the_judge_reads_the_steps() {
         files: &[],
         structure_note: None,
         with_example_files: false,
+        example_paths: &[],
     };
     let run = |_flow: String| async { panic!("no run without example files") };
     let fix = |_request: String| async { FixOutcome::NoChange };
@@ -683,6 +686,7 @@ async fn an_agent_that_cannot_run_here_has_its_steps_checked_and_the_reason_told
         files: &files,
         structure_note: None,
         with_example_files: true,
+        example_paths: &[],
     };
     let run = |_flow: String| async {
         RunOutcome { not_run: Some("pptx-template is not installed yet".into()), ..run_with(Evidence::default()) }
@@ -753,9 +757,20 @@ fn the_cut_checklist_of_round_31_p1_keeps_its_whole_item() {
         true,
     );
     let ids: Vec<&str> = parsed.items.iter().map(|item| item.id.as_str()).collect();
-    assert_eq!(ids, [checklist::RUN_ITEM_ID, "app_no_leak", "app_fresh_figures", "app_own_paragraphs", "c1"]);
-    assert_eq!(parsed.items[4].text, "Total Email + WA sama dengan total CRM, dan hasil pengecekannya tercatat");
-    assert!(parsed.items[4].required);
+    assert_eq!(
+        ids,
+        [
+            checklist::RUN_ITEM_ID,
+            "app_no_leak",
+            "app_fresh_figures",
+            "app_money_format",
+            "app_one_scope",
+            "app_own_paragraphs",
+            "c1"
+        ]
+    );
+    assert_eq!(parsed.items[6].text, "Total Email + WA sama dengan total CRM, dan hasil pengecekannya tercatat");
+    assert!(parsed.items[6].required);
 }
 
 // ---- Round 31: the decks the agents of p1 and p2 made, read by the app's own checks (no model) ----
@@ -787,7 +802,7 @@ fn verdict_of<'a>(verdicts: &'a [Verdict], id: &str) -> &'a Verdict {
 
 fn round31_verdicts(checklist: &Checklist, made: &Evidence) -> Vec<Verdict> {
     let files = round31_files();
-    let known = Known { files: &files };
+    let known = Known { files: &files, item_scopes: &Default::default() };
     checklist
         .items
         .iter()
@@ -865,7 +880,14 @@ fn the_check_catches_what_round_31_p2_put_in_its_deck() {
         check: Check::Mentions { terms: vec!["Email".into(), "WhatsApp|WA".into()] },
     };
     let files = round31_files();
-    let in_prose = program::check(&prose, &RunEnd::Succeeded, &outside_json, &Known { files: &files }, config).unwrap();
+    let in_prose = program::check(
+        &prose,
+        &RunEnd::Succeeded,
+        &outside_json,
+        &Known { files: &files, item_scopes: &Default::default() },
+        config,
+    )
+    .unwrap();
     assert!(!in_prose.pass, "no slide text outside the JSON names the channels: {in_prose:?}");
 }
 
@@ -1015,7 +1037,7 @@ fn an_input_that_names_a_column_of_the_files_takes_its_values() {
 fn the_path_of_the_saved_file_is_not_a_leak_but_a_path_on_a_slide_is() {
     let leak = Item { id: "leak".into(), text: "no leak".into(), required: true, check: Check::NoMetaText };
     let files = example_files();
-    let known = Known { files: &files };
+    let known = Known { files: &files, item_scopes: &Default::default() };
     let saved = Evidence {
         texts: vec![Piece {
             source: "result of step end".into(),
@@ -1058,4 +1080,153 @@ fn a_model_step_the_cheap_model_could_not_answer_is_told_apart_from_a_failed_wor
         run::cheap_model_failure(&plan, &failed(&data_step, "no JSON value of the requested type"), patterns).is_none()
     );
     assert!(run::cheap_model_failure(&plan, &failed("write", "rule check failed"), patterns).is_none());
+}
+
+/// Round 32's p2 (second run): `brand` ("Brand to cover") is one value the agent reads with `LIKE`; given every brand
+/// of the file joined, no row matched and the data gate failed. One value for a singular input, a list for a list.
+#[test]
+fn a_singular_input_takes_one_value_and_a_list_takes_several() {
+    let flow = include_str!("fixtures/round32-p2b-flow-before-fix.yaml");
+    let column = |name: &str, kind: ValueColumnKind, values: &[&str]| ValueColumn {
+        column: name.into(),
+        kind,
+        values: values.iter().map(|value| (*value).to_owned()).collect(),
+    };
+    let files = vec![ExampleFileInfo {
+        name: "raw-transactions.csv".into(),
+        value_columns: vec![
+            column("brand", ValueColumnKind::Scope, &["Aurora Run", "Pinewood", "Tidewater"]),
+            column("Country", ValueColumnKind::Market, &["ID", "PH", "MY", "SG", "VN"]),
+        ],
+        ..ExampleFileInfo::default()
+    }];
+    let trusted = crate::flow::TrustedHosts::none();
+    let mut plan = crate::agent_builder::test_run::rewrite::plan(
+        flow,
+        crate::agent_builder::test_run::rewrite::Mode::Real,
+        &trusted,
+        None,
+    )
+    .unwrap();
+    run::with_values_of_the_files(&mut plan, flow, &files);
+    let input =
+        |name: &str| plan.inputs.iter().find(|(input, _)| input == name).map(|(_, value)| value.clone()).unwrap();
+    assert_eq!(input("brand"), "Aurora Run");
+    assert_eq!(input("countries"), "ID,PH,MY,SG,VN");
+}
+
+// ---- Round 32's p2 deck: the other brands' campaigns and the money written as stored ----
+
+fn round32_campaign_brands() -> std::collections::HashMap<String, String> {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("raw-transactions.csv");
+    std::fs::write(&path, include_str!("fixtures/round32-campaign-brands.csv")).unwrap();
+    let columns = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+    super::scope::item_scopes(&[path.display().to_string()], &columns(&["campaign"]), &columns(&["brand"]))
+}
+
+fn round32_items() -> Checklist {
+    let item = |id: &str, check: Check| Item { id: id.into(), text: id.into(), required: true, check };
+    Checklist {
+        items: vec![
+            item("money", Check::MoneyFormat),
+            item("one", Check::OneScope { items: vec!["campaign".into()], scope: vec!["brand".into()] }),
+        ],
+    }
+}
+
+/// p2 of round 32 (21 of 27): the least performing campaigns of slides 4 and 7 are Pinewood's and Tidewater's, and the
+/// narrative wrote "IDR 720,695,525.3". Both are caught by the app's own checks; the campaigns' brands come from the
+/// example transactions, read on this computer.
+#[test]
+fn the_check_catches_the_other_brands_and_the_raw_money_of_round_32_p2() {
+    let scopes = round32_campaign_brands();
+    assert!(scopes.len() > 50, "{}", scopes.len());
+    assert!(!scopes.contains_key("automation_flow"), "an item of every brand is left out");
+    let files = example_files();
+    let known = Known { files: &files, item_scopes: &scopes };
+    let check = |made: &Evidence| -> Vec<Verdict> {
+        round32_items()
+            .items
+            .iter()
+            .filter_map(|item| program::check(item, &RunEnd::Succeeded, made, &known, config::config()))
+            .collect()
+    };
+    let p2 = round31_made(include_str!("fixtures/round32-p2-deck.json"), "aurora-mbr-2026-10.pptx");
+    let verdicts = check(&p2);
+    let money = verdict_of(&verdicts, "money");
+    assert!(!money.pass && money.reason.contains("IDR 720,695,525.3"), "{money:?}");
+    let one = verdict_of(&verdicts, "one");
+    assert!(!one.pass, "{one:?}");
+    assert!(one.reason.contains("other brands than Aurora Run") && one.reason.contains("Pinewood"), "{one:?}");
+    assert!(one.reason.contains("Tidewater"), "{one:?}");
+
+    // No false failure on the decks of the rounds before (one brand, money written as a report shows it).
+    for (name, deck) in [
+        ("round 32 p1", include_str!("fixtures/round32-p1-deck.json")),
+        ("round 31 p2", include_str!("fixtures/round31-p2-deck.json")),
+        ("round 31 p1", include_str!("fixtures/round31-p1-deck.json")),
+    ] {
+        let verdicts = check(&round31_made(deck, "deck.pptx"));
+        assert!(verdict_of(&verdicts, "one").pass, "{name}: {verdicts:#?}");
+        assert!(verdict_of(&verdicts, "money").pass, "{name}: {verdicts:#?}");
+    }
+}
+
+#[test]
+fn money_written_as_a_report_shows_it_passes() {
+    let pattern_hits = |text: &str| {
+        let made = Evidence {
+            texts: Vec::new(),
+            decks: vec![("deck.pptx".into(), DeckFacts { slides: vec![slide(1, "Summary", &[text])] })],
+            files: Vec::new(),
+        };
+        let files = example_files();
+        let item = Item { id: "m".into(), text: "m".into(), required: true, check: Check::MoneyFormat };
+        !program::check(
+            &item,
+            &RunEnd::Succeeded,
+            &made,
+            &Known { files: &files, item_scopes: &Default::default() },
+            config::config(),
+        )
+        .unwrap()
+        .pass
+    };
+    for bad in ["IDR 720,695,525.3 in sales", "VND 326,836,535.8.", "USD 45043.47 sales"] {
+        assert!(pattern_hits(bad), "{bad}");
+    }
+    for good in ["USD 45,043.47 in sales", "USD 4.4M this month", "VND 326,836,535.80", "Rp 1.250", "461 customers"] {
+        assert!(!pattern_hits(good), "{good}");
+    }
+}
+
+/// The one-scope item is on the checklist of an agent for one brand (a start input `brand`, or a request that names
+/// one), not on one for every brand.
+#[test]
+fn the_one_brand_item_is_for_an_agent_of_one_brand() {
+    let brands = ExampleFileInfo {
+        name: "raw-transactions.csv".into(),
+        value_columns: vec![ValueColumn {
+            column: "brand".into(),
+            kind: ValueColumnKind::Scope,
+            values: vec!["Aurora Run".into(), "Pinewood".into(), "Tidewater".into()],
+        }],
+        ..ExampleFileInfo::default()
+    };
+    let scopes = vec!["brand".to_owned()];
+    let p2b = include_str!("fixtures/round32-p2b-flow-before-fix.yaml");
+    assert!(super::scope::covers_one_scope(p2b, "I want a monthly report", std::slice::from_ref(&brands), &scopes));
+    assert!(super::scope::covers_one_scope(
+        "graph: {}",
+        "report for the brand Aurora Run",
+        std::slice::from_ref(&brands),
+        &scopes
+    ));
+    assert!(!super::scope::covers_one_scope(
+        "graph: {}",
+        "a report of every brand",
+        std::slice::from_ref(&brands),
+        &scopes
+    ));
 }

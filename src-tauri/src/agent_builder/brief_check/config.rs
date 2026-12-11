@@ -18,6 +18,8 @@ pub(crate) enum AppWhen {
     ExampleFiles,
     /// One of the example files is a deck the agent fills.
     Deck,
+    /// The agent covers one brand or store (a start input for one, or a request that names one).
+    SingleScope,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -65,6 +67,8 @@ pub(crate) struct BriefCheckConfig {
     /// Regular expressions of text that leaked into a result (raw JSON, a path of this computer).
     pub leak_patterns: Vec<String>,
     pub zero_money_pattern: String,
+    /// Regular expressions of a money amount written as stored, not as a report shows it.
+    pub bad_money_patterns: Vec<String>,
     /// Kind name to what it checks, for the checklist prompt.
     pub check_kinds: BTreeMap<String, String>,
     pub checklist_prompt: String,
@@ -96,6 +100,7 @@ impl Default for BriefCheckConfig {
             meta_phrases: Vec::new(),
             leak_patterns: Vec::new(),
             zero_money_pattern: String::new(),
+            bad_money_patterns: Vec::new(),
             check_kinds: BTreeMap::new(),
             checklist_prompt: String::new(),
             judge_prompt: String::new(),

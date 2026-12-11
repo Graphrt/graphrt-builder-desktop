@@ -23,6 +23,7 @@ pub(crate) mod judge;
 pub(crate) mod program;
 pub(crate) mod rounds;
 pub(crate) mod run;
+pub(crate) mod scope;
 #[cfg(test)]
 mod tests;
 pub(crate) mod tools;
@@ -71,6 +72,17 @@ pub(crate) struct Setup<'a> {
     /// The structure note of the example files, for the checklist model.
     pub structure_note: Option<&'a str>,
     pub with_example_files: bool,
+    /// Where the example files are, for the maps the app's checks read on this computer (which brand each campaign
+    /// is of); never sent to a model.
+    pub example_paths: &'a [String],
+}
+
+/// The columns of the app's one-scope item (`app_items`): the item columns and the scope columns.
+fn one_scope_columns(config: &BriefCheckConfig) -> Option<(&[String], &[String])> {
+    config.app_items.iter().find_map(|item| match &item.check {
+        Check::OneScope { items, scope } => Some((items.as_slice(), scope.as_slice())),
+        _ => None,
+    })
 }
 
 fn progress(on_progress: ProgressSink<'_>, stage: BuildStage, message: &str) {
@@ -108,6 +120,7 @@ async fn ask_cheap(
 async fn make_checklist(
     setup: &Setup<'_>,
     request: &str,
+    flow_yaml: &str,
     brief_lines: &[String],
     language: Language,
 ) -> Option<Checklist> {
@@ -128,6 +141,11 @@ async fn make_checklist(
     let fits = |when: config::AppWhen| match when {
         config::AppWhen::ExampleFiles => setup.with_example_files,
         config::AppWhen::Deck => setup.with_example_files && has_deck,
+        config::AppWhen::SingleScope => {
+            setup.with_example_files
+                && one_scope_columns(config)
+                    .is_some_and(|(_, scopes)| scope::covers_one_scope(flow_yaml, request, setup.files, scopes))
+        }
     };
     Some(made?.with_app_items(&config.app_items, fits, language == Language::Indonesian))
 }
@@ -169,8 +187,13 @@ async fn check_document(setup: &Setup<'_>, checklist: &Checklist) -> Checked {
 }
 
 /// The verdicts of what a run made: the app's checks first, the judge for the rest.
-async fn check_run(setup: &Setup<'_>, checklist: &Checklist, outcome: &run::RunOutcome) -> Vec<Verdict> {
-    let known = Known { files: setup.files };
+async fn check_run(
+    setup: &Setup<'_>,
+    checklist: &Checklist,
+    outcome: &run::RunOutcome,
+    item_scopes: &std::collections::HashMap<String, String>,
+) -> Vec<Verdict> {
+    let known = Known { files: setup.files, item_scopes };
     let mut verdicts = Vec::new();
     let mut for_judge: Vec<&Item> = Vec::new();
     for item in &checklist.items {
@@ -228,7 +251,8 @@ where
     );
     let brief = super::brief::load(setup.db, setup.agent_id, &agent.description, None)?;
     let brief_lines: Vec<String> = brief.items.iter().map(|item| format!("{}: {}", item.key, item.text)).collect();
-    let Some(checklist) = make_checklist(setup, &agent.description, &brief_lines, language).await else {
+    let Some(checklist) = make_checklist(setup, &agent.description, &agent.flow_yaml, &brief_lines, language).await
+    else {
         return Ok(None);
     };
     if let Err(error) =
@@ -244,6 +268,11 @@ where
     let last_output: std::sync::Mutex<Option<evidence::Evidence>> = std::sync::Mutex::new(None);
     let check_message =
         words(language, "Mencoba agent dan mengecek hasilnya", "Trying the agent and checking its result");
+    // Which brand each campaign of the example files is of, read once on this computer.
+    let item_scopes = one_scope_columns(setup.config)
+        .map(|(items, scopes)| scope::item_scopes(setup.example_paths, items, scopes))
+        .unwrap_or_default();
+    let item_scopes_ref = &item_scopes;
     let (run, run_note_ref, checklist_ref, check_message, tool_log_ref, last_output_ref, model_note_ref) =
         (&run, &run_note, &checklist, &check_message, &tool_log, &last_output, &model_note);
     let check = move || {
@@ -281,7 +310,7 @@ where
                 }
                 return Checked { version, ..check_document(setup, checklist_ref).await };
             }
-            let verdicts = check_run(setup, checklist_ref, &outcome).await;
+            let verdicts = check_run(setup, checklist_ref, &outcome, item_scopes_ref).await;
             if let Ok(mut output) = last_output_ref.lock() {
                 *output = Some(outcome.evidence);
             }
@@ -494,6 +523,7 @@ pub async fn check_new_agent(
         files: &files,
         structure_note: saved.as_ref().map(|saved| saved.note.as_str()),
         with_example_files,
+        example_paths: example_files,
     };
     let language = db.get_agent(agent_id).map_or(Language::Unknown, |agent| language::detect(&agent.description));
     let install =
