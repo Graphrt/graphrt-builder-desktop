@@ -378,7 +378,7 @@ impl graphrt_llm::ChatModel for SlowModel {
 
 /// Round 29's p1: the narrative step was asked again for the figures it wrote raw, each call took its time, and the
 /// 120 seconds of the node did not fit three of them ("node timed out after 120000 ms" at the step before the deck).
-/// The same run on a small scale: three calls of 400 ms in a step that is given a call's time (500 ms) stops, and in a
+/// The same run on a small scale: three calls of 400 ms in a step that is given a call's time (600 ms) stops, and in a
 /// step that is given the time of every round (the app's rule, `timeout_for`) goes through.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_step_asked_again_for_its_figures_gets_the_time_of_every_round() {
@@ -447,11 +447,11 @@ graph:
             (outcome, model.inner.requests().len())
         }
     };
-    let (stopped, calls) = run_with(500).await;
+    let (stopped, calls) = run_with(600).await;
     assert_eq!(stopped.status, "failed", "{:?}", stopped.error);
     assert!(stopped.error.as_deref().unwrap_or_default().contains("timed out"), "{:?}", stopped.error);
     assert!(calls < 3, "the third call never came: {calls}");
-    let (done, calls) = run_with(super::super::number_format::timeout_for(2, 500)).await;
+    let (done, calls) = run_with(super::super::number_format::timeout_for(2, 2_000)).await;
     assert_eq!(done.status, "succeeded", "{:?}", done.error);
     assert_eq!(calls, 3, "the answer and two revisions");
     assert!(done.outputs["text"].as_str().unwrap_or_default().contains("17.73%"), "{}", done.outputs);

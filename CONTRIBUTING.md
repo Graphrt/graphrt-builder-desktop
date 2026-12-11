@@ -138,8 +138,9 @@ GRAPHRT_REPORT_DATA=/tmp/report-data/data cargo test --manifest-path src-tauri/C
 `real_plugins` (the outreach loop with the real `state-store` and `whatsapp-web`, no account linked) is skipped the same
 way unless `GRAPHRT_PLUGIN_SOURCES` names a checkout of `Graphrt/graphrt-plugins` with `npm ci` done in `whatsapp-web`.
 
-The first three run with the four plugins installed in the app (`~/.local/share/com.graphrt.desktop/plugins`) and Node.js. The workflow
-`fixtures.yml` does the same on pull requests that touch those folders; it is not a required check.
+They run with the four plugins installed in the app (`~/.local/share/com.graphrt.desktop/plugins`) and Node.js. The workflow
+`fixtures.yml` does the same as a part of CI and `ci-ok` waits for it: on every merge queue run and push to `main`, and on a
+pull request that touches what can break these tests (the paths are in the `detect changes` job of `ci.yml`).
 
 ## Project layout
 

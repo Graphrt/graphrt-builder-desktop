@@ -48,6 +48,9 @@ jobs:
       pull-requests: read # dorny/paths-filter lists the PR's files through the API
     outputs:
       code: ${{ github.event_name != 'pull_request' || steps.filter.outputs.code == 'true' }}
+      # Whether the fixture tests of the report builder run (`fixtures.yml`): a pull request that
+      # touches what can break them; always on the merge queue and main.
+      fixtures: ${{ github.event_name != 'pull_request' || steps.fixtures.outputs.fixtures == 'true' }}
       # The systems the `bundle` job builds for. The Windows bundle is the slowest job
       # (about 7.5 minutes), so pull requests and the merge queue leave it out: the `rust`
       # job still compiles, lints and tests the Windows code there. It runs on pushes to
@@ -76,6 +79,23 @@ jobs:
               - '!.github/ISSUE_TEMPLATE/**'
               - '!.github/pull_request_template.md'
               - '!.github/dependabot.yml'
+      # A step of its own: the filter above wants every pattern to match, this one any.
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: fixtures
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            fixtures:
+              - 'src-tauri/src/agent_builder/**'
+              - 'src-tauri/src/engine/**'
+              - 'src-tauri/src/deck_map/**'
+              - 'src-tauri/src/projects/**'
+              - 'src-tauri/src/plugins/**'
+              - 'src-tauri/fixtures/report-dataset/**'
+              - 'src-tauri/Cargo.toml'
+              - 'src-tauri/Cargo.lock'
+              - '.github/workflows/ci.yml'
+              - '.github/workflows/fixtures.yml'
 
   version:
     name: version consistency
@@ -243,16 +263,24 @@ jobs:
         run: scripts/fetch-node.sh --verify-checksums
       - run: pnpm tauri build --no-bundle
 
+  # The report builder with the real plugins on a fictional dataset (see fixtures.yml).
+  fixtures:
+    name: fixtures with data
+    needs: changes
+    if: needs.changes.outputs.fixtures == 'true'
+    uses: ./.github/workflows/fixtures.yml
+
   # The one check to require in the branch ruleset (and so in the merge queue). It always
   # runs, fails when a job above failed or was cancelled, and passes when each one
-  # succeeded or was skipped (a docs-only pull request skips the jobs gated on `code`).
+  # succeeded or was skipped (a docs-only pull request skips the jobs gated on `code`, and one
+  # that cannot break the report builder skips `fixtures`).
   # A matrix entry that was left out (the Windows bundle on a pull request) creates no job,
   # so `bundle` then reports the result of the Linux bundle alone.
   # It does not depend on macOS (macos.yml): a red macOS run is reported, it blocks no merge.
   ci-ok:
     name: ci-ok
     timeout-minutes: 5
-    needs: [changes, version, audit, frontend, rust, bundle]
+    needs: [changes, version, audit, frontend, rust, bundle, fixtures]
     if: always()
     runs-on: ubuntu-latest
     steps:

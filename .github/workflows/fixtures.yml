@@ -6,32 +6,20 @@ name: Fixtures with data
 # linked). `ci.yml` skips them (they need the dataset and the plugins on the
 # machine), and two changes once went green there while they broke two of these tests.
 #
-# NOT a required check, and not part of `ci-ok`: a failure here is a red mark on the pull request and never holds a
-# merge (the merge queue does not run it: there is no `merge_group` trigger). It is made to run only for the changes
-# that can break those tests. After two quiet weeks it can be added to the required checks; that is a setting of the
-# repository, not of this file.
+# A required check through `ci-ok`: `ci.yml` calls this workflow (on the merge queue and main always, on a pull request
+# only when it touches what can break these tests; its `detect changes` job holds the list of paths). Run it by hand with
+# "Run workflow".
 #
 # The dataset is made here by `src-tauri/fixtures/report-dataset/make_dataset.py` (fictional brand, fixed seed, no
 # client data, about 1 MB with `--small`); the plugins are the releases the app installs, built from the tags of
 # `Graphrt/graphrt-plugins` named below (bump a tag with the plugin version the builder needs).
 
 on:
-  pull_request:
-    paths:
-      - "src-tauri/src/agent_builder/**"
-      - "src-tauri/src/engine/**"
-      - "src-tauri/src/deck_map/**"
-      - "src-tauri/src/projects/**"
-      - "src-tauri/fixtures/report-dataset/**"
-      - ".github/workflows/fixtures.yml"
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
