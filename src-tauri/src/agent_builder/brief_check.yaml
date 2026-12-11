@@ -83,6 +83,12 @@ leak_patterns:
 # "0 USD" match; "USD 0.6M" and "10 USD" do not.
 zero_money_pattern: '(?i)(?:\b(?:usd|idr|rp\.?|sgd|myr|vnd|thb|php|eur)\s?|\$\s?)0(?:[.,]0+)?(?:[^\d.,]|[.,](?:\s|$)|$)|(?:^|\s)0(?:[.,]0+)?\s?(?:usd|idr|sgd|myr|vnd)\b'
 
+# A money amount written as stored, not as a report shows it (`money_format`): a currency code with one stray decimal
+# (round 32's p2 wrote "IDR 720,695,525.3"), or with five digits or more and no thousand separator ("USD 45043.47").
+bad_money_patterns:
+  - '(?i)\b(?:usd|idr|rp\.?|php|myr|sgd|vnd|thb|eur)\s?\d{1,3}(?:,\d{3})*\.\d(?:[^\w]|$)'
+  - '(?i)\b(?:usd|idr|rp\.?|php|myr|sgd|vnd|thb|eur)\s?\d{5,}'
+
 # The checks the app can make itself. The checklist model picks one for an item when it fits; anything else is judged.
 check_kinds:
   each_value: >-
@@ -150,6 +156,20 @@ app_items:
     text:
       en: Every slide with figures shows this period's figures, not last period's
       id: Setiap slide berangka memuat angka periode ini, bukan periode lalu
+  - id: app_money_format
+    when: example_files
+    required: true
+    check: { kind: money_format }
+    text:
+      en: Every money amount is written as a report shows it (thousand separators, no stray decimal)
+      id: Setiap nominal uang ditulis seperti di laporan (pemisah ribuan, tanpa desimal yang janggal)
+  - id: app_one_scope
+    when: single_scope
+    required: true
+    check: { kind: one_scope, items: [campaign, campaign_name, campaign name, kampanye], scope: [brand, merek, store, toko] }
+    text:
+      en: Everything the result names (its campaigns) belongs to the one brand the report covers
+      id: Semua yang disebut hasil (kampanyenya) milik satu merek yang dicakup laporan
   - id: app_own_paragraphs
     when: deck
     required: true

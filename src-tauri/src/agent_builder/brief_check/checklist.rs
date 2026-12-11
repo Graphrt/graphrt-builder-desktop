@@ -34,6 +34,16 @@ pub(crate) enum Check {
     DeckRefreshed,
     /// No paragraph the template does not have is repeated on two slides (each entry has its own text).
     DistinctEntries,
+    /// The items the result names (campaigns, from the column `items` of the example files) all belong to one value
+    /// of the column `scope` (one brand).
+    OneScope {
+        #[serde(default)]
+        items: Vec<String>,
+        #[serde(default)]
+        scope: Vec<String>,
+    },
+    /// Every money amount is written as a report shows it: thousand separators, no stray single decimal.
+    MoneyFormat,
     /// Read by the judge model.
     Judge,
 }

@@ -42,6 +42,12 @@ pub(super) fn with_patch_offer(request: String, is_a_change: bool) -> String {
     format!("{}\n\n{offer}", request.trim_end())
 }
 
+/// The offer of a patch as a note of the first request of a change.
+pub(super) fn offer_note() -> Option<String> {
+    let offer = words().offer.trim();
+    (!offer.is_empty()).then(|| offer.to_owned())
+}
+
 /// The patch in a reply: a fenced block whose top keys are patch keys and that is not a workflow document.
 fn patch_in(reply: &str) -> Option<Map<String, Json>> {
     super::extract::fenced_bodies(reply).into_iter().find_map(|(_, body)| {

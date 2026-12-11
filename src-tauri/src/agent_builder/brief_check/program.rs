@@ -39,6 +39,8 @@ pub(crate) enum RunEnd {
 /// What the program checks read besides the run: the example files the agent was built from.
 pub(crate) struct Known<'a> {
     pub files: &'a [ExampleFileInfo],
+    /// Item (campaign) to its one scope (brand), read from the example files (`scope::item_scopes`).
+    pub item_scopes: &'a std::collections::HashMap<String, String>,
 }
 
 /// The verdict of a program item, `None` when the app cannot decide it (a column or a slide it does not find): the item
@@ -77,6 +79,8 @@ pub(crate) fn check(
         Check::Mentions { terms } => mentions(id, terms, result, config),
         Check::DeckRefreshed => deck_refreshed(id, result, known.files),
         Check::DistinctEntries => distinct_entries(id, result, known.files),
+        Check::OneScope { .. } => one_scope(id, result, known.item_scopes),
+        Check::MoneyFormat => money_format(id, result, config),
         Check::OutputFile { extension } => {
             let wanted = extension.trim().trim_start_matches('.').to_lowercase();
             let made = result.files.iter().any(|name| name.to_lowercase().ends_with(&format!(".{wanted}")));
@@ -359,4 +363,57 @@ fn distinct_entries(id: &str, result: &Evidence, files: &[ExampleFileInfo]) -> O
             ),
         ),
     })
+}
+
+/// The items (campaigns) the result names all belong to one scope (brand): round 32's p2 showed Pinewood's and
+/// Tidewater's campaigns as the least performing of Aurora Run's markets. Undecided without a map of the items.
+fn one_scope(id: &str, result: &Evidence, item_scopes: &std::collections::HashMap<String, String>) -> Option<Verdict> {
+    if item_scopes.is_empty() {
+        return None;
+    }
+    let text = result.all_text();
+    let mut by_scope: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
+    for (item, scope) in item_scopes {
+        if text.contains(item.as_str()) {
+            by_scope.entry(scope.as_str()).or_default().push(item.as_str());
+        }
+    }
+    if by_scope.len() < 2 {
+        return Some(Verdict::passed(id));
+    }
+    // The scope most items belong to is the report's; the others are named with one of their items.
+    let main = by_scope.iter().max_by_key(|(_, items)| items.len()).map(|(scope, _)| *scope).unwrap_or_default();
+    let others: Vec<String> = by_scope
+        .iter()
+        .filter(|(scope, _)| **scope != main)
+        .map(|(scope, items)| {
+            let mut items = items.clone();
+            items.sort_unstable();
+            format!("{scope} (\"{}\")", items.first().copied().unwrap_or_default())
+        })
+        .collect();
+    Some(Verdict::failed(id, format!("the result names items of other brands than {main}: {}", others.join(", "))))
+}
+
+/// Every money amount is written as a report shows it (`bad_money_patterns`): round 32's p2 wrote "IDR 720,695,525.3".
+fn money_format(id: &str, result: &Evidence, config: &BriefCheckConfig) -> Option<Verdict> {
+    let patterns: Vec<regex::Regex> =
+        config.bad_money_patterns.iter().filter_map(|pattern| regex::Regex::new(pattern).ok()).collect();
+    if patterns.is_empty() {
+        return None;
+    }
+    for (place, text) in result.paragraphs() {
+        // A value of a step (a file path, a number for a table) is not what a person reads.
+        if place.starts_with("result of step") || place.starts_with("table ") {
+            continue;
+        }
+        if let Some(found) = patterns.iter().find_map(|pattern| pattern.find(&text)) {
+            let amount = found.as_str().trim_end_matches(|character: char| !character.is_alphanumeric());
+            return Some(Verdict::failed(
+                id,
+                format!("a money amount is not written as a report shows it: \"{amount}\" on {place}"),
+            ));
+        }
+    }
+    Some(Verdict::passed(id))
 }

@@ -264,3 +264,25 @@ async fn the_check_installs_the_deck_plugins_and_previews_the_others() {
     assert_eq!(role("pptx-template.fill"), Some(test_run::rewrite::Role::Real));
     assert!(!plan.yaml.contains("local-files.write_file"), "the write is not run");
 }
+
+/// Opsi C: a chat change is offered the patch from its first request (round 32's p2 wrote the whole document, about
+/// 18,800 tokens, on each of turns 2 to 5), and the reply format of a change asks for the steps it changes.
+#[tokio::test]
+async fn a_chat_change_is_offered_a_patch_from_its_first_request() {
+    let db = Database::open_in_memory().unwrap();
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Cafe offers".into(),
+            kind: AgentKind::Task,
+            description: "Send cafes an offer on WhatsApp after I approve each message.".into(),
+            flow_yaml: APPROVAL_LOOP.into(),
+        })
+        .unwrap();
+    let (mock, builder) = builder_replaying(vec![]);
+    let _ = revise_agent_with_model(&db, &builder, &agent.id, "Make the message at most 40 words", &|_| {}).await;
+    let first = &mock.requests()[0];
+    let user = format!("{:?}", first.messages.last().unwrap());
+    assert!(user.contains("replace_steps"), "the first request offers the patch");
+    let system = format!("{:?}", first.messages.first().unwrap());
+    assert!(system.contains("only the steps you change"), "the reply format asks for the changed steps");
+}
