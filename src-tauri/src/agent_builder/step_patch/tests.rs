@@ -79,8 +79,7 @@ fn removing_a_step_takes_its_edges_out() {
 #[test]
 fn a_patch_that_does_not_apply_says_why() {
     let cases = [
-        ("```yaml\nreplace_steps:\n- id: nope\n  type: llm\n```", "`replace_steps` names step `nope`"),
-        ("```yaml\nremove_steps: [nope]\n```", "`remove_steps` names step `nope`"),
+        ("```yaml\nreplace_steps:\n- id: nope\n  title: Nope\n```", "`replace_steps` names step `nope`"),
         ("```yaml\nadd_steps:\n- type: llm\n```", "has no `id`"),
         ("```yaml\nadd_steps: write\n```", "is not a list"),
     ];
@@ -205,4 +204,23 @@ fn a_stray_key_with_nothing_in_it_does_not_hide_a_patch() {
     assert!(document_of(reply, Some(SMALL)).unwrap().is_ok());
     let not_a_patch = "```yaml\nremove_steps: [write]\nother: 1\n```";
     assert!(document_of(not_a_patch, Some(SMALL)).is_none(), "a key with a value is not a patch key");
+}
+
+/// Item 374's round 2 (economy): asked to add a personal-data check of the uplift blocks, Flash-Lite wrote it under
+/// `replace_steps` with a new id. The step is added now; a step to remove that is not there is already removed.
+#[test]
+fn a_whole_step_under_a_new_id_in_replace_steps_is_added() {
+    let base = include_str!("../brief_check/fixtures/item374-r2-economy-draft-01.yaml");
+    let reply = include_str!("../brief_check/fixtures/item374-r2-economy-repair-reply-02.txt");
+    let patched = document_of(reply, Some(base)).expect("a patch").expect("it applies");
+    let ids: Vec<String> =
+        nodes_of(&patched).iter().filter_map(|node| node["id"].as_str().map(str::to_owned)).collect();
+    assert!(ids.iter().any(|id| id == "check_uplift_pii"), "{ids:?}");
+    assert_eq!(ids.iter().filter(|id| *id == "calculate_metrics").count(), 1, "a known id is replaced");
+
+    let removed = document_of("```yaml\nremove_steps: [nope]\n```", Some(SMALL)).unwrap().unwrap();
+    assert_eq!(nodes_of(&removed), nodes_of(SMALL));
+    let half =
+        document_of("```yaml\nreplace_steps:\n- id: nope\n  title: Nope\n```", Some(SMALL)).unwrap().unwrap_err();
+    assert!(half.contains("its steps: `start`"), "{half}");
 }

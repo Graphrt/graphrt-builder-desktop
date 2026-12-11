@@ -261,6 +261,52 @@ async fn the_economy_mode_names_its_models_for_the_draft_and_the_repairs() {
     assert!(own_key.iter().all(|(model, _)| model == "claude-haiku-4-5"), "{own_key:?}");
 }
 
+/// Item 374's round 2 (Q5): an economy build whose repairs never give a valid document. The sentences that explain the
+/// failure are asked of the mode's model, not of the router's pick (it served Opus); in the good mode they are pinned
+/// to the tier of the repairs.
+#[tokio::test]
+async fn a_failing_economy_build_explains_its_failure_with_the_modes_model() {
+    let replies = || {
+        let mut replies: Vec<_> = (0..30).map(|_| MockModel::text(&fenced(INVALID_REFERENCE))).collect();
+        replies.push(MockModel::text("The draft kept a step that reads a value no step makes."));
+        replies
+    };
+    let failed = |mode: Option<&str>| {
+        let model = Arc::new(NotingModels { seen: Mutex::new(Vec::new()), inner: MockModel::new(replies()) });
+        let builder = BuilderModel {
+            model: model.clone(),
+            choice: ModelChoice { provider: ModelProvider::Graphrt, name: "graphrt-auto".into() },
+            available_providers: vec!["graphrt".into()],
+        };
+        let mode = mode.map(str::to_owned);
+        async move {
+            let db = Database::open_in_memory().unwrap();
+            let request = BuildRequest {
+                description: "Answer my questions about the weather".into(),
+                mode: mode.clone(),
+                ..Default::default()
+            };
+            let stage_models = build_modes::StageModels::of(build_modes::config(), mode.as_deref());
+            let built = build_modes::in_mode(
+                stage_models,
+                build_agent_in(&db, &builder.in_new_conversation(), request, &|_| {}, None),
+            )
+            .await;
+            assert!(built.is_err(), "the build fails");
+            let seen = model.seen.lock().unwrap().clone();
+            seen
+        }
+    };
+    let economy = failed(Some("economy")).await;
+    let models: Vec<&str> = economy.iter().map(|(model, _)| model.as_str()).collect();
+    // The same problem returned twice ends the repairs here (the rounds after the third are `build_modes`' test).
+    assert_eq!(models, ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"]);
+    assert_eq!(economy.last(), Some(&("gemini-3.8-flash".to_owned(), None)), "the explanation: {economy:?}");
+    assert!(economy.iter().all(|(model, _)| model != "graphrt-auto"), "{economy:?}");
+    let good = failed(Some("good")).await;
+    assert_eq!(good.last(), Some(&("graphrt-auto".to_owned(), Some("standard"))), "{good:?}");
+}
+
 /// A chat change is made in the mode its agent was built in, kept with the agent: after an economy build the change's
 /// draft and its repair name Gemini 3.5 Flash-Lite with no pinned tier, also from a new builder outside any build (the
 /// app opened again). An agent built in the good mode, or before modes were kept, changes as before: `graphrt-auto`,

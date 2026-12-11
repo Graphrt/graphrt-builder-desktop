@@ -63,7 +63,8 @@ replace_steps:
     assert_eq!(revision.changed_step_ids, ["draft_message"]);
 }
 
-/// A patch naming a step that is not there goes back as the problem of the round, and the change asks again.
+/// A patch that replaces a step that is not there with less than a step goes back as the problem of the round, and the
+/// change asks again (a whole step under a new id is added, and a step to remove that is not there is already removed).
 #[tokio::test]
 async fn a_patch_that_does_not_apply_is_sent_back() {
     let db = Database::open_in_memory().unwrap();
@@ -75,7 +76,7 @@ async fn a_patch_that_does_not_apply_is_sent_back() {
             flow_yaml: APPROVAL_LOOP.into(),
         })
         .unwrap();
-    let wrong = "```yaml\nremove_steps: [no_such_step]\n```".to_owned();
+    let wrong = "```yaml\nreplace_steps:\n- id: no_such_step\n  title: Nothing\n```".to_owned();
     let (mock, builder) = builder_replaying(vec![wrong.clone(), wrong.clone(), wrong]);
     let error = revise_agent_with_model(&db, &builder, &agent.id, "Drop the extra step", &|_| {}).await.unwrap_err();
     assert!(matches!(error, AppError::DraftNotValid { .. }), "{error:?}");

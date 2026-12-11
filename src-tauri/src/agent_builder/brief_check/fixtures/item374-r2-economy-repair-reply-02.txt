@@ -1,0 +1,101 @@
+I added the missing personal data check for the uplift blocks, included SKU data and channel breakdown queries, added entity-level QC rules, and asked which brands or stores the report covers.
+
+Questions:
+- [scope] Which brands or storefronts should the report cover?
+
+Agent name: Monthly CRM Channel Report
+Extra files: none
+```yaml
+replace_steps:
+  - id: check_uplift_pii
+    type: text-check
+    title: Check uplift summary for personal data
+    text: [read_uplift, data]
+    forbid:
+      - { detect: email }
+      - { detect: phone }
+    on_fail: error
+
+  - id: calculate_metrics
+    type: duckdb.query
+    title: Compute CRM metrics, channels, and SKU sales by country
+    tables:
+      transactions:
+        path: "uploads/{{#start.transactions_file#}}"
+        hash_columns: [customer_email, customer_firstname, customer_lastname, telephone, email, increment_id, increment_id_1, coupon_rule_name]
+      sku_data:
+        path: "uploads/{{#start.sku_file#}}"
+        hash_columns: [customer_email, customer_firstname, customer_lastname, telephone, email, increment_id, increment_id_1]
+      segments:
+        rows: "{{#read_segment_collab.data.rows#}}"
+    params:
+      month: "{{#start.month#}}"
+      brand_filter: "{{#start.brand#}}"
+    queries:
+      - name: tx_filtered
+        sql: >-
+          SELECT Country, brand, GMV, QTY, CRM, Email_delivered, Email_open, WA_camp_delivered, WA_camp_read, campaign, medium, Automation_wa, Automation_email
+          FROM transactions
+          WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+          AND (brand = $brand_filter OR $brand_filter = '')
+      - name: sku_filtered
+        sql: >-
+          SELECT Country, brand, gmv_sku, qty_sku, sku_name, category
+          FROM sku_data
+          WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+          AND (brand = $brand_filter OR $brand_filter = '')
+      - name: country_totals
+        sql: >-
+          SELECT
+            Country AS country,
+            round(sum(GMV), 2) AS gmv_local,
+            count(*) AS total_orders,
+            round(sum(CASE WHEN CRM = true THEN GMV ELSE 0 END), 2) AS crm_gmv_local,
+            count(CASE WHEN CRM = true THEN 1 END) AS crm_orders,
+            round(sum(CASE WHEN Email_delivered = true THEN GMV ELSE 0 END), 2) AS email_gmv_local,
+            round(sum(CASE WHEN WA_camp_delivered = true THEN GMV ELSE 0 END), 2) AS wa_gmv_local,
+            round(sum(CASE WHEN medium = 'email' THEN GMV ELSE 0 END), 2) AS medium_email_gmv_local,
+            round(sum(CASE WHEN medium = 'whatsapp' THEN GMV ELSE 0 END), 2) AS medium_wa_gmv_local
+          FROM tx_filtered
+          WHERE Country IS NOT NULL
+          GROUP BY Country
+      - name: sku_totals
+        sql: >-
+          SELECT
+            Country AS country,
+            sku_name,
+            round(sum(gmv_sku), 2) AS sku_gmv_local
+          FROM sku_filtered
+          WHERE Country IS NOT NULL
+          GROUP BY Country, sku_name
+    sql: >-
+      SELECT {
+        'month': $month,
+        'countries': coalesce(list(c ORDER BY c.crm_gmv_local DESC), []),
+        'total_crm_gmv_local': round(sum(c.crm_gmv_local), 2),
+        'total_crm_orders': sum(c.crm_orders)
+      } AS facts
+      FROM country_totals c
+
+  - id: qc_rules
+    type: rule-check
+    title: Validate report figures and entities
+    values:
+      facts: [calculate_metrics, data, value]
+    rules:
+      - id: no_countries
+        when: facts.countries | length == 0
+        severity: error
+        message: "No transaction records found for {{ facts.month }}. Verify that transactions.csv contains orders for this month and brand."
+      - id: zero_crm_sales
+        when: facts.total_crm_gmv_local == 0
+        severity: warning
+        message: "Total CRM GMV is 0 for {{ facts.month }}. Verify that the CRM flag is marked on transactions."
+      - id: entity_missing_data
+        for_each: facts.countries
+        when: item.gmv_local == 0
+        severity: warning
+        section: "{{ item.country }}"
+        message: "No GMV for {{ item.country }} in transactions.csv: export that market again."
+    on_fail: output
+```

@@ -36,13 +36,19 @@ pub struct Mode {
     /// The model that drafts a chat change after the build (its repairs use `repair`); empty: left as it was.
     #[serde(default)]
     pub change: String,
+    /// After this many repair rounds on `repair` in one build or change, the rest use `repair_then` (0: never).
+    #[serde(default)]
+    pub repair_after: u32,
+    /// The model of the repair rounds after `repair_after`; empty: `repair` to the end.
+    #[serde(default)]
+    pub repair_then: String,
     pub estimate_idr: Estimate,
 }
 
 impl Mode {
     /// The models this mode names (none for a mode that leaves every call to the router).
     fn named_models(&self) -> Vec<&str> {
-        [self.draft.trim(), self.repair.trim(), self.change.trim()]
+        [self.draft.trim(), self.repair.trim(), self.change.trim(), self.repair_then.trim()]
             .into_iter()
             .filter(|model| !model.is_empty())
             .collect()
@@ -77,6 +83,9 @@ pub fn config() -> &'static ModesConfig {
 pub struct StageModels {
     draft: Option<String>,
     repair: Option<String>,
+    /// The repair model after `repair_after` rounds, and that count.
+    repair_then: Option<String>,
+    repair_after: u32,
 }
 
 impl StageModels {
@@ -85,7 +94,12 @@ impl StageModels {
     pub fn of(config: &ModesConfig, id: Option<&str>) -> Self {
         let Some(mode) = config.mode(id.unwrap_or(&config.default)) else { return Self::default() };
         let named = |model: &str| Some(model.trim().to_owned()).filter(|model| !model.is_empty());
-        Self { draft: named(&mode.draft), repair: named(&mode.repair) }
+        Self {
+            draft: named(&mode.draft),
+            repair: named(&mode.repair),
+            repair_then: named(&mode.repair_then),
+            repair_after: mode.repair_after,
+        }
     }
 
     /// The models of a chat change of an agent built in mode `id`: its first draft names the mode's `change` model,
@@ -93,7 +107,12 @@ impl StageModels {
     pub fn for_changes(config: &ModesConfig, id: Option<&str>) -> Self {
         let Some(mode) = config.mode(id.unwrap_or(&config.default)) else { return Self::default() };
         let named = |model: &str| Some(model.trim().to_owned()).filter(|model| !model.is_empty());
-        Self { draft: named(&mode.change), repair: named(&mode.repair) }
+        Self {
+            draft: named(&mode.change),
+            repair: named(&mode.repair),
+            repair_then: named(&mode.repair_then),
+            repair_after: mode.repair_after,
+        }
     }
 
     /// The model a call of `stage` names, when this mode names one for it. A draft names the draft model, a repair
@@ -103,6 +122,16 @@ impl StageModels {
             BuildStage::Drafting => self.draft.as_deref(),
             BuildStage::Repairing => self.repair.as_deref(),
             _ => None,
+        }
+    }
+
+    /// The model of repair round `round` (0 for the first): the repair model, then `repair_then` from round
+    /// `repair_after` on. Item 374's round 2: an economy build sent eight repair rounds to Flash-Lite, each patch
+    /// breaking something the last one had right, and ended with no agent; the draft model writes the rest.
+    fn for_repair(&self, round: u32) -> Option<&str> {
+        match (&self.repair_then, self.repair_after) {
+            (Some(then), after) if after > 0 && round >= after => Some(then.as_str()),
+            _ => self.repair.as_deref(),
         }
     }
 }
@@ -137,11 +166,14 @@ pub fn saved_mode(db: &crate::storage::Database, agent_id: &str) -> Option<Strin
 
 tokio::task_local! {
     static STAGE_MODELS: StageModels;
+    /// The repair rounds of the build or change running now.
+    static REPAIR_ROUNDS: std::sync::Arc<std::sync::atomic::AtomicU32>;
 }
 
 /// Runs `future` (one build) with the models of its mode. A task spawned inside does not inherit them.
 pub async fn in_mode<F: std::future::Future>(models: StageModels, future: F) -> F::Output {
-    STAGE_MODELS.scope(models, future).await
+    let rounds = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    STAGE_MODELS.scope(models, REPAIR_ROUNDS.scope(rounds, future)).await
 }
 
 /// The model a builder call of `stage` names in the mode of the build running now; `None` outside a build, in a mode
@@ -150,7 +182,18 @@ pub(crate) fn named_model(stage: BuildStage, choice: &ModelChoice) -> Option<Str
     if choice.provider != ModelProvider::Graphrt {
         return None;
     }
-    STAGE_MODELS.try_with(|models| models.for_stage(stage).map(str::to_owned)).ok().flatten()
+    STAGE_MODELS
+        .try_with(|models| {
+            if stage == BuildStage::Repairing {
+                let round = REPAIR_ROUNDS
+                    .try_with(|rounds| rounds.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+                    .unwrap_or(0);
+                return models.for_repair(round).map(str::to_owned);
+            }
+            models.for_stage(stage).map(str::to_owned)
+        })
+        .ok()
+        .flatten()
 }
 
 /// One mode as the New agent page shows it.
@@ -279,6 +322,30 @@ mod tests {
         }));
         assert_eq!(on_credit.as_deref(), Some("gemini-3.5-flash-lite"));
         assert_eq!(on_own, None);
+    }
+
+    /// Item 374's round 2: eight Flash-Lite repair rounds ended an economy build with no agent. The first three
+    /// rounds of a build or a change stay on Flash-Lite, the rest go to the draft model; each change counts anew.
+    #[test]
+    fn repairs_after_three_rounds_go_to_the_draft_model() {
+        let config = config();
+        let credit = ModelChoice { provider: ModelProvider::Graphrt, name: "graphrt-auto".into() };
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let rounds = |models: StageModels| {
+            runtime.block_on(in_mode(models, async {
+                (0..5).map(|_| named_model(BuildStage::Repairing, &credit).unwrap_or_default()).collect::<Vec<_>>()
+            }))
+        };
+        let lite = "gemini-3.5-flash-lite";
+        let flash = "gemini-3.8-flash";
+        assert_eq!(rounds(StageModels::of(config, Some("economy"))), [lite, lite, lite, flash, flash]);
+        assert_eq!(rounds(StageModels::for_changes(config, Some("economy"))), [lite, lite, lite, flash, flash]);
+        // The draft and the good mode are as they were.
+        assert_eq!(rounds(StageModels::of(config, Some("good"))), ["", "", "", "", ""]);
+        let drafts = runtime.block_on(in_mode(StageModels::of(config, Some("economy")), async {
+            (named_model(BuildStage::Drafting, &credit), named_model(BuildStage::Drafting, &credit))
+        }));
+        assert_eq!(drafts, (Some(flash.to_owned()), Some(flash.to_owned())));
     }
 
     #[test]

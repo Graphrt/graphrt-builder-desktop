@@ -168,3 +168,17 @@ fn the_sheet_with_the_lines_of_the_slides_is_offered_before_one_with_more_figure
     let (_, sheet, _) = campaign_sheet(&files, &[]).unwrap();
     assert_eq!(sheet, "Segment Summary Collab");
 }
+
+/// Item 374's round 2: the economy agent's turn 2 answered the campaign question, put the ranking by CTR into its query
+/// of figures and wrote no step `campaign_slides`; the deck kept September's campaigns. A change that answers it is
+/// told the step to write; the good agent, which wrote the step, and the turns about other things get no note.
+#[test]
+fn a_change_that_answers_the_campaign_question_is_told_the_step_to_write() {
+    let economy = include_str!("../brief_check/fixtures/item374-r2-economy-flow-t1.yaml");
+    let answer = include_str!("../brief_check/fixtures/item374-economy-turn2-instruction.txt");
+    let note = answer_note(economy, &files(), answer).expect("a note");
+    assert!(note.contains("`campaign_slides`") && note.contains("(4, 7, 10, 13, 16)"), "{note}");
+    assert_eq!(answer_note(economy, &files(), "Add Vietnam to the countries and move the schedule to 9."), None);
+    let good_after = include_str!("../brief_check/fixtures/item374-r2-good-flow-t2.yaml");
+    assert_eq!(answer_note(good_after, &files(), answer), None, "the step is there");
+}
