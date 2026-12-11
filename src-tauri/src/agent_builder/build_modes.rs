@@ -33,13 +33,19 @@ pub struct Mode {
     /// The model of the repair rounds; empty: left as it was.
     #[serde(default)]
     pub repair: String,
+    /// The model that drafts a chat change after the build (its repairs use `repair`); empty: left as it was.
+    #[serde(default)]
+    pub change: String,
     pub estimate_idr: Estimate,
 }
 
 impl Mode {
     /// The models this mode names (none for a mode that leaves every call to the router).
     fn named_models(&self) -> Vec<&str> {
-        [self.draft.trim(), self.repair.trim()].into_iter().filter(|model| !model.is_empty()).collect()
+        [self.draft.trim(), self.repair.trim(), self.change.trim()]
+            .into_iter()
+            .filter(|model| !model.is_empty())
+            .collect()
     }
 }
 
@@ -82,6 +88,14 @@ impl StageModels {
         Self { draft: named(&mode.draft), repair: named(&mode.repair) }
     }
 
+    /// The models of a chat change of an agent built in mode `id`: its first draft names the mode's `change` model,
+    /// its repairs the `repair` model.
+    pub fn for_changes(config: &ModesConfig, id: Option<&str>) -> Self {
+        let Some(mode) = config.mode(id.unwrap_or(&config.default)) else { return Self::default() };
+        let named = |model: &str| Some(model.trim().to_owned()).filter(|model| !model.is_empty());
+        Self { draft: named(&mode.change), repair: named(&mode.repair) }
+    }
+
     /// The model a call of `stage` names, when this mode names one for it. A draft names the draft model, a repair
     /// round the repair model; the checks and questions keep the builder's own.
     pub(crate) fn for_stage(&self, stage: BuildStage) -> Option<&str> {
@@ -89,6 +103,34 @@ impl StageModels {
             BuildStage::Drafting => self.draft.as_deref(),
             BuildStage::Repairing => self.repair.as_deref(),
             _ => None,
+        }
+    }
+}
+
+/// Agent setting of the build mode an agent was built in.
+pub const SETTING_KEY: &str = "build_mode";
+
+/// Keeps the mode `id` an agent was built in (the default mode for `None`, an unknown id is not kept), so its chat
+/// changes after the build are made in it, also after the app is opened again. A failure is logged: the changes then
+/// use the default mode.
+pub fn save_mode(db: &crate::storage::Database, agent_id: &str, id: Option<&str>) {
+    let config = config();
+    let Some(mode) = config.mode(id.unwrap_or(&config.default)) else {
+        log::info!("agent {agent_id}: the build mode {id:?} is not in build_modes.yaml and is not kept");
+        return;
+    };
+    if let Err(error) = db.set_agent_setting(agent_id, SETTING_KEY, &serde_json::Value::String(mode.id.clone())) {
+        log::warn!("could not keep the build mode of agent {agent_id}: {error}");
+    }
+}
+
+/// The mode agent `agent_id` was built in; `None` for an agent built before modes (its changes use the default).
+pub fn saved_mode(db: &crate::storage::Database, agent_id: &str) -> Option<String> {
+    match db.get_agent_setting(agent_id, SETTING_KEY) {
+        Ok(value) => value.and_then(|value| value.as_str().map(str::to_owned)),
+        Err(error) => {
+            log::warn!("could not read the build mode of agent {agent_id}: {error}");
+            None
         }
     }
 }
@@ -183,6 +225,7 @@ mod tests {
         assert!(good.named_models().is_empty(), "the good mode leaves every call to the router");
         let economy = config.mode("economy").expect("an economy mode");
         assert_eq!((economy.draft.as_str(), economy.repair.as_str()), ("gemini-3.8-flash", "gemini-3.5-flash-lite"));
+        assert_eq!(economy.change, "gemini-3.5-flash-lite", "a chat change drafts on the repair model (item 373)");
         // Each estimate is a range, and the economy mode costs less than the good one.
         for mode in &config.modes {
             for [low, high] in [mode.estimate_idr.with_example_files, mode.estimate_idr.without_example_files] {
@@ -220,6 +263,11 @@ mod tests {
         assert_eq!(economy.for_stage(BuildStage::Repairing), Some("gemini-3.5-flash-lite"));
         assert_eq!(economy.for_stage(BuildStage::Checking), None);
         assert_eq!(StageModels::of(config, None), StageModels::default());
+        let changes = StageModels::for_changes(config, Some("economy"));
+        assert_eq!(changes.for_stage(BuildStage::Drafting), Some("gemini-3.5-flash-lite"));
+        assert_eq!(changes.for_stage(BuildStage::Repairing), Some("gemini-3.5-flash-lite"));
+        assert_eq!(StageModels::for_changes(config, Some("good")), StageModels::default());
+        assert_eq!(StageModels::for_changes(config, None), StageModels::default());
         assert_eq!(StageModels::of(config, Some("unknown")), StageModels::default());
 
         let credit = ModelChoice { provider: ModelProvider::Graphrt, name: "graphrt-auto".into() };

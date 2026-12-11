@@ -212,7 +212,7 @@ impl ChatModel for NotingModels {
 
 /// Item 374: in the economy mode the first draft names Gemini 3.8 Flash and the repair Gemini 3.5 Flash-Lite, with no
 /// pinned tier; in the good mode (the default) the calls are as before (`graphrt-auto`, repairs pinned to `standard`);
-/// a builder on the person's own key ignores the mode; a chat change after the build is not in a mode.
+/// a builder on the person's own key ignores the mode.
 #[tokio::test]
 async fn the_economy_mode_names_its_models_for_the_draft_and_the_repairs() {
     let replies = || vec![MockModel::text(&fenced(INVALID_REFERENCE)), MockModel::text(&fenced(SIMPLE_ANSWER))];
@@ -259,4 +259,73 @@ async fn the_economy_mode_names_its_models_for_the_draft_and_the_repairs() {
     }
     let own_key = built(ModelProvider::Anthropic, "claude-haiku-4-5", Some("economy")).await;
     assert!(own_key.iter().all(|(model, _)| model == "claude-haiku-4-5"), "{own_key:?}");
+}
+
+/// A chat change is made in the mode its agent was built in, kept with the agent: after an economy build the change's
+/// draft and its repair name Gemini 3.5 Flash-Lite with no pinned tier, also from a new builder outside any build (the
+/// app opened again). An agent built in the good mode, or before modes were kept, changes as before: `graphrt-auto`,
+/// the first draft of a change and its repair pinned to `standard`.
+#[tokio::test]
+async fn a_chat_change_follows_the_mode_its_agent_was_built_in() {
+    let db = Database::open_in_memory().unwrap();
+    let again = |instruction: &str| fenced(&SIMPLE_ANSWER.replace("at most three sentences", instruction));
+    // Each turn: a draft the checks send back, then its repair.
+    let turn =
+        |instruction: &str| vec![MockModel::text(&fenced(INVALID_REFERENCE)), MockModel::text(&again(instruction))];
+    let noting = |replies: Vec<Vec<graphrt_llm::ChatDelta>>| {
+        let model = Arc::new(NotingModels { seen: Mutex::new(Vec::new()), inner: MockModel::new(replies) });
+        let builder = BuilderModel {
+            model: model.clone(),
+            choice: ModelChoice { provider: ModelProvider::Graphrt, name: "graphrt-auto".into() },
+            available_providers: vec!["openai".into(), "graphrt".into()],
+        };
+        (model, builder)
+    };
+    let build = |mode: Option<&str>| {
+        let (_, builder) = noting(turn("at most three sentences"));
+        let mode = mode.map(str::to_owned);
+        let db = &db;
+        async move {
+            let request = BuildRequest {
+                description: "Answer my questions about the weather".into(),
+                mode: mode.clone(),
+                ..Default::default()
+            };
+            let models = build_modes::StageModels::of(build_modes::config(), mode.as_deref());
+            build_modes::in_mode(models, build_agent_in(db, &builder.in_new_conversation(), request, &|_| {}, None))
+                .await
+                .unwrap()
+        }
+    };
+    let change = |agent_id: String, instruction: &'static str, written: &'static str| {
+        // A new builder and no mode around the call: what the change uses comes from the agent alone.
+        let (model, builder) = noting(turn(written));
+        let db = &db;
+        async move {
+            revise_agent_with_model(db, &builder, &agent_id, instruction, &|_| {}).await.unwrap();
+            let seen = model.seen.lock().unwrap().clone();
+            seen
+        }
+    };
+    let lite = || ("gemini-3.5-flash-lite".to_owned(), None);
+    let auto_pinned = || ("graphrt-auto".to_owned(), Some("standard"));
+
+    let economy = build(Some("economy")).await;
+    assert_eq!(build_modes::saved_mode(&db, &economy.id).as_deref(), Some("economy"));
+    assert_eq!(change(economy.id.clone(), "Make the answer shorter", "two sentences").await, [lite(), lite()]);
+
+    let good = build(None).await;
+    assert_eq!(build_modes::saved_mode(&db, &good.id).as_deref(), Some("good"), "the default mode is kept too");
+    assert_eq!(
+        change(good.id.clone(), "Make the answer shorter", "two sentences").await,
+        [auto_pinned(), auto_pinned()]
+    );
+
+    // Built before modes were kept: the default mode.
+    db.set_agent_setting(&economy.id, build_modes::SETTING_KEY, &serde_json::Value::Null).unwrap();
+    assert_eq!(build_modes::saved_mode(&db, &economy.id), None);
+    assert_eq!(
+        change(economy.id.clone(), "Make it shorter still", "one sentence").await,
+        [auto_pinned(), auto_pinned()]
+    );
 }
