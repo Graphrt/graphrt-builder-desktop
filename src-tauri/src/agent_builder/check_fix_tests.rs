@@ -283,6 +283,8 @@ async fn a_chat_change_is_offered_a_patch_from_its_first_request() {
     let first = &mock.requests()[0];
     let user = format!("{:?}", first.messages.last().unwrap());
     assert!(user.contains("replace_steps"), "the first request offers the patch");
+    // The reply format ends the user message, so the system prompt is the build's (the provider's cache holds it).
+    assert!(user.contains("only the steps you change"), "the reply format asks for the changed steps");
     let system = format!("{:?}", first.messages.first().unwrap());
-    assert!(system.contains("only the steps you change"), "the reply format asks for the changed steps");
+    assert!(!system.contains("# Reply format"), "{system}");
 }

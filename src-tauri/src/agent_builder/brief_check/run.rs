@@ -64,6 +64,7 @@ fn move_models(value: &mut Json, model: &str, drop_params: &[String]) {
                         if let Some(Json::Object(params)) = choice.get_mut("completion_params") {
                             params.retain(|name, _| !drop_params.contains(name));
                         }
+                        ask_for_json(fields);
                     }
                 }
             }
@@ -71,6 +72,55 @@ fn move_models(value: &mut Json, model: &str, drop_params: &[String]) {
         }
         Json::Array(items) => items.iter_mut().for_each(|item| move_models(item, model, drop_params)),
         _ => {}
+    }
+}
+
+/// The schema of a model step's structured answer, when the step asks for one (`structured_output.schema`, or its
+/// inner `schema`, and not turned off).
+fn answer_schema(step: &serde_json::Map<String, Json>) -> Option<Json> {
+    let off = |value: Option<&Json>| value.and_then(Json::as_bool) == Some(false);
+    let output = step.get("structured_output")?;
+    if off(step.get("structured_output_enabled")) || off(output.get("enabled")) {
+        return None;
+    }
+    let schema = output.get("schema")?;
+    match schema.get("schema") {
+        Some(inner) if inner.is_object() => Some(inner.clone()),
+        _ => schema.is_object().then(|| schema.clone()),
+    }
+}
+
+/// A step with a structured answer, moved to the cheap model: the note that asks for one JSON object of its schema at
+/// the end of its last message, and room for the answer (`run_model_max_tokens`, never lowered). The router sends no
+/// `response_format` to a named model, so the prompt is the only place the cheap model reads that it must be JSON.
+fn ask_for_json(step: &mut serde_json::Map<String, Json>) {
+    let config = super::config::config();
+    let Some(schema) = answer_schema(step) else { return };
+    let note = config.run_model_json_note.trim();
+    if !note.is_empty() {
+        // Pretty, so that no `}}` of the schema reads as the end of a template value.
+        let shown = serde_json::to_string_pretty(&schema).unwrap_or_default();
+        let note = note.replace("{schema}", &shown);
+        if let Some(Json::Array(messages)) = step.get_mut("prompt_template") {
+            match messages.last_mut().and_then(|message| message.get_mut("text")) {
+                Some(Json::String(text)) if !text.contains(&note) => {
+                    *text = format!("{}\n\n{note}", text.trim_end());
+                }
+                Some(_) => {}
+                None => messages.push(serde_json::json!({ "role": "user", "text": note })),
+            }
+        }
+    }
+    if config.run_model_max_tokens > 0 {
+        if let Some(Json::Object(choice)) = step.get_mut("model") {
+            let params = choice.entry("completion_params").or_insert_with(|| Json::Object(serde_json::Map::new()));
+            if let Json::Object(params) = params {
+                let set = params.get("max_tokens").and_then(Json::as_u64).unwrap_or(0);
+                if set < config.run_model_max_tokens {
+                    params.insert("max_tokens".to_owned(), Json::from(config.run_model_max_tokens));
+                }
+            }
+        }
     }
 }
 

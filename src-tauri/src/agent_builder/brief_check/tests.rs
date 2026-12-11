@@ -1363,3 +1363,29 @@ fn a_short_look_shows_the_parts_in_order_and_cuts_once() {
     assert_eq!(shown.matches(evidence::CUT_MARK).count(), 1, "{shown}");
     assert!(shown.chars().count() <= 2_600, "{}", shown.chars().count());
 }
+
+/// Round 33: Haiku answered the narrative `write` with no JSON value three times, and each run was tried again with
+/// the agent's model (about Rp 13,500). The router sends no `response_format` to a named model and the step's prompt
+/// never asks for JSON, so the cheap run's step now asks for one JSON object of its schema, with room for the answer.
+#[test]
+fn a_structured_step_on_the_cheap_model_asks_for_json_of_its_schema() {
+    let flow = include_str!("fixtures/round33-p2-flow-t1.yaml");
+    let drop = &config::config().run_model_drop_params;
+    let moved = run::on_cheap_model(flow, "claude-haiku-5-5", drop).unwrap();
+    let document: serde_json::Value = serde_saphyr::from_str(&moved).unwrap();
+    let nodes = document["graph"]["nodes"].as_array().unwrap();
+    let write = nodes.iter().find(|node| node["id"] == "write").unwrap();
+    let last = write["prompt_template"].as_array().unwrap().last().unwrap()["text"].as_str().unwrap();
+    assert!(last.contains("Answer with one JSON object and nothing else"), "{last}");
+    assert!(last.contains("\"summary_lines\""), "the step's own schema is shown: {last}");
+    let note = &last[last.find("ANSWER FORMAT").unwrap()..];
+    assert!(!note.contains("}}"), "no `}}` that reads as the end of a template value: {note}");
+    assert_eq!(write["model"]["completion_params"]["max_tokens"], 12000);
+    assert_eq!(write["model"]["name"], "claude-haiku-5-5");
+    // Once, and a step with no structured answer is left as it was.
+    let twice = run::on_cheap_model(&moved, "claude-haiku-5-5", drop).unwrap();
+    assert_eq!(twice.matches("ANSWER FORMAT").count(), 1);
+    let plain = "version: \"1\"\ngraph:\n  nodes:\n  - id: ask\n    type: llm\n    model: { provider: graphrt, name: graphrt-auto }\n    prompt_template:\n    - role: user\n      text: hi\n";
+    let moved_plain = run::on_cheap_model(plain, "claude-haiku-5-5", drop).unwrap();
+    assert!(!moved_plain.contains("ANSWER FORMAT") && !moved_plain.contains("max_tokens"), "{moved_plain}");
+}

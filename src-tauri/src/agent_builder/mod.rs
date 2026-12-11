@@ -637,7 +637,7 @@ async fn build_core(
             let plugins = crate::plugins::plugin_prompt::for_builder(&search_text, &job, &[]).await;
             let messages = vec![
                 Message::system(prompt::build_system_prompt(&builder.choice, &job)),
-                Message::user(with_request_context(
+                Message::user(prompt::with_build_reply_format(with_request_context(
                     prompt::request_context(&saved_secret_names(db), &TrustedHosts::none(), &plugins.guide),
                     with_notes(
                         prompt::build_request(
@@ -663,7 +663,7 @@ async fn build_core(
                             expected_note.clone(),
                         ],
                     ),
-                )),
+                ))),
             ];
             report(on_progress, BuildStage::Drafting, "Drafting the steps");
             let trusted_hosts = TrustedHosts::none();
@@ -1222,7 +1222,7 @@ pub(crate) async fn revise_agent_with_extras(
                     format!("{}\n{file_names}", agent.description).trim_end(),
                     &agent.flow_yaml,
                 )),
-                extras.user_message(with_request_context(
+                extras.user_message(prompt::with_revision_reply_format(with_request_context(
                     prompt::request_context(&saved_secret_names(db), &trusted_hosts, &plugins.guide),
                     with_notes(
                         prompt::revision_request(
@@ -1251,7 +1251,7 @@ pub(crate) async fn revise_agent_with_extras(
                             step_patch::offer_note(),
                         ],
                     ),
-                )),
+                ))),
             ];
             report(on_progress, BuildStage::Drafting, "Updating the steps");
             let agents = callable_agents(db, Some(agent_id))?;
@@ -1885,14 +1885,14 @@ async fn draft_keeping_last(
             report(on_progress, BuildStage::Repairing, "Asking for the workflow document again");
             // A change whose patch did not read gets the patch asked again, not the whole document (round 32's p2 wrote
             // 12,838 tokens and four repair rounds after a patch with `[items[*].status]`).
-            let unreadable = step_patch::unreadable_patch(&reply).filter(|_| is_a_change);
+            let patch_base = is_a_change || last_document.is_some();
+            let unreadable = step_patch::unreadable_patch(&reply).filter(|_| patch_base);
             messages.push(Message::assistant(reply));
             let again = match unreadable {
                 Some(error) => step_patch::patch_again_request(&error),
-                None => step_patch::with_patch_offer(
-                    prompt::missing_document_request(last_document.as_deref()),
-                    is_a_change,
-                ),
+                None => {
+                    step_patch::with_patch_offer(prompt::missing_document_request(last_document.as_deref()), patch_base)
+                }
             };
             messages.push(Message::user(again));
             reply = ask_model(
@@ -2109,8 +2109,9 @@ async fn draft_keeping_last(
         } else {
             prompt::repair_request(&problem, &help)
         };
-        // A change may send only the steps it mends.
-        let request = step_patch::with_patch_offer(request, is_a_change);
+        // A change, and a new agent's draft once there is one, may send only the steps it mends: round 33's three
+        // repairs of the first draft wrote the whole document again (5,600 to 6,500 tokens each).
+        let request = step_patch::with_patch_offer(request, is_a_change || last_document.is_some());
         // The earlier drafts are not sent again: the last document is the one to fix.
         draft_history::drop_earlier_drafts(&mut messages, first_repair_message);
         messages.push(Message::assistant(reply));
