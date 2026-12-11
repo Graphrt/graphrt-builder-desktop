@@ -16,7 +16,7 @@
 //! The document that runs is made from the agent's own ([`rewrite::plan`]); the engine that runs
 //! it is the app's ([`runner`]); [`report_of`] turns what happened into the card.
 
-mod fixture;
+pub(in crate::agent_builder) mod fixture;
 pub(super) mod rewrite;
 pub(super) mod runner;
 #[cfg(test)]
@@ -385,6 +385,7 @@ pub async fn test_agent(
             trusted_hosts: &trusted,
             example_paths: &example_paths,
             agent_id: Some(agent_id),
+            models: None,
             language,
         };
         let execution = runner::execute(&plan, &setup).await;

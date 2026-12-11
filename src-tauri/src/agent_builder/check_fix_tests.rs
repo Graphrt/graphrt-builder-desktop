@@ -207,7 +207,7 @@ async fn the_check_installs_the_deck_plugins_and_previews_the_others() {
             Box::pin(async { Err(dry_run::InstallFailure::NoService) })
         };
     let installable = config::config().installable_plugins.clone();
-    let plugins = run::Plugins { installable: &installable, install: &install };
+    let env = run::RunEnv { installable: &installable, install: &install, files: &[], models: None };
     // An example file for each file input (their content is never read: the run stops before its first step).
     let trusted = crate::flow::TrustedHosts::none();
     let inputs =
@@ -228,8 +228,9 @@ async fn the_check_installs_the_deck_plugins_and_previews_the_others() {
         ROUND32_P1_FLOW,
         &examples,
         "claude-haiku-5-5",
+        &[],
         language::Language::Indonesian,
-        &plugins,
+        &env,
     )
     .await;
     assert!(outcome.not_run.is_some(), "nothing can run in a test without plugins: {outcome:?}");

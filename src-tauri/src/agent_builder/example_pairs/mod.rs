@@ -124,6 +124,7 @@ async fn run_once(
         trusted_hosts: &trusted,
         example_paths: input_paths,
         agent_id: Some(agent_id),
+        models: None,
         language,
     };
     let execution = runner::execute(&plan, &setup).await;

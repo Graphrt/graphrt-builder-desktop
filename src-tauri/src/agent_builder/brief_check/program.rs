@@ -187,7 +187,13 @@ fn leaked(result: &Evidence, config: &BriefCheckConfig) -> Vec<(String, &'static
     let leaks = config.leaks();
     let mut found = Vec::new();
     for (place, text) in result.paragraphs() {
-        if let Some(index) = leaks.iter().position(|pattern| pattern.is_match(&text)) {
+        // The value of an end step may be the path of the file the agent saved (`deck: /…/reports/x.pptx`): a path
+        // leaks only into what a person reads, a slide or a document (found by the replay of rounds 31 and 32).
+        let is_value_of_a_step = place.starts_with("result of step");
+        let leaks_here = |index: usize| index == 0 || !is_value_of_a_step;
+        if let Some(index) =
+            leaks.iter().enumerate().position(|(index, pattern)| leaks_here(index) && pattern.is_match(&text))
+        {
             // What leaked is named, never quoted: a path holds the name of the person's account.
             let kind = match index {
                 0 => "raw data of a step (JSON)",
@@ -308,26 +314,40 @@ fn deck_refreshed(id: &str, result: &Evidence, files: &[ExampleFileInfo]) -> Opt
 /// Shortest paragraph that counts as an entry's own text (a footer or a label is shorter, or in the template).
 const MIN_ENTRY_CHARS: usize = 60;
 
-/// No paragraph the agent wrote (one the template does not have) is on two slides: each entry has its own text (round
-/// 31's p1 put one country's paragraph on the slides of all five).
+/// No paragraph the agent wrote (one the template does not have) is on the slides of two entries: each entry has its own
+/// text (round 31's p1 put one country's paragraph on the slides of all five). The slides of one entry share a title
+/// ("Concept Level - Aurora Run ID: CRM Contributions"), and one paragraph on two of them (a headline repeated in the
+/// body, round 32's p1) is not a repeat across entries. A slide without a title is an entry of its own.
 fn distinct_entries(id: &str, result: &Evidence, files: &[ExampleFileInfo]) -> Option<Verdict> {
     let template = template_deck(files)?;
     let (_, made) = result.decks.first()?;
     let in_template: std::collections::HashSet<String> =
         template.slides.iter().flat_map(|slide| slide.texts.iter().map(|text| normalized(text))).collect();
-    let mut seen: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+    let entry_of = |slide: &crate::agent_builder::file_structure::SlideFacts| {
+        slide
+            .title
+            .as_deref()
+            .map(normalized)
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| format!("#{}", slide.number))
+    };
+    // Each paragraph: the entries it is on, and the slides.
+    let mut seen: std::collections::HashMap<String, (std::collections::BTreeSet<String>, Vec<usize>)> =
+        std::collections::HashMap::new();
     for slide in &made.slides {
         for text in &slide.texts {
             let key = normalized(text);
             if key.chars().count() >= MIN_ENTRY_CHARS && !in_template.contains(&key) {
-                let slides = seen.entry(key).or_default();
+                let (entries, slides) = seen.entry(key).or_default();
+                entries.insert(entry_of(slide));
                 if !slides.contains(&slide.number) {
                     slides.push(slide.number);
                 }
             }
         }
     }
-    let mut repeated: Vec<Vec<usize>> = seen.into_values().filter(|slides| slides.len() > 1).collect();
+    let mut repeated: Vec<Vec<usize>> =
+        seen.into_values().filter(|(entries, _)| entries.len() > 1).map(|(_, slides)| slides).collect();
     repeated.sort();
     Some(match repeated.first() {
         None => Verdict::passed(id),

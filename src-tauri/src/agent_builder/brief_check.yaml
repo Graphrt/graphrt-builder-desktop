@@ -17,6 +17,9 @@ providers: [graphrt]
 checklist_model: claude-haiku-5-5
 judge_model: claude-haiku-5-5
 run_model: claude-haiku-5-5
+# Parameters of a model step the cheap model refuses, taken out when the step moves to it (round 32: the router
+# answered "`temperature` is deprecated for this model").
+run_model_drop_params: [temperature, top_p, top_k, frequency_penalty, presence_penalty, seed]
 # Most items of a checklist (the app's own items come on top).
 max_items: 10
 # Plugins the check's run installs by itself when the agent needs them and they are not there yet (from the official

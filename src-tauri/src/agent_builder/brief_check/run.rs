@@ -36,7 +36,7 @@ impl RunOutcome {
     }
 }
 
-fn move_models(value: &mut Json, model: &str) {
+fn move_models(value: &mut Json, model: &str, drop_params: &[String]) {
     match value {
         Json::Object(fields) => {
             let is_model_step =
@@ -45,12 +45,16 @@ fn move_models(value: &mut Json, model: &str) {
                 if let Some(Json::Object(choice)) = fields.get_mut("model") {
                     if choice.get("provider").and_then(Json::as_str) == Some(CREDIT_PROVIDER) {
                         choice.insert("name".to_owned(), Json::String(model.to_owned()));
+                        // Parameters the cheap model refuses (round 32: "`temperature` is deprecated for this model").
+                        if let Some(Json::Object(params)) = choice.get_mut("completion_params") {
+                            params.retain(|name, _| !drop_params.contains(name));
+                        }
                     }
                 }
             }
-            fields.values_mut().for_each(|field| move_models(field, model));
+            fields.values_mut().for_each(|field| move_models(field, model, drop_params));
         }
-        Json::Array(items) => items.iter_mut().for_each(|item| move_models(item, model)),
+        Json::Array(items) => items.iter_mut().for_each(|item| move_models(item, model, drop_params)),
         _ => {}
     }
 }
@@ -60,10 +64,10 @@ fn move_models(value: &mut Json, model: &str) {
 ///
 /// # Errors
 /// A short reason when the document cannot be read or written.
-pub(crate) fn on_cheap_model(flow_yaml: &str, model: &str) -> Result<String, String> {
+pub(crate) fn on_cheap_model(flow_yaml: &str, model: &str, drop_params: &[String]) -> Result<String, String> {
     let mut document: Json =
         serde_saphyr::from_str(flow_yaml).map_err(|error| format!("the agent's steps cannot be read ({error})"))?;
-    move_models(&mut document, model);
+    move_models(&mut document, model, drop_params);
     serde_saphyr::to_string(&document).map_err(|error| format!("the steps cannot be written ({error})"))
 }
 
@@ -82,8 +86,9 @@ pub(in crate::agent_builder) async fn on_examples(
     flow_yaml: &str,
     example_paths: &[String],
     model: &str,
+    drop_params: &[String],
     language: Language,
-    plugins: &Plugins<'_>,
+    env: &RunEnv<'_>,
 ) -> RunOutcome {
     let trusted = db.trusted_lookup_hosts(agent_id).unwrap_or_else(|_| TrustedHosts::none());
     let mut previewed: Vec<String> = Vec::new();
@@ -93,10 +98,14 @@ pub(in crate::agent_builder) async fn on_examples(
             Ok(plan) => plan,
             Err(reason) => return RunOutcome::not_run(reason),
         };
-        plan.yaml = match on_cheap_model(&plan.yaml, model) {
+        plan.yaml = match on_cheap_model(&plan.yaml, model, drop_params) {
             Ok(yaml) => yaml,
             Err(reason) => return RunOutcome::not_run(reason),
         };
+        // A filter the person fills in on a run (the brands, the markets) takes the values of the example files, as
+        // the trial run of a draft does, not a made-up sample: round 32's p1 had no default for its DF values, the
+        // sample matched no row, and the check failed the agent on a gate the person's run passes.
+        with_values_of_the_files(&mut plan, flow_yaml, env.files);
         let setup = runner::Setup {
             db,
             credentials,
@@ -105,15 +114,16 @@ pub(in crate::agent_builder) async fn on_examples(
             example_paths,
             agent_id: Some(agent_id),
             language,
+            models: env.models,
         };
         let execution = runner::execute(&plan, &setup).await;
         if execution.missing_plugins.is_empty() || tried_install {
             break (plan, execution);
         }
         tried_install = true;
-        let (install, preview) = to_install_or_preview(&execution.missing_plugins, plugins.installable);
+        let (install, preview) = to_install_or_preview(&execution.missing_plugins, env.installable);
         if !install.is_empty() {
-            match (plugins.install)(install.clone()).await {
+            match (env.install)(install.clone()).await {
                 Ok(()) => log::info!("the check against the request installed {}", install.join(", ")),
                 Err(failure) => {
                     log::info!("the check against the request could not install {}: {failure:?}", install.join(", "));
@@ -142,8 +152,59 @@ pub(in crate::agent_builder) async fn on_examples(
     RunOutcome { end, evidence, tokens: execution.tokens, not_run: None }
 }
 
-/// What the check's run may install, and how.
-pub(in crate::agent_builder) struct Plugins<'a> {
+/// What the check's run needs from the app besides the agent: what it may install and how, the structure of the
+/// example files (the values the agent's filters take), and the models (the person's, unless a test gives others).
+pub(in crate::agent_builder) struct RunEnv<'a> {
     pub installable: &'a [String],
     pub install: &'a crate::agent_builder::dry_run::Installer,
+    pub files: &'a [crate::agent_builder::file_structure::ExampleFileInfo],
+    pub models: Option<&'a dyn crate::engine::ModelRegistrySource>,
+}
+
+/// The start inputs of `plan` that a filter of the agent compares with a column of the example files get the values of
+/// that column (`dry_run::filter_inputs`), in place of the made-up sample of a test run. An input with no default that
+/// names such a column ("DF values to cover", round 31's p2, whose query only splits the list) gets its first values
+/// too, as the trial run gives a filter.
+pub(in crate::agent_builder) fn with_values_of_the_files(
+    plan: &mut rewrite::Plan,
+    flow_yaml: &str,
+    files: &[crate::agent_builder::file_structure::ExampleFileInfo],
+) {
+    let Ok(document) = serde_saphyr::from_str::<Json>(flow_yaml) else { return };
+    let nodes: Vec<Json> = document
+        .get("graph")
+        .and_then(|graph| graph.get("nodes"))
+        .and_then(Json::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let values = crate::agent_builder::dry_run::filter_inputs(&nodes, files);
+    let variables: Vec<Json> = nodes
+        .iter()
+        .find(|node| node.get("type").and_then(Json::as_str) == Some("start"))
+        .and_then(|start| start.get("variables")?.as_array().cloned())
+        .unwrap_or_default();
+    let columns: Vec<&crate::agent_builder::file_structure::ValueColumn> =
+        files.iter().flat_map(|file| file.value_columns.iter()).collect();
+    let named_column = |name: &str| -> Option<Json> {
+        let variable =
+            variables.iter().find(|variable| variable.get("variable").and_then(Json::as_str) == Some(name))?;
+        if variable.get("default").is_some_and(|default| !default.is_null()) {
+            return None;
+        }
+        let words =
+            format!("{} {}", name.replace('_', " "), variable.get("label").and_then(Json::as_str).unwrap_or_default())
+                .to_lowercase();
+        let column = columns.iter().find(|column| {
+            let column_name = column.column.trim_matches('"').to_lowercase();
+            !column_name.is_empty()
+                && regex::Regex::new(&format!(r"\b{}\b", regex::escape(&column_name)))
+                    .is_ok_and(|word| word.is_match(&words))
+        })?;
+        Some(Json::String(column.values.iter().take(5).cloned().collect::<Vec<_>>().join(",")))
+    };
+    for (name, value) in &mut plan.inputs {
+        if let Some(found) = values.get(name).cloned().or_else(|| named_column(name)) {
+            *value = found;
+        }
+    }
 }
