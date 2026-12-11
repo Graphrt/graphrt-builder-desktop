@@ -44,6 +44,7 @@ mod blocks_unnest;
 mod brief;
 pub mod brief_check;
 mod broken_check;
+pub mod build_modes;
 pub mod build_spend;
 mod cell_format;
 mod channels;
@@ -277,6 +278,10 @@ pub struct BuildRequest {
     /// agent that waited. Never sent by the screen.
     #[serde(skip)]
     pub answered: Option<ask_first::Answered>,
+    /// The build mode the person picked on the New agent page (`build_modes.yaml`: `good`, `economy`); `None` is
+    /// the default mode. Only a builder on Graphrt Credit has modes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2565,19 +2570,20 @@ async fn ask_model_for(
     let mut conversation = messages.to_vec();
     let mut continuations = 0;
     loop {
-        let request = ChatRequest::new(builder.choice.name.clone(), conversation.clone()).with_max_tokens(
-            if continuations == 0 {
-                reply_limits::limit(&builder.choice)
-            } else {
-                reply_limits::limit_after_a_cut(&builder.choice)
-            },
-        );
+        // The build's mode may name a model for this stage (`build_modes.yaml`); a named model gets no pinned tier.
+        let named = build_modes::named_model(stage, &builder.choice);
+        let model_name = named.clone().unwrap_or_else(|| builder.choice.name.clone());
+        let request = ChatRequest::new(model_name, conversation.clone()).with_max_tokens(if continuations == 0 {
+            reply_limits::limit(&builder.choice)
+        } else {
+            reply_limits::limit_after_a_cut(&builder.choice)
+        });
         // Every draft and repair asks for the same amount of reasoning, whoever the provider is.
         let request = reasoning_effort::apply(request, &builder.choice);
         let mut watcher = live::DraftWatcher::new();
         let asked = request.max_tokens.unwrap_or(0);
         let fitted = reply_limits::is_repair(stage, &builder.choice);
-        let pinned = reply_limits::pinned_tier(stage, change, &builder.choice);
+        let pinned = if named.is_some() { None } else { reply_limits::pinned_tier(stage, change, &builder.choice) };
         let started = match (fitted, pinned) {
             (true, Some(tier)) => {
                 let call = crate::graphrt_credit::with_fit_output(builder.model.chat(request));

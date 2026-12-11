@@ -1,6 +1,6 @@
 import { BackendError } from '../client'
 import type { TestRunMode, TestRunReport } from '../testRunTypes'
-import type { Agent, BuilderMessage, BuildProgress, BuildRequest, ChatAttachments, ChatFileOutcome, DraftPreview, FileRoleSuggestion, FlowStep, FlowSummary, RevisionResult } from '../types'
+import type { Agent, BuilderMessage, BuildModes, BuildProgress, BuildRequest, ChatAttachments, ChatFileOutcome, DraftPreview, FileRoleSuggestion, FlowStep, FlowSummary, RevisionResult } from '../types'
 import { isSampleProviderConfigured, readSampleDefaultModel } from './credentials'
 import { listStoredBuilderMessages, readCurrentSteps, readStoredAgent, resetSampleAgentStore, saveNewVersion, summarizeStoredAgent } from './sampleAgentStore'
 import { reviseWithSampleHistory } from './sampleBuilderHistory'
@@ -170,12 +170,22 @@ async function reviseSampleAgent(agentId: string, instruction: string, onProgres
   return { agent, summary: plan.summary, changedStepIds: plan.changedStepIds, explanation }
 }
 
+/** The build modes of the preview, as `build_modes.yaml` has them. */
+const sampleBuildModes: BuildModes = {
+  default: 'good',
+  modes: [
+    { id: 'good', estimateIdr: { withExampleFiles: [30000, 45000], withoutExampleFiles: [8000, 20000] } },
+    { id: 'economy', estimateIdr: { withExampleFiles: [7000, 26000], withoutExampleFiles: [2000, 6000] } },
+  ],
+}
+
 export const sampleBuilderBackend = {
   buildAgent: buildSampleAgent,
   reviseAgent: (agentId: string, instruction: string, onProgress: (progress: BuildProgress) => void, attachments?: ChatAttachments): Promise<RevisionResult> =>
     reviseWithSampleHistory(agentId, instruction, () => runStoppableSampleRevision(agentId, (stopSignal) => reviseSampleAgent(agentId, instruction, onProgress, stopSignal)), attachments),
   inspectBuilderAttachments: (attachments: ChatAttachments, alreadyAttached: number): Promise<ChatFileOutcome[]> => respondWith(() => inspectSampleAttachments(attachments, alreadyAttached)),
   stopAgentRevision: (agentId: string): Promise<boolean> => respondWith(() => stopSampleRevisions(agentId)),
+  listBuildModes: (): Promise<BuildModes> => respondWith(() => sampleBuildModes),
   suggestFileRoles: (description: string, paths: string[]): Promise<FileRoleSuggestion[]> => respondWith(() => suggestSampleFileRoles(description, paths)),
   getFlowSummary: (agentId: string): Promise<FlowSummary> => respondWith(() => summarizeStoredAgent(agentId)),
   listBuilderMessages: (agentId: string): Promise<BuilderMessage[]> => respondWith(() => listStoredBuilderMessages(agentId)),

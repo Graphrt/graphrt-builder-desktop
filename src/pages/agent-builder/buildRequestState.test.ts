@@ -19,6 +19,12 @@ describe('readBuildRequest', () => {
     expect(readBuildRequest({ buildRequest: { description: 'Report', kind: 'task', exampleFiles: [3] } })).toEqual({ description: 'Report', kind: 'task' })
   })
 
+  it('keeps the build mode the person picked, and leaves out an empty or malformed one', () => {
+    expect(readBuildRequest({ buildRequest: { description: 'Report', kind: null, mode: 'economy' } })).toEqual({ description: 'Report', kind: null, mode: 'economy' })
+    expect(readBuildRequest({ buildRequest: { description: 'Report', kind: null, mode: ' ' } })).toEqual({ description: 'Report', kind: null })
+    expect(readBuildRequest({ buildRequest: { description: 'Report', kind: null, mode: 2 } })).toEqual({ description: 'Report', kind: null })
+  })
+
   it('refuses a state without a description', () => {
     expect(readBuildRequest({ buildRequest: { kind: 'task' } })).toBeNull()
     expect(readBuildRequest(null)).toBeNull()

@@ -1,6 +1,7 @@
 use crate::host::Channel;
 use crate::host::State;
 
+use crate::agent_builder::build_modes::{self, BuildModes};
 use crate::agent_builder::build_spend::{self, Meter, SpendNotice};
 use crate::agent_builder::chat_files::{self, ChatAttachments, ChatFileOutcome};
 use crate::agent_builder::file_roles::{self, FileRoleSuggestion};
@@ -48,43 +49,49 @@ pub async fn build_agent(
         knowledge_files::create_for_build(&state.knowledge, &request.description, &request.knowledge_files)?;
     let knowledge_base = request.knowledge_base.clone();
     let (input_files, expected_files) = (request.example_files.clone(), request.expected_files.clone());
-    let built = build_spend::metered(meter, async {
-        let built =
-            agent_builder::build_agent(&state.db, &state.credentials, request, &report, Some(&state.data_dir)).await;
-        // An example of the result: the agent is run on the example input and improved until it matches.
-        // What it finds is told in the chat; a build that could not be checked is still a build.
-        if let (Ok(agent), false) = (&built, expected_files.is_empty()) {
-            if let Err(error) = agent_builder::example_pairs::match_examples(
-                &state.db,
-                &state.credentials,
-                &agent.id,
-                &input_files,
-                &expected_files,
-                &report,
-                &state.data_dir,
-            )
-            .await
-            {
-                log::warn!("could not check agent {} against the example: {error}", agent.id);
+    // The models of the mode the person picked (`build_modes.yaml`), for the draft and the repairs of this build.
+    let stage_models = build_modes::StageModels::of(build_modes::config(), request.mode.as_deref());
+    let built = build_spend::metered(
+        meter,
+        build_modes::in_mode(stage_models, async {
+            let built =
+                agent_builder::build_agent(&state.db, &state.credentials, request, &report, Some(&state.data_dir))
+                    .await;
+            // An example of the result: the agent is run on the example input and improved until it matches.
+            // What it finds is told in the chat; a build that could not be checked is still a build.
+            if let (Ok(agent), false) = (&built, expected_files.is_empty()) {
+                if let Err(error) = agent_builder::example_pairs::match_examples(
+                    &state.db,
+                    &state.credentials,
+                    &agent.id,
+                    &input_files,
+                    &expected_files,
+                    &report,
+                    &state.data_dir,
+                )
+                .await
+                {
+                    log::warn!("could not check agent {} against the example: {error}", agent.id);
+                }
             }
-        }
-        // The check against the request: a checklist from it, a cheap run on the example files, a judge of what
-        // the agent made, and a fix for what it lacks, within the build's limit.
-        if let Ok(agent) = &built {
-            if let Err(error) = agent_builder::brief_check::check_new_agent(
-                &state.db,
-                &state.credentials,
-                &agent.id,
-                &input_files,
-                &report,
-            )
-            .await
-            {
-                log::warn!("could not check agent {} against the request: {error}", agent.id);
+            // The check against the request: a checklist from it, a cheap run on the example files, a judge of what
+            // the agent made, and a fix for what it lacks, within the build's limit.
+            if let Ok(agent) = &built {
+                if let Err(error) = agent_builder::brief_check::check_new_agent(
+                    &state.db,
+                    &state.credentials,
+                    &agent.id,
+                    &input_files,
+                    &report,
+                )
+                .await
+                {
+                    log::warn!("could not check agent {} against the request: {error}", agent.id);
+                }
             }
-        }
-        built
-    })
+            built
+        }),
+    )
     .await;
     let built = built.and_then(|agent| state.db.get_agent(&agent.id));
     match (&built, &knowledge_base) {
@@ -93,6 +100,40 @@ pub async fn build_agent(
         _ => {}
     }
     built
+}
+
+/// The build modes the New agent page offers (`build_modes.yaml`), each with what a build costs. Only a builder on
+/// Graphrt Credit has modes, and only the modes whose models the router lists (`GET /v1/models`): the list is empty
+/// when there is nothing to choose, and the page shows no choice.
+#[crate::host::command]
+pub async fn list_build_modes(state: State<'_, AppState>) -> AppResult<BuildModes> {
+    let config = build_modes::config();
+    let nothing = BuildModes { default: config.default.clone(), modes: Vec::new() };
+    let (credentials, db) = (state.credentials.clone(), state.db.clone());
+    let router = tokio::task::spawn_blocking(move || -> AppResult<_> {
+        let choice = crate::credentials::default_model(&credentials, &db)?;
+        if choice.provider != crate::credentials::ModelProvider::Graphrt {
+            return Ok(None);
+        }
+        let Some(token) = credentials.read_api_key(crate::credentials::ModelProvider::Graphrt)? else {
+            return Ok(None);
+        };
+        Ok(Some((crate::graphrt_credit::RouterConfig::load(&db)?, token)))
+    })
+    .await
+    .map_err(|error| AppError::Internal(format!("a background task failed: {error}")))??;
+    let Some((router, token)) = router else { return Ok(nothing) };
+    let served = match build_modes::remembered_served(&router.base_url) {
+        Some(models) => models,
+        None => match crate::graphrt_credit::served_models(&router, &token).await {
+            Ok(models) => build_modes::remember_served(&router.base_url, models),
+            Err(error) => {
+                log::info!("the build modes are not offered: the router's models could not be read ({error})");
+                Vec::new()
+            }
+        },
+    };
+    Ok(build_modes::offered(config, &served))
 }
 
 /// The person's answer to a build that asks before spending more than the amount that asks (`build_spend.yaml`).
