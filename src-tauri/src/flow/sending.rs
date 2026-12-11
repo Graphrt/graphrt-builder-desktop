@@ -10,7 +10,8 @@
 //!   of the agent's trusted hosts ([`super::trusted_hosts`]) reads, whatever values
 //!   its path, query, headers or authorization carry, as long as `env` secrets
 //!   appear only in the query, headers or authorization (never in the path).
-//! - plugin steps (`plugin.operation`): see [`crate::plugins::is_sending_plugin_kind`].
+//! - plugin steps (`plugin.operation`): see [`crate::plugins::is_sending_plugin_kind`]; a
+//!   database or warehouse query that is one plain `SELECT` reads ([`super::sql_read`]).
 //! - `tool` steps: the tool's operation name, classified like a plugin operation
 //!   (conservative: unknown names send). Tools of the `agents` provider run
 //!   another agent, whose own sending steps stop at its approvals (a nested run
@@ -49,7 +50,8 @@ pub(super) fn is_sending_kind(kind: &str, config: &Map<String, Json>, trusted: &
         "agent" => !agent_unapproved_sending_tools(config).is_empty(),
         // A report file written into the agent's own `reports/` folder reaches no one.
         "local-files.write_file" => !writes_into_reports(config),
-        _ => crate::plugins::is_sending_plugin_kind(kind),
+        // A warehouse or database query written as one plain `SELECT` only reads.
+        _ => crate::plugins::is_sending_plugin_kind(kind) && !super::sql_read::only_reads(kind, config),
     }
 }
 
@@ -397,6 +399,16 @@ mod tests {
         // A tool of any other provider keeps its rule.
         let mixed = config(json!({ "tools": ["files/*", "whatsapp/send_text", "filesystem/*"] }));
         assert_eq!(unapproved_sending_tools_with(&mixed, &[]), ["whatsapp/send_text", "filesystem/*"]);
+    }
+
+    #[test]
+    fn a_query_that_only_reads_does_not_send() {
+        let step = |sql: &str| config(json!({ "sql": sql }));
+        assert!(!sends("bigquery.query", &step("SELECT SUM(amount) FROM shop.orders")));
+        assert!(sends("bigquery.query", &step("DELETE FROM shop.orders WHERE true")));
+        assert!(sends("bigquery.query", &step("{{#start.sql#}}")));
+        assert!(!sends("postgres.query", &step("SELECT 1")));
+        assert!(sends("postgres.execute", &step("SELECT 1")));
     }
 
     #[test]

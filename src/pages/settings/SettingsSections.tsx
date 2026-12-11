@@ -16,6 +16,7 @@ import { useOnboardingTour } from '../onboarding/onboardingTourContext'
 import { CrashReportsPanel } from './CrashReportsPanel'
 import { DataActions } from './DataActions'
 import { DefaultModelRow } from './DefaultModelRow'
+import { InternalRecipientsRow } from './InternalRecipientsRow'
 import { ActionRow, SelectRow, SettingsGroup, ToggleRow, settingsButtonClassNames } from './SettingRows'
 import type { UpdateAppSetting } from './useAppSettings'
 import type { SettingsValues, UpdateSetting } from './useSettingsState'
@@ -81,6 +82,10 @@ export function RunnerSection({ settingsValues, updateSetting, showsPreviewOnlyS
         hasDivider
       />
       <DefaultModelRow />
+      <InternalRecipientsRow
+        recipients={appSettings.internalRecipients}
+        onSave={(recipients) => updateAppSetting('internalRecipients', recipients)}
+      />
       {showsPreviewOnlySettings && (
         <SelectRow
           title={t.modelFails}

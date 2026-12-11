@@ -2493,8 +2493,9 @@ fn unapproved_steps_problem(steps: &[&flow::UnapprovedStep]) -> String {
          each of them on every path (only its approve action may lead to the sending step). Steps that send \
          include POST/PUT/PATCH/DELETE requests, any `http-request` whose URL, params, headers, authorization \
          or body reads a `{{{{#…#}}}}` value (unless it is a read-only lookup on a trusted host), plugin and \
-         `tool` steps that send or change something, and `agent` steps with such tools unless \
-         `require_approval` lists every one of them",
+         `tool` steps that send or change something (not a query that is one plain `SELECT` written in the step, \
+         and not a message whose every recipient is in the person's own team list), and `agent` steps with such \
+         tools unless `require_approval` lists every one of them",
         labels.join(", ")
     );
     for step in steps {

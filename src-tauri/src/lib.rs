@@ -734,6 +734,8 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
     });
     plugins.activate_installed();
     plugins.publish_search();
+    // Who belongs to the person's team, before the first approval check.
+    desktop::app_settings::publish_internal_recipients(&db);
     // The person's choice about the marketplace plugin search, before the first build can ask.
     plugins.set_plugin_search_enabled(desktop::app_settings::AppSettings::load_or_default(&db).plugin_search_enabled);
     let whatsapp_web =

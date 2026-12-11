@@ -4,7 +4,8 @@ import type { AppSettings } from '@/api/appSettingsTypes'
 import { useAsyncData } from '@/hooks/useAsyncData'
 import { describeError } from '@/lib/agentDisplay'
 
-export type UpdateAppSetting = <Key extends keyof AppSettings>(key: Key, value: AppSettings[Key]) => Promise<void>
+/** Saves one setting; resolves to false when it was not saved. */
+export type UpdateAppSetting = <Key extends keyof AppSettings>(key: Key, value: AppSettings[Key]) => Promise<boolean>
 
 export interface AppSettingsState {
   /** The saved preferences; the latest change shows right away, before the save finishes. */
@@ -30,15 +31,17 @@ export function useAppSettings(): AppSettingsState {
   const appSettings = pendingSettings ?? loadedSettings
 
   const updateAppSetting: UpdateAppSetting = async (key, value) => {
-    if (!appSettings) return
+    if (!appSettings) return false
     const changedSettings: AppSettings = { ...appSettings, [key]: value }
     setPendingSettings(changedSettings)
     setSaveError(null)
     try {
       setPendingSettings(await updateAppSettings(changedSettings))
+      return true
     } catch (saveFailure) {
       setPendingSettings(appSettings)
       setSaveError(describeError(saveFailure))
+      return false
     }
   }
 

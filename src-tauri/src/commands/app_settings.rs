@@ -9,7 +9,7 @@ use crate::host::State;
 use tauri::AppHandle;
 
 use crate::desktop as desktop_integration;
-use crate::desktop::app_settings::AppSettings;
+use crate::desktop::app_settings::{self, AppSettings};
 use crate::desktop::data::{self, DeletionSummary, ExportSummary};
 use crate::desktop::data_folder;
 use crate::desktop::onboarding_tour::OnboardingTourStatus;
@@ -34,13 +34,15 @@ pub fn update_app_settings(
     settings.save(&state.db)?;
     desktop_integration::apply_settings(&app_handle, &settings);
     state.plugins.set_plugin_search_enabled(settings.plugin_search_enabled);
+    app_settings::publish_internal_recipients(&state.db);
     if settings.run_history_retention_days != previous_retention {
         match settings.prune_run_history(&state.db) {
             Ok(deleted_count) => log::info!("pruned {deleted_count} run events after the retention changed"),
             Err(error) => log::warn!("could not prune old run events: {error}"),
         }
     }
-    Ok(settings)
+    // As stored: the internal recipients are normalized when saved.
+    AppSettings::load(&state.db)
 }
 
 /// Whether the onboarding tour was completed, skipped or not seen yet.
@@ -96,6 +98,7 @@ pub async fn delete_all_data(
     let summary = data::delete_all_data(&state.db, &state.credentials, remove_keychain_items)?;
     desktop_integration::apply_settings(&app_handle, &AppSettings::default());
     state.plugins.set_plugin_search_enabled(AppSettings::default().plugin_search_enabled);
+    app_settings::publish_internal_recipients(&state.db);
     // The MCP server list was a setting: new runs must not see the deleted servers.
     crate::mcp::publish(Vec::new());
     Ok(summary)

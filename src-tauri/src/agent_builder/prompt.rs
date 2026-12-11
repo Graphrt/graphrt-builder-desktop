@@ -7,6 +7,7 @@
 use super::language::Language;
 use super::provider_name;
 use crate::credentials::ModelChoice;
+use crate::flow::internal_recipients::InternalRecipients;
 use crate::flow::{self, TrustedHosts};
 use crate::storage::models::AgentKind;
 
@@ -188,6 +189,8 @@ pub(super) fn request_context(
     let context = append_mcp_guide(context);
     let context = append_saved_secrets_guide(context, saved_secret_names);
     let context = append_trusted_hosts_guide(context, trusted_hosts);
+    let context = append_reading_query_guide(context, plugin_guide);
+    let context = append_internal_recipients_guide(context, &flow::internal_recipients::current());
     format!("# About this request\n{}", context.trim())
 }
 
@@ -320,6 +323,37 @@ fn append_trusted_hosts_guide(rules: String, trusted_hosts: &TrustedHosts) -> St
     format!(
         "{rules}\n- Hosts the user trusts for this agent's read-only lookups: {listed_hosts} (`*.domain` covers \
          its subdomains). Lookups on them need no `human-input`."
+    )
+}
+
+/// The query steps whose SQL the approval check reads (`flow::sql_read`).
+const QUERY_STEPS: &[&str] =
+    &["bigquery.query", "snowflake.execute", "postgres.query", "mysql.query", "sqlite.query", "clickhouse.query"];
+
+/// For a job with a database or warehouse: which query needs no approval.
+fn append_reading_query_guide(rules: String, plugin_guide: &str) -> String {
+    if !QUERY_STEPS.iter().any(|step| plugin_guide.contains(step)) {
+        return rules;
+    }
+    format!(
+        "{rules}\n- A database or warehouse query step that only reads needs no `human-input`: write one plain \
+         `SELECT` (`WITH` and `UNION` are fine) in the step itself, with no `{{{{#…#}}}}` inside the SQL (bind values \
+         through `params` or `bindings`), no second statement, no comments and only built-in functions. Never add an \
+         approval before such a query."
+    )
+}
+
+/// The person's own team: a message that reaches only them needs no approval.
+fn append_internal_recipients_guide(rules: String, internal: &InternalRecipients) -> String {
+    if internal.is_empty() {
+        return rules;
+    }
+    let listed = internal.entries().iter().map(|entry| format!("`{entry}`")).collect::<Vec<_>>().join(", ");
+    format!(
+        "{rules}\n- The person's own team, set by them: {listed} (`@domain` covers its email addresses). A send \
+         step whose every recipient is written out in the step and is one of these needs no `human-input`. Anyone \
+         else (a customer, a recipient taken from an input, a file or data) still needs one. Never invent a \
+         recipient."
     )
 }
 
@@ -515,6 +549,24 @@ fn with_files_note(request: String, files_note: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_job_with_a_warehouse_is_told_that_a_plain_select_needs_no_approval() {
+        let guide = "Plugin `bigquery` (installed): steps `bigquery.query`";
+        let context = request_context(&[], &TrustedHosts::none(), guide);
+        assert!(context.contains("one plain `SELECT`") && context.contains("`params`"), "{context}");
+        let other = request_context(&[], &TrustedHosts::none(), "Plugin `slack`: `slack.post_message`");
+        assert!(!other.contains("plain `SELECT`"), "{other}");
+    }
+
+    #[test]
+    fn the_team_is_named_so_a_message_to_it_is_written_without_an_approval() {
+        let team = InternalRecipients::parse(["acme.test", "#finance"]).unwrap();
+        let rules = append_internal_recipients_guide(String::new(), &team);
+        assert!(rules.contains("`@acme.test`, `#finance`"), "{rules}");
+        assert!(rules.contains("written out in the step"), "{rules}");
+        assert_eq!(append_internal_recipients_guide(String::new(), &InternalRecipients::default()), "");
+    }
 
     /// Models copy the worked example: it has no question before the search, it compiles, and
     /// nothing in it that is arithmetic, a filter or a count is done by a model.

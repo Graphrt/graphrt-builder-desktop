@@ -43,6 +43,9 @@ export const settings = defineMessages(
     missedRun: 'If a scheduled run was missed',
     missedRunHint: 'Default for new schedules, when the computer was asleep or off',
     missedRunOptions: { run_once: 'Run it once when the computer wakes', skip: 'Skip it' },
+    internalRecipients: 'Your team',
+    internalRecipientsHint:
+      'Agents may message these without asking you first. Add your email domain (acme.com), single addresses, chat channels (#finance) or phone numbers, separated by commas. Anyone else still needs your approval',
     modelFails: 'If the main model fails',
     modelFailsHint: 'Out of credit, rate limited or offline',
     retentionForever: 'Forever',
@@ -214,6 +217,9 @@ export const settings = defineMessages(
     missedRun: 'Kalau run terjadwal terlewat',
     missedRunHint: 'Bawaan untuk jadwal baru, saat komputer sedang tidur atau mati',
     missedRunOptions: { run_once: 'Jalankan sekali saat komputer menyala', skip: 'Lewati saja' },
+    internalRecipients: 'Tim kamu',
+    internalRecipientsHint:
+      'Agent boleh mengirim pesan ke mereka tanpa bertanya dulu. Isi domain email tim (acme.com), alamat tertentu, channel chat (#finance) atau nomor telepon, dipisah koma. Pihak lain tetap butuh persetujuan kamu',
     modelFails: 'Kalau model utama gagal',
     modelFailsHint: 'Kredit habis, kena batas pemakaian, atau offline',
     retentionForever: 'Selamanya',
