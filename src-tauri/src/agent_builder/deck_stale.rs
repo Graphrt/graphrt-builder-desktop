@@ -79,6 +79,8 @@ fn reach_of(map: &Json, deck: &[SlideFacts]) -> Reach {
     let mut reach = Reach::default();
     for rule in map.get("slides").and_then(Json::as_array).into_iter().flatten() {
         for (at, slide) in deck.iter().enumerate().filter(|(_, slide)| slide_matches(slide, rule)) {
+            let boxed = super::deck_summary::lines_of_the_box(rule, slide);
+            reach.texts.extend(boxed.into_iter().map(|index| (at, index)));
             for spec in rule.get("shapes").and_then(Json::as_array).into_iter().flatten() {
                 let Some(find) = spec.get("find") else { continue };
                 let found = texts_found(slide, find);

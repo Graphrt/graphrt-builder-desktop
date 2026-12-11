@@ -3,7 +3,8 @@
 //! On the result screen of a run that succeeded, the person can have a test written into the project folder of the
 //! agent: `tests/<slug>.sample.eval.yaml` for `graphrt eval`, with the inputs of that run, the sample data it reads
 //! in `tests/data/` and a providers file in `tests/` that replays the model's answers from cassettes (`mode: auto`:
-//! the first `graphrt eval` records them with the person's own key, every later one is offline and free).
+//! a missing one is recorded with the person's own key). When the run was recorded and every file is copied whole, the
+//! cassettes are written from the recording, so the first `graphrt eval` is already offline and free.
 //!
 //! The folder can be pushed to GitHub, so the person's files are not copied as they are:
 //!
@@ -20,16 +21,22 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use graphrt_llm::replay::{cassette_key, Cassette, CASSETTE_VERSION};
+use graphrt_llm::types::ChatRequest;
+use graphrt_record::{Kind, Recording};
 use serde::Serialize;
 use serde_json::{json, Value as Json};
 
 use super::{built, extras};
 use crate::error::{AppError, AppResult};
+use crate::recordings::RecordingStore;
 use crate::storage::models::RunStatus;
 use crate::storage::Database;
 
 /// Most rows of a CSV kept as sample data.
 pub const SAMPLE_ROWS: usize = 200;
+/// Where the cassettes of the test are, next to its providers file.
+const CASSETTES_DIR: &str = "tests/cassettes";
 /// Largest file copied whole.
 pub const MAX_COPY_BYTES: u64 = 5 * 1024 * 1024;
 
@@ -302,7 +309,7 @@ fn providers_file(document: &Json) -> String {
 /// # Errors
 /// `InvalidInput` for a run that did not succeed, an agent that is one document, a copy the person did not agree to,
 /// or a file that is too large to copy; disk errors.
-pub fn write(db: &Database, run_id: &str, consent: bool) -> AppResult<SampleWritten> {
+pub fn write(db: &Database, recordings: &RecordingStore, run_id: &str, consent: bool) -> AppResult<SampleWritten> {
     let source = source_of(db, run_id)?;
     let plan = plan(db, run_id)?;
     if plan.needs_consent && !consent {
@@ -357,7 +364,45 @@ pub fn write(db: &Database, run_id: &str, consent: bool) -> AppResult<SampleWrit
     let eval_path = plan.eval_path.clone();
     std::fs::write(source.folder.join(&eval_path), eval).map_err(invalid)?;
     paths.push(eval_path);
+    // The run was recorded and the test reads the same files it read: its model calls are the test's cassettes, so the
+    // first `graphrt eval` is offline. A reduced file gives other prompts (and the recording holds the full data), so
+    // nothing is taken from the recording then.
+    if plan.files.iter().all(|file| !file.reduced) && recordings.has(run_id) {
+        paths.extend(write_cassettes(&recordings.load(run_id)?, &source.folder)?);
+    }
     Ok(SampleWritten { paths })
+}
+
+/// The model calls of `recording` as cassettes of `graphrt eval` in `tests/cassettes/`, one per request; the paths
+/// written, relative to the project folder. A call with no answer (it failed) has none. A request that a `pii_guard`
+/// stopped was never sent, so it is not in a recording; a masked one is there as it was sent.
+fn write_cassettes(recording: &Recording, folder: &Path) -> AppResult<Vec<String>> {
+    let internal = |what: &str, error: &dyn std::fmt::Display| AppError::Internal(format!("{what}: {error}"));
+    let mut cassettes: BTreeMap<String, Cassette> = BTreeMap::new();
+    for entry in recording.of_kind(Kind::Model) {
+        let Some(deltas) = entry.output.as_ref().and_then(|output| output.get("deltas")) else { continue };
+        let response = serde_json::from_value(deltas.clone())
+            .map_err(|error| internal("a recorded model answer cannot be read", &error))?;
+        let request: ChatRequest = serde_json::from_value(entry.input.clone())
+            .map_err(|error| internal("a recorded model request cannot be read", &error))?;
+        let key = cassette_key(&request).map_err(|error| internal("a cassette cannot be named", &error))?;
+        let cassette = Cassette { version: CASSETTE_VERSION, key: key.clone(), request: entry.input.clone(), response };
+        cassettes.insert(key, cassette);
+    }
+    if cassettes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let dir = folder.join(CASSETTES_DIR);
+    std::fs::create_dir_all(&dir).map_err(|error| internal("the cassettes folder cannot be made", &error))?;
+    let mut paths = Vec::new();
+    for (key, cassette) in cassettes {
+        let text = serde_json::to_string_pretty(&cassette)
+            .map_err(|error| internal("a cassette cannot be written", &error))?;
+        std::fs::write(dir.join(format!("{key}.json")), text)
+            .map_err(|error| internal("a cassette cannot be written", &error))?;
+        paths.push(format!("{CASSETTES_DIR}/{key}.json"));
+    }
+    Ok(paths)
 }
 
 #[cfg(test)]

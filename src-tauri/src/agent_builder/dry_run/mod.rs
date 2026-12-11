@@ -259,7 +259,11 @@ async fn try_the_draft(
     }
     // What the steps gave before the run ended is compared with what the later steps read, also
     // when a step after them failed: a rule that cannot read its facts is how that looks.
-    let read_problem = || outputs_problem(flow_yaml, &outputs).map_or(Outcome::Passed, Outcome::Problem);
+    let read_problem = || {
+        outputs_problem(flow_yaml, &outputs)
+            .or_else(|| super::deck_campaigns::coverage_problem(&outputs, files))
+            .map_or(Outcome::Passed, Outcome::Problem)
+    };
     match ended {
         Err(_) => (
             Outcome::Skipped(skipped_sentence(

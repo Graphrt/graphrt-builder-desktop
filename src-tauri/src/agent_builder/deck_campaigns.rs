@@ -10,6 +10,8 @@
 //! ([`add_campaign_rule`]). Nothing here knows a deck, a sheet or a word of this report: the deck's own labels name
 //! the boxes and the lines.
 
+use std::collections::HashMap;
+
 use serde_json::{json, Value as Json};
 
 use super::deck_narrative_map::family_of;
@@ -183,6 +185,43 @@ fn campaign_sheet(files: &[ExampleFileInfo]) -> Option<(&str, &str, Vec<&str>)> 
         })
         .max_by_key(|(rank, _)| *rank)
         .map(|(_, found)| found)
+}
+
+/// The list `campaign_slides` anywhere in what its step gave (`data.value.campaign_slides`, or a row of it).
+fn entries_in(value: &Json) -> Option<&Vec<Json>> {
+    match value {
+        Json::Object(fields) => match fields.get(STEP_ID) {
+            Some(Json::Array(entries)) => Some(entries),
+            _ => fields.values().find_map(entries_in),
+        },
+        Json::Array(items) => items.iter().find_map(entries_in),
+        _ => None,
+    }
+}
+
+/// The problem to send back when the step of the campaigns, tried on the example files, has entries for some markets of
+/// the deck and not for others: their slides would keep last month's campaigns. Round 30's campaigns of Indonesia were
+/// named `... AUR DF_...` with no code of a market, so the query that read the code from the name left them all out.
+/// `None` when the step did not run, gave nothing at all (the checks of an empty report say that) or covers every market.
+pub(super) fn coverage_problem(outputs: &HashMap<String, Json>, files: &[ExampleFileInfo]) -> Option<String> {
+    let entries = entries_in(outputs.get(STEP_ID)?)?;
+    let (deck, _) = deck_slides(files)?;
+    let family = family_of(deck.deck_facts.as_ref()?)?;
+    let covered: Vec<String> =
+        entries.iter().filter_map(|entry| entry.get("code").and_then(Json::as_str)).map(str::to_uppercase).collect();
+    let missing: Vec<&str> =
+        family.codes.iter().filter(|code| !covered.contains(&code.to_uppercase())).map(String::as_str).collect();
+    (!covered.is_empty() && !missing.is_empty()).then(|| {
+        format!(
+            "step `{STEP_ID}` has no entry for {} when it runs on the example files, so their campaign slides would keep \
+             last month's campaigns. A campaign whose name carries no code of a market needs its market from somewhere \
+             else: a column of the campaign sheet, or another attached file that names the market of each campaign (a \
+             transactions export with a campaign and a country column, joined on the campaign's name). Give one entry \
+             for each market of the deck: {}",
+            missing.join(", "),
+            family.codes.join(", ")
+        )
+    })
 }
 
 /// Whether the draft has the step that gives the campaigns of each country.
