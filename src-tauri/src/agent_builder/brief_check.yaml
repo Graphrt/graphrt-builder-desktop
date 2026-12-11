@@ -116,6 +116,13 @@ zero_money_pattern: '(?i)(?:\b(?:usd|idr|rp\.?|sgd|myr|vnd|thb|php|eur)\s?|\$\s?
 bad_money_patterns:
   - '(?i)\b(?:usd|idr|rp\.?|php|myr|sgd|vnd|thb|eur)\s?\d{1,3}(?:,\d{3})*\.\d(?:[^\w]|$)'
   - '(?i)\b(?:usd|idr|rp\.?|php|myr|sgd|vnd|thb|eur)\s?\d{5,}'
+  # Item 374's round 2: "local sales of 4,225,942,346.20", a million or more with no currency at all.
+  - '(?i)\b(?:sales|revenue|gmv|penjualan|pendapatan)\s+(?:of\s+|sebesar\s+)?\d{1,3}(?:[,.]\d{3}){2,}(?:[.,]\d+)?\b'
+
+# A rate written as a raw ratio (`rate_format`): item 374's round 2 wrote "Open rate: 0.295" and "CTR: 0.0235" on its
+# campaign slides, where the template wrote "47.87%". A label, a colon and a ratio below one with two decimals or more.
+bad_rate_patterns:
+  - '(?i)\b(?:rate|ctr|conversion|share|uplift|roas)\s*:\s*0[.,]\d{2,}\b(?:[^%\d]|$)'
 
 # Checklist items the app leaves out, as regular expressions on an item's text (only items the judge would decide):
 # where the figures come from. Item 374's economy build had "The figures come from the Excel data, the transaction CSV
@@ -230,6 +237,13 @@ app_items:
     text:
       en: Every money amount is written as a report shows it (thousand separators, no stray decimal)
       id: Setiap nominal uang ditulis seperti di laporan (pemisah ribuan, tanpa desimal yang janggal)
+  - id: app_rate_format
+    when: example_files
+    required: true
+    check: { kind: rate_format }
+    text:
+      en: Every rate is written as a percentage (17.73%, not 0.1773)
+      id: Setiap rasio ditulis sebagai persen (17,73%, bukan 0,1773)
   - id: app_money_currency
     when: money_labels
     required: true

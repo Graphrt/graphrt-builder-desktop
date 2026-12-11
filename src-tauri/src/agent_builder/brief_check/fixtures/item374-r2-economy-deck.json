@@ -1,0 +1,1125 @@
+{
+  "slides": [
+    {
+      "number": 1,
+      "title": "Aurora Run MBR",
+      "texts": [
+        "Aurora Run MBR",
+        "September 2026",
+        "© 2026 Kestrel Retail Group. Sample data, not real."
+      ],
+      "tables": []
+    },
+    {
+      "number": 2,
+      "title": "Concept Level - Aurora Run ID: CRM Contributions",
+      "texts": [
+        "Concept Level - Aurora Run ID: CRM Contributions",
+        "132,325 recipients converted 461 customers, generating USD 45,043.47 in sales.",
+        "© 2026 Kestrel Retail Group. Sample data, not real."
+      ],
+      "tables": [
+        {
+          "cells": [
+            [
+              "No",
+              "Concept",
+              "Total Campaign",
+              "Unique Recipient",
+              "Open Rate",
+              "CTR",
+              "Total Converted",
+              "CRM Sales (USD)",
+              "Conversion Rate",
+              "ROAS",
+              "% CRM of All Customers",
+              "% CRM of All Sales",
+              "% CRM of All Traffic"
+            ],
+            [
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              ""
+            ],
+            [
+              "1",
+              "Total",
+              "6",
+              "132,325",
+              "37.50%",
+              "1.73%",
+              "461",
+              "45043.47",
+              "0.348%",
+              "28.37x",
+              "17.73%",
+              "17.05%",
+              "13.94%"
+            ],
+            [
+              "2",
+              "Email",
+              "4",
+              "99,652",
+              "36.30%",
+              "1.93%",
+              "314",
+              "31847.42",
+              "0.315%",
+              "26.63x",
+              "12.08%",
+              "12.06%",
+              "11.41%"
+            ],
+            [
+              "3",
+              "WA",
+              "2",
+              "32,673",
+              "41.16%",
+              "1.10%",
+              "147",
+              "13196.05",
+              "0.450%",
+              "33.66x",
+              "5.65%",
+              "5.00%",
+              "6.06%"
+            ]
+          ]
+        },
+        {
+          "cells": [
+            [
+              "DF",
+              "Type",
+              "Total customer",
+              "Total Converted",
+              "%Converted Proportion"
+            ],
+            [
+              "AuroraRun.id",
+              "Total Customer",
+              "2,600",
+              "461",
+              "-"
+            ],
+            [
+              "",
+              "New Purchases",
+              "1,030",
+              "165",
+              "35.79%"
+            ],
+            [
+              "",
+              "Existing Purchases",
+              "1,570",
+              "296",
+              "64.21%"
+            ]
+          ]
+        },
+        {
+          "cells": [
+            [
+              "No",
+              "Metrics",
+              "Control Group",
+              "Exposed Group",
+              "Uplift"
+            ],
+            [
+              "1",
+              "Unique Database",
+              "2600",
+              "23400",
+              "-"
+            ],
+            [
+              "2",
+              "Total Sales",
+              "218452.68",
+              "239848.87",
+              "9.79%"
+            ],
+            [
+              "3",
+              "Conversion",
+              "13.96",
+              "10.46",
+              "-25.07%"
+            ],
+            [
+              "4",
+              "ATV",
+              "66.3",
+              "86.12",
+              "29.86%"
+            ],
+            [
+              "5",
+              "UPT",
+              "1.17",
+              "1.50",
+              "28.21%"
+            ],
+            [
+              "6",
+              "ATF",
+              "1.01",
+              "1.14",
+              "12.87%"
+            ],
+            [
+              "7",
+              "AUR",
+              "56.71",
+              "57.30",
+              "1.04%"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Concept Level - Aurora Run ID: CRM Contributions",
+      "texts": [
+        "Concept Level - Aurora Run ID: CRM Contributions",
+        "Overall performance:",
+        "132,325 recipients converted 461 customers, generating USD 45,043.47 in sales.",
+        "© 2026 Kestrel Retail Group. Sample data, not real."
+      ],
+      "tables": []
+    },
+    {
+      "number": 4,
+      "title": "Concept Level - Aurora Run ID: CRM Campaigns",
+      "texts": [
+        "Concept Level - Aurora Run ID: CRM Campaigns",
+        "MOST PERFORMING CAMPAIGN",
+        "LEAST PERFORMING CAMPAIGN",
+        "20260926_WA_KRG SPORTS_AUR DF_Cloudstep Launch",
+        "Campaign Information:",
+        "Topic: Birthday",
+        "Open rate: 47.87%",
+        "CTR: 0.74%",
+        "Conversion: 0.445%",
+        "20260903_EDM_KRG SPORTS_AUR DF_New Season Drop",
+        "Campaign Information:",
+        "Topic: Product Highlight",
+        "Open rate: 44.26%",
+        "CTR: 1.76%",
+        "Conversion: 0.133%",
+        "* Conversion counted until D+7 tracking period | Public email benchmark: open 40%, CTR 1.2%"
+      ],
+      "tables": []
+    },
+    {
+      "number": 5,
+      "title": "Concept Level - Aurora Run PH: CRM Contributions",
+      "texts": [
+        "Concept Level - Aurora Run PH: CRM Contributions",
+        "209,867 recipients converted 178 customers, generating USD 17,653.22 in sales.",
+        "© 2026 Kestrel Retail Group. Sample data, not real."
+      ],
+      "tables": [
+        {
+          "cells": [
+            [
+              "No",
+              "Concept",
+              "Total Campaign",
+              "Unique Recipient",
+              "Open Rate",
+              "CTR",
+              "Total Converted",
+              "CRM Sales (USD)",
+              "Conversion Rate",
+              "ROAS",
+              "% CRM of All Customers",
+              "% CRM of All Sales",
+              "% CRM of All Traffic"
+            ],
+            [
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              ""
+            ],
+            [
+              "1",
+              "Total",
+              "9",
+              "209,867",
+              "41.65%",
+              "2.28%",
+              "178",
+              "17653.22",
+              "0.085%",
+              "7.01x",
+              "19.78%",
+              "19.00%",
+              "11.54%"
+            ],
+            [
+              "2",
+              "Email",
+              "6",
+              "113,996",
+              "43.60%",
+              "1.92%",
+              "126",
+              "12217.41",
+              "0.111%",
+              "8.93x",
+              "14.00%",
+              "13.15%",
+              "13.69%"
+            ],
+            [
+              "3",
+              "WA",
+              "3",
+              "95,871",
+              "39.33%",
+              "2.70%",
+              "52",
+              "5435.81",
+              "0.054%",
+              "4.72x",
+              "5.78%",
+              "5.85%",
+              "7.15%"
+            ]
+          ]
+        },
+        {
+          "cells": [
+            [
+              "DF",
+              "Type",
+              "Total customer",
+              "Total Converted",
+              "%Converted Proportion"
+            ],
+            [
+              "AuroraRun.ph",
+              "Total Customer",
+              "900",
+              "178",
+              "-"
+            ],
+            [
+              "",
+              "New Purchases",
+              "349",
+              "63",
+              "35.39%"
+            ],
+            [
+              "",
+              "Existing Purchases",
+              "551",
+              "115",
+              "64.61%"
+            ]
+          ]
+        },
+        {
+          "cells": [
+            [
+              "No",
+              "Metrics",
+              "Control Group",
+              "Exposed Group",
+              "Uplift"
+            ],
+            [
+              "1",
+              "Unique Database",
+              "900",
+              "8100",
+              "-"
+            ],
+            [
+              "2",
+              "Total Sales",
+              "79691.76",
+              "84068.32",
+              "5.49%"
+            ],
+            [
+              "3",
+              "Conversion",
+              "13.89",
+              "10.41",
+              "-25.05%"
+            ],
+            [
+              "4",
+              "ATV",
+              "69.72",
+              "86.76",
+              "24.44%"
+            ],
+            [
+              "5",
+              "UPT",
+              "1.21",
+              "1.51",
+              "24.79%"
+            ],
+            [
+              "6",
+              "ATF",
+              "1.02",
+              "1.15",
+              "12.75%"
+            ],
+            [
+              "7",
+              "AUR",
+              "57.50",
+              "57.46",
+              "-0.07%"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "number": 6,
+      "title": "Concept Level - Aurora Run PH: CRM Contributions",
+      "texts": [
+        "Concept Level - Aurora Run PH: CRM Contributions",
+        "Overall performance:",
+        "209,867 recipients converted 178 customers, generating USD 17,653.22 in sales.",
+        "© 2026 Kestrel Retail Group. Sample data, not real."
+      ],
+      "tables": []
+    },
+    {
+      "number": 7,
+      "title": "Concept Level - Aurora Run PH: CRM Campaigns",
+      "texts": [
+        "Concept Level - Aurora Run PH: CRM Campaigns",
+        "MOST PERFORMING CAMPAIGN",
+        "LEAST PERFORMING CAMPAIGN",
+        "20260906_EDM_KRG SPORTS_AUR PH_New Season Drop",
+        "Campaign Information:",
+        "Topic: Payday",
+        "Open rate: 27.24%",
+        "CTR: 1.42%",
+        "Conversion: 0.107%",
+        "20260908_EDM_KRG SPORTS_AUR PH_Weekend Flash",
+        "Campaign Information:",
+        "Topic: Product Highlight",
+        "Open rate: 50.90%",
+        "CTR: 2.80%",
+        "Conversion: 0.043%",
+        "* Conversion counted until D+7 tracking period | Public email benchmark: open 40%, CTR 1.2%"
+      ],
+      "tables": []
+    },
+    {
+      "number": 8,
+      "title": "Concept Level - Aurora Run MY: CRM Contributions",
+      "texts": [
+        "Concept Level - Aurora Run MY: CRM Contributions",
+        "152,880 recipients converted 120 customers, generating USD 12,248.27 in sales.",
+        "© 2026 Kestrel Retail Group. Sample data, not real."
+      ],
+      "tables": [
+        {
+          "cells": [
+            [
+              "No",
+              "Concept",
+              "Total Campaign",
+              "Unique Recipient",
+              "Open Rate",
+              "CTR",
+              "Total Converted",
+              "CRM Sales (USD)",
+              "Conversion Rate",
+              "ROAS",
+              "% CRM of All Customers",
+              "% CRM of All Sales",
+              "% CRM of All Traffic"
+            ],
+            [
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              ""
+            ],
+            [
+              "1",
+              "Total",
+              "7",
+              "152,880",
+              "42.36%",
+              "1.22%",
+              "120",
+              "12248.27",
+              "0.078%",
+              "6.68x",
+              "17.14%",
+              "17.29%",
+              "11.33%"
+            ],
+            [
+              "2",
+              "Email",
+              "6",
+              "130,470",
+              "42.52%",
+              "1.01%",
+              "99",
+              "10693.83",
+              "0.076%",
+              "6.83x",
+              "14.14%",
+              "15.10%",
+              "12.77%"
+            ],
+            [
+              "3",
+              "WA",
+              "1",
+              "22,410",
+              "41.45%",
+              "2.43%",
+              "21",
+              "1554.44",
+              "0.094%",
+              "5.78x",
+              "3.00%",
+              "2.19%",
+              "13.86%"
+            ]
+          ]
+        },
+        {
+          "cells": [
+            [
+              "DF",
+              "Type",
+              "Total customer",
+              "Total Converted",
+              "%Converted Proportion"
+            ],
+            [
+              "AuroraRun.my",
+              "Total Customer",
+              "700",
+              "120",
+              "-"
+            ],
+            [
+              "",
+              "New Purchases",
+              "291",
+              "41",
+              "34.17%"
+            ],
+            [
+              "",
+              "Existing Purchases",
+              "409",
+              "79",
+              "65.83%"
+            ]
+          ]
+        },
+        {
+          "cells": [
+            [
+              "No",
+              "Metrics",
+              "Control Group",
+              "Exposed Group",
+              "Uplift"
+            ],
+            [
+              "1",
+              "Unique Database",
+              "700",
+              "6300",
+              "-"
+            ],
+            [
+              "2",
+              "Total Sales",
+              "60848.1",
+              "64074.31",
+              "5.30%"
+            ],
+            [
+              "3",
+              "Conversion",
+              "15.00",
+              "10.32",
+              "-31.20%"
+            ],
+            [
+              "4",
+              "ATV",
+              "63.78",
+              "86.70",
+              "35.94%"
+            ],
+            [
+              "5",
+              "UPT",
+              "1.15",
+              "1.51",
+              "31.30%"
+            ],
+            [
+              "6",
+              "ATF",
+              "1.01",
+              "1.14",
+              "12.87%"
+            ],
+            [
+              "7",
+              "AUR",
+              "55.42",
+              "57.31",
+              "3.41%"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "number": 9,
+      "title": "Concept Level - Aurora Run MY: CRM Contributions",
+      "texts": [
+        "Concept Level - Aurora Run MY: CRM Contributions",
+        "Overall performance:",
+        "152,880 recipients converted 120 customers, generating USD 12,248.27 in sales.",
+        "© 2026 Kestrel Retail Group. Sample data, not real."
+      ],
+      "tables": []
+    },
+    {
+      "number": 10,
+      "title": "Concept Level - Aurora Run MY: CRM Campaigns",
+      "texts": [
+        "Concept Level - Aurora Run MY: CRM Campaigns",
+        "MOST PERFORMING CAMPAIGN",
+        "LEAST PERFORMING CAMPAIGN",
+        "20260917_EDM_KRG SPORTS_AUR MY_Payday Sale",
+        "Campaign Information:",
+        "Topic: Awareness",
+        "Open rate: 37.99%",
+        "CTR: 1.60%",
+        "Conversion: 0.071%",
+        "20260920_EDM_KRG SPORTS_AUR MY_New Season Drop",
+        "Campaign Information:",
+        "Topic: Product Highlight",
+        "Open rate: 49.41%",
+        "CTR: 2.64%",
+        "Conversion: 0.025%",
+        "* Conversion counted until D+7 tracking period | Public email benchmark: open 40%, CTR 1.2%"
+      ],
+      "tables": []
+    },
+    {
+      "number": 11,
+      "title": "Concept Level - Aurora Run SG: CRM Contributions",
+      "texts": [
+        "Concept Level - Aurora Run SG: CRM Contributions",
+        "116,318 recipients converted 90 customers, generating USD 8,675.49 in sales.",
+        "© 2026 Kestrel Retail Group. Sample data, not real."
+      ],
+      "tables": [
+        {
+          "cells": [
+            [
+              "No",
+              "Concept",
+              "Total Campaign",
+              "Unique Recipient",
+              "Open Rate",
+              "CTR",
+              "Total Converted",
+              "CRM Sales (USD)",
+              "Conversion Rate",
+              "ROAS",
+              "% CRM of All Customers",
+              "% CRM of All Sales",
+              "% CRM of All Traffic"
+            ],
+            [
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              ""
+            ],
+            [
+              "1",
+              "Total",
+              "7",
+              "116,318",
+              "36.62%",
+              "2.29%",
+              "90",
+              "8675.49",
+              "0.077%",
+              "6.22x",
+              "22.50%",
+              "23.91%",
+              "6.30%"
+            ],
+            [
+              "2",
+              "Email",
+              "5",
+              "82,848",
+              "34.33%",
+              "2.15%",
+              "68",
+              "6884.57",
+              "0.082%",
+              "6.92x",
+              "17.00%",
+              "18.98%",
+              "5.59%"
+            ],
+            [
+              "3",
+              "WA",
+              "2",
+              "33,470",
+              "42.29%",
+              "2.63%",
+              "22",
+              "1790.92",
+              "0.066%",
+              "4.46x",
+              "5.50%",
+              "4.94%",
+              "10.63%"
+            ]
+          ]
+        },
+        {
+          "cells": [
+            [
+              "DF",
+              "Type",
+              "Total customer",
+              "Total Converted",
+              "%Converted Proportion"
+            ],
+            [
+              "AuroraRun.sg",
+              "Total Customer",
+              "400",
+              "90",
+              "-"
+            ],
+            [
+              "",
+              "New Purchases",
+              "157",
+              "39",
+              "43.33%"
+            ],
+            [
+              "",
+              "Existing Purchases",
+              "243",
+              "51",
+              "56.67%"
+            ]
+          ]
+        },
+        {
+          "cells": [
+            [
+              "No",
+              "Metrics",
+              "Control Group",
+              "Exposed Group",
+              "Uplift"
+            ],
+            [
+              "1",
+              "Unique Database",
+              "400",
+              "3600",
+              "-"
+            ],
+            [
+              "2",
+              "Total Sales",
+              "37352.16",
+              "32127.02",
+              "-13.99%"
+            ],
+            [
+              "3",
+              "Conversion",
+              "15.5",
+              "10.4",
+              "-32.97%"
+            ],
+            [
+              "4",
+              "ATV",
+              "64.85",
+              "78.17",
+              "20.54%"
+            ],
+            [
+              "5",
+              "UPT",
+              "1.17",
+              "1.46",
+              "24.79%"
+            ],
+            [
+              "6",
+              "ATF",
+              "1.03",
+              "1.10",
+              "6.80%"
+            ],
+            [
+              "7",
+              "AUR",
+              "55.34",
+              "53.37",
+              "-3.56%"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "number": 12,
+      "title": "Concept Level - Aurora Run SG: CRM Contributions",
+      "texts": [
+        "Concept Level - Aurora Run SG: CRM Contributions",
+        "Overall performance:",
+        "116,318 recipients converted 90 customers, generating USD 8,675.49 in sales.",
+        "© 2026 Kestrel Retail Group. Sample data, not real."
+      ],
+      "tables": []
+    },
+    {
+      "number": 13,
+      "title": "Concept Level - Aurora Run SG: CRM Campaigns",
+      "texts": [
+        "Concept Level - Aurora Run SG: CRM Campaigns",
+        "MOST PERFORMING CAMPAIGN",
+        "LEAST PERFORMING CAMPAIGN",
+        "20260926_WA_KRG SPORTS_AUR SG_Birthday Treat",
+        "Campaign Information:",
+        "Topic: Birthday",
+        "Open rate: 42.88%",
+        "CTR: 2.51%",
+        "Conversion: 0.060%",
+        "20260904_WA_KRG SPORTS_AUR SG_Double Date 909",
+        "Campaign Information:",
+        "Topic: Awareness",
+        "Open rate: 51.74%",
+        "CTR: 2.52%",
+        "Conversion: 0.023%",
+        "* Conversion counted until D+7 tracking period | Public email benchmark: open 40%, CTR 1.2%"
+      ],
+      "tables": []
+    },
+    {
+      "number": 14,
+      "title": "Concept Level - Aurora Run VN: CRM Contributions",
+      "texts": [
+        "Concept Level - Aurora Run VN: CRM Contributions",
+        "157,758 recipients converted 142 customers, generating USD 13,073.46 in sales.",
+        "© 2026 Kestrel Retail Group. Sample data, not real."
+      ],
+      "tables": [
+        {
+          "cells": [
+            [
+              "No",
+              "Concept",
+              "Total Campaign",
+              "Unique Recipient",
+              "Open Rate",
+              "CTR",
+              "Total Converted",
+              "CRM Sales (USD)",
+              "Conversion Rate",
+              "ROAS",
+              "% CRM of All Customers",
+              "% CRM of All Sales",
+              "% CRM of All Traffic"
+            ],
+            [
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              ""
+            ],
+            [
+              "1",
+              "Total",
+              "7",
+              "157,758",
+              "39.66%",
+              "1.84%",
+              "142",
+              "13073.46",
+              "0.090%",
+              "6.91x",
+              "17.75%",
+              "16.61%",
+              "11.42%"
+            ],
+            [
+              "2",
+              "Email",
+              "4",
+              "76,491",
+              "36.84%",
+              "1.37%",
+              "94",
+              "8661.53",
+              "0.123%",
+              "9.44x",
+              "11.75%",
+              "11.00%",
+              "11.82%"
+            ],
+            [
+              "3",
+              "WA",
+              "3",
+              "81,267",
+              "42.32%",
+              "2.28%",
+              "48",
+              "4411.93",
+              "0.059%",
+              "4.52x",
+              "6.00%",
+              "5.60%",
+              "6.72%"
+            ]
+          ]
+        },
+        {
+          "cells": [
+            [
+              "DF",
+              "Type",
+              "Total customer",
+              "Total Converted",
+              "%Converted Proportion"
+            ],
+            [
+              "AuroraRun.vn",
+              "Total Customer",
+              "800",
+              "142",
+              "-"
+            ],
+            [
+              "",
+              "New Purchases",
+              "330",
+              "64",
+              "45.07%"
+            ],
+            [
+              "",
+              "Existing Purchases",
+              "470",
+              "78",
+              "54.93%"
+            ]
+          ]
+        },
+        {
+          "cells": [
+            [
+              "No",
+              "Metrics",
+              "Control Group",
+              "Exposed Group",
+              "Uplift"
+            ],
+            [
+              "1",
+              "Unique Database",
+              "800",
+              "7200",
+              "-"
+            ],
+            [
+              "2",
+              "Total Sales",
+              "65813.40",
+              "71403.83",
+              "8.49%"
+            ],
+            [
+              "3",
+              "Conversion",
+              "14.75",
+              "10.36",
+              "-29.76%"
+            ],
+            [
+              "4",
+              "ATV",
+              "61.45",
+              "84.9",
+              "38.16%"
+            ],
+            [
+              "5",
+              "UPT",
+              "1.2",
+              "1.47",
+              "21.49%"
+            ],
+            [
+              "6",
+              "ATF",
+              "1.01",
+              "1.13",
+              "11.88%"
+            ],
+            [
+              "7",
+              "AUR",
+              "50.78",
+              "57.63",
+              "13.49%"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "number": 15,
+      "title": "Concept Level - Aurora Run VN: CRM Contributions",
+      "texts": [
+        "Concept Level - Aurora Run VN: CRM Contributions",
+        "Overall performance:",
+        "157,758 recipients converted 142 customers, generating USD 13,073.46 in sales.",
+        "© 2026 Kestrel Retail Group. Sample data, not real."
+      ],
+      "tables": []
+    },
+    {
+      "number": 16,
+      "title": "Concept Level - Aurora Run VN: CRM Campaigns",
+      "texts": [
+        "Concept Level - Aurora Run VN: CRM Campaigns",
+        "MOST PERFORMING CAMPAIGN",
+        "LEAST PERFORMING CAMPAIGN",
+        "20260901_EDM_KRG SPORTS_AUR VN_Weekend Flash",
+        "Campaign Information:",
+        "Topic: Birthday",
+        "Open rate: 27.84%",
+        "CTR: 0.52%",
+        "Conversion: 0.145%",
+        "20260905_EDM_KRG SPORTS_AUR VN_New Season Drop",
+        "Campaign Information:",
+        "Topic: Birthday",
+        "Open rate: 38.12%",
+        "CTR: 2.53%",
+        "Conversion: 0.040%",
+        "* Conversion counted until D+7 tracking period | Public email benchmark: open 40%, CTR 1.2%"
+      ],
+      "tables": []
+    },
+    {
+      "number": 17,
+      "title": "Summary and Recommendations",
+      "texts": [
+        "Summary and Recommendations"
+      ],
+      "tables": []
+    },
+    {
+      "number": 18,
+      "title": "Summary",
+      "texts": [
+        "Summary",
+        "Aurora Run ID: 461 converted customers, USD 45,043.47 CRM sales.",
+        "Aurora Run PH: 178 converted customers, USD 17,653.22 CRM sales.",
+        "Aurora Run MY: 120 converted customers, USD 12,248.27 CRM sales.",
+        "Aurora Run SG: 90 converted customers, USD 8,675.49 CRM sales.",
+        "Aurora Run VN: 142 converted customers, USD 13,073.46 CRM sales.",
+        "Recommendations",
+        "Shift budget to the campaigns with the best conversion and refresh the least performing one."
+      ],
+      "tables": []
+    },
+    {
+      "number": 19,
+      "title": "Thank You",
+      "texts": [
+        "Thank You"
+      ],
+      "tables": []
+    }
+  ]
+}
