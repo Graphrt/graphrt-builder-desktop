@@ -152,6 +152,8 @@ struct Case {
     caught: &'static [&'static str],
     /// The app's items that must pass: what the round's real deck got right (no false failure).
     passed: &'static [&'static str],
+    /// What must not be in a fix request: what waits for the person's answer to the app's question.
+    not_sent: &'static [&'static str],
     /// The cheap model fails the narrative (round 32's p2), and whether the run may be tried with the agent's model.
     cheap_breaks: bool,
     agent_model_retry: bool,
@@ -255,7 +257,7 @@ async fn replay(case: &Case, data: &std::path::Path) -> (BriefCheckResult, Vec<S
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs the dataset, node and the plugin catalog; no model"]
-async fn the_check_replays_the_agents_of_rounds_31_and_32() {
+async fn the_check_replays_the_agents_of_rounds_31_to_33() {
     let Some(data) = data_dir_if_set() else {
         eprintln!("GRAPHRT_REPORT_DATA is not set: skipped");
         return;
@@ -271,10 +273,13 @@ async fn the_check_replays_the_agents_of_rounds_31_and_32() {
             flow: include_str!("../brief_check/fixtures/round31-p1-flow-t1.yaml"),
             checklist: include_str!("../brief_check/fixtures/round32-p1-checklist-reply.json"),
             caught: &[
-                "slides 2, 4, 5, 7, 8, 10, 11, 13, 14, 16, 18 still show last period's figures",
+                // The app asks the person about these slides (the campaign question and the slides the map does
+                // not reach): they wait for the answer and are not sent to the builder.
+                "(slide 2, 4, 5, 7, 8, 10, 11, 13, 14, 16, 18 menunggu jawaban Anda)",
                 "the same paragraph is on slides 3, 6, 9, 12, 15",
             ],
             passed: &["✓ Agent berjalan dengan file contoh tanpa error", "✓ Hasil agent tidak memuat kata instruksi"],
+            not_sent: &["still show last period's figures"],
             cheap_breaks: false,
             agent_model_retry: true,
             max_fixes: 1,
@@ -284,12 +289,13 @@ async fn the_check_replays_the_agents_of_rounds_31_and_32() {
             request: P1_REQUEST,
             flow: include_str!("../brief_check/fixtures/round32-p1-flow-before-fix.yaml"),
             checklist: include_str!("../brief_check/fixtures/round32-p1-checklist-reply.json"),
-            caught: &["slides 4, 7, 10, 13, 16 still show last period's figures"],
+            caught: &["(slide 4, 7, 10, 13, 16 menunggu jawaban Anda)"],
             passed: &[
                 "✓ Agent berjalan dengan file contoh tanpa error",
                 "✓ Hasil agent tidak memuat kata instruksi",
                 "✓ Tiap slide punya teks sendiri",
             ],
+            not_sent: &["still show last period's figures"],
             cheap_breaks: false,
             agent_model_retry: true,
             max_fixes: 1,
@@ -299,11 +305,9 @@ async fn the_check_replays_the_agents_of_rounds_31_and_32() {
             request: P2_REQUEST,
             flow: include_str!("../brief_check/fixtures/round31-p2-flow-t1.yaml"),
             checklist: include_str!("../brief_check/fixtures/round31-p2-checklist-reply.json"),
-            caught: &[
-                "raw data of a step (JSON) on slide 18",
-                "slides 4, 7, 10, 13, 16 still show last period's figures",
-            ],
+            caught: &["raw data of a step (JSON) on slide 18", "(slides 4, 7, 10, 13, 16 wait for your answer)"],
             passed: &["✓ The agent runs on the example files without an error", "✓ Each slide has its own text"],
+            not_sent: &["still show last period's figures"],
             cheap_breaks: false,
             agent_model_retry: true,
             max_fixes: 1,
@@ -313,8 +317,9 @@ async fn the_check_replays_the_agents_of_rounds_31_and_32() {
             request: P2_REQUEST,
             flow: include_str!("../brief_check/fixtures/round32-p2-flow-before-fix.yaml"),
             checklist: include_str!("../brief_check/fixtures/round31-p2-checklist-reply.json"),
-            caught: &["slides 4, 7, 10, 13, 16 still show last period's figures"],
+            caught: &["(slides 4, 7, 10, 13, 16 wait for your answer)"],
             passed: &["✓ The agent runs on the example files without an error", "✓ What the agent makes holds no"],
+            not_sent: &["still show last period's figures"],
             cheap_breaks: false,
             agent_model_retry: true,
             max_fixes: 1,
@@ -329,6 +334,7 @@ async fn the_check_replays_the_agents_of_rounds_31_and_32() {
                 "✓ The agent runs on the example files without an error",
                 "✓ Everything the result names (its campaigns) belongs to the one brand",
             ],
+            not_sent: &["still show last period's figures"],
             cheap_breaks: false,
             agent_model_retry: true,
             max_fixes: 1,
@@ -338,11 +344,9 @@ async fn the_check_replays_the_agents_of_rounds_31_and_32() {
             request: P2_REQUEST,
             flow: include_str!("../brief_check/fixtures/round32-p2-flow-before-fix.yaml"),
             checklist: include_str!("../brief_check/fixtures/round31-p2-checklist-reply.json"),
-            caught: &[
-                "slides 4, 7, 10, 13, 16 still show last period's figures",
-                "The cheap model could not answer a step",
-            ],
+            caught: &["(slides 4, 7, 10, 13, 16 wait for your answer)", "The cheap model could not answer a step"],
             passed: &["✓ The agent runs on the example files without an error"],
+            not_sent: &["still show last period's figures"],
             cheap_breaks: true,
             agent_model_retry: true,
             max_fixes: 1,
@@ -356,11 +360,25 @@ async fn the_check_replays_the_agents_of_rounds_31_and_32() {
                 "The agent could not be tried on the example files (the cheap model could not answer step `write`",
             ],
             passed: &[],
+            not_sent: &["still show last period's figures"],
             cheap_breaks: true,
             agent_model_retry: false,
             max_fixes: 0,
         },
+        Case {
+            name: "round 33 p2 (the campaign question not answered yet)",
+            request: P2_REQUEST,
+            flow: include_str!("../brief_check/fixtures/round33-p2-flow-t1.yaml"),
+            checklist: include_str!("../brief_check/fixtures/round33-p2-checklist-reply.json"),
+            caught: &["(slides 4, 7, 10, 13, 16 wait for your answer)"],
+            passed: &["✓ The agent runs on the example files without an error"],
+            not_sent: &["still show last period's figures"],
+            cheap_breaks: false,
+            agent_model_retry: true,
+            max_fixes: 1,
+        },
     ];
+    let mut failures = Vec::new();
     for case in &cases {
         println!("== {}", case.name);
         let (result, requests) = replay(case, &data).await;
@@ -368,17 +386,27 @@ async fn the_check_replays_the_agents_of_rounds_31_and_32() {
         for request in &requests {
             println!("  FIX REQUEST:\n{request}");
         }
-        assert!(requests.len() <= case.max_fixes, "{}: {} fix requests", case.name, requests.len());
-        assert!(
-            !requests.iter().any(|request| request.contains("could not answer") || request.contains("no JSON value")),
-            "{}: the cheap model's failure never goes to the builder",
-            case.name
-        );
+        if requests.len() > case.max_fixes {
+            failures.push(format!("{}: {} fix requests", case.name, requests.len()));
+        }
+        if requests.iter().any(|request| request.contains("could not answer") || request.contains("no JSON value")) {
+            failures.push(format!("{}: the cheap model's failure went to the builder", case.name));
+        }
         for line in case.caught {
-            assert!(result.summary.contains(line), "{}: `{line}` not caught:\n{}", case.name, result.summary);
+            if !result.summary.contains(line) {
+                failures.push(format!("{}: `{line}` not caught", case.name));
+            }
         }
         for line in case.passed {
-            assert!(result.summary.contains(line), "{}: `{line}` did not pass:\n{}", case.name, result.summary);
+            if !result.summary.contains(line) {
+                failures.push(format!("{}: `{line}` did not pass", case.name));
+            }
+        }
+        for line in case.not_sent {
+            if requests.iter().any(|request| request.contains(line)) {
+                failures.push(format!("{}: `{line}` was sent to the builder", case.name));
+            }
         }
     }
+    assert!(failures.is_empty(), "{failures:#?}");
 }

@@ -168,10 +168,13 @@ fn a_sample_has_the_shape_of_its_schema() {
             "score": { "type": "number" },
             "tags": { "type": "array", "items": { "type": "string" } },
             "kind": { "enum": ["a", "b"] },
-            "ok": { "type": "boolean" }
+            "ok": { "type": "boolean" },
+            "country": { "type": "string" }
         }
     });
     let sample = sample_of_schema(&schema);
+    // Round 33's replay: `country` has `count` in it, and a number broke the schema of the step.
+    assert!(sample["country"].is_string(), "{sample}");
     assert_eq!(sample["score"], 1);
     assert_eq!(sample["tags"].as_array().unwrap().len(), 1);
     assert_eq!(sample["kind"], "a");

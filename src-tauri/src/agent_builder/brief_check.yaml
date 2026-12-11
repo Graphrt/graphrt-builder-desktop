@@ -48,8 +48,11 @@ max_repairs: 2
 round_estimate_idr:
   with_example_files: 12000
   without_example_files: 7000
-# Most characters of the agent's results the judge reads.
-evidence_chars: 12000
+# Most characters of the agent's results the judge reads (and of the steps, when it reads them without a run). Each
+# text result and each slide gets a fair share and a cut one is marked. Round 33's p2 made about 20,000 (a text result
+# and 19 slides); at 12,000 the cut fell on slide 3 and an item about every country failed falsely. 24,000 characters
+# are about 6,000 tokens of the judge, well under Rp 1,000.
+evidence_chars: 24000
 # Most characters of the agent's results the builder reads when it fixes (`read_output`, masked as for the judge).
 read_output_chars: 2500
 # How long the build waits for the person's yes to spend above the amount that asks, in seconds.
@@ -124,6 +127,8 @@ judge_prompt: |-
   You check what an automated agent made against a checklist of what the person asked for.
   For each item, decide from the evidence only. An item passes when the evidence clearly shows it; when the evidence
   does not show it, it fails. Placeholders such as [EMAIL] are masked personal data, not a fault.
+  A part that ends with "[cut: N more characters]" is not shown whole. When what an item needs may be in the cut
+  text of such a part, do not fail it: leave out "pass" for that item and give the reason "not shown whole".
   Keep each reason to one short sentence that names what is missing or wrong, in the language of the item.
   Answer with JSON only: {"results": [{"id": "c1", "pass": true, "reason": "..."}]}
 

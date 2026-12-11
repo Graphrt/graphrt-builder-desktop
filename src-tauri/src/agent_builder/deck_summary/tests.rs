@@ -58,7 +58,11 @@ fn the_narrative_is_asked_for_the_lines_and_the_map_writes_them_on_the_slide() {
     let narrative = nodes.iter().find(|node| node["type"] == "llm" && node.get("grounding").is_some()).unwrap();
     assert_eq!(narrative["structured_output"]["schema"]["properties"]["closing_advice"]["type"], "string");
     let prompt = narrative["prompt_template"].to_string();
-    assert!(prompt.contains(MARK) && prompt.contains("Aurora Run ID: 486 converted customers"), "{prompt}");
+    assert!(
+        prompt.contains(MARK) && prompt.contains("Aurora Run ID: N converted customers, USD N CRM sales."),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("486"), "last month's figures are not shown, the model copies them: {prompt}");
     // Once.
     assert_eq!(add_summary_rules(made.clone(), &files(), Language::English), made);
     assert!(add_summary_rules(with_map, &files(), Language::Indonesian).contains(MARK_ID));
@@ -105,4 +109,29 @@ fn every_line_of_the_box_counts_as_written_for_the_stale_check() {
         add_summary_rules(add_narrative_map(P2.to_owned(), &files(), Language::English), &files(), Language::English);
     let problem = crate::agent_builder::deck_stale::stale_problem(&made, &files()).unwrap_or_default();
     assert!(!problem.contains("slide 18"), "{problem}");
+}
+
+/// Round 33: the narrative copied the figures of the example (`Aurora Run SG: 89 converted customers`, September's) onto
+/// the Summary slide. A paragraph an earlier build wrote is mended to the lines without figures.
+#[test]
+fn a_paragraph_that_showed_last_months_figures_is_mended() {
+    let with_map = add_narrative_map(P2.to_owned(), &files(), Language::English);
+    let made = add_summary_rules(with_map, &files(), Language::English);
+    let old = made.replace(
+        "`Aurora Run ID: N converted customers, USD N CRM sales.` and `Aurora Run PH: N converted customers, USD N CRM sales.`",
+        "`Aurora Run ID: 486 converted customers, USD 53,088 CRM sales.` and `Aurora Run PH: 149 converted customers, USD 15,629 CRM sales.`",
+    );
+    assert_ne!(old, made, "the test rewrote the paragraph as an earlier build did");
+    let mended = add_summary_rules(old, &files(), Language::English);
+    assert!(!mended.contains("486 converted"), "{mended}");
+    assert!(mended.contains("Aurora Run ID: N converted customers"), "{mended}");
+    assert!(mended.contains("this month's facts"), "the note on N comes with it: {mended}");
+}
+
+#[test]
+fn figures_become_n() {
+    assert_eq!(
+        without_figures("Aurora Run ID: 486 converted customers, USD 53,088.16 CRM sales."),
+        "Aurora Run ID: N converted customers, USD N CRM sales."
+    );
 }

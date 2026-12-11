@@ -1,0 +1,10 @@
+{"items": [
+{"id": "c1", "text": "The report shows how the CRM channels performed.", "required": true, "check": {"kind": "judge"}},
+{"id": "c2", "text": "The report is monthly and draws its figures from the Excel file with numbers per country.", "required": true, "check": {"kind": "judge"}},
+{"id": "c3", "text": "Every country in the data has its own section in the report.", "required": true, "check": {"kind": "each_value", "column": "Country"}},
+{"id": "c4", "text": "The report names the CRM channels, such as email and WhatsApp.", "required": false, "check": {"kind": "mentions", "terms": ["Email|WA|WhatsApp"]}},
+{"id": "c5", "text": "The report is delivered as a PowerPoint file.", "required": false, "check": {"kind": "output_file", "extension": "pptx"}},
+{"id": "c6", "text": "Each country section covers overall, campaign, segment and SKU performance.", "required": false, "check": {"kind": "judge"}},
+{"id": "c7", "text": "Each country section includes the concept table and the uplift comparison.", "required": false, "check": {"kind": "judge"}},
+{"id": "c8", "text": "The report contains no customer personal data such as emails, names or phone numbers.", "required": false, "check": {"kind": "judge"}}
+]}

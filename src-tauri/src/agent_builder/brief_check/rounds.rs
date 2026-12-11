@@ -3,7 +3,7 @@
 //! `gate` says whether another round may be paid (and asks the person when it must), `fix` asks the builder. That keeps
 //! the stopping rules in one place and testable without a model:
 //!
-//! - stops when no required item fails;
+//! - stops when no required item fails (an item that waits for the person's answer is not a failure here);
 //! - stops after `max_repairs` changes, or when `gate` says so (the build's limit, or the person said no);
 //! - stops when a change leaves the same required items failing (no progress: the same problem again);
 //! - a change that makes a required item fail that passed before, without fixing as many, is undone (worse);
@@ -16,6 +16,7 @@ use std::future::Future;
 
 use super::checklist::Item;
 use super::program::Verdict;
+use super::waiting::Waiting;
 
 /// What a check of the agent gave.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -25,6 +26,9 @@ pub(crate) struct Checked {
     pub not_checked: Option<String>,
     /// The version of the agent that was checked.
     pub version: i64,
+    /// The items that wait for the person's answer to the app's question ([`super::waiting`]): not in `verdicts`,
+    /// never sent to the builder.
+    pub waiting: Vec<Waiting>,
 }
 
 /// Why the rounds stopped.
@@ -69,6 +73,8 @@ pub(crate) struct Outcome {
     pub stop: Stop,
     /// The verdicts of the version that was kept.
     pub verdicts: Vec<Verdict>,
+    /// What waits for the person's answer in the version that was kept.
+    pub waiting: Vec<Waiting>,
     pub fixes: Vec<String>,
     /// The version to go back to: the best one checked, when the last one checked is not it.
     pub restore: Option<i64>,
@@ -108,6 +114,9 @@ pub(crate) fn fix_request(header: &str, items: &[Item], verdicts: &[Verdict]) ->
     format!("{}\n{}", header.trim_end(), lines.join("\n"))
 }
 
+/// The best version checked: its score, its version, its verdicts and what waits in it.
+type Best = ((usize, usize), i64, Vec<Verdict>, Vec<Waiting>);
+
 /// Runs the rounds. `fix` is given the verdicts of the version to fix.
 pub(crate) async fn run<Check, CheckFuture, Gate, GateFuture, Fix, FixFuture>(
     items: &[Item],
@@ -124,21 +133,28 @@ where
     Fix: FnMut(Vec<Verdict>) -> FixFuture,
     FixFuture: Future<Output = FixOutcome>,
 {
-    let mut outcome = Outcome { stop: Stop::Passed, verdicts: Vec::new(), fixes: Vec::new(), restore: None, checks: 0 };
-    // The best version checked: its score, its version and its verdicts.
-    let mut best: Option<((usize, usize), i64, Vec<Verdict>)> = None;
+    let mut outcome = Outcome {
+        stop: Stop::Passed,
+        verdicts: Vec::new(),
+        waiting: Vec::new(),
+        fixes: Vec::new(),
+        restore: None,
+        checks: 0,
+    };
+    // The best version checked: its score, its version, its verdicts and what waits in it.
+    let mut best: Option<Best> = None;
     let mut failing_before: Option<BTreeSet<String>> = None;
-    let stop_at_best =
-        |mut outcome: Outcome, stop: Stop, best: &Option<((usize, usize), i64, Vec<Verdict>)>, last: i64| {
-            outcome.stop = stop;
-            if let Some((_, version, verdicts)) = best {
-                if *version != last {
-                    outcome.restore = Some(*version);
-                    outcome.verdicts = verdicts.clone();
-                }
+    let stop_at_best = |mut outcome: Outcome, stop: Stop, best: &Option<Best>, last: i64| {
+        outcome.stop = stop;
+        if let Some((_, version, verdicts, waiting)) = best {
+            if *version != last {
+                outcome.restore = Some(*version);
+                outcome.verdicts = verdicts.clone();
+                outcome.waiting = waiting.clone();
             }
-            outcome
-        };
+        }
+        outcome
+    };
     loop {
         let checked = check().await;
         outcome.checks += 1;
@@ -160,10 +176,11 @@ where
                 return stop_at_best(outcome, Stop::Worse, &best, checked.version);
             }
         }
-        if best.as_ref().is_none_or(|(best_score, _, _)| checked_score <= *best_score) {
-            best = Some((checked_score, checked.version, checked.verdicts.clone()));
+        if best.as_ref().is_none_or(|(best_score, _, _, _)| checked_score <= *best_score) {
+            best = Some((checked_score, checked.version, checked.verdicts.clone(), checked.waiting.clone()));
         }
         outcome.verdicts = checked.verdicts;
+        outcome.waiting = checked.waiting;
         if failing.is_empty() {
             outcome.stop = Stop::Passed;
             return outcome;

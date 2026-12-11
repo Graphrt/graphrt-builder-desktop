@@ -163,6 +163,11 @@ fn sample_at(schema: &Json, depth: usize, key: &str) -> Json {
         "integer" | "number" => json!(1),
         "boolean" => json!(true),
         "null" => Json::Null,
+        // A field the schema types as text is text, whatever its name looks like (`country` has `count` in it).
+        "string" if schema.get("type").is_some() => match leaf_value(key) {
+            Json::String(text) => Json::String(text),
+            _ => json!(format!("Contoh {key}")),
+        },
         _ => leaf_value(key),
     }
 }

@@ -1,0 +1,343 @@
+{
+ "summary": "Monthly CRM report for 2026-10, drawn from the Excel workbook with the numbers per country and the transactions and SKU files. In October 2026, CRM channel performance across markets showed robust engagement, with Aurora Run SG achieving 90 converted customers and USD 8,675.49 in CRM sales, while broader regional campaigns continued to drive targeted conversions through personalized email and WhatsApp flows.",
+ "items": [
+  {
+   "country": "SG",
+   "title": "Singapore",
+   "status": "Singapore achieved 90 converted customers and USD 8,675.49 in CRM sales, with 68 via Email and 22 via WhatsApp.",
+   "headline": "Singapore achieved robust CRM sales growth and higher conversion efficiency.",
+   "overall": "Singapore maintained solid performance with 400 total customers and 90 CRM customers, representing a 22.50% customer share and a 23.91% sales share.",
+   "campaign": "Payday Sale and Members Week campaigns generated strong engagement, with Payday Sale reaching 11,447 recipients and Members Week achieving an open rate of 52.82%.",
+   "segment": "New customers and loyalists drove strong repeat purchases, with new customers reaching 78 and loyalists contributing 43 customers.",
+   "sku": "Top SKUs in Singapore were Aurora Run Lumen Tee Footwear, Aurora Run Stride Cap Footwear, and Aurora Run Daily Racer Footwear.",
+   "code": "SG"
+  },
+  {
+   "country": "ID",
+   "title": "Indonesia",
+   "status": "Indonesia recorded 461 converted customers and USD 45,043.47 in CRM sales, with 314 from Email and 147 from WhatsApp.",
+   "headline": "Indonesia led regional volume with strong new customer acquisition.",
+   "overall": "Indonesia recorded 2,600 total customers and 461 CRM customers, achieving a 17.73% customer share and a 17.05% sales share.",
+   "campaign": "Payday Sale and Members Week drove the highest reach, engaging over 132,325 unique recipients with an average open rate of 37.50%.",
+   "segment": "New customers formed the largest segment with 521 individuals, followed by promising and loyalist segments.",
+   "sku": "Top SKUs in Indonesia included Aurora Run Cloudstep Footwear, Aurora Run Trail Fox Footwear, and Aurora Run Lumen Tee Footwear.",
+   "code": "ID"
+  },
+  {
+   "country": "MY",
+   "title": "Malaysia",
+   "status": "Malaysia registered 120 converted customers and USD 12,248.27 in CRM sales, comprising 99 from Email and 21 from WhatsApp.",
+   "headline": "Malaysia maintained steady engagement through targeted weekend and payday campaigns.",
+   "overall": "Malaysia recorded 700 total customers and 120 CRM customers, representing a 17.14% customer share and a 17.29% sales share.",
+   "campaign": "New Season Drop and Members Week campaigns engaged 152,880 unique recipients with an open rate of 42.36%.",
+   "segment": "New customers led segment counts with 157 individuals, supported by 99 promising customers and 86 lapsing customers.",
+   "sku": "Top SKUs in Malaysia were Aurora Run Stride Cap Footwear, Aurora Run Pace Sock Footwear, and Aurora Run Cloudstep Footwear.",
+   "code": "MY"
+  },
+  {
+   "country": "VN",
+   "title": "Vietnam",
+   "status": "Vietnam achieved 142 converted customers and USD 13,073.46 in CRM sales, with 94 via Email and 48 via WhatsApp.",
+   "headline": "Vietnam expanded its database reach significantly with strong WhatsApp participation.",
+   "overall": "Vietnam recorded 800 total customers and 142 CRM customers, achieving a 17.75% customer share and a 16.61% sales share.",
+   "campaign": "Cloudstep Launch and New Season Drop drove high reach across 157,758 unique recipients with an open rate of 39.66%.",
+   "segment": "New customers led with 177 individuals, followed by 112 lapsed customers and 110 promising customers.",
+   "sku": "Top SKUs in Vietnam were Aurora Run Trail Fox Footwear, Aurora Run Daily Racer Footwear, and Aurora Run Tempo Knit Footwear.",
+   "code": "VN"
+  },
+  {
+   "country": "PH",
+   "title": "Philippines",
+   "status": "Philippines recorded 178 converted customers and USD 17,653.22 in CRM sales, including 126 from Email and 52 from WhatsApp.",
+   "headline": "Philippines delivered strong growth in both database reach and CRM sales.",
+   "overall": "Philippines reached 900 total customers and 178 CRM customers, representing a 19.78% customer share and a 19.00% sales share.",
+   "campaign": "Double Date 1010 and Payday Sale campaigns engaged 209,867 unique recipients, reaching up to USD 81,691.65 in campaign sales with an open rate of 41.65%.",
+   "segment": "New customer segments led with 185 individuals, followed by 128 loyalists and 116 promising customers.",
+   "sku": "Top SKUs in Philippines were Aurora Run Stride Cap Footwear, Aurora Run Lumen Tee Footwear, and Aurora Run Daily Racer Footwear.",
+   "code": "PH"
+  }
+ ],
+ "checks_before_text": "Checks done before the text is written:\n1. No email or phone number in the workbook tabs, the segment and uplift sheets, or the SQL results (the run stops if one is found).\n2. There are CRM transactions for the month and brands (the run stops if there are none).\n3. Each country has a USD rate in config/markets.csv.\n4. CRM sales did not change by more than half since last month.\n5. Each country has at least 30 CRM customers.\n6. Each campaign has a control group of at least 30.\n7. Each campaign with recipients has a sales row.\nWarnings found: \n- No USD rate for SG: add it to config/markets.csv.\n- No USD rate for ID: add it to config/markets.csv.\n- No USD rate for MY: add it to config/markets.csv.\n- No USD rate for VN: add it to config/markets.csv.\n- No USD rate for PH: add it to config/markets.csv.",
+ "deck": "/home/person/agent-files/a1/reports/crm-report-2026-10.pptx",
+ "deck_flags": [
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"2600\" in \"Uplift\" is still the template's text and names figures of the month it was made for.",
+   "slide": 2
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"23400\" in \"Uplift\" is still the template's text and names figures of the month it was made for.",
+   "slide": 2
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"1.17\" in \"Uplift\" is still the template's text and names figures of the month it was made for.",
+   "slide": 2
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"1.01\" in \"Uplift\" is still the template's text and names figures of the month it was made for.",
+   "slide": 2
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"1.14\" in \"Uplift\" is still the template's text and names figures of the month it was made for.",
+   "slide": 2
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"12.87%\" in \"Uplift\" is still the template's text and names figures of the month it was made for.",
+   "slide": 2
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"20260926_WA_KRG SPORTS_AUR DF_Cloudstep Launch\" in \"Most name\" is still the template's text and names figures of the month it was made for.",
+   "slide": 4
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"Open rate: 47.87%\" in \"Most info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 4
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"CTR: 0.74%\" in \"Most info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 4
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"Conversion: 0.445%\" in \"Most info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 4
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"20260903_EDM_KRG SPORTS_AUR DF_New Season Drop\" in \"Least name\" is still the template's text and names figures of the month it was made for.",
+   "slide": 4
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"Open rate: 44.26%\" in \"Least info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 4
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"CTR: 1.76%\" in \"Least info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 4
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"Conversion: 0.133%\" in \"Least info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 4
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"* Conversion counted until D+7 tracking period | Public emai...\" in \"TextBox 8\" is still the template's text and names figures of the month it was made for.",
+   "slide": 4
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"900\" in \"Uplift\" is still the template's text and names figures of the month it was made for.",
+   "slide": 5
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"8100\" in \"Uplift\" is still the template's text and names figures of the month it was made for.",
+   "slide": 5
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"20260906_EDM_KRG SPORTS_AUR PH_New Season Drop\" in \"Most name\" is still the template's text and names figures of the month it was made for.",
+   "slide": 7
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"Open rate: 27.24%\" in \"Most info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 7
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"CTR: 1.42%\" in \"Most info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 7
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"Conversion: 0.107%\" in \"Most info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 7
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"20260908_EDM_KRG SPORTS_AUR PH_Weekend Flash\" in \"Least name\" is still the template's text and names figures of the month it was made for.",
+   "slide": 7
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"Open rate: 50.90%\" in \"Least info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 7
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"CTR: 2.80%\" in \"Least info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 7
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"Conversion: 0.043%\" in \"Least info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 7
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"* Conversion counted until D+7 tracking period | Public emai...\" in \"TextBox 8\" is still the template's text and names figures of the month it was made for.",
+   "slide": 7
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"700\" in \"Uplift\" is still the template's text and names figures of the month it was made for.",
+   "slide": 8
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"6300\" in \"Uplift\" is still the template's text and names figures of the month it was made for.",
+   "slide": 8
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"20260917_EDM_KRG SPORTS_AUR MY_Payday Sale\" in \"Most name\" is still the template's text and names figures of the month it was made for.",
+   "slide": 10
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"Open rate: 37.99%\" in \"Most info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 10
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"CTR: 1.60%\" in \"Most info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 10
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"Conversion: 0.071%\" in \"Most info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 10
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"20260920_EDM_KRG SPORTS_AUR MY_New Season Drop\" in \"Least name\" is still the template's text and names figures of the month it was made for.",
+   "slide": 10
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"Open rate: 49.41%\" in \"Least info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 10
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"CTR: 2.64%\" in \"Least info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 10
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"Conversion: 0.025%\" in \"Least info\" is still the template's text and names figures of the month it was made for.",
+   "slide": 10
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"* Conversion counted until D+7 tracking period | Public emai...\" in \"TextBox 8\" is still the template's text and names figures of the month it was made for.",
+   "slide": 10
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"0.066%\" in \"CRM Table\" is still the template's text and names figures of the month it was made for.",
+   "slide": 11
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"400\" in \"Uplift\" is still the template's text and names figures of the month it was made for.",
+   "slide": 11
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "\"3600\" in \"Uplift\" is still the template's text and names figures of the month it was made for.",
+   "slide": 11
+  },
+  {
+   "code": "unchanged_text",
+   "severity": "warn",
+   "message": "25 more texts are still the template's and name a month, a year or figures.",
+   "slide": 0
+  }
+ ],
+ "qc_flags": [
+  {
+   "rule": "missing_rate",
+   "severity": "warning",
+   "section": "SG",
+   "message": "No USD rate for SG: add it to config/markets.csv."
+  },
+  {
+   "rule": "missing_rate",
+   "severity": "warning",
+   "section": "ID",
+   "message": "No USD rate for ID: add it to config/markets.csv."
+  },
+  {
+   "rule": "missing_rate",
+   "severity": "warning",
+   "section": "MY",
+   "message": "No USD rate for MY: add it to config/markets.csv."
+  },
+  {
+   "rule": "missing_rate",
+   "severity": "warning",
+   "section": "VN",
+   "message": "No USD rate for VN: add it to config/markets.csv."
+  },
+  {
+   "rule": "missing_rate",
+   "severity": "warning",
+   "section": "PH",
+   "message": "No USD rate for PH: add it to config/markets.csv."
+  }
+ ],
+ "unsupported_numbers": []
+}

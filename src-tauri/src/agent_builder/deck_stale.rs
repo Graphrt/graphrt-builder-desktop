@@ -195,12 +195,17 @@ pub(super) fn stale_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Optio
     })
 }
 
-/// The question about the slides the map does not reach at all: they keep the template's text and
-/// numbers. `None` when every slide with text of its own is reached or the draft has no map.
-pub(super) fn question(flow_yaml: &str, files: &[ExampleFileInfo], language: Language) -> Option<String> {
+/// The slides of the deck of the draft that the map does not reach and that have text of their own (the campaign
+/// slides are asked about by `deck_campaigns`), with the deck; `None` when there is none or no map.
+fn left_slides<'a>(
+    flow_yaml: &str,
+    files: &'a [ExampleFileInfo],
+) -> Option<(&'a ExampleFileInfo, Vec<&'a SlideFacts>)> {
     let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
     let nodes = document.pointer("/graph/nodes")?.as_array()?;
-    let (_, map, deck) = mapped_decks(nodes, files).into_iter().next()?;
+    let (_, map, mapped) = mapped_decks(nodes, files).into_iter().next()?;
+    // The same file, borrowed from `files` and not through the document read here.
+    let deck = files.iter().find(|file| std::ptr::eq(*file, mapped))?;
     let slides = &deck.deck_facts.as_ref()?.slides;
     let reach = reach_of(map, slides);
     // A title slide or a closing slide has one text and nothing to fill.
@@ -219,6 +224,18 @@ pub(super) fn question(flow_yaml: &str, files: &[ExampleFileInfo], language: Lan
     if left.is_empty() {
         return None;
     }
+    Some((deck, left))
+}
+
+/// The numbers of the slides the person is still asked about ([`question`]).
+pub(super) fn pending_slides(flow_yaml: &str, files: &[ExampleFileInfo]) -> Vec<usize> {
+    left_slides(flow_yaml, files).map(|(_, left)| left.iter().map(|slide| slide.number).collect()).unwrap_or_default()
+}
+
+/// The question about the slides the map does not reach at all: they keep the template's text and
+/// numbers. `None` when every slide with text of its own is reached or the draft has no map.
+pub(super) fn question(flow_yaml: &str, files: &[ExampleFileInfo], language: Language) -> Option<String> {
+    let (deck, left) = left_slides(flow_yaml, files)?;
     let mut titles: Vec<String> = Vec::new();
     for slide in &left {
         let title = slide.title.clone().unwrap_or_else(|| format!("slide {}", slide.number));
