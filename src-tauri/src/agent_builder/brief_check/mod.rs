@@ -20,6 +20,7 @@ pub(crate) mod checklist;
 pub(crate) mod config;
 pub(crate) mod evidence;
 pub(crate) mod judge;
+pub(crate) mod money_scale;
 pub(crate) mod program;
 pub(crate) mod rounds;
 pub(crate) mod run;
@@ -124,6 +125,7 @@ async fn make_checklist(
     flow_yaml: &str,
     brief_lines: &[String],
     language: Language,
+    money_labelled: bool,
 ) -> Option<Checklist> {
     let config = setup.config;
     let reply = ask_cheap(
@@ -142,6 +144,7 @@ async fn make_checklist(
     let fits = |when: config::AppWhen| match when {
         config::AppWhen::ExampleFiles => setup.with_example_files,
         config::AppWhen::Deck => setup.with_example_files && has_deck,
+        config::AppWhen::MoneyLabels => setup.with_example_files && money_labelled,
         config::AppWhen::SingleScope => {
             setup.with_example_files
                 && one_scope_columns(config)
@@ -193,8 +196,9 @@ async fn check_run(
     checklist: &Checklist,
     outcome: &run::RunOutcome,
     item_scopes: &std::collections::HashMap<String, String>,
+    money_ceilings: &std::collections::HashMap<String, f64>,
 ) -> Vec<Verdict> {
-    let known = Known { files: setup.files, item_scopes };
+    let known = Known { files: setup.files, item_scopes, money_ceilings };
     let mut verdicts = Vec::new();
     let mut for_judge: Vec<&Item> = Vec::new();
     for item in &checklist.items {
@@ -252,7 +256,11 @@ where
     );
     let brief = super::brief::load(setup.db, setup.agent_id, &agent.description, None)?;
     let brief_lines: Vec<String> = brief.items.iter().map(|item| format!("{}: {}", item.key, item.text)).collect();
-    let Some(checklist) = make_checklist(setup, &agent.description, &agent.flow_yaml, &brief_lines, language).await
+    // What the example files hold in each currency, for the amounts written in it (read once, on this computer).
+    let money_ceilings = money_scale::ceilings(setup.example_paths, &setup.config.money_currencies);
+    let Some(checklist) =
+        make_checklist(setup, &agent.description, &agent.flow_yaml, &brief_lines, language, !money_ceilings.is_empty())
+            .await
     else {
         return Ok(None);
     };
@@ -274,6 +282,7 @@ where
         .map(|(items, scopes)| scope::item_scopes(setup.example_paths, items, scopes))
         .unwrap_or_default();
     let item_scopes_ref = &item_scopes;
+    let money_ceilings_ref = &money_ceilings;
     let (run, run_note_ref, checklist_ref, check_message, tool_log_ref, last_output_ref, model_note_ref) =
         (&run, &run_note, &checklist, &check_message, &tool_log, &last_output, &model_note);
     let check = move || {
@@ -313,7 +322,7 @@ where
                 }
                 return Checked { version, ..check_document(setup, checklist_ref).await };
             }
-            let verdicts = check_run(setup, checklist_ref, &outcome, item_scopes_ref).await;
+            let verdicts = check_run(setup, checklist_ref, &outcome, item_scopes_ref, money_ceilings_ref).await;
             let (verdicts, waiting) = waiting::hold(verdicts, &pending);
             if let Ok(mut output) = last_output_ref.lock() {
                 *output = Some(outcome.evidence);

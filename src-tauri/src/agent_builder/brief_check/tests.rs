@@ -124,7 +124,7 @@ fn fixed_deck() -> Evidence {
 
 fn verdicts_of(checklist: &Checklist, end: &RunEnd, result: &Evidence) -> Vec<Verdict> {
     let files = example_files();
-    let known = Known { files: &files, item_scopes: &Default::default() };
+    let known = Known { files: &files, item_scopes: &Default::default(), money_ceilings: &Default::default() };
     checklist.items.iter().filter_map(|item| program::check(item, end, result, &known, config::config())).collect()
 }
 
@@ -183,7 +183,7 @@ fn a_run_that_fails_fails_the_run_item_only() {
 fn a_check_the_app_cannot_decide_is_left_to_the_judge() {
     let item = |check: Check| Item { id: "x".into(), text: "x".into(), required: true, check };
     let files = example_files();
-    let known = Known { files: &files, item_scopes: &Default::default() };
+    let known = Known { files: &files, item_scopes: &Default::default(), money_ceilings: &Default::default() };
     let deck = fixed_deck();
     let config = config::config();
     assert!(program::check(
@@ -764,13 +764,14 @@ fn the_cut_checklist_of_round_31_p1_keeps_its_whole_item() {
             "app_no_leak",
             "app_fresh_figures",
             "app_money_format",
+            "app_money_currency",
             "app_one_scope",
             "app_own_paragraphs",
             "c1"
         ]
     );
-    assert_eq!(parsed.items[6].text, "Total Email + WA sama dengan total CRM, dan hasil pengecekannya tercatat");
-    assert!(parsed.items[6].required);
+    assert_eq!(parsed.items[7].text, "Total Email + WA sama dengan total CRM, dan hasil pengecekannya tercatat");
+    assert!(parsed.items[7].required);
 }
 
 // ---- Round 31: the decks the agents of p1 and p2 made, read by the app's own checks (no model) ----
@@ -802,7 +803,7 @@ fn verdict_of<'a>(verdicts: &'a [Verdict], id: &str) -> &'a Verdict {
 
 fn round31_verdicts(checklist: &Checklist, made: &Evidence) -> Vec<Verdict> {
     let files = round31_files();
-    let known = Known { files: &files, item_scopes: &Default::default() };
+    let known = Known { files: &files, item_scopes: &Default::default(), money_ceilings: &Default::default() };
     checklist
         .items
         .iter()
@@ -884,7 +885,7 @@ fn the_check_catches_what_round_31_p2_put_in_its_deck() {
         &prose,
         &RunEnd::Succeeded,
         &outside_json,
-        &Known { files: &files, item_scopes: &Default::default() },
+        &Known { files: &files, item_scopes: &Default::default(), money_ceilings: &Default::default() },
         config,
     )
     .unwrap();
@@ -1037,7 +1038,7 @@ fn an_input_that_names_a_column_of_the_files_takes_its_values() {
 fn the_path_of_the_saved_file_is_not_a_leak_but_a_path_on_a_slide_is() {
     let leak = Item { id: "leak".into(), text: "no leak".into(), required: true, check: Check::NoMetaText };
     let files = example_files();
-    let known = Known { files: &files, item_scopes: &Default::default() };
+    let known = Known { files: &files, item_scopes: &Default::default(), money_ceilings: &Default::default() };
     let saved = Evidence {
         texts: vec![Piece {
             source: "result of step end".into(),
@@ -1144,7 +1145,7 @@ fn the_check_catches_the_other_brands_and_the_raw_money_of_round_32_p2() {
     assert!(scopes.len() > 50, "{}", scopes.len());
     assert!(!scopes.contains_key("automation_flow"), "an item of every brand is left out");
     let files = example_files();
-    let known = Known { files: &files, item_scopes: &scopes };
+    let known = Known { files: &files, item_scopes: &scopes, money_ceilings: &Default::default() };
     let check = |made: &Evidence| -> Vec<Verdict> {
         round32_items()
             .items
@@ -1187,7 +1188,7 @@ fn money_written_as_a_report_shows_it_passes() {
             &item,
             &RunEnd::Succeeded,
             &made,
-            &Known { files: &files, item_scopes: &Default::default() },
+            &Known { files: &files, item_scopes: &Default::default(), money_ceilings: &Default::default() },
             config::config(),
         )
         .unwrap()
@@ -1388,4 +1389,65 @@ fn a_structured_step_on_the_cheap_model_asks_for_json_of_its_schema() {
     let plain = "version: \"1\"\ngraph:\n  nodes:\n  - id: ask\n    type: llm\n    model: { provider: graphrt, name: graphrt-auto }\n    prompt_template:\n    - role: user\n      text: hi\n";
     let moved_plain = run::on_cheap_model(plain, "claude-haiku-5-5", drop).unwrap();
     assert!(!moved_plain.contains("ANSWER FORMAT") && !moved_plain.contains("max_tokens"), "{moved_plain}");
+}
+
+// ---- Item 373: a small model's build wrote Indonesia's rupiah as dollars ----
+
+/// The USD figures of the example workbook of the report rounds (`template-detail-report.xlsx`, sample data), added up
+/// on this computer.
+fn item373_ceilings() -> std::collections::HashMap<String, f64> {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("template-detail-report.xlsx");
+    std::fs::write(&path, include_bytes!("fixtures/item373-template-detail-report.xlsx")).unwrap();
+    super::money_scale::ceilings(&[path.display().to_string()], &config::config().money_currencies)
+}
+
+/// B-p2 of item 373 (Gemini Flash-Lite repairs) wrote "USD 720,695,525.30" for Indonesia and "USD 326,836,535" for
+/// Vietnam: the market's own money labelled USD. `money_format` passes both; `money_scale` fails them, because all USD
+/// figures of the example files add up to about USD 516,000. The decks of rounds 31 to 33 (true USD amounts) pass.
+#[test]
+fn local_money_written_as_usd_fails_and_true_usd_amounts_pass() {
+    let ceilings = item373_ceilings();
+    let usd = ceilings.get("USD").copied().unwrap_or_default();
+    assert!((500_000.0..530_000.0).contains(&usd), "{ceilings:?}");
+    assert_eq!(ceilings.len(), 1, "only USD is labelled: {ceilings:?}");
+    let files = example_files();
+    let known = Known { files: &files, item_scopes: &Default::default(), money_ceilings: &ceilings };
+    let item = Item { id: "cur".into(), text: "cur".into(), required: true, check: Check::MoneyScale };
+    let check = |made: &Evidence| program::check(&item, &RunEnd::Succeeded, made, &known, config::config()).unwrap();
+
+    let round33 = include_str!("fixtures/round33-p2-deck.json");
+    for (name, deck) in [
+        ("round 33 p2", round33),
+        ("round 32 p2", include_str!("fixtures/round32-p2-deck.json")),
+        ("round 32 p1", include_str!("fixtures/round32-p1-deck.json")),
+        ("round 31 p2", include_str!("fixtures/round31-p2-deck.json")),
+        ("round 31 p1", include_str!("fixtures/round31-p1-deck.json")),
+    ] {
+        let verdict = check(&round31_made(deck, "deck.pptx"));
+        assert!(verdict.pass, "{name}: {verdict:?}");
+    }
+
+    let b_p2 = round33.replace("USD 45,043.47", "USD 720,695,525.30");
+    assert_ne!(b_p2, round33);
+    let verdict = check(&round31_made(&b_p2, "aurora-mbr-2026-10.pptx"));
+    assert!(!verdict.pass, "{verdict:?}");
+    assert!(
+        verdict.reason.contains("USD 720,695,525.30") && verdict.reason.contains("another currency"),
+        "{verdict:?}"
+    );
+    // Vietnam's dong in Indonesian notation, and as a result of a step (not what a person reads: left alone).
+    let vn = round33.replace("USD 45,043.47", "USD 326.836.535");
+    assert!(!check(&round31_made(&vn, "deck.pptx")).pass);
+    let step_only = Evidence {
+        texts: vec![Piece { source: "result of step write".into(), text: "USD 720,695,525.30".into() }],
+        decks: Vec::new(),
+        files: Vec::new(),
+    };
+    assert!(check(&step_only).pass);
+    // Without labelled figures in the example files the app cannot decide: the item is judged.
+    let none = Known { files: &files, item_scopes: &Default::default(), money_ceilings: &Default::default() };
+    assert!(
+        program::check(&item, &RunEnd::Succeeded, &round31_made(&b_p2, "deck.pptx"), &none, config::config()).is_none()
+    );
 }

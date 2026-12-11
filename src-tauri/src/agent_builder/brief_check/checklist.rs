@@ -44,6 +44,8 @@ pub(crate) enum Check {
     },
     /// Every money amount is written as a report shows it: thousand separators, no stray single decimal.
     MoneyFormat,
+    /// No money amount is far above what the example files hold in its currency (rupiah written as dollars).
+    MoneyScale,
     /// Read by the judge model.
     Judge,
 }

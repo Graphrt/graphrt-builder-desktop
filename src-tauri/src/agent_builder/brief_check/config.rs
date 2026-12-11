@@ -1,12 +1,13 @@
 //! `brief_check.yaml`: the models, limits, checks and words of the check against the request.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
 use regex::Regex;
 use serde::Deserialize;
 
 use super::checklist::Check;
+use super::money_scale::MoneyCurrency;
 
 const CONFIG: &str = include_str!("../brief_check.yaml");
 
@@ -20,6 +21,8 @@ pub(crate) enum AppWhen {
     Deck,
     /// The agent covers one brand or store (a start input for one, or a request that names one).
     SingleScope,
+    /// The example files label figures with a currency `money_currencies` knows ("CRM Sales (USD)").
+    MoneyLabels,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -75,6 +78,15 @@ pub(crate) struct BriefCheckConfig {
     pub zero_money_pattern: String,
     /// Regular expressions of a money amount written as stored, not as a report shows it.
     pub bad_money_patterns: Vec<String>,
+    /// The currencies `money_scale` knows: how a text writes them and how the example files label their figures.
+    #[serde(default)]
+    pub money_currencies: Vec<MoneyCurrency>,
+    /// Words after an amount that multiply it (`M`, `juta`), lowercase, for `money_scale`.
+    #[serde(default)]
+    pub money_multipliers: HashMap<String, f64>,
+    /// How many times the sum of the example files' figures in a currency an amount in it may be.
+    #[serde(default)]
+    pub money_ceiling_factor: f64,
     /// Kind name to what it checks, for the checklist prompt.
     pub check_kinds: BTreeMap<String, String>,
     pub checklist_prompt: String,
@@ -109,6 +121,9 @@ impl Default for BriefCheckConfig {
             leak_patterns: Vec::new(),
             zero_money_pattern: String::new(),
             bad_money_patterns: Vec::new(),
+            money_currencies: Vec::new(),
+            money_multipliers: HashMap::new(),
+            money_ceiling_factor: 0.0,
             check_kinds: BTreeMap::new(),
             checklist_prompt: String::new(),
             judge_prompt: String::new(),

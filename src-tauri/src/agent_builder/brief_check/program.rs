@@ -41,6 +41,8 @@ pub(crate) struct Known<'a> {
     pub files: &'a [ExampleFileInfo],
     /// Item (campaign) to its one scope (brand), read from the example files (`scope::item_scopes`).
     pub item_scopes: &'a std::collections::HashMap<String, String>,
+    /// Currency code to the sum of the example files' figures labelled with it (`money_scale::ceilings`).
+    pub money_ceilings: &'a std::collections::HashMap<String, f64>,
 }
 
 /// The verdict of a program item, `None` when the app cannot decide it (a column or a slide it does not find): the item
@@ -81,6 +83,7 @@ pub(crate) fn check(
         Check::DistinctEntries => distinct_entries(id, result, known.files),
         Check::OneScope { .. } => one_scope(id, result, known.item_scopes),
         Check::MoneyFormat => money_format(id, result, config),
+        Check::MoneyScale => money_scale(id, result, known.money_ceilings, config),
         Check::OutputFile { extension } => {
             let wanted = extension.trim().trim_start_matches('.').to_lowercase();
             let made = result.files.iter().any(|name| name.to_lowercase().ends_with(&format!(".{wanted}")));
@@ -393,6 +396,46 @@ fn one_scope(id: &str, result: &Evidence, item_scopes: &std::collections::HashMa
         })
         .collect();
     Some(Verdict::failed(id, format!("the result names items of other brands than {main}: {}", others.join(", "))))
+}
+
+/// No money amount a person reads is more than `money_ceiling_factor` times the sum of the example files' figures in
+/// its currency: item 373's small-model build wrote Indonesia's rupiah as "USD 720,695,525.30". `None` when the files
+/// label no figures with a currency the config knows.
+fn money_scale(
+    id: &str,
+    result: &Evidence,
+    ceilings: &std::collections::HashMap<String, f64>,
+    config: &BriefCheckConfig,
+) -> Option<Verdict> {
+    if ceilings.is_empty() || config.money_ceiling_factor <= 0.0 {
+        return None;
+    }
+    for (place, text) in result.paragraphs() {
+        // A value of a step and a table the agent wrote for itself are not what a person reads.
+        if place.starts_with("result of step") || place.starts_with("table ") {
+            continue;
+        }
+        let Some(found) = super::money_scale::too_large(
+            &text,
+            &config.money_currencies,
+            &config.money_multipliers,
+            ceilings,
+            config.money_ceiling_factor,
+        ) else {
+            continue;
+        };
+        return Some(Verdict::failed(
+            id,
+            format!(
+                "\"{}\" on {place} is more than all {code} figures of the example files add up to ({code} {:.0}): the \
+                 amount is in another currency (the market's own money?) and must not be labelled {code}",
+                found.written,
+                found.ceiling,
+                code = found.code
+            ),
+        ));
+    }
+    Some(Verdict::passed(id))
 }
 
 /// Every money amount is written as a report shows it (`bad_money_patterns`): round 32's p2 wrote "IDR 720,695,525.3".
