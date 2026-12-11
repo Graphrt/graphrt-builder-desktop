@@ -48,6 +48,11 @@ export interface AppSettings {
    * compared and a failed run can be mended. Off: only runs chosen for it are recorded.
    */
   recordRuns: boolean
+  /**
+   * The team's own email domains, addresses, channels and numbers: a message that reaches only them
+   * needs no approval. The backend checks and normalizes the entries. Empty: every message asks.
+   */
+  internalRecipients: string[]
 }
 
 /**

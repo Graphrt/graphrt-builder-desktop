@@ -26,6 +26,7 @@ function createInitialSettings(): AppSettings {
     language: null,
     pluginSearchEnabled: true,
     recordRuns: false,
+    internalRecipients: [],
   }
 }
 

@@ -4,7 +4,8 @@
 //!
 //! Which steps "send data out" is decided in [`super::sending`]: writing HTTP
 //! methods, HTTP requests that carry values, plugin and tool steps that send,
-//! and agents with sending tools they do not ask about first.
+//! and agents with sending tools they do not ask about first. A message that reaches only the
+//! person's own team ([`super::internal_recipients`]) needs no approval.
 //!
 //! The check walks backwards from each sending step along incoming edges and
 //! stops at `human-input` nodes. Reaching a scope entry (e.g. `iteration-start`)
@@ -25,6 +26,7 @@ use graphrt_core::Graph;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
+use super::internal_recipients::InternalRecipients;
 use super::trusted_hosts::TrustedHosts;
 
 const APPROVAL_KIND: &str = "human-input";
@@ -241,6 +243,7 @@ fn first_send_after_action<'graph>(
     trusted: &TrustedHosts,
 ) -> Option<&'graph GraphNode> {
     let unvetted = super::sending::unvetted_output_node_ids(graph);
+    let internal = super::internal_recipients::current();
     let mut pending: Vec<NodeIx> = targets_of(graph, approval, Some(action));
     let mut visited = HashSet::new();
     while let Some(node_index) = pending.pop() {
@@ -251,7 +254,7 @@ fn first_send_after_action<'graph>(
         if &*node.kind == APPROVAL_KIND {
             continue;
         }
-        if is_sending_step(node, &unvetted, trusted) {
+        if needs_approval_before(&node.kind, &node.doc.config, &unvetted, trusted, &internal) {
             return Some(node);
         }
         pending.extend(targets_of(graph, node_index, None));
@@ -278,18 +281,26 @@ fn targets_of(graph: &Graph, node_index: NodeIx, handle: Option<&str>) -> Vec<No
 
 fn unapproved_sending_nodes<'graph>(graph: &'graph Graph, trusted: &TrustedHosts) -> Vec<&'graph GraphNode> {
     let unvetted = super::sending::unvetted_output_node_ids(graph);
+    let internal = super::internal_recipients::current();
     (0..graph.nodes().len())
         .filter_map(|node_index| graph.node(node_index).map(|node| (node_index, node)))
-        .filter(|(_, node)| is_sending_step(node, &unvetted, trusted))
+        .filter(|(_, node)| needs_approval_before(&node.kind, &node.doc.config, &unvetted, trusted, &internal))
         .filter(|(node_index, _)| reachable_without_approval(graph, *node_index))
         .map(|(_, node)| node)
         .collect()
 }
 
-/// A sending kind, or a step reaching outside that passes on `unvetted` output (see [`super::sending`]).
-fn is_sending_step(node: &GraphNode, unvetted: &HashSet<String>, trusted: &TrustedHosts) -> bool {
-    is_sending_kind(&node.kind, &node.doc.config, trusted)
-        || super::sending::passes_on_unvetted_output(&node.kind, &node.doc.config, unvetted)
+/// A sending step that reaches someone outside the person's own team, or a step reaching outside
+/// that passes on `unvetted` output (see [`super::sending`]).
+fn needs_approval_before(
+    kind: &str,
+    config: &serde_json::Map<String, Json>,
+    unvetted: &HashSet<String>,
+    trusted: &TrustedHosts,
+    internal: &InternalRecipients,
+) -> bool {
+    super::sending::passes_on_unvetted_output(kind, config, unvetted)
+        || (is_sending_kind(kind, config, trusted) && !internal.stays_inside(kind, config))
 }
 
 /// True when walking backwards from `target` can reach the workflow entry
@@ -344,6 +355,22 @@ mod tests {
 
     fn config(value: Json) -> serde_json::Map<String, Json> {
         value.as_object().cloned().unwrap_or_default()
+    }
+
+    #[test]
+    fn a_message_to_the_own_team_needs_no_approval_but_still_sends() {
+        let team = InternalRecipients::parse(["acme.test"]).unwrap();
+        let waits = |to: &str, unvetted: &[&str]| {
+            let unvetted = unvetted.iter().map(|id| (*id).to_owned()).collect();
+            let step = config(json!({ "to": to, "text": "{{#codex.text#}}" }));
+            needs_approval_before("email.send_email", &step, &unvetted, &TrustedHosts::none(), &team)
+        };
+        assert!(!waits("ana@acme.test", &[]));
+        assert!(waits("ana@acme.test, client@customer.test", &[]));
+        // What a local CLI that may have run a command wrote still waits, team or not.
+        assert!(waits("ana@acme.test", &["codex"]));
+        let step = config(json!({ "to": "ana@acme.test" }));
+        assert!(is_sending_kind("email.send_email", &step, &TrustedHosts::none()), "a trial run still leaves it out");
     }
 
     #[test]

@@ -1,0 +1,27 @@
+# Functions a query may call and still only read: they compute a value from their arguments and the rows,
+# in BigQuery, Snowflake, PostgreSQL, MySQL, SQLite or ClickHouse. Everything not listed here (user and
+# remote functions, `dblink`, `nextval`, `load_extension`, `url`, `EXTERNAL_QUERY`, `SYSTEM$…`) asks first.
+functions: >-
+  abs acos any any_value approx_count_distinct approx_percentile approx_quantiles approx_top_count argmax argmin
+  array array_agg array_concat array_join array_length array_size array_to_string asin atan atan2 avg
+  bit_and bit_or bool_and bool_or cast ceil ceiling char_length character_length chr coalesce concat concat_ws
+  corr cos count count_if countif covar_pop covar_samp cume_dist current_date current_datetime current_time
+  current_timestamp date date_add date_diff date_format date_from_parts date_part date_sub date_trunc dateadd
+  datediff datetime datetime_add datetime_diff datetime_sub datetime_trunc day dayofmonth dayofweek dayofyear
+  decode dense_rank div div0 div0null every exp extract farm_fingerprint first first_value floor format
+  format_date format_datetime format_time format_timestamp from_unixtime generate_array generate_date_array
+  generate_series greatest group_concat grouping grouparray hash hex hour ifnull iff if ifnull initcap instr
+  isnull json_array json_build_object json_extract json_extract_array json_extract_scalar json_object
+  json_query json_value jsonb_build_object lag last last_day last_value lead least left length listagg ln log
+  log10 logical_and logical_or lower lpad ltrim max max_by md5 median min min_by minute mod month monthname
+  nanvl now nth_value ntile nullif nvl nvl2 object_construct octet_length parse_date parse_datetime
+  parse_json parse_timestamp percent_rank percentile_cont percentile_disc position pow power quantile quarter
+  rank regexp_contains regexp_count regexp_extract regexp_extract_all regexp_instr regexp_like
+  regexp_replace regexp_substr repeat replace reverse right round row_number rpad rtrim safe_add safe_cast
+  safe_divide safe_multiply safe_negate safe_subtract second sha1 sha256 sign sin split split_part sqrt
+  starts_with ends_with stddev stddev_pop stddev_samp strftime string_agg strpos struct substr substring
+  sum sumif countif avgif tan time timestamp timestamp_add timestamp_diff timestamp_micros timestamp_millis
+  timestamp_seconds timestamp_sub timestamp_trunc to_char to_date to_json to_json_string to_number
+  to_timestamp toDate toStartOfMonth tostartofday tostartofweek toyyyymm toyear translate trim trunc truncate
+  try_cast try_to_date try_to_number try_to_timestamp typeof uniq uniqexact unix_date unix_millis
+  unix_seconds unix_timestamp upper var_pop var_samp variance week weekday year zeroifnull

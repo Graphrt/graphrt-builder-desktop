@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::desktop::run_limits::RunLimitsSettings;
 use crate::desktop::ui_language::{UiLanguage, UiStrings};
 use crate::error::AppResult;
+use crate::flow::internal_recipients::InternalRecipients;
 use crate::storage::models::MissedRunPolicy;
 use crate::storage::Database;
 
@@ -28,6 +29,7 @@ const KEY_DEVELOPER_MODE: &str = "app.developer_mode";
 const KEY_LANGUAGE: &str = "app.language";
 const KEY_PLUGIN_SEARCH: &str = "app.plugin_search_enabled";
 const KEY_RECORD_RUNS: &str = "app.record_runs";
+const KEY_INTERNAL_RECIPIENTS: &str = "app.internal_recipients";
 
 /// Stored value of [`AppSettings::run_history_retention_days`] = `None`.
 const RETENTION_FOREVER: &str = "forever";
@@ -77,6 +79,9 @@ pub struct AppSettings {
     /// run can be played again without calling a model and a failed run can be mended. Off by
     /// default: a recording holds the prompts and answers of the run.
     pub record_runs: bool,
+    /// The team's own email domains, addresses, channels and numbers: a message that reaches only
+    /// them needs no approval (see `flow::internal_recipients`). Empty: every message asks.
+    pub internal_recipients: Vec<String>,
 }
 
 impl Default for AppSettings {
@@ -96,6 +101,7 @@ impl Default for AppSettings {
             language: None,
             plugin_search_enabled: true,
             record_runs: false,
+            internal_recipients: Vec::new(),
         }
     }
 }
@@ -120,6 +126,7 @@ impl AppSettings {
             language: read_language(db)?,
             plugin_search_enabled: read_flag(db, KEY_PLUGIN_SEARCH, defaults.plugin_search_enabled)?,
             record_runs: read_flag(db, KEY_RECORD_RUNS, defaults.record_runs)?,
+            internal_recipients: read_internal_recipients(db)?.entries().to_vec(),
         })
     }
 
@@ -141,7 +148,10 @@ impl AppSettings {
             return Err(crate::error::AppError::InvalidInput("run history must be kept for at least 1 day".into()));
         }
         self.run_limits.validate()?;
+        let internal = InternalRecipients::parse(&self.internal_recipients)
+            .map_err(crate::error::AppError::InvalidInput)?;
         self.run_limits.save(db)?;
+        db.set_setting(KEY_INTERNAL_RECIPIENTS, &serde_json::to_string(internal.entries())?)?;
         let flags = [
             (KEY_OPEN_AT_LOGIN, self.open_at_login),
             (KEY_SHOW_IN_MENU_BAR, self.show_in_menu_bar),
@@ -217,6 +227,24 @@ fn read_retention(db: &Database, default_days: Option<u32>) -> AppResult<Option<
     })
 }
 
+/// The stored list; an unreadable value counts as nobody, so every message asks.
+fn read_internal_recipients(db: &Database) -> AppResult<InternalRecipients> {
+    let Some(text) = db.get_setting(KEY_INTERNAL_RECIPIENTS)? else { return Ok(InternalRecipients::default()) };
+    let stored = serde_json::from_str::<Vec<String>>(&text).map_err(|error| error.to_string());
+    Ok(stored.and_then(InternalRecipients::parse).unwrap_or_else(|reason| {
+        log::warn!("ignoring unreadable setting {KEY_INTERNAL_RECIPIENTS}: {reason}");
+        InternalRecipients::default()
+    }))
+}
+
+/// Publishes the stored internal recipients for the approval check (see `flow::internal_recipients`).
+pub fn publish_internal_recipients(db: &Database) {
+    crate::flow::internal_recipients::publish(read_internal_recipients(db).unwrap_or_else(|error| {
+        log::warn!("could not read the internal recipients, every message asks: {error}");
+        InternalRecipients::default()
+    }));
+}
+
 fn read_language(db: &Database) -> AppResult<Option<UiLanguage>> {
     Ok(db.get_setting(KEY_LANGUAGE)?.as_deref().and_then(UiLanguage::parse))
 }
@@ -264,12 +292,30 @@ mod tests {
             language: Some(UiLanguage::Id),
             plugin_search_enabled: false,
             record_runs: true,
+            internal_recipients: vec!["@acme.test".into(), "#finance".into()],
         };
         changed.save(&database).unwrap();
         assert_eq!(AppSettings::load(&database).unwrap(), changed);
         let ninety_days = AppSettings { run_history_retention_days: Some(90), ..changed };
         ninety_days.save(&database).unwrap();
         assert_eq!(AppSettings::load(&database).unwrap(), ninety_days);
+    }
+
+    #[test]
+    fn internal_recipients_are_checked_and_stored_normalized() {
+        let database = test_database();
+        let written = |entries: &[&str]| AppSettings {
+            internal_recipients: entries.iter().map(|entry| (*entry).to_owned()).collect(),
+            ..AppSettings::default()
+        };
+        written(&["Acme.test", " ", "#Finance"]).save(&database).unwrap();
+        assert_eq!(AppSettings::load(&database).unwrap().internal_recipients, ["@acme.test", "#finance"]);
+        let public = written(&["@gmail.com"]).save(&database);
+        assert!(matches!(public, Err(crate::error::AppError::InvalidInput(_))));
+        assert_eq!(AppSettings::load(&database).unwrap().internal_recipients, ["@acme.test", "#finance"]);
+        // A stored value that no longer reads counts as nobody: every message asks.
+        database.set_setting(KEY_INTERNAL_RECIPIENTS, "not json").unwrap();
+        assert!(AppSettings::load(&database).unwrap().internal_recipients.is_empty());
     }
 
     #[test]

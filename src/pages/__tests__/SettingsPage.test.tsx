@@ -203,4 +203,30 @@ describe('SettingsPage', () => {
     await waitFor(() => expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ pluginSearchEnabled: false })))
     expect((await sampleAppSettingsBackend.getAppSettings()).pluginSearchEnabled).toBe(false)
   })
+
+  it('saves the team recipients when the field is left', async () => {
+    const updateSpy = vi.spyOn(sampleAppSettingsBackend, 'updateAppSettings')
+    renderSettingsPage()
+    const field = await screen.findByRole('textbox', { name: /Your team/ })
+    expect(field).toHaveValue('')
+    fireEvent.change(field, { target: { value: ' acme.test, #finance ,, ' } })
+    fireEvent.blur(field)
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ internalRecipients: ['acme.test', '#finance'] })))
+    // Leaving it again unchanged does not save.
+    await waitFor(() => expect(field).toHaveValue('acme.test, #finance'))
+    fireEvent.blur(field)
+    expect(updateSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps what was typed when the recipients cannot be saved', async () => {
+    vi.spyOn(sampleAppSettingsBackend, 'updateAppSettings').mockRejectedValueOnce(
+      new BackendError('invalid_input', 'gmail.com is a public mail service'),
+    )
+    renderSettingsPage()
+    const field = await screen.findByRole('textbox', { name: /Your team/ })
+    fireEvent.change(field, { target: { value: 'gmail.com' } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(await screen.findByRole('alert')).toHaveTextContent('public mail service')
+    expect(field).toHaveValue('gmail.com')
+  })
 })

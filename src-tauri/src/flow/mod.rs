@@ -4,11 +4,13 @@
 
 mod approval;
 pub mod guide_sections;
+pub mod internal_recipients;
 mod known_tools;
 pub mod migration;
 mod placeholders;
 mod references;
 mod sending;
+mod sql_read;
 mod summary;
 pub(crate) use summary::MODEL_KINDS;
 mod template_checks;
