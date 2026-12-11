@@ -266,6 +266,39 @@ describe('NewAgentPage', () => {
     expect(screen.getByText(/Generating screen/)).toHaveTextContent(JSON.stringify({ buildRequest: { description: 'Send invoice reminders', kind: null } }))
   })
 
+  it('offers one choice of how to build, with the cost of each, and sends the lower-cost mode only when picked', async () => {
+    renderNewAgentPage()
+    const best = await screen.findByRole('radio', { name: /Best result/ })
+    const lower = screen.getByRole('radio', { name: /Lower cost/ })
+    // The good mode is the default; each shows what a build without example files costs.
+    expect(best).toBeChecked()
+    expect(screen.getByRole('group', { name: 'How to build it' })).toHaveTextContent('about Rp 8.000 – Rp 20.000 per build')
+    expect(screen.getByRole('group', { name: 'How to build it' })).toHaveTextContent('about Rp 2.000 – Rp 6.000 per build')
+    // With an example file the estimates of a build from example files show.
+    fireEvent.change(screen.getByLabelText('Choose files to attach'), { target: { files: [new File(['a'], 'summary.xlsx')] } })
+    fireEvent.change(screen.getByLabelText('Describe the job'), { target: { value: 'Monthly report per brand' } })
+    await waitFor(() => expect(screen.getByRole('group', { name: 'How to build it' })).toHaveTextContent('about Rp 7.000 – Rp 26.000 per build'))
+    expect(screen.getByRole('group', { name: 'How to build it' })).toHaveTextContent('about Rp 30.000 – Rp 45.000 per build')
+    fireEvent.click(lower)
+    expect(lower).toBeChecked()
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'What is summary.xlsx for?' })).toHaveAttribute('data-value', 'example'))
+    fireEvent.click(screen.getByRole('button', { name: 'Build agent' }))
+    expect(screen.getByText(/Generating screen/)).toHaveTextContent(
+      JSON.stringify({ buildRequest: { description: 'Monthly report per brand', kind: null, exampleFiles: ['summary.xlsx'], mode: 'economy' } }),
+    )
+  })
+
+  it('shows no choice of how to build when nothing can be chosen (another model, or the router lacks the cheaper models)', async () => {
+    const { sampleBuilderBackend } = await import('@/api/sampleBackend/builder')
+    vi.spyOn(sampleBuilderBackend, 'listBuildModes').mockResolvedValue({ default: 'good', modes: [] })
+    renderNewAgentPage()
+    fireEvent.change(screen.getByLabelText('Describe the job'), { target: { value: 'Send invoice reminders' } })
+    await waitFor(() => expect(sampleBuilderBackend.listBuildModes).toHaveBeenCalled())
+    expect(screen.queryByRole('group', { name: 'How to build it' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Build agent' }))
+    expect(screen.getByText(/Generating screen/)).toHaveTextContent(JSON.stringify({ buildRequest: { description: 'Send invoice reminders', kind: null } }))
+  })
+
   it('sends attached files with their roles for a task agent, and only for a task agent', async () => {
     renderNewAgentPage()
     fireEvent.change(screen.getByLabelText('Choose files to attach'), {

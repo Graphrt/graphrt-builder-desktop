@@ -319,6 +319,26 @@ export interface BuildRequest {
   knowledgeFiles?: string[]
   /** The results the person wants for the example input; the agent is run on `exampleFiles` and improved until what it makes matches them. */
   expectedFiles?: string[]
+  /** The build mode picked on the New agent page (`listBuildModes`); absent is the default mode. */
+  mode?: string
+}
+
+/** What a build of one mode costs, in rupiah: the low and the high end. */
+export interface BuildModeEstimate {
+  withExampleFiles: [number, number]
+  withoutExampleFiles: [number, number]
+}
+
+/** One build mode the New agent page offers: `good` (Claude drafts and repairs) or `economy` (cheaper Gemini models). */
+export interface BuildModeOption {
+  id: string
+  estimateIdr: BuildModeEstimate
+}
+
+/** The build modes on offer; `modes` is empty when there is nothing to choose (the page then shows no choice). */
+export interface BuildModes {
+  default: string
+  modes: BuildModeOption[]
 }
 
 /** What an attached file is for: the shape of the job's input, background for the builder, or knowledge for the running agent. */

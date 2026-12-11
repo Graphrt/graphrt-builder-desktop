@@ -1,0 +1,35 @@
+# How a new agent is built on Graphrt Credit: the person picks one mode on the New agent page, and the screen shows
+# what a build of each mode costs. Edit this file to change the modes, their models or their estimates; no code needed.
+#
+# `draft` is the model of the first draft, `repair` the model of the repair rounds after it (the build's own repairs
+# and the fixes of the check against the request). An empty model leaves the call as it was: `graphrt-auto`, the
+# router picks the model, and `reply_limits.yaml` pins the tier of the repairs. A named model is asked by its name
+# (`gemini-3.8-flash`); the router then serves that model and no tier is pinned.
+#
+# A mode whose models the router does not list (`GET /v1/models`) is not offered: the router must serve and price
+# them first. The check against the request (`brief_check.yaml`) is the same in every mode.
+#
+# Item 373 (2026-12-11), measured on the report jobs p1 and p2 at router prices:
+# - good (Claude: Opus drafts, Sonnet repairs): round 33's p2 Rp 63,302, 23 of 27; with the savings of #492 and #493
+#   about Rp 30,000 to 45,000.
+# - economy (Gemini 3.8 Flash drafts, 3.5 Flash-Lite repairs): p1 Rp 6,583, p2 Rp 10,821 to 25,325, but about 18 of
+#   27: rupiah written as USD, a wrong schedule, a run that did not fill the deck. Not for a report deck yet.
+# Builds without example files were not measured: their estimates are scaled from the draft and repair calls.
+
+# The mode a build gets when the person picks none. Owner decision (item 374): the good mode, report agents included.
+default: good
+
+modes:
+  - id: good
+    draft: ""
+    repair: ""
+    # What a build costs, in rupiah: the low and the high end, with and without example files.
+    estimate_idr:
+      with_example_files: [30000, 45000]
+      without_example_files: [8000, 20000]
+  - id: economy
+    draft: gemini-3.8-flash
+    repair: gemini-3.5-flash-lite
+    estimate_idr:
+      with_example_files: [7000, 26000]
+      without_example_files: [2000, 6000]

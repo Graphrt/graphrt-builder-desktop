@@ -26,6 +26,8 @@ import { useAsyncData } from '@/hooks/useAsyncData'
 import { pluginTemplateCards } from './new-agent/pluginTemplates'
 import { MissingPluginInstall } from './new-agent/MissingPluginInstall'
 import { CreditBannerFromBalance } from '@/components/credit/CreditBannerFromBalance'
+import { listBuildModes } from '@/api/builder'
+import { BuildModePicker } from './new-agent/BuildModePicker'
 
 /** Which kind of agent to make: Graphrt decides from the description unless the person picks one (inside "Advanced options"). */
 type KindChoice = AgentKind | null
@@ -276,6 +278,10 @@ export function NewAgentPage() {
   /** Title of the ready-made agent being made; every card waits meanwhile. */
   const [makingTitle, setMakingTitle] = useState<string | null>(null)
   const [makeError, setMakeError] = useState<string | null>(null)
+  /** How the agent is built on Graphrt Credit (best result or lower cost); none offered on other models. */
+  const buildModes = useAsyncData(listBuildModes, [])
+  const [buildMode, setBuildMode] = useState<string | null>(null)
+  const withExampleFiles = takesFiles && (fileFieldsOf(attached.files).exampleFiles?.length ?? 0) > 0
 
   async function makeReadyAgent(template: AgentTemplate, readyAgent: NonNullable<AgentTemplate['readyAgent']>) {
     setMakingTitle(template.title)
@@ -305,6 +311,8 @@ export function NewAgentPage() {
     const buildRequest: BuildRequestLocationState['buildRequest'] = { description: jobDescription.trim(), kind: selectedKind }
     // Only a task agent (or an automatic choice) takes files; switching kind keeps them for switching back.
     if (takesFiles) Object.assign(buildRequest, fileFieldsOf(attached.files))
+    // Only a mode the page offered goes with the request; the backend builds in its default mode otherwise.
+    if (buildMode && buildModes.data?.modes.some((mode) => mode.id === buildMode)) buildRequest.mode = buildMode
     const locationState: BuildRequestLocationState = { buildRequest }
     navigate(routePaths.generating, { state: locationState })
   }
@@ -364,6 +372,7 @@ export function NewAgentPage() {
             {messages().newAgent.attachFiles.needsAnswer(waitingFiles.length)}
           </p>
         )}
+        <BuildModePicker modes={buildModes.data ?? null} selected={buildMode} withExampleFiles={withExampleFiles} onSelect={setBuildMode} />
         <p className="m-0 text-center text-[13px] text-muted">{messages().newAgent.notSureWhichKindJustDescribe}</p>
         <AdvancedOptions selectedKind={selectedKind} onSelectKind={setSelectedKind} />
       </form>

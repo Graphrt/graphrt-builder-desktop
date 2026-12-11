@@ -384,6 +384,46 @@ impl CredentialSource for RouterHeaders {
     }
 }
 
+/// The ids of the models the router serves and prices (`GET /v1/models`), for the build modes that name models
+/// (`build_modes.yaml`): a mode is offered only once the router lists its models.
+///
+/// # Errors
+/// `Credentials` when the router rejects the token; `Model` when it cannot be reached or answers something else.
+pub async fn served_models(config: &RouterConfig, token: &str) -> AppResult<Vec<String>> {
+    #[derive(serde::Deserialize)]
+    struct Listed {
+        id: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Models {
+        data: Vec<Listed>,
+    }
+    let token = &account::resolve_token(token).await?;
+    let client = crate::conversations::channels::channel_http_client()?;
+    let mut request = client
+        .get(format!("{}/models", config.base_url))
+        .bearer_auth(token)
+        .timeout(std::time::Duration::from_secs(10));
+    for (name, value) in owner_headers(token, config.team_id.as_deref(), config.user_id.as_deref(), None) {
+        request = request.header(name, value);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|_| AppError::Model("could not reach Graphrt Credit; check the internet connection".into()))?;
+    let status = response.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+        return Err(AppError::Credentials("Graphrt Credit did not accept this token".into()));
+    }
+    if !status.is_success() {
+        return Err(AppError::Model(format!("Graphrt Credit answered {status} for its models")));
+    }
+    let models: Models = response.json().await.map_err(|_| {
+        AppError::Model("Graphrt Credit listed its models in a form this app does not understand".into())
+    })?;
+    Ok(models.data.into_iter().map(|model| model.id).collect())
+}
+
 /// The router as a model: an OpenAI client that sends the task hint with each request.
 #[derive(Debug)]
 struct RouterModel {

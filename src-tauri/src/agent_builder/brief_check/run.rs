@@ -91,8 +91,8 @@ fn answer_schema(step: &serde_json::Map<String, Json>) -> Option<Json> {
 }
 
 /// A step with a structured answer, moved to the cheap model: the note that asks for one JSON object of its schema at
-/// the end of its last message, and room for the answer (`run_model_max_tokens`, never lowered). The router sends no
-/// `response_format` to a named model, so the prompt is the only place the cheap model reads that it must be JSON.
+/// the end of its last message, and room for the answer (`run_model_max_tokens`, never lowered). The step's schema also
+/// goes as `response_format`, which the router passes to a named model only since item 374: the note is the fallback.
 fn ask_for_json(step: &mut serde_json::Map<String, Json>) {
     let config = super::config::config();
     let Some(schema) = answer_schema(step) else { return };

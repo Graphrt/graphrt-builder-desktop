@@ -193,3 +193,70 @@ async fn two_consecutive_changes_of_an_agent_send_the_same_system_message() {
     assert_eq!(requests[1].messages[0].text(), requests[2].messages[0].text(), "the cached prefix is the same text");
     assert_ne!(requests[1].messages[1].text(), requests[2].messages[1].text(), "only the user message moves");
 }
+
+/// What a call asks of the router: the model it names and the tier it is pinned to.
+#[derive(Debug)]
+struct NotingModels {
+    seen: Mutex<Vec<(String, Option<&'static str>)>>,
+    inner: MockModel,
+}
+
+impl ChatModel for NotingModels {
+    fn chat(&self, request: ChatRequest) -> futures::future::BoxFuture<'_, Result<ChatStream, LlmError>> {
+        Box::pin(async move {
+            self.seen.lock().unwrap().push((request.model.clone(), crate::graphrt_credit::current_pinned_tier()));
+            self.inner.chat(request).await
+        })
+    }
+}
+
+/// Item 374: in the economy mode the first draft names Gemini 3.8 Flash and the repair Gemini 3.5 Flash-Lite, with no
+/// pinned tier; in the good mode (the default) the calls are as before (`graphrt-auto`, repairs pinned to `standard`);
+/// a builder on the person's own key ignores the mode; a chat change after the build is not in a mode.
+#[tokio::test]
+async fn the_economy_mode_names_its_models_for_the_draft_and_the_repairs() {
+    let replies = || vec![MockModel::text(&fenced(INVALID_REFERENCE)), MockModel::text(&fenced(SIMPLE_ANSWER))];
+    let built = |provider: ModelProvider, name: &str, mode: Option<&str>| {
+        let model = Arc::new(NotingModels { seen: Mutex::new(Vec::new()), inner: MockModel::new(replies()) });
+        let builder = BuilderModel {
+            model: model.clone(),
+            choice: ModelChoice { provider, name: name.into() },
+            available_providers: vec!["openai".into(), "graphrt".into(), "anthropic".into()],
+        };
+        let mode = mode.map(str::to_owned);
+        async move {
+            let db = Database::open_in_memory().unwrap();
+            let request = BuildRequest {
+                description: "Answer my questions about the weather".into(),
+                mode: mode.clone(),
+                ..Default::default()
+            };
+            let stage_models = build_modes::StageModels::of(build_modes::config(), mode.as_deref());
+            build_modes::in_mode(
+                stage_models,
+                build_agent_in(&db, &builder.in_new_conversation(), request, &|_| {}, None),
+            )
+            .await
+            .unwrap();
+            let seen = model.seen.lock().unwrap().clone();
+            seen
+        }
+    };
+
+    let economy = built(ModelProvider::Graphrt, "graphrt-auto", Some("economy")).await;
+    assert_eq!(
+        economy,
+        [("gemini-3.8-flash".to_owned(), None), ("gemini-3.5-flash-lite".to_owned(), None)],
+        "draft, then its repair"
+    );
+    for good in [None, Some("good"), Some("no-such-mode")] {
+        let seen = built(ModelProvider::Graphrt, "graphrt-auto", good).await;
+        assert_eq!(
+            seen,
+            [("graphrt-auto".to_owned(), None), ("graphrt-auto".to_owned(), Some("standard"))],
+            "{good:?}"
+        );
+    }
+    let own_key = built(ModelProvider::Anthropic, "claude-haiku-4-5", Some("economy")).await;
+    assert!(own_key.iter().all(|(model, _)| model == "claude-haiku-4-5"), "{own_key:?}");
+}

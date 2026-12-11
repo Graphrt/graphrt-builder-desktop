@@ -16,13 +16,18 @@ providers: [graphrt]
 # The model that writes the checklist and judges the items, and the one the agent's model steps run on in the trial.
 checklist_model: claude-haiku-5-5
 judge_model: claude-haiku-5-5
-run_model: claude-haiku-5-5
+# Item 373: Gemini 3.5 Flash-Lite answered the JSON step of every trial run that reached it (7 of 7); Haiku 5.5 gave
+# no JSON value in each of round 33's three and the run was tried again with the agent's model (about Rp 13,500 of
+# p2). Owner decision (item 374): the trial runs on Flash-Lite, the checklist and the judge stay on Haiku. When the
+# router does not serve it (`model_not_found` below), the run is tried with the agent's own model, as for any answer
+# of the cheap model.
+run_model: gemini-3.5-flash-lite
 # Parameters of a model step the cheap model refuses, taken out when the step moves to it (round 32: the router
 # answered "`temperature` is deprecated for this model").
 run_model_drop_params: [temperature, top_p, top_k, frequency_penalty, presence_penalty, seed]
-# A model step with a structured answer, on the cheap model. The router sends `response_format` to no named model (it
-# only checks the answer of `graphrt-auto`, which moves up a tier when it is not JSON), and the step's own prompt
-# rarely asks for JSON: round 33's Haiku answered the narrative `write` without a JSON value three times, and each run
+# A model step with a structured answer, on the cheap model. The step sends its schema as `response_format` (graphrt's
+# llm step), which the router passes to a named model since item 374; until then it did not (it only checked the
+# answer of `graphrt-auto`), and the step's own prompt rarely asks for JSON: round 33's Haiku answered the narrative `write` without a JSON value three times, and each run
 # was tried again with the agent's model (about Rp 13,500 of p2's Rp 63,302). The step gets this note at the end of
 # its last message (`{schema}` is the step's schema) and room for its answer, in tokens (never lowered).
 run_model_json_note: |-
@@ -42,6 +47,11 @@ cheap_model_failures:
   - finish_reason length
   - provider_rejected
   - is not supported
+  # The router does not serve or price the cheap model (yet).
+  - model_not_found
+  - model_not_available
+  - model_not_in_pool
+  - model_byok_only
 agent_model_run_estimate_idr: 8000
 # Most items of a checklist (the app's own items come on top).
 max_items: 10

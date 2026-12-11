@@ -908,3 +908,51 @@ async fn a_top_up_with_an_account_token_gets_what_the_router_answers_and_a_servi
     assert!(sent.iter().all(|request| !request.body_text().contains("gca1.")));
     assert!(sent.iter().all(|request| request.header("idempotency-key").is_some()));
 }
+
+/// Item 374: a model step with a structured answer, moved to a named cheap model for the check's trial run, sends its
+/// schema to the router as `response_format` (graphrt's llm step sets it; the router passes it to Gemini as
+/// `responseSchema`), under the model's own name.
+#[tokio::test]
+async fn a_named_cheap_model_gets_the_steps_schema_as_response_format() {
+    let server = FakeServer::start(|_| sse("{}")).await;
+    let (db, store) = connect(&server, None);
+    let schema =
+        json!({ "type": "object", "properties": { "summary": { "type": "string" } }, "required": ["summary"] });
+    let request = ChatRequest::new("gemini-3.5-flash-lite", vec![graphrt_llm::Message::user("write")])
+        .with_response_format(graphrt_llm::ResponseFormat::JsonSchema {
+            name: "structured_output".into(),
+            schema: schema.clone(),
+            strict: false,
+        });
+    ask(&db, &store, request).await.unwrap();
+    let body = chat_requests(&server)[0].json();
+    assert_eq!(body["model"], "gemini-3.5-flash-lite");
+    assert_eq!(body["response_format"]["type"], "json_schema");
+    assert_eq!(body["response_format"]["json_schema"]["schema"], schema);
+}
+
+/// The build modes read the router's models (`GET /v1/models`) with the same token and owner headers as the wallet.
+#[tokio::test]
+async fn the_routers_models_are_listed_by_id() {
+    let server = FakeServer::start(|request| {
+        if request.header("authorization") != Some(format!("Bearer {TOKEN}").as_str()) {
+            return FakeResponse::json(401, &json!({"error": {"message": "no"}}));
+        }
+        FakeResponse::json(
+            200,
+            &json!({"object": "list", "data": [
+                {"id": "gemini-3.5-flash-lite", "object": "model"},
+                {"id": "gemini-3.8-flash", "object": "model"},
+                {"id": "graphrt-auto", "object": "model"}
+            ]}),
+        )
+    })
+    .await;
+    let config = RouterConfig::new(&format!("{}/v1", server.base_url), Some("ws_core")).unwrap();
+    let models = served_models(&config, TOKEN).await.unwrap();
+    assert_eq!(models, ["gemini-3.5-flash-lite", "gemini-3.8-flash", "graphrt-auto"]);
+    let sent = server.requests_to("/v1/models");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].header("x-graphrt-team"), Some("ws_core"));
+    assert!(matches!(served_models(&config, "wrong").await, Err(AppError::Credentials(_))));
+}

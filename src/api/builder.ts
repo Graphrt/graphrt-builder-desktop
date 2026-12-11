@@ -1,7 +1,7 @@
 import { callBackend, createProgressChannel, hasRealBackend, notifyCreditRefusal } from './client'
 import { sampleBuilderBackend } from './sampleBackend/builder'
 import type { TestRunMode, TestRunReport } from './testRunTypes'
-import type { Agent, BuilderMessage, BuildProgress, BuildRequest, ChatAttachments, ChatFileOutcome, FileRoleSuggestion, FlowSummary, RevisionResult } from './types'
+import type { Agent, BuilderMessage, BuildModes, BuildProgress, BuildRequest, ChatAttachments, ChatFileOutcome, FileRoleSuggestion, FlowSummary, RevisionResult } from './types'
 
 /** Drafting agents from plain language and reading their steps. */
 
@@ -25,6 +25,17 @@ export async function buildAgent(request: BuildRequest, onProgress: (progress: B
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleBuilderBackend.buildAgent(request, onProgress)
   const onProgressChannel = await createProgressChannel(withCreditDialog(onProgress))
   return callBackend('build_agent', { request, onProgress: onProgressChannel })
+}
+
+/**
+ * The build modes the New agent page offers, each with what a build costs. Only a builder on Graphrt Credit has
+ * them, and only once the router serves their models: otherwise `modes` is empty and the page shows no choice.
+ *
+ * @returns The modes and the default one (Promise<BuildModes>)
+ */
+export function listBuildModes(): Promise<BuildModes> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleBuilderBackend.listBuildModes()
+  return callBackend('list_build_modes')
 }
 
 /**
