@@ -626,12 +626,12 @@ async fn full_document_build(db: &Database, builder: &BuilderModel, request: Bui
     let kind = kind::infer_kind(&request.description);
     let messages = vec![
         Message::system(prompt::build_system_prompt(&builder.choice, &request.description)),
-        Message::user(prompt::build_request(
+        Message::user(prompt::with_build_reply_format(prompt::build_request(
             &request.description,
             kind,
             None,
             crate::agent_builder::language::detect(&request.description),
-        )),
+        ))),
     ];
     let agents = super::callable_agents(db, None)?;
     let trusted_hosts = TrustedHosts::none();

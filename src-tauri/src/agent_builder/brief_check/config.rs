@@ -52,6 +52,12 @@ pub(crate) struct BriefCheckConfig {
     pub judge_model: String,
     pub run_model: String,
     pub run_model_drop_params: Vec<String>,
+    /// The note a model step with a structured answer gets on the cheap model (`{schema}` is its schema), and the
+    /// output it may write: the router sends no `response_format` to a named model, so only the prompt asks for JSON.
+    #[serde(default)]
+    pub run_model_json_note: String,
+    #[serde(default)]
+    pub run_model_max_tokens: u64,
     pub cheap_model_failures: Vec<String>,
     pub agent_model_run_estimate_idr: u64,
     pub max_items: usize,
@@ -86,6 +92,8 @@ impl Default for BriefCheckConfig {
             judge_model: String::new(),
             run_model: String::new(),
             run_model_drop_params: Vec::new(),
+            run_model_json_note: String::new(),
+            run_model_max_tokens: 0,
             cheap_model_failures: Vec::new(),
             agent_model_run_estimate_idr: 0,
             max_items: 0,

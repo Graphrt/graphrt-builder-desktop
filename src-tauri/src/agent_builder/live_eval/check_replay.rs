@@ -45,6 +45,9 @@ struct FixtureCredit {
     language: Language,
     /// The cheap model answers no JSON (round 32's p2), the agent's own model answers as the fixture does.
     cheap_breaks: bool,
+    /// The cheap model answers JSON only when the step's prompt asks for it (round 33's Haiku, as far as the router's
+    /// request shows: no `response_format` reaches it).
+    cheap_needs_asking: bool,
 }
 
 const LONG_TEXT: &str = "In October 2026 the CRM channels reached customers in every market of the report, and each \
@@ -110,7 +113,7 @@ fn lengthened(text: &str) -> String {
 }
 
 #[derive(Debug)]
-struct LongerFixture(FixtureModel, bool);
+struct LongerFixture(FixtureModel, bool, bool);
 
 impl graphrt_llm::ChatModel for LongerFixture {
     fn chat(
@@ -118,7 +121,9 @@ impl graphrt_llm::ChatModel for LongerFixture {
         request: graphrt_llm::ChatRequest,
     ) -> futures::future::BoxFuture<'_, Result<graphrt_llm::ChatStream, graphrt_llm::LlmError>> {
         use futures::StreamExt;
-        let breaks = self.1 && request.model == brief_check::config::config().run_model;
+        let cheap = request.model == brief_check::config::config().run_model;
+        let asked = request.messages.iter().any(|message| message.text().contains("Answer with one JSON object"));
+        let breaks = cheap && (self.1 || (self.2 && !asked));
         Box::pin(async move {
             if breaks {
                 let deltas = MockModel::text("I could not fit the whole answer: here are the first countries");
@@ -138,8 +143,10 @@ impl graphrt_llm::ChatModel for LongerFixture {
 
 impl ModelRegistrySource for FixtureCredit {
     fn build_registry(&self, _credentials: &CredentialStore, _db: &Database) -> AppResult<graphrt_llm::ModelRegistry> {
-        Ok(graphrt_llm::ModelRegistry::new()
-            .with("graphrt", Arc::new(LongerFixture(FixtureModel::new(self.language), self.cheap_breaks))))
+        Ok(graphrt_llm::ModelRegistry::new().with(
+            "graphrt",
+            Arc::new(LongerFixture(FixtureModel::new(self.language), self.cheap_breaks, self.cheap_needs_asking)),
+        ))
     }
 }
 
@@ -154,8 +161,12 @@ struct Case {
     passed: &'static [&'static str],
     /// What must not be in a fix request: what waits for the person's answer to the app's question.
     not_sent: &'static [&'static str],
+    /// What the check's note must not say.
+    not_said: &'static [&'static str],
     /// The cheap model fails the narrative (round 32's p2), and whether the run may be tried with the agent's model.
     cheap_breaks: bool,
+    /// The cheap model answers JSON only when asked for it in the prompt.
+    cheap_needs_asking: bool,
     agent_model_retry: bool,
     /// How many fix requests the check may send.
     max_fixes: usize,
@@ -212,7 +223,8 @@ async fn replay(case: &Case, data: &std::path::Path) -> (BriefCheckResult, Vec<S
             Duration::from_secs(config.install_seconds),
         ))
     };
-    let models = FixtureCredit { language, cheap_breaks: case.cheap_breaks };
+    let models =
+        FixtureCredit { language, cheap_breaks: case.cheap_breaks, cheap_needs_asking: case.cheap_needs_asking };
     let env = run::RunEnv {
         cheap_model_failures: &config.cheap_model_failures,
         agent_model_retry: case.agent_model_retry,
@@ -280,7 +292,9 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             ],
             passed: &["✓ Agent berjalan dengan file contoh tanpa error", "✓ Hasil agent tidak memuat kata instruksi"],
             not_sent: &["still show last period's figures"],
+            not_said: &[],
             cheap_breaks: false,
+            cheap_needs_asking: false,
             agent_model_retry: true,
             max_fixes: 1,
         },
@@ -296,7 +310,9 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
                 "✓ Tiap slide punya teks sendiri",
             ],
             not_sent: &["still show last period's figures"],
+            not_said: &[],
             cheap_breaks: false,
+            cheap_needs_asking: false,
             agent_model_retry: true,
             max_fixes: 1,
         },
@@ -308,7 +324,9 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             caught: &["raw data of a step (JSON) on slide 18", "(slides 4, 7, 10, 13, 16 wait for your answer)"],
             passed: &["✓ The agent runs on the example files without an error", "✓ Each slide has its own text"],
             not_sent: &["still show last period's figures"],
+            not_said: &[],
             cheap_breaks: false,
+            cheap_needs_asking: false,
             agent_model_retry: true,
             max_fixes: 1,
         },
@@ -320,7 +338,9 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             caught: &["(slides 4, 7, 10, 13, 16 wait for your answer)"],
             passed: &["✓ The agent runs on the example files without an error", "✓ What the agent makes holds no"],
             not_sent: &["still show last period's figures"],
+            not_said: &[],
             cheap_breaks: false,
+            cheap_needs_asking: false,
             agent_model_retry: true,
             max_fixes: 1,
         },
@@ -335,7 +355,9 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
                 "✓ Everything the result names (its campaigns) belongs to the one brand",
             ],
             not_sent: &["still show last period's figures"],
+            not_said: &[],
             cheap_breaks: false,
+            cheap_needs_asking: false,
             agent_model_retry: true,
             max_fixes: 1,
         },
@@ -347,7 +369,9 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             caught: &["(slides 4, 7, 10, 13, 16 wait for your answer)", "The cheap model could not answer a step"],
             passed: &["✓ The agent runs on the example files without an error"],
             not_sent: &["still show last period's figures"],
+            not_said: &[],
             cheap_breaks: true,
+            cheap_needs_asking: false,
             agent_model_retry: true,
             max_fixes: 1,
         },
@@ -361,7 +385,9 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             ],
             passed: &[],
             not_sent: &["still show last period's figures"],
+            not_said: &[],
             cheap_breaks: true,
+            cheap_needs_asking: false,
             agent_model_retry: false,
             max_fixes: 0,
         },
@@ -373,7 +399,23 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             caught: &["(slides 4, 7, 10, 13, 16 wait for your answer)"],
             passed: &["✓ The agent runs on the example files without an error"],
             not_sent: &["still show last period's figures"],
+            not_said: &[],
             cheap_breaks: false,
+            cheap_needs_asking: false,
+            agent_model_retry: true,
+            max_fixes: 1,
+        },
+        Case {
+            name: "round 33 p2, the cheap model answers JSON only when the step asks for it",
+            request: P2_REQUEST,
+            flow: include_str!("../brief_check/fixtures/round33-p2-flow-t1.yaml"),
+            checklist: include_str!("../brief_check/fixtures/round33-p2-checklist-reply.json"),
+            caught: &["(slides 4, 7, 10, 13, 16 wait for your answer)"],
+            passed: &["✓ The agent runs on the example files without an error"],
+            not_sent: &["still show last period's figures"],
+            not_said: &["The cheap model could not answer a step", "could not be tried on the example files"],
+            cheap_breaks: false,
+            cheap_needs_asking: true,
             agent_model_retry: true,
             max_fixes: 1,
         },
@@ -400,6 +442,11 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
         for line in case.passed {
             if !result.summary.contains(line) {
                 failures.push(format!("{}: `{line}` did not pass", case.name));
+            }
+        }
+        for line in case.not_said {
+            if result.summary.contains(line) {
+                failures.push(format!("{}: the note says `{line}`", case.name));
             }
         }
         for line in case.not_sent {

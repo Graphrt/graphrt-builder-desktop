@@ -163,7 +163,22 @@ sentences that answer it, or ask what they meant, in their language.";
 /// `description` is the job; `plugin_guide` is the plugin section for it (see
 /// `plugins::plugin_prompt`, empty for none).
 pub(super) fn build_system_prompt(model: &ModelChoice, description: &str) -> String {
-    system_prompt(model, BUILD_REPLY_FORMAT, description)
+    system_prompt(model, description)
+}
+
+/// `request` (the user message of a new agent) ending with the reply format of a new agent.
+///
+/// The reply format is the one part a new agent and a change word differently. It used to be in the system prompt,
+/// and round 33's change after the build (the first fix of the check) could not read the provider's prompt cache the
+/// build wrote: the prompts differed from character 66,227 of 97,817 on. In the user message, the system prompt is the
+/// same text for both.
+pub(super) fn with_build_reply_format(request: String) -> String {
+    format!("{}\n\n# Reply format\n{BUILD_REPLY_FORMAT}", request.trim_end())
+}
+
+/// `request` (the user message of a change) ending with the reply format of a change ([`with_build_reply_format`]).
+pub(super) fn with_revision_reply_format(request: String) -> String {
+    format!("{}\n\n# Reply format\n{REVISION_REPLY_FORMAT}", request.trim_end())
 }
 
 /// System prompt for revising an existing agent; `trusted_hosts` are the agent's trusted lookup hosts.
@@ -172,7 +187,7 @@ pub(super) fn build_system_prompt(model: &ModelChoice, description: &str) -> Str
 /// names count as job words. `plugin_guide` is the plugin section (see `plugins::plugin_prompt`).
 pub(super) fn revision_system_prompt(model: &ModelChoice, job: &str, flow_yaml: &str) -> String {
     let job = format!("{job} {}", plugin_names_in(flow_yaml).join(" "));
-    system_prompt(model, REVISION_REPLY_FORMAT, &job)
+    system_prompt(model, &job)
 }
 
 /// What is true of this request only (the plugins the search found, the secrets saved, the hosts trusted, the MCP
@@ -185,12 +200,15 @@ pub(super) fn request_context(
     trusted_hosts: &TrustedHosts,
     plugin_guide: &str,
 ) -> String {
-    let context = append_plugin_guide(String::new(), plugin_guide);
-    let context = append_mcp_guide(context);
+    // What stays the same over the turns of one agent comes first and the plugins the search found for this message
+    // last, so that consecutive requests share the longest start (what a provider's prompt cache can hold once the
+    // client marks it; round 33's requests shared 1,000 to 3,000 characters because the plugin list came first).
+    let context = append_mcp_guide(String::new());
     let context = append_saved_secrets_guide(context, saved_secret_names);
     let context = append_trusted_hosts_guide(context, trusted_hosts);
-    let context = append_reading_query_guide(context, plugin_guide);
     let context = append_internal_recipients_guide(context, &flow::internal_recipients::current());
+    let context = append_plugin_guide(context, plugin_guide);
+    let context = append_reading_query_guide(context, plugin_guide);
     format!("# About this request\n{}", context.trim())
 }
 
@@ -210,7 +228,7 @@ pub(super) fn plugin_names_in(flow_yaml: &str) -> Vec<String> {
     names
 }
 
-fn system_prompt(model: &ModelChoice, reply_format: &str, job: &str) -> String {
+fn system_prompt(model: &ModelChoice, job: &str) -> String {
     let rules = SHARED_RULES.replace("{provider}", provider_name(model.provider)).replace("{model}", &model.name);
     let rules = append_domain_guides(rules);
     let is_report = super::report_job::is_report_job(job) && super::report_job::report_pattern_available();
@@ -246,8 +264,10 @@ fn system_prompt(model: &ModelChoice, reply_format: &str, job: &str) -> String {
     } else {
         String::new()
     };
+    // No reply format: it is the end of the user message ([`with_build_reply_format`]), so a new agent and a change
+    // have the same system prompt and a change reads the provider's prompt cache the build wrote.
     format!(
-        "{ROLE}\n\n# Rules\n{rules}\n\n# Reply format\n{reply_format}\n\n# Workflow format\n{guide}\n\n\
+        "{ROLE}\n\n# Rules\n{rules}\n\n# Workflow format\n{guide}\n\n\
          # Example: answer one question\n```yaml\n{simple_answer}\n```\n\n\
          # Example: find businesses and message each one after approval\n```yaml\n{approval_loop}\n```\n\
          {report_example}{sources_example}",
@@ -587,5 +607,31 @@ mod tests {
         let summary = crate::flow::summarize_flow(&example).unwrap();
         let approvals = summary.steps.iter().filter(|step| step.needs_approval).count();
         assert_eq!(approvals, 1, "only the question before each message is left");
+    }
+
+    /// Round 33: the system prompts of a new agent and of a change differed from character 66,227 of 97,817 on (the
+    /// reply format), so the first fix of the check could not read the cache the build wrote. They are the same text,
+    /// and the reply format ends the user message.
+    #[test]
+    fn a_build_and_a_change_have_the_same_system_prompt() {
+        let model = ModelChoice { provider: crate::credentials::ModelProvider::Graphrt, name: "graphrt-auto".into() };
+        let job = "A monthly report from the CRM workbook";
+        let build = build_system_prompt(&model, job);
+        let change = revision_system_prompt(&model, job, "version: \"1\"\ngraph:\n  nodes: []\n");
+        assert_eq!(build, change);
+        assert!(!build.contains("# Reply format"));
+        let request = with_build_reply_format("Build it".into());
+        assert!(request.starts_with("Build it\n\n# Reply format\nReply in exactly this format"), "{request}");
+        assert!(with_revision_reply_format("Change it".into()).contains("Start with one or two short sentences"));
+    }
+
+    /// The lines that stay over the turns of one agent come before the plugins the search found for this message.
+    #[test]
+    fn the_request_context_starts_with_what_stays_and_ends_with_the_plugins() {
+        let context =
+            request_context(&["SLACK_TOKEN".into()], &TrustedHosts::none(), "Plugin `slack`: `slack.post_message`");
+        let hosts = context.find("trusts no hosts").unwrap();
+        let plugins = context.find("Plugin `slack`").unwrap();
+        assert!(hosts < plugins, "{context}");
     }
 }

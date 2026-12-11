@@ -20,6 +20,17 @@ run_model: claude-haiku-5-5
 # Parameters of a model step the cheap model refuses, taken out when the step moves to it (round 32: the router
 # answered "`temperature` is deprecated for this model").
 run_model_drop_params: [temperature, top_p, top_k, frequency_penalty, presence_penalty, seed]
+# A model step with a structured answer, on the cheap model. The router sends `response_format` to no named model (it
+# only checks the answer of `graphrt-auto`, which moves up a tier when it is not JSON), and the step's own prompt
+# rarely asks for JSON: round 33's Haiku answered the narrative `write` without a JSON value three times, and each run
+# was tried again with the agent's model (about Rp 13,500 of p2's Rp 63,302). The step gets this note at the end of
+# its last message (`{schema}` is the step's schema) and room for its answer, in tokens (never lowered).
+run_model_json_note: |-
+  ANSWER FORMAT
+  Answer with one JSON object and nothing else: no sentence before or after it and no code fence. It follows this
+  JSON schema, with every required field:
+  {schema}
+run_model_max_tokens: 12000
 # Errors of a model step that are the cheap model's answer, not the workflow (round 32's p2: Haiku gave no JSON for a
 # narrative of 459 rows). Such a run is tried once with the agent's own model when the build can pay
 # `agent_model_run_estimate_idr` without asking; otherwise the agent is checked from its steps. Never a fix.

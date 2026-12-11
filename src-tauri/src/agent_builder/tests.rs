@@ -2033,3 +2033,26 @@ async fn a_figures_job_is_built_with_facts_and_cited_figures_and_the_draft_is_ac
 }
 
 const FIGURES_WITH_SOURCES: &str = include_str!("../../fixtures/flows/figures_with_sources.yaml");
+
+/// Round 33: the three repairs of a new agent's first draft wrote the whole document again (5,600 to 6,500 tokens each).
+/// Once there is a draft, a repair is offered to send only the steps it mends, and such a patch is put into that draft.
+#[tokio::test]
+async fn a_repair_of_a_new_agent_may_send_only_the_steps_it_mends() {
+    let db = test_database();
+    let cli_draft = SIMPLE_ANSWER.replace(
+        "      model:\n        provider: openai\n        name: gpt-4o-mini\n",
+        "      vision: { enabled: true }\n      model:\n        provider: claude-code-cli\n        name: default\n",
+    );
+    let patch = "I took the picture reading out.\n```yaml\nreplace_steps:\n  - id: answer_question\n    type: llm\n    title: Answer the question\n    model:\n      provider: claude-code-cli\n      name: default\n    prompt_template:\n      - { role: system, text: \"You answer clearly in at most three sentences.\" }\n      - { role: user, text: \"{{#start.question#}}\" }\n```";
+    let (mock, mut builder) = mock_builder(&[fenced_reply("Quick answers", &cli_draft), patch.to_owned()]);
+    builder.available_providers = vec!["openai".into(), "claude-code-cli".into()];
+    builder.choice = ModelChoice { provider: ModelProvider::ClaudeCodeCli, name: "default".into() };
+
+    let agent = build_agent_with_model(&db, &builder, request("Answer a question", None), &|_| {}).await.unwrap();
+
+    let repair_text = mock.requests()[1].messages[3].text();
+    assert!(repair_text.contains("You may answer with only the steps you change"), "{repair_text}");
+    assert_eq!(mock.requests().len(), 2, "the patch is the fix: no more rounds");
+    assert!(!agent.flow_yaml.contains("vision"), "{}", agent.flow_yaml);
+    assert!(agent.flow_yaml.contains("id: reply"), "the steps the patch does not name stay: {}", agent.flow_yaml);
+}
