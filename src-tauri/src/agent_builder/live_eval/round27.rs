@@ -835,7 +835,7 @@ async fn a_market_with_no_campaign_is_sent_back_and_the_join_with_the_transactio
             node["tables"]["tx"] = serde_json::json!({ "path": "uploads/{{#start.transactions#}}", "keep_columns": ["campaign", "Country", "ordertime", "DF", "brand"] });
             node["params"] = serde_json::json!({ "month": "{{#start.month#}}", "brands": "{{#start.brands#}}" });
             node["queries"][0]["sql"] = serde_json::json!(
-                "SELECT upper(m.market) AS code, c.\"Campaign\" AS name, c.\"Type\" AS topic, TRY_CAST(c.\"Total TRX\" AS DOUBLE) AS converted FROM camps c JOIN (SELECT campaign, any_value(\"Country\") AS market FROM tx WHERE strftime(TRY_CAST(ordertime AS DATE), '%Y-%m') = $month AND list_contains(string_split(replace($brands, ' ', ''), ','), DF) AND brand = 'Aurora Run' GROUP BY campaign) m ON m.campaign = c.\"Campaign\" WHERE TRY_CAST(c.\"Total TRX\" AS DOUBLE) IS NOT NULL"
+                "SELECT coalesce(nullif(upper(regexp_extract(lower(c.\"Campaign\"), '(?:^|[^a-z])(id|ph|my|sg|vn)(?:[^a-z]|$)', 1)), ''), upper(m.market)) AS code, c.\"Campaign\" AS name, c.\"Type\" AS topic, TRY_CAST(c.\"Total TRX\" AS DOUBLE) AS converted FROM camps c LEFT JOIN (SELECT campaign, any_value(\"Country\") AS market FROM tx WHERE strftime(TRY_CAST(ordertime AS DATE), '%Y-%m') = $month AND list_contains(string_split(replace($brands, ' ', ''), ','), DF) AND brand = 'Aurora Run' GROUP BY campaign) m ON m.campaign = c.\"Campaign\" WHERE TRY_CAST(c.\"Total TRX\" AS DOUBLE) IS NOT NULL"
             );
         }
     }
