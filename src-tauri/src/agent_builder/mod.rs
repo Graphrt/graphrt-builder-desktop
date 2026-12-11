@@ -1272,6 +1272,14 @@ async fn revise_in_its_mode(
                                 &agent.flow_yaml,
                                 files.as_ref().map(|files| files.files.as_slice()).unwrap_or_default(),
                             ),
+                            // A change that answers the campaign question is told to write the step that fills
+                            // those slides (item 374's round 2: the ranking went into another query, the slides kept
+                            // September's campaigns).
+                            deck_campaigns::answer_note(
+                                &agent.flow_yaml,
+                                files.as_ref().map(|files| files.files.as_slice()).unwrap_or_default(),
+                                instruction,
+                            ),
                             // The columns of a sheet the change names that the cut structure note leaves out
                             // (item 374: a guessed `Campaign` column cost a repair round).
                             files
@@ -2233,9 +2241,20 @@ async fn explained_failure(
         Message::system(prompt::FAILURE_EXPLANATION_ROLE),
         Message::user(prompt::failure_explanation_request(request, &problem, language, attached)),
     ];
-    let request =
-        ChatRequest::new(builder.choice.name.clone(), messages).with_max_tokens(MAX_FAILURE_EXPLANATION_TOKENS);
-    let answer = match builder.model.chat(request).await {
+    // The model of the mode the build runs in, not the router's pick: item 374's round 2 asked `graphrt-auto` for these
+    // three sentences in an economy build and the router served Opus. A mode that names no model gets the tier of
+    // the repairs.
+    let named = build_modes::named_model(BuildStage::Drafting, &builder.choice);
+    let pinned =
+        if named.is_some() { None } else { reply_limits::pinned_tier(BuildStage::Repairing, false, &builder.choice) };
+    let request = ChatRequest::new(named.unwrap_or_else(|| builder.choice.name.clone()), messages)
+        .with_max_tokens(MAX_FAILURE_EXPLANATION_TOKENS);
+    let call = builder.model.chat(request);
+    let started = match pinned {
+        Some(tier) => crate::graphrt_credit::with_pinned_tier(tier, call).await,
+        None => call.await,
+    };
+    let answer = match started {
         Ok(stream) => graphrt_llm::collect(stream, |_| {}).await,
         Err(error) => Err(error),
     };

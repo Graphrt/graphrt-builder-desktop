@@ -1,0 +1,226 @@
+version: "1"
+name: monthly-crm-channel-report
+description: Generates a monthly CRM performance report across channels and countries, updating the presentation deck.
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: month, type: text-input, required: true, label: "Report month (YYYY-MM, e.g. 2026-10)" }
+        - { variable: detail_file, type: file, required: true, label: "Template detail report (Excel)" }
+        - { variable: segment_campaign_file, type: file, required: true, label: "Monthly segment & campaign report (Excel)" }
+        - { variable: transactions_file, type: file, required: true, label: "Raw transactions (CSV)" }
+        - { variable: sku_file, type: file, required: true, label: "SKU data (Parquet)" }
+        - { variable: last_deck, type: file, required: true, label: "Last month's presentation deck (PowerPoint)" }
+
+    - id: read_summary
+      type: excel-csv.extract_blocks
+      title: Read the CRM summary tab
+      input: "uploads/{{#start.detail_file#}}"
+      sheet: "summary not welcom"
+      name_from: first_value
+      digest: true
+
+    - id: read_new_vs_existing
+      type: excel-csv.extract_blocks
+      title: Read the New vs Existing tab
+      input: "uploads/{{#start.detail_file#}}"
+      sheet: "New Vs Existing"
+      name_from: first_value
+      digest: true
+
+    - id: read_uplift
+      type: excel-csv.extract_blocks
+      title: Read the Uplift tab
+      input: "uploads/{{#start.detail_file#}}"
+      sheet: "Uplift"
+      name_from: first_value
+      digest: true
+
+    - id: read_segment_collab
+      type: excel-csv.read
+      title: Read segment summary sheet
+      input: "uploads/{{#start.segment_campaign_file#}}"
+      sheet: "Segment Summary Collab"
+      header_row: 1
+      max_rows: 1000
+
+    - id: read_uplift_summary
+      type: excel-csv.read
+      title: Read uplift summary sheet
+      input: "uploads/{{#start.segment_campaign_file#}}"
+      sheet: "Uplift Summary"
+      header_row: 1
+      max_rows: 500
+
+    - id: calculate_metrics
+      type: duckdb.query
+      title: Compute CRM metrics by country and channel
+      tables:
+        transactions:
+          path: "uploads/{{#start.transactions_file#}}"
+          hash_columns: [customer_email, customer_firstname, customer_lastname, telephone, email, increment_id, increment_id_1, coupon_rule_name]
+        sku_data:
+          path: "uploads/{{#start.sku_file#}}"
+          hash_columns: [customer_email, customer_firstname, customer_lastname, telephone, email, increment_id, increment_id_1]
+        segments:
+          rows: "{{#read_segment_collab.data.rows#}}"
+      params:
+        month: "{{#start.month#}}"
+      queries:
+        - name: tx_filtered
+          sql: >-
+            SELECT Country, GMV, QTY, CRM, Email_delivered, Email_open, WA_camp_delivered, WA_camp_read, campaign
+            FROM transactions
+            WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+        - name: country_totals
+          sql: >-
+            SELECT
+              Country AS country,
+              round(sum(GMV), 2) AS total_gmv,
+              count(*) AS total_orders,
+              round(sum(CASE WHEN CRM = true THEN GMV ELSE 0 END), 2) AS crm_gmv,
+              count(CASE WHEN CRM = true THEN 1 END) AS crm_orders,
+              round(sum(CASE WHEN Email_delivered = true THEN GMV ELSE 0 END), 2) AS email_gmv,
+              round(sum(CASE WHEN WA_camp_delivered = true THEN GMV ELSE 0 END), 2) AS wa_gmv
+            FROM tx_filtered
+            WHERE Country IS NOT NULL
+            GROUP BY Country
+      sql: >-
+        SELECT {
+          'month': $month,
+          'countries': coalesce(list(c ORDER BY c.crm_gmv DESC), []),
+          'total_crm_gmv': round(sum(c.crm_gmv), 2),
+          'total_crm_orders': sum(c.crm_orders)
+        } AS facts
+        FROM country_totals c
+
+    - id: check_blocks_pii
+      type: text-check
+      title: Check extracted summary for personal data
+      text: [read_summary, data]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: check_query_pii
+      type: text-check
+      title: Check query results for personal data
+      text: [calculate_metrics, data, value]
+      forbid:
+        - { detect: email }
+        - { detect: phone }
+      on_fail: error
+
+    - id: qc_rules
+      type: rule-check
+      title: Validate report figures
+      values:
+        facts: [calculate_metrics, data, value]
+      rules:
+        - id: no_countries
+          when: facts.countries | length == 0
+          severity: error
+          message: "No transaction records found for {{ facts.month }}. Verify that transactions.csv contains orders for this month."
+        - id: zero_crm_sales
+          when: facts.total_crm_gmv == 0
+          severity: warning
+          message: "Total CRM GMV is 0 for {{ facts.month }}. Verify that the CRM flag is marked on transactions."
+      on_fail: output
+
+    - id: write_narrative
+      type: llm
+      title: Write the monthly country narratives
+      model:
+        provider: graphrt
+        name: graphrt-auto
+      prompt_template:
+        - role: system
+          text: >-
+            You are a CRM analytics expert preparing a monthly executive review.
+            Write a clear narrative covering CRM performance for each country market.
+            Cover every country present in the facts list in order, none left out.
+            Quote key metrics directly from the facts (CRM GMV, total GMV, orders, Email and WA contribution).
+            Write short plain sentences. Never use semicolons, arrow characters, or negative decline phrasing like 'by -5%'.
+            End each country's entry with one concrete recommendation for next month.
+        - role: user
+          text: >-
+            Month: {{#start.month#}}
+
+            CRM Summary Blocks:
+            {{#read_summary.data.digest#}}
+
+            Uplift Blocks:
+            {{#read_uplift.data.digest#}}
+
+            Transaction Facts:
+            {{#calculate_metrics.data.value#}}
+
+            Storefronts to cover: {{#read_summary.data.names#}}
+      structured_output_enabled: true
+      structured_output:
+        schema:
+          type: object
+          properties:
+            summary: { type: string }
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  title: { type: string }
+                  status: { type: string }
+                required: [title, status]
+          required: [summary, items]
+      grounding:
+        facts:
+          - [read_summary, data, facts]
+          - [read_uplift, data, facts]
+          - [calculate_metrics, data, value]
+        check: numbers
+        numbers: { tolerance: rounding, ratios_as_percent: true }
+        attribution:
+          entities:
+            - { from: [calculate_metrics, data, value, countries], label: country }
+        on_fail: output
+      revise:
+        max_rounds: 2
+        checks:
+          forbid:
+            - { text: ";", message: "Replace semicolon with a period." }
+            - { pattern: 'by -\d', message: "Write 'declined by X%', not 'by -X%'." }
+
+    - id: fill_deck
+      type: pptx-template.fill
+      title: Fill the monthly presentation deck
+      template: "uploads/{{#start.last_deck#}}"
+      values:
+        Month: "{{#start.month#}}"
+        Title: "Aurora Run MBR - {{#start.month#}}"
+      output_name: "aurora-mbr-{{#start.month#}}.pptx"
+
+    - id: end
+      type: end
+      outputs:
+        - { variable: summary, value_selector: [write_narrative, structured_output, summary] }
+        - { variable: items, value_selector: [write_narrative, structured_output, items] }
+        - { variable: deck, value_selector: [fill_deck, data, deck] }
+        - { variable: deck_flags, value_selector: [fill_deck, data, flags] }
+        - { variable: qc_flags, value_selector: [qc_rules, flags] }
+        - { variable: unsupported_numbers, value_selector: [write_narrative, unsupported] }
+
+  edges:
+    - { source: start, target: read_summary }
+    - { source: start, target: read_new_vs_existing }
+    - { source: start, target: read_uplift }
+    - { source: start, target: read_segment_collab }
+    - { source: start, target: read_uplift_summary }
+    - { source: start, target: calculate_metrics }
+    - { source: read_summary, target: check_blocks_pii }
+    - { source: calculate_metrics, target: check_query_pii }
+    - { source: check_query_pii, target: qc_rules }
+    - { source: qc_rules, target: write_narrative }
+    - { source: check_blocks_pii, target: write_narrative }
+    - { source: write_narrative, target: fill_deck }
+    - { source: fill_deck, target: end }

@@ -34,6 +34,10 @@ modes:
     draft: gemini-3.8-flash
     repair: gemini-3.5-flash-lite
     change: gemini-3.5-flash-lite
+    # Item 374's round 2: the first economy build sent eight repair rounds to Flash-Lite, each patch breaking what the
+    # last one had right, and ended with no agent. After three rounds in one build or change, the rest go to 3.8 Flash.
+    repair_after: 3
+    repair_then: gemini-3.8-flash
     estimate_idr:
       with_example_files: [7000, 26000]
       without_example_files: [2000, 6000]

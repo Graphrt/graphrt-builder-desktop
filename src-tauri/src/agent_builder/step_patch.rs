@@ -92,6 +92,11 @@ fn id_of(node: &Json) -> Option<&str> {
     node.get("id").and_then(Json::as_str)
 }
 
+/// The ids of `nodes`, for a sentence to the model.
+fn step_ids(nodes: &[Json]) -> String {
+    nodes.iter().filter_map(id_of).map(|id| format!("`{id}`")).collect::<Vec<_>>().join(", ")
+}
+
 fn edge_key(edge: &Json) -> Option<(String, String)> {
     Some((edge.get("source")?.as_str()?.to_owned(), edge.get("target")?.as_str()?.to_owned()))
 }
@@ -131,7 +136,8 @@ pub(super) fn patch_again_request(error: &str) -> String {
 /// Applies `patch` to the workflow document `base`.
 ///
 /// # Errors
-/// A sentence for the model when a step to replace or remove is not in the document or a step has no `id`.
+/// A sentence for the model when a step to replace is not in the document and is not a whole step, or a step has no
+/// `id`.
 fn apply(base: &str, patch: &Map<String, Json>) -> Result<String, String> {
     let mut document: Json =
         serde_saphyr::from_str(base).map_err(|error| format!("the document cannot be read ({error})"))?;
@@ -141,18 +147,32 @@ fn apply(base: &str, patch: &Map<String, Json>) -> Result<String, String> {
 
     for step in list(patch, "replace_steps")? {
         let id = id_of(step).ok_or("a step of `replace_steps` has no `id`")?;
-        let at = nodes
-            .iter()
-            .position(|node| id_of(node) == Some(id))
-            .ok_or_else(|| format!("`replace_steps` names step `{id}`, which is not in the document"))?;
-        nodes[at] = step.clone();
+        match nodes.iter().position(|node| id_of(node) == Some(id)) {
+            Some(at) => nodes[at] = step.clone(),
+            // A whole step under a new id is a step the model adds (item 374's round 2: Flash-Lite answered "add a
+            // `text-check`" with `replace_steps: [{id: check_uplift_pii, ...}]`, was told the step is not there, and
+            // lost a round each time, five times in one build): it is added, and the checks judge it like any step.
+            None if step.get("type").is_some() => {
+                log::info!("`replace_steps` names step `{id}`, which the document does not have: it is added");
+                nodes.push(step.clone());
+            }
+            None => {
+                return Err(format!(
+                    "`replace_steps` names step `{id}`, which is not in the document (its steps: {})",
+                    step_ids(&nodes)
+                ))
+            }
+        }
     }
     for id in list(patch, "remove_steps")? {
         let id = id.as_str().or_else(|| id_of(id)).ok_or("an item of `remove_steps` is not a step id")?;
         let before = nodes.len();
         nodes.retain(|node| id_of(node) != Some(id));
         if nodes.len() == before {
-            return Err(format!("`remove_steps` names step `{id}`, which is not in the document"));
+            // Already not there: what the model asked for holds (round 2 removed a check step another round had
+            // already taken out, and was sent back for it).
+            log::info!("`remove_steps` names step `{id}`, which the document does not have: nothing to remove");
+            continue;
         }
         // The edges of a step taken out go with it.
         edges.retain(|edge| edge_key(edge).is_none_or(|(source, target)| source != id && target != id));

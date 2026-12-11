@@ -258,6 +258,28 @@ pub(super) fn pending_slides(flow_yaml: &str, files: &[ExampleFileInfo]) -> Vec<
     slide_numbers(files)
 }
 
+/// The note of a change that answers the question about the campaign slides ([`question`]) of an agent that has no step
+/// `campaign_slides` yet: the step to write, so the app can fill the slides. `None` for any other change. Item 374's
+/// round 2: the economy agent's answer put the ranking by CTR into its query of figures, no step `campaign_slides` was
+/// written, and the deck kept September's campaigns.
+pub(super) fn answer_note(flow_yaml: &str, files: &[ExampleFileInfo], instruction: &str) -> Option<String> {
+    if has_step(flow_yaml) || slide_numbers(files).is_empty() {
+        return None;
+    }
+    let lowered = instruction.to_lowercase();
+    if !["campaign", "kampanye"].iter().any(|word| lowered.contains(word)) {
+        return None;
+    }
+    let numbers = slide_numbers(files).iter().take(6).map(usize::to_string).collect::<Vec<_>>().join(", ");
+    Some(format!(
+        "This change answers the question about the campaign slides ({numbers}). Add the `duckdb.query` step \
+         `{STEP_ID}` with the output `{STEP_ID}` as the reports guide shows it (one entry for each country: `code`, \
+         `best` and `worst`, each with `name`, `topic` and the slides' lines), ordered by the figure the person named \
+         and with the topic from the column they named. The app fills the slides from it; a ranking inside another \
+         step leaves them as last month's."
+    ))
+}
+
 /// The question about the best and the worst campaign, until the draft has the step that answers it; `None` when the
 /// deck has no such slides or the draft has the step.
 pub(super) fn question(flow_yaml: &str, files: &[ExampleFileInfo], language: Language) -> Option<String> {
