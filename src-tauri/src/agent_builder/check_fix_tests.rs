@@ -180,3 +180,79 @@ async fn the_fix_request_of_the_check_reaches_the_model() {
     let sent = format!("{:?}", mock.requests()[0].messages);
     assert!(sent.contains("config/markets.csv"), "the request reached the model");
 }
+
+const ROUND32_P1_FLOW: &str = include_str!("brief_check/fixtures/round32-p1-flow-t1.yaml");
+
+/// Round 32 (defect D): right after p1's build the deck's plugins were not installed, and the check could not run the
+/// agent at all. The run now says which plugins it lacked, the check installs those the trial run may install, and
+/// shows the steps of the others as what they would do.
+#[tokio::test]
+async fn the_check_installs_the_deck_plugins_and_previews_the_others() {
+    use crate::agent_builder::brief_check::{config, run};
+    let db = Database::open_in_memory().unwrap();
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Report CRM bulanan".into(),
+            kind: AgentKind::Task,
+            description: "Report CRM bulanan Aurora Run lima negara".into(),
+            flow_yaml: ROUND32_P1_FLOW.into(),
+        })
+        .unwrap();
+    let credentials = crate::credentials::CredentialStore::in_memory();
+    let asked: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>> = std::sync::Arc::default();
+    let recorded = asked.clone();
+    let install =
+        move |names: Vec<String>| -> futures::future::BoxFuture<'static, Result<(), dry_run::InstallFailure>> {
+            recorded.lock().unwrap().push(names);
+            Box::pin(async { Err(dry_run::InstallFailure::NoService) })
+        };
+    let installable = config::config().installable_plugins.clone();
+    let plugins = run::Plugins { installable: &installable, install: &install };
+    // An example file for each file input (their content is never read: the run stops before its first step).
+    let trusted = crate::flow::TrustedHosts::none();
+    let inputs =
+        test_run::rewrite::plan(ROUND32_P1_FLOW, test_run::rewrite::Mode::Real, &trusted, None).unwrap().file_inputs;
+    let folder = tempfile::tempdir().unwrap();
+    let examples: Vec<String> = inputs
+        .iter()
+        .map(|name| {
+            let path = folder.path().join(format!("{name}.xlsx"));
+            std::fs::write(&path, b"x").unwrap();
+            path.display().to_string()
+        })
+        .collect();
+    let outcome = run::on_examples(
+        &db,
+        &credentials,
+        &agent.id,
+        ROUND32_P1_FLOW,
+        &examples,
+        "claude-haiku-5-5",
+        language::Language::Indonesian,
+        &plugins,
+    )
+    .await;
+    assert!(outcome.not_run.is_some(), "nothing can run in a test without plugins: {outcome:?}");
+    let asked = asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1, "one install, of the plugins the trial may install: {asked:?}");
+    for plugin in ["pptx-template", "text-compare"] {
+        assert!(asked[0].contains(&plugin.to_owned()), "{plugin} is installed: {asked:?}");
+    }
+    assert!(!asked[0].contains(&"local-files".to_owned()), "local-files is not installed by the check: {asked:?}");
+
+    let (install, preview) = run::to_install_or_preview(
+        &["local-files".into(), "pptx-template".into(), "text-compare".into(), "duckdb".into()],
+        &installable,
+    );
+    assert_eq!(install, ["pptx-template", "text-compare", "duckdb"]);
+    assert_eq!(preview, ["local-files"]);
+
+    // The previewed plugin's step becomes a preview of what it would write; the deck step stays a real step.
+    let plan =
+        test_run::rewrite::plan_previewing(ROUND32_P1_FLOW, test_run::rewrite::Mode::Real, &trusted, None, &preview)
+            .unwrap();
+    let role = |kind: &str| plan.steps.iter().find(|step| step.kind == kind).map(|step| step.role);
+    assert_eq!(role("local-files.write_file"), Some(test_run::rewrite::Role::DryRun));
+    assert_eq!(role("pptx-template.fill"), Some(test_run::rewrite::Role::Real));
+    assert!(!plan.yaml.contains("local-files.write_file"), "the write is not run");
+}

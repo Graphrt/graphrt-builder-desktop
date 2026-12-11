@@ -386,6 +386,7 @@ fn a_real_run_does_not_ask_the_builder_to_fix_a_read_that_failed() {
         succeeded: Vec::new(),
         outputs: Default::default(),
         model_calls: 0,
+        missing_plugins: Vec::new(),
         tokens: Vec::new(),
         files: Vec::new(),
     };

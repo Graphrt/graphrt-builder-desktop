@@ -50,6 +50,8 @@ pub(in crate::agent_builder) struct Execution {
     pub outputs: IndexMap<String, Json>,
     /// Model calls that were really made (steps that report tokens).
     pub model_calls: u32,
+    /// The plugins the run needed and this computer does not have (the run did not start).
+    pub missing_plugins: Vec<String>,
     /// The tokens of those calls, one entry per step (for what the build spent).
     pub tokens: Vec<crate::agent_builder::build_spend::Tokens>,
     /// The files the run wrote to the agent's output folder (name, bytes), read before the work
@@ -87,6 +89,7 @@ impl Execution {
             succeeded: Vec::new(),
             outputs: IndexMap::new(),
             model_calls: 0,
+            missing_plugins: Vec::new(),
             tokens: Vec::new(),
             files: Vec::new(),
         }
@@ -197,7 +200,13 @@ async fn run(plan: &Plan, setup: &Setup<'_>) -> Execution {
         graphrt_core::tool::ToolRegistry::new(),
     ) {
         Ok(prepared) => prepared,
-        Err(error) => return Execution::not_run(not_run_reason(error)),
+        Err(error) => {
+            let missing = match &error {
+                crate::error::AppError::MissingPlugins(names) => names.clone(),
+                _ => Vec::new(),
+            };
+            return Execution { missing_plugins: missing, ..Execution::not_run(not_run_reason(error)) };
+        }
     };
     if let Err(error) = crate::engine::attach_chosen_files(&plan.yaml, &mut inputs) {
         return Execution::not_run(error.to_string());
