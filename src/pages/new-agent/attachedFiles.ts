@@ -12,11 +12,19 @@ export const exampleFileExtensions = ['xlsx', 'xlsm', 'xls', 'csv', 'tsv', 'parq
 /** Documents that can be background for the builder or knowledge for the agent (`agent_builder::file_roles`). */
 export const documentFileExtensions = ['pdf', 'docx', 'md', 'txt'] as const
 
-/** Types that can only be the result the person wants (`agent_builder::file_roles`). */
-export const expectedOnlyExtensions = ['json'] as const
+/** Text files that are background or knowledge too: a JSON sample, a web page, a config (`agent_builder::file_roles`). */
+export const textFileExtensions = ['json', 'html', 'htm', 'yaml', 'yml', 'xml'] as const
+
+/** Text files that are only background for the builder: a SQL schema is not something to look things up in. */
+export const backgroundOnlyExtensions = ['sql'] as const
 
 /** Everything the New agent page takes; each file then gets one of three roles. */
-export const attachableExtensions = [...exampleFileExtensions, ...documentFileExtensions, ...expectedOnlyExtensions] as const
+export const attachableExtensions = [
+  ...exampleFileExtensions,
+  ...documentFileExtensions,
+  ...textFileExtensions,
+  ...backgroundOnlyExtensions,
+] as const
 
 /** Most files one build takes in all (the backend limits each role as well). */
 export const maxAttachedFiles = 10
@@ -43,8 +51,12 @@ export function allowedRolesOf(path: string): FileRole[] {
   const extension = path.split('.').pop()?.toLowerCase() ?? ''
   const roles: FileRole[] = []
   if ((exampleFileExtensions as readonly string[]).includes(extension)) roles.push('example')
-  if (['pdf', 'docx', 'md', 'txt', 'pptx'].includes(extension)) roles.push('context')
-  if (['xlsx', 'csv', 'tsv', 'pptx', ...documentFileExtensions].includes(extension)) roles.push('knowledge')
+  if (['pptx', ...documentFileExtensions, ...textFileExtensions, ...backgroundOnlyExtensions].includes(extension)) {
+    roles.push('context')
+  }
+  if (['xlsx', 'csv', 'tsv', 'pptx', ...documentFileExtensions, ...textFileExtensions].includes(extension)) {
+    roles.push('knowledge')
+  }
   // The result of an example may be a table, a document, a deck or JSON (not the old Excel formats).
   if (['xlsx', 'csv', 'tsv', 'pptx', 'json', ...documentFileExtensions].includes(extension)) roles.push('expected')
   return roles

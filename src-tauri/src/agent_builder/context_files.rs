@@ -15,9 +15,9 @@ use crate::error::{AppError, AppResult};
 use crate::knowledge::sources::{extract_text, LoadedDocument};
 
 /// Most characters of one file the model reads.
-pub(super) const MAX_CHARS_PER_FILE: usize = 3_000;
+pub(super) const MAX_CHARS_PER_FILE: usize = 4_000;
 /// Most characters of the whole note.
-pub(super) const MAX_NOTE_CHARS: usize = 8_000;
+pub(super) const MAX_NOTE_CHARS: usize = 14_000;
 
 /// Heading of the note in the build request.
 const NOTE_HEADING: &str =
@@ -72,9 +72,15 @@ pub(super) async fn read_text(path: &str) -> AppResult<(String, String)> {
     let bytes = tokio::fs::read(&real_path)
         .await
         .map_err(|error| AppError::InvalidInput(format!("cannot read {name}: {error}")))?;
-    let text = extract_text(LoadedDocument { bytes, mime_type: None, file_name: name.clone() })
-        .await
-        .map_err(|error| AppError::InvalidInput(format!("cannot read the text of {name}: {error}")))?;
+    // A text file the extractor has no reader for (a SQL schema) is read as it is.
+    let text = if name.to_ascii_lowercase().ends_with(".sql") {
+        String::from_utf8(bytes)
+            .map_err(|_| AppError::InvalidInput(format!("cannot read the text of {name}: it is not UTF-8 text")))?
+    } else {
+        extract_text(LoadedDocument { bytes, mime_type: None, file_name: name.clone() })
+            .await
+            .map_err(|error| AppError::InvalidInput(format!("cannot read the text of {name}: {error}")))?
+    };
     Ok((name, text))
 }
 

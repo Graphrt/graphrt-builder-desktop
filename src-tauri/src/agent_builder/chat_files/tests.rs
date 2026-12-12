@@ -231,10 +231,10 @@ async fn a_picture_for_a_blind_model_stops_before_anything_is_sent() {
 
 #[tokio::test]
 async fn too_many_background_files_are_refused_with_the_limit() {
-    let files: Vec<TempFile> = (0..4).map(|index| TempFile::new(&format!("note {index}.txt"), b"Some text")).collect();
+    let files: Vec<TempFile> = (0..7).map(|index| TempFile::new(&format!("note {index}.txt"), b"Some text")).collect();
     let list: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
     let error = prepare(&paths(&list), "Make it shorter", &seeing()).await.unwrap_err().to_string();
-    assert!(error.contains("at most 3 files"), "{error}");
+    assert!(error.contains("at most 6 files"), "{error}");
 }
 
 #[test]

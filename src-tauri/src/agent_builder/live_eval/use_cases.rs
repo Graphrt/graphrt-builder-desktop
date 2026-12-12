@@ -97,7 +97,8 @@ fn every_file_a_case_names_is_made_by_the_script() {
 }
 
 /// The roles the app gives a file by its type (`file_roles.rs`): a table or deck is an example, a document is background or
-/// knowledge, and nothing else (`.json`, `.html`, `.sql`) has any role; at most three files are background.
+/// knowledge (the set keeps `.txt` copies of what was once refused: since item 378 a `.json`, `.html` or `.sql` is
+/// background too, and up to six files are).
 #[test]
 fn every_file_has_a_role_the_app_gives_its_type() {
     let extension = |name: &str| name.rsplit('.').next().unwrap_or_default().to_lowercase();
