@@ -86,6 +86,9 @@ pub(super) const DELIVERY: &str = "delivery";
 /// An email sent with an `http-request` and a mail API's address and key ([`super::delivery`]).
 pub(super) const HTTP_EMAIL: &str = "http_email";
 
+/// A request to write into a sheet and no step that writes to one ([`super::sheet_write`]).
+pub(super) const SHEET_WRITE: &str = "sheet_write";
+
 /// Each waivable check, the words its message always has, and what the person is told.
 const WAIVERS: &[(&str, &str)] = &[
     (TABLE_AS_COLUMN, "is read as a column, but"),
@@ -117,6 +120,7 @@ const WAIVERS: &[(&str, &str)] = &[
     (DATA_QC, "does not make them with the built-in steps"),
     (DELIVERY, "and no step of the document sends through"),
     (HTTP_EMAIL, "sends an email with an `http-request`"),
+    (SHEET_WRITE, "and no step of the document writes to one"),
 ];
 
 /// Whether a check is about what the numbers cover and not about a draft that breaks: it is sent back
@@ -137,6 +141,7 @@ pub(super) fn is_soft(key: &str) -> bool {
             | HANDMADE
             | DELIVERY
             | HTTP_EMAIL
+            | SHEET_WRITE
     )
 }
 
@@ -241,6 +246,10 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
         HTTP_EMAIL => (
             "email dikirim lewat permintaan web dengan alamat dan kunci layanan email yang harus Anda cari sendiri, bukan lewat plugin email (minta saya memakai Gmail, Outlook atau SMTP kalau mau)",
             "an email is sent with a web request and the address and key of a mail service you would have to find, not with an email plugin (ask me to use Gmail, Outlook or SMTP instead if you want)",
+        ),
+        SHEET_WRITE => (
+            "Anda minta hasil ditulis ke sheet atau Excel, tetapi belum ada langkah yang menulis ke sana, jadi sheet itu tidak terisi",
+            "you asked for the result to be written into a sheet or Excel file, but no step writes to one yet, so it stays empty",
         ),
         DATA_QC => (
             "cek kualitas data belum memakai langkah bawaan (duckdb dan rule-check), jadi hasilnya bisa berbeda tiap run",

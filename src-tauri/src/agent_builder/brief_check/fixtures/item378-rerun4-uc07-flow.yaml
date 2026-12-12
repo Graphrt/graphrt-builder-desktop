@@ -1,0 +1,376 @@
+version: "1"
+name: competitor-price-monitor
+description: >-
+  Monitors competitor prices for 5 products across 3 websites, checks changes
+  against a threshold in settings, and reports price changes to Slack and email.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: price_catalog
+      type: file
+      required: true
+      label: Price list and competitor URLs (CSV)
+    - variable: email_recipient
+      type: text-input
+      required: true
+      label: Email address to receive report
+  - id: read_settings
+    type: duckdb.query
+    title: Read settings
+    tables:
+      settings:
+        path: config/settings.csv
+    sql: "SELECT {'threshold': coalesce((SELECT CAST(value AS DOUBLE) FROM settings WHERE setting = 'price_change_threshold'), 5.0)} AS facts"
+  - id: check_settings_data
+    type: text-check
+    title: Check settings for personal data
+    text:
+    - read_settings
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: read_catalog
+    type: duckdb.query
+    title: Read product catalog and competitor URLs
+    tables:
+      catalog:
+        path: uploads/{{#start.price_catalog#}}
+    sql: |-
+      SELECT
+        "Produk Kami" AS product_name,
+        "Harga Kami" AS our_price,
+        "URL TokoTekno" AS url_tokotekno,
+        "Harga TokoTekno minggu lalu" AS last_tokotekno,
+        "URL Gadget Barat" AS url_gadgetbarat,
+        "Harga Gadget Barat minggu lalu" AS last_gadgetbarat,
+        "URL ElektroMart" AS url_elektromart,
+        "Harga ElektroMart minggu lalu" AS last_elektromart
+      FROM catalog
+  - id: check_catalog
+    type: rule-check
+    title: Verify catalog data
+    values:
+      rows:
+      - read_catalog
+      - data
+      - rows
+    rules:
+    - id: empty_catalog
+      when: rows | length == 0
+      severity: error
+      message: The CSV file contains no product rows.
+    on_fail: error
+  - id: each_product
+    type: iteration
+    title: Process each product
+    iterator_selector:
+    - read_catalog
+    - data
+    - rows
+    output_selector:
+    - compare_prices
+    - structured_output
+    is_parallel: false
+  - id: each_product_start
+    type: iteration-start
+    parent: each_product
+  - id: approve_tokotekno
+    type: human-input
+    title: Approve fetching TokoTekno
+    parent: each_product
+    prompt: Fetch price page for TokoTekno ({{#each_product.item.url_tokotekno#}})?
+    actions:
+    - id: send
+      title: Fetch
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  - id: fetch_tokotekno
+    type: http-request
+    title: Fetch TokoTekno page
+    method: get
+    url: "{{#each_product.item.url_tokotekno#}}"
+    headers: "Accept: text/html"
+    timeout:
+      connect: 5
+      read: 30
+    parent: each_product
+  - id: approve_gadgetbarat
+    type: human-input
+    title: Approve fetching Gadget Barat
+    parent: each_product
+    prompt: Fetch price page for Gadget Barat ({{#each_product.item.url_gadgetbarat#}})?
+    actions:
+    - id: send
+      title: Fetch
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  - id: fetch_gadgetbarat
+    type: http-request
+    title: Fetch Gadget Barat page
+    method: get
+    url: "{{#each_product.item.url_gadgetbarat#}}"
+    headers: "Accept: text/html"
+    timeout:
+      connect: 5
+      read: 30
+    parent: each_product
+  - id: approve_elektromart
+    type: human-input
+    title: Approve fetching ElektroMart
+    parent: each_product
+    prompt: Fetch price page for ElektroMart ({{#each_product.item.url_elektromart#}})?
+    actions:
+    - id: send
+      title: Fetch
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  - id: fetch_elektromart
+    type: http-request
+    title: Fetch ElektroMart page
+    method: get
+    url: "{{#each_product.item.url_elektromart#}}"
+    headers: "Accept: text/html"
+    timeout:
+      connect: 5
+      read: 30
+    parent: each_product
+  - id: compare_prices
+    type: llm
+    title: Extract current prices and compare
+    parent: each_product
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    prompt_template:
+    - role: system
+      text: >-
+        You are a pricing analyst for an electronics store. Extract the current price
+        and stock status for the given product from each competitor page (TokoTekno,
+        Gadget Barat, ElektroMart). Prices may appear as text with currency symbols (e.g., 'Rp
+        1.299.000'), as plain numbers, or inside structured data; handle all of them
+        correctly by converting them to numbers. If a page cannot be read or a product is
+        missing, state this explicitly in the details; never guess a price or treat an
+        unreadable price as zero. Compare the current price with last week's price and our
+        price. Report only price changes of {{#read_settings.data.value.threshold#}}% or
+        more, or products that went out of stock or came back. Include old price, new
+        price, percent change, and how it compares with our price. Write everything in
+        English. Never include placeholders or instruction text.
+    - role: user
+      text: |-
+        Product: {{#each_product.item.product_name#}} Our Price: {{#each_product.item.our_price#}}
+        Competitor 1 (TokoTekno): Last week price: {{#each_product.item.last_tokotekno#}} Page content: {{#fetch_tokotekno.text#}}
+        Competitor 2 (Gadget Barat): Last week price: {{#each_product.item.last_gadgetbarat#}} Page content: {{#fetch_gadgetbarat.text#}}
+        Competitor 3 (ElektroMart): Last week price: {{#each_product.item.last_elektromart#}} Page content: {{#fetch_elektromart.text#}}
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          product_name:
+            type: string
+          our_price:
+            type: number
+          has_significant_change:
+            type: boolean
+          tokotekno_current:
+            type: number
+          tokotekno_last_week:
+            type: number
+          tokotekno_percent_change:
+            type: number
+          tokotekno_stock_status:
+            type: string
+          gadgetbarat_current:
+            type: number
+          gadgetbarat_last_week:
+            type: number
+          gadgetbarat_percent_change:
+            type: number
+          gadgetbarat_stock_status:
+            type: string
+          elektromart_current:
+            type: number
+          elektromart_last_week:
+            type: number
+          elektromart_percent_change:
+            type: number
+          elektromart_stock_status:
+            type: string
+          details:
+            type: string
+        required:
+        - product_name
+        - our_price
+        - has_significant_change
+        - details
+    revise:
+      max_rounds: 1
+  - id: count_results
+    type: code
+    title: Count changes and summarize
+    code_language: javascript
+    variables:
+    - variable: comparisons
+      value_selector:
+      - each_product
+      - output
+    code: |
+      function main({ comparisons }) {
+        const list = comparisons || [];
+        const significant = list.filter(item => item && item.has_significant_change);
+        const items = list.map(item => ({
+          name: item.product_name,
+          status: item.has_significant_change ? "changed" : "unchanged",
+          details: item.details
+        }));
+        return {
+          items: items,
+          products_checked: list.length,
+          prices_changed: significant.length,
+          has_changes: significant.length > 0,
+          summary: "Checked " + list.length + " products across 3 competitors. Found significant price or stock changes for " + significant.length + " products."
+        };
+      }
+    outputs:
+      items:
+        type: any
+      products_checked:
+        type: number
+      prices_changed:
+        type: number
+      has_changes:
+        type: boolean
+      summary:
+        type: string
+  - id: check_has_changes
+    type: if-else
+    title: Check if there is something to report
+    cases:
+    - case_id: report
+      logical_operator: and
+      conditions:
+      - variable_selector:
+        - count_results
+        - has_changes
+        comparison_operator: is
+        value: "true"
+  - id: approve_notifications
+    type: human-input
+    title: Approve notifications
+    prompt: >-
+      Significant price changes were found. Send the report to Slack (#pricing) and
+      email ({{#start.email_recipient#}})?
+    form:
+      fields:
+      - name: subject
+        label: Email Subject
+        type: text-input
+        required: false
+        default: Competitor Price Monitor Report
+      - name: message
+        label: Report Content
+        type: paragraph
+        required: false
+        default: "{{#count_results.summary#}}"
+    actions:
+    - id: send
+      title: Send Both
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  - id: post_slack
+    type: slack.api_request
+    title: Post price changes to Slack
+    path: /chat.postMessage
+    method: POST
+    body:
+      channel: "#pricing"
+      text: "{{#approve_notifications.message#}}"
+  - id: send_email_notification
+    type: email.send_email
+    title: Send price change report by email
+    to: "{{#start.email_recipient#}}"
+    subject: "{{#approve_notifications.subject#}}"
+    text: "{{#approve_notifications.message#}}"
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - count_results
+      - summary
+    - variable: items
+      value_selector:
+      - count_results
+      - items
+    - variable: products_checked
+      value_selector:
+      - count_results
+      - products_checked
+    - variable: prices_changed
+      value_selector:
+      - count_results
+      - prices_changed
+  edges:
+  - source: start
+    target: read_settings
+  - source: read_settings
+    target: check_settings_data
+  - source: check_settings_data
+    target: read_catalog
+  - source: read_catalog
+    target: check_catalog
+  - source: check_catalog
+    target: each_product
+  - source: each_product_start
+    target: approve_tokotekno
+  - source: approve_tokotekno
+    target: fetch_tokotekno
+    handle: send
+  - source: approve_gadgetbarat
+    target: fetch_gadgetbarat
+    handle: send
+  - source: approve_elektromart
+    target: fetch_elektromart
+    handle: send
+  - source: fetch_elektromart
+    target: compare_prices
+  - source: each_product
+    target: count_results
+  - source: count_results
+    target: check_has_changes
+  - source: check_has_changes
+    target: approve_notifications
+    handle: report
+  - source: check_has_changes
+    target: end
+    handle: "false"
+  - source: approve_notifications
+    target: post_slack
+    handle: send
+  - source: post_slack
+    target: send_email_notification
+  - source: send_email_notification
+    target: end
+  - source: approve_notifications
+    target: end
+    handle: skip
+  - source: each_product_start
+    target: approve_gadgetbarat
+  - source: each_product_start
+    target: approve_elektromart
+  - source: fetch_tokotekno
+    target: compare_prices
+  - source: fetch_gadgetbarat
+    target: compare_prices

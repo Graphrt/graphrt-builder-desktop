@@ -203,7 +203,10 @@ pub(super) async fn replay_with(case: &Case, paths: Vec<String>) -> (BriefCheckR
         let csv = markets::skeleton(&currency::market_values(&attached.files));
         crate::projects::built::save_markets(&db, &agent.id, &csv).unwrap();
     }
-    if let Some(csv) = super::super::settings_table::skeleton(case.flow) {
+    // The file the app makes for the document (the rows it reads, with the defaults it gives), else rows with no value.
+    if let Some(csv) = super::super::settings_table::completed(case.flow, None)
+        .or_else(|| super::super::settings_table::skeleton(case.flow))
+    {
         crate::projects::built::save_settings(&db, &agent.id, &csv).unwrap();
     }
     let language = language::detect(case.request);

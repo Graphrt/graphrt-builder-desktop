@@ -1497,3 +1497,83 @@ async fn a_run_that_made_nothing_fails_and_asks_the_judge_nothing() {
     assert!(result.summary.contains("the run ended without an error but made nothing"), "{}", result.summary);
     assert_eq!(cheap.requests().len(), 1, "the checklist only, no judge");
 }
+
+/// Item 378's rerun 4: uc08's turn 4 (an Excel table, an email to the people, the person's approval first) and uc02's
+/// turn 3 (a mask for personal data) ended "cannot be built" and the check said all was met, since the brief and the
+/// description grow only with a change that is made. The request is now an item of the check, judged on the agent as it
+/// is, and the check says it is not met.
+#[tokio::test]
+async fn a_request_that_could_not_be_built_is_a_failing_item_of_the_check_until_the_agent_does_it() {
+    let (db, agent_id) = database_with_agent();
+    let lost = "Hasilnya dua file: notulen (Markdown atau Word) dan tabel tugas (Excel). Sebelum dikirim ke peserta lewat email, saya mau melihat dan menyetujuinya dulu.";
+    crate::agent_builder::unbuilt::record(&db, &agent_id, lost);
+    let cheap = Arc::new(MockModel::new(vec![
+        MockModel::text(
+            r#"{"items": [{"id": "c1", "text": "Runs on the 3rd at 9", "required": true, "check": {"kind": "judge"}}]}"#,
+        ),
+        MockModel::text(
+            r#"{"results": [{"id": "c1", "pass": true}, {"id": "unbuilt_1", "pass": false, "reason": "no step writes an Excel table or asks before the email"}]}"#,
+        ),
+    ]));
+    let config = test_config();
+    let on_progress = |_: BuildProgress| {};
+    let setup = Setup {
+        db: &db,
+        agent_id: &agent_id,
+        config: &config,
+        cheap: cheap.clone(),
+        meter: Meter::with_limits(25_000, 50_000),
+        on_progress: &on_progress,
+        files: &[],
+        structure_note: None,
+        with_example_files: false,
+        example_paths: &[],
+    };
+    let run = |_flow: String| async { panic!("no run without example files") };
+    let fix = |_request: String| async { FixOutcome::NoChange };
+    let result = check_agent(&setup, run, fix).await.unwrap().unwrap();
+    assert!(!result.passed, "{}", result.summary);
+    assert!(result.summary.contains("1 of 2"), "the lost request counts: {}", result.summary);
+    assert!(result.summary.contains("tabel tugas"), "{}", result.summary);
+    let judged = format!("{:?}", cheap.requests()[1].messages);
+    assert!(judged.contains("unbuilt_1") && judged.contains("tabel tugas"), "the judge is asked about it: {judged}");
+    // It stays kept while it fails, and the checklist the build kept does not hold it.
+    assert_eq!(crate::agent_builder::unbuilt::kept(&db, &agent_id), vec![lost.to_owned()]);
+    let kept: Checklist = serde_json::from_value(
+        db.get_agent_setting(&agent_id, checklist::SETTING_KEY).unwrap().expect("a kept checklist"),
+    )
+    .unwrap();
+    assert!(kept.items.iter().all(|item| !item.id.starts_with("unbuilt_")), "{kept:?}");
+}
+
+/// The same request once the agent does it: the item passes and is no longer kept.
+#[tokio::test]
+async fn a_request_the_agent_now_does_is_no_longer_kept() {
+    let (db, agent_id) = database_with_agent();
+    crate::agent_builder::unbuilt::record(&db, &agent_id, "Ask me before the email is sent.");
+    let cheap = Arc::new(MockModel::new(vec![
+        MockModel::text(
+            r#"{"items": [{"id": "c1", "text": "Runs on the 3rd at 9", "required": true, "check": {"kind": "judge"}}]}"#,
+        ),
+        MockModel::text(r#"{"results": [{"id": "c1", "pass": true}, {"id": "unbuilt_1", "pass": true}]}"#),
+    ]));
+    let config = test_config();
+    let on_progress = |_: BuildProgress| {};
+    let setup = Setup {
+        db: &db,
+        agent_id: &agent_id,
+        config: &config,
+        cheap,
+        meter: Meter::with_limits(25_000, 50_000),
+        on_progress: &on_progress,
+        files: &[],
+        structure_note: None,
+        with_example_files: false,
+        example_paths: &[],
+    };
+    let run = |_flow: String| async { panic!("no run without example files") };
+    let fix = |_request: String| async { FixOutcome::NoChange };
+    let result = check_agent(&setup, run, fix).await.unwrap().unwrap();
+    assert!(result.passed, "{}", result.summary);
+    assert!(crate::agent_builder::unbuilt::kept(&db, &agent_id).is_empty());
+}

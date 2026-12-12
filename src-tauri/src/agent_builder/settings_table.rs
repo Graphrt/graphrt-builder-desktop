@@ -382,6 +382,96 @@ pub(crate) fn skeleton(flow_yaml: &str) -> Option<String> {
     Some(lines.join("\n") + "\n")
 }
 
+/// Every string of `value`, to find the SQL a document's steps hold.
+fn strings_of<'a>(value: &'a Json, found: &mut Vec<&'a str>) {
+    match value {
+        Json::String(text) => found.push(text),
+        Json::Array(items) => items.iter().for_each(|item| strings_of(item, found)),
+        Json::Object(fields) => fields.values().for_each(|item| strings_of(item, found)),
+        _ => {}
+    }
+}
+
+/// The default a query gives a setting when its row is empty: the last argument of the `coalesce(` that holds the read
+/// of the row at `at` in `sql`, when it is a quoted text or a number.
+fn default_of(sql: &str, at: usize) -> Option<String> {
+    let head = sql.get(..at)?;
+    let open = head.to_lowercase().rfind("coalesce(")? + "coalesce(".len();
+    // The read must be inside that `coalesce(`: its parentheses are still open at `at`.
+    let mut depth = 1_i32;
+    let mut quoted = false;
+    for character in sql.get(open..at)?.chars() {
+        match character {
+            '\'' => quoted = !quoted,
+            '(' if !quoted => depth += 1,
+            ')' if !quoted => depth -= 1,
+            _ => {}
+        }
+        if depth <= 0 {
+            return None;
+        }
+    }
+    // The arguments of the `coalesce(`, split where the commas are at its own level.
+    let mut level = 0_i32;
+    let mut quoted = false;
+    let mut start = open;
+    let mut last: Option<&str> = None;
+    for (index, character) in sql.get(open..)?.char_indices() {
+        let index = open + index;
+        match character {
+            '\'' => quoted = !quoted,
+            '(' if !quoted => level += 1,
+            ')' if !quoted => {
+                if level == 0 {
+                    last = sql.get(start..index);
+                    break;
+                }
+                level -= 1;
+            }
+            ',' if !quoted && level == 0 => start = index + 1,
+            _ => {}
+        }
+    }
+    let argument = last?.trim();
+    if let Some(text) = argument.strip_prefix('\'').and_then(|rest| rest.strip_suffix('\'')) {
+        return Some(text.replace("''", "'"));
+    }
+    argument.parse::<f64>().is_ok().then(|| argument.to_owned())
+}
+
+/// The table `existing` (the one the draft's own moves made, when it made one) with a row for each setting the
+/// document's `settings` query reads and the table lacks, each with the default the query gives it. A model that wrote
+/// the step itself (it read `config/settings.csv` and no file was ever made: item 378's uc07 stopped at its first run on
+/// "not found") or wrote more settings than the app moved (uc10 read `jam_kirim` and `pengali_stok`, the file held one
+/// row) leaves the person with a file that has what the agent reads. `None` when the document does not read the file or
+/// the table is whole already.
+pub(super) fn completed(flow_yaml: &str, existing: Option<&str>) -> Option<String> {
+    static KEY: OnceLock<Option<Regex>> = OnceLock::new();
+    if !reads_file(flow_yaml) {
+        return None;
+    }
+    let pattern = KEY.get_or_init(|| Regex::new(r"setting\s*=\s*'([A-Za-z0-9_]+)'").ok()).as_ref()?;
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let mut texts = Vec::new();
+    strings_of(&document, &mut texts);
+    let mut wanted: Vec<(String, String)> = Vec::new();
+    for sql in texts {
+        for found in pattern.captures_iter(sql) {
+            let (Some(whole), Some(key)) = (found.get(0), found.get(1)) else { continue };
+            if wanted.iter().all(|(name, _)| name != key.as_str()) {
+                wanted.push((key.as_str().to_owned(), default_of(sql, whole.start()).unwrap_or_default()));
+            }
+        }
+    }
+    if wanted.is_empty() {
+        return None;
+    }
+    let mut csv = vec![HEADER.to_owned()];
+    csv.extend(wanted.iter().map(|(key, default)| row(key, default, "")));
+    let whole = merged(existing, &(csv.join("\n") + "\n"));
+    (Some(whole.as_str()) != existing).then_some(whole)
+}
+
 /// What the person is told when settings moved to the table.
 pub(super) fn note(settings: &[String], language: Language) -> String {
     let names = settings.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");

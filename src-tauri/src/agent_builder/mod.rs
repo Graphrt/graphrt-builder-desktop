@@ -116,6 +116,7 @@ pub mod history;
 mod input_files;
 mod input_kinds;
 mod intent;
+mod item_fields;
 mod keep;
 mod keep_columns;
 mod kept_draft;
@@ -166,6 +167,8 @@ mod report_job;
 mod report_output;
 mod report_parts;
 #[cfg(test)]
+mod rerun4_tests;
+#[cfg(test)]
 mod revision_trial_tests;
 #[cfg(test)]
 mod round14_questions_tests;
@@ -200,6 +203,7 @@ mod revise_shape;
 mod session_tests;
 mod shape;
 mod sheet_columns;
+mod sheet_write;
 mod sql_always_true;
 mod sql_bind;
 mod sql_checks;
@@ -218,6 +222,7 @@ pub mod test_run;
 mod tests;
 mod text_fit;
 mod text_language_fix;
+mod unbuilt;
 mod unused_env;
 mod unused_tables;
 mod vague_request;
@@ -1088,8 +1093,17 @@ pub(crate) async fn revise_agent_with_extras(
     let saved = build_modes::saved_mode(db, agent_id);
     let models = build_modes::StageModels::for_changes(build_modes::config(), saved.as_deref());
     // Boxed: the change's future is large, and the mode around it must not put it on the stack a second time.
-    build_modes::in_mode(models, Box::pin(revise_in_its_mode(db, builder, agent_id, instruction, extras, on_progress)))
-        .await
+    let outcome = build_modes::in_mode(
+        models,
+        Box::pin(revise_in_its_mode(db, builder, agent_id, instruction, extras, on_progress)),
+    )
+    .await;
+    // A request of the person that could not be built is kept for the check against the request (item 378's rerun 4:
+    // two agents lost a whole turn and the check said all was met). The fixes the app asks for itself are not requests.
+    if !extras.from_the_app {
+        unbuilt::note_outcome(db, agent_id, instruction, &outcome);
+    }
+    outcome
 }
 
 async fn revise_in_its_mode(
@@ -1875,6 +1889,11 @@ async fn draft_keeping_last(
             }
             None => flow_yaml,
         };
+        // A document that reads the table with a step of its own (or reads rows the app did not move) still needs its
+        // file: a row for each setting it reads, with the default it gives.
+        if let Some(whole) = settings_table::completed(&flow_yaml, settings_csv.as_deref()) {
+            settings_csv = Some(whole.into_boxed_str());
+        }
         // Plugin settings declared as the agent's own secrets would stop every run.
         let flow_yaml = unused_env::drop_unused_env(unused_env::tidy_plugin_fields(flow_yaml));
         // A sentence the chatbot guide asks for does not belong in an agent with no customer.
@@ -1906,7 +1925,7 @@ async fn draft_keeping_last(
             }
         }
         // The check for emails and phone numbers before a model reads the person's cells is always the same.
-        let flow_yaml = block_checks::add_personal_data_checks(flow_yaml);
+        let flow_yaml = block_checks::add_item_personal_data_checks(block_checks::add_personal_data_checks(flow_yaml));
         // Files that hold personal data: the model steps get graphrt's `pii_guard`, and `pii-mask` where it fits.
         let flow_yaml = pii_guard::add_pii_protection(flow_yaml, files, pii_guard::pii_mask_available(), job);
         // A narrative step that reads the blocks of a tab is told to write an entry for each block.
@@ -2627,6 +2646,7 @@ fn validate_draft_waiving(
         gate(waivers::BRAND_VALUES, period_scope::scope_values_problem(flow_yaml, trust.files)),
         gate(waivers::INPUT_KIND, input_kinds::input_kind_problem(flow_yaml, trust.files)),
         input_defaults::default_name_problem(flow_yaml, trust.files),
+        item_fields::item_field_problem(flow_yaml, trust.files),
         gate(waivers::DECK_STALE, deck_stale::stale_problem(flow_yaml, trust.files)),
         gate(waivers::ATTRIBUTION, narrative_rules::attribution_problem(flow_yaml)),
         gate(waivers::TEXT_CELLS, cell_format::text_cells_problem(flow_yaml)),
@@ -2636,6 +2656,7 @@ fn validate_draft_waiving(
         gate(waivers::APPROVAL, approval_order::approval_problem(flow_yaml, trust.request)),
         gate(waivers::DELIVERY, delivery_problem(flow_yaml, trust.request)),
         gate(waivers::HTTP_EMAIL, delivery::email_by_http_problem(flow_yaml, &channels::available_channels())),
+        gate(waivers::SHEET_WRITE, sheet_write::missing_sheet_write(flow_yaml, trust.request)),
         gate(waivers::PARTS, report_parts::unread_problem(flow_yaml, trust.files, trust.request)),
         unused_tables::unused_tables_problem(flow_yaml),
         sql_addresses::address_in_query_problem(flow_yaml),

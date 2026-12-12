@@ -302,6 +302,10 @@ where
     {
         log::warn!("could not keep the checklist of agent {}: {error}", setup.agent_id);
     }
+    // What the person asked in the chat and the app could not build is checked too, and not kept in the checklist: it
+    // goes when the agent does it.
+    let unbuilt_requests = super::unbuilt::kept(setup.db, setup.agent_id);
+    let checklist = checklist.with_items(super::unbuilt::items(&unbuilt_requests));
 
     let run_note: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
     // The cheap model could not answer a step, and the run was tried again with the agent's own model.
@@ -405,6 +409,11 @@ where
         setup.db.restore_agent_version(setup.agent_id, version)?;
     }
     sent::record(setup.db, setup.agent_id, &outcome.verdicts);
+    for verdict in outcome.verdicts.iter().filter(|verdict| verdict.pass) {
+        if let Some(request) = super::unbuilt::request_of(&verdict.id, &unbuilt_requests) {
+            super::unbuilt::forget(setup.db, setup.agent_id, request);
+        }
+    }
     let run_note = run_note.lock().ok().and_then(|note| note.clone());
     let model_note = model_note.lock().ok().and_then(|note| note.clone());
     let summary =

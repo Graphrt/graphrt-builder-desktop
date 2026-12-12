@@ -494,24 +494,37 @@ fn dry_run_node(node: &Json) -> Json {
     if template.is_empty() {
         template.push_str("{% raw %}(nothing to show){% endraw %}");
     }
-    json!({
+    let mut step = json!({
         "id": id_of(node),
         "type": "template-transform",
         "title": node.get("title").cloned().unwrap_or_else(|| json!(crate::flow::node_kind_title(kind_of(node)))),
         "template": template,
         "variables": variables,
-    })
+    });
+    keep_scope(node, &mut step);
+    step
+}
+
+/// The loop a step is in (`parent`) stays on the step that stands in for it: without it the stand-in is outside the
+/// loop its edges lead into, and graphrt refuses the document ("edge ... crosses scopes", item 378's uc07: the trial
+/// of an agent with an approval inside a loop could not run, so the check against the request had nothing to read).
+fn keep_scope(original: &Json, stand_in: &mut Json) {
+    if let Some(parent) = original.get("parent").filter(|parent| parent.is_string()) {
+        stand_in["parent"] = parent.clone();
+    }
 }
 
 /// An "ask me first" step that asks nothing.
 fn approval_node(node: &Json) -> Json {
-    json!({
+    let mut step = json!({
         "id": id_of(node),
         "type": "template-transform",
         "title": node.get("title").cloned().unwrap_or_else(|| json!("Approval")),
         "template": "{% raw %}approved in the test run{% endraw %}",
         "variables": [],
-    })
+    });
+    keep_scope(node, &mut step);
+    step
 }
 
 /// `key: value` lines of the text fields of a step, below `key`; a value that reads a secret is left out.

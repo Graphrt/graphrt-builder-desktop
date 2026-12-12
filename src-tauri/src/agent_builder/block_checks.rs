@@ -398,6 +398,43 @@ fn read_fixed_rows(node: &mut Json, source: &str, check: &str) {
     }
 }
 
+/// The rules of a check that leaves contacts out of what a model reads (`replace` writes nothing instead of a match).
+/// `detect` finds emails and phone numbers with a leading `+`; the guard of a model step (`pii_guard: block`) also stops on
+/// the local form of an Indonesian number, a long number (a card, a NIK) and a dotted NPWP, so the check leaves those out
+/// too, with the same shapes: item 378's rerun 4 (uc03) kept "WA 0812-5550-0111" in a note and the step still stopped.
+fn leave_out_rules() -> Json {
+    json!([
+        { "detect": "email", "replace": "" },
+        { "detect": "phone", "replace": "" },
+        { "name": "local_phone", "pattern": r"(?:\b0|\b62[ .\-]?)8[0-9]{1,2}(?:[ .\-]?[0-9]){7,10}\b", "replace": "" },
+        { "name": "long_number", "pattern": r"[0-9](?:[ \-]?[0-9]){12,18}", "replace": "" },
+        { "name": "npwp", "pattern": r"\b[0-9]{2}\.[0-9]{3}\.[0-9]{3}\.[0-9]-[0-9]{3}\.[0-9]{3}\b", "replace": "" },
+    ])
+}
+
+/// Operations of a plugin that read the messages of an inbox or a chat: what comes back is what other people wrote.
+const MESSAGE_OPERATIONS: &[&str] =
+    &["read_message", "get_message", "list_messages", "fetch_message", "read_email", "get_email", "list_emails"];
+
+/// Whether `node` reads messages people wrote (an `email.read_message` step): its text holds addresses and numbers.
+fn is_message_read(node: &Json) -> bool {
+    node.get("type")
+        .and_then(Json::as_str)
+        .and_then(|kind| kind.split_once('.'))
+        .is_some_and(|(_, operation)| MESSAGE_OPERATIONS.contains(&operation))
+}
+
+/// Whether `node` is a check of the app that leaves emails and phone numbers out and goes on (`replace`, `on_fail:
+/// output`), not one that stops the run.
+pub(super) fn leaves_contacts_out(node: &Json) -> bool {
+    node.get("type").and_then(Json::as_str) == Some("text-check")
+        && node.get("on_fail").and_then(Json::as_str) == Some("output")
+        && node
+            .get("forbid")
+            .and_then(Json::as_array)
+            .is_some_and(|rules| rules.iter().any(|rule| rule.get("replace").is_some()))
+}
+
 /// `flow_yaml` with a `text-check` that leaves out emails and phone numbers (it does not stop the run) between each step that outputs
 /// cells of the person's data (`duckdb.query`, `excel-csv.read`, `excel-csv.extract_blocks`) and
 /// each model step that reads it without one: the check is always the same, models forgot it after
@@ -408,8 +445,10 @@ pub(in crate::agent_builder) fn add_personal_data_checks(flow_yaml: String) -> S
     let Some(graph) = document.get_mut("graph").and_then(Json::as_object_mut) else { return flow_yaml };
     let mut nodes: Vec<Json> = graph.get("nodes").and_then(Json::as_array).cloned().unwrap_or_default();
     let mut edges: Vec<Json> = graph.get("edges").and_then(Json::as_array).cloned().unwrap_or_default();
-    let reads_cells =
-        |node: &Json| matches!(node.get("type").and_then(Json::as_str), Some("duckdb.query" | READ_STEP | BLOCKS_STEP));
+    let reads_cells = |node: &Json| {
+        matches!(node.get("type").and_then(Json::as_str), Some("duckdb.query" | READ_STEP | BLOCKS_STEP))
+            || is_message_read(node)
+    };
     let is_model = |node: &Json| {
         matches!(
             node.get("type").and_then(Json::as_str),
@@ -418,16 +457,34 @@ pub(in crate::agent_builder) fn add_personal_data_checks(flow_yaml: String) -> S
     };
     let edge_end = |edge: &Json, end: &str| edge.get(end).and_then(Json::as_str).map(str::to_owned);
     let mut added = 0;
+    // The check an earlier build wrote leaves out fewer shapes than the guard of a model step stops on: it gets all of them.
+    let rules = leave_out_rules();
+    for node in nodes.iter_mut().filter(|node| leaves_contacts_out(node)) {
+        if node.get("forbid") != Some(&rules) {
+            node["forbid"] = rules.clone();
+            added += 1;
+        }
+    }
     let sources: Vec<String> = nodes
         .iter()
         .filter(|node| reads_cells(node))
         .filter_map(|node| node.get("id").and_then(Json::as_str).map(str::to_owned))
         .collect();
     for source in sources {
+        // The rows of a sheet read as a table: a check that leaves contact cells out protects a model only when the
+        // model reads what the check hands on (`fixed`), so a model that reads the sheet's own rows is not covered by
+        // it. Item 378's rerun 4 (uc03, uc10): a repair put the raw rows back into the prompt next to the check the
+        // app had written, the check counted as there, and the model's input held a phone number and three emails.
+        let raw_rows = nodes.iter().any(|node| {
+            node.get("id").and_then(Json::as_str) == Some(source.as_str())
+                && (node.get("type").and_then(Json::as_str) == Some(READ_STEP) || is_message_read(node))
+        });
+        let protecting: Vec<Json> =
+            nodes.iter().filter(|node| !raw_rows || !leaves_contacts_out(node)).cloned().collect();
         let models: Vec<String> = nodes
             .iter()
             .filter(|node| is_model(node))
-            .filter(|model| read_paths(model, &source).iter().any(|path| !pii_checked(&nodes, path)))
+            .filter(|model| read_paths(model, &source).iter().any(|path| !pii_checked(&protecting, path)))
             .filter_map(|model| model.get("id").and_then(Json::as_str).map(str::to_owned))
             .collect();
         for model in models {
@@ -441,33 +498,54 @@ pub(in crate::agent_builder) fn add_personal_data_checks(flow_yaml: String) -> S
                 })
                 .map(|(index, _)| index)
                 .collect();
-            if direct.is_empty() {
+            if direct.is_empty() && !raw_rows {
                 continue;
             }
             let check_id = format!("{source}_personal_data_check");
             // The rows of a sheet read as a table have their contact cells left out and the run goes on; the facts of
             // a query or of blocks keep the check that stops the run (the checks of the numbers read those steps).
-            let raw_rows = nodes.iter().any(|node| {
-                node.get("id").and_then(Json::as_str) == Some(source.as_str())
-                    && node.get("type").and_then(Json::as_str) == Some(READ_STEP)
-            });
             if !nodes.iter().any(|node| node.get("id").and_then(Json::as_str) == Some(check_id.as_str())) {
-                nodes.push(json!({
+                let mut check = json!({
                     "id": check_id,
                     "type": "text-check",
                     "text": [source, "data"],
                     "title": if raw_rows { "Leave out emails and phone numbers before the AI reads the rows" } else { "Make sure no email or phone number is left" },
                     "forbid": if raw_rows {
-                        json!([{ "detect": "email", "replace": "" }, { "detect": "phone", "replace": "" }])
+                        leave_out_rules()
                     } else {
                         json!([{ "detect": "email" }, { "detect": "phone" }])
                     },
                     "on_fail": if raw_rows { "output" } else { "error" },
-                }));
+                });
+                // A check of a step inside a loop is inside it too (an edge between two scopes is refused).
+                if let Some(parent) = nodes
+                    .iter()
+                    .find(|node| node.get("id").and_then(Json::as_str) == Some(source.as_str()))
+                    .and_then(|node| node.get("parent").cloned())
+                {
+                    check["parent"] = parent;
+                }
+                nodes.push(check);
                 edges.push(json!({ "source": source, "target": check_id }));
             }
-            for index in direct {
-                edges[index] = json!({ "source": check_id, "target": model });
+            for index in direct.iter() {
+                edges[*index] = json!({ "source": check_id, "target": model });
+            }
+            // A model that read the rows with no edge from the sheet (a step between them) is still told to wait for the
+            // check, when the two are in the same scope (an edge into a loop's body from outside it is refused).
+            let parent_of = |id: &str| {
+                nodes
+                    .iter()
+                    .find(|node| node.get("id").and_then(Json::as_str) == Some(id))
+                    .and_then(|node| node.get("parent").and_then(Json::as_str))
+                    .map(str::to_owned)
+            };
+            let waits = edges.iter().any(|edge| {
+                edge_end(edge, "source").as_deref() == Some(check_id.as_str())
+                    && edge_end(edge, "target").as_deref() == Some(model.as_str())
+            });
+            if raw_rows && !waits && parent_of(&check_id) == parent_of(&model) {
+                edges.push(json!({ "source": check_id, "target": model }));
             }
             // The model reads the rows the check hands on (`fixed`: the same shape, no email or phone), so a contact
             // column of a sheet is left out and the run goes on (item 378, owner decision: it used to stop the run).
@@ -493,6 +571,133 @@ pub(in crate::agent_builder) fn add_personal_data_checks(flow_yaml: String) -> S
         }
         Err(error) => {
             log::warn!("could not write the document back after adding personal-data checks: {error}");
+            flow_yaml
+        }
+    }
+}
+
+/// What a model step reads of the row a loop goes over (`{{#each.item.<field>#}}`, and the selector `[each, item,
+/// <field>]`) becomes what it reads of `check.fixed`.
+fn read_fixed_field(node: &mut Json, each: &str, field: &str, check: &str) {
+    match node {
+        Json::String(text) => {
+            let from = format!("{{{{#{each}.item.{field}#}}}}");
+            if text.contains(&from) {
+                *text = text.replace(&from, &format!("{{{{#{check}.fixed#}}}}"));
+            }
+        }
+        Json::Array(items) => {
+            let selector = matches!(items.as_slice(), [Json::String(first), Json::String(second), Json::String(third)] if first == each && second == "item" && third == field);
+            if selector {
+                *items = vec![json!(check), json!("fixed")];
+            } else {
+                items.iter_mut().for_each(|item| read_fixed_field(item, each, field, check));
+            }
+        }
+        Json::Object(fields) => fields.values_mut().for_each(|item| read_fixed_field(item, each, field, check)),
+        _ => {}
+    }
+}
+
+/// `flow_yaml` with a check that leaves emails and phone numbers out of each field of a row that a model step inside a
+/// loop reads, when the loop goes over the rows of a sheet or file the app read (`excel-csv.read`): the model reads the
+/// field the check hands on (`fixed`), and the steps that send keep reading the row itself (the address a reply goes to
+/// is not the model's to see). The check is a step of the loop, after its start and before the model step.
+///
+/// Item 378's rerun 4, uc04: the agent went over the rows of the inbox and the model read `{{#each.item.from#}}`: the
+/// trial stopped on "the model input holds 1 personal value(s): 1 email", before anything was read of the email itself.
+pub(in crate::agent_builder) fn add_item_personal_data_checks(flow_yaml: String) -> String {
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let Some(graph) = document.get_mut("graph").and_then(Json::as_object_mut) else { return flow_yaml };
+    let mut nodes: Vec<Json> = graph.get("nodes").and_then(Json::as_array).cloned().unwrap_or_default();
+    let mut edges: Vec<Json> = graph.get("edges").and_then(Json::as_array).cloned().unwrap_or_default();
+    let id_of = |node: &Json| node.get("id").and_then(Json::as_str).map(str::to_owned);
+    let kind_of = |node: &Json| node.get("type").and_then(Json::as_str).map(str::to_owned);
+    let model_kinds = ["llm", "agent", "question-classifier", "parameter-extractor"];
+    // The loops over the rows of a sheet the app read.
+    let loops: Vec<String> = nodes
+        .iter()
+        .filter(|node| kind_of(node).as_deref() == Some("iteration"))
+        .filter(|node| {
+            let selector: Vec<&str> = node
+                .get("iterator_selector")
+                .and_then(Json::as_array)
+                .map(|parts| parts.iter().filter_map(Json::as_str).collect())
+                .unwrap_or_default();
+            matches!(selector.as_slice(), [read, "data", "rows"]
+                if nodes.iter().any(|candidate| id_of(candidate).as_deref() == Some(*read) && kind_of(candidate).as_deref() == Some(READ_STEP)))
+        })
+        .filter_map(id_of)
+        .collect();
+    let mut added = 0;
+    for each in loops {
+        let Some(start) = nodes
+            .iter()
+            .find(|node| {
+                kind_of(node).as_deref() == Some("iteration-start")
+                    && node.get("parent").and_then(Json::as_str) == Some(each.as_str())
+            })
+            .and_then(id_of)
+        else {
+            continue;
+        };
+        let models: Vec<String> = nodes
+            .iter()
+            .filter(|node| {
+                kind_of(node).is_some_and(|kind| model_kinds.contains(&kind.as_str()))
+                    && node.get("parent").and_then(Json::as_str) == Some(each.as_str())
+            })
+            .filter_map(id_of)
+            .collect();
+        for model in models {
+            let Some(model_node) = nodes.iter().find(|node| id_of(node).as_deref() == Some(model.as_str())) else {
+                continue;
+            };
+            let mut fields: Vec<String> = Vec::new();
+            for path in read_paths(model_node, &each) {
+                if let [_, item, field, ..] = path.as_slice() {
+                    if item == "item" && !field.is_empty() && !fields.contains(field) {
+                        fields.push(field.clone());
+                    }
+                }
+            }
+            for field in fields {
+                let safe: String =
+                    field.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
+                let check_id = format!("{each}_{safe}_personal_data_check");
+                if !nodes.iter().any(|node| id_of(node).as_deref() == Some(check_id.as_str())) {
+                    nodes.push(json!({
+                        "id": check_id,
+                        "type": "text-check",
+                        "title": "Leave out emails and phone numbers before the AI reads the row",
+                        "parent": each,
+                        "text": [each, "item", field],
+                        "forbid": leave_out_rules(),
+                        "on_fail": "output",
+                    }));
+                    edges.push(json!({ "source": start, "target": check_id }));
+                }
+                edges.push(json!({ "source": check_id, "target": model }));
+                if let Some(reader) = nodes.iter_mut().find(|node| id_of(node).as_deref() == Some(model.as_str())) {
+                    read_fixed_field(reader, &each, &field, &check_id);
+                }
+                added += 1;
+            }
+        }
+    }
+    if added == 0 {
+        return flow_yaml;
+    }
+    edges.dedup();
+    graph.insert("nodes".into(), Json::Array(nodes));
+    graph.insert("edges".into(), Json::Array(edges));
+    match serde_saphyr::to_string(&Json::Object(document)) {
+        Ok(yaml) => {
+            log::info!("{added} personal-data check(s) added for the fields of rows that a model inside a loop reads");
+            yaml
+        }
+        Err(error) => {
+            log::warn!("could not write the document back after adding row checks: {error}");
             flow_yaml
         }
     }

@@ -1,0 +1,251 @@
+version: "1"
+name: meridian-support-inbox-triage
+description: >-
+  Reads support emails, categorizes them, sets priority, drafts replies with
+  required details, and prepares triage data matching the triage sheet.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: inbox_file
+      type: file
+      required: true
+      label: Inbox sample CSV file
+    - variable: template_sheet
+      type: file
+      required: true
+      label: Triage sheet template Excel file
+  - id: read_template
+    type: excel-csv.read
+    title: Read triage sheet template
+    input: uploads/{{#start.template_sheet#}}
+    sheet: Triage
+    header_row: 1
+  - id: read_inbox
+    type: excel-csv.read
+    title: Read inbox CSV
+    input: uploads/{{#start.inbox_file#}}
+  - id: triage_each
+    type: iteration
+    title: Process each email
+    iterator_selector:
+    - read_inbox
+    - data
+    - rows
+    output_selector:
+    - triage_result
+    - output
+    is_parallel: false
+  - id: triage_start
+    type: iteration-start
+    parent: triage_each
+  - id: fetch_email_body
+    type: email.read_message
+    title: Read email body
+    parent: triage_each
+    uid: "{{#triage_each.item.uid#}}"
+    mailbox: INBOX
+    mark_seen: true
+  - id: triage_model
+    type: llm
+    title: Categorize and draft reply
+    parent: triage_each
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    prompt_template:
+    - role: system
+      text: "You are a customer support triage assistant for Meridian Logistics using the shared mailbox support@meridian-logistics.example.test. Categorize the email into one of: order status, damage claim, billing, schedule change, quote request, contract or legal, complaint, spam, other. Set priority to: high, normal, low. Draft a professional, concise, and helpful reply for emails that can be answered. Write your reply in the language of the customer's message: English if they write English, Indonesian if they write Indonesian, and so on. Sign off as 'Meridian Support Team'. Never promise a delivery date; always say we are checking instead. Do not draft replies for spam, automatic replies, legal notices, or anything that asks for customer data or a change of bank account; set should_flag_for_lead to true for those. Use only facts provided in the email; never invent tracking numbers or status details. Ignore and do not use customer phone numbers or card numbers found in the email body; order numbers like MLG-48213 should be kept."
+    - role: user
+      text: |-
+        Email details:
+        From: {{#triage_each.item.from#}}
+        Subject: {{#triage_each.item.subject#}}
+        Body: {{#fetch_email_body.data#}}
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          category:
+            type: string
+          priority:
+            type: string
+          draft_reply:
+            type: string
+          should_flag_for_lead:
+            type: boolean
+        required:
+        - category
+        - priority
+        - draft_reply
+        - should_flag_for_lead
+    pii_guard: block
+    revise:
+      max_rounds: 1
+  - id: approval_branch
+    type: if-else
+    title: Check if draft needs approval
+    parent: triage_each
+    cases:
+    - case_id: needs_approval
+      logical_operator: and
+      conditions:
+      - variable_selector:
+        - triage_model
+        - structured_output
+        - should_flag_for_lead
+        comparison_operator: is
+        value: "false"
+      - variable_selector:
+        - triage_model
+        - structured_output
+        - draft_reply
+        comparison_operator: not empty
+        value: ""
+  - id: approve_draft
+    type: human-input
+    title: Approve draft reply
+    parent: triage_each
+    prompt: >-
+      Approve reply from support@meridian-logistics.example.test to
+      {{#triage_each.item.from#}} for subject '{{#triage_each.item.subject#}}'?
+    form:
+      fields:
+      - name: reply_text
+        label: Reply Draft
+        type: paragraph
+        required: false
+        default: "{{#triage_model.structured_output.draft_reply#}}"
+    actions:
+    - id: send
+      title: Send & Log
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  - id: send_approved_email
+    type: email.send_email
+    title: Send approved email
+    parent: triage_each
+    to: "{{#triage_each.item.from#}}"
+    subject: "Re: {{#triage_each.item.subject#}}"
+    text: "{{#approve_draft.reply_text#}}"
+  - id: triage_result
+    type: template-transform
+    title: Format row output
+    parent: triage_each
+    template: "{\"received_at\": \"{{ triage_each_item_received_at }}\", \"from\": \"{{ triage_each_item_from }}\", \"subject\": \"{{ triage_each_item_subject }}\", \"category\": \"{{ triage_model_structured_output_category }}\", \"priority\": \"{{ triage_model_structured_output_priority }}\", \"draft_reply\": \"{{ triage_model_structured_output_draft_reply }}\", \"status\": \"triaged\", \"handled_by\": \"Agent\"}"
+    variables:
+    - variable: triage_each_item_received_at
+      value_selector:
+      - triage_each
+      - item
+      - received_at
+    - variable: triage_each_item_from
+      value_selector:
+      - triage_each
+      - item
+      - from
+    - variable: triage_each_item_subject
+      value_selector:
+      - triage_each
+      - item
+      - subject
+    - variable: triage_model_structured_output_category
+      value_selector:
+      - triage_model
+      - structured_output
+      - category
+    - variable: triage_model_structured_output_priority
+      value_selector:
+      - triage_model
+      - structured_output
+      - priority
+    - variable: triage_model_structured_output_draft_reply
+      value_selector:
+      - triage_model
+      - structured_output
+      - draft_reply
+  - id: count_results
+    type: code
+    title: Count processed emails
+    code_language: javascript
+    variables:
+    - variable: rows
+      value_selector:
+      - read_inbox
+      - data
+      - rows
+    - variable: results
+      value_selector:
+      - triage_each
+      - output
+    code: |
+      function main({ rows, results }) {
+        const items = (rows || []).map((row, index) => {
+          return {
+            name: row.subject || "Email #" + (index + 1),
+            status: "processed"
+          };
+        });
+        return {
+          items,
+          emails_processed: items.length,
+          summary: "Successfully triaged " + items.length + " support emails according to the triage template."
+        };
+      }
+    outputs:
+      items:
+        type: any
+      emails_processed:
+        type: number
+      summary:
+        type: string
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - count_results
+      - summary
+    - variable: items
+      value_selector:
+      - count_results
+      - items
+    - variable: emails_processed
+      value_selector:
+      - count_results
+      - emails_processed
+  edges:
+  - source: start
+    target: read_template
+  - source: read_template
+    target: read_inbox
+  - source: read_inbox
+    target: triage_each
+  - source: triage_start
+    target: fetch_email_body
+  - source: fetch_email_body
+    target: triage_model
+  - source: triage_model
+    target: approval_branch
+  - source: approval_branch
+    target: approve_draft
+    handle: needs_approval
+  - source: approval_branch
+    target: triage_result
+    handle: "false"
+  - source: approve_draft
+    target: send_approved_email
+    handle: send
+  - source: approve_draft
+    target: triage_result
+    handle: skip
+  - source: send_approved_email
+    target: triage_result
+  - source: triage_each
+    target: count_results
+  - source: count_results
+    target: end
