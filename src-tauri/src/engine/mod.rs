@@ -316,23 +316,30 @@ impl RunManager {
     /// edits included) is copied to `config/markets.csv` of the workspace before the run. A failure is logged: the
     /// query then stops with the plugin's own words about the missing file.
     fn put_rates_in_workspace(&self, agent_id: &str, flow_yaml: &str) {
-        use crate::agent_builder::markets;
-        let Some(files) = self.agent_files.as_ref().filter(|_| markets::reads_file(flow_yaml)) else { return };
-        let copied = (|| -> AppResult<bool> {
-            let Some(folder) = crate::projects::built::project_folder(&self.db, agent_id)? else { return Ok(false) };
-            let source = folder.join(markets::PATH);
-            if !source.is_file() {
-                return Ok(false);
+        use crate::agent_builder::{markets, settings_table};
+        for (path, reads) in [
+            (markets::PATH, markets::reads_file(flow_yaml)),
+            (settings_table::PATH, settings_table::reads_file(flow_yaml)),
+        ] {
+            let Some(files) = self.agent_files.as_ref().filter(|_| reads) else { continue };
+            let copied = (|| -> AppResult<bool> {
+                let Some(folder) = crate::projects::built::project_folder(&self.db, agent_id)? else {
+                    return Ok(false);
+                };
+                let source = folder.join(path);
+                if !source.is_file() {
+                    return Ok(false);
+                }
+                let target = files.agent_folder(agent_id)?.join(path);
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent).map_err(|error| AppError::Internal(error.to_string()))?;
+                }
+                std::fs::copy(&source, &target).map_err(|error| AppError::Internal(error.to_string()))?;
+                Ok(true)
+            })();
+            if let Err(error) = copied {
+                log::warn!("agent {agent_id}: the file {path} could not be put in the run's folder: {error}");
             }
-            let target = files.agent_folder(agent_id)?.join(markets::PATH);
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent).map_err(|error| AppError::Internal(error.to_string()))?;
-            }
-            std::fs::copy(&source, &target).map_err(|error| AppError::Internal(error.to_string()))?;
-            Ok(true)
-        })();
-        if let Err(error) = copied {
-            log::warn!("agent {agent_id}: the rates file could not be put in the run's folder: {error}");
         }
     }
 

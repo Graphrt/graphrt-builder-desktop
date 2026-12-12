@@ -239,23 +239,33 @@ pub(in crate::agent_builder) fn put_rates(
     flow_yaml: &str,
     root: &Path,
 ) -> std::io::Result<()> {
-    use crate::agent_builder::markets;
-    if !markets::reads_file(flow_yaml) {
-        return Ok(());
-    }
-    let text = match crate::projects::built::rates_text(db, agent_id) {
-        Ok(Some(text)) => text,
-        Ok(None) => return Ok(()),
-        Err(error) => {
-            log::warn!("the rates of agent {agent_id} could not be read for a test run: {error}");
-            return Ok(());
+    use crate::agent_builder::{markets, settings_table};
+    for (path, reads) in
+        [(markets::PATH, markets::reads_file(flow_yaml)), (settings_table::PATH, settings_table::reads_file(flow_yaml))]
+    {
+        if !reads {
+            continue;
         }
-    };
-    let target = root.join(markets::PATH);
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent)?;
+        let found = if path == markets::PATH {
+            crate::projects::built::rates_text(db, agent_id)
+        } else {
+            crate::projects::built::settings_text(db, agent_id)
+        };
+        let text = match found {
+            Ok(Some(text)) => text,
+            Ok(None) => continue,
+            Err(error) => {
+                log::warn!("the file {path} of agent {agent_id} could not be read for a test run: {error}");
+                continue;
+            }
+        };
+        let target = root.join(path);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(target, text)?;
     }
-    std::fs::write(target, text)
+    Ok(())
 }
 
 /// Keys and secrets that exist only for this run: a model key for the fixture provider and a

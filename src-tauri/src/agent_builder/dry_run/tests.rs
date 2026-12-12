@@ -163,12 +163,12 @@ async fn when_a_plugin_is_not_installed_the_trial_is_skipped_and_says_so() {
     let path = dir.path().join("sales-workbook.xlsx");
     std::fs::write(&path, "x").unwrap();
     let paths = vec![path.display().to_string()];
-    let outcome = check(REPORT, &[workbook()], Samples { db: &db, paths: &paths }, English).await;
+    let outcome = check(REPORT, &[workbook()], Samples { db: &db, paths: &paths, settings: None }, English).await;
     let Outcome::Skipped(note) = outcome else { panic!("skipped, got {outcome:?}") };
     assert!(note.starts_with("I did not try the SQL steps on your example files:"), "{note}");
     assert!(note.contains("not installed yet"), "{note}");
 
-    let outcome = check(REPORT, &[workbook()], Samples { db: &db, paths: &[] }, Indonesian).await;
+    let outcome = check(REPORT, &[workbook()], Samples { db: &db, paths: &[], settings: None }, Indonesian).await;
     let Outcome::Skipped(note) = outcome else { panic!("skipped, got {outcome:?}") };
     assert!(note.starts_with("Saya belum mencoba langkah SQL"), "{note}");
 }
@@ -272,7 +272,7 @@ async fn the_real_duckdb_finds_the_binding_errors_the_static_checks_miss() {
     let try_sql = |sql: &str| {
         let flow = REAL_FLOW.replace("__SQL__", sql);
         let (db, paths, files) = (&db, &paths, &files);
-        async move { check(&flow, files, Samples { db, paths }, English).await }
+        async move { check(&flow, files, Samples { db, paths, settings: None }, English).await }
     };
 
     let ambiguous = try_sql("SELECT DF, n, gmv, list_transform([1], x -> x) AS one FROM per_country JOIN per_segment ON per_country.DF = per_segment.DF").await;
@@ -350,9 +350,9 @@ graph:
 "#;
     let closing = as_a_query.replace("      queries:\n        - name: facts\n          sql:", "      sql:");
     let by_result = as_a_query.replace("{{#numbers.data.value#}}", "{{#numbers.data.results.facts.value#}}");
-    let wrong = check(as_a_query, &files, Samples { db: &db, paths: &paths }, English).await;
-    let right_closing = check(&closing, &files, Samples { db: &db, paths: &paths }, English).await;
-    let right_result = check(&by_result, &files, Samples { db: &db, paths: &paths }, English).await;
+    let wrong = check(as_a_query, &files, Samples { db: &db, paths: &paths, settings: None }, English).await;
+    let right_closing = check(&closing, &files, Samples { db: &db, paths: &paths, settings: None }, English).await;
+    let right_result = check(&by_result, &files, Samples { db: &db, paths: &paths, settings: None }, English).await;
     crate::plugins::active::publish(None);
 
     let Outcome::Problem(wrong) = wrong else { panic!("expected a problem, got {wrong:?}") };
@@ -514,7 +514,7 @@ async fn the_full_trial_finds_a_rule_that_fails_when_it_runs() {
     let outcome = |when: &str| {
         let flow = FULL_FLOW.replace("__WHEN__", when);
         let (db, paths, files) = (&db, &paths, &files);
-        async move { check(&flow, files, Samples { db, paths }, English).await }
+        async move { check(&flow, files, Samples { db, paths, settings: None }, English).await }
     };
     let split = outcome("facts.countries | length < (countries.split(',') | length)").await;
     let fine = outcome("facts.countries | length < (countries | length)").await;
@@ -565,7 +565,9 @@ async fn when_the_plugins_cannot_be_installed_the_person_is_told_the_agent_was_n
         (InstallFailure::NotAllowed, "not installed yet", "belum terpasang"),
     ] {
         let (asked, installer) = installer_answering(Err(failure.clone()));
-        let outcome = check_with(REPORT, &[workbook()], Samples { db: &db, paths: &paths }, English, &installer).await;
+        let outcome =
+            check_with(REPORT, &[workbook()], Samples { db: &db, paths: &paths, settings: None }, English, &installer)
+                .await;
         let Outcome::Skipped(note) = outcome else { panic!("skipped, got {outcome:?}") };
         // The install was tried for what the draft lacks, once.
         let asked = asked.lock().unwrap().clone();
@@ -574,8 +576,14 @@ async fn when_the_plugins_cannot_be_installed_the_person_is_told_the_agent_was_n
         assert!(note.starts_with("I did not try the SQL steps on your example files:"), "{note}");
         assert!(note.contains("the agent has not been trial-run"), "{note}");
         assert!(note.contains(english), "{failure:?}: {note}");
-        let outcome =
-            check_with(REPORT, &[workbook()], Samples { db: &db, paths: &paths }, Indonesian, &installer).await;
+        let outcome = check_with(
+            REPORT,
+            &[workbook()],
+            Samples { db: &db, paths: &paths, settings: None },
+            Indonesian,
+            &installer,
+        )
+        .await;
         let Outcome::Skipped(note) = outcome else { panic!("skipped, got {outcome:?}") };
         assert!(note.starts_with("Saya belum mencoba langkah SQL"), "{note}");
         assert!(note.contains("belum diuji jalan") && note.contains(indonesian), "{failure:?}: {note}");
@@ -661,10 +669,11 @@ async fn a_missing_plugin_is_installed_and_the_trial_then_runs() {
     };
     let _ = take_records(&paths);
     let flow = REAL_FLOW.replace("__SQL__", "SELECT per_country.Country, n FROM per_country");
-    let outcome = check_with(&flow, &files, Samples { db: &db, paths: &paths }, English, &installer).await;
+    let outcome =
+        check_with(&flow, &files, Samples { db: &db, paths: &paths, settings: None }, English, &installer).await;
     let bad = REAL_FLOW
         .replace("__SQL__", "SELECT DF, n FROM per_country JOIN per_segment ON per_country.DF = per_segment.DF");
-    let found = check_with(&bad, &files, Samples { db: &db, paths: &paths }, English, &installer).await;
+    let found = check_with(&bad, &files, Samples { db: &db, paths: &paths, settings: None }, English, &installer).await;
     crate::plugins::active::publish(None);
 
     assert_eq!(outcome, Outcome::Passed);

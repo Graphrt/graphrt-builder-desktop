@@ -621,7 +621,7 @@ async fn the_round_24_agent_is_repaired_by_the_build_and_runs_to_the_deck() {
     let trial = super::super::dry_run::check(
         &agent.flow_yaml,
         &attached.files,
-        super::super::dry_run::Samples { db: &db, paths: &request_paths },
+        super::super::dry_run::Samples { db: &db, paths: &request_paths, settings: None },
         super::super::language::Language::English,
     )
     .await;
