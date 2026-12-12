@@ -43,8 +43,8 @@ fn a_working_day_of_the_month_is_the_scheduler_s_and_a_working_day_no_month_has_
 
 #[test]
 fn a_time_alone_changes_the_hour_of_the_schedule_there_is() {
-    assert_eq!(requested("ubah jadwalnya jadi jam 9", Indonesian), Some(Requested::HourOnly(9)));
-    assert_eq!(requested("make it run at 9am", English), Some(Requested::HourOnly(9)));
+    assert_eq!(requested("ubah jadwalnya jadi jam 9", Indonesian), Some(Requested::HourOnly(9, 0)));
+    assert_eq!(requested("make it run at 9am", English), Some(Requested::HourOnly(9, 0)));
     assert_eq!(requested("send the message at 9am", English), None, "no word about the schedule");
     assert_eq!(with_hour("0 0 8 1 * *", 9).as_deref(), Some("0 0 9 1 * *"));
     assert_eq!(with_hour("0 0 * * * *", 9).as_deref(), Some("0 0 9 * * *"));
@@ -201,4 +201,87 @@ fn a_schedule_that_cannot_be_saved_names_what_to_say_instead() {
         sentence(&Applied::Unsupported { words, saved: Some("0 0 8 1 * *".into()), suggestion }, English).unwrap();
     assert!(told.contains("Reply \"day 28 at 9:00\"") && told.contains("The saved schedule is unchanged"), "{told}");
     assert!(!told.contains("weekend"), "{told}");
+}
+
+// ---------------------------------------------------------------------------------------
+// Item 375's round: the messages of the chats whose saved schedule was not the one asked for
+// ---------------------------------------------------------------------------------------
+
+/// uc03 turn 4: a daily 08:00 schedule, "ganti jamnya jadi 7.30 pagi" with a sentence about Sunday before it.
+const UC03_TURN4: &str =
+    "Hari Minggu toko tutup, jadi Senin pagi tidak usah kirim (kemarin Minggu). Dan ganti jamnya jadi 7.30 pagi.";
+/// uc04 turn 5.
+const UC04_TURN5: &str =
+    "Run it every 15 minutes on weekdays from 07:00 to 19:00 Jakarta time, and only on emails that arrived since the last run.";
+/// uc10 turn 3.
+const UC10_TURN3: &str = "Jalankan Senin sampai Sabtu saja, Minggu libur.";
+/// uc06 turn 3: a date of the calendar in a sentence about the due dates.
+const UC06_TURN3: &str = "Kalau total hasil baca tidak sama dengan subtotal dikurangi diskon ditambah PPN, tandai baris itu 'perlu dicek', jangan diam-diam diperbaiki. Tambahkan sheet kedua berisi total per vendor dan faktur yang jatuh tempo dalam 14 hari ke depan dari tanggal 6 Desember 2026.";
+
+#[test]
+fn the_round_s_five_messages_are_saved_as_asked() {
+    for (text, language, before, after) in [
+        (UC03_TURN4, Indonesian, "0 0 8 * * *", "0 30 7 * * *"),
+        (UC04_TURN5, English, "0 0 7 * * *", "0 */15 7-18 * * Mon-Fri"),
+        (UC10_TURN3, Indonesian, "0 0 7 * * *", "0 0 7 * * Mon-Sat"),
+        ("Jalankan tiap Senin dan Kamis jam 9", Indonesian, "0 0 7 * * *", "0 0 9 * * Mon,Thu"),
+    ] {
+        let db = Database::open_in_memory().unwrap();
+        let id = agent_with_trigger(&db, before, false);
+        let applied = apply(&db, &id, text, language);
+        assert!(matches!(applied, Applied::Changed { .. }), "{text}: {applied:?}");
+        assert_eq!(saved_cron(&db, &id), after, "{text}");
+        let said = sentence(&applied, language).unwrap();
+        assert!(said.contains(&format!("`{after}`")), "{said}");
+    }
+}
+
+#[test]
+fn the_words_of_a_saved_schedule_name_the_minute_and_the_days() {
+    let db = Database::open_in_memory().unwrap();
+    let id = agent_with_trigger(&db, "0 0 8 * * *", false);
+    let said = sentence(&apply(&db, &id, UC03_TURN4, Indonesian), Indonesian).unwrap();
+    assert!(said.contains("pukul 07:30"), "{said}");
+    let id = agent_with_trigger(&db, "0 0 7 * * *", false);
+    let said = sentence(&apply(&db, &id, UC10_TURN3, Indonesian), Indonesian).unwrap();
+    assert!(said.contains("Senin sampai Sabtu pukul 07:00"), "{said}");
+    let said = sentence(&apply(&db, &id, UC04_TURN5, English), English).unwrap();
+    assert!(said.contains("every 15 minutes, Monday to Friday, from 07:00 to 18:45"), "{said}");
+}
+
+#[test]
+fn a_date_of_the_calendar_in_a_sentence_is_not_a_day_of_the_month_to_run_on() {
+    let db = Database::open_in_memory().unwrap();
+    let id = agent_with_trigger(&db, "0 0 8 * * Mon", false);
+    assert_eq!(requested(UC06_TURN3, Indonesian), None);
+    assert_eq!(apply(&db, &id, UC06_TURN3, Indonesian), Applied::NotAsked);
+    assert_eq!(saved_cron(&db, &id), "0 0 8 * * Mon");
+    // The answer the app suggests still saves a date of the month.
+    assert_eq!(cron("tanggal 28 jam 9", Indonesian).as_deref(), Some("0 0 9 28 * *"));
+}
+
+#[test]
+fn a_time_without_a_word_about_the_schedule_is_only_a_change_of_time_for_an_agent_that_has_one() {
+    assert_eq!(requested("ganti jamnya jadi 7.30 pagi", Indonesian), None);
+    assert_eq!(requested_for("ganti jamnya jadi 7.30 pagi", Indonesian, true), Some(Requested::HourOnly(7, 30)));
+    // A message about the text it writes is not about the schedule.
+    assert_eq!(requested_for("tulis pesan pukul 9 pagi di judulnya", Indonesian, true), None);
+    // A day of the week in a sentence about the data is not a schedule either.
+    assert_eq!(requested_for("Hari Minggu toko tutup, jadi Senin pagi tidak usah kirim", Indonesian, true), None);
+}
+
+#[test]
+fn a_minute_stays_in_the_schedule_a_build_reads_from_the_job() {
+    assert_eq!(cron("Setiap hari jam 7.30 pagi kirim rekap", Indonesian).as_deref(), Some("0 30 7 * * *"));
+    assert_eq!(cron("every weekday at 17:45", English).as_deref(), Some("0 45 17 * * Mon-Fri"));
+    // The hour alone, as before.
+    assert_eq!(cron("every weekday at 7am", English).as_deref(), Some("0 0 7 * * Mon-Fri"));
+}
+
+#[test]
+fn every_cron_of_these_readings_is_one_the_scheduler_holds() {
+    for cron in ["0 30 7 * * *", "0 */15 7-18 * * Mon-Fri", "0 0 7 * * Mon-Sat", "0 0 9 * * Mon,Thu", "0 0 */2 * * *"] {
+        crate::scheduler::next_fire_after(cron, "Asia/Jakarta", chrono::Utc::now())
+            .unwrap_or_else(|error| panic!("{cron}: {error}"));
+    }
 }

@@ -80,6 +80,9 @@ pub(super) const HANDMADE: &str = "handmade";
 /// Checks of data the job asks for that are not made with `duckdb.query` and `rule-check` ([`super::data_qc`]).
 pub(super) const DATA_QC: &str = "data_qc";
 
+/// A channel the job sends to and no step sends through ([`super::delivery`]).
+pub(super) const DELIVERY: &str = "delivery";
+
 /// Each waivable check, the words its message always has, and what the person is told.
 const WAIVERS: &[(&str, &str)] = &[
     (TABLE_AS_COLUMN, "is read as a column, but"),
@@ -109,6 +112,7 @@ const WAIVERS: &[(&str, &str)] = &[
     (LIST_FIELD_IDS, "A list has no such field"),
     (HANDMADE, "that is written by hand, and the listed plugin"),
     (DATA_QC, "does not make them with the built-in steps"),
+    (DELIVERY, "and no step of the document sends through"),
 ];
 
 /// Whether a check is about what the numbers cover and not about a draft that breaks: it is sent back
@@ -127,6 +131,7 @@ pub(super) fn is_soft(key: &str) -> bool {
             | PARTS
             | REPEATED_APPROVAL
             | HANDMADE
+            | DELIVERY
     )
 }
 
@@ -223,6 +228,10 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
         HANDMADE => (
             "ada langkah yang memanggil alamat web langsung padahal katalog punya plugin untuk itu (minta saya menggantinya dengan plugin kalau mau)",
             "a step calls a web address by hand although the catalog has a plugin for it (ask me to use the plugin instead if you want)",
+        ),
+        DELIVERY => (
+            "ada saluran pengiriman yang Anda sebut (mis. Slack atau email) tetapi belum ada langkah yang mengirim ke sana, jadi hasilnya tidak sampai ke sana",
+            "a channel you named (for example Slack or email) has no step that sends to it yet, so the result does not reach it",
         ),
         DATA_QC => (
             "cek kualitas data belum memakai langkah bawaan (duckdb dan rule-check), jadi hasilnya bisa berbeda tiap run",

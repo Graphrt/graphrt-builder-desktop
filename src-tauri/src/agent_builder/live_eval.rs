@@ -27,6 +27,7 @@ use serde_json::json;
 
 use super::*;
 
+mod advanced;
 mod check_replay;
 mod config_split;
 mod data_source;
@@ -325,8 +326,17 @@ fn eval_setup(model_name: &str) -> EvalSetup {
     if env_or("GRAPHRT_EVAL_PROVIDER", "ollama") == "graphrt" {
         // Graphrt Credit as the app uses it: the router at `GRAPHRT_EVAL_ROUTER_URL` (with its /v1) and a token in
         // `GRAPHRT_EVAL_ROUTER_TOKEN` (memory only). Each build and each change is a router conversation of its own.
-        let token = std::env::var("GRAPHRT_EVAL_ROUTER_TOKEN").expect("set GRAPHRT_EVAL_ROUTER_TOKEN");
-        credentials.set_api_key(ModelProvider::Graphrt, token.trim()).unwrap();
+        // A token in the variable is used as it is; without one the e2e account's script gives it, as the signed in app
+        // gets its token from collab (`advanced::ScriptTokens`, the harness of item 375's rounds).
+        match std::env::var("GRAPHRT_EVAL_ROUTER_TOKEN") {
+            Ok(token) => credentials.set_api_key(ModelProvider::Graphrt, token.trim()).unwrap(),
+            Err(_) => {
+                crate::graphrt_credit::account::register_account_tokens(Arc::new(advanced::ScriptTokens));
+                credentials
+                    .set_api_key(ModelProvider::Graphrt, crate::graphrt_credit::account::SIGNED_IN_MARKER)
+                    .unwrap();
+            }
+        }
         let db = Database::open_in_memory().unwrap();
         db.set_setting(crate::graphrt_credit::SETTING_ROUTER_URL, &router_url()).unwrap();
         let registry = crate::credentials::build_model_registry(&credentials, &db).unwrap();

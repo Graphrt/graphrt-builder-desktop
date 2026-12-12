@@ -69,6 +69,7 @@ mod deck_stale;
 mod deck_summary;
 mod deck_tables;
 mod deck_values;
+mod delivery;
 mod derivable_questions;
 pub(crate) mod diff;
 mod draft_audit;
@@ -106,6 +107,7 @@ mod file_reads;
 pub mod file_roles;
 mod file_structure;
 mod filter_change;
+mod grounded_gate;
 mod guided;
 mod handmade_steps;
 pub mod history;
@@ -134,6 +136,8 @@ mod narrative_rules;
 mod narrative_tests;
 mod needs;
 mod output_file;
+#[cfg(test)]
+mod p1_round_tests;
 mod period_scope;
 mod pii_guard;
 mod plugin_steps;
@@ -555,13 +559,24 @@ async fn build_core(
     let provider_choices = provider_choice::choices_to_ask(told, &provider_facts, &[]);
     // Where the input data comes from: asked, confirmed or named in the chat's first line. The
     // account question stands in for it while that is open. An answer given before the build is the source.
+    let from_the_job = data_source::detect(description, !request.example_files.is_empty());
     let source = match &request.answered {
-        Some(answered) => match data_source::answer(&answered.answer) {
+        // The answer names the source only when the job left it open; an answer to another question (the account
+        // that sends, the channel) says "email" for where the result goes, not where the data comes from (item 375:
+        // a job that reads a file was told "Data source: email").
+        Some(answered) if from_the_job == data_source::Source::Open => match data_source::answer(&answered.answer) {
             data_source::Source::Open => data_source::Source::None,
             named => named,
         },
-        None if provider_choices.is_empty() => data_source::detect(description, !request.example_files.is_empty()),
+        Some(_) => from_the_job,
+        None if provider_choices.is_empty() => from_the_job,
         None => data_source::Source::None,
+    };
+    // The email accounts that could send what the job sends by email, when it names none (and the answer did not).
+    let email_senders = if no_sending {
+        Vec::new()
+    } else {
+        provider_choice::email_senders_to_ask(told, &provider_choice::all_facts())
     };
     // A request too thin to build from is asked about before anything is drafted ([`vague_request`]), whatever the
     // kind: the model would make up the rest (item 367: "Buatkan saya chatbot" became "Chatbot Toko Sederhana").
@@ -580,11 +595,6 @@ async fn build_core(
         // no app at all, and an email with no account, are asked first.
         let unnamed_channels: &[channels::Channel] =
             if channels::names_none(description, &all_channels) { &channel_choices } else { &[] };
-        let email_senders = if no_sending {
-            Vec::new()
-        } else {
-            provider_choice::email_senders_to_ask(description, &provider_choice::all_facts())
-        };
         let open = ask_first::Open {
             source,
             scheduled: guided::schedule_in_words(description).is_some()
@@ -656,6 +666,8 @@ async fn build_core(
                             channels::request_note(&channel_choices),
                             provider_choice::request_note(&provider_choices),
                             provider_choice::named_note(told, &provider_facts),
+                            // A build with example files is not held for this question: it is asked in the reply.
+                            provider_choice::sender_note(&email_senders),
                             no_sending.then(data_source::no_sending_note),
                             request.answered.as_ref().map(ask_first::answer_note),
                             match &request.answered {
@@ -854,6 +866,10 @@ async fn build_core(
     let mut from_the_app: Vec<String> = app_questions.clone();
     questions.extend(app_questions);
     // The account to read from comes first: it decides which plugin the agent needs.
+    // The account that sends the email of a build that was not held back for it comes right after.
+    let sender_question = provider_choice::sender_fallback_question(&email_senders, &questions, language);
+    from_the_app.extend(sender_question.iter().cloned());
+    questions.splice(0..0, sender_question);
     let account_questions = provider_choice::fallback_question(&provider_choices, &questions, language);
     from_the_app.extend(account_questions.iter().cloned());
     questions.splice(0..0, account_questions);
@@ -1752,14 +1768,17 @@ async fn draft_keeping_last(
         let flow_yaml = revise_shape::message_as_text_field(flow_yaml);
         // An index in a selector (`rows, 0, facts`) is a text to graphrt.
         let flow_yaml = selector_parts::quote_indexes(flow_yaml);
-        // A step no edge touches can never run: it is taken out, and the person is told.
+        // A step no edge touches can never run: one the model just added is connected, one it left behind is taken
+        // out, and the person is told.
         // A step written inside a loop without `parent` is put into it (the edges say where it is).
         let flow_yaml = loop_scope::adopt_into_loops(loop_scope::drop_reply_parts(flow_yaml));
-        let flow_yaml = match broken_check::drop_unconnected(&flow_yaml, language) {
-            Some((mended, note)) => {
-                log::info!("a step no edge touches was taken out");
-                if !stuck_notes.contains(&note) {
-                    stuck_notes.push(note);
+        let flow_yaml = match broken_check::mend_unconnected(&flow_yaml, unchanged, language) {
+            Some((mended, notes)) => {
+                log::info!("a step no edge touches was connected or taken out");
+                for note in notes {
+                    if !stuck_notes.contains(&note) {
+                        stuck_notes.push(note);
+                    }
                 }
                 mended
             }
@@ -1849,6 +1868,8 @@ async fn draft_keeping_last(
         // A QC report file and the comparison with a reference narrative, when the request asks for them.
         // The report text must not be empty before a deck or a file is made from it.
         let flow_yaml = narrative_check::add_not_empty_checks(flow_yaml);
+        // A grounded text that can reach a send is stopped when a number of it is not in the facts.
+        let flow_yaml = grounded_gate::add_gates(flow_yaml);
         // A wrong answer of a structured step is asked again once (graphrt's `revise`), not a failed run.
         // (a new agent only: a change keeps the steps it did not touch exactly as they were)
         let flow_yaml = if unchanged.is_none() { narrative_check::add_schema_retry(flow_yaml) } else { flow_yaml };
@@ -2339,6 +2360,13 @@ pub(crate) struct DraftTrust<'a> {
     pub request: &'a str,
 }
 
+/// The problem to send back when the request sends to a channel no step sends through ([`delivery`]).
+fn delivery_problem(flow_yaml: &str, request: &str) -> Option<String> {
+    let channels = channels::available_channels();
+    let email_open = !provider_choice::email_senders_to_ask(request, &provider_choice::all_facts()).is_empty();
+    delivery::missing_delivery(flow_yaml, request, &channels, email_open)
+}
+
 /// Compiles the document and checks its model nodes use configured providers.
 /// `Err` holds a message meant for the model to fix.
 fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_>) -> Result<FlowSummary, String> {
@@ -2461,6 +2489,7 @@ fn validate_draft_waiving(
         value_reads::wide_value_problem(flow_yaml),
         blocks_unnest::unnest_problem(flow_yaml),
         gate(waivers::APPROVAL, approval_order::approval_problem(flow_yaml, trust.request)),
+        gate(waivers::DELIVERY, delivery_problem(flow_yaml, trust.request)),
         gate(waivers::PARTS, report_parts::unread_problem(flow_yaml, trust.files, trust.request)),
         unused_tables::unused_tables_problem(flow_yaml),
         sql_params::unbound_params_problem(flow_yaml),

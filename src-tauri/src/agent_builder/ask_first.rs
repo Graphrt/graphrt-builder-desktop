@@ -20,8 +20,8 @@
 //! ([`ask`]). The next message of that chat is the answer, whatever it says: the agent is built from the request and
 //! the answer ([`Answered`], [`answer_note`]) into the agent that waited. No model is called to ask.
 //!
-//! A build with knowledge files or an example of the result is not held back: those are indexed and compared
-//! right after the build, and the questions are asked in its reply as before.
+//! A build with knowledge files, an example of the result or example files of the input is not held back: those are
+//! indexed, compared or read right after the build, and the questions are asked in its reply as before.
 //!
 //! A request too thin to build from at all ("Buatkan saya chatbot") waits the same way, with the questions of
 //! [`super::vague_request`] ([`Reason::ThinRequest`]).
@@ -92,10 +92,15 @@ pub(super) struct Open<'a> {
     pub email_senders: &'a [provider_choice::Provider],
 }
 
-/// Whether a build of `request` may be held back for a question: not one that was answered already, and not one
-/// whose files are indexed or compared right after the build.
+/// Whether a build of `request` may be held back for a question: not one that was answered already, not one whose
+/// files are indexed or compared right after the build, and not one with example files to read. A job that comes with
+/// its example data can be drafted and checked against the request at once (item 375: four jobs with files spent their
+/// first turn on "which email account sends it?" and were not checked), and the question is asked in the reply.
 pub(super) fn may_hold(request: &BuildRequest) -> bool {
-    request.answered.is_none() && request.knowledge_files.is_empty() && request.expected_files.is_empty()
+    request.answered.is_none()
+        && request.knowledge_files.is_empty()
+        && request.expected_files.is_empty()
+        && request.example_files.is_empty()
 }
 
 /// A question of the app without its last sentence about what the draft does meanwhile ("Until you choose, the
@@ -433,6 +438,22 @@ mod sender_tests {
                 "Email-nya dikirim dari akun mana? Pilihan: Gmail, Outlook atau Microsoft 365, penyedia lain lewat SMTP."
             )
         );
+    }
+
+    #[test]
+    fn a_build_that_was_not_held_back_asks_the_account_in_its_reply_unless_the_builder_did() {
+        let catalog = crate::plugins::tests::mail_catalog(&[]);
+        let operations = crate::plugins::operations::operations_of(&[], Some(&catalog));
+        let facts = facts_of(&operations, Some(&catalog));
+        let rate =
+            "Pantau harga kurs USD ke IDR setiap hari jam 9 dan kirim email ke saya kalau kursnya di atas 16.500.";
+        let open = email_senders_to_ask(rate, &facts);
+        let asked = provider_choice::sender_fallback_question(&open, &[], Language::Indonesian);
+        assert!(asked.is_some_and(|question| question.starts_with("Email-nya dikirim dari akun mana?")));
+        let builders_own = vec!["Pakai Gmail atau Outlook untuk mengirim email?".to_owned()];
+        assert_eq!(provider_choice::sender_fallback_question(&open, &builders_own, Language::Indonesian), None);
+        assert!(provider_choice::sender_note(&open).is_some());
+        assert!(provider_choice::sender_note(&[]).is_none());
     }
 
     #[test]

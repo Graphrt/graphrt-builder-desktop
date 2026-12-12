@@ -406,6 +406,38 @@ pub(super) fn email_sender_question(senders: &[Provider], language: Language) ->
     })
 }
 
+/// The note added to a build request that is not held back for the account that sends its email (a job with example
+/// files): the draft goes as far as the message and leaves the sending to the account the person names in the reply.
+pub(super) fn sender_note(senders: &[Provider]) -> Option<String> {
+    if senders.is_empty() {
+        return None;
+    }
+    Some(
+        "Sending email: the job sends by email without saying from which account, and several plugins could. Do not \
+         pick one of them and add no email sending step yet: write the message and keep its approval, and say in your \
+         opening sentence that the email is sent once the person names the account. The app asks which one."
+            .to_owned(),
+    )
+}
+
+/// The question the app adds to the reply of a build that was not held back for [`email_sender_question`], unless the
+/// questions already name two of the options.
+pub(super) fn sender_fallback_question(
+    senders: &[Provider],
+    questions: &[String],
+    language: Language,
+) -> Option<String> {
+    let asked = |text: &String| {
+        let lowered = text.to_lowercase();
+        let named = ["gmail", "outlook", "microsoft 365", "smtp"].iter().filter(|name| lowered.contains(*name)).count();
+        named >= 2
+    };
+    if questions.iter().any(asked) {
+        return None;
+    }
+    email_sender_question(senders, language)
+}
+
 /// The note for a request whose job names the one provider among several: use that plugin.
 pub(super) fn named_note(job: &str, facts: &[PluginFacts]) -> Option<String> {
     let notes: Vec<String> = TOPICS

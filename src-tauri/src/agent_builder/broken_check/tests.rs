@@ -74,6 +74,88 @@ fn a_step_no_edge_touches_is_taken_out_and_one_something_reads_or_a_loop_body_is
         .is_none());
 }
 
+/// Item 375's uc04 and uc05: the change added a step (a draft reply, a post to Slack) and wrote no edge for it.
+const BEFORE: &str = r"graph:
+  nodes:
+    - { id: start, type: start }
+    - { id: fetch_issues, type: github.list_issues }
+    - { id: draft_summary, type: llm, title: Write weekly summary }
+    - { id: end, type: end, outputs: [ { variable: summary, value_selector: [draft_summary, text] } ] }
+  edges:
+    - { source: start, target: fetch_issues }
+    - { source: fetch_issues, target: draft_summary }
+    - { source: draft_summary, target: end }
+";
+
+fn with_a_step_no_edge_reaches(step: &str) -> String {
+    BEFORE.replace("    - { id: end,", &format!("    - {step}\n    - {{ id: end,"))
+}
+
+#[test]
+fn a_step_the_change_added_without_an_edge_is_connected_after_the_step_it_reads_and_a_left_behind_one_is_taken_out() {
+    let added = with_a_step_no_edge_reaches(
+        r##"{ id: send_slack_message, type: slack.post_message, title: Post weekly summary to Slack, channel: "#eng-weekly", text: "{{#draft_summary.text#}}" }"##,
+    );
+    let (mended, notes) = mend_unconnected(&added, Some(BEFORE), Language::English).expect("it is connected");
+    let after: serde_json::Value = serde_saphyr::from_str(&mended).unwrap();
+    let edges = after.pointer("/graph/edges").unwrap().as_array().unwrap();
+    let has = |source: &str, target: &str| edges.iter().any(|e| e["source"] == source && e["target"] == target);
+    assert!(has("draft_summary", "send_slack_message") && has("send_slack_message", "end"), "{mended}");
+    assert!(!has("draft_summary", "end"), "the way on goes through the new step: {mended}");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains("\"Post weekly summary to Slack\" (send_slack_message)")
+            && notes[0].contains("put it into the order"),
+        "{notes:?}"
+    );
+    assert!(drop_unconnected(&mended, Language::English).is_none(), "nothing is left loose");
+
+    // The same step in the document before the change is what the model meant to remove.
+    let (dropped, notes) = mend_unconnected(&added, Some(&added), Language::English).expect("it is taken out");
+    assert!(!dropped.contains("send_slack_message"), "{dropped}");
+    assert!(notes[0].contains("could never run") && !notes[0].contains("put it into"), "{notes:?}");
+}
+
+#[test]
+fn a_step_that_reads_nothing_goes_before_the_end_and_the_sentence_is_in_the_language_of_the_person() {
+    let added = with_a_step_no_edge_reaches(
+        r#"{ id: tell_team, type: slack.post_message, title: Tell the team, text: "Done" }"#,
+    );
+    let (mended, notes) = mend_unconnected(&added, None, Language::Indonesian).expect("it is connected");
+    assert!(mended.contains("source: draft_summary") && mended.contains("target: tell_team"), "{mended}");
+    assert!(notes[0].starts_with("Langkah \"Tell the team\" (tell_team) tadi tidak terhubung"), "{notes:?}");
+}
+
+#[test]
+fn a_way_that_branches_where_the_step_would_go_leaves_it_to_be_taken_out_as_before() {
+    let branching = r"graph:
+  nodes:
+    - { id: start, type: start }
+    - { id: a, type: llm }
+    - { id: b, type: llm }
+    - { id: c, type: llm }
+    - { id: extra, type: llm, title: Extra, prompt: 'Use {{#a.text#}}' }
+    - { id: end, type: end }
+  edges:
+    - { source: start, target: a }
+    - { source: a, target: b, handle: yes }
+    - { source: a, target: c, handle: no }
+    - { source: b, target: end }
+    - { source: c, target: end }
+";
+    let (mended, notes) = mend_unconnected(
+        branching,
+        Some(
+            branching
+                .replace("    - { id: extra, type: llm, title: Extra, prompt: 'Use {{#a.text#}}' }\n", "")
+                .as_str(),
+        ),
+        Language::English,
+    )
+    .expect("one step goes");
+    assert!(!mended.contains("extra") && notes.len() == 1 && notes[0].contains("could never run"), "{notes:?}");
+}
+
 mod build {
     use std::sync::Arc;
 

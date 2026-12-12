@@ -140,6 +140,66 @@ pub(super) fn channels_to_choose(job: &str, channels: &[Channel]) -> Vec<Channel
     }
 }
 
+/// Words that say the next words are where something goes ("ke Slack", "to my email", "via Telegram").
+const DESTINATION_CUES: &[&str] =
+    &["ke", "to", "via", "lewat", "melalui", "di", "on", "kepada", "into", "channel", "kanal"];
+
+/// Words that say the job sends, tells or posts something.
+const SENDING_CUES: &[&str] = &[
+    "kirim",
+    "kirimkan",
+    "dikirim",
+    "mengirim",
+    "mengirimkan",
+    "kirimi",
+    "send",
+    "sends",
+    "sent",
+    "sending",
+    "post",
+    "posts",
+    "posting",
+    "notifikasi",
+    "notif",
+    "notify",
+    "notification",
+    "notifications",
+    "kabari",
+    "beritahu",
+    "umumkan",
+    "alert",
+    "forward",
+    "teruskan",
+];
+
+/// The channels the job sends its result to: each one it names right after a word that says where something goes or
+/// right next to a word that sends ("kirim ... ke email saya", "post it to the #eng-weekly Slack channel"). A channel
+/// the job only reads from ("baca pesan dari Slack") is not one.
+///
+/// @example "Kirim ke email saya dan ke channel Slack #penjualan-harian" names email and Slack
+/// @example "Summarize the messages I get on Slack" names none
+pub(super) fn sent_to(job: &str, channels: &[Channel]) -> Vec<Channel> {
+    let words = job_words(job);
+    channels
+        .iter()
+        .filter(|channel| {
+            let names = channel_words(channel);
+            words.iter().enumerate().any(|(index, word)| {
+                if !names.contains(word) {
+                    return false;
+                }
+                // "ke Slack", "to the #eng-weekly Slack channel": a word that says where, shortly before the name,
+                // and a word that sends somewhere before that.
+                let before = &words[index.saturating_sub(12)..index];
+                let goes_to = before.iter().rev().take(5).any(|word| DESTINATION_CUES.contains(&word.as_str()));
+                let sends = before.iter().any(|word| SENDING_CUES.contains(&word.as_str()));
+                goes_to && sends
+            })
+        })
+        .cloned()
+        .collect()
+}
+
 /// Whether `job` names none of `channels`: it reaches out to people and leaves the app wholly open, so the
 /// choice is between every channel there is and not between two plugins of one app.
 pub(super) fn names_none(job: &str, channels: &[Channel]) -> bool {
