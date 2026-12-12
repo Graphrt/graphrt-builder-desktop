@@ -171,6 +171,7 @@ mod round14_questions_tests;
 mod round14_tests;
 #[cfg(test)]
 mod round15_tests;
+mod router_params;
 mod rule_expressions;
 mod rule_facts;
 mod rule_none;
@@ -184,6 +185,7 @@ mod scope_answer_tests;
 mod scope_tests;
 mod selector_parts;
 mod served_log;
+mod sql_addresses;
 /// The log line of a call, for the tests of the credit module.
 #[cfg(test)]
 pub(crate) use served_log::line as served_log_line;
@@ -1760,6 +1762,8 @@ async fn draft_keeping_last(
         let written = shape::quote_plain_text_values(shape::quote_selector_lists(written));
         let written = flow::quote_text_fields(&written).unwrap_or(written);
         let flow_yaml = use_available_models(written, builder);
+        // The router chooses the model of `graphrt-auto`: a temperature it may refuse is left out.
+        let flow_yaml = router_params::drop_temperature_for_router_choice(flow_yaml);
         // A model step that reads a guessed path into a response gets the whole response instead.
         let flow_yaml = whole_response::read_whole_responses(flow_yaml);
         // A template map written as a text (`map: |`) is a map: an object, as the guide says, checked against the deck.
@@ -2492,6 +2496,7 @@ fn validate_draft_waiving(
         gate(waivers::DELIVERY, delivery_problem(flow_yaml, trust.request)),
         gate(waivers::PARTS, report_parts::unread_problem(flow_yaml, trust.files, trust.request)),
         unused_tables::unused_tables_problem(flow_yaml),
+        sql_addresses::address_in_query_problem(flow_yaml),
         sql_params::unbound_params_problem(flow_yaml),
         sql_params::file_function_problem(flow_yaml),
         keep_columns::listed_columns_problem(flow_yaml, trust.files),
