@@ -155,6 +155,7 @@ impl Days {
     }
 
     /// The days of a cron day-of-week field (`Mon-Fri`, `Mon,Thu`, `*`), `None` for a field this does not read.
+    #[cfg(test)]
     pub(super) fn of_cron(field: &str) -> Option<Self> {
         if field == "*" {
             return Some(Self::all());
