@@ -1855,6 +1855,9 @@ async fn draft_keeping_last(
                     taken_out.push(gone);
                 }
                 mended
+            }
+            None => flow_yaml,
+        };
         // Numbers, addresses and rules the person may change are rows of a table of the project folder, not part of a step.
         let flow_yaml = match settings_table::move_to_table(&flow_yaml, job) {
             Some(moved) => {
