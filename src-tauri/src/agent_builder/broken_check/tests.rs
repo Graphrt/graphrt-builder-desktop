@@ -167,6 +167,26 @@ fn a_way_that_branches_where_the_step_would_go_leaves_it_to_be_taken_out_as_befo
     assert!(!mended.contains("extra") && notes.len() == 1 && notes[0].contains("could never run"), "{notes:?}");
 }
 
+#[test]
+fn a_sentence_about_a_step_taken_out_is_not_told_when_a_later_round_wrote_the_step_back() {
+    let with_step = with_a_step_no_edge_reaches(
+        r##"{ id: post_to_slack, type: slack.post_message, title: Post to Slack, channel: "#eng-weekly", text: "{{#draft_summary.text#}}" }"##,
+    );
+    let (dropped, notes) = mend_unconnected(&with_step, Some(&with_step), Language::English).expect("it goes");
+    let gone = taken_out(&with_step, &dropped, &notes[0]).expect("a step went");
+    assert_eq!(gone.ids, vec!["post_to_slack".to_owned()]);
+    let plain = vec!["Another note.".to_owned()];
+
+    // The final document still lacks the step: the sentence stays.
+    assert_eq!(
+        notes_still_true(&plain, std::slice::from_ref(&gone), &dropped),
+        vec!["Another note.".to_owned(), notes[0].clone()]
+    );
+    // A later round wrote it back (item 378, uc05): the sentence would be false.
+    assert_eq!(notes_still_true(&plain, &[gone], &with_step), plain);
+    assert!(taken_out(&with_step, &with_step, "x").is_none());
+}
+
 mod build {
     use std::sync::Arc;
 

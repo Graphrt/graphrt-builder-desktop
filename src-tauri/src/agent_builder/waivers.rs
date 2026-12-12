@@ -83,6 +83,9 @@ pub(super) const DATA_QC: &str = "data_qc";
 /// A channel the job sends to and no step sends through ([`super::delivery`]).
 pub(super) const DELIVERY: &str = "delivery";
 
+/// An email sent with an `http-request` and a mail API's address and key ([`super::delivery`]).
+pub(super) const HTTP_EMAIL: &str = "http_email";
+
 /// Each waivable check, the words its message always has, and what the person is told.
 const WAIVERS: &[(&str, &str)] = &[
     (TABLE_AS_COLUMN, "is read as a column, but"),
@@ -113,6 +116,7 @@ const WAIVERS: &[(&str, &str)] = &[
     (HANDMADE, "that is written by hand, and the listed plugin"),
     (DATA_QC, "does not make them with the built-in steps"),
     (DELIVERY, "and no step of the document sends through"),
+    (HTTP_EMAIL, "sends an email with an `http-request`"),
 ];
 
 /// Whether a check is about what the numbers cover and not about a draft that breaks: it is sent back
@@ -132,6 +136,7 @@ pub(super) fn is_soft(key: &str) -> bool {
             | REPEATED_APPROVAL
             | HANDMADE
             | DELIVERY
+            | HTTP_EMAIL
     )
 }
 
@@ -232,6 +237,10 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
         DELIVERY => (
             "ada saluran pengiriman yang Anda sebut (mis. Slack atau email) tetapi belum ada langkah yang mengirim ke sana, jadi hasilnya tidak sampai ke sana",
             "a channel you named (for example Slack or email) has no step that sends to it yet, so the result does not reach it",
+        ),
+        HTTP_EMAIL => (
+            "email dikirim lewat permintaan web dengan alamat dan kunci layanan email yang harus Anda cari sendiri, bukan lewat plugin email (minta saya memakai Gmail, Outlook atau SMTP kalau mau)",
+            "an email is sent with a web request and the address and key of a mail service you would have to find, not with an email plugin (ask me to use Gmail, Outlook or SMTP instead if you want)",
         ),
         DATA_QC => (
             "cek kualitas data belum memakai langkah bawaan (duckdb dan rule-check), jadi hasilnya bisa berbeda tiap run",

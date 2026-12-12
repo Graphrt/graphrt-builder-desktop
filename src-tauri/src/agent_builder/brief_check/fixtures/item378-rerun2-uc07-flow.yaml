@@ -1,0 +1,208 @@
+version: "1"
+name: competitor-price-watch
+description: >-
+  Watches competitor prices across 5 products daily and reports changes compared
+  to last week and your store prices.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: products_csv
+      type: file
+      required: true
+      label: Products and Competitor URLs (CSV)
+    - variable: threshold_percent
+      type: number
+      required: false
+      default: 5
+      label: Price change threshold (%)
+    - variable: email_recipient
+      type: text-input
+      required: true
+      label: Report recipient email address
+  - id: read_products
+    type: duckdb.query
+    title: Read products and competitor targets
+    tables:
+      products:
+        path: uploads/{{#start.products_csv#}}
+    sql: |-
+      SELECT
+        "Produk Kami" AS product_name,
+        TRY_CAST(REPLACE(REPLACE(REPLACE(CAST("Harga Kami" AS VARCHAR), 'Rp', ''), '.', ''), ',', '.') AS DOUBLE) AS our_price,
+        "URL TokoTekno" AS url_tokotekno,
+        TRY_CAST(REPLACE(REPLACE(REPLACE(CAST("Harga TokoTekno minggu lalu" AS VARCHAR), 'Rp', ''), '.', ''), ',', '.') AS DOUBLE) AS last_tokotekno,
+        "URL Gadget Barat" AS url_gadgetbarat,
+        TRY_CAST(REPLACE(REPLACE(REPLACE(CAST("Harga Gadget Barat minggu lalu" AS VARCHAR), 'Rp', ''), '.', ''), ',', '.') AS DOUBLE) AS last_gadgetbarat,
+        "URL ElektroMart" AS url_elektromart,
+        TRY_CAST(REPLACE(REPLACE(REPLACE(CAST("Harga ElektroMart minggu lalu" AS VARCHAR), 'Rp', ''), '.', ''), ',', '.') AS DOUBLE) AS last_elektromart
+      FROM products
+  - id: check_prices
+    type: agent
+    title: Check competitor pages and price changes
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    instruction: "You are a competitor price monitoring assistant. You read product details and URLs from input data. You analyze the competitor pages to identify current prices for each listed product, handling formats like 'Rp 1.299.000' and plain numbers. Explicitly name each of the 5 products from our price list. Explicitly name each of the 3 competitors: TokoTekno, Gadget Barat, and ElektroMart. If a page cannot be read or a product is missing, explicitly state which one and never guess a price or treat it as zero. Report only changes compared with the last run: price changes of 5% or more, and products that went out of stock or came back. For each change, show old price, new price, percent change, and how it compares with my own store price. Provide a structured, clean Markdown table and a detailed bulleted breakdown."
+    query: "Analyze price changes of 5% or more and stock updates based on this product list: {{#read_products.data.rows#}}"
+  - id: approve_report
+    type: human-input
+    title: Review price change report
+    prompt: Review today's competitor price changes before saving the summary.
+    form:
+      fields:
+      - name: final_notes
+        label: Daily Price Report
+        type: paragraph
+        required: false
+        default: "{{#check_prices.text#}}"
+    actions:
+    - id: approve
+      title: Approve
+      outcome: approve
+    - id: skip
+      title: Dismiss
+      outcome: reject
+  - id: count_summary
+    type: code
+    title: Count monitored products and summarize changes
+    code_language: javascript
+    variables:
+    - variable: products
+      value_selector:
+      - read_products
+      - data
+      - rows
+    - variable: approved_text
+      value_selector:
+      - approve_report
+      - final_notes
+    code: |
+      function main({ products, approved_text }) {
+        const list = products || [];
+        const threshold = list.length > 0 && list[0].threshold !== undefined ? list[0].threshold : 0.05;
+        const has_changes = Boolean(approved_text && approved_text.trim().length > 0);
+        return {
+          products_checked: list.length,
+          competitors_monitored: 3,
+          threshold: threshold,
+          has_changes: has_changes,
+          summary: "Checked prices for " + list.length + " products across 3 competitors using threshold " + (threshold * 100) + "%.",
+          report_text: approved_text || ""
+        };
+      }
+    outputs:
+      products_checked:
+        type: number
+      competitors_monitored:
+        type: number
+      threshold:
+        type: number
+      has_changes:
+        type: boolean
+      summary:
+        type: string
+      report_text:
+        type: string
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - count_summary
+      - summary
+    - variable: report
+      value_selector:
+      - count_summary
+      - report_text
+    - variable: products_checked
+      value_selector:
+      - count_summary
+      - products_checked
+    - variable: competitors_monitored
+      value_selector:
+      - count_summary
+      - competitors_monitored
+  - id: read_products_personal_data_check
+    type: text-check
+    title: Make sure no email or phone number is left
+    text:
+    - read_products
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: qc
+    type: rule-check
+    title: Check products and prices
+    values:
+      facts:
+      - count_summary
+      - products_checked
+    rules:
+    - id: no_products
+      when: facts == 0
+      severity: error
+      message: "No products found to monitor: check the input CSV."
+    on_fail: error
+  - id: check_has_changes
+    type: if-else
+    title: Check if there are changes to report
+    cases:
+    - case_id: "true"
+      logical_operator: and
+      conditions:
+      - variable_selector:
+        - count_summary
+        - has_changes
+        comparison_operator: is
+        value: "true"
+  - id: send_email
+    type: email.send_email
+    title: Send price report by email
+    to: "{{#start.email_recipient#}}"
+    subject: Daily Competitor Price Report
+    text: "{{#count_summary.report_text#}}"
+  - id: send_slack
+    type: slack.api_request
+    title: Post price report to Slack
+    path: /chat.postMessage
+    method: POST
+    body:
+      channel: "#pricing"
+      text: "{{#count_summary.report_text#}}"
+  - id: join_channels
+    type: template-transform
+    title: Join sending steps
+    template: sent
+    variables: []
+  edges:
+  - source: start
+    target: read_products
+  - source: read_products_personal_data_check
+    target: check_prices
+  - source: check_prices
+    target: approve_report
+  - source: approve_report
+    target: count_summary
+    handle: approve
+  - source: count_summary
+    target: qc
+  - source: read_products
+    target: read_products_personal_data_check
+  - source: qc
+    target: check_has_changes
+  - source: check_has_changes
+    target: send_email
+    handle: "true"
+  - source: send_email
+    target: send_slack
+  - source: send_slack
+    target: join_channels
+  - source: join_channels
+    target: end
+  - source: check_has_changes
+    target: end
+    handle: "false"

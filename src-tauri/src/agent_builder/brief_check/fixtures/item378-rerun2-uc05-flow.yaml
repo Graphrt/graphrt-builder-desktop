@@ -1,0 +1,259 @@
+version: "1"
+name: weekly-github-issues-summary
+description: >-
+  Summarizes GitHub issue activity over the past 7 days, highlighting open and
+  closed issues, oldest bugs, security tickets, and top closers, then posts to Slack
+  and drafts the email.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: repo_owner
+      type: text-input
+      required: true
+      default: acme-billing
+      label: Repository owner
+    - variable: repo_name
+      type: text-input
+      required: true
+      default: billing-service
+      label: Repository name
+    - variable: slack_channel
+      type: text-input
+      required: true
+      default: "#eng-weekly"
+      label: Slack channel
+    - variable: recipient_email
+      type: text-input
+      required: false
+      default: lead@acme-billing.example.test
+      label: Recipient email
+  - id: fetch_issues
+    type: github.list_issues
+    title: Fetch recent GitHub issues
+    owner: "{{#start.repo_owner#}}"
+    repo: "{{#start.repo_name#}}"
+    state: all
+    limit: 100
+  - id: analyze_metrics
+    type: code
+    title: Calculate 7-day issue metrics
+    code_language: javascript
+    variables:
+    - variable: raw_issues
+      value_selector:
+      - fetch_issues
+      - data
+    code: |
+      function main({ raw_issues }) {
+        if (!Array.isArray(raw_issues)) {
+          return {
+            error: true,
+            total_issues: 0,
+            opened_last_7d: 0,
+            closed_last_7d: 0,
+            avg_days_to_close: 0,
+            top_closer: 'None',
+            oldest_open_bugs: [],
+            open_security_issues: [],
+            summary_sentence: 'Failed to fetch issues from GitHub API.'
+          };
+        }
+        const issues = raw_issues.filter((i) => !i.pull_request);
+
+        const now = new Date();
+        const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+
+        let opened_last_7d = 0;
+        let closed_last_7d = 0;
+        let totalCloseTimeMs = 0;
+        const closerCounts = {};
+
+        const openBugs = [];
+        const openSecurity = [];
+
+        for (const item of issues) {
+          const createdAt = new Date(item.created_at);
+          const closedAt = item.closed_at ? new Date(item.closed_at) : null;
+          const labels = (item.labels || []).map((l) => (typeof l === 'string' ? l : l.name || '').toLowerCase());
+          const isOpen = item.state === 'open';
+
+          if (createdAt >= sevenDaysAgo) {
+            opened_last_7d++;
+          }
+
+          if (closedAt && closedAt >= sevenDaysAgo) {
+            closed_last_7d++;
+            totalCloseTimeMs += (closedAt.getTime() - createdAt.getTime());
+            const closer = (item.assignee && item.assignee.login) || (item.user && item.user.login) || 'unassigned';
+            closerCounts[closer] = (closerCounts[closer] || 0) + 1;
+          }
+
+          if (isOpen) {
+            const issueObj = {
+              number: item.number,
+              title: item.title,
+              created_at: item.created_at,
+              assignee: (item.assignee && item.assignee.login) || 'unassigned',
+              html_url: item.html_url
+            };
+            if (labels.includes('bug')) {
+              openBugs.push(issueObj);
+            }
+            if (labels.includes('security')) {
+              openSecurity.push(issueObj);
+            }
+          }
+        }
+
+        openBugs.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+        openSecurity.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+
+        const avgDaysToClose = closed_last_7d > 0 ? (totalCloseTimeMs / closed_last_7d / (1000 * 60 * 60 * 24)).toFixed(1) : '0';
+
+        let top_closer = 'None';
+        let top_closer_count = 0;
+        for (const [user, count] of Object.entries(closerCounts)) {
+          if (count > top_closer_count) {
+            top_closer_count = count;
+            top_closer = user;
+          }
+        }
+
+        return {
+          error: false,
+          total_issues: issues.length,
+          opened_last_7d,
+          closed_last_7d,
+          avg_days_to_close: avgDaysToClose,
+          top_closer: top_closer + (top_closer_count > 0 ? ' (' + top_closer_count + ' closed)' : ''),
+          oldest_open_bugs: openBugs.slice(0, 5),
+          open_security_issues: openSecurity,
+          summary_sentence: 'In the last 7 days: ' + opened_last_7d + ' issues opened, ' + closed_last_7d + ' closed (avg ' + avgDaysToClose + ' days to close). Top closer: ' + top_closer + '.'
+        };
+      }
+    outputs:
+      error:
+        type: boolean
+      total_issues:
+        type: number
+      opened_last_7d:
+        type: number
+      closed_last_7d:
+        type: number
+      avg_days_to_close:
+        type: string
+      top_closer:
+        type: string
+      oldest_open_bugs:
+        type: any
+      open_security_issues:
+        type: any
+      summary_sentence:
+        type: string
+  - id: draft_summary
+    type: llm
+    title: Write weekly summary
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    prompt_template:
+    - role: system
+      text: "You write clear, professional weekly engineering issue summaries in English. Format with clean markdown sections: Overview, Open Security Issues (listed first with titles and links), Oldest Open Bugs, and Top Contributor. Include the average days to close for issues closed that week. If there is an error fetching issues, state that the API call failed clearly. Use only the provided facts, never invent numbers or issues."
+    - role: user
+      text: |
+        Repository: {{#start.repo_owner#}}/{{#start.repo_name#}}
+        API Error status: {{#analyze_metrics.error#}}
+        Metrics for the last 7 days:
+        - Issues opened: {{#analyze_metrics.opened_last_7d#}}
+        - Issues closed: {{#analyze_metrics.closed_last_7d#}}
+        - Average days to close: {{#analyze_metrics.avg_days_to_close#}}
+        - Top closer: {{#analyze_metrics.top_closer#}}
+        - Open security issues: {{#analyze_metrics.open_security_issues#}}
+        - Oldest open bugs: {{#analyze_metrics.oldest_open_bugs#}}
+
+        Write the weekly digest report.
+  - id: review_summary
+    type: human-input
+    title: Review weekly summary draft
+    prompt: >-
+      Here is the weekly GitHub summary draft for
+      {{#start.repo_owner#}}/{{#start.repo_name#}}. You can edit the text before it is posted to Slack.
+    form:
+      fields:
+      - name: report
+        label: Summary report
+        type: paragraph
+        required: false
+        default: "{{#draft_summary.text#}}"
+    actions:
+    - id: approve
+      title: Post to Slack & Approve
+      outcome: approve
+    - id: discard
+      title: Discard
+      outcome: reject
+  - id: post_to_slack
+    type: slack.post_message
+    title: Post weekly report to Slack
+    channel: "{{#start.slack_channel#}}"
+    text: "{{#review_summary.report#}}"
+  - id: send_email
+    type: http-request
+    title: Send email summary
+    method: post
+    url: https://api.resend.com/emails
+    authorization:
+      type: api-key
+      config:
+        type: bearer
+        api_key: "{{#env.RESEND_API_KEY#}}"
+    body:
+      type: json
+      data: "{\"from\": \"noreply@acme-billing.example.test\", \"to\": [\"{{#start.recipient_email#}}\"], \"subject\": \"Weekly GitHub Issues Summary - {{#start.repo_owner#}}/{{#start.repo_name#}}\", \"text\": \"{{#review_summary.report#}}\"}"
+    timeout:
+      connect: 5
+      read: 30
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - analyze_metrics
+      - summary_sentence
+    - variable: weekly_report
+      value_selector:
+      - review_summary
+      - report
+    - variable: opened_last_7d
+      value_selector:
+      - analyze_metrics
+      - opened_last_7d
+    - variable: closed_last_7d
+      value_selector:
+      - analyze_metrics
+      - closed_last_7d
+    - variable: avg_days_to_close
+      value_selector:
+      - analyze_metrics
+      - avg_days_to_close
+  edges:
+  - source: start
+    target: fetch_issues
+  - source: fetch_issues
+    target: analyze_metrics
+  - source: analyze_metrics
+    target: draft_summary
+  - source: draft_summary
+    target: review_summary
+  - source: review_summary
+    target: post_to_slack
+    handle: approve
+  - source: review_summary
+    target: send_email
+    handle: approve
+  - source: post_to_slack
+    target: end
+  - source: send_email
+    target: end

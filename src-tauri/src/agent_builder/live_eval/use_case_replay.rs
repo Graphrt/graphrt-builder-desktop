@@ -143,6 +143,17 @@ async fn the_check_replays_the_agents_of_the_use_case_round() {
             &["text check failed with 1 issue(s): cfo_email: contains an email address"],
             &[],
         ),
+        // Item 378's rerun: uc09's agent whose trial said it made nothing (`approve_report_save` ahead of the workbook).
+        Case {
+            name: "uc09 (item 378 rerun)",
+            ..case(
+                "uc09",
+                include_str!("../brief_check/fixtures/item378-rerun2-uc09-flow.yaml"),
+                include_str!("../brief_check/fixtures/item375-uc09-checklist-reply.json"),
+                &[],
+                &["made nothing"],
+            )
+        },
         case(
             "uc10",
             include_str!("../brief_check/fixtures/item375-uc10-flow.yaml"),

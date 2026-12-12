@@ -1,0 +1,536 @@
+version: "1"
+name: pengecekan-stok-minimum-gudang
+description: >-
+  Mengecek barang dengan stok di bawah batas minimum dari file Excel dan
+  menyiapkan draft notifikasi untuk tim gudang.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: file_stok
+      type: file
+      required: true
+      label: File Excel Stok Gudang (stok-gudang.xlsx)
+  - id: baca_stok
+    type: excel-csv.read
+    title: Baca data stok barang
+    input: uploads/{{#start.file_stok#}}
+    sheet: Stok
+    header_row: 1
+    max_rows: 500
+  - id: baca_supplier
+    type: excel-csv.read
+    title: Baca data supplier
+    input: uploads/{{#start.file_stok#}}
+    sheet: Supplier
+    header_row: 1
+    max_rows: 100
+    drop_columns:
+    - Email pesan
+  - id: hitung_stok_rendah
+    type: duckdb.query
+    title: Saring barang di bawah stok minimum
+    tables:
+      t_stok:
+        rows: "{{#baca_stok.data.rows#}}"
+        drop_columns:
+        - Nama
+      t_supplier:
+        rows: "{{#baca_supplier.data.rows#}}"
+        drop_columns:
+        - Email pesan
+    queries:
+    - name: barang_kritis
+      sql: |-
+        SELECT
+          s.SKU,
+          s.Kategori,
+          CAST(s.Stok AS DOUBLE) AS stok_saat_ini,
+          CAST(s."Min Stok" AS DOUBLE) AS min_stok,
+          s.Satuan,
+          s.Supplier,
+          COALESCE(sup.Supplier, s.Supplier) AS nama_supplier,
+          CAST(s."Lead Time (hari)" AS BIGINT) AS lead_time_hari,
+          CASE WHEN CAST(s.Stok AS DOUBLE) = 0 THEN 0 ELSE 1 END AS prioritas,
+          (2.0 * CAST(s."Min Stok" AS DOUBLE) - CAST(s.Stok AS DOUBLE)) AS jumlah_pesan_ulang
+        FROM t_stok s 
+        LEFT JOIN t_supplier sup ON s.Supplier = sup.Supplier
+        WHERE CAST(s.Stok AS DOUBLE) < (2.0 * CAST(s."Min Stok" AS DOUBLE))
+        ORDER BY prioritas ASC, jumlah_pesan_ulang DESC
+    sql: |-
+      SELECT {
+        'total_kritis': count(*),
+        'barang': coalesce(list(b), [])
+      } AS facts FROM barang_kritis b
+  - id: cek_data
+    type: rule-check
+    title: Periksa hasil penyaringan stok
+    values:
+      facts:
+      - hitung_stok_rendah
+      - data
+      - value
+    rules:
+    - id: ada_barang_kritis
+      when: facts.total_kritis > 0
+      severity: info
+      message: Ditemukan {{ facts.total_kritis }} barang dengan stok di bawah minimum.
+    on_fail: output
+  - id: susun_pesan
+    type: llm
+    title: Susun teks notifikasi stok
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    prompt_template:
+    - role: system
+      text: |-
+        Anda adalah asisten pengelola gudang warung grosir. Buat draft pesan notifikasi yang rapi, jelas, dan profesional dalam bahasa Indonesia. Sebutkan total barang yang perlu segera dipesan ulang, lalu cantumkan daftar barang tersebut dalam format tabel atau poin-poin yang memuat: SKU, Kategori, Stok saat ini, Batas minimum, Satuan, Jumlah pesan ulang, dan Supplier (serta lead time jika ada). Gunakan hanya angka dan fakta dari data yang diberikan. Jangan menambahkan informasi di luar data.
+
+        NUMBER FORMAT
+        Tulis setiap angka seperti orang membacanya di laporan, bukan seperti tersimpan di data. Rasio di fakta adalah persen: 0,1773 menjadi 17,73% dan 0,19 menjadi 19%, dengan jumlah desimal yang dipakai tabel laporan untuk angka itu. Jumlah dan nilai uang memakai pemisah ribuan titik: 2.600 dan 45.043, bukan 2600 atau 45043,47, dan nilai uang diikuti kode mata uangnya (USD 45.043) dengan desimal seperti tabel laporan. Perubahan ditulis dengan kata dan persen: "naik 13%" atau "turun 15%", bukan 0,1295. Jangan menyalin nilai mentah dari fakta (0,1773, 4225942346,2). Pertahankan setiap digit angka seperti di fakta: yang berubah hanya cara menulisnya (pemisah, tanda persen, kode mata uang), bukan angkanya.
+
+        ANGKA KOSONG
+        Angka yang kosong (null) atau tidak ada di fakta dihilangkan dari kalimat: tidak pernah ditulis 0, dan kalimat tidak menyebut bahwa angka itu tidak ada. Tulis apa yang ada di fakta; bila sebuah pasar tidak punya penjualan dalam USD karena kurs belum diisi, tulis pelanggannya dan hilangkan penjualannya.
+    - role: user
+      text: |-
+        Data barang di bawah minimum:
+        {{#hitung_stok_rendah.data.value#}}
+        Stok tab:
+        {{#baca_stok.data#}}
+        Supplier tab:
+        {{#baca_supplier.data#}}
+    grounding:
+      facts:
+      - - hitung_stok_rendah
+        - data
+        - value
+      - - baca_stok
+        - data
+        - rows
+      - - baca_supplier
+        - data
+        - rows
+      check: numbers
+      on_fail: output
+      numbers:
+        tolerance: rounding
+        ratios_as_percent: true
+    pii_guard: block
+    revise:
+      checks:
+        forbid:
+        - name: raw_ratio
+          pattern: (?:^|[\s(])0[.,]\d{2,}(?:[\s),;:]|[.,](?:\s|$)|$)
+          message: >-
+            Tulis rasio sebagai persen dengan desimal seperti tabel laporan (0,1773 menjadi
+            17,73%), bukan desimal.
+        - name: raw_number
+          pattern: >-
+            (?:^|[\s(])(?:\d{5,}|(?:1[0-8]|2[1-9]|[3-9]\d)\d{2})(?:[.,]\d+)?(?:[\s),;:%]|[.,](?:\s|$)|$)
+          message: >-
+            Tulis angka lima digit atau lebih dengan pemisah ribuan dan nilai uang dengan
+            kode mata uangnya (2.600 dan USD 45.043), bukan 2600 atau 45043,47.
+        - name: meta_text
+          text: facts list
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: list of facts
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: the facts
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: in the facts
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: was not provided
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: were not provided
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: not provided in
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: not given in
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: the provided data
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: the data provided
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: daftar fakta
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: dalam fakta
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: tidak disediakan
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: tidak diberikan dalam
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: data yang diberikan
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: zero_money
+          pattern: >-
+            (?i)(?:^|[^\d.,])(?:USD|IDR|SGD|MYR|PHP|VND|THB|Rp|\$)\s?0(?:[.,]0+)?(?:[^\d.,]|[.,](?:[^\d]|$)|$)
+          message: "Penjualan 0 berarti angkanya kosong di fakta (misalnya kurs belum diisi): hilangkan penjualannya dari kalimat, jangan menulis USD 0."
+      max_rounds: 2
+    timeout_ms: 360000
+  - id: susun_pesan_grounded
+    type: rule-check
+    title: Make sure every number of the text is in the facts
+    values:
+      grounded:
+      - susun_pesan
+      - grounded
+      unsupported:
+      - susun_pesan
+      - unsupported
+    rules:
+    - id: numbers_not_in_the_facts
+      when: grounded == false
+      severity: error
+      message: "The text has numbers that are not in the facts ({{ unsupported | map(attribute='number') | join(', ') }}). Nothing is sent: run the agent again, or check the data."
+    on_fail: error
+  - id: tinjau_notifikasi
+    type: human-input
+    title: Tinjau draf notifikasi stok
+    prompt: >-
+      Berikut adalah draf notifikasi stok menipis
+      ({{#hitung_stok_rendah.data.value.total_kritis#}} barang). Silakan periksa atau ubah teks sebelum diteruskan.
+    form:
+      fields:
+      - name: pesan_revisi
+        label: Pesan Notifikasi
+        type: paragraph
+        required: false
+        default: "{{#susun_pesan.text#}}"
+    actions:
+    - id: setujui
+      title: Setujui Notifikasi
+      outcome: approve
+    - id: lewati
+      title: Lewati
+      outcome: reject
+  - id: hitung_ringkasan
+    type: code
+    title: Siapkan ringkasan hasil
+    code_language: javascript
+    variables:
+    - variable: fakta
+      value_selector:
+      - hitung_stok_rendah
+      - data
+      - value
+    - variable: tindakan
+      value_selector:
+      - tinjau_notifikasi
+      - action
+    - variable: pesan_akhir
+      value_selector:
+      - tinjau_notifikasi
+      - pesan_revisi
+    - variable: draft_awal
+      value_selector:
+      - susun_pesan
+      - text
+    code: |
+      function main({ fakta, tindakan, pesan_akhir, draft_awal }) {
+        const barangList = fakta && fakta.barang ? fakta.barang : [];
+        const items = barangList.map((b) => ({
+          title: (b.stok_saat_ini === 0 ? "MENDESAK - " : "") + b.SKU + " - " + b.Kategori,
+          status: "Stok: " + b.stok_saat_ini + " " + b.Satuan + " (Min: " + b.min_stok + ") | Supplier: " + b.nama_supplier
+        }));
+        const total = items.length;
+        const statusTeks = tindakan === "setujui" ? "disetujui" : "dilewati";
+        const summary = total === 0
+          ? "Semua stok barang aman berada di atas batas minimum."
+          : "Pengecekan selesai: " + total + " barang di bawah minimum (" + statusTeks + ").";
+        return {
+          summary,
+          items,
+          barang_kritis_ditemukan: total,
+          teks_notifikasi: pesan_akhir || draft_awal || ""
+        };
+      }
+    outputs:
+      summary:
+        type: string
+      items:
+        type: any
+      barang_kritis_ditemukan:
+        type: number
+      teks_notifikasi:
+        type: string
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - hitung_ringkasan
+      - summary
+    - variable: items
+      value_selector:
+      - hitung_ringkasan
+      - items
+    - variable: barang_kritis_ditemukan
+      value_selector:
+      - hitung_ringkasan
+      - barang_kritis_ditemukan
+    - variable: teks_notifikasi
+      value_selector:
+      - hitung_ringkasan
+      - teks_notifikasi
+  - id: baca_stok_personal_data_check
+    type: text-check
+    title: Make sure no email or phone number is left
+    text:
+    - baca_stok
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: baca_supplier_personal_data_check
+    type: text-check
+    title: Make sure no email or phone number is left
+    text:
+    - baca_supplier
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: cek_data_pribadi
+    type: text-check
+    title: Periksa data pribadi pada hasil query
+    text:
+    - hitung_stok_rendah
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: write
+    type: llm
+    title: Susun teks notifikasi stok
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    prompt_template:
+    - role: system
+      text: |-
+        Anda adalah asisten pengelola gudang warung grosir. Buat draft pesan notifikasi yang rapi, jelas, dan profesional dalam bahasa Indonesia. Sebutkan total barang yang perlu segera dipesan ulang, lalu cantumkan daftar barang tersebut dalam format tabel atau poin-poin yang memuat: SKU, Kategori, Stok saat ini, Batas minimum, Satuan, Jumlah pesan ulang, dan Supplier (serta lead time jika ada). Gunakan hanya angka dan fakta dari data yang diberikan. Jangan menambahkan informasi di luar data.
+
+        NUMBER FORMAT
+        Tulis setiap angka seperti orang membacanya di laporan, bukan seperti tersimpan di data. Rasio di fakta adalah persen: 0,1773 menjadi 17,73% dan 0,19 menjadi 19%, dengan jumlah desimal yang dipakai tabel laporan untuk angka itu. Jumlah dan nilai uang memakai pemisah ribuan titik: 2.600 dan 45.043, bukan 2600 atau 45043,47, dan nilai uang diikuti kode mata uangnya (USD 45.043) dengan desimal seperti tabel laporan. Perubahan ditulis dengan kata dan persen: "naik 13%" atau "turun 15%", bukan 0,1295. Jangan menyalin nilai mentah dari fakta (0,1773, 4225942346,2). Pertahankan setiap digit angka seperti di fakta: yang berubah hanya cara menulisnya (pemisah, tanda persen, kode mata uang), bukan angkanya.
+
+        ANGKA KOSONG
+        Angka yang kosong (null) atau tidak ada di fakta dihilangkan dari kalimat: tidak pernah ditulis 0, dan kalimat tidak menyebut bahwa angka itu tidak ada. Tulis apa yang ada di fakta; bila sebuah pasar tidak punya penjualan dalam USD karena kurs belum diisi, tulis pelanggannya dan hilangkan penjualannya.
+
+        ENTRI
+        Tulis dulu entri semua pasar di fakta, masing-masing lengkap, menurut urutan fakta. Satu pasar tidak boleh terlewat karena kehabisan ruang: ringkas entri segmen atau kampanye, sebab dek punya satu slide untuk tiap pasar dan slide tanpa entri tetap berisi teks dan angka bulan lalu.
+    - role: user
+      text: |-
+        Data barang di bawah minimum:
+        {{#hitung_stok_rendah.data.value#}}
+        Stok tab:
+        {{#baca_stok.data#}}
+        Supplier tab:
+        {{#baca_supplier.data#}}
+    grounding:
+      facts:
+      - - hitung_stok_rendah
+        - data
+        - value
+      - - baca_stok
+        - data
+        - rows
+      - - baca_supplier
+        - data
+        - rows
+      check: numbers
+      attribution:
+        entities:
+        - from:
+          - hitung_stok_rendah
+          - data
+          - value
+          - barang
+          label: SKU
+      on_fail: output
+      numbers:
+        tolerance: rounding
+        ratios_as_percent: true
+    pii_guard: block
+    revise:
+      checks:
+        forbid:
+        - name: raw_ratio
+          pattern: (?:^|[\s(])0[.,]\d{2,}(?:[\s),;:]|[.,](?:\s|$)|$)
+          message: >-
+            Tulis rasio sebagai persen dengan desimal seperti tabel laporan (0,1773 menjadi
+            17,73%), bukan desimal.
+        - name: raw_number
+          pattern: >-
+            (?:^|[\s(])(?:\d{5,}|(?:1[0-8]|2[1-9]|[3-9]\d)\d{2})(?:[.,]\d+)?(?:[\s),;:%]|[.,](?:\s|$)|$)
+          message: >-
+            Tulis angka lima digit atau lebih dengan pemisah ribuan dan nilai uang dengan
+            kode mata uangnya (2.600 dan USD 45.043), bukan 2600 atau 45043,47.
+        - name: meta_text
+          text: facts list
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: list of facts
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: the facts
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: in the facts
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: was not provided
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: were not provided
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: not provided in
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: not given in
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: the provided data
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: the data provided
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: daftar fakta
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: dalam fakta
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: tidak disediakan
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: tidak diberikan dalam
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: data yang diberikan
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: zero_money
+          pattern: >-
+            (?i)(?:^|[^\d.,])(?:USD|IDR|SGD|MYR|PHP|VND|THB|Rp|\$)\s?0(?:[.,]0+)?(?:[^\d.,]|[.,](?:[^\d]|$)|$)
+          message: "Penjualan 0 berarti angkanya kosong di fakta (misalnya kurs belum diisi): hilangkan penjualannya dari kalimat, jangan menulis USD 0."
+      max_rounds: 2
+    timeout_ms: 360000
+  - id: write_grounded
+    type: rule-check
+    title: Make sure every number of the text is in the facts
+    values:
+      grounded:
+      - write
+      - grounded
+      unsupported:
+      - write
+      - unsupported
+    rules:
+    - id: numbers_not_in_the_facts
+      when: grounded == false
+      severity: error
+      message: "The text has numbers that are not in the facts ({{ unsupported | map(attribute='number') | join(', ') }}). Nothing is sent: run the agent again, or check the data."
+    on_fail: error
+  - id: qc
+    type: rule-check
+    title: Periksa kelengkapan dan status stok kritis
+    values:
+      facts:
+      - hitung_stok_rendah
+      - data
+      - value
+    rules:
+    - id: tanpa_barang_kritis
+      when: facts.barang | length == 0
+      severity: error
+      message: Tidak ada barang di bawah minimum.
+    - id: cek_tiap_barang
+      for_each: facts.barang
+      when: item.stok_saat_ini < 0
+      severity: warning
+      section: "{{ item.SKU }}"
+      message: "Data stok untuk SKU {{ item.SKU }} tidak valid (negatif): periksa kembali sheet Stok pada file Excel."
+    on_fail: error
+  - id: kirim_slack
+    type: slack.api_request
+    title: Kirim notifikasi ke Slack
+    path: chat.postMessage
+    method: POST
+    body:
+      channel: "#gudang"
+      text: "{{#tinjau_notifikasi.pesan_revisi#}}"
+  - id: kirim_email
+    type: email.send_email
+    title: Kirim notifikasi via email
+    to: gudang@warunggrosir.example.test
+    subject: Peringatan Stok Gudang Menipis
+    text: "{{#tinjau_notifikasi.pesan_revisi#}}"
+  edges:
+  - source: start
+    target: baca_stok
+  - source: baca_stok
+    target: baca_supplier
+  - source: baca_supplier
+    target: hitung_stok_rendah
+  - source: hitung_stok_rendah
+    target: qc
+  - source: qc
+    target: write
+  - source: write_grounded
+    target: cek_data_pribadi
+  - source: cek_data_pribadi
+    target: cek_data
+  - source: cek_data
+    target: susun_pesan
+  - source: susun_pesan_grounded
+    target: tinjau_notifikasi
+  - source: tinjau_notifikasi
+    target: hitung_ringkasan
+    handle: setujui
+  - source: tinjau_notifikasi
+    target: hitung_ringkasan
+    handle: lewati
+  - source: kirim_slack
+    target: end
+  - source: baca_stok_personal_data_check
+    target: susun_pesan
+  - source: baca_supplier_personal_data_check
+    target: susun_pesan
+  - source: baca_stok
+    target: baca_stok_personal_data_check
+  - source: baca_supplier
+    target: baca_supplier_personal_data_check
+  - source: baca_stok
+    target: write
+  - source: baca_supplier
+    target: write
+  - source: susun_pesan
+    target: susun_pesan_grounded
+  - source: write
+    target: write_grounded
+  - source: hitung_ringkasan
+    target: kirim_email
+  - source: kirim_email
+    target: end
+  - source: hitung_ringkasan
+    target: kirim_slack

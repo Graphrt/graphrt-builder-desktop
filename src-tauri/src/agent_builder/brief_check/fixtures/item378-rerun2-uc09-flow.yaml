@@ -1,0 +1,423 @@
+version: "1"
+name: monthly-channel-revenue-report
+description: >-
+  Computes monthly channel revenue compared with the previous month and generates
+  an Excel workbook with Summary, Checks, and Exceptions sheets, keeping separate
+  lines for each currency.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Month (YYYY-MM)
+    - variable: orders_file
+      type: file
+      required: true
+      label: Orders CSV
+    - variable: order_items_file
+      type: file
+      required: true
+      label: Order items CSV
+    - variable: payments_file
+      type: file
+      required: true
+      label: Payments CSV
+  - id: analyze_data
+    type: duckdb.query
+    title: Compute monthly metrics, checks, and top products by channel and currency
+    tables:
+      orders:
+        path: uploads/{{#start.orders_file#}}
+        hash_columns:
+        - order_id
+        - customer_id
+      order_items:
+        path: uploads/{{#start.order_items_file#}}
+        hash_columns:
+        - order_id
+      payments:
+        path: uploads/{{#start.payments_file#}}
+        hash_columns:
+        - order_id
+    params:
+      month: "{{#start.month#}}"
+    queries:
+    - name: current_channel_revenue
+      sql: |-
+        SELECT channel,
+               currency,
+               round(sum(total_amount), 2) AS revenue,
+               count(DISTINCT order_id) AS orders
+        FROM orders WHERE strftime(CAST(order_date AS DATE), '%Y-%m') = $month
+          AND status = 'paid'
+        GROUP BY channel, currency
+    - name: previous_channel_revenue
+      sql: |-
+        SELECT channel,
+               currency,
+               round(sum(total_amount), 2) AS prev_revenue,
+               count(DISTINCT order_id) AS prev_orders
+        FROM orders WHERE strftime(CAST(order_date AS DATE), '%Y-%m') = strftime(CAST($month || '-01' AS DATE) - INTERVAL 1 MONTH, '%Y-%m')
+          AND status = 'paid'
+        GROUP BY channel, currency
+    - name: channel_comparison
+      sql: |-
+        SELECT coalesce(c.channel, p.channel) AS channel,
+               coalesce(c.currency, p.currency) AS currency,
+               coalesce(c.revenue, 0) AS revenue,
+               coalesce(p.prev_revenue, 0) AS prev_revenue,
+               coalesce(c.orders, 0) AS orders,
+               coalesce(p.prev_orders, 0) AS prev_orders,
+               round((coalesce(c.revenue, 0) - coalesce(p.prev_revenue, 0)) / nullif(p.prev_revenue, 0), 4) AS revenue_growth
+        FROM current_channel_revenue c FULL OUTER JOIN previous_channel_revenue p ON c.channel = p.channel AND c.currency = p.currency
+    - name: top_products
+      sql: |-
+        SELECT oi.sku,
+               sum(oi.quantity) AS units_sold,
+               round(sum(oi.quantity * oi.unit_price), 2) AS sales
+        FROM order_items oi JOIN orders o ON oi.order_id = o.order_id WHERE strftime(CAST(o.order_date AS DATE), '%Y-%m') = $month
+          AND o.status = 'paid'
+        GROUP BY oi.sku ORDER BY sales DESC LIMIT 10
+    - name: order_item_sums
+      sql: |-
+        SELECT order_id, sum(quantity * unit_price) AS items_total
+        FROM order_items
+        GROUP BY order_id
+    - name: order_payment_sums
+      sql: |-
+        SELECT order_id, sum(amount) AS paid_total, count(*) AS payment_count
+        FROM payments
+        GROUP BY order_id
+    - name: order_validation
+      sql: |-
+        SELECT o.order_id,
+               o.total_amount,
+               o.currency,
+               o.status,
+               o.customer_id,
+               coalesce(oi.items_total, 0) AS items_total,
+               coalesce(p.paid_total, 0) AS paid_total,
+               CASE 
+                 WHEN abs(o.total_amount - coalesce(oi.items_total, 0)) > 0.01 THEN 'Order total does not equal sum of items'
+                 WHEN o.total_amount < 0 THEN 'Order total is negative'
+                 WHEN o.customer_id IS NULL THEN 'Order has no customer'
+                 WHEN coalesce(p.paid_total, 0) > o.total_amount + 0.01 THEN 'Payments exceed order total'
+                 WHEN o.status = 'cancelled' AND coalesce(p.paid_total, 0) > 0 THEN 'Payments on cancelled order'
+                 ELSE 'OK'
+               END AS check_status,
+               CASE 
+                 WHEN abs(o.total_amount - coalesce(oi.items_total, 0)) > 0.01 THEN 'Total mismatch'
+                 WHEN o.total_amount < 0 THEN 'Negative total'
+                 WHEN o.customer_id IS NULL THEN 'Missing customer'
+                 WHEN coalesce(p.paid_total, 0) > o.total_amount + 0.01 THEN 'Overpaid'
+                 WHEN o.status = 'cancelled' AND coalesce(p.paid_total, 0) > 0 THEN 'Cancelled with payment'
+                 ELSE NULL
+               END AS exception_reason
+        FROM orders o
+        LEFT JOIN order_item_sums oi ON o.order_id = oi.order_id
+        LEFT JOIN order_payment_sums p ON o.order_id = p.order_id
+        WHERE strftime(CAST(o.order_date AS DATE), '%Y-%m') = $month
+    - name: reconciliation_checks
+      sql: |-
+        SELECT 'order_totals_match_items' AS check_name,
+               sum(CASE WHEN abs(total_amount - items_total) <= 0.01 THEN 1 ELSE 0 END) AS passed_count,
+               sum(CASE WHEN abs(total_amount - items_total) > 0.01 THEN 1 ELSE 0 END) AS failed_count
+        FROM order_validation
+        UNION ALL
+        SELECT 'no_negative_totals' AS check_name,
+               sum(CASE WHEN total_amount >= 0 THEN 1 ELSE 0 END) AS passed_count,
+               sum(CASE WHEN total_amount < 0 THEN 1 ELSE 0 END) AS failed_count
+        FROM order_validation
+        UNION ALL
+        SELECT 'orders_have_customer' AS check_name,
+               sum(CASE WHEN customer_id IS NOT NULL THEN 1 ELSE 0 END) AS passed_count,
+               sum(CASE WHEN customer_id IS NULL THEN 1 ELSE 0 END) AS failed_count
+        FROM order_validation
+        UNION ALL
+        SELECT 'payments_not_exceed_total' AS check_name,
+               sum(CASE WHEN paid_total <= total_amount + 0.01 THEN 1 ELSE 0 END) AS passed_count,
+               sum(CASE WHEN paid_total > total_amount + 0.01 THEN 1 ELSE 0 END) AS failed_count
+        FROM order_validation
+        UNION ALL
+        SELECT 'no_payments_on_cancelled' AS check_name,
+               sum(CASE WHEN not (status = 'cancelled' and paid_total > 0) THEN 1 ELSE 0 END) AS passed_count,
+               sum(CASE WHEN status = 'cancelled' and paid_total > 0 THEN 1 ELSE 0 END) AS failed_count
+        FROM order_validation
+        UNION ALL
+        SELECT 'channel_revenue_within_30_percent' AS check_name,
+               sum(CASE WHEN revenue_growth >= -0.30 and revenue_growth <= 0.30 THEN 1 ELSE 0 END) AS passed_count,
+               sum(CASE WHEN revenue_growth < -0.30 or revenue_growth > 0.30 THEN 1 ELSE 0 END) AS failed_count
+        FROM channel_comparison
+    - name: exceptions_list
+      sql: |-
+        SELECT order_id,
+               status,
+               total_amount,
+               currency,
+               paid_total,
+               exception_reason AS reason
+        FROM order_validation
+        WHERE check_status != 'OK'
+    sql: |-
+      SELECT {
+        'month': $month,
+        'channels': coalesce((SELECT list(cc) FROM channel_comparison cc), []),
+        'top_products': coalesce((SELECT list(tp) FROM top_products tp), []),
+        'checks': coalesce((SELECT list(rc) FROM reconciliation_checks rc), []),
+        'exceptions': coalesce((SELECT list(el) FROM exceptions_list el), [])
+      } AS facts
+  - id: verify_no_personal_data
+    type: text-check
+    title: Ensure no personal data is leaked
+    text:
+    - analyze_data
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: check_data_integrity
+    type: rule-check
+    title: Validate query results and entity anomalies
+    values:
+      facts:
+      - analyze_data
+      - data
+      - value
+    rules:
+    - id: empty_channels
+      when: facts.channels | length == 0
+      severity: error
+      message: "No channel revenue data found for {{ facts.month }}: check the month and the orders CSV."
+    - id: empty_products
+      when: facts.top_products | length == 0
+      severity: error
+      message: "No product sales found for {{ facts.month }}: check order_items CSV."
+    - id: extreme_channel_change
+      for_each: facts.channels
+      when: >-
+        item.revenue_growth is number and (item.revenue_growth > 0.5 or
+        item.revenue_growth < -0.5)
+      severity: warning
+      section: "{{ item.channel }} ({{ item.currency }})"
+      message: "Extreme revenue change for channel {{ item.channel }} in {{ item.currency }} ({{ (item.revenue_growth * 100) | round(1) }}%): verify order_date and total_amount in orders.csv."
+    - id: zero_revenue_channel
+      for_each: facts.channels
+      when: item.revenue == 0
+      severity: warning
+      section: "{{ item.channel }} ({{ item.currency }})"
+      message: "Channel {{ item.channel }} has zero revenue in {{ item.currency }} for {{ facts.month }}: export orders.csv again."
+    - id: zero_units_product
+      for_each: facts.top_products
+      when: item.units_sold == 0
+      severity: warning
+      section: "{{ item.sku }}"
+      message: "No units recorded for SKU {{ item.sku }}: check quantity column in order_items.csv."
+    on_fail: error
+  - id: generate_summary_text
+    type: llm
+    title: Summarize monthly channel revenue
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    prompt_template:
+    - role: system
+      text: |-
+        Summarize the monthly channel revenue per currency (never adding IDR and USD together, showing each currency as a separate line), comparisons to last month, top products, and reconciliation checks using only the facts provided. Write concise, plain sentences without semicolons. Address the report to cfo at acme-finance example test.
+
+        NUMBER FORMAT
+        Write every figure the way a person reads it in a report, never as it is stored in the data. A ratio in the facts is a percentage: 0.1773 is 17.73% and 0.19 is 19%. A count or an amount has the thousand separator of English: 2,600 and 45,043, and an amount is always followed by its currency code (e.g., USD 45,043 or IDR 5,000,000) matching the row's currency. A change is words and a percentage: "up by 13%" or "down by 15%". Never add different currencies together. Keep every digit of a figure as it is in the facts.
+
+        EMPTY FIGURES
+        A figure that is empty (null) or missing in the facts is left out of the sentence: it is never written as 0.
+
+        ENTRIES
+        Write the entry of every market and currency combination of the facts first, each one complete, in the order of the facts.
+    - role: user
+      text: "Facts for {{#start.month#}}: {{#analyze_data.data.value#}}"
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+          channel_highlights:
+            type: array
+            items:
+              type: string
+        required:
+        - summary
+        - channel_highlights
+    grounding:
+      facts:
+      - - analyze_data
+        - data
+        - value
+      check: numbers
+      numbers:
+        tolerance: rounding
+        ratios_as_percent: true
+      attribution:
+        entities:
+        - from:
+          - analyze_data
+          - data
+          - value
+          - channels
+          label: channel
+        - from:
+          - analyze_data
+          - data
+          - value
+          - top_products
+          label: sku
+      on_fail: output
+    revise:
+      checks:
+        forbid:
+        - name: raw_ratio
+          pattern: (?:^|[\s(])0[.,]\d{2,}(?:[\s),;:]|[.,](?:\s|$)|$)
+          message: >-
+            Write a ratio as a percentage with the decimals of the report tables (0.1773 is
+            17.73%), never as a decimal.
+        - name: raw_number
+          pattern: >-
+            (?:^|[\s(])(?:\d{5,}|(?:1[0-8]|2[1-9]|[3-9]\d)\d{2})(?:[.,]\d+)?(?:[\s),;:%]|[.,](?:\s|$)|$)
+          message: >-
+            Write a number of five digits or more with the thousand separator and an amount
+            with its currency code (2,600 and USD 45,043), never 2600 or 45043.47.
+        - name: meta_text
+          text: facts list
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: list of facts
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: the facts
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: in the facts
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: zero_money
+          pattern: >-
+            (?i)(?:^|[^\d.,])(?:USD|IDR|SGD|MYR|PHP|VND|THB|Rp|\$)\s?0(?:[.,]0+)?(?:[^\d.,]|[.,](?:[^\d]|$)|$)
+          message: "A sales figure of 0 means the figure is empty in the facts: leave the sales out of the sentence, do not write USD 0."
+      max_rounds: 2
+    timeout_ms: 360000
+    pii_guard: block
+  - id: approve_report_save
+    type: human-input
+    title: Approve Excel report generation
+    prompt: |-
+      Checks or validation issues were found, or approval is required before saving. Save the monthly revenue workbook for {{#start.month#}} with Summary, Checks, and Exceptions sheets?
+
+      Summary preview:
+      {{#generate_summary_text.structured_output.summary#}}
+
+      Check flags:
+      {{#check_data_integrity.flags#}}
+    actions:
+    - id: approve
+      title: Save report
+      outcome: approve
+    - id: skip
+      title: Skip saving
+      outcome: reject
+  - id: write_summary_sheet
+    type: excel-csv.write
+    title: Write Summary sheet
+    output_name: monthly_report_{{#start.month#}}
+    format: xlsx
+    sheet_name: Summary
+    rows: "{{#analyze_data.data.results.channel_comparison.rows#}}"
+  - id: write_checks_sheet
+    type: excel-csv.write
+    title: Write Checks sheet
+    output_name: monthly_report_{{#start.month#}}
+    format: xlsx
+    sheet_name: Checks
+    rows: "{{#analyze_data.data.results.reconciliation_checks.rows#}}"
+  - id: write_exceptions_sheet
+    type: excel-csv.write
+    title: Write Exceptions sheet
+    output_name: monthly_report_{{#start.month#}}
+    format: xlsx
+    sheet_name: Exceptions
+    rows: "{{#analyze_data.data.results.exceptions_list.rows#}}"
+  - id: report_status_approved
+    type: template-transform
+    title: Set approved status
+    template: Report saved to reports/monthly_report_{{ month }}.xlsx
+    variables:
+    - variable: month
+      value_selector:
+      - start
+      - month
+  - id: report_status_skipped
+    type: template-transform
+    title: Set skipped status
+    template: Report generation skipped by user.
+    variables: []
+  - id: report_status
+    type: variable-aggregator
+    title: Aggregate report status
+    variables:
+    - - report_status_approved
+      - output
+    - - report_status_skipped
+      - output
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - generate_summary_text
+      - structured_output
+      - summary
+    - variable: report_status
+      value_selector:
+      - report_status
+      - output
+    - variable: unsupported_numbers
+      value_selector:
+      - generate_summary_text
+      - unsupported
+    - variable: qc_flags
+      value_selector:
+      - check_data_integrity
+      - flags
+  edges:
+  - source: start
+    target: analyze_data
+  - source: analyze_data
+    target: verify_no_personal_data
+  - source: verify_no_personal_data
+    target: check_data_integrity
+  - source: generate_summary_text
+    target: approve_report_save
+  - source: approve_report_save
+    target: write_summary_sheet
+    handle: approve
+  - source: approve_report_save
+    target: report_status_skipped
+    handle: skip
+  - source: write_summary_sheet
+    target: write_checks_sheet
+  - source: write_checks_sheet
+    target: write_exceptions_sheet
+  - source: write_exceptions_sheet
+    target: report_status_approved
+  - source: report_status_approved
+    target: report_status
+  - source: report_status_skipped
+    target: report_status
+  - source: report_status
+    target: end
+  - source: check_data_integrity
+    target: approve_report_save
+  - source: check_data_integrity
+    target: generate_summary_text

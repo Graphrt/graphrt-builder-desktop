@@ -195,6 +195,38 @@ fn loose_steps(graph: &serde_json::Map<String, Json>) -> Vec<String> {
         .collect()
 }
 
+/// A sentence about steps the app took out of the document, with the ids it speaks of.
+///
+/// A build or a change can take several rounds, and a later round may write a step back (item 378's uc05: the first
+/// round's sentence said "I took out the step post_to_slack" and the final document had it again): the sentence is
+/// only told when the final document still lacks the steps it names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct TakenOut {
+    pub note: String,
+    pub ids: Vec<String>,
+}
+
+/// The sentence `note` about the steps that `before` has and `after` does not; `None` when no step went.
+pub(super) fn taken_out(before: &str, after: &str, note: &str) -> Option<TakenOut> {
+    let kept = ids_of(after);
+    let ids: Vec<String> = ids_of(before).into_iter().filter(|id| !kept.contains(id)).collect();
+    (!ids.is_empty()).then(|| TakenOut { note: note.to_owned(), ids })
+}
+
+/// `plain` and the sentences of `taken_out` that are still true of `flow_yaml`: one whose steps are all back in the
+/// document is left out, one with a step still missing is kept.
+pub(super) fn notes_still_true(plain: &[String], taken_out: &[TakenOut], flow_yaml: &str) -> Vec<String> {
+    let present = ids_of(flow_yaml);
+    let mut notes: Vec<String> = plain.to_vec();
+    for entry in taken_out {
+        let all_back = entry.ids.iter().all(|id| present.contains(id));
+        if !all_back && !notes.contains(&entry.note) {
+            notes.push(entry.note.clone());
+        }
+    }
+    notes
+}
+
 fn ids_of(document: &str) -> Vec<String> {
     let Ok(document) = serde_saphyr::from_str::<Json>(document) else { return Vec::new() };
     document
