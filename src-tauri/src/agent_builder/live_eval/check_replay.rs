@@ -150,35 +150,41 @@ impl ModelRegistrySource for FixtureCredit {
     }
 }
 
-struct Case {
-    name: &'static str,
-    request: &'static str,
-    flow: &'static str,
-    checklist: &'static str,
+pub(super) struct Case {
+    pub(super) name: &'static str,
+    pub(super) request: &'static str,
+    pub(super) flow: &'static str,
+    pub(super) checklist: &'static str,
     /// The lines of the check's note that must be there: what the round's real deck got wrong.
-    caught: &'static [&'static str],
+    pub(super) caught: &'static [&'static str],
     /// The app's items that must pass: what the round's real deck got right (no false failure).
-    passed: &'static [&'static str],
+    pub(super) passed: &'static [&'static str],
     /// What must not be in a fix request: what waits for the person's answer to the app's question.
-    not_sent: &'static [&'static str],
+    pub(super) not_sent: &'static [&'static str],
     /// What the check's note must not say.
-    not_said: &'static [&'static str],
+    pub(super) not_said: &'static [&'static str],
     /// The cheap model fails the narrative (round 32's p2), and whether the run may be tried with the agent's model.
-    cheap_breaks: bool,
+    pub(super) cheap_breaks: bool,
     /// The cheap model answers JSON only when asked for it in the prompt.
-    cheap_needs_asking: bool,
-    agent_model_retry: bool,
+    pub(super) cheap_needs_asking: bool,
+    pub(super) agent_model_retry: bool,
     /// How many fix requests the check may send.
-    max_fixes: usize,
+    pub(super) max_fixes: usize,
     /// The chat change the check runs after (owner decision of item 374's round 2), `None` for the check of a build.
-    after: Option<&'static str>,
+    pub(super) after: Option<&'static str>,
     /// An earlier change answered the campaign question (kept with the agent).
-    answered_before: bool,
+    pub(super) answered_before: bool,
 }
 
 /// Builds the agent of `case` as the build would have left it (its example file structure and rates file), runs the
 /// check once (no fix) and gives its result and the fix request it would have sent.
 async fn replay(case: &Case, data: &std::path::Path) -> (BriefCheckResult, Vec<String>) {
+    let paths: Vec<String> = FILES.iter().map(|name| data.join(name).display().to_string()).collect();
+    replay_with(case, paths).await
+}
+
+/// [`replay`] on the example files the build had (`paths`): the use-case set's recordings have their own.
+pub(super) async fn replay_with(case: &Case, paths: Vec<String>) -> (BriefCheckResult, Vec<String>) {
     let db = Database::open_in_memory().unwrap();
     let agent = db
         .create_agent(NewAgent {
@@ -188,7 +194,6 @@ async fn replay(case: &Case, data: &std::path::Path) -> (BriefCheckResult, Vec<S
             flow_yaml: case.flow.into(),
         })
         .unwrap();
-    let paths: Vec<String> = FILES.iter().map(|name| data.join(name).display().to_string()).collect();
     let attached = file_structure::attached_files_note(&paths).await.unwrap().unwrap();
     saved_files::save(&db, &agent.id, &attached, file_structure::example_file_names(&paths), &paths).unwrap();
     if markets::reads_file(case.flow) {

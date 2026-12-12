@@ -1,0 +1,414 @@
+version: "1"
+name: rekap-penjualan-roti-mentari
+description: >-
+  Merekap penjualan harian Roti Mentari per cabang, produk terlaris, dan
+  perbandingan hari sebelumnya dari file Excel kasir, lalu mengirimkannya ke email dan
+  Slack.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: file_penjualan
+      type: file
+      required: true
+      label: File Excel transaksi penjualan (penjualan-harian-*.xlsx)
+    - variable: tanggal_rekap
+      type: text-input
+      required: false
+      label: >-
+        Tanggal penjualan yang direkap (YYYY-MM-DD, kosongkan untuk tanggal terakhir di
+        file)
+    - variable: email_tujuan
+      type: text-input
+      required: true
+      label: Email tujuan rekap penjualan
+  - id: baca_transaksi
+    type: excel-csv.read
+    title: Baca data transaksi penjualan
+    input: uploads/{{#start.file_penjualan#}}
+    sheet: Transaksi
+    header_row: 1
+  - id: hitung_rekap
+    type: duckdb.query
+    title: Hitung penjualan harian, cabang, dan produk terlaris
+    tables:
+      transaksi_raw:
+        rows: "{{#baca_transaksi.data.rows#}}"
+    params:
+      target_date: "{{#start.tanggal_rekap#}}"
+    queries:
+    - name: transaksi_valid
+      sql: |-
+        SELECT DISTINCT
+          CAST(Tanggal AS DATE) AS tanggal,
+          Cabang AS cabang,
+          Produk AS produk,
+          CAST(Qty AS INTEGER) AS qty,
+          CAST(Total AS DOUBLE) AS total
+        FROM transaksi_raw WHERE Tanggal IS NOT NULL
+    - name: max_date_tbl
+      sql: SELECT MAX(tanggal) AS max_tgl FROM transaksi_valid
+    - name: tanggal_rekap
+      sql: |-
+        SELECT
+          CASE
+            WHEN $target_date IS NOT NULL AND trim($target_date) != '' THEN CAST($target_date AS DATE)
+            ELSE (SELECT max_tgl FROM max_date_tbl)
+          END AS tgl_kemarin,
+          CASE
+            WHEN $target_date IS NOT NULL AND trim($target_date) != '' THEN CAST($target_date AS DATE) - INTERVAL 1 DAY
+            ELSE (SELECT max_tgl FROM max_date_tbl) - INTERVAL 1 DAY
+          END AS tgl_sebelumnya
+    - name: rekap_kemarin
+      sql: |-
+        SELECT
+          coalesce(sum(t.total), 0) AS total_penjualan,
+          coalesce(sum(t.qty), 0) AS total_qty,
+          count(*) AS total_transaksi
+        FROM transaksi_valid t JOIN tanggal_rekap r ON t.tanggal = r.tgl_kemarin
+    - name: rekap_sebelumnya
+      sql: |-
+        SELECT
+          coalesce(sum(t.total), 0) AS total_penjualan,
+          coalesce(sum(t.qty), 0) AS total_qty
+        FROM transaksi_valid t JOIN tanggal_rekap r ON t.tanggal = r.tgl_sebelumnya
+    - name: per_cabang
+      sql: |-
+        SELECT
+          t.cabang AS cabang,
+          round(sum(t.total), 2) AS total,
+          sum(t.qty) AS qty
+        FROM transaksi_valid t JOIN tanggal_rekap r ON t.tanggal = r.tgl_kemarin GROUP BY t.cabang ORDER BY total DESC
+    - name: produk_terlaris
+      sql: |-
+        SELECT
+          t.produk AS produk,
+          sum(t.qty) AS qty,
+          round(sum(t.total), 2) AS total
+        FROM transaksi_valid t JOIN tanggal_rekap r ON t.tanggal = r.tgl_kemarin GROUP BY t.produk ORDER BY qty DESC, total DESC LIMIT 3
+    sql: |-
+      SELECT {
+        'tanggal': strftime(coalesce((SELECT tgl_kemarin FROM tanggal_rekap), CURRENT_DATE), '%Y-%m-%d'),
+        'total_kemarin': (SELECT coalesce(round(total_penjualan, 2), 0) FROM rekap_kemarin),
+        'total_omset': (SELECT coalesce(round(total_penjualan, 2), 0) FROM rekap_kemarin),
+        'total_sebelumnya': (SELECT coalesce(round(total_penjualan, 2), 0) FROM rekap_sebelumnya),
+        'persen_perubahan': round(
+          (coalesce((SELECT total_penjualan FROM rekap_kemarin), 0) - coalesce((SELECT total_penjualan FROM rekap_sebelumnya), 0))
+          / nullif(coalesce((SELECT total_penjualan FROM rekap_sebelumnya), 0), 0),
+          4
+        ),
+        'persentase_perubahan': round(
+          (coalesce((SELECT total_penjualan FROM rekap_kemarin), 0) - coalesce((SELECT total_penjualan FROM rekap_sebelumnya), 0))
+          / nullif(coalesce((SELECT total_penjualan FROM rekap_sebelumnya), 0), 0),
+          4
+        ),
+        'cabang': coalesce((SELECT list({'cabang': cabang, 'total': total, 'qty': qty}) FROM per_cabang), []),
+        'top_produk': coalesce((SELECT list({'produk': produk, 'qty': qty, 'total': total}) FROM produk_terlaris), [])
+      } AS facts
+  - id: cek_privasi
+    type: text-check
+    title: Pastikan data bebas dari nomor HP atau email
+    text:
+    - hitung_rekap
+    - data
+    - value
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: qc_rekap
+    type: rule-check
+    title: Validasi hasil perhitungan penjualan
+    values:
+      facts:
+      - hitung_rekap
+      - data
+      - value
+    rules:
+    - id: cabang_kosong
+      when: facts.cabang | length == 0
+      severity: error
+      message: "Data cabang kosong untuk tanggal {{ facts.tanggal }}: periksa kembali file transaksi."
+    - id: produk_kosong
+      when: facts.top_produk | length == 0
+      severity: error
+      message: Data produk terlaris kosong untuk tanggal {{ facts.tanggal }}.
+    - id: omset_negatif
+      when: facts.total_omset is number and facts.total_omset < 0
+      severity: warning
+      message: Total omset bernilai negatif (kemungkinan retur lebih besar dari penjualan).
+    - id: cek_perubahan_drastis
+      when: >-
+        facts.persentase_perubahan is number and (facts.persentase_perubahan > 0.5 or
+        facts.persentase_perubahan < -0.5)
+      severity: warning
+      message: >-
+        Perubahan penjualan dibanding hari sebelumnya melonjak atau turun lebih dari
+        50%.
+    - id: cabang_tanpa_transaksi
+      for_each: facts.cabang
+      when: item.total is number and item.total == 0
+      severity: warning
+      section: "{{ item.cabang }}"
+      message: >-
+        Cabang {{ item.cabang }} tercatat dengan total penjualan nol pada tanggal {{
+        facts.tanggal }}.
+    - id: produk_tanpa_penjualan
+      for_each: facts.top_produk
+      when: item.qty is number and item.qty <= 0
+      severity: warning
+      section: "{{ item.produk }}"
+      message: Produk {{ item.produk }} memiliki kuantitas penjualan nol atau negatif.
+    on_fail: error
+  - id: susun_pesan_rekap
+    type: llm
+    title: Tulis rekap penjualan harian
+    model:
+      provider: graphrt
+      name: graphrt-auto
+      completion_params:
+        temperature: 0.2
+    prompt_template:
+    - role: system
+      text: |-
+        Kamu adalah asisten keuangan Roti Mentari. Tugasmu menyusun dua format pesan ringkasan penjualan kemarin dalam bahasa Indonesia yang rapi:
+        1. `slack_message`: Pesan singkat untuk Slack (maksimal 6 baris) yang mencakup total omset, perbandingan dari hari sebelumnya, dan sekilas produk terlaris.
+        2. `email_body`: Pesan email yang lebih lengkap, memuat rincian tabel per cabang (Dago dan Setiabudi) serta 3 produk terlaris secara keseluruhan.
+
+        Gunakan format Rupiah dengan pemisah titik ribuan (contoh: Rp 4.250.000). Gunakan hanya angka dari fakta yang diberikan, jangan mengarang data.
+
+        NUMBER FORMAT
+        Tulis setiap angka seperti orang membacanya di laporan. Rasio di fakta adalah persen: 0,1773 menjadi 17,73%. Jumlah dan nilai uang memakai pemisah ribuan titik (Rp 4.250.000). Perubahan ditulis dengan kata dan persen ("naik 13%" atau "turun 15%").
+
+        ANGKA KOSONG
+        Angka yang kosong (null) atau tidak ada di fakta dihilangkan dari kalimat: tidak pernah ditulis 0, dan kalimat tidak menyebut bahwa angka itu tidak ada. Tulis apa yang ada di fakta; bila sebuah pasar tidak punya penjualan dalam USD karena kurs belum diisi, tulis pelanggannya dan hilangkan penjualannya.
+
+        ENTRI
+        Tulis dulu entri semua pasar di fakta, masing-masing lengkap, menurut urutan fakta. Satu pasar tidak boleh terlewat karena kehabisan ruang: ringkas entri segmen atau kampanye, sebab dek punya satu slide untuk tiap pasar dan slide tanpa entri tetap berisi teks dan angka bulan lalu.
+    - role: user
+      text: |-
+        Fakta penjualan:
+        {{#hitung_rekap.data.value#}}
+        Transaksi tab:
+        {{#baca_transaksi.data#}}
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+            description: Satu kalimat ringkasan performa penjualan kemarin.
+          slack_message:
+            type: string
+            description: Pesan singkat Slack maksimal 6 baris.
+          email_body:
+            type: string
+            description: Pesan email lengkap dengan rincian per cabang.
+        required:
+        - summary
+        - slack_message
+        - email_body
+    grounding:
+      facts:
+      - - hitung_rekap
+        - data
+        - value
+      - - baca_transaksi
+        - data
+        - rows
+      check: numbers
+      attribution:
+        entities:
+        - from:
+          - hitung_rekap
+          - data
+          - value
+          - cabang
+          label: cabang
+        - from:
+          - hitung_rekap
+          - data
+          - value
+          - top_produk
+          label: produk
+      on_fail: output
+    revise:
+      checks:
+        forbid:
+        - name: raw_ratio
+          pattern: (?:^|[\s(])0[.,]\d{2,}(?:[\s),;:]|[.,](?:\s|$)|$)
+          message: Tulis rasio sebagai persen dengan desimal (0,1773 menjadi 17,73%).
+        - name: raw_number
+          pattern: >-
+            (?:^|[\s(])(?:\d{5,}|(?:1[0-8]|2[1-9]|[3-9]\d)\d{2})(?:[.,]\d+)?(?:[\s),;:%]|[.,](?:\s|$)|$)
+          message: Tulis angka dengan pemisah ribuan titik (Rp 4.250.000).
+        - name: meta_text
+          text: facts list
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: list of facts
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: the facts
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: in the facts
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: was not provided
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: were not provided
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: not provided in
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: not given in
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: the provided data
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: the data provided
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: daftar fakta
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: dalam fakta
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: tidak disediakan
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: tidak diberikan dalam
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: meta_text
+          text: data yang diberikan
+          message: "Jangan menyebut fakta, daftar fakta, atau apa yang tidak diberikan: tulis angkanya atau hilangkan kalimatnya."
+        - name: zero_money
+          pattern: >-
+            (?i)(?:^|[^\d.,])(?:USD|IDR|SGD|MYR|PHP|VND|THB|Rp|\$)\s?0(?:[.,]0+)?(?:[^\d.,]|[.,](?:[^\d]|$)|$)
+          message: "Penjualan 0 berarti angkanya kosong di fakta (misalnya kurs belum diisi): hilangkan penjualannya dari kalimat, jangan menulis USD 0."
+      max_rounds: 2
+    timeout_ms: 360000
+  - id: kirim_email
+    type: email.send_email
+    title: Kirim email rekap penjualan
+    to: "{{#start.email_tujuan#}}"
+    subject: Rekap Penjualan Roti Mentari - {{#hitung_rekap.data.value.tanggal#}}
+    text: "{{#persetujuan_kirim.email_body#}}"
+  - id: kirim_slack
+    type: slack.api_request
+    title: Kirim rekap ke Slack
+    method: POST
+    path: /chat.postMessage
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - susun_pesan_rekap
+      - structured_output
+      - summary
+    - variable: email_body
+      value_selector:
+      - susun_pesan_rekap
+      - structured_output
+      - email_body
+    - variable: slack_message
+      value_selector:
+      - susun_pesan_rekap
+      - structured_output
+      - slack_message
+    - variable: tanggal_rekap
+      value_selector:
+      - hitung_rekap
+      - data
+      - value
+      - tanggal
+    - variable: total_omset
+      value_selector:
+      - hitung_rekap
+      - data
+      - value
+      - total_omset
+    - variable: flags_qc
+      value_selector:
+      - qc_rekap
+      - flags
+  - id: baca_transaksi_personal_data_check
+    type: text-check
+    title: Make sure no email or phone number is left
+    text:
+    - baca_transaksi
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: persetujuan_kirim
+    type: human-input
+    title: Tinjau dan setujui pengiriman rekap
+    prompt: >-
+      Berikut adalah ringkasan rekap penjualan Roti Mentari untuk tanggal
+      {{#hitung_rekap.data.value.tanggal#}}. Setujui untuk mengirimkan email dan pesan Slack?
+    form:
+      fields:
+      - name: email_body
+        label: Isi Email
+        type: paragraph
+        required: false
+        default: "{{#susun_pesan_rekap.structured_output.email_body#}}"
+      - name: slack_message
+        label: Pesan Slack
+        type: paragraph
+        required: false
+        default: "{{#susun_pesan_rekap.structured_output.slack_message#}}"
+    actions:
+    - id: send
+      title: Setujui & Kirim
+      outcome: approve
+    - id: skip
+      title: Lewati
+      outcome: reject
+  - id: lewati_kirim
+    type: template-transform
+    title: Lewati pengiriman
+    template: skipped
+    variables: []
+  edges:
+  - source: start
+    target: baca_transaksi
+  - source: baca_transaksi
+    target: hitung_rekap
+  - source: hitung_rekap
+    target: cek_privasi
+  - source: cek_privasi
+    target: qc_rekap
+  - source: qc_rekap
+    target: susun_pesan_rekap
+  - source: baca_transaksi_personal_data_check
+    target: susun_pesan_rekap
+  - source: baca_transaksi
+    target: baca_transaksi_personal_data_check
+  - source: susun_pesan_rekap
+    target: persetujuan_kirim
+  - source: persetujuan_kirim
+    target: kirim_email
+    handle: send
+  - source: persetujuan_kirim
+    target: kirim_slack
+    handle: send
+  - source: persetujuan_kirim
+    target: lewati_kirim
+    handle: skip
+  - source: kirim_email
+    target: end
+  - source: kirim_slack
+    target: end
+  - source: lewati_kirim
+    target: end

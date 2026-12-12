@@ -1,0 +1,195 @@
+version: "1"
+name: rekap-faktur-supplier
+description: Membaca berkas PDF faktur supplier dan mencatat data transaksi ke tabel Excel.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: invoice_files
+      type: file-list
+      required: true
+      label: Berkas PDF Faktur Supplier
+    - variable: template_excel
+      type: file
+      required: true
+      label: Berkas Rekap Excel (rekap-faktur-contoh.xlsx)
+  - id: read_and_extract
+    type: agent
+    title: Baca PDF faktur dan ekstrak data tabel
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    tools:
+    - files/*
+    instruction: "Anda adalah asisten pembukuan. Baca semua berkas PDF faktur yang ada di direktori uploads/ menggunakan tool files. Ekstrak data untuk setiap faktur menjadi objek JSON dengan kolom persis: No Faktur, Tanggal, Vendor, Mata Uang, Subtotal, Diskon, PPN, Total, Jatuh Tempo. Format tanggal adalah YYYY-MM-DD. Nilai angka ditulis murni tanpa simbol mata uang atau pemisah ribuan (contoh: 17320000, tanpa tulisan Rp) agar bisa dijumlah langsung di Excel. Perhatikan faktur dengan diskon sebelum PPN, serta faktur luar negeri dalam USD tanpa PPN: tulis mata uang aslinya (misalnya USD), catat PPN 0 jika memang tidak ada, dan jangan dikonversi ke Rupiah. Jika tidak ada diskon atau nilainya minus, tulis nilai positif atau 0. Kembalikan HANYA teks JSON valid berupa array dari objek-objek tersebut tanpa format markdown atau penjelasan lainnya."
+    query: "Daftar berkas faktur: {{#start.invoice_files#}}"
+    max_iterations: 15
+  - id: parse_json
+    type: code
+    title: Olah data hasil ekstraksi
+    code_language: javascript
+    variables:
+    - variable: raw_text
+      value_selector:
+      - read_and_extract
+      - text
+    code: |
+      function main({ raw_text }) {
+        let rows = [];
+        try {
+          const str = String(raw_text || "");
+          const startIdx = str.indexOf("[");
+          const endIdx = str.lastIndexOf("]");
+          if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+            const jsonStr = str.substring(startIdx, endIdx + 1);
+            const parsed = JSON.parse(jsonStr);
+            rows = Array.isArray(parsed) ? parsed : (parsed.rows || []);
+          }
+        } catch (e) {
+          rows = [];
+        }
+        
+        const targetDate = new Date("2026-12-06");
+        const fourteenDaysLater = new Date("2026-12-20");
+        
+        const processedRows = rows.map((r) => {
+          const subtotal = Number(r.Subtotal) || 0;
+          const diskon = Number(r.Diskon) || 0;
+          const ppn = Number(r.PPN) || 0;
+          const total = Number(r.Total) || 0;
+          
+          const expectedTotal = subtotal - diskon + ppn;
+          const isValid = Math.abs(expectedTotal - total) < 0.01;
+          
+          return {
+            ...r,
+            StatusValidasi: isValid ? "OK" : "perlu dicek"
+          };
+        });
+        
+        const vendorSummaryMap = {};
+        const dueSoon = [];
+        
+        processedRows.forEach((r) => {
+          const vendor = r.Vendor || "Lainnya";
+          if (!vendorSummaryMap[vendor]) {
+            vendorSummaryMap[vendor] = { Vendor: vendor, TotalTagihan: 0, JumlahFaktur: 0 };
+          }
+          vendorSummaryMap[vendor].TotalTagihan += Number(r.Total) || 0;
+          vendorSummaryMap[vendor].JumlahFaktur += 1;
+          
+          if (r.Jatuh Tempo) {
+            const dueDate = new Date(r.Jatuh Tempo);
+            if (dueDate >= targetDate && dueDate <= fourteenDaysLater) {
+              dueSoon.push({
+                "No Faktur": r["No Faktur"],
+                Vendor: r.Vendor,
+                "Jatuh Tempo": r["Jatuh Tempo"],
+                Total: r.Total
+              });
+            }
+          }
+        });
+        
+        const summaryRows = Object.values(vendorSummaryMap);
+        
+        return {
+          rows: processedRows,
+          summaryRows: summaryRows,
+          dueSoonRows: dueSoon,
+          count: processedRows.length
+        };
+      }
+    outputs:
+      rows:
+        type: any
+      summaryRows:
+        type: any
+      dueSoonRows:
+        type: any
+      count:
+        type: number
+  - id: review_data
+    type: human-input
+    title: Periksa data sebelum disimpan
+    prompt: >-
+      Ditemukan {{#parse_json.count#}} data faktur supplier. Lanjutkan penulisan ke
+      berkas Excel?
+    actions:
+    - id: approve
+      title: Simpan ke Excel
+      outcome: approve
+    - id: skip
+      title: Batalkan
+      outcome: reject
+  - id: write_excel
+    type: excel-csv.write
+    title: Tulis data ke Excel Rekap
+    input: uploads/{{#start.template_excel#}}
+    sheet: Rekap
+    header_row: 1
+    rows: "{{#parse_json.rows#}}"
+    mode: append
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write_excel
+      - data
+      - summary
+    - variable: file
+      value_selector:
+      - write_excel
+      - data
+      - path
+  - id: check_invoice_count
+    type: rule-check
+    title: Periksa jumlah faktur (5 - 20)
+    values:
+      count:
+      - parse_json
+      - count
+    rules:
+    - id: count_range
+      when: count < 5 or count > 20
+      severity: error
+      message: >-
+        Jumlah faktur adalah {{ count }}. Harap unggah antara 5 sampai 20 faktur per
+        minggu.
+    on_fail: error
+  - id: write_summary_excel
+    type: excel-csv.write
+    title: Tulis ringkasan ke Sheet Kedua
+    input: uploads/{{#start.template_excel#}}
+    sheet: RingkasanVendor
+    header_row: 1
+    rows: "{{#parse_json.summaryRows#}}"
+    mode: append
+  - id: write_due_excel
+    type: excel-csv.write
+    title: Tulis faktur jatuh tempo ke Excel
+    input: uploads/{{#start.template_excel#}}
+    sheet: JatuhTempo14Hari
+    header_row: 1
+    rows: "{{#parse_json.dueSoonRows#}}"
+    mode: append
+  edges:
+  - source: start
+    target: read_and_extract
+  - source: read_and_extract
+    target: parse_json
+  - source: review_data
+    target: write_excel
+    handle: approve
+  - source: parse_json
+    target: check_invoice_count
+  - source: check_invoice_count
+    target: review_data
+  - source: write_excel
+    target: write_summary_excel
+  - source: write_summary_excel
+    target: write_due_excel
+  - source: write_due_excel
+    target: end

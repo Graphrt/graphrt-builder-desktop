@@ -1,0 +1,1 @@
+{"items": [{"id": "run", "text": "The agent runs on the example files without an error", "required": true, "check": {"kind": "run_ok"}}, {"id": "app_no_leak", "text": "What the agent makes holds no instruction words, raw data of a step or file paths", "required": true, "check": {"kind": "no_meta_text"}}]}

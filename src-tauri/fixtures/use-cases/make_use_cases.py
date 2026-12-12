@@ -338,6 +338,8 @@ def uc05(out):
         )
         number += 1
     write_json(d / "issues-sample.json", issues)
+    # the app takes no .json file as an example or as background (item 375): the same sample as a text file
+    (d / "issues-sample.txt").write_text(json.dumps(issues, indent=2) + "\n", encoding="utf-8")
     week_start, week_end = dt.datetime(2026, 12, 7), dt.datetime(2026, 12, 14)
     real = [i for i in issues if "pull_request" not in i]
 
@@ -444,12 +446,16 @@ def uc07(out):
     # page 3: JSON-LD
     graph = [{"@type": "Product", "name": n, "offers": {"@type": "Offer", "priceCurrency": "IDR", "price": str(now["elektromart"][i]), "availability": "https://schema.org/InStock"}} for i, (n, _) in enumerate(products)]
     (d / "kompetitor-elektromart.html").write_text("<!doctype html><html><head><title>ElektroMart</title><script type=\"application/ld+json\">" + json.dumps({"@context": "https://schema.org", "@graph": graph}) + "</script></head><body><h1>ElektroMart</h1><p>Harga lengkap ada di data terstruktur halaman.</p></body></html>\n", encoding="utf-8")
+    # the app takes no .html file as background (item 375): the same pages as text files
+    for page_name in ("kompetitor-tokotekno.html", "kompetitor-gadgetbarat.html", "kompetitor-elektromart.html"):
+        (d / f"{page_name}.txt").write_text((d / page_name).read_text(encoding="utf-8"), encoding="utf-8")
     header = ["Produk Kami", "Harga Kami", "URL TokoTekno", "Harga TokoTekno minggu lalu", "URL Gadget Barat", "Harga Gadget Barat minggu lalu", "URL ElektroMart", "Harga ElektroMart minggu lalu"]
     csv_rows = [header]
     our_prices = [649000, 1329000, 379000, 255000, 469000]
     for i, (name, _) in enumerate(products):
         csv_rows.append([name, our_prices[i], "https://tokotekno.example.test/audio", last_week["tokotekno"][i], "https://gadgetbarat.example.test/harga", last_week["gadgetbarat"][i], "https://elektromart.example.test/produk", last_week["elektromart"][i]])
     write_csv(d / "harga-kami-dan-minggu-lalu.csv", csv_rows)
+    write_csv(d / "threshold.csv", [["setting", "value"], ["change_percent", 5]])
     changes = []
     for shop in last_week:
         for i, (name, _) in enumerate(products):
@@ -568,6 +574,8 @@ CREATE TABLE payments (
 """,
         encoding="utf-8",
     )
+    # the app takes no .sql file as background (item 375): the same schema as a text file
+    (d / "schema.sql.txt").write_text((d / "schema.sql").read_text(encoding="utf-8"), encoding="utf-8")
     channels = ["web", "partner", "field"]
     orders, items, payments = [], [], []
     item_id = payment_id = 1

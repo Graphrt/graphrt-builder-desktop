@@ -1,0 +1,110 @@
+version: "1"
+name: support-inbox-triage-and-drafter
+description: >-
+  Reads support emails, categorizes them, drafts replies for approval, and
+  updates the triage spreadsheet.
+env: []
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: sample_csv
+      type: file
+      required: true
+      label: Inbox sample (CSV)
+    - variable: triage_template
+      type: file
+      required: true
+      label: Triage sheet template (Excel)
+    - variable: last_run_timestamp
+      type: text-input
+      required: false
+      label: Last run timestamp (ISO)
+  - id: read_triage_template
+    type: excel-csv.read
+    title: Read triage template
+    input: uploads/{{#start.triage_template#}}
+    sheet: Triage
+    header_row: 1
+  - id: read_sample_csv
+    type: duckdb.query
+    title: Read inbox sample and compute initial metrics
+    tables:
+      inbox:
+        path: uploads/{{#start.sample_csv#}}
+        hash_columns:
+        - id
+        drop_columns:
+        - from
+        - body
+      template:
+        rows: "{{#read_triage_template.data.rows#}}"
+    queries:
+    - name: inbox_summary
+      sql: |-
+        SELECT count(*) AS total_inbox,
+               count(DISTINCT id) AS unique_messages
+        FROM inbox
+    - name: template_summary
+      sql: SELECT count(*) AS existing_triage_rows FROM template
+    sql: |-
+      SELECT {
+        'total_messages': (SELECT total_inbox FROM inbox_summary),
+        'unique_messages': (SELECT unique_messages FROM inbox_summary),
+        'existing_triage_rows': (SELECT existing_triage_rows FROM template_summary)
+      } AS facts
+  - id: approve_pii_mask
+    type: human-input
+    title: Approve PII masking
+    prompt: Proceed with masking personal data in the email body?
+    form:
+      fields: []
+    actions:
+    - id: approve
+      title: Approve
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  - id: mask_email_body
+    type: pii-mask.mask
+    title: Mask personal data in email body
+    text: "{{#read_sample_csv.data.value#}}"
+    detect:
+    - phone
+    - credit_card
+    ttl_minutes: 60
+  - id: format_result
+    type: template-transform
+    title: Format output summary
+    template: "Triage initialized with PII protection: {{ facts.total_messages }} incoming messages processed with {{ facts.existing_triage_rows }} existing template rows."
+    variables:
+    - variable: facts
+      value_selector:
+      - mask_email_body
+      - data
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - format_result
+      - output
+  edges:
+  - source: start
+    target: read_triage_template
+  - source: read_triage_template
+    target: read_sample_csv
+  - source: read_sample_csv
+    target: approve_pii_mask
+  - source: approve_pii_mask
+    target: mask_email_body
+    handle: approve
+  - source: approve_pii_mask
+    target: format_result
+    handle: skip
+  - source: mask_email_body
+    target: format_result
+  - source: format_result
+    target: end
