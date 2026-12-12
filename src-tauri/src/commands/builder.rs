@@ -174,7 +174,27 @@ pub async fn revise_agent(
         knowledge: &state.knowledge,
         data_dir: Some(&state.data_dir),
     };
-    chat_files::revise_from_chat(&services, &agent_id, &instruction, &attachments.unwrap_or_default(), &report).await
+    let flow_before = state.db.get_agent(&agent_id)?.flow_yaml;
+    let mut revision =
+        chat_files::revise_from_chat(&services, &agent_id, &instruction, &attachments.unwrap_or_default(), &report)
+            .await?;
+    // A change of the steps is checked against the request as a build is (owner decision, item 374): a trial on the
+    // example files with Flash-Lite, within the limits of one build. Its fixes are in the chat; the agent is read again.
+    match agent_builder::brief_check::after_change::check_after_change(
+        &state.db,
+        &state.credentials,
+        &agent_id,
+        &instruction,
+        &flow_before,
+        &report,
+    )
+    .await
+    {
+        Ok(Some(_)) => revision.agent = state.db.get_agent(&agent_id)?,
+        Ok(None) => {}
+        Err(error) => log::warn!("could not check agent {agent_id} after the change: {error}"),
+    }
+    Ok(revision)
 }
 
 /// Checks files as they are attached to a builder chat message, so a refusal shows at once: one
