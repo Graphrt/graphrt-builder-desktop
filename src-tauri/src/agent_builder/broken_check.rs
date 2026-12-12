@@ -89,9 +89,27 @@ pub(super) fn leave_out(flow_yaml: &str, problem: &str, language: Language) -> O
     for (id, _) in &removed {
         join_around(graph, id);
     }
+    // What the run outputs from a step that is gone is gone with it (item 378: `end` read `cek_data_rekap.flags` of a left
+    // out check, and the document was refused again for it).
+    let gone: Vec<&str> = removed.iter().map(|(id, _)| id.as_str()).collect();
+    for node in nodes_mut(graph) {
+        if node.get("type").and_then(Json::as_str) != Some("end") {
+            continue;
+        }
+        if let Some(outputs) = node.get_mut("outputs").and_then(Json::as_array_mut) {
+            outputs.retain(|output| {
+                let source = output.pointer("/value_selector/0").and_then(Json::as_str);
+                !source.is_some_and(|source| gone.contains(&source))
+            });
+        }
+    }
     let yaml = serde_saphyr::to_string(&document).ok()?;
     let steps = removed.iter().map(|(id, title)| format!("\"{title}\" ({id})")).collect::<Vec<_>>().join(", ");
     Some((yaml, words(language).left_out.replace("{steps}", &steps)))
+}
+
+fn nodes_mut(graph: &mut serde_json::Map<String, Json>) -> impl Iterator<Item = &mut Json> {
+    graph.get_mut("nodes").and_then(Json::as_array_mut).into_iter().flatten()
 }
 
 /// `flow_yaml` without the steps that no edge touches (a step that is not `start` or `end`, not in a loop body, and

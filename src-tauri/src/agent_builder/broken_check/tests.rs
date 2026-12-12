@@ -39,6 +39,17 @@ fn a_check_the_model_could_not_write_is_left_out_and_the_steps_around_it_are_joi
 }
 
 #[test]
+fn what_the_end_outputs_from_a_check_that_is_left_out_goes_with_it() {
+    let draft = DRAFT.replace(
+        "    - { id: end, type: end }",
+        "    - { id: end, type: end, outputs: [ { variable: flags, value_selector: [validate_numbers, flags] }, { variable: text, value_selector: [write, text] } ] }",
+    );
+    let (mended, _) = leave_out(&draft, PROBLEM, Language::English).unwrap();
+    assert!(!mended.contains("validate_numbers") && mended.contains("value_selector"), "{mended}");
+    assert!(mended.contains("write"), "{mended}");
+}
+
+#[test]
 fn the_sentence_is_in_the_language_of_the_person() {
     let (_, note) = leave_out(DRAFT, PROBLEM, Language::Indonesian).unwrap();
     assert!(note.starts_with("Langkah cek"), "{note}");

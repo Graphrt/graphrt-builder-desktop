@@ -51,7 +51,7 @@ fn with_workbooks() -> Vec<ExampleFileInfo> {
 
 #[test]
 fn the_tabs_the_narrative_does_not_read_are_added_to_its_prompt_and_its_number_check() {
-    let (flow, added) = add(FLOW.to_owned(), &with_workbooks());
+    let (flow, added) = add(FLOW.to_owned(), &with_workbooks(), false);
     assert_eq!(added.tabs, ["Mix", "Lift", "Segments"], "{added:?}");
     let document: Json = serde_saphyr::from_str(&flow).unwrap();
     let nodes = document["graph"]["nodes"].as_array().unwrap();
@@ -84,7 +84,7 @@ fn the_tabs_the_narrative_does_not_read_are_added_to_its_prompt_and_its_number_c
 #[test]
 fn a_step_that_runs_after_the_narrative_is_not_read_by_it() {
     // `mix` comes after `write` in FLOW: reading it would make a cycle, so the tab gets a step of its own.
-    let (flow, added) = add(FLOW.to_owned(), &with_workbooks());
+    let (flow, added) = add(FLOW.to_owned(), &with_workbooks(), false);
     assert!(added.tabs.contains(&"Mix".to_owned()));
     let document: Json = serde_saphyr::from_str(&flow).unwrap();
     let write =
@@ -98,12 +98,12 @@ fn a_step_that_runs_after_the_narrative_is_not_read_by_it() {
 
 #[test]
 fn nothing_is_added_twice_and_a_draft_without_a_narrative_is_left_alone() {
-    let (once, _) = add(FLOW.to_owned(), &with_workbooks());
-    let (twice, added) = add(once.clone(), &with_workbooks());
+    let (once, _) = add(FLOW.to_owned(), &with_workbooks(), false);
+    let (twice, added) = add(once.clone(), &with_workbooks(), false);
     assert_eq!(twice, once);
     assert!(added.tabs.is_empty());
     let (same, none) =
-        add("graph:\n  nodes:\n    - { id: start, type: start }\n  edges: []\n".to_owned(), &with_workbooks());
+        add("graph:\n  nodes:\n    - { id: start, type: start }\n  edges: []\n".to_owned(), &with_workbooks(), false);
     assert!(none.tabs.is_empty() && same.contains("start"));
 }
 
@@ -114,4 +114,14 @@ fn the_reply_says_which_tabs_and_that_missing_figures_are_not_made_up() {
     assert!(said.contains("`Mix`, `Lift`") && said.contains("leaves it out"), "{said}");
     assert!(note(&added, Language::Indonesian).unwrap().contains("tab `Mix`, `Lift`"));
     assert_eq!(note(&Added::default(), Language::English), None);
+}
+
+/// Item 378: the rows of a tab hold the notes of customers; the narrative gets them only when nothing keeps them away.
+#[test]
+fn the_rows_of_a_tab_are_not_given_to_the_narrative_when_personal_data_stays_away_from_the_model() {
+    let (flow, added) = add(FLOW.to_owned(), &with_workbooks(), true);
+    assert!(!added.tabs.contains(&"Segments".to_owned()), "{added:?}");
+    assert!(!flow.contains("read_segments.data.rows"), "{flow}");
+    // The figures of the blocks tabs (one line per value) still are.
+    assert!(added.tabs.contains(&"Mix".to_owned()), "{added:?}");
 }

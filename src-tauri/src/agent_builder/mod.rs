@@ -109,6 +109,7 @@ pub mod file_roles;
 mod file_structure;
 mod filter_change;
 mod grounded_gate;
+mod grounding_numbers;
 mod guided;
 mod handmade_steps;
 pub mod history;
@@ -1822,7 +1823,9 @@ async fn draft_keeping_last(
         let flow_yaml = block_queries::set_header_rows(flow_yaml, files);
         let flow_yaml = block_queries::add_block_queries(flow_yaml, files);
         // The tabs of the workbooks the narrative does not read yet are given to it and to the check of its numbers.
-        let (flow_yaml, digests) = workbook_digests::add(flow_yaml, files);
+        // (only when the request says so: a file with personal columns is behind the check for emails and phones)
+        let keep_rows_from_model = pii_guard::request_keeps_personal_data_from_model(job);
+        let (flow_yaml, digests) = workbook_digests::add(flow_yaml, files, keep_rows_from_model);
         if let Some(note) = workbook_digests::note(&digests, language) {
             if !stuck_notes.contains(&note) {
                 stuck_notes.push(note);
@@ -1885,6 +1888,7 @@ async fn draft_keeping_last(
         // The report text must not be empty before a deck or a file is made from it.
         let flow_yaml = narrative_check::add_not_empty_checks(flow_yaml);
         // A grounded text that can reach a send is stopped when a number of it is not in the facts.
+        let flow_yaml = grounding_numbers::read_ratios_as_percent(flow_yaml);
         let flow_yaml = grounded_gate::add_gates(flow_yaml);
         // A wrong answer of a structured step is asked again once (graphrt's `revise`), not a failed run.
         // (a new agent only: a change keeps the steps it did not touch exactly as they were)
