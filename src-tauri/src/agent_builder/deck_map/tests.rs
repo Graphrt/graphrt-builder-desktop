@@ -214,3 +214,49 @@ fn a_text_that_is_neither_a_path_nor_a_map_is_sent_back() {
     let lines = serde_json::json!("just words\nover two lines");
     assert!(map_problem(&flow_with(&lines, VALUES), &attached()).is_some());
 }
+
+/// The maps of the fill steps of a document (objects or text).
+fn maps_of(flow_yaml: &str) -> Vec<Json> {
+    let document: Json = serde_saphyr::from_str(flow_yaml).unwrap();
+    document["graph"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|node| is_fill(node))
+        .filter_map(|node| node.get("map").and_then(crate::deck_map::inline_map))
+        .collect()
+}
+
+/// Item 374's round 2: the good build's repair wrote a rule for each country that matched every "CRM Contributions"
+/// slide, and Vietnam's paragraph was on the slides of all five markets until the check after the build sent it back.
+/// The rounds' other agents match each entry's slide by its code: no false problem.
+#[test]
+fn a_rule_for_each_entry_that_matches_the_same_slides_for_all_is_found() {
+    // Round 31's p1 had the same rule: one country's paragraph on the slides of all five (its deck's "same paragraph
+    // on slides 3, 6, 9, 12, 15").
+    for faulty in [
+        include_str!("../brief_check/fixtures/item374-r2-good-flow-before-check.yaml"),
+        include_str!("../brief_check/fixtures/round31-p1-flow-t1.yaml"),
+    ] {
+        let found: Vec<String> = maps_of(faulty).iter().flat_map(same_slides_for_each_entry).collect();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].contains("repeats for each entry of `countries`") && found[0].contains("`{{code}}`"),
+            "{found:?}"
+        );
+    }
+    for (name, flow) in [
+        ("round 2 good after the fix", include_str!("../brief_check/fixtures/item374-r2-good-flow-t1.yaml")),
+        ("round 2 good turn 2", include_str!("../brief_check/fixtures/item374-r2-good-flow-t2.yaml")),
+        ("round 2 economy", include_str!("../brief_check/fixtures/item374-r2-economy-flow-before-check.yaml")),
+        ("round 1 economy", include_str!("../brief_check/fixtures/item374-economy-flow-before-check.yaml")),
+        ("round 33 p2", include_str!("../brief_check/fixtures/round33-p2-flow-t1.yaml")),
+        ("round 32 p2", include_str!("../brief_check/fixtures/round32-p2-flow-before-fix.yaml")),
+        ("round 32 p2b", include_str!("../brief_check/fixtures/round32-p2b-flow-before-fix.yaml")),
+        ("round 32 p1", include_str!("../brief_check/fixtures/round32-p1-flow-t1.yaml")),
+        ("round 31 p2", include_str!("../brief_check/fixtures/round31-p2-flow-t1.yaml")),
+    ] {
+        let found: Vec<String> = maps_of(flow).iter().flat_map(same_slides_for_each_entry).collect();
+        assert!(found.is_empty(), "{name}: {found:?}");
+    }
+}

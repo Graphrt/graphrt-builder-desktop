@@ -439,6 +439,7 @@ pub(super) fn map_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Option<
             ));
         }
         found.extend(reference_problems(step, nodes, &reading));
+        found.extend(same_slides_for_each_entry(&map));
         if found.is_empty() && reading.touched == 0 {
             found.push(format!(
                 "it reaches no table row, box or paragraph of the deck `{}`, so the deck would come out as the template. \
@@ -452,6 +453,43 @@ pub(super) fn map_problem(flow_yaml: &str, files: &[ExampleFileInfo]) -> Option<
         }
     }
     (!problems.is_empty()).then(|| problems.join("; "))
+}
+
+/// The slide rules that repeat for each entry of a list (`for_each`) and name no value of the entry in their `match` or
+/// their `find`: every entry writes the same slides, and the last entry's text is left on all of them. Item 374's round
+/// 2: a repair wrote `match: { contains: "CRM Contributions" }` for each country, and Vietnam's paragraph was on the
+/// slides of all five markets; only the check after the build caught it, at the cost of a fix round.
+fn same_slides_for_each_entry(map: &Json) -> Vec<String> {
+    let names_an_entry = |value: Option<&Json>| value.is_some_and(|value| value.to_string().contains("{{"));
+    map.get("slides")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter(|(_, rule)| rule.get("for_each").and_then(Json::as_str).is_some_and(|list| !list.trim().is_empty()))
+        .filter(|(_, rule)| rule.get("match").is_some_and(|found| found.get("index").is_none()))
+        .filter(|(_, rule)| {
+            let finds: Vec<&Json> = ["shapes", "tables"]
+                .iter()
+                .filter_map(|key| rule.get(*key).and_then(Json::as_array))
+                .flatten()
+                .filter_map(|place| place.get("find"))
+                .collect();
+            !names_an_entry(rule.get("match")) && !finds.iter().any(|find| names_an_entry(Some(find)))
+        })
+        .map(|(at, rule)| {
+            let list = rule.get("for_each").and_then(Json::as_str).unwrap_or_default();
+            let name = rule
+                .get("name")
+                .and_then(Json::as_str)
+                .map_or_else(|| format!("slides[{at}]"), |name| format!("`{name}`"));
+            format!(
+                "the slide rule {name} repeats for each entry of `{list}` but its `match` names no value of the entry, \
+                 so every entry writes the same slides and the last entry's text is left on all of them: put the \
+                 entry's value in `match.title` (such as `{{{{code}}}}` where the title names the market)"
+            )
+        })
+        .collect()
 }
 
 /// The values a map reads that the step does not give.
