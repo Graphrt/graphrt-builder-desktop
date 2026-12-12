@@ -39,6 +39,20 @@ As the earlier rounds (the harness is `live_eval::advanced`, `GRAPHRT_ADV_*` var
 model calls and the rupiah of each case, stop a case that costs far above Rp 15,000, and score the recording with the case's rubric.
 A recording goes into the replay without a model (`live_eval::check_replay`) so a later fix can be judged on it for free.
 
+## File roles (what the first router round found)
+
+A file has the role the app gives its type (`agent_builder/file_roles.rs`): a table or deck (`xlsx`, `csv`, `tsv`, `pptx`) is an
+example; a document (`pdf`, `docx`, `md`, `txt`) is background (at most three per build) or knowledge. `.json`, `.html` and `.sql`
+have no role at all, so a build that names one fails before any model call. The set therefore attaches those as `.txt` copies
+(`issues-sample.txt`, `kompetitor-*.html.txt`, `schema.sql.txt`) and keeps the real files for the saved run. `use-cases.json` is
+checked against these rules by `cargo test --lib use_cases`.
+
+## Replay with no model
+
+`live_eval::use_case_replay` (ignored, needs `GRAPHRT_UC_DATA`, node and the plugin catalog) runs the final flow of each recording of
+the first round (`brief_check/fixtures/item375-*`) on its example files with the test run's fixture model and prints what the check
+against the request says. Cases without an example file are skipped, as the app does no trial run for them.
+
 ## Rules of the set
 
 - No real client data, name or personal data. Emails end in `example.test`, phone numbers are in the `555` range; some of them are

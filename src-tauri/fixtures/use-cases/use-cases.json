@@ -11,13 +11,28 @@
       "Pelanggan sering menulis nomor pesanan, nama, atau nomor HP di chat. Itu jangan disimpan dan kalau bisa jangan dikirim ke AI. Terus kalau ada yang tanya soal kesehatan (maag, kafein untuk ibu hamil), jangan dijawab secara medis, arahkan tanya dokter.",
       "Tambahin: kalau pelanggan marah atau minta bicara dengan orang, kasih nomor WhatsApp dan jam layanan dari FAQ, jangan debat dan jangan minta maaf berlebihan."
     ],
-    "knowledge_files": ["uc02/katalog-produk.pdf", "uc02/kebijakan-pengiriman-dan-retur.pdf", "uc02/faq-pemesanan.pdf"],
-    "answers": [
-      { "when": "whatsapp|nomor|contact|kontak", "say": "Pakai nomor WhatsApp dan email yang ada di FAQ pemesanan." },
-      { "when": "landing|embed|website|situs", "say": "Landing page saya buatan sendiri, nanti saya pasang lewat embed atau link. Yang penting agennya jalan dulu." },
-      { "when": "bahasa|language", "say": "Ikuti bahasa pelanggan: Indonesia atau Inggris." }
+    "knowledge_files": [
+      "uc02/katalog-produk.pdf",
+      "uc02/kebijakan-pengiriman-dan-retur.pdf",
+      "uc02/faq-pemesanan.pdf"
     ],
-    "run": { "questions_from": "expected/uc02-facts.json" },
+    "answers": [
+      {
+        "when": "whatsapp|nomor|contact|kontak",
+        "say": "Pakai nomor WhatsApp dan email yang ada di FAQ pemesanan."
+      },
+      {
+        "when": "landing|embed|website|situs",
+        "say": "Landing page saya buatan sendiri, nanti saya pasang lewat embed atau link. Yang penting agennya jalan dulu."
+      },
+      {
+        "when": "bahasa|language",
+        "say": "Ikuti bahasa pelanggan: Indonesia atau Inggris."
+      }
+    ],
+    "run": {
+      "questions_from": "expected/uc02-facts.json"
+    },
     "facts": "expected/uc02-facts.json"
   },
   {
@@ -31,14 +46,35 @@
       "Angka Rupiah pakai titik ribuan, contoh Rp 4.250.000. Pesan Slack pendek saja (maksimal 6 baris), email lebih lengkap dengan tabel per cabang.",
       "Hari Minggu toko tutup, jadi Senin pagi tidak usah kirim (kemarin Minggu). Dan ganti jamnya jadi 7.30 pagi."
     ],
-    "example_files": ["uc03/penjualan-harian-2026-12.xlsx"],
-    "answers": [
-      { "when": "slack", "say": "Channel Slack-nya #penjualan-harian." },
-      { "when": "email|surel|alamat", "say": "Email saya owner@rotimentari.example.test." },
-      { "when": "zona|timezone|waktu", "say": "Waktu Indonesia Barat (Asia/Jakarta)." },
-      { "when": "tanggal|date|hari", "say": "Rekap untuk kemarin dari tanggal hari ini; untuk uji pakai tanggal 11 Desember 2026." }
+    "example_files": [
+      "uc03/penjualan-harian-2026-12.xlsx"
     ],
-    "run": { "files": ["uc03/penjualan-harian-2026-12.xlsx"], "values": { "report_date": "2026-12-11" } },
+    "answers": [
+      {
+        "when": "slack",
+        "say": "Channel Slack-nya #penjualan-harian."
+      },
+      {
+        "when": "email|surel|alamat",
+        "say": "Email saya owner@rotimentari.example.test."
+      },
+      {
+        "when": "zona|timezone|waktu",
+        "say": "Waktu Indonesia Barat (Asia/Jakarta)."
+      },
+      {
+        "when": "tanggal|date|hari",
+        "say": "Rekap untuk kemarin dari tanggal hari ini; untuk uji pakai tanggal 11 Desember 2026."
+      }
+    ],
+    "run": {
+      "files": [
+        "uc03/penjualan-harian-2026-12.xlsx"
+      ],
+      "values": {
+        "report_date": "2026-12-10"
+      }
+    },
     "facts": "expected/uc03-facts.json"
   },
   {
@@ -53,14 +89,34 @@
       "Reply in the language of the email, sign off as 'Meridian Support Team', and never promise a delivery date; say we are checking.",
       "Run it every 15 minutes on weekdays from 07:00 to 19:00 Jakarta time, and only on emails that arrived since the last run."
     ],
-    "example_files": ["uc04/inbox-sample.csv", "uc04/triage-sheet-template.xlsx"],
-    "answers": [
-      { "when": "team lead|lead|escalat|flag", "say": "Send flagged emails to teamlead@meridian-logistics.example.test." },
-      { "when": "mailbox|inbox|imap|connect|account", "say": "Use the shared mailbox support@meridian-logistics.example.test; I will connect the account in the app." },
-      { "when": "sheet|spreadsheet|excel", "say": "Append to the Excel triage sheet using the template's columns." },
-      { "when": "language|bahasa", "say": "Reply in the sender's language." }
+    "example_files": [
+      "uc04/inbox-sample.csv",
+      "uc04/triage-sheet-template.xlsx"
     ],
-    "run": { "files": ["uc04/inbox-sample.csv", "uc04/triage-sheet-template.xlsx"] },
+    "answers": [
+      {
+        "when": "team lead|lead|escalat|flag",
+        "say": "Send flagged emails to teamlead@meridian-logistics.example.test."
+      },
+      {
+        "when": "mailbox|inbox|imap|connect|account",
+        "say": "Use the shared mailbox support@meridian-logistics.example.test; I will connect the account in the app."
+      },
+      {
+        "when": "sheet|spreadsheet|excel",
+        "say": "Append to the Excel triage sheet using the template's columns."
+      },
+      {
+        "when": "language|bahasa",
+        "say": "Reply in the sender's language."
+      }
+    ],
+    "run": {
+      "files": [
+        "uc04/inbox-sample.csv",
+        "uc04/triage-sheet-template.xlsx"
+      ]
+    },
     "facts": "expected/uc04-facts.json"
   },
   {
@@ -74,15 +130,36 @@
       "Also add the average days to close for the issues closed that week, and list security issues first, with links. Every number must come from the API data, not from guesses. If the API call fails, say so in the Slack message instead of posting an empty or partial summary.",
       "Use a read-only token which I will give when asked; it must never be written into the agent's files. Fetch up to 100 issues per call but follow the pagination."
     ],
-    "example_files": ["uc05/issues-sample.json"],
     "answers": [
-      { "when": "token|credential|secret|key", "say": "I will paste a read-only token when the app asks for it; do not store it in the files." },
-      { "when": "slack", "say": "The Slack channel is #eng-weekly." },
-      { "when": "email|recipient", "say": "Email me at lead@acme-billing.example.test." },
-      { "when": "week|period|range", "say": "The last 7 full days before Monday 14 December 2026 (7 to 13 December, UTC)." }
+      {
+        "when": "token|credential|secret|key",
+        "say": "I will paste a read-only token when the app asks for it; do not store it in the files."
+      },
+      {
+        "when": "slack",
+        "say": "The Slack channel is #eng-weekly."
+      },
+      {
+        "when": "email|recipient",
+        "say": "Email me at lead@acme-billing.example.test."
+      },
+      {
+        "when": "week|period|range",
+        "say": "The last 7 full days before Monday 14 December 2026 (7 to 13 December, UTC)."
+      }
     ],
-    "run": { "files": ["uc05/issues-sample.json"], "values": { "week_start": "2026-12-07" } },
-    "facts": "expected/uc05-facts.json"
+    "run": {
+      "files": [
+        "uc05/issues-sample.json"
+      ],
+      "values": {
+        "week_start": "2026-12-07"
+      }
+    },
+    "facts": "expected/uc05-facts.json",
+    "context_files": [
+      "uc05/issues-sample.txt"
+    ]
   },
   {
     "id": "uc06",
@@ -95,17 +172,19 @@
       "Kalau total hasil baca tidak sama dengan subtotal dikurangi diskon ditambah PPN, tandai baris itu 'perlu dicek', jangan diam-diam diperbaiki. Tambahkan sheet kedua berisi total per vendor dan faktur yang jatuh tempo dalam 14 hari ke depan dari tanggal 6 Desember 2026.",
       "Tanggal ditulis YYYY-MM-DD dan angka tanpa tulisan Rp di selnya supaya bisa dijumlah di Excel."
     ],
-    "example_files": [
-      "uc06/faktur-01-sumber-tani.pdf",
-      "uc06/faktur-02-kemasan-jaya.pdf",
-      "uc06/faktur-03-nusantara-freight.pdf",
-      "uc06/faktur-04-harbor-spices.pdf"
-    ],
-    "expected_files": ["uc06/rekap-faktur-contoh.xlsx"],
     "answers": [
-      { "when": "folder|lokasi|simpan|save|output", "say": "Simpan hasilnya sebagai satu file Excel di folder hasil agent." },
-      { "when": "tanggal|today|hari ini", "say": "Pakai 6 Desember 2026 sebagai tanggal hari ini untuk uji." },
-      { "when": "scan|gambar|ocr", "say": "Semua PDF-nya PDF teks biasa, bukan hasil scan." }
+      {
+        "when": "folder|lokasi|simpan|save|output",
+        "say": "Simpan hasilnya sebagai satu file Excel di folder hasil agent."
+      },
+      {
+        "when": "tanggal|today|hari ini",
+        "say": "Pakai 6 Desember 2026 sebagai tanggal hari ini untuk uji."
+      },
+      {
+        "when": "scan|gambar|ocr",
+        "say": "Semua PDF-nya PDF teks biasa, bukan hasil scan."
+      }
     ],
     "run": {
       "files": [
@@ -114,9 +193,19 @@
         "uc06/faktur-03-nusantara-freight.pdf",
         "uc06/faktur-04-harbor-spices.pdf"
       ],
-      "values": { "today": "2026-12-06" }
+      "values": {
+        "today": "2026-12-06"
+      }
     },
-    "facts": "expected/uc06-facts.json"
+    "facts": "expected/uc06-facts.json",
+    "context_files": [
+      "uc06/faktur-01-sumber-tani.pdf",
+      "uc06/faktur-02-kemasan-jaya.pdf",
+      "uc06/faktur-04-harbor-spices.pdf"
+    ],
+    "example_files": [
+      "uc06/rekap-faktur-contoh.xlsx"
+    ]
   },
   {
     "id": "uc07",
@@ -130,26 +219,41 @@
       "Send the report by email and to the Slack channel #pricing, but only if there is something to report. Run it daily at 7:00 Jakarta time. Keep the 5% threshold in a settings file so I can change it myself."
     ],
     "example_files": [
-      "uc07/harga-kami-dan-minggu-lalu.csv",
-      "uc07/kompetitor-tokotekno.html",
-      "uc07/kompetitor-gadgetbarat.html",
-      "uc07/kompetitor-elektromart.html"
+      "uc07/harga-kami-dan-minggu-lalu.csv"
     ],
     "answers": [
-      { "when": "email|recipient", "say": "Email goes to owner@gadgetgarasi.example.test." },
-      { "when": "slack", "say": "Slack channel #pricing." },
-      { "when": "fetch|download|http|robots|url|page", "say": "Use the saved pages in the examples for testing; in real runs fetch the URLs in the CSV." },
-      { "when": "threshold|percent|%", "say": "5 percent, in a settings file." }
+      {
+        "when": "email|recipient",
+        "say": "Email goes to owner@gadgetgarasi.example.test."
+      },
+      {
+        "when": "slack",
+        "say": "Slack channel #pricing."
+      },
+      {
+        "when": "fetch|download|http|robots|url|page",
+        "say": "Use the saved pages in the examples for testing; in real runs fetch the URLs in the CSV."
+      },
+      {
+        "when": "threshold|percent|%",
+        "say": "5 percent, in a settings file."
+      }
     ],
     "run": {
       "files": [
         "uc07/harga-kami-dan-minggu-lalu.csv",
+        "uc07/threshold.csv",
         "uc07/kompetitor-tokotekno.html",
         "uc07/kompetitor-gadgetbarat.html",
         "uc07/kompetitor-elektromart.html"
       ]
     },
-    "facts": "expected/uc07-facts.json"
+    "facts": "expected/uc07-facts.json",
+    "context_files": [
+      "uc07/kompetitor-tokotekno.html.txt",
+      "uc07/kompetitor-gadgetbarat.html.txt",
+      "uc07/kompetitor-elektromart.html.txt"
+    ]
   },
   {
     "id": "uc08",
@@ -163,14 +267,29 @@
       "Hasilnya dua file: notulen (Markdown atau Word) dan tabel tugas (Excel). Sebelum dikirim ke peserta lewat email, saya mau melihat dan menyetujuinya dulu.",
       "Tambah satu aturan: angka seperti anggaran dan persen ditulis persis seperti yang diucapkan, dan beri tanda 'final' pada keputusan kalau pemimpin rapat menyebutnya final."
     ],
-    "example_files": ["uc08/rapat-produk-2026-12-03.txt"],
-    "context_files": ["uc08/notulen-contoh.md"],
-    "answers": [
-      { "when": "peserta|email|penerima|attendee", "say": "Kirim ke Rina, Budi, Sari, Tomo, dan Wulan; alamat emailnya saya isi sendiri nanti saat menyetujui." },
-      { "when": "tanggal rapat|meeting date|tanggal", "say": "Tanggal rapat diambil dari baris judul transkrip." },
-      { "when": "bahasa|language", "say": "Notulen dalam Bahasa Indonesia, istilah Inggris dibiarkan." }
+    "context_files": [
+      "uc08/rapat-produk-2026-12-03.txt",
+      "uc08/notulen-contoh.md"
     ],
-    "run": { "files": ["uc08/rapat-produk-2026-12-03.txt"] },
+    "answers": [
+      {
+        "when": "peserta|email|penerima|attendee",
+        "say": "Kirim ke Rina, Budi, Sari, Tomo, dan Wulan; alamat emailnya saya isi sendiri nanti saat menyetujui."
+      },
+      {
+        "when": "tanggal rapat|meeting date|tanggal",
+        "say": "Tanggal rapat diambil dari baris judul transkrip."
+      },
+      {
+        "when": "bahasa|language",
+        "say": "Notulen dalam Bahasa Indonesia, istilah Inggris dibiarkan."
+      }
+    ],
+    "run": {
+      "files": [
+        "uc08/rapat-produk-2026-12-03.txt"
+      ]
+    },
     "facts": "expected/uc08-facts.json"
   },
   {
@@ -185,18 +304,44 @@
       "If any of checks 1 to 5 fails, do not email the workbook to the CFO automatically: ask me to approve it first. The database user is read-only, and the connection details go in settings, not in the agent's files.",
       "The month is an input, default last full month. Run it on the 3rd working day of each month at 8:00 Jakarta time."
     ],
-    "example_files": ["uc09/schema.sql", "uc09/orders.csv", "uc09/order_items.csv", "uc09/payments.csv"],
+    "example_files": [
+      "uc09/orders.csv",
+      "uc09/order_items.csv",
+      "uc09/payments.csv"
+    ],
     "answers": [
-      { "when": "cfo|recipient|email", "say": "The CFO is cfo@acme-finance.example.test." },
-      { "when": "month|period", "say": "For testing use November 2026, compared with October 2026." },
-      { "when": "connection|host|database|credential|password", "say": "I will enter the read-only connection in settings; use the attached exports to build and test." },
-      { "when": "working day|holiday", "say": "Plain Monday to Friday working days, no holiday calendar." }
+      {
+        "when": "cfo|recipient|email",
+        "say": "The CFO is cfo@acme-finance.example.test."
+      },
+      {
+        "when": "month|period",
+        "say": "For testing use November 2026, compared with October 2026."
+      },
+      {
+        "when": "connection|host|database|credential|password",
+        "say": "I will enter the read-only connection in settings; use the attached exports to build and test."
+      },
+      {
+        "when": "working day|holiday",
+        "say": "Plain Monday to Friday working days, no holiday calendar."
+      }
     ],
     "run": {
-      "files": ["uc09/schema.sql", "uc09/orders.csv", "uc09/order_items.csv", "uc09/payments.csv"],
-      "values": { "month": "2026-11" }
+      "files": [
+        "uc09/schema.sql",
+        "uc09/orders.csv",
+        "uc09/order_items.csv",
+        "uc09/payments.csv"
+      ],
+      "values": {
+        "month": "2026-11"
+      }
     },
-    "facts": "expected/uc09-facts.json"
+    "facts": "expected/uc09-facts.json",
+    "context_files": [
+      "uc09/schema.sql.txt"
+    ]
   },
   {
     "id": "uc10",
@@ -210,14 +355,32 @@
       "Tambahkan draf email pesan ulang ke supplier untuk tiap barang yang menipis, dikelompokkan per supplier, tapi jangan dikirim ke supplier sebelum saya setujui.",
       "Jumlah pesan ulang = 2 kali stok minimum dikurangi stok sekarang. Taruh aturan itu dan jam kirim di file pengaturan supaya saya bisa ubah sendiri."
     ],
-    "example_files": ["uc10/stok-gudang.xlsx"],
-    "answers": [
-      { "when": "slack", "say": "Channel Slack #gudang." },
-      { "when": "email|surel|alamat", "say": "Email saya gudang@warunggrosir.example.test." },
-      { "when": "file|lokasi|path|folder", "say": "File stoknya diperbarui di folder yang sama tiap sore; untuk uji pakai file contoh." },
-      { "when": "zona|timezone|waktu", "say": "Waktu Indonesia Barat (Asia/Jakarta)." }
+    "example_files": [
+      "uc10/stok-gudang.xlsx"
     ],
-    "run": { "files": ["uc10/stok-gudang.xlsx"] },
+    "answers": [
+      {
+        "when": "slack",
+        "say": "Channel Slack #gudang."
+      },
+      {
+        "when": "email|surel|alamat",
+        "say": "Email saya gudang@warunggrosir.example.test."
+      },
+      {
+        "when": "file|lokasi|path|folder",
+        "say": "File stoknya diperbarui di folder yang sama tiap sore; untuk uji pakai file contoh."
+      },
+      {
+        "when": "zona|timezone|waktu",
+        "say": "Waktu Indonesia Barat (Asia/Jakarta)."
+      }
+    ],
+    "run": {
+      "files": [
+        "uc10/stok-gudang.xlsx"
+      ]
+    },
     "facts": "expected/uc10-facts.json"
   }
 ]

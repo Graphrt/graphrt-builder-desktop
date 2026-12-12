@@ -1,0 +1,283 @@
+version: "1"
+name: weekly-github-issues-digest
+description: >-
+  Summarize GitHub issues opened and closed in the past 7 days, highlighting
+  oldest bugs, open security items, and top closers.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: repo_owner
+      type: text-input
+      required: true
+      default: acme-billing
+      label: GitHub repository owner
+    - variable: repo_name
+      type: text-input
+      required: true
+      default: billing-service
+      label: GitHub repository name
+    - variable: days_back
+      type: number
+      required: false
+      default: 7
+      label: Lookback window in days
+  - id: calculate_since_date
+    type: code
+    title: Calculate cutoff timestamp
+    code_language: javascript
+    variables:
+    - variable: days
+      value_selector:
+      - start
+      - days_back
+    code: |
+      function main({ days }) {
+        const numDays = Number(days) || 7;
+        const cutoff = new Date(Date.now() - numDays * 24 * 60 * 60 * 1000);
+        return { since_iso: cutoff.toISOString() };
+      }
+    outputs:
+      since_iso:
+        type: string
+  - id: fetch_issues
+    type: github.list_issues
+    title: Fetch GitHub issues with pagination
+    owner: "{{#start.repo_owner#}}"
+    repo: "{{#start.repo_name#}}"
+    state: all
+    since: "{{#calculate_since_date.since_iso#}}"
+    limit: 100
+  - id: analyze_issues
+    type: code
+    title: Analyze issues and compute metrics
+    code_language: javascript
+    variables:
+    - variable: issues_data
+      value_selector:
+      - fetch_issues
+      - data
+    - variable: since_iso
+      value_selector:
+      - calculate_since_date
+      - since_iso
+    code: |
+      function main({ issues_data, since_iso }) {
+        const raw = Array.isArray(issues_data) ? issues_data : [];
+        const issues = raw.filter(item => !item.pull_request);
+        const cutoff = new Date(since_iso).getTime();
+
+        let opened = 0;
+        let closed = 0;
+        const closersCount = {};
+        const openBugs = [];
+        const openSecurity = [];
+        let totalCloseTimeMs = 0;
+        let closedCountWithTime = 0;
+
+        issues.forEach(issue => {
+          const createdAt = new Date(issue.created_at).getTime();
+          const closedAt = issue.closed_at ? new Date(issue.closed_at).getTime() : null;
+          const labels = (issue.labels || []).map(l => (typeof l === 'string' ? l : l.name || '').toLowerCase());
+          const isOpen = issue.state === 'open';
+
+          if (createdAt >= cutoff) {
+            opened++;
+          }
+
+          if (issue.state === 'closed' && closedAt && closedAt >= cutoff) {
+            closed++;
+            const closer = (issue.assignee && issue.assignee.login) || (issue.user && issue.user.login) || 'unassigned';
+            closersCount[closer] = (closersCount[closer] || 0) + 1;
+            totalCloseTimeMs += (closedAt - createdAt);
+            closedCountWithTime++;
+          }
+
+          if (isOpen) {
+            if (labels.some(lbl => lbl.includes('bug'))) {
+              openBugs.push({
+                number: issue.number,
+                title: issue.title,
+                created_at: issue.created_at,
+                html_url: issue.html_url,
+                assignee: issue.assignee ? issue.assignee.login : 'unassigned'
+              });
+            }
+            if (labels.some(lbl => lbl.includes('security'))) {
+              openSecurity.push({
+                number: issue.number,
+                title: issue.title,
+                created_at: issue.created_at,
+                html_url: issue.html_url,
+                assignee: issue.assignee ? issue.assignee.login : 'unassigned'
+              });
+            }
+          }
+        });
+
+        openBugs.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+
+        const avgCloseDays = closedCountWithTime > 0 ? (totalCloseTimeMs / closedCountWithTime / (1000 * 60 * 60 * 24)).toFixed(1) : 'N/A';
+
+        const closersRanking = Object.entries(closersCount)
+          .map(([login, count]) => ({ login, count }))
+          .sort((a, b) => b.count - a.count);
+
+        const topCloser = closersRanking.length > 0 ? closersRanking[0].login + ' (' + closersRanking[0].count + ' closed)' : 'None';
+
+        return {
+          total_filtered_issues: issues.length,
+          issues_opened: opened,
+          issues_closed: closed,
+          avg_close_days: avgCloseDays,
+          oldest_open_bugs: openBugs.slice(0, 5),
+          open_security_issues: openSecurity,
+          top_closers: closersRanking,
+          top_closer: topCloser
+        };
+      }
+    outputs:
+      total_filtered_issues:
+        type: number
+      issues_opened:
+        type: number
+      issues_closed:
+        type: number
+      avg_close_days:
+        type: string
+      oldest_open_bugs:
+        type: any
+      open_security_issues:
+        type: any
+      top_closers:
+        type: any
+      top_closer:
+        type: string
+  - id: draft_summary
+    type: llm
+    title: Write weekly summary
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    prompt_template:
+    - role: system
+      text: >-
+        You write concise, executive engineering weekly summaries in English. List open
+        security issues first (with links), followed by metrics (including average days
+        to close), oldest open bugs, and top contributors clearly with markdown headings
+        and bullet points. Use only the facts provided; never invent issues or figures.
+    - role: user
+      text: |
+        Repository: {{#start.repo_owner#}}/{{#start.repo_name#}}
+        Window: past {{#start.days_back#}} days
+
+        Open Security Issues:
+        {{#analyze_issues.open_security_issues#}}
+
+        Metrics:
+        - Issues Opened: {{#analyze_issues.issues_opened#}}
+        - Issues Closed: {{#analyze_issues.issues_closed#}}
+        - Average Days to Close: {{#analyze_issues.avg_close_days#}}
+        - Top Closer: {{#analyze_issues.top_closer#}}
+
+        Oldest Open Bugs:
+        {{#analyze_issues.oldest_open_bugs#}}
+
+        Closers Ranking:
+        {{#analyze_issues.top_closers#}}
+
+        Draft a clean, professional weekly digest ready for engineering leadership.
+  - id: count_results
+    type: code
+    title: Count the results
+    code_language: javascript
+    variables:
+    - variable: opened
+      value_selector:
+      - analyze_issues
+      - issues_opened
+    - variable: closed
+      value_selector:
+      - analyze_issues
+      - issues_closed
+    - variable: bugs
+      value_selector:
+      - analyze_issues
+      - oldest_open_bugs
+    - variable: security
+      value_selector:
+      - analyze_issues
+      - open_security_issues
+    - variable: issues_data
+      value_selector:
+      - fetch_issues
+      - data
+    code: |
+      function main({ opened, closed, bugs, security, issues_data }) {
+        const hasError = !Array.isArray(issues_data);
+        const secCount = Array.isArray(security) ? security.length : 0;
+        if (hasError) {
+          return {
+            issues_opened: 0,
+            issues_closed: 0,
+            oldest_bugs_count: 0,
+            security_issues_count: 0,
+            summary: "Error: Failed to fetch GitHub issues from the API. Could not compile weekly digest."
+          };
+        }
+        return {
+          issues_opened: Number(opened) || 0,
+          issues_closed: Number(closed) || 0,
+          oldest_bugs_count: Array.isArray(bugs) ? bugs.length : 0,
+          security_issues_count: secCount,
+          summary: "Compiled weekly digest: " + opened + " opened, " + closed + " closed, " + secCount + " open security issues."
+        };
+      }
+    outputs:
+      issues_opened:
+        type: number
+      issues_closed:
+        type: number
+      oldest_bugs_count:
+        type: number
+      security_issues_count:
+        type: number
+      summary:
+        type: string
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - count_results
+      - summary
+    - variable: weekly_report
+      value_selector:
+      - draft_summary
+      - text
+    - variable: issues_opened
+      value_selector:
+      - count_results
+      - issues_opened
+    - variable: issues_closed
+      value_selector:
+      - count_results
+      - issues_closed
+    - variable: security_issues_count
+      value_selector:
+      - count_results
+      - security_issues_count
+  edges:
+  - source: start
+    target: calculate_since_date
+  - source: calculate_since_date
+    target: fetch_issues
+  - source: fetch_issues
+    target: analyze_issues
+  - source: analyze_issues
+    target: draft_summary
+  - source: draft_summary
+    target: count_results
+  - source: count_results
+    target: end

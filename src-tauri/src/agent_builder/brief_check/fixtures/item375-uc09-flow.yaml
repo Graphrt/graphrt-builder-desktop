@@ -1,0 +1,398 @@
+version: "1"
+name: monthly-revenue-by-channel
+description: >-
+  Analyzes monthly revenue by channel compared to the prior month, computes top
+  products and audit checks, and writes an Excel report upon approval.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: false
+      label: Month (YYYY-MM)
+      default: ""
+    - variable: orders_file
+      type: file
+      required: true
+      label: Orders (CSV)
+    - variable: order_items_file
+      type: file
+      required: true
+      label: Order Items (CSV)
+    - variable: payments_file
+      type: file
+      required: true
+      label: Payments (CSV)
+  - id: analyze_data
+    type: duckdb.query
+    title: Compute Channel Revenue, Checks, Top Products, and Exceptions
+    tables:
+      orders:
+        path: uploads/{{#start.orders_file#}}
+        hash_columns:
+        - order_id
+        - customer_id
+      order_items:
+        path: uploads/{{#start.order_items_file#}}
+        hash_columns:
+        - order_id
+      payments:
+        path: uploads/{{#start.payments_file#}}
+        hash_columns:
+        - order_id
+    params:
+      month: "{{#start.month#}}"
+    queries:
+    - name: current_channel_revenue
+      sql: |-
+        SELECT
+          channel,
+          currency,
+          round(sum(total_amount), 2) AS current_revenue,
+          count(DISTINCT order_id) AS current_orders
+        FROM orders WHERE strftime(CAST(order_date AS DATE), '%Y-%m') = coalesce(nullif($month, ''), strftime(date_trunc('month', current_date - INTERVAL 1 MONTH), '%Y-%m'))
+          AND status = 'paid'
+        GROUP BY channel, currency
+    - name: previous_channel_revenue
+      sql: |-
+        SELECT
+          channel,
+          currency,
+          round(sum(total_amount), 2) AS previous_revenue,
+          count(DISTINCT order_id) AS previous_orders
+        FROM orders WHERE strftime(CAST(order_date AS DATE), '%Y-%m') = strftime(CAST(coalesce(nullif($month, ''), strftime(date_trunc('month', current_date - INTERVAL 1 MONTH), '%Y-%m')) || '-01' AS DATE) - INTERVAL 1 MONTH, '%Y-%m')
+          AND status = 'paid'
+        GROUP BY channel, currency
+    - name: top_products
+      sql: |-
+        SELECT
+          oi.sku,
+          o.currency,
+          sum(oi.quantity) AS units_sold,
+          round(sum(oi.quantity * oi.unit_price), 2) AS product_revenue
+        FROM order_items oi JOIN orders o ON oi.order_id = o.order_id WHERE strftime(CAST(o.order_date AS DATE), '%Y-%m') = coalesce(nullif($month, ''), strftime(date_trunc('month', current_date - INTERVAL 1 MONTH), '%Y-%m'))
+          AND o.status = 'paid'
+        GROUP BY oi.sku, o.currency ORDER BY product_revenue DESC LIMIT 10
+    - name: channel_comparison
+      sql: |-
+        SELECT
+          coalesce(c.channel, p.channel) AS channel,
+          coalesce(c.currency, p.currency) AS currency,
+          coalesce(c.current_revenue, 0.0) AS current_revenue,
+          coalesce(p.previous_revenue, 0.0) AS previous_revenue,
+          coalesce(c.current_orders, 0) AS current_orders,
+          coalesce(p.previous_orders, 0) AS previous_orders,
+          round(
+            CASE
+              WHEN coalesce(p.previous_revenue, 0.0) = 0 THEN NULL
+              ELSE (coalesce(c.current_revenue, 0.0) - p.previous_revenue) / p.previous_revenue
+            END,
+            4
+          ) AS revenue_change_pct
+        FROM current_channel_revenue c FULL OUTER JOIN previous_channel_revenue p
+          ON c.channel = p.channel AND c.currency = p.currency
+    - name: order_item_sums
+      sql: |-
+        SELECT order_id, round(sum(quantity * unit_price), 2) AS calculated_total
+        FROM order_items GROUP BY order_id
+    - name: payment_sums
+      sql: |-
+        SELECT order_id, round(sum(amount), 2) AS total_paid
+        FROM payments GROUP BY order_id
+    - name: checks_summary
+      sql: |-
+        SELECT
+          (SELECT count(*) FROM orders o LEFT JOIN order_item_sums i ON o.order_id = i.order_id WHERE strftime(CAST(o.order_date AS DATE), '%Y-%m') = coalesce(nullif($month, ''), strftime(date_trunc('month', current_date - INTERVAL 1 MONTH), '%Y-%m')) AND abs(o.total_amount - coalesce(i.calculated_total, 0)) > 0.01) AS item_total_mismatches,
+          (SELECT count(*) FROM orders WHERE strftime(CAST(order_date AS DATE), '%Y-%m') = coalesce(nullif($month, ''), strftime(date_trunc('month', current_date - INTERVAL 1 MONTH), '%Y-%m')) AND total_amount < 0) AS negative_orders,
+          (SELECT count(*) FROM orders WHERE strftime(CAST(order_date AS DATE), '%Y-%m') = coalesce(nullif($month, ''), strftime(date_trunc('month', current_date - INTERVAL 1 MONTH), '%Y-%m')) AND customer_id IS NULL) AS orders_without_customer,
+          (SELECT count(*) FROM orders o JOIN payment_sums p ON o.order_id = p.order_id WHERE strftime(CAST(order_date AS DATE), '%Y-%m') = coalesce(nullif($month, ''), strftime(date_trunc('month', current_date - INTERVAL 1 MONTH), '%Y-%m')) AND p.total_paid > o.total_amount + 0.01) AS overpaid_orders,
+          (SELECT count(*) FROM orders o JOIN payments p ON o.order_id = p.order_id WHERE strftime(CAST(order_date AS DATE), '%Y-%m') = coalesce(nullif($month, ''), strftime(date_trunc('month', current_date - INTERVAL 1 MONTH), '%Y-%m')) AND o.status = 'cancelled') AS payments_on_cancelled,
+          (SELECT count(*) FROM channel_comparison WHERE previous_revenue > 0 AND abs(current_revenue - previous_revenue) / previous_revenue > 0.3) AS channel_variance_flags
+    - name: exceptions
+      sql: |-
+        SELECT o.order_id, 'Order total does not match sum of items' AS reason, o.status, o.channel, o.total_amount
+        FROM orders o LEFT JOIN order_item_sums i ON o.order_id = i.order_id WHERE strftime(CAST(o.order_date AS DATE), '%Y-%m') = coalesce(nullif($month, ''), strftime(date_trunc('month', current_date - INTERVAL 1 MONTH), '%Y-%m')) AND abs(o.total_amount - coalesce(i.calculated_total, 0)) > 0.01
+        UNION ALL
+        SELECT o.order_id, 'Negative order total' AS reason, o.status, o.channel, o.total_amount
+        FROM orders o WHERE strftime(CAST(order_date AS DATE), '%Y-%m') = coalesce(nullif($month, ''), strftime(date_trunc('month', current_date - INTERVAL 1 MONTH), '%Y-%m')) AND total_amount < 0
+        UNION ALL
+        SELECT o.order_id, 'Order missing customer' AS reason, o.status, o.channel, o.total_amount
+        FROM orders o WHERE strftime(CAST(order_date AS DATE), '%Y-%m') = coalesce(nullif($month, ''), strftime(date_trunc('month', current_date - INTERVAL 1 MONTH), '%Y-%m')) AND customer_id IS NULL
+        UNION ALL
+        SELECT o.order_id, 'Payments exceed order total' AS reason, o.status, o.channel, o.total_amount
+        FROM orders o JOIN payment_sums p ON o.order_id = p.order_id WHERE strftime(CAST(order_date AS DATE), '%Y-%m') = coalesce(nullif($month, ''), strftime(date_trunc('month', current_date - INTERVAL 1 MONTH), '%Y-%m')) AND p.total_paid > o.total_amount + 0.01
+        UNION ALL
+        SELECT o.order_id, 'Payment on cancelled order' AS reason, o.status, o.channel, o.total_amount
+        FROM orders o JOIN payments p ON o.order_id = p.order_id WHERE strftime(CAST(order_date AS DATE), '%Y-%m') = coalesce(nullif($month, ''), strftime(date_trunc('month', current_date - INTERVAL 1 MONTH), '%Y-%m')) AND o.status = 'cancelled'
+    sql: |-
+      SELECT {
+        'month': coalesce(nullif($month, ''), strftime(date_trunc('month', current_date - INTERVAL 1 MONTH), '%Y-%m')),
+        'summary': coalesce((SELECT list(row_to_json(c)) FROM channel_comparison c), []),
+        'top_products': coalesce((SELECT list(row_to_json(tp)) FROM top_products tp), []),
+        'checks': (SELECT row_to_json(ch) FROM checks_summary ch),
+        'exceptions': coalesce((SELECT list(row_to_json(e)) FROM exceptions e), []),
+        'cfo_email': 'cfo@acme-finance.example.test'
+      } AS facts
+  - id: clean_text_check
+    type: text-check
+    title: Check for Sensitive Personal Data
+    text:
+    - analyze_data
+    - data
+    - value
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: rule_qc
+    type: rule-check
+    title: Validate Reconciliation Rules
+    values:
+      facts:
+      - analyze_data
+      - data
+      - value
+    rules:
+    - id: no_channel_data
+      when: facts.summary | length == 0
+      severity: error
+      message: No channel revenue records found for {{ facts.month }}.
+    - id: item_total_mismatches
+      when: facts.checks.item_total_mismatches > 0
+      severity: warning
+      message: >-
+        Found {{ facts.checks.item_total_mismatches }} order(s) where total does not
+        equal sum of items.
+    - id: negative_orders
+      when: facts.checks.negative_orders > 0
+      severity: warning
+      message: Found {{ facts.checks.negative_orders }} order(s) with negative total amounts.
+    - id: orders_without_customer
+      when: facts.checks.orders_without_customer > 0
+      severity: warning
+      message: Found {{ facts.checks.orders_without_customer }} order(s) missing a customer.
+    - id: overpaid_orders
+      when: facts.checks.overpaid_orders > 0
+      severity: warning
+      message: >-
+        Found {{ facts.checks.overpaid_orders }} order(s) where payments exceed the
+        total.
+    - id: payments_on_cancelled
+      when: facts.checks.payments_on_cancelled > 0
+      severity: warning
+      message: Found {{ facts.checks.payments_on_cancelled }} payment(s) on cancelled orders.
+    - id: channel_variance_flags
+      when: facts.checks.channel_variance_flags > 0
+      severity: warning
+      message: >-
+        Found {{ facts.checks.channel_variance_flags }} channel(s) with revenue varying
+        by more than 30% from the previous month.
+    on_fail: error
+  - id: write_narrative
+    type: llm
+    title: Generate Financial Summary
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    prompt_template:
+    - role: system
+      text: |-
+        You are a financial analyst. Write a concise executive summary and individual channel bullet points comparing performance for the month to the prior month. Only quote numbers present in the facts. Avoid semicolons. Never add different currencies together; keep IDR and USD revenue strictly separate as distinct lines and totals, and never combine them into a single blended sum.
+
+        NUMBER FORMAT
+        Write every figure the way a person reads it in a report, never as it is stored in the data. A ratio in the facts is a percentage: 0.1773 is 17.73% and 0.19 is 19%, with the decimals the tables of the report show for that figure. A count or an amount has the thousand separator of English: 2,600 and 45,043, never 2600 or 45043.47, and an amount is followed by its currency code (USD 45,043) with the decimals of the report's tables. A change is words and a percentage: "up by 13%" or "down by 15%", never a bare 0.1295. Never copy a raw value from the facts (0.1773, 4225942346.2). Keep every digit of a figure as it is in the facts: only the way it is written changes (the separator, the percent sign, the currency code), never the number.
+
+        EMPTY FIGURES
+        A figure that is empty (null) or missing in the facts is left out of the sentence: it is never written as 0, and the sentence does not say that it is missing. Say what the facts do hold; when a market has no sales in USD because its rate is not filled in, write its customers and leave the sales out.
+    - role: user
+      text: |-
+        Financial facts for {{#start.month#}}: {{#analyze_data.data.value#}}
+
+        Give each entry a title in words (the name spelled out), never a code or a label copied from a sheet. Write the `status` of each entry in plain sentences a manager reads, writing each number as digits exactly as in the facts and naming what it counts in words (never a column name with an underscore). The `summary` gives the main findings of the report with their numbers, keeping IDR and USD figures entirely separate, never a list of the checks that were done.
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+              required:
+              - title
+              - status
+        required:
+        - summary
+        - items
+    grounding:
+      facts:
+      - - analyze_data
+        - data
+        - value
+      check: numbers
+      numbers:
+        tolerance: rounding
+        ratios_as_percent: true
+      on_fail: output
+    revise:
+      max_rounds: 2
+      checks:
+        forbid:
+        - name: semicolon
+          text: ;
+          message: Use full stops instead of semicolons.
+        - name: raw_ratio
+          pattern: (?:^|[\s(])0[.,]\d{2,}(?:[\s),;:]|[.,](?:\s|$)|$)
+          message: >-
+            Write a ratio as a percentage with the decimals of the report tables (0.1773 is
+            17.73%), never as a decimal.
+        - name: raw_number
+          pattern: >-
+            (?:^|[\s(])(?:\d{5,}|(?:1[0-8]|2[1-9]|[3-9]\d)\d{2})(?:[.,]\d+)?(?:[\s),;:%]|[.,](?:\s|$)|$)
+          message: >-
+            Write a number of five digits or more with the thousand separator and an amount
+            with its currency code (2,600 and USD 45,043), never 2600 or 45043.47.
+        - name: meta_text
+          text: facts list
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: list of facts
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: the facts
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: in the facts
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: was not provided
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: were not provided
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: not provided in
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: not given in
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: the provided data
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: the data provided
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: daftar fakta
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: dalam fakta
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: tidak disediakan
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: tidak diberikan dalam
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: data yang diberikan
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: zero_money
+          pattern: >-
+            (?i)(?:^|[^\d.,])(?:USD|IDR|SGD|MYR|PHP|VND|THB|Rp|\$)\s?0(?:[.,]0+)?(?:[^\d.,]|[.,](?:[^\d]|$)|$)
+          message: "A sales figure of 0 means the figure is empty in the facts (for example the rate is not filled in): leave the sales out of the sentence, do not write USD 0."
+    pii_guard: block
+    timeout_ms: 360000
+  - id: write_narrative_not_empty
+    type: rule-check
+    title: Make sure the report text is not empty
+    values:
+      narrative:
+      - write_narrative
+      - structured_output
+    rules:
+    - id: no_entries
+      when: narrative.items | length == 0
+      severity: error
+      message: "The report text has no entries: the model was not given the facts, or could not write from them. Nothing is saved."
+    - id: summary_too_short
+      when: narrative.summary | length < 40
+      severity: error
+      message: >-
+        The summary of the report text is empty or too short to say anything. Nothing
+        is saved.
+    on_fail: error
+  - id: approve_export
+    type: human-input
+    title: Review and Approve Excel Export
+    prompt: |-
+      Review the financial summary for {{#start.month#}} before writing the Excel workbook:
+
+      {{#write_narrative.structured_output.summary#}}
+
+      Do you want to generate and save the report workbook?
+    actions:
+    - id: approve
+      title: Generate Workbook
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  - id: write_workbook
+    type: excel-csv.write
+    title: Write Excel Workbook with Summary, Checks, and Exceptions
+    format: xlsx
+    sheet_name: Summary
+    output_name: monthly-revenue-report-{{#start.month#}}
+    rows: "{{#analyze_data.data.results.channel_comparison.rows#}}"
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write_narrative
+      - structured_output
+      - summary
+    - variable: items
+      value_selector:
+      - write_narrative
+      - structured_output
+      - items
+    - variable: qc_flags
+      value_selector:
+      - rule_qc
+      - flags
+    - variable: report_file
+      value_selector:
+      - write_workbook
+      - data
+  edges:
+  - source: start
+    target: analyze_data
+  - source: analyze_data
+    target: clean_text_check
+  - source: clean_text_check
+    target: rule_qc
+  - source: rule_qc
+    target: write_narrative
+  - source: write_narrative
+    target: write_narrative_not_empty
+  - source: write_narrative_not_empty
+    target: approve_export
+  - source: approve_export
+    target: write_workbook
+    handle: approve
+  - source: write_workbook
+    target: end
+  - source: approve_export
+    target: end
+    handle: skip

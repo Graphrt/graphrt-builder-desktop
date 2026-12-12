@@ -85,7 +85,10 @@ fn every_file_a_case_names_is_made_by_the_script() {
         for name in named {
             assert!(name.starts_with(&format!("{id}/")), "{id}: {name} is outside the case's folder");
             let file = name.rsplit('/').next().unwrap_or(&name);
-            assert!(MAKER.contains(file), "{id}: make_use_cases.py does not make {file}");
+            // (a `.txt` copy of a file the app takes in no role, `kompetitor-x.html.txt`, is made from the file it copies)
+            let made =
+                MAKER.contains(file) || file.strip_suffix(".txt").is_some_and(|original| MAKER.contains(original));
+            assert!(made, "{id}: make_use_cases.py does not make {file}");
         }
         let facts = text_of(&case, "facts");
         assert_eq!(facts, format!("expected/{id}-facts.json"));
@@ -93,11 +96,37 @@ fn every_file_a_case_names_is_made_by_the_script() {
     }
 }
 
+/// The roles the app gives a file by its type (`file_roles.rs`): a table or deck is an example, a document is background or
+/// knowledge, and nothing else (`.json`, `.html`, `.sql`) has any role; at most three files are background.
+#[test]
+fn every_file_has_a_role_the_app_gives_its_type() {
+    let extension = |name: &str| name.rsplit('.').next().unwrap_or_default().to_lowercase();
+    for case in cases() {
+        let id = text_of(&case, "id");
+        for name in names_of(&case, "example_files") {
+            assert!(
+                ["xlsx", "xlsm", "xls", "csv", "tsv", "pptx"].contains(&extension(&name).as_str()),
+                "{id}: {name} cannot be an example"
+            );
+        }
+        for key in ["context_files", "knowledge_files"] {
+            for name in names_of(&case, key) {
+                assert!(
+                    ["pdf", "docx", "md", "markdown", "txt", "text"].contains(&extension(&name).as_str()),
+                    "{id}: {name} cannot be {key}"
+                );
+            }
+        }
+        assert!(names_of(&case, "context_files").len() <= 3, "{id}: more than three background files");
+        assert!(names_of(&case, "example_files").len() <= 6, "{id}: more than six example files");
+    }
+}
+
 #[test]
 fn a_prompt_that_has_files_says_so() {
     let says = Regex::new(r"(?i)attached|terlampir|lampir").expect("a valid pattern");
     for case in cases() {
-        if case.get("example_files").is_some() || case.get("knowledge_files").is_some() {
+        if ["example_files", "knowledge_files", "context_files"].iter().any(|key| case.get(*key).is_some()) {
             let turn = case["turns"][0].as_str().unwrap_or_default();
             assert!(says.is_match(turn), "{}: the first turn does not mention the files", case["id"]);
         }

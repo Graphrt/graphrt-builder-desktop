@@ -1,0 +1,134 @@
+version: "1"
+name: pembuat-notulen-rapat
+description: >-
+  Mengubah berkas transkrip rapat menjadi notulen terstruktur dan daftar tugas
+  sesuai format acuan.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: berkas_transkrip
+      type: file
+      required: true
+      label: Berkas transkrip rapat (.txt)
+    - variable: berkas_contoh_notulen
+      type: file
+      required: false
+      label: Contoh format notulen lama (.md atau .txt)
+  - id: susun_notulen
+    type: agent
+    title: Baca berkas, susun notulen dan tabel tugas
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    instruction: |
+      Anda adalah asisten pencatat rapat profesional untuk tim produk.
+      Tugas Anda:
+      1. Gunakan alat berkas untuk membaca transkrip rapat di uploads/{{#start.berkas_transkrip#}}.
+      2. Jika tersedia berkas contoh di uploads/{{#start.berkas_contoh_notulen#}}, baca dan ikuti gaya format Markdown tersebut. Jika tidak, gunakan format Markdown standar yang rapi.
+      3. Ekstrak informasi secara akurat hanya dari isi transkrip rapat dengan ketentuan:
+         - Saring dan jangan masukkan nomor telepon atau email pribadi yang disebut di rapat ke dalam dokumen.
+         - Judul rapat, tanggal, dan waktu rapat.
+         - Daftar peserta yang hadir (tanpa nomor telepon atau email pribadi).
+         - Keputusan yang disepakati secara pasti (poin per poin). Beri tanda 'final' pada keputusan jika pemimpin rapat menyebutnya final.
+         - Angka seperti anggaran dan persen harus ditulis persis seperti yang diucapkan dalam transkrip.
+         - Hal-hal yang baru berupa usulan atau belum diputuskan tidak boleh dimasukkan ke keputusan, melainkan ke bagian hal yang dibahas tetapi belum diputuskan.
+         - Daftar tugas dalam bentuk daftar terstruktur yang nantinya akan diubah menjadi tabel tugas, dengan kolom: Tugas, Penanggung jawab, Tenggat. Tenggat harus berupa tanggal pasti (hitung dari tanggal rapat, misal format YYYY-MM-DD); jika tenggat tidak disebut sama sekali dalam transkrip, tulis 'belum ditentukan' dan jangan menebak-nebak.
+         - Hal-hal yang dibahas tetapi belum diputuskan.
+      4. Tulis hasil notulen lengkap ke berkas baru: `reports/notulen-rapat.md` menggunakan alat tulis dokumen.
+      5. Tulis data daftar tugas dalam format data terstruktur atau CSV yang rapi ke berkas `reports/daftar-tugas.xlsx` menggunakan alat buat Excel (create_xlsx) atau alat tulis dokumen.
+      6. Berikan ringkasan singkat dalam bahasa Indonesia. Jangan menaruh tautan atau path berkas di teks jawaban karena aplikasi menampilkannya otomatis sebagai unduhan.
+    query: |-
+      Transkrip rapat: uploads/{{#start.berkas_transkrip#}}
+      Contoh format notulen: uploads/{{#start.berkas_contoh_notulen#}}
+    max_iterations: 8
+    tools:
+    - files/*
+    - documents/*
+  - id: review_hasil
+    type: human-input
+    title: Tinjau dan setujui notulen dan tugas sebelum dikirim
+    prompt: >-
+      Berikut adalah hasil notulen dan tabel tugas rapat dari transkrip yang
+      diunggah. Silakan periksa atau ubah pesan email sebelum dikirim ke peserta.
+    form:
+      fields:
+      - name: email_penerima
+        label: Email penerima (pisahkan dengan koma)
+        type: text-input
+        required: true
+        default: ""
+      - name: subjek_email
+        label: Subjek Email
+        type: text-input
+        required: true
+        default: Notulen Rapat dan Daftar Tugas
+      - name: pesan_email
+        label: Pesan Email
+        type: paragraph
+        required: false
+        default: |-
+          Halo Tim,
+
+          Berikut terlampir notulen rapat dan daftar tugas untuk ditinjau bersama.
+
+          Salam,
+          Notulen Bot
+    actions:
+    - id: send
+      title: Setujui dan Kirim Email
+      outcome: approve
+    - id: skip
+      title: Batalkan / Lewati Pengiriman
+      outcome: reject
+  - id: kirim_email_peserta
+    type: email.send_email
+    title: Kirim email ke peserta
+    to: "{{#review_hasil.email_penerima#}}"
+    subject: "{{#review_hasil.subjek_email#}}"
+    text: "{{#review_hasil.pesan_email#}}"
+  - id: ringkasan_notulen
+    type: llm
+    title: Buat ringkasan hasil
+    model:
+      provider: graphrt
+      name: graphrt-auto
+      completion_params:
+        temperature: 0.2
+    prompt_template:
+    - role: system
+      text: >-
+        Anda membuat ringkasan eksekutif dalam satu kalimat bahasa Indonesia yang jelas
+        tentang hasil penyusunan notulen rapat dan file tugas.
+    - role: user
+      text: |-
+        Berdasarkan respon berikut, buat satu kalimat kesimpulan hasil pembuatan notulen:
+
+        {{#susun_notulen.text#}}
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - ringkasan_notulen
+      - text
+    - variable: files
+      value_selector:
+      - susun_notulen
+      - files
+  edges:
+  - source: start
+    target: susun_notulen
+  - source: susun_notulen
+    target: review_hasil
+  - source: review_hasil
+    target: kirim_email_peserta
+    handle: send
+  - source: review_hasil
+    target: ringkasan_notulen
+    handle: skip
+  - source: kirim_email_peserta
+    target: ringkasan_notulen
+  - source: ringkasan_notulen
+    target: end
