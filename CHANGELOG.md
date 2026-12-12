@@ -9,7 +9,9 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
-The app and Put it online run graphrt 0.15.0.
+## [0.4.10] - 2026-12-12
+
+The app and Put it online run graphrt 0.17.0 (was 0.15.0).
 
 ### Added
 
@@ -21,6 +23,11 @@ The app and Put it online run graphrt 0.15.0.
 - **A new agent is checked against what you asked for**: after the draft is valid, a cheap model (Claude Haiku 5.5 of Graphrt Credit) makes a short checklist from your request, such as "every country in the data has its own paragraph" or "the Summary slide states this month's figures". With example files the agent then runs on them once, its model steps on the cheap model and nothing sent, and the app checks what it made: each value named, the slides you named changed, no money amount of zero, no instruction words in the result, the file written. The cheap model reads the rest from the agent's text results with personal data masked; the cells of your files never go to a model. What fails goes back to the builder as one change, at most twice. The chat lists each item with a mark. Only for builds on Graphrt Credit; the models, checks and words are in `brief_check.yaml`.
 - **What a build costs is on the build screen**: one line shows the rupiah spent so far against the build's limit (Rp 75,000 with example files, Rp 25,000 without). Before the checks would take the build past Rp 50,000 you are asked, and a fix that would pass the limit is not started. The limits and prices are in `build_spend.yaml`.
 - **The check of a new agent fixes step by step, and stops when it gets nowhere**: a fix after the check shows the builder what the agent made (personal data masked) and may send only the steps it changes instead of the whole document; the app puts them in by step id and checks the result like any draft. Chat changes and their repair rounds may do the same. The check stops when a fix leaves the same items failing, undoes a fix that makes it worse, stops when the builder asks you something, and whatever ends it keeps the best version it checked.
+- **Choose how a new agent is built, Best result or Lower cost**: on New agent, "How to build it" shows both choices with what a build costs about (Rp 30,000 to 45,000 and Rp 7,000 to 26,000 with example files). Lower cost drafts with Gemini 3.8 Flash and repairs with Gemini 3.5 Flash-Lite. The choice is kept with the agent, so its later changes in the chat use the same models. It shows only when you build on Graphrt Credit and the router serves both models. The models and the estimates are in `build_modes.yaml`.
+- **A change in the chat is checked against your request too**: when a change alters the steps of the agent, the check made after a build runs again for that change alone (its own cost limit, shown as "Cost of checking this change"). It does not send again what the build's check already sent, and a fix the app asks for never changes your schedule. A fix that leaves the trial failing is not saved.
+- **Personal data you keep from the AI is guarded**: when your request says personal data must not go to the AI ("jangan dikirim ke AI", "must not go to the model"), the model steps are guarded as they are when a file has a personal column. A chatbot built in Lower cost answers on the economy model.
+- **More kinds of background files**: `.json`, `.html`, `.yaml`, `.xml` and `.sql` files can be given to the builder as background, up to six files of 4,000 characters each.
+- **Put it online uses the graphrt CLI 0.17.0** (was 0.15.0): `pii_guard` now also guards the agent, question and parameter steps, and a plugin changed after its install to ask for more permissions is not loaded until you approve it (graphrt 0.17.0).
 
 ### Changed
 
@@ -30,6 +37,8 @@ The app and Put it online run graphrt 0.15.0.
 - **A chatbot that waits for your answer opens its chat**: a chatbot the builder asked about before building it now opens the builder chat with the questions when it is opened from the sidebar, not an empty setup.
 - **Plugins instead of steps written by hand**: a step that calls a web service by hand (for example a free exchange rate address) is sent back to the builder when a plugin the plugin search found for the job does it (for example Currency Rates), so the agent shows the plugin in its Needs.
 - **Data checks with the steps the app has**: a job that asks for checks of its data (duplicates, empty values, totals that must match, QC) gets them counted with DuckDB and decided with a Rule check step, not by a model.
+- **The builder's own faults are sent back before the agent exists**: a step no edge leads to (the run ended "succeeded" having made nothing), an email address written in a checked query, a code step that reads a column with a space in its name, and a recipient the job names that no step sends to. A step a change adds with no edge is connected after the step it reads last, and a schedule such as `7.30`, "every 15 minutes on weekdays" or "Monday to Saturday" is read as written.
+- **Numbers the check could not place no longer reach an approval or a send**: a model step whose text can reach a step that sends outside the computer gets a rule that stops the run, with the numbers, before the approval card.
 
 ### Fixed
 

@@ -1,11 +1,11 @@
 # graphrt CLI release archives the desktop downloads on demand for "Put it online"
 # (src-tauri/build.rs compiles them into the app; see src-tauri/src/deploy/cli_release.rs).
 #
-# Written by `scripts/pin-graphrt-cli.sh 0.15.0` from the SHA256SUMS of
-# https://github.com/Graphrt/graphrt/releases/tag/v0.15.0; do not edit by hand.
+# Written by `scripts/pin-graphrt-cli.sh 0.17.0` from the SHA256SUMS of
+# https://github.com/Graphrt/graphrt/releases/tag/v0.17.0; do not edit by hand.
 # One line per release target: `<sha256>  <asset name>  <size in bytes>`.
-c353d1583aa214fbe607e3d5b3dcc05013cd6883a595297b78a02be1253ebbc5  graphrt-aarch64-apple-darwin.tar.gz  12475120
-98c5fafae670924c55378aecebc428affbe3c92bf8748a468ebc8bb4723c3e7e  graphrt-x86_64-apple-darwin.tar.gz  13239659
-670c85b41435ee1a447e4dabb3c55ecd5b574176684ceb5fe96d1d59ce9577c8  graphrt-x86_64-unknown-linux-musl.tar.gz  14065261
-cd9ceb618a46d093fd677091fabcfd8954a16bcd588a70241d69f8111b968d13  graphrt-aarch64-unknown-linux-musl.tar.gz  13454882
-36acbbf3d0f60aad08a9aa3b1a1e5c243634b4716e52e38f23b109bf64cee6ca  graphrt-x86_64-pc-windows-msvc.zip  14056379
+f78b80f86e880cf3132331a45e9a388d1f76a35e4e9ed1c9a1bcb6b66151e19f  graphrt-aarch64-apple-darwin.tar.gz  12512807
+a12de9f5bb13183df9b8a1d95deb4e6d80488d5c9c637468af89fef3f2514c93  graphrt-x86_64-apple-darwin.tar.gz  13283395
+e48797a4657dc28fd3135048929741860842954aa6ad964a8f53495756c30412  graphrt-x86_64-unknown-linux-musl.tar.gz  14130097
+65829b7d64e0a900884becae371be0ac8e70fb39eebbe8c2b3b734ee69ccd5c8  graphrt-aarch64-unknown-linux-musl.tar.gz  13495520
+8007f4356e59fd63eed872c4ca4280be322c519625121770b546caf298fe8d6b  graphrt-x86_64-pc-windows-msvc.zip  14097132
