@@ -203,6 +203,9 @@ pub(super) async fn replay_with(case: &Case, paths: Vec<String>) -> (BriefCheckR
         let csv = markets::skeleton(&currency::market_values(&attached.files));
         crate::projects::built::save_markets(&db, &agent.id, &csv).unwrap();
     }
+    if let Some(csv) = super::super::settings_table::skeleton(case.flow) {
+        crate::projects::built::save_settings(&db, &agent.id, &csv).unwrap();
+    }
     let language = language::detect(case.request);
     let config = brief_check::config::config();
     let judge_answers: Vec<_> = (0..12).map(|_| MockModel::text(r#"{"results": []}"#)).collect();

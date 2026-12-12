@@ -51,6 +51,54 @@ fn case(
     }
 }
 
+/// The document without the personal-data checks the app wrote (its own `*_personal_data_check` steps), reading the
+/// sheets straight: the app writes them again, as it does for a draft of the model.
+fn without_app_checks(flow: &str) -> String {
+    let mut document: serde_json::Value = serde_saphyr::from_str(flow).expect("a document");
+    let is_check = |id: &str| id.ends_with("_personal_data_check");
+    let graph = document["graph"].as_object_mut().expect("a graph");
+    let mut gone: Vec<String> = Vec::new();
+    graph["nodes"].as_array_mut().expect("steps").retain(|node| {
+        let id = node["id"].as_str().unwrap_or_default();
+        if is_check(id) {
+            gone.push(id.to_owned());
+        }
+        !is_check(id)
+    });
+    let edges = graph["edges"].as_array_mut().expect("edges");
+    let sources: Vec<(String, String)> = edges
+        .iter()
+        .filter(|edge| is_check(edge["target"].as_str().unwrap_or_default()))
+        .map(|edge| {
+            (
+                edge["source"].as_str().unwrap_or_default().to_owned(),
+                edge["target"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    let targets: Vec<(String, String)> = edges
+        .iter()
+        .filter(|edge| is_check(edge["source"].as_str().unwrap_or_default()))
+        .map(|edge| {
+            (
+                edge["source"].as_str().unwrap_or_default().to_owned(),
+                edge["target"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    edges.retain(|edge| {
+        !is_check(edge["source"].as_str().unwrap_or_default()) && !is_check(edge["target"].as_str().unwrap_or_default())
+    });
+    for (source, check) in &sources {
+        for (from, target) in &targets {
+            if from == check {
+                edges.push(serde_json::json!({ "source": source, "target": target }));
+            }
+        }
+    }
+    serde_saphyr::to_string(&document).expect("a document")
+}
+
 fn example_paths(id: &str, root: &std::path::Path) -> Vec<String> {
     let cases: serde_json::Value = serde_json::from_str(CASES).expect("use-cases.json");
     cases
@@ -153,6 +201,23 @@ async fn the_check_replays_the_agents_of_the_use_case_round() {
                 &[],
                 &["made nothing"],
             )
+        },
+        // Item 378: uc10's agent with its recipient and channel moved to `config/settings.csv`: the settings step must run
+        // on the real duckdb plugin and the steps after it read the table.
+        Case {
+            name: "uc10 (item 378 settings)",
+            flow: Box::leak(
+                crate::agent_builder::settings_table::move_to_table(
+                    &crate::agent_builder::block_checks::add_personal_data_checks(without_app_checks(include_str!(
+                        "../brief_check/fixtures/item378-rerun3-uc10-flow.yaml"
+                    ))),
+                    request_of("uc10"),
+                )
+                .expect("uc10 has settings")
+                .flow_yaml
+                .into_boxed_str(),
+            ),
+            ..case("uc10", "", include_str!("../brief_check/fixtures/item375-uc10-checklist-reply.json"), &[], &[])
         },
         case(
             "uc10",

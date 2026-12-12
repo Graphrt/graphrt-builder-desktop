@@ -100,6 +100,8 @@ pub(super) enum Outcome {
 pub(super) struct Samples<'a> {
     pub db: &'a Database,
     pub paths: &'a [String],
+    /// The text of `config/settings.csv` the draft being tried reads, when it has one ([`super::settings_table`]).
+    pub settings: Option<&'a str>,
 }
 
 /// The models of a trial: one made-up model, served as `openai` (the provider the model steps of the trial name).
@@ -235,13 +237,17 @@ async fn try_the_draft(
     let mut outputs = StepOutputs::new();
     let limit = Duration::from_secs(config.time_limit_seconds);
     // The rates file the app writes next to a report that converts money: a row for each market and no rate yet.
-    let rates =
-        super::markets::reads_file(flow_yaml).then(|| super::markets::skeleton(&super::currency::market_values(files)));
-    let mut ended = tokio::time::timeout(
-        limit,
-        run_collecting(samples.db, &subflow, inputs.clone(), rates.as_deref(), &mut outputs),
-    )
-    .await;
+    let mut config_files: Vec<(&str, String)> = Vec::new();
+    if super::markets::reads_file(flow_yaml) {
+        config_files.push((super::markets::PATH, super::markets::skeleton(&super::currency::market_values(files))));
+    }
+    if super::settings_table::reads_file(flow_yaml) {
+        let text = samples.settings.map(str::to_owned).or_else(|| super::settings_table::skeleton(flow_yaml));
+        config_files.extend(text.map(|text| (super::settings_table::PATH, text)));
+    }
+    let mut ended =
+        tokio::time::timeout(limit, run_collecting(samples.db, &subflow, inputs.clone(), &config_files, &mut outputs))
+            .await;
     let mut not_installed: Option<InstallFailure> = None;
     if let Ok(Err(Failure::Missing(names))) = &ended {
         match install(names.clone()).await {
@@ -250,7 +256,7 @@ async fn try_the_draft(
                 outputs.clear();
                 ended = tokio::time::timeout(
                     limit,
-                    run_collecting(samples.db, &subflow, inputs, rates.as_deref(), &mut outputs),
+                    run_collecting(samples.db, &subflow, inputs, &config_files, &mut outputs),
                 )
                 .await;
             }
@@ -532,7 +538,7 @@ type StepOutputs = HashMap<String, Json>;
 
 #[cfg(test)]
 async fn run(db: &Database, subflow: &subflow::Subflow, inputs: IndexMap<String, Value>) -> Result<(), Failure> {
-    run_collecting(db, subflow, inputs, None, &mut StepOutputs::new()).await
+    run_collecting(db, subflow, inputs, &[], &mut StepOutputs::new()).await
 }
 
 /// Runs the trial; `outputs` gets what each step gave as it succeeds.
@@ -540,7 +546,7 @@ async fn run_collecting(
     db: &Database,
     subflow: &subflow::Subflow,
     mut inputs: IndexMap<String, Value>,
-    rates: Option<&str>,
+    config: &[(&str, String)],
     outputs: &mut StepOutputs,
 ) -> Result<(), Failure> {
     // The agent's own folder, as a real run has it: the example files are copied to `uploads/`,
@@ -552,11 +558,11 @@ async fn run_collecting(
     std::fs::create_dir_all(root.join("uploads"))
         .and_then(|()| std::fs::create_dir_all(&output))
         .map_err(|error| Failure::NotRun(format!("could not set up a work folder ({error})")))?;
-    if let Some(rates) = rates {
-        let target = root.join(super::markets::PATH);
+    for (path, text) in config {
+        let target = root.join(path);
         std::fs::create_dir_all(target.parent().unwrap_or(&root))
-            .and_then(|()| std::fs::write(&target, rates))
-            .map_err(|error| Failure::NotRun(format!("could not write the rates file ({error})")))?;
+            .and_then(|()| std::fs::write(&target, text))
+            .map_err(|error| Failure::NotRun(format!("could not write the file {path} ({error})")))?;
     }
     for input in subflow.inputs.iter().filter(|input| input.is_file) {
         let Some(Value::String(path)) = inputs.get(&input.name) else { continue };

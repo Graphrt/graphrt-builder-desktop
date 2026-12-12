@@ -149,7 +149,7 @@ pub(super) async fn draft(
             .collect::<serde_json::Map<_, _>>()
             .into(),
     });
-    Ok(Some(GuidedDraft { draft, schedule }))
+    Ok(Some(GuidedDraft { draft: *draft, schedule }))
 }
 
 /// Applies a change to an agent that was drafted from a plan, by changing the plan.
@@ -219,7 +219,7 @@ pub(super) async fn revise(
         Message::user(prompt::revision_request(&current_plan_json, instruction, language, standing_notes)),
     ];
     let (new_plan, mut draft) = match planning.plan_until_valid(messages, "Updating the steps").await? {
-        Some(Planned::Ready(plan, draft)) => (*plan, draft),
+        Some(Planned::Ready(plan, draft)) => (*plan, *draft),
         // The model declined the change: the agent stays as it is and the reason is the answer.
         Some(Planned::Declined(reason)) => {
             let Ok(summary) = crate::flow::summarize_flow(&agent.flow_yaml) else { return Ok(None) };
@@ -231,6 +231,7 @@ pub(super) async fn revise(
                 summary,
                 explanation: reason.clone(),
                 answer: Some(reason),
+                settings_csv: None,
             }));
         }
         None => return Ok(None),
@@ -247,7 +248,7 @@ pub(super) async fn revise(
 /// What asking for a plan came to.
 enum Planned {
     /// A plan that passed every check, and the draft made from it.
-    Ready(Box<Plan>, ValidDraft),
+    Ready(Box<Plan>, Box<ValidDraft>),
     /// The model made no change (revisions only) and says why.
     Declined(String),
 }
@@ -435,7 +436,7 @@ impl Planning<'_> {
                         credit: None,
                         asks_first: None,
                     });
-                    return Ok(Some(Planned::Ready(Box::new(plan), valid_draft)));
+                    return Ok(Some(Planned::Ready(Box::new(plan), Box::new(valid_draft))));
                 }
                 Err(problem) => problem,
             };
@@ -662,7 +663,10 @@ impl Planning<'_> {
             if plan.name.is_empty() { String::new() } else { format!("{AGENT_NAME_PREFIX} {}\n", plan.name) };
         // The same shape as a full-path reply, so the name and document are read the same way.
         let reply = format!("{explanation}\n{name_line}```yaml\n{flow_yaml}```\n");
-        Ok((plan, ValidDraft { reply, first_reply: None, flow_yaml, summary, explanation, answer: None }))
+        Ok((
+            plan,
+            ValidDraft { reply, first_reply: None, flow_yaml, summary, explanation, answer: None, settings_csv: None },
+        ))
     }
 
     /// One model call whose answer is held to `schema`. While it streams, progress carries

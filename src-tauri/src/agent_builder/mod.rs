@@ -187,6 +187,7 @@ mod scope_answer_tests;
 mod scope_tests;
 mod selector_parts;
 mod served_log;
+pub(crate) mod settings_table;
 mod sql_addresses;
 /// The log line of a call, for the tests of the credit module.
 #[cfg(test)]
@@ -704,7 +705,11 @@ async fn build_core(
                 reply_language: language,
                 unchanged: None,
                 change: None,
-                samples: attached.as_ref().map(|_| dry_run::Samples { db, paths: &request.example_files }),
+                samples: attached.as_ref().map(|_| dry_run::Samples {
+                    db,
+                    paths: &request.example_files,
+                    settings: None,
+                }),
                 knowledge_base: request.knowledge_base.as_ref(),
                 from_the_app: false,
             };
@@ -796,6 +801,12 @@ async fn build_core(
         });
         if let Err(error) = crate::projects::built::save_markets(db, &agent.id, &csv) {
             log::warn!("could not keep the rates of agent {}: {error}", agent.id);
+        }
+    }
+    // The table of numbers, addresses and rules the person may change (`config/settings.csv`).
+    if let (true, Some(csv)) = (settings_table::reads_file(&agent.flow_yaml), draft.settings_csv.as_deref()) {
+        if let Err(error) = crate::projects::built::save_settings(db, &agent.id, csv) {
+            log::warn!("could not keep the settings of agent {}: {error}", agent.id);
         }
     }
     // Long SQL and long instructions go to a project folder; a small agent stays one document.
@@ -1321,6 +1332,8 @@ async fn revise_in_its_mode(
             // An approval already in the agent may be the person's own: a change keeps it.
             let kept_approvals = needs::approval_ids(&agent.flow_yaml);
             let whole_job = format!("{}\n{instruction}", agent.description);
+            // The table of settings the agent already has: the trial of the changed document reads it.
+            let saved_settings = crate::projects::built::settings_text(db, agent_id).ok().flatten();
             let context = DraftContext {
                 plugins: Some(&plugins),
                 trusted_hosts: &trusted_hosts,
@@ -1333,10 +1346,11 @@ async fn revise_in_its_mode(
                 reply_language: change_language,
                 unchanged: Some(&agent.flow_yaml),
                 change: Some(instruction),
-                samples: files
-                    .as_ref()
-                    .filter(|saved| !saved.paths.is_empty())
-                    .map(|saved| dry_run::Samples { db, paths: &saved.paths }),
+                samples: files.as_ref().filter(|saved| !saved.paths.is_empty()).map(|saved| dry_run::Samples {
+                    db,
+                    paths: &saved.paths,
+                    settings: saved_settings.as_deref(),
+                }),
                 knowledge_base: extras.knowledge_base.as_ref(),
                 from_the_app: extras.from_the_app,
             };
@@ -1592,6 +1606,14 @@ async fn revise_in_its_mode(
         Some(line) => format!("{} {line}", as_sentence(&explanation)),
         None => explanation,
     };
+    // Settings the change moved to the table: new rows join the ones the agent has (its values are kept).
+    if let (true, Some(csv)) = (settings_table::reads_file(&draft.flow_yaml), draft.settings_csv.as_deref()) {
+        let have = crate::projects::built::settings_text(db, agent_id).ok().flatten();
+        let merged = settings_table::merged(have.as_deref(), csv);
+        if let Err(error) = crate::projects::built::save_settings(db, agent_id, &merged) {
+            log::warn!("could not keep the settings of agent {agent_id}: {error}");
+        }
+    }
     // Rates the person gave in this message: the file of the project folder is replaced.
     if let Some(csv) = markets::from_reply(&draft.reply) {
         if let Err(error) = crate::projects::built::save_markets(db, agent_id, &csv) {
@@ -1689,6 +1711,8 @@ struct ValidDraft {
     /// The model's answer when it chose to change nothing (`No change:`, revisions only):
     /// `flow_yaml` is then the agent's current document.
     answer: Option<String>,
+    /// The table of settings the app made from this draft ([`settings_table`]); `None` when nothing moved.
+    settings_csv: Option<Box<str>>,
 }
 
 /// Asks the model, then validates; on a problem sends the reply and the error
@@ -1755,6 +1779,9 @@ async fn draft_keeping_last(
     let mut stuck_notes: Vec<String> = Vec::new();
     // What the app took out of the document in a round: said only when the final document still lacks it.
     let mut taken_out: Vec<broken_check::TakenOut> = Vec::new();
+    // The table of settings the app made from the document (`config/settings.csv`) and the sentence about it.
+    let mut settings_csv: Option<Box<str>> = None;
+    let mut settings_note: Option<String> = None;
     // The checks about what the numbers cover that were given up in this build (one sentence for all), and those
     // given up in an earlier turn that still fire (one short reminder).
     let mut given_up: Vec<(&'static str, String)> = Vec::new();
@@ -1828,6 +1855,23 @@ async fn draft_keeping_last(
                     taken_out.push(gone);
                 }
                 mended
+            }
+            None => flow_yaml,
+        };
+        // Numbers, addresses and rules the person may change are rows of a table of the project folder, not part of a step.
+        // (only when the catalog has the step that reads the file: a document with a step graphrt does not know is refused)
+        let can_read_table = crate::plugins::catalog_config_schema("duckdb.query").is_some();
+        let flow_yaml = match settings_table::move_to_table(&flow_yaml, job).filter(|_| can_read_table) {
+            Some(moved) => {
+                log::info!("{} setting(s) moved to {}", moved.settings.len(), settings_table::PATH);
+                settings_csv = Some(settings_table::merged(settings_csv.as_deref(), &moved.csv).into_boxed_str());
+                if let Some(old) = settings_note.take() {
+                    stuck_notes.retain(|note| *note != old);
+                }
+                let note = settings_table::note(&moved.settings, language);
+                stuck_notes.push(note.clone());
+                settings_note = Some(note);
+                moved.flow_yaml
             }
             None => flow_yaml,
         };
@@ -1984,6 +2028,7 @@ async fn draft_keeping_last(
                     summary,
                     explanation: answer.clone(),
                     answer: Some(answer),
+                    settings_csv: None,
                 });
             }
             if document_retries >= MAX_DOCUMENT_RETRIES {
@@ -2065,7 +2110,14 @@ async fn draft_keeping_last(
             other => other,
         };
         let validated = match (validated, samples) {
-            (Ok(summary), Some(samples)) => match dry_run::check(&flow_yaml, files, samples, language).await {
+            (Ok(summary), Some(samples)) => match dry_run::check(
+                &flow_yaml,
+                files,
+                dry_run::Samples { settings: settings_csv.as_deref().or(samples.settings), ..samples },
+                language,
+            )
+            .await
+            {
                 dry_run::Outcome::Problem(problem)
                     if repair_attempts < max_repairs && trial_repairs < dry_run::trial_config().max_repairs =>
                 {
@@ -2106,7 +2158,15 @@ async fn draft_keeping_last(
                     Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
                     None => explanation,
                 };
-                return Ok(ValidDraft { reply, first_reply: None, flow_yaml, summary, explanation, answer: None });
+                return Ok(ValidDraft {
+                    reply,
+                    first_reply: None,
+                    flow_yaml,
+                    summary,
+                    explanation,
+                    answer: None,
+                    settings_csv,
+                });
             }
             Ok(summary) => {
                 let explanation = explanation_after_repairs(&live::opening_text(&first_reply), &explanation);
@@ -2123,7 +2183,15 @@ async fn draft_keeping_last(
                     None => explanation,
                 };
                 let first_reply = Some(first_reply);
-                return Ok(ValidDraft { reply, first_reply, flow_yaml, summary, explanation, answer: None });
+                return Ok(ValidDraft {
+                    reply,
+                    first_reply,
+                    flow_yaml,
+                    summary,
+                    explanation,
+                    answer: None,
+                    settings_csv,
+                });
             }
             Err(problem) => problem,
         };

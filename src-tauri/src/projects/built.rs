@@ -40,6 +40,7 @@ pub const BUILT_PROJECTS_DIR: &str = "built";
 const PATHS_KEY: &str = "built_paths";
 /// Agent setting key of the text of `config/markets.csv` the builder made (what the folder gets when it has no file yet).
 const MARKETS_KEY: &str = "markets_csv";
+const SETTINGS_KEY: &str = "settings_csv";
 const CONFIG_FILE: &str = "graphrt.yaml";
 const README_FILE: &str = "README.md";
 
@@ -166,7 +167,10 @@ fn same_document(left: &str, right: &str) -> bool {
 pub fn attach(db: &Database, data_dir: &Path, agent: &Agent) -> AppResult<Option<Vec<String>>> {
     let rendered = render(&agent.flow_yaml, &agent.name, &PathMap::default(), None)?;
     // A document that reads `config/markets.csv` needs its folder whatever its size: the file is next to the workflow.
-    if rendered.layout == Layout::Single && !crate::agent_builder::markets::reads_file(&agent.flow_yaml) {
+    if rendered.layout == Layout::Single
+        && !crate::agent_builder::markets::reads_file(&agent.flow_yaml)
+        && !crate::agent_builder::settings_table::reads_file(&agent.flow_yaml)
+    {
         return Ok(None);
     }
     let root = data_dir.join("projects").join(BUILT_PROJECTS_DIR).join(&agent.id);
@@ -287,15 +291,21 @@ fn write_current(db: &Database, agent: &Agent, record: &mut ProjectRecord) -> Ap
     save_map(db, &agent.id, &rendered.path_map)
 }
 
-/// Writes `config/markets.csv` of the agent when its document reads it and the folder has no such file yet (a file
-/// the person edited is never overwritten). A failure is logged: the report then flags the markets with no rate.
+/// Writes `config/markets.csv` and `config/settings.csv` of the agent when its document reads them and the folder has
+/// no such file yet (a file the person edited is never overwritten). A failure is logged: the report then flags the
+/// markets with no rate.
 fn write_markets_once(db: &Database, agent: &Agent, root: &Path) {
-    use crate::agent_builder::markets;
-    if !markets::reads_file(&agent.flow_yaml) || root.join(markets::PATH).exists() {
-        return;
+    use crate::agent_builder::{markets, settings_table};
+    for (path, key, reads) in [
+        (markets::PATH, MARKETS_KEY, markets::reads_file(&agent.flow_yaml)),
+        (settings_table::PATH, SETTINGS_KEY, settings_table::reads_file(&agent.flow_yaml)),
+    ] {
+        if !reads || root.join(path).exists() {
+            continue;
+        }
+        let Ok(Some(Json::String(text))) = db.get_agent_setting(&agent.id, key) else { continue };
+        extras::write_once(root, &[(path.to_owned(), text)]);
     }
-    let Ok(Some(Json::String(text))) = db.get_agent_setting(&agent.id, MARKETS_KEY) else { return };
-    extras::write_once(root, &[(markets::PATH.to_owned(), text)]);
 }
 
 /// The text of `config/markets.csv` a run of the agent reads: the file of its project folder (the person's own edits
@@ -305,12 +315,24 @@ fn write_markets_once(db: &Database, agent: &Agent, root: &Path) {
 /// # Errors
 /// Storage errors; a file that cannot be read counts as none.
 pub fn rates_text(db: &Database, agent_id: &str) -> AppResult<Option<String>> {
+    config_text(db, agent_id, crate::agent_builder::markets::PATH, MARKETS_KEY)
+}
+
+/// [`rates_text`] for `config/settings.csv`, the table of the numbers, addresses and rules the person may change.
+///
+/// # Errors
+/// Storage errors; a file that cannot be read counts as none.
+pub fn settings_text(db: &Database, agent_id: &str) -> AppResult<Option<String>> {
+    config_text(db, agent_id, crate::agent_builder::settings_table::PATH, SETTINGS_KEY)
+}
+
+fn config_text(db: &Database, agent_id: &str, path: &str, key: &str) -> AppResult<Option<String>> {
     if let Some(folder) = project_folder(db, agent_id)? {
-        if let Ok(text) = std::fs::read_to_string(folder.join(crate::agent_builder::markets::PATH)) {
+        if let Ok(text) = std::fs::read_to_string(folder.join(path)) {
             return Ok(Some(text));
         }
     }
-    Ok(match db.get_agent_setting(agent_id, MARKETS_KEY)? {
+    Ok(match db.get_agent_setting(agent_id, key)? {
         Some(Json::String(text)) => Some(text),
         _ => None,
     })
@@ -323,13 +345,25 @@ pub fn rates_text(db: &Database, agent_id: &str) -> AppResult<Option<String>> {
 /// # Errors
 /// Storage and disk errors.
 pub fn save_markets(db: &Database, agent_id: &str, csv: &str) -> AppResult<()> {
-    db.set_agent_setting(agent_id, MARKETS_KEY, &Json::String(csv.to_owned()))?;
+    save_config(db, agent_id, crate::agent_builder::markets::PATH, MARKETS_KEY, csv)
+}
+
+/// [`save_markets`] for `config/settings.csv`.
+///
+/// # Errors
+/// Storage and disk errors.
+pub fn save_settings(db: &Database, agent_id: &str, csv: &str) -> AppResult<()> {
+    save_config(db, agent_id, crate::agent_builder::settings_table::PATH, SETTINGS_KEY, csv)
+}
+
+fn save_config(db: &Database, agent_id: &str, path: &str, key: &str, csv: &str) -> AppResult<()> {
+    db.set_agent_setting(agent_id, key, &Json::String(csv.to_owned()))?;
     let Some(mut record) = built_record(db, agent_id)? else { return Ok(()) };
     let _guard = locked();
     if !record.folder.is_dir() {
         return Ok(());
     }
-    let target = record.folder.join(crate::agent_builder::markets::PATH);
+    let target = record.folder.join(path);
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).map_err(invalid)?;
     }

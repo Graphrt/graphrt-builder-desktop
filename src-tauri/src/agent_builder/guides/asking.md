@@ -45,3 +45,8 @@
   "put the campaigns in order by `Total Converted`, the topic is `DF / Type`" with a question whether those columns
   exist. Ask again only when a column the person named is in none of the files, and then name the columns the file does
   have.
+- A number, an address or a rule the person may want to change later (a recipient, a Slack channel, a threshold, a
+  multiplier, a send hour) is a row of the project file `config/settings.csv` (header `setting,value,note`), not a
+  value written into a step and not a run input the person did not ask for. Write the value in the step as the chat gave
+  it: the app moves addresses, channels and settings-like inputs into the file after your draft and adds the step that
+  reads it. Add a run input only for what the person says they give at each run (the month, the file).

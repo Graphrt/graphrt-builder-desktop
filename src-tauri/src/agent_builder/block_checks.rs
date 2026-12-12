@@ -374,12 +374,36 @@ pub(super) fn add_block_coverage(flow_yaml: String, language: Language) -> Strin
     }
 }
 
-/// `flow_yaml` with a `text-check` for emails and phone numbers between each step that outputs
+/// Rewrites what `node` reads of `source.data` into what it reads of `check.fixed` (`{{#source.data.x#}}` and the
+/// selector `[source, data, x]`).
+fn read_fixed_rows(node: &mut Json, source: &str, check: &str) {
+    match node {
+        Json::String(text) => {
+            let from = format!("{{{{#{source}.data");
+            if text.contains(&from) {
+                *text = text.replace(&from, &format!("{{{{#{check}.fixed"));
+            }
+        }
+        Json::Array(items) => {
+            let selector = matches!(items.as_slice(), [Json::String(first), Json::String(second), ..] if first == source && second == "data");
+            if selector {
+                items[0] = json!(check);
+                items[1] = json!("fixed");
+            } else {
+                items.iter_mut().for_each(|item| read_fixed_rows(item, source, check));
+            }
+        }
+        Json::Object(fields) => fields.values_mut().for_each(|item| read_fixed_rows(item, source, check)),
+        _ => {}
+    }
+}
+
+/// `flow_yaml` with a `text-check` that leaves out emails and phone numbers (it does not stop the run) between each step that outputs
 /// cells of the person's data (`duckdb.query`, `excel-csv.read`, `excel-csv.extract_blocks`) and
 /// each model step that reads it without one: the check is always the same, models forgot it after
 /// every other fix, and each missing one cost a repair round. Only a direct edge from the source to
 /// the model step is rewired (source, check, model); anything else is left for the draft check.
-pub(super) fn add_personal_data_checks(flow_yaml: String) -> String {
+pub(in crate::agent_builder) fn add_personal_data_checks(flow_yaml: String) -> String {
     let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
     let Some(graph) = document.get_mut("graph").and_then(Json::as_object_mut) else { return flow_yaml };
     let mut nodes: Vec<Json> = graph.get("nodes").and_then(Json::as_array).cloned().unwrap_or_default();
@@ -421,19 +445,38 @@ pub(super) fn add_personal_data_checks(flow_yaml: String) -> String {
                 continue;
             }
             let check_id = format!("{source}_personal_data_check");
+            // The rows of a sheet read as a table have their contact cells left out and the run goes on; the facts of
+            // a query or of blocks keep the check that stops the run (the checks of the numbers read those steps).
+            let raw_rows = nodes.iter().any(|node| {
+                node.get("id").and_then(Json::as_str) == Some(source.as_str())
+                    && node.get("type").and_then(Json::as_str) == Some(READ_STEP)
+            });
             if !nodes.iter().any(|node| node.get("id").and_then(Json::as_str) == Some(check_id.as_str())) {
                 nodes.push(json!({
                     "id": check_id,
                     "type": "text-check",
-                    "title": "Make sure no email or phone number is left",
                     "text": [source, "data"],
-                    "forbid": [{ "detect": "email" }, { "detect": "phone" }],
-                    "on_fail": "error",
+                    "title": if raw_rows { "Leave out emails and phone numbers before the AI reads the rows" } else { "Make sure no email or phone number is left" },
+                    "forbid": if raw_rows {
+                        json!([{ "detect": "email", "replace": "" }, { "detect": "phone", "replace": "" }])
+                    } else {
+                        json!([{ "detect": "email" }, { "detect": "phone" }])
+                    },
+                    "on_fail": if raw_rows { "output" } else { "error" },
                 }));
                 edges.push(json!({ "source": source, "target": check_id }));
             }
             for index in direct {
                 edges[index] = json!({ "source": check_id, "target": model });
+            }
+            // The model reads the rows the check hands on (`fixed`: the same shape, no email or phone), so a contact
+            // column of a sheet is left out and the run goes on (item 378, owner decision: it used to stop the run).
+            if let Some(reader) = nodes
+                .iter_mut()
+                .filter(|_| raw_rows)
+                .find(|node| node.get("id").and_then(Json::as_str) == Some(model.as_str()))
+            {
+                read_fixed_rows(reader, &source, &check_id);
             }
             added += 1;
         }
@@ -527,10 +570,58 @@ mod tests {
         assert!(edges.contains(&("sum".into(), "sum_personal_data_check".into())), "{edges:?}");
         assert!(edges.contains(&("sum_personal_data_check".into(), "write".into())), "{edges:?}");
         assert!(!edges.contains(&("sum".into(), "write".into())), "{edges:?}");
+        // The facts of blocks keep the check that stops the run, read as before.
+        let check = document["graph"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == "sum_personal_data_check")
+            .unwrap();
+        assert_eq!(check["on_fail"], "error", "{check}");
+        assert!(mended.contains("{{#sum.data.names#}}"), "{mended}");
         // Nothing to add twice, and a step with no direct edge is left to the draft check.
         assert_eq!(add_personal_data_checks(mended.clone()), mended);
         let unwired = draft(NEW_READ, READING_MODEL);
         assert_eq!(add_personal_data_checks(unwired.clone()), unwired);
+    }
+
+    /// Item 378's rerun of uc10: the model read the supplier sheet (a contact column "Email pesan") and the app's check
+    /// stopped the run. Without the check, the app now adds one that leaves the addresses out and the run goes on.
+    #[test]
+    fn a_sheet_with_a_contact_column_is_read_with_the_addresses_left_out_not_stopped() {
+        let flow = include_str!("brief_check/fixtures/item378-rerun3-uc10-flow.yaml");
+        let mut document: Json = serde_saphyr::from_str(flow).unwrap();
+        let graph = document["graph"].as_object_mut().unwrap();
+        let is_check = |id: &str| id.ends_with("_personal_data_check");
+        graph["nodes"].as_array_mut().unwrap().retain(|n| !is_check(n["id"].as_str().unwrap_or_default()));
+        graph["edges"].as_array_mut().unwrap().retain(|e| {
+            !is_check(e["source"].as_str().unwrap_or_default()) && !is_check(e["target"].as_str().unwrap_or_default())
+        });
+        graph["edges"].as_array_mut().unwrap().push(json!({ "source": "baca_supplier", "target": "susun_pesan" }));
+        let bare = serde_saphyr::to_string(&document).unwrap();
+        let mended = add_personal_data_checks(bare);
+        assert!(mended.contains("baca_supplier_personal_data_check"), "{mended}");
+        let after: Json = serde_saphyr::from_str(&mended).unwrap();
+        let supplier = after["graph"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == "baca_supplier_personal_data_check")
+            .unwrap();
+        assert_eq!(supplier["on_fail"], "output");
+        // graphrt reads the check the app writes (no plugin needed for it).
+        let check = serde_json::to_value(supplier).unwrap();
+        let small = json!({ "version": "1", "name": "t", "graph": {
+            "nodes": [
+                { "id": "start", "type": "start", "variables": [{ "variable": "x", "type": "text-input", "required": false }] },
+                { "id": "c", "type": "text-check", "text": ["start", "x"], "forbid": check["forbid"], "on_fail": "output" },
+                { "id": "end", "type": "end", "outputs": [{ "variable": "x", "value_selector": ["c", "fixed"] }] },
+            ],
+            "edges": [{ "source": "start", "target": "c" }, { "source": "c", "target": "end" }],
+        }});
+        crate::flow::compile_draft(&serde_saphyr::to_string(&small).unwrap()).expect("graphrt reads `replace`");
+        let writer = after["graph"]["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "susun_pesan").unwrap();
+        assert!(!writer.to_string().contains("\"baca_supplier\""), "no raw rows reach the model: {writer}");
     }
 
     /// The words of the app's line that must never be left behind by a rewrite: the old line
