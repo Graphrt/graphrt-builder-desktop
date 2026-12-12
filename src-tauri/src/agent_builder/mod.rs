@@ -1753,6 +1753,8 @@ async fn draft_keeping_last(
     let mut last_repair: Option<(String, usize)> = None;
     // What the app changed itself after the model returned the same problem twice, said to the person.
     let mut stuck_notes: Vec<String> = Vec::new();
+    // What the app took out of the document in a round: said only when the final document still lacks it.
+    let mut taken_out: Vec<broken_check::TakenOut> = Vec::new();
     // The checks about what the numbers cover that were given up in this build (one sentence for all), and those
     // given up in an earlier turn that still fire (one short reminder).
     let mut given_up: Vec<(&'static str, String)> = Vec::new();
@@ -1796,12 +1798,34 @@ async fn draft_keeping_last(
         // A step written inside a loop without `parent` is put into it (the edges say where it is).
         let flow_yaml = loop_scope::adopt_into_loops(loop_scope::drop_reply_parts(flow_yaml));
         let flow_yaml = match broken_check::mend_unconnected(&flow_yaml, unchanged, language) {
-            Some((mended, notes)) => {
+            Some((mended, mut notes)) => {
                 log::info!("a step no edge touches was connected or taken out");
+                // The sentence of a step taken out is the last one: it is told only if the step stays out.
+                if let Some(gone) = notes.last().and_then(|note| broken_check::taken_out(&flow_yaml, &mended, note)) {
+                    notes.pop();
+                    taken_out.retain(|earlier| earlier.note != gone.note);
+                    taken_out.push(gone);
+                }
                 for note in notes {
                     if !stuck_notes.contains(&note) {
                         stuck_notes.push(note);
                     }
+                }
+                mended
+            }
+            None => flow_yaml,
+        };
+        // An email sent by hand, while the account that sends it is still to be chosen: the app asks it, so no step yet.
+        let email_open = !provider_choice::email_senders_to_ask(job, &provider_choice::all_facts()).is_empty();
+        let flow_yaml = match delivery::drop_email_by_http(&flow_yaml, email_open) {
+            Some((mended, steps)) => {
+                log::info!("an email step written with an http-request was taken out: the account is still to choose");
+                let names =
+                    steps.iter().map(|(id, title)| format!("\"{title}\" ({id})")).collect::<Vec<_>>().join(", ");
+                let note = delivery::hand_made_email_note(&names, language);
+                if let Some(gone) = broken_check::taken_out(&flow_yaml, &mended, &note) {
+                    taken_out.retain(|earlier| earlier.note != gone.note);
+                    taken_out.push(gone);
                 }
                 mended
             }
@@ -2071,7 +2095,8 @@ async fn draft_keeping_last(
                 let explanation =
                     reply_text::clean(&explanation, unchanged, &flow_yaml, &reply, change, reply_language);
                 // What the app took out or changed itself on the first pass is said too.
-                let explanation = with_app_notes(explanation, &stuck_notes);
+                let explanation =
+                    with_app_notes(explanation, &broken_check::notes_still_true(&stuck_notes, &taken_out, &flow_yaml));
                 // Checks given up in an earlier turn that still fire: one short reminder, not the old note again.
                 let explanation = match waivers::combined_note(&given_up, &still_open, reply_language) {
                     Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
@@ -2087,7 +2112,8 @@ async fn draft_keeping_last(
                 let explanation = explanation_after_repairs(&live::opening_text(&first_reply), &explanation);
                 let explanation =
                     reply_text::clean(&explanation, unchanged, &flow_yaml, &reply, change, reply_language);
-                let explanation = with_app_notes(explanation, &stuck_notes);
+                let explanation =
+                    with_app_notes(explanation, &broken_check::notes_still_true(&stuck_notes, &taken_out, &flow_yaml));
                 let explanation = match end_outputs::combined_note(&dropped_outputs, reply_language) {
                     Some(note) => format!("{} {note}", as_sentence(&explanation)).trim().to_owned(),
                     None => explanation,
@@ -2164,8 +2190,9 @@ async fn draft_keeping_last(
         if returned_again {
             if let Some((mended, note)) = broken_check::leave_out(&flow_yaml, &problem, language) {
                 log::info!("the model kept a problem about a check step: the step is left out");
-                if !stuck_notes.contains(&note) {
-                    stuck_notes.push(note);
+                if let Some(gone) = broken_check::taken_out(&flow_yaml, &mended, &note) {
+                    taken_out.retain(|earlier| earlier.note != gone.note);
+                    taken_out.push(gone);
                 }
                 reply = format!("```yaml\n{mended}```\n");
                 last_repair = None;
@@ -2526,6 +2553,7 @@ fn validate_draft_waiving(
         blocks_unnest::unnest_problem(flow_yaml),
         gate(waivers::APPROVAL, approval_order::approval_problem(flow_yaml, trust.request)),
         gate(waivers::DELIVERY, delivery_problem(flow_yaml, trust.request)),
+        gate(waivers::HTTP_EMAIL, delivery::email_by_http_problem(flow_yaml, &channels::available_channels())),
         gate(waivers::PARTS, report_parts::unread_problem(flow_yaml, trust.files, trust.request)),
         unused_tables::unused_tables_problem(flow_yaml),
         sql_addresses::address_in_query_problem(flow_yaml),

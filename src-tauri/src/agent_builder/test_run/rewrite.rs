@@ -246,6 +246,10 @@ pub(in crate::agent_builder) fn plan_previewing(
     }
 
     let new_edges = rewrite_edges(&edges, &nodes, &roles, &removed);
+    // A branch only an approval's other way led to has no way in now: its steps would be waited for forever by a step
+    // that joins the branches (item 378's uc09: the aggregator of the report status never ran, so the trial said the
+    // agent made nothing).
+    let (mut new_nodes, new_edges) = without_branches_cut_off(&nodes, &edges, new_nodes, new_edges);
     for node in &mut new_nodes {
         for id in &removed {
             rewrite_refs(node, id, &fixture_input_name(id));
@@ -260,6 +264,66 @@ pub(in crate::agent_builder) fn plan_previewing(
     inputs.extend(fixtures);
     let end_ids = nodes.iter().filter(|node| kind_of(node) == "end").map(|node| id_of(node).to_owned()).collect();
     Ok(Plan { yaml, steps, inputs, file_inputs, end_ids })
+}
+
+/// The ids of the steps that can run: `start`, the steps inside a loop or an iteration, and what the edges lead to.
+fn reachable(nodes: &[Json], edges: &[Json]) -> HashSet<String> {
+    let mut seen: HashSet<String> = nodes
+        .iter()
+        .filter(|node| {
+            matches!(kind_of(node), "start" | "iteration-start" | "loop-start") || node.get("parent").is_some()
+        })
+        .map(|node| id_of(node).to_owned())
+        .collect();
+    let mut queue: VecDeque<String> = seen.iter().cloned().collect();
+    while let Some(current) = queue.pop_front() {
+        for edge in edges.iter().filter(|edge| edge.get("source").and_then(Json::as_str) == Some(current.as_str())) {
+            if let Some(target) = edge.get("target").and_then(Json::as_str) {
+                if seen.insert(target.to_owned()) {
+                    queue.push_back(target.to_owned());
+                }
+            }
+        }
+    }
+    seen
+}
+
+/// The steps and edges of the test document without the steps that the original document reaches and the rewritten one
+/// no longer does (the way an approval did not take), and the edges that touch them. A step the original never
+/// reached stays as it was.
+fn without_branches_cut_off(
+    original_nodes: &[Json],
+    original_edges: &[Json],
+    nodes: Vec<Json>,
+    edges: Vec<Json>,
+) -> (Vec<Json>, Vec<Json>) {
+    let before = reachable(original_nodes, original_edges);
+    let after = reachable(&nodes, &edges);
+    let cut_off: HashSet<String> = nodes
+        .iter()
+        .map(|node| id_of(node).to_owned())
+        .filter(|id| before.contains(id) && !after.contains(id))
+        .collect();
+    if cut_off.is_empty() {
+        return (nodes, edges);
+    }
+    // A step something still reads (a step that joins the branches takes the first value it finds) stays, with no edge:
+    // the document would not compile without it, and it never runs.
+    let read: HashSet<String> = nodes
+        .iter()
+        .filter(|node| !cut_off.contains(id_of(node)))
+        .flat_map(selectors_read)
+        .filter_map(|path| path.into_iter().next())
+        .collect();
+    let nodes = nodes.into_iter().filter(|node| !cut_off.contains(id_of(node)) || read.contains(id_of(node))).collect();
+    let edges = edges
+        .into_iter()
+        .filter(|edge| {
+            let end = |key: &str| edge.get(key).and_then(Json::as_str).is_some_and(|id| cut_off.contains(id));
+            !end("source") && !end("target")
+        })
+        .collect();
+    (nodes, edges)
 }
 
 /// Edges of the test document: an approval goes on along the branch that leads to a step that

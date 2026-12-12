@@ -116,6 +116,57 @@ fn an_approval_goes_on_along_the_branch_that_sends() {
     assert!(edges.iter().all(|(_, _, handle)| handle.is_none()), "no branch is left: {edges:?}");
 }
 
+/// An approval whose two ways meet again in a step that joins them (item 378's uc09: a report saved after "approve",
+/// a status for "skip").
+const APPROVAL_THAT_JOINS: &str = r#"
+version: "1"
+name: report
+graph:
+  nodes:
+    - { id: start, type: start, variables: [] }
+    - { id: facts, type: template-transform, template: "facts" }
+    - id: ask
+      type: human-input
+      title: Save the report?
+      prompt: "Save it?"
+      actions:
+        - { id: approve, title: Save, outcome: approve }
+        - { id: skip, title: Skip, outcome: reject }
+    - { id: saved, type: template-transform, template: "saved" }
+    - { id: skipped, type: template-transform, template: "skipped" }
+    - id: status
+      type: variable-aggregator
+      variables:
+        - [saved, output]
+        - [skipped, output]
+    - id: end
+      type: end
+      outputs:
+        - { variable: status, value_selector: [status, output] }
+  edges:
+    - { source: start, target: facts }
+    - { source: facts, target: ask }
+    - { source: ask, target: saved, handle: approve }
+    - { source: ask, target: skipped, handle: skip }
+    - { source: saved, target: status }
+    - { source: skipped, target: status }
+    - { source: status, target: end }
+"#;
+
+#[test]
+fn the_way_an_approval_does_not_take_is_cut_off_so_the_step_that_joins_the_ways_does_not_wait_for_it() {
+    let plan = plan(APPROVAL_THAT_JOINS, Mode::Real, &no_hosts(), None).unwrap();
+    let edges = edges_of(&plan.yaml);
+    assert!(edges.contains(&("ask".into(), "saved".into(), None)), "{edges:?}");
+    assert!(
+        !edges.iter().any(|(source, target, _)| source == "skipped" || target == "skipped"),
+        "the skipped way has no edge in or out: {edges:?}"
+    );
+    // The aggregator still reads the step, so the document compiles; it just never runs.
+    assert!(nodes_of(&plan.yaml).iter().any(|node| node["id"] == "skipped"));
+    assert!(edges.contains(&("saved".into(), "status".into(), None)), "{edges:?}");
+}
+
 #[test]
 fn fixture_mode_replaces_reads_and_models_and_real_mode_keeps_them() {
     let fixture = plan(REMINDERS, Mode::Fixture, &no_hosts(), Some(Kind::Api)).unwrap();

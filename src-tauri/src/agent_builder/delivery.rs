@@ -82,6 +82,131 @@ pub(super) fn missing_delivery(
     ))
 }
 
+/// Words of an address or a setting name that say a service sends email.
+const MAIL_WORDS: &[&str] = &["mail", "smtp", "sendgrid", "mailgun", "postmark", "brevo", "sendinblue", "mandrill"];
+
+/// The texts of a value, keys of its objects included: a JSON body written as one string and one written as fields
+/// both show `to` and `subject`.
+fn texts_of(value: &Json, found: &mut Vec<String>) {
+    match value {
+        Json::String(text) => found.push(text.to_lowercase()),
+        Json::Array(items) => items.iter().for_each(|item| texts_of(item, found)),
+        Json::Object(fields) => {
+            for (key, item) in fields {
+                found.push(key.to_lowercase());
+                texts_of(item, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether a step is an `http-request` that sends an email by hand: a post whose address or settings name a mail
+/// service, or whose body has a recipient and a subject.
+fn is_email_by_http(node: &Json) -> bool {
+    if node.get("type").and_then(Json::as_str) != Some("http-request") {
+        return false;
+    }
+    let method = node.get("method").and_then(Json::as_str).unwrap_or("get").to_lowercase();
+    if matches!(method.as_str(), "get" | "head" | "delete") {
+        return false;
+    }
+    let url = node.get("url").and_then(Json::as_str).unwrap_or_default().to_lowercase();
+    let mut body = Vec::new();
+    if let Some(value) = node.get("body") {
+        texts_of(value, &mut body);
+    }
+    let body = body.join(" ");
+    let has = |name: &str| body.contains(&format!("\"{name}\"")) || body.contains(&format!("{name}:"));
+    let message = (has("to") || has("recipient") || has("recipients")) && (has("subject") || has("html"));
+    // A mail service in the address (a bare `{{#env.EMAIL_API_URL#}}` too), or a body that is a message.
+    MAIL_WORDS.iter().any(|word| url.contains(word)) || message
+}
+
+/// The ids and titles of the steps of `flow_yaml` that send an email with an `http-request`.
+fn emails_by_http(nodes: &[Json]) -> Vec<(String, String)> {
+    nodes
+        .iter()
+        .filter(|node| is_email_by_http(node))
+        .filter_map(|node| {
+            let id = node.get("id").and_then(Json::as_str)?;
+            Some((id.to_owned(), node.get("title").and_then(Json::as_str).unwrap_or(id).to_owned()))
+        })
+        .collect()
+}
+
+/// The problem to send back when a step sends an email with an `http-request` although the catalog has plugins that
+/// send it (`channels` has an email channel); `None` otherwise. Item 378's uc03 wrote the address and the key of a
+/// mail API as settings the person would have to find: the account is connected once in the agent's Needs.
+pub(super) fn email_by_http_problem(flow_yaml: &str, channels: &[Channel]) -> Option<String> {
+    if !channels.iter().any(|channel| words_of(&channel.title).iter().any(|word| word == "email" || word == "gmail")) {
+        return None;
+    }
+    let document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let steps = emails_by_http(document.pointer("/graph/nodes")?.as_array()?);
+    if steps.is_empty() {
+        return None;
+    }
+    let names = steps.iter().map(|(id, title)| format!("`{id}` ({title})")).collect::<Vec<_>>().join(", ");
+    Some(format!(
+        "The step {names} sends an email with an `http-request` and a mail API address and key the person would have \
+         to find. Send it with the step of an email plugin of the catalog instead (Gmail, Outlook or SMTP), connected \
+         once in the agent's Needs: its `to`, subject and text are fields of the step. Use the plugin the person \
+         named, and when they named none, leave the sending step out: the app asks which account"
+    ))
+}
+
+/// What the person is told when [`drop_email_by_http`] took a step out.
+pub(super) fn hand_made_email_note(steps: &str, language: super::language::Language) -> String {
+    match language {
+        super::language::Language::Indonesian => format!(
+            "Langkah {steps} saya lepas: email dikirim dengan permintaan web ke layanan email yang belum Anda pilih. \
+             Sebutkan akun email pengirimnya, lalu langkah kirim dari plugin akun itu saya pasang."
+        ),
+        _ => format!(
+            "I took out the step {steps}: it sent the email with a web request to a mail service you have not chosen. \
+             Name the account that sends it and I add the sending step of that account's plugin."
+        ),
+    }
+}
+
+/// `flow_yaml` without the steps that send an email with an `http-request`, when the account that sends it is still to
+/// be chosen (`email_open`): the person names the account in the reply to the app's question and the step of its plugin
+/// comes then, so a step with a made-up API address sends nothing in the meantime. Returns the document and the
+/// ids and titles of the steps taken out; `None` when there is none or the account is not open.
+pub(super) fn drop_email_by_http(flow_yaml: &str, email_open: bool) -> Option<(String, Vec<(String, String)>)> {
+    if !email_open {
+        return None;
+    }
+    let mut document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
+    let graph = document.get_mut("graph")?.as_object_mut()?;
+    let steps = emails_by_http(graph.get("nodes")?.as_array()?);
+    if steps.is_empty() {
+        return None;
+    }
+    let nodes = graph.get_mut("nodes")?.as_array_mut()?;
+    nodes.retain(|node| {
+        let id = node.get("id").and_then(Json::as_str).unwrap_or_default();
+        !steps.iter().any(|(gone, _)| gone == id)
+    });
+    for (id, _) in &steps {
+        super::broken_check::join_around(graph, id);
+    }
+    // What the run outputs from a step that is gone is gone with it.
+    let gone: Vec<&str> = steps.iter().map(|(id, _)| id.as_str()).collect();
+    if let Some(nodes) = graph.get_mut("nodes").and_then(Json::as_array_mut) {
+        for node in nodes.iter_mut().filter(|node| node.get("type").and_then(Json::as_str) == Some("end")) {
+            if let Some(outputs) = node.get_mut("outputs").and_then(Json::as_array_mut) {
+                outputs.retain(|output| {
+                    let source = output.pointer("/value_selector/0").and_then(Json::as_str);
+                    !source.is_some_and(|source| gone.contains(&source))
+                });
+            }
+        }
+    }
+    Some((serde_saphyr::to_string(&document).ok()?, steps))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,5 +264,35 @@ mod tests {
     fn a_chatbot_has_no_step_to_send_through() {
         let chatbot = "graph:\\n  nodes:\\n    - { id: start, type: start }\\n    - { id: reply, type: answer, answer: hi }\\n  edges:\\n    - { source: start, target: reply }\\n";
         assert_eq!(missing_delivery(chatbot, "Balas pelanggan lewat Slack", &catalog(), false), None);
+    }
+
+    /// Item 378's rerun: uc03 sent its email with an `http-request` to `{{#env.EMAIL_API_URL#}}` and a bearer key.
+    const UC03_RERUN_FLOW: &str = include_str!("brief_check/fixtures/item378-rerun2-uc03-flow.yaml");
+
+    #[test]
+    fn an_email_sent_with_a_web_request_is_sent_back_to_the_model_and_taken_out_while_the_account_is_open() {
+        let problem = email_by_http_problem(UC03_RERUN_FLOW, &catalog()).expect("uc03 sends its email by hand");
+        assert!(problem.contains("`kirim_email`") && problem.contains("email plugin"), "{problem}");
+        // Nothing to send back to when no catalog plugin sends email.
+        assert_eq!(email_by_http_problem(UC03_RERUN_FLOW, &[channel("slack", "Slack", "Post messages")]), None);
+        // The round's own flows that send with a plugin, and a web request that only reads, are fine.
+        assert_eq!(email_by_http_problem(UC03_FLOW, &catalog()), None);
+        assert_eq!(email_by_http_problem(UC10_FLOW, &catalog()), None);
+
+        let (mended, steps) = drop_email_by_http(UC03_RERUN_FLOW, true).expect("the account is open");
+        assert_eq!(steps.first().map(|(id, _)| id.as_str()), Some("kirim_email"));
+        assert!(!mended.contains("kirim_email") && !mended.contains("EMAIL_API"), "{mended}");
+        assert!(drop_email_by_http(UC03_RERUN_FLOW, false).is_none(), "an account the person named is the model's");
+        assert!(drop_email_by_http(UC03_FLOW, true).is_none());
+        let told = hand_made_email_note("\"Kirim\" (kirim_email)", super::super::language::Language::Indonesian);
+        assert!(told.starts_with("Langkah \"Kirim\" (kirim_email) saya lepas"), "{told}");
+    }
+
+    #[test]
+    fn a_get_request_or_a_post_that_is_no_message_is_not_an_email_by_hand() {
+        let get = "graph:\n  nodes:\n    - { id: a, type: http-request, method: get, url: \"https://api.mailcheck.example/x\" }\n";
+        let other = "graph:\n  nodes:\n    - { id: a, type: http-request, method: post, url: \"https://api.example/items\", body: { type: json, data: \"{\\\"name\\\": 1}\" } }\n";
+        assert_eq!(email_by_http_problem(get, &catalog()), None);
+        assert_eq!(email_by_http_problem(other, &catalog()), None);
     }
 }
