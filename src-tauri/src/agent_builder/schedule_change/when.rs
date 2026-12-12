@@ -40,12 +40,46 @@ const REST_AFTER: &[&str] = &["libur", "tutup", "off", "closed"];
 /// Words right before a day that say the agent rests that day ("except Sunday").
 const REST_BEFORE: &[&str] = &["kecuali", "except", "excluding", "selain", "bukan"];
 /// Words before a day that make it a date of the calendar, not a day the agent runs ("dari tanggal 6").
-const DATE_BEFORE: &[&str] = &["dari", "sampai", "hingga", "sejak", "sebelum", "setelah", "from", "since", "until", "before", "after"];
+const DATE_BEFORE: &[&str] =
+    &["dari", "sampai", "hingga", "sejak", "sebelum", "setelah", "from", "since", "until", "before", "after"];
 
 pub(super) const MONTH_NAMES: &[&str] = &[
-    "januari", "februari", "maret", "april", "mei", "juni", "juli", "agustus", "september", "oktober", "november",
-    "desember", "january", "february", "march", "may", "june", "july", "august", "october", "december", "jan", "feb",
-    "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec", "des", "agu", "okt",
+    "januari",
+    "februari",
+    "maret",
+    "april",
+    "mei",
+    "juni",
+    "juli",
+    "agustus",
+    "september",
+    "oktober",
+    "november",
+    "desember",
+    "january",
+    "february",
+    "march",
+    "may",
+    "june",
+    "july",
+    "august",
+    "october",
+    "december",
+    "jan",
+    "feb",
+    "mar",
+    "apr",
+    "jun",
+    "jul",
+    "aug",
+    "sep",
+    "sept",
+    "oct",
+    "nov",
+    "dec",
+    "des",
+    "agu",
+    "okt",
 ];
 
 /// The days of the week a request asks to run on, Monday first.
@@ -85,7 +119,7 @@ impl Days {
     }
 
     /// The cron day-of-week field: `Mon-Sat`, `Mon,Thu`, `*` for every day.
-    pub(super) fn cron(self) -> String {
+    pub(in crate::agent_builder) fn cron(self) -> String {
         if self.count() == 7 {
             return "*".to_owned();
         }
@@ -260,7 +294,8 @@ fn is_range_end(words: &[String], before: usize) -> bool {
 
 /// "minggu" ends a range only after a range word ("sampai Minggu"): as the next word it is a week.
 fn sunday_end_ok(words: &[String], at: usize) -> bool {
-    words[at] != "minggu" || at.checked_sub(1).is_some_and(|before| is_range_end(words, before) || words[before] == "hari")
+    words[at] != "minggu"
+        || at.checked_sub(1).is_some_and(|before| is_range_end(words, before) || words[before] == "hari")
 }
 
 /// A number of minutes or hours between runs.
@@ -318,8 +353,12 @@ pub(super) fn window(text: &str) -> Option<(u8, u8)> {
             continue;
         }
         // Without a word that says "from" or a clock mark the pair is only read when it is written as a time.
-        let marked = found.get(2).is_some() || found.get(4).is_some() || whole.contains("from") || whole.contains("dari")
-            || whole.contains("between") || whole.contains("antara");
+        let marked = found.get(2).is_some()
+            || found.get(4).is_some()
+            || whole.contains("from")
+            || whole.contains("dari")
+            || whole.contains("between")
+            || whole.contains("antara");
         if !marked {
             continue;
         }
@@ -332,7 +371,8 @@ pub(super) fn window(text: &str) -> Option<(u8, u8)> {
 fn clock_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN.get_or_init(|| {
-        Regex::new(r"(?i)(\d{1,2})\s*[:.]\s*(\d{2})(?:\s*(am|pm|pagi|siang|sore|malam))?").expect("the clock pattern is valid")
+        Regex::new(r"(?i)(\d{1,2})\s*[:.]\s*(\d{2})(?:\s*(am|pm|pagi|siang|sore|malam))?")
+            .expect("the clock pattern is valid")
     })
 }
 
@@ -351,7 +391,10 @@ pub(super) fn clock_time(text: &str) -> Option<(u8, u8)> {
         let after = characters.get(end_char).copied();
         // Part of a longer number ("4.250.000", "1.234,50", "16,85").
         if before.is_some_and(|c| c.is_ascii_digit() || c == '.' || c == ',')
-            || after.is_some_and(|c| c.is_ascii_digit() || (matches!(c, '.' | ',') && characters.get(end_char + 1).is_some_and(char::is_ascii_digit)))
+            || after.is_some_and(|c| {
+                c.is_ascii_digit()
+                    || (matches!(c, '.' | ',') && characters.get(end_char + 1).is_some_and(char::is_ascii_digit))
+            })
         {
             continue;
         }
@@ -409,11 +452,8 @@ pub(super) fn interval_schedule(text: &str, language: Language) -> Option<(Strin
         (false, true) => "jam",
         (false, false) => "hours",
     };
-    let mut said = if indonesian {
-        format!("setiap {} {unit}", every.every)
-    } else {
-        format!("every {} {unit}", every.every)
-    };
+    let mut said =
+        if indonesian { format!("setiap {} {unit}", every.every) } else { format!("every {} {unit}", every.every) };
     if days.count() < 7 {
         said = format!("{said}, {}", days.in_words(language));
     }
@@ -489,9 +529,11 @@ mod tests {
         .unwrap();
         assert_eq!(cron, "0 */15 7-18 * * Mon-Fri");
         assert_eq!(said, "every 15 minutes, Monday to Friday, from 07:00 to 18:45");
-        let (cron, said) =
-            interval_schedule("jalankan tiap 30 menit, dari jam 7 sampai jam 19, Senin sampai Jumat", Language::Indonesian)
-                .unwrap();
+        let (cron, said) = interval_schedule(
+            "jalankan tiap 30 menit, dari jam 7 sampai jam 19, Senin sampai Jumat",
+            Language::Indonesian,
+        )
+        .unwrap();
         assert_eq!(cron, "0 */30 7-18 * * Mon-Fri");
         assert_eq!(said, "setiap 30 menit, Senin sampai Jumat, pukul 07:00 sampai 18:30");
         assert_eq!(interval_schedule("every 2 hours", Language::English).unwrap().0, "0 0 */2 * * *");

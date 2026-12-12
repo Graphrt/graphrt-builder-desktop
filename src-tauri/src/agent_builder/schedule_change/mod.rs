@@ -11,11 +11,11 @@
 
 use super::guided;
 use super::language::Language;
-use when::Days;
 use crate::error::AppResult;
 use crate::scheduler;
 use crate::storage::models::{MissedRunPolicy, NewTrigger, Trigger};
 use crate::storage::Database;
+use when::Days;
 
 /// The most working days a month has: `W#N` goes to 23.
 const MAX_WORKING_DAY: u8 = 23;
@@ -39,8 +39,8 @@ const DATE_BEFORE: &[&str] =
 
 /// Words that name a repeat, as opposed to the day words ("hari", "senin") of a sentence about the data.
 const REPEAT_CUES: &[&str] = &[
-    "every", "each", "daily", "weekly", "monthly", "hourly", "weekday", "weekdays", "setiap", "tiap", "harian", "mingguan",
-    "bulanan",
+    "every", "each", "daily", "weekly", "monthly", "hourly", "weekday", "weekdays", "setiap", "tiap", "harian",
+    "mingguan", "bulanan",
 ];
 
 /// What the person can say instead of a schedule cron cannot hold: the nearest fixed date, as words the
@@ -376,10 +376,12 @@ pub(super) fn apply(db: &Database, agent_id: &str, instruction: &str, language: 
                 None => return Applied::NotAsked,
             }
         }
-        Requested::DaysOnly(days) => match with_days(existing.map(|trigger| trigger.cron_expression.as_str()), days, language) {
-            Some(changed) => changed,
-            None => return Applied::NotAsked,
-        },
+        Requested::DaysOnly(days) => {
+            match with_days(existing.map(|trigger| trigger.cron_expression.as_str()), days, language) {
+                Some(changed) => changed,
+                None => return Applied::NotAsked,
+            }
+        }
     };
     if existing.is_some_and(|trigger| same_cron(&trigger.cron_expression, &cron)) {
         return Applied::Unchanged;

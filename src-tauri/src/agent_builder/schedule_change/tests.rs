@@ -208,7 +208,8 @@ fn a_schedule_that_cannot_be_saved_names_what_to_say_instead() {
 // ---------------------------------------------------------------------------------------
 
 /// uc03 turn 4: a daily 08:00 schedule, "ganti jamnya jadi 7.30 pagi" with a sentence about Sunday before it.
-const UC03_TURN4: &str = "Hari Minggu toko tutup, jadi Senin pagi tidak usah kirim (kemarin Minggu). Dan ganti jamnya jadi 7.30 pagi.";
+const UC03_TURN4: &str =
+    "Hari Minggu toko tutup, jadi Senin pagi tidak usah kirim (kemarin Minggu). Dan ganti jamnya jadi 7.30 pagi.";
 /// uc04 turn 5.
 const UC04_TURN5: &str =
     "Run it every 15 minutes on weekdays from 07:00 to 19:00 Jakarta time, and only on emails that arrived since the last run.";
@@ -280,6 +281,7 @@ fn a_minute_stays_in_the_schedule_a_build_reads_from_the_job() {
 #[test]
 fn every_cron_of_these_readings_is_one_the_scheduler_holds() {
     for cron in ["0 30 7 * * *", "0 */15 7-18 * * Mon-Fri", "0 0 7 * * Mon-Sat", "0 0 9 * * Mon,Thu", "0 0 */2 * * *"] {
-        crate::scheduler::next_fire_after(cron, "Asia/Jakarta", chrono::Utc::now()).unwrap_or_else(|error| panic!("{cron}: {error}"));
+        crate::scheduler::next_fire_after(cron, "Asia/Jakarta", chrono::Utc::now())
+            .unwrap_or_else(|error| panic!("{cron}: {error}"));
     }
 }

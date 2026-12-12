@@ -6,6 +6,9 @@ en:
     the agent is built and runs without it. Tell me what that check should look at and I will add it again.
   unconnected: >-
     I took out the step {steps}: no step led to it or from it, so it could never run.
+  connected: >-
+    The step {steps} had no link to the other steps, so it could never have run. I put it into the order of the
+    steps: check where it sits and tell me if it belongs elsewhere.
 id:
   left_out: >-
     Langkah cek {steps} saya lepas: saya tidak berhasil menuliskannya dalam bentuk yang bisa jalan, walau sudah dua
@@ -13,3 +16,6 @@ id:
     lalu saya pasang lagi.
   unconnected: >-
     Langkah {steps} saya hapus: tidak ada langkah yang menuju atau berasal darinya, jadi tidak akan pernah jalan.
+  connected: >-
+    Langkah {steps} tadi tidak terhubung ke langkah lain, jadi tidak akan pernah jalan. Saya pasang ke urutan langkah:
+    periksa letaknya dan beri tahu saya kalau seharusnya di tempat lain.

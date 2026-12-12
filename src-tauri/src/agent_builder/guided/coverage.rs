@@ -58,6 +58,20 @@ const TIME_WORDS: &[&str] = &[
 /// Words for a gathering a job may be about: a frequency next to one is the gathering's.
 const MEETING_WORDS: &[&str] = &["rapat", "meeting", "meetings", "standup", "sync", "call", "briefing", "sprint"];
 
+/// Words after "schedule" that make it a kind of thing the job is about ("schedule change", "schedule requests").
+const SCHEDULE_NOUN_FOLLOWERS: &[&str] = &[
+    "change",
+    "changes",
+    "conflict",
+    "conflicts",
+    "request",
+    "requests",
+    "notice",
+    "notices",
+    "confirmation",
+    "confirmations",
+];
+
 /// Words that by themselves say the agent runs on a schedule.
 const SCHEDULE_WORDS: &[&str] = &[
     "daily",
@@ -316,11 +330,20 @@ pub(super) fn schedule_in_words(description: &str) -> Option<Schedule> {
     };
     // "rapat mingguan", "weekly meeting": how often the meeting the job is about is held, not when the agent runs.
     let describes_a_meeting = |index: usize| {
-        let near = |at: Option<usize>| at.and_then(|at| words.get(at)).is_some_and(|word| MEETING_WORDS.contains(&word.as_str()));
+        let near = |at: Option<usize>| {
+            at.and_then(|at| words.get(at)).is_some_and(|word| MEETING_WORDS.contains(&word.as_str()))
+        };
         near(index.checked_sub(1)) || near(Some(index + 1))
     };
+    // "schedule change" as a kind of email is not a schedule for the agent either.
+    let names_a_kind_of_request = |index: usize| {
+        words.get(index + 1).is_some_and(|next| SCHEDULE_NOUN_FOLLOWERS.contains(&next.as_str()))
+            || index.checked_sub(1).and_then(|before| words.get(before)).is_some_and(|before| before == "perubahan")
+    };
     let has = |candidates: &[&str]| {
-        words.iter().enumerate().any(|(index, word)| candidates.contains(&word.as_str()) && !describes_a_meeting(index))
+        words.iter().enumerate().any(|(index, word)| {
+            candidates.contains(&word.as_str()) && !describes_a_meeting(index) && !names_a_kind_of_request(index)
+        })
     };
     let is_scheduled = has(SCHEDULE_WORDS)
         || follows_each(TIME_WORDS)
@@ -390,7 +413,9 @@ pub(super) fn clock_hour(text: &str) -> Option<u8> {
             continue;
         }
         let previous = index.checked_sub(1).and_then(|before| words.get(before)).map(String::as_str);
-        let after_a_clock_word = previous.is_some_and(|previous| CLOCK_WORDS.contains(&previous));
+        // "5 products at 3 competitors": the number counts what the next word names, it is not an hour.
+        let counts_something = next.is_some_and(|next| next.len() >= 4 && next.ends_with('s'));
+        let after_a_clock_word = previous.is_some_and(|previous| CLOCK_WORDS.contains(&previous)) && !counts_something;
         // "17:30" or "07.30" (split into "17", "30"), with or without "jam"/"at" before it.
         let has_minutes = next.is_some_and(|minutes| minutes.len() == 2 && minutes.parse::<u8>().is_ok_and(|m| m < 60))
             && text_has_clock_separator(text, word, next.unwrap_or_default());
@@ -630,7 +655,9 @@ mod tests {
     #[test]
     fn how_often_a_meeting_is_held_is_not_when_the_agent_runs() {
         assert_eq!(
-            schedule_in_words("Buatkan agent yang mengubah transkrip rapat jadi notulen. Contohnya rapat mingguan tim produk kami"),
+            schedule_in_words(
+                "Buatkan agent yang mengubah transkrip rapat jadi notulen. Contohnya rapat mingguan tim produk kami"
+            ),
             None
         );
         assert_eq!(schedule_in_words("Summarize our weekly meeting notes that I paste"), None);
@@ -639,6 +666,19 @@ mod tests {
             schedule_in_words("Setiap Senin kirim ringkasan rapat mingguan"),
             Some(Schedule { repeat: Repeat::Weekly, hour: 8 })
         );
+    }
+
+    /// Item 375's uc04 and uc07: "schedule change" was a kind of email, "at 3 competitors" was not 03:00.
+    #[test]
+    fn a_word_of_the_job_is_not_a_schedule_when_it_names_something_else() {
+        assert_eq!(schedule_in_words("sort emails into billing, schedule change and spam"), None);
+        assert_eq!(
+            schedule_in_words("watch the prices of 5 products at 3 competitors every morning"),
+            Some(Schedule::daily())
+        );
+        assert_eq!(clock_hour("5 products at 3 competitors"), None);
+        assert_eq!(clock_hour("every day at 3 pm"), Some(15));
+        assert_eq!(clock_hour("jalan jam 3 sore"), Some(15));
     }
 
     #[test]
