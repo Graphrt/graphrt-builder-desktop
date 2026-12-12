@@ -690,6 +690,7 @@ async fn build_core(
                 change: None,
                 samples: attached.as_ref().map(|_| dry_run::Samples { db, paths: &request.example_files }),
                 knowledge_base: request.knowledge_base.as_ref(),
+                from_the_app: false,
             };
             let mut last_document = None;
             let drafted =
@@ -1213,7 +1214,7 @@ async fn revise_in_its_mode(
         brief.prompt_note(&agent.description, false),
         kept.prompt_note(),
         recent_chat.clone(),
-        schedule_change::drafting_note(instruction, change_language),
+        schedule_change::drafting_note(instruction, change_language).filter(|_| !extras.from_the_app),
         provider_note.clone(),
     ]
     .into_iter()
@@ -1265,7 +1266,8 @@ async fn revise_in_its_mode(
                             recent_chat.clone(),
                             data_source::answer_note(answered_source),
                             provider_note.clone(),
-                            schedule_change::drafting_note(instruction, change_language),
+                            schedule_change::drafting_note(instruction, change_language)
+                                .filter(|_| !extras.from_the_app),
                             plugins.note.clone(),
                             sql_help::repair_note(
                                 instruction,
@@ -1316,6 +1318,7 @@ async fn revise_in_its_mode(
                     .filter(|saved| !saved.paths.is_empty())
                     .map(|saved| dry_run::Samples { db, paths: &saved.paths }),
                 knowledge_base: extras.knowledge_base.as_ref(),
+                from_the_app: extras.from_the_app,
             };
             let drafted =
                 draft_until_valid(builder, messages.clone(), on_progress, "Updating the steps", context).await;
@@ -1442,7 +1445,13 @@ async fn revise_in_its_mode(
     brief_changes.extend(brief::parse_changes(&draft.reply));
     // A schedule the change names is saved now; the brief and the reply follow what was saved,
     // not what the model says it did.
-    let applied_schedule = schedule_change::apply(db, agent_id, instruction, change_language);
+    // Never from a request the app writes itself: the check's fix request reads like one ("the monthly period"), and
+    // item 374's round 3 lost the person's "2nd working day" to "the 1st of every month" that way.
+    let applied_schedule = if extras.from_the_app {
+        schedule_change::Applied::NotAsked
+    } else {
+        schedule_change::apply(db, agent_id, instruction, change_language)
+    };
     match &applied_schedule {
         schedule_change::Applied::Changed { words, .. } => {
             brief_changes.retain(|change| change.key != "schedule");
@@ -1696,6 +1705,7 @@ async fn draft_keeping_last(
         samples,
         plugins,
         knowledge_base,
+        from_the_app,
     } = context;
     let is_a_change = unchanged.is_some();
     let mut reply =
@@ -1996,6 +2006,7 @@ async fn draft_keeping_last(
                     trial_repairs += 1;
                     Err(problem)
                 }
+                dry_run::Outcome::Problem(problem) if from_the_app => Err(problem),
                 dry_run::Outcome::Problem(problem) => {
                     trial_note = Some(dry_run::unresolved_sentence(&problem, reply_language));
                     Ok(summary)
@@ -2194,6 +2205,10 @@ struct DraftContext<'a> {
     plugins: Option<&'a crate::plugins::plugin_prompt::PluginPrompt>,
     /// The knowledge base of the person's knowledge files: a draft must read it (a new agent only).
     knowledge_base: Option<&'a knowledge_files::KnowledgeBaseRef>,
+    /// The change is one the app asked for (the check's fix): a draft whose trial on the example files still fails
+    /// after the repairs is not saved, as a person's change with a note would be (item 374's round 3 saved such a fix,
+    /// and the agent no longer ran).
+    from_the_app: bool,
 }
 
 /// `explanation` followed by a "Trust <host> for lookups" line for each of `hosts` it does
@@ -2516,6 +2531,16 @@ fn validate_draft_waiving(
         .collect();
     if !blocking.is_empty() {
         return Err(unapproved_steps_problem(&blocking));
+    }
+    // After the reads and the approvals (their sentences say more): a step no edge leads to never runs, and neither does any step after it: graphrt runs the rest and the run ends
+    // "succeeded" with nothing made (item 374's round 3).
+    let unreachable = flow::find_unreachable_steps(flow_yaml).map_err(|error| error.to_string())?;
+    if !unreachable.is_empty() {
+        let named = unreachable.iter().map(|id| format!("`{id}`")).collect::<Vec<_>>().join(", ");
+        return Err(format!(
+            "no edge leads to step {named} from `start`, so it never runs, and neither does any step after it (the run \
+             would end with nothing made). Add the edge from the step it needs (or from `start`) to it"
+        ));
     }
     // An approval that answers by itself when its time runs out does not ask anyone.
     let timeouts = flow::find_timeouts_that_send(flow_yaml, trust.trusted_hosts).map_err(|error| error.to_string())?;

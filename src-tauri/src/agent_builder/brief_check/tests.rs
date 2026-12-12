@@ -1469,3 +1469,31 @@ fn local_money_written_as_usd_fails_and_true_usd_amounts_pass() {
         program::check(&item, &RunEnd::Succeeded, &round31_made(&b_p2, "deck.pptx"), &none, config::config()).is_none()
     );
 }
+
+/// Item 374's round 3 (R1, R5): the economy agent's run ended "succeeded" before any step that writes, and made
+/// nothing. The run item fails, and the judge is not asked about no evidence (six calls in the round).
+#[tokio::test]
+async fn a_run_that_made_nothing_fails_and_asks_the_judge_nothing() {
+    let (db, agent_id) = database_with_agent();
+    let cheap = Arc::new(MockModel::new(vec![MockModel::text(&checklist_reply())]));
+    let config = test_config();
+    let files = example_files();
+    let on_progress = |_: BuildProgress| {};
+    let setup = Setup {
+        db: &db,
+        agent_id: &agent_id,
+        config: &config,
+        cheap: cheap.clone(),
+        meter: Meter::with_limits(75_000, 50_000),
+        on_progress: &on_progress,
+        files: &files,
+        structure_note: None,
+        with_example_files: true,
+        example_paths: &[],
+    };
+    let run = |_flow: String| async { run_with(Evidence::default()) };
+    let fix = |_request: String| async { FixOutcome::NoChange };
+    let result = check_agent(&setup, run, fix).await.unwrap().unwrap();
+    assert!(result.summary.contains("the run ended without an error but made nothing"), "{}", result.summary);
+    assert_eq!(cheap.requests().len(), 1, "the checklist only, no judge");
+}

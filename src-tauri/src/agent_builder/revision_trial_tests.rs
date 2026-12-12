@@ -262,3 +262,23 @@ async fn a_rule_that_fails_when_it_runs_is_sent_back_by_the_trial_run_and_repair
     assert!(second.contains("step `check`") && second.contains("split"), "{second}");
     assert!(!agent.flow_yaml.contains("split"), "{}", agent.flow_yaml);
 }
+
+/// Item 374's round 3 (R6): the check's fix came back with a step that fails on the example files every time, the
+/// repairs ran out, and the change was saved with a note as a person's change is: the agent no longer ran. A change the
+/// app asked for is not saved then; the agent stays as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fix_of_the_check_whose_trial_still_fails_is_not_saved() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let db = Database::open_in_memory().unwrap();
+    let Some((agent, _data, _csv, _rig)) = built_from_csv(&db, None).await else { return };
+    let broken = reply(ALL_COUNTRIES, "SELECT DF, gmv_local, n, list_transform([1], x -> x) AS one FROM per_country JOIN per_df ON per_country.DF = per_df.DF");
+    let mut replies: Vec<String> = (0..12).map(|_| broken.clone()).collect();
+    replies.push("The step still fails on the example file.".to_owned());
+    let (_mock, builder) = builder_replaying(replies);
+
+    let result = revise_from_the_app(&db, &builder, &agent.id, "Also show n twice", &|_| {}).await;
+    crate::plugins::active::publish(None);
+
+    assert!(result.is_err(), "the fix is not saved: {:?}", result.map(|revision| revision.summary));
+    assert_eq!(db.get_agent(&agent.id).unwrap().flow_yaml, agent.flow_yaml, "the agent stays as it was");
+}

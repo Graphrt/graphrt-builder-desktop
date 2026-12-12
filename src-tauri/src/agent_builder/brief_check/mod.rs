@@ -28,6 +28,7 @@ pub(crate) mod program;
 pub(crate) mod rounds;
 pub(crate) mod run;
 pub(crate) mod scope;
+pub(crate) mod sent;
 #[cfg(test)]
 mod tests;
 pub(crate) mod tools;
@@ -191,7 +192,18 @@ async fn check_document(setup: &Setup<'_>, checklist: &Checklist) -> Checked {
     let steps = evidence::cut(&flow_yaml, setup.config.evidence_chars);
     let verdicts = judged(setup, &items, "The agent's steps (workflow document)", &steps).await;
     let (verdicts, waiting) = waiting::hold(verdicts, &waiting::pending_slides(&flow_yaml, setup.files));
-    Checked { verdicts, not_checked: None, version: 0, waiting }
+    let (verdicts, known) = held_after_a_change(setup, verdicts);
+    Checked { verdicts, not_checked: None, version: 0, waiting, known }
+}
+
+/// After a chat change, the failures sent to the builder before and not fixed since are held: not sent again
+/// ([`sent`]). The check of a build sends every failure.
+fn held_after_a_change(setup: &Setup<'_>, verdicts: Vec<Verdict>) -> (Vec<Verdict>, Vec<Verdict>) {
+    if after_change::running() {
+        sent::hold_known(setup.db, setup.agent_id, verdicts)
+    } else {
+        (verdicts, Vec::new())
+    }
 }
 
 /// The verdicts of what a run made: the app's checks first, the judge for the rest.
@@ -208,8 +220,9 @@ async fn check_run(
     for item in &checklist.items {
         match program::check(item, &outcome.end, &outcome.evidence, &known, setup.config) {
             Some(verdict) => verdicts.push(verdict),
-            // An item the app cannot decide after a failed run cannot be judged either: nothing was made.
-            None if matches!(outcome.end, RunEnd::Failed { .. }) => {}
+            // An item the app cannot decide after a failed run cannot be judged either: nothing was made. The same
+            // after a run that made nothing (item 374's round 3 asked the judge six times about no evidence).
+            None if matches!(outcome.end, RunEnd::Failed { .. }) || outcome.evidence.made_nothing() => {}
             None => for_judge.push(item),
         }
     }
@@ -346,10 +359,11 @@ where
             }
             let verdicts = check_run(setup, checklist_ref, &outcome, item_scopes_ref, money_ceilings_ref).await;
             let (verdicts, waiting) = waiting::hold(verdicts, &pending);
+            let (verdicts, known) = held_after_a_change(setup, verdicts);
             if let Ok(mut output) = last_output_ref.lock() {
                 *output = Some(outcome.evidence);
             }
-            Checked { verdicts, not_checked: None, version, waiting }
+            Checked { verdicts, not_checked: None, version, waiting, known }
         }
     };
     // A round (a fix and the check after it) is estimated at what the last one cost; before one was measured, at the
@@ -388,6 +402,7 @@ where
     if let Some(version) = outcome.restore {
         setup.db.restore_agent_version(setup.agent_id, version)?;
     }
+    sent::record(setup.db, setup.agent_id, &outcome.verdicts);
     let run_note = run_note.lock().ok().and_then(|note| note.clone());
     let model_note = model_note.lock().ok().and_then(|note| note.clone());
     let summary =
@@ -395,7 +410,7 @@ where
     let latest = setup.db.get_agent(setup.agent_id)?;
     super::history::record_note(setup.db, &latest, &summary);
     progress(setup.on_progress, BuildStage::Done, &first_line(&summary));
-    let passed = outcome.stop == Stop::Passed && outcome.waiting.is_empty();
+    let passed = outcome.stop == Stop::Passed && outcome.waiting.is_empty() && outcome.known.is_empty();
     Ok(Some(BriefCheckResult { passed, summary, tools: tool_log.names() }))
 }
 
@@ -450,6 +465,18 @@ fn closing_words(
         format!("Check against your request: {passed} of {} items met.", judged.len())
     }];
     for (item, verdict) in &judged {
+        if let (None, Some(known)) = (verdict, outcome.known.iter().find(|known| known.id == item.id)) {
+            lines.push(if id {
+                format!(
+                    "✗ {} ({}; sudah dikirim ke builder sebelumnya, tidak dikirim lagi)",
+                    item.text,
+                    known.reason.trim()
+                )
+            } else {
+                format!("✗ {} ({}; sent to the builder before, not sent again)", item.text, known.reason.trim())
+            });
+            continue;
+        }
         let waits = outcome.waiting.iter().find(|waiting| waiting.id == item.id);
         lines.push(match (verdict, waits) {
             (None, Some(waits)) => format!("… {} ({})", item.text, waiting_words(&waits.slides, id)),
@@ -531,10 +558,12 @@ fn closing_words(
     lines.extend(stop);
     let spent = rupiah(meter.spent_idr());
     let limit = rupiah(meter.limit_idr() as f64);
-    lines.push(if id {
-        format!("Biaya build: sekitar {spent} (batas {limit}).")
-    } else {
-        format!("Build cost: about {spent} (limit {limit}).")
+    // The check after a chat change has its own limit: it is not the build's cost (item 374's round 3).
+    lines.push(match (id, after_change::running()) {
+        (true, true) => format!("Biaya pengecekan perubahan ini: sekitar {spent} (batas {limit})."),
+        (true, false) => format!("Biaya build: sekitar {spent} (batas {limit})."),
+        (false, true) => format!("Cost of checking this change: about {spent} (limit {limit})."),
+        (false, false) => format!("Build cost: about {spent} (limit {limit})."),
     });
     lines.join("\n")
 }

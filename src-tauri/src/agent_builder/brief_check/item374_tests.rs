@@ -238,3 +238,33 @@ fn money_without_its_currency_and_raw_ratios_fail() {
         assert!(verdict(Check::RateFormat, &made(json, None), &HashMap::new()).pass);
     }
 }
+
+// ---- Round 3 (2026-12-12) ----
+
+/// R1: the economy agent's `read_campaign_detail` had no edge into it; graphrt compiled it and the run ended
+/// "succeeded" before `write` and the deck step. The step is named; the good agent and every recorded flow of rounds
+/// 31 to 33 and item 374 have none.
+#[tokio::test]
+async fn a_step_no_edge_leads_to_is_found() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(crate::plugins::tests::report_catalog())));
+    let economy = include_str!("fixtures/item374-r3-economy-flow-final.yaml");
+    assert_eq!(
+        crate::flow::find_unreachable_steps(economy).unwrap(),
+        ["read_campaign_detail", "read_campaign_detail_personal_data_check"]
+    );
+    for (name, flow) in [
+        ("round 3 good", include_str!("fixtures/item374-r3-good-flow-final.yaml")),
+        ("round 2 economy", include_str!("fixtures/item374-r2-economy-flow-t5.yaml")),
+        ("round 2 good", include_str!("fixtures/item374-r2-good-flow-t5.yaml")),
+        ("round 1 economy", include_str!("fixtures/item374-economy-flow-t1.yaml")),
+        ("round 33 p2", include_str!("fixtures/round33-p2-flow-t1.yaml")),
+        ("round 32 p2", include_str!("fixtures/round32-p2-flow-before-fix.yaml")),
+        ("round 31 p1", include_str!("fixtures/round31-p1-flow-t1.yaml")),
+        ("round 31 p2", include_str!("fixtures/round31-p2-flow-t1.yaml")),
+    ] {
+        let found = crate::flow::find_unreachable_steps(flow);
+        assert!(found.as_ref().is_ok_and(Vec::is_empty), "{name}: {found:?}");
+    }
+    crate::plugins::active::publish_catalog(None);
+}

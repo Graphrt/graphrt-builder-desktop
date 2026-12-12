@@ -63,6 +63,13 @@ pub(crate) fn check(
         };
     }
     match &item.check {
+        // A run that ended without an error but made nothing (no text, no file): item 374's round 3 had a step no edge
+        // led to, and the run "succeeded" before the steps that write anything.
+        Check::RunOk if result.made_nothing() => Some(Verdict::failed(
+            id,
+            "the run ended without an error but made nothing (no text and no file): a step it needs never ran"
+                .to_owned(),
+        )),
         Check::RunOk => Some(Verdict::passed(id)),
         Check::EachValue { column } => each_value(id, column, result, known.files),
         Check::SlidesChanged { slides } => slides_changed(id, slides, result, known.files),

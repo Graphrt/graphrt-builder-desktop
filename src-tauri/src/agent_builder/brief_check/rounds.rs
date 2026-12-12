@@ -29,6 +29,9 @@ pub(crate) struct Checked {
     /// The items that wait for the person's answer to the app's question ([`super::waiting`]): not in `verdicts`,
     /// never sent to the builder.
     pub waiting: Vec<Waiting>,
+    /// Failures already sent to the builder by an earlier check and not fixed since ([`super::sent`]): after a chat
+    /// change they are not sent again, and the rounds do not count them.
+    pub known: Vec<Verdict>,
 }
 
 /// Why the rounds stopped.
@@ -75,6 +78,8 @@ pub(crate) struct Outcome {
     pub verdicts: Vec<Verdict>,
     /// What waits for the person's answer in the version that was kept.
     pub waiting: Vec<Waiting>,
+    /// The failures sent before and not sent again, in the version that was kept.
+    pub known: Vec<Verdict>,
     pub fixes: Vec<String>,
     /// The version to go back to: the best one checked, when the last one checked is not it.
     pub restore: Option<i64>,
@@ -115,7 +120,7 @@ pub(crate) fn fix_request(header: &str, items: &[Item], verdicts: &[Verdict]) ->
 }
 
 /// The best version checked: its score, its version, its verdicts and what waits in it.
-type Best = ((usize, usize), i64, Vec<Verdict>, Vec<Waiting>);
+type Best = ((usize, usize), i64, Vec<Verdict>, Vec<Waiting>, Vec<Verdict>);
 
 /// Runs the rounds. `fix` is given the verdicts of the version to fix.
 pub(crate) async fn run<Check, CheckFuture, Gate, GateFuture, Fix, FixFuture>(
@@ -137,6 +142,7 @@ where
         stop: Stop::Passed,
         verdicts: Vec::new(),
         waiting: Vec::new(),
+        known: Vec::new(),
         fixes: Vec::new(),
         restore: None,
         checks: 0,
@@ -146,11 +152,12 @@ where
     let mut failing_before: Option<BTreeSet<String>> = None;
     let stop_at_best = |mut outcome: Outcome, stop: Stop, best: &Option<Best>, last: i64| {
         outcome.stop = stop;
-        if let Some((_, version, verdicts, waiting)) = best {
+        if let Some((_, version, verdicts, waiting, known)) = best {
             if *version != last {
                 outcome.restore = Some(*version);
                 outcome.verdicts = verdicts.clone();
                 outcome.waiting = waiting.clone();
+                outcome.known = known.clone();
             }
         }
         outcome
@@ -176,11 +183,18 @@ where
                 return stop_at_best(outcome, Stop::Worse, &best, checked.version);
             }
         }
-        if best.as_ref().is_none_or(|(best_score, _, _, _)| checked_score <= *best_score) {
-            best = Some((checked_score, checked.version, checked.verdicts.clone(), checked.waiting.clone()));
+        if best.as_ref().is_none_or(|(best_score, _, _, _, _)| checked_score <= *best_score) {
+            best = Some((
+                checked_score,
+                checked.version,
+                checked.verdicts.clone(),
+                checked.waiting.clone(),
+                checked.known.clone(),
+            ));
         }
         outcome.verdicts = checked.verdicts;
         outcome.waiting = checked.waiting;
+        outcome.known = checked.known;
         if failing.is_empty() {
             outcome.stop = Stop::Passed;
             return outcome;
