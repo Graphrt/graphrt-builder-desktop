@@ -55,6 +55,9 @@ const TIME_WORDS: &[&str] = &[
     "sabtu",
 ];
 
+/// Words for a gathering a job may be about: a frequency next to one is the gathering's.
+const MEETING_WORDS: &[&str] = &["rapat", "meeting", "meetings", "standup", "sync", "call", "briefing", "sprint"];
+
 /// Words that by themselves say the agent runs on a schedule.
 const SCHEDULE_WORDS: &[&str] = &[
     "daily",
@@ -311,7 +314,14 @@ pub(super) fn schedule_in_words(description: &str) -> Option<Schedule> {
     let follows_each = |time_words: &[&str]| {
         words.windows(2).any(|pair| EACH_WORDS.contains(&pair[0].as_str()) && time_words.contains(&pair[1].as_str()))
     };
-    let has = |candidates: &[&str]| words.iter().any(|word| candidates.contains(&word.as_str()));
+    // "rapat mingguan", "weekly meeting": how often the meeting the job is about is held, not when the agent runs.
+    let describes_a_meeting = |index: usize| {
+        let near = |at: Option<usize>| at.and_then(|at| words.get(at)).is_some_and(|word| MEETING_WORDS.contains(&word.as_str()));
+        near(index.checked_sub(1)) || near(Some(index + 1))
+    };
+    let has = |candidates: &[&str]| {
+        words.iter().enumerate().any(|(index, word)| candidates.contains(&word.as_str()) && !describes_a_meeting(index))
+    };
     let is_scheduled = has(SCHEDULE_WORDS)
         || follows_each(TIME_WORDS)
         || has_phrase(&words, &[&["tiap", "awal", "bulan"], &["setiap", "awal", "bulan"]]);
@@ -614,6 +624,21 @@ mod tests {
         assert!(gives_a_link("Summarize the URL I paste"));
         assert!(!gives_a_link("Look up the Wikipedia page summary for Jakarta and write a two sentence summary of it"));
         assert!(!gives_a_link("Write a polite reply to a customer complaint that I paste in"));
+    }
+
+    /// Item 375's uc08: the meeting is weekly, the agent is run when the person has a transcript.
+    #[test]
+    fn how_often_a_meeting_is_held_is_not_when_the_agent_runs() {
+        assert_eq!(
+            schedule_in_words("Buatkan agent yang mengubah transkrip rapat jadi notulen. Contohnya rapat mingguan tim produk kami"),
+            None
+        );
+        assert_eq!(schedule_in_words("Summarize our weekly meeting notes that I paste"), None);
+        // The meeting does not hide a schedule that is asked for.
+        assert_eq!(
+            schedule_in_words("Setiap Senin kirim ringkasan rapat mingguan"),
+            Some(Schedule { repeat: Repeat::Weekly, hour: 8 })
+        );
     }
 
     #[test]
