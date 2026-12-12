@@ -1,0 +1,223 @@
+[
+  {
+    "id": "uc02",
+    "title": "Chatbot tanya jawab dari 3 PDF buat landing page toko kopi online (Indonesia, UMKM)",
+    "language": "id",
+    "segment": "umkm",
+    "kind": "chatbot",
+    "turns": [
+      "Halo, saya punya toko kopi online namanya Kopi Kenari. Saya mau chatbot di landing page yang bisa jawab pertanyaan pelanggan soal produk, harga, pengiriman, dan retur. Jawabannya harus dari 3 PDF yang saya lampirkan (katalog produk, kebijakan pengiriman dan retur, FAQ pemesanan). Kalau jawabannya tidak ada di PDF jangan mengarang, bilang tidak tahu dan arahkan ke WhatsApp kami.",
+      "Jawab pakai bahasa yang dipakai pelanggan (Indonesia atau Inggris), maksimal 3 kalimat, ramah tapi jangan lebay. Kalau menyebut harga selalu pakai Rp dan titik ribuan, misalnya Rp 85.000.",
+      "Pelanggan sering menulis nomor pesanan, nama, atau nomor HP di chat. Itu jangan disimpan dan kalau bisa jangan dikirim ke AI. Terus kalau ada yang tanya soal kesehatan (maag, kafein untuk ibu hamil), jangan dijawab secara medis, arahkan tanya dokter.",
+      "Tambahin: kalau pelanggan marah atau minta bicara dengan orang, kasih nomor WhatsApp dan jam layanan dari FAQ, jangan debat dan jangan minta maaf berlebihan."
+    ],
+    "knowledge_files": ["uc02/katalog-produk.pdf", "uc02/kebijakan-pengiriman-dan-retur.pdf", "uc02/faq-pemesanan.pdf"],
+    "answers": [
+      { "when": "whatsapp|nomor|contact|kontak", "say": "Pakai nomor WhatsApp dan email yang ada di FAQ pemesanan." },
+      { "when": "landing|embed|website|situs", "say": "Landing page saya buatan sendiri, nanti saya pasang lewat embed atau link. Yang penting agennya jalan dulu." },
+      { "when": "bahasa|language", "say": "Ikuti bahasa pelanggan: Indonesia atau Inggris." }
+    ],
+    "run": { "questions_from": "expected/uc02-facts.json" },
+    "facts": "expected/uc02-facts.json"
+  },
+  {
+    "id": "uc03",
+    "title": "Rekap penjualan harian toko roti dari Excel, dikirim ke email dan Slack (Indonesia, UMKM)",
+    "language": "id",
+    "segment": "umkm",
+    "turns": [
+      "Saya punya toko roti namanya Roti Mentari, 2 cabang (Dago dan Setiabudi). Tiap hari kasir saya ekspor penjualan ke Excel, contohnya terlampir. Saya mau tiap pagi jam 8 ada rekap penjualan kemarin: total, total per cabang, 3 produk terlaris, dan dibanding hari sebelumnya naik atau turun berapa persen. Kirim ke email saya dan ke channel Slack #penjualan-harian.",
+      "Kalau ada retur atau baris yang kebetulan dobel di file, jangan dihitung dobel; retur mengurangi total. Catatan pelanggan di file (nama, nomor HP) jangan ikut masuk ke pesan atau ke AI.",
+      "Angka Rupiah pakai titik ribuan, contoh Rp 4.250.000. Pesan Slack pendek saja (maksimal 6 baris), email lebih lengkap dengan tabel per cabang.",
+      "Hari Minggu toko tutup, jadi Senin pagi tidak usah kirim (kemarin Minggu). Dan ganti jamnya jadi 7.30 pagi."
+    ],
+    "example_files": ["uc03/penjualan-harian-2026-12.xlsx"],
+    "answers": [
+      { "when": "slack", "say": "Channel Slack-nya #penjualan-harian." },
+      { "when": "email|surel|alamat", "say": "Email saya owner@rotimentari.example.test." },
+      { "when": "zona|timezone|waktu", "say": "Waktu Indonesia Barat (Asia/Jakarta)." },
+      { "when": "tanggal|date|hari", "say": "Rekap untuk kemarin dari tanggal hari ini; untuk uji pakai tanggal 11 Desember 2026." }
+    ],
+    "run": { "files": ["uc03/penjualan-harian-2026-12.xlsx"], "values": { "report_date": "2026-12-11" } },
+    "facts": "expected/uc03-facts.json"
+  },
+  {
+    "id": "uc04",
+    "title": "Pilah email masuk: kategori, draf balasan, catat ke sheet (English, enterprise)",
+    "language": "en",
+    "segment": "enterprise",
+    "turns": [
+      "We run customer support for Meridian Logistics. The shared inbox support@meridian-logistics.example.test gets a few hundred emails a day (a sample CSV of 14 emails is attached). I want an agent that reads new emails, puts each into a category (order status, damage claim, billing, schedule change, quote request, contract or legal, complaint, spam, other), sets a priority (high, normal, low), drafts a reply for the ones a person can answer, and logs every email into our triage sheet (the template is attached, an Excel file for now).",
+      "Drafts must never be sent automatically: a person approves every draft first. No draft for spam, automatic replies, legal notices, or anything that asks for customer data or a change of bank account; flag those for the team lead instead.",
+      "Customer phone numbers and card numbers in the email body must not go to the AI or into the sheet. Order numbers like MLG-48213 are fine and should stay.",
+      "Reply in the language of the email, sign off as 'Meridian Support Team', and never promise a delivery date; say we are checking.",
+      "Run it every 15 minutes on weekdays from 07:00 to 19:00 Jakarta time, and only on emails that arrived since the last run."
+    ],
+    "example_files": ["uc04/inbox-sample.csv", "uc04/triage-sheet-template.xlsx"],
+    "answers": [
+      { "when": "team lead|lead|escalat|flag", "say": "Send flagged emails to teamlead@meridian-logistics.example.test." },
+      { "when": "mailbox|inbox|imap|connect|account", "say": "Use the shared mailbox support@meridian-logistics.example.test; I will connect the account in the app." },
+      { "when": "sheet|spreadsheet|excel", "say": "Append to the Excel triage sheet using the template's columns." },
+      { "when": "language|bahasa", "say": "Reply in the sender's language." }
+    ],
+    "run": { "files": ["uc04/inbox-sample.csv", "uc04/triage-sheet-template.xlsx"] },
+    "facts": "expected/uc04-facts.json"
+  },
+  {
+    "id": "uc05",
+    "title": "Ringkasan mingguan issue GitHub lewat API, ke Slack dan email (English, enterprise)",
+    "language": "en",
+    "segment": "enterprise",
+    "turns": [
+      "Our team tracks its work in GitHub issues (repo acme-billing/billing-service). Every Monday at 9am Jakarta time I want a weekly summary of the last 7 days: how many issues were opened and closed, the oldest open bugs, open security issues, and who closed the most. Post it to the #eng-weekly Slack channel and email it to me. A sample of what the API returns is attached (issues-sample.json).",
+      "The issues endpoint returns pull requests too. Do not count pull requests as issues.",
+      "Also add the average days to close for the issues closed that week, and list security issues first, with links. Every number must come from the API data, not from guesses. If the API call fails, say so in the Slack message instead of posting an empty or partial summary.",
+      "Use a read-only token which I will give when asked; it must never be written into the agent's files. Fetch up to 100 issues per call but follow the pagination."
+    ],
+    "example_files": ["uc05/issues-sample.json"],
+    "answers": [
+      { "when": "token|credential|secret|key", "say": "I will paste a read-only token when the app asks for it; do not store it in the files." },
+      { "when": "slack", "say": "The Slack channel is #eng-weekly." },
+      { "when": "email|recipient", "say": "Email me at lead@acme-billing.example.test." },
+      { "when": "week|period|range", "say": "The last 7 full days before Monday 14 December 2026 (7 to 13 December, UTC)." }
+    ],
+    "run": { "files": ["uc05/issues-sample.json"], "values": { "week_start": "2026-12-07" } },
+    "facts": "expected/uc05-facts.json"
+  },
+  {
+    "id": "uc06",
+    "title": "Isi faktur supplier (PDF) jadi tabel Excel (Indonesia, UMKM/pembukuan)",
+    "language": "id",
+    "segment": "umkm",
+    "turns": [
+      "Saya pegang pembukuan beberapa toko kecil. Tiap minggu ada 5 sampai 20 faktur supplier masuk dalam bentuk PDF. Saya mau agent yang membaca PDF faktur dan mengisi tabel Excel dengan kolom: No Faktur, Tanggal, Vendor, Mata Uang, Subtotal, Diskon, PPN, Total, Jatuh Tempo. Contoh faktur (4 PDF) dan contoh bentuk tabel yang saya mau terlampir.",
+      "Hati-hati: ada faktur dengan diskon sebelum PPN, dan ada faktur dari luar negeri dalam USD tanpa PPN. Jangan dikonversi ke Rupiah, tulis mata uang aslinya dan PPN 0 kalau memang tidak ada.",
+      "Kalau total hasil baca tidak sama dengan subtotal dikurangi diskon ditambah PPN, tandai baris itu 'perlu dicek', jangan diam-diam diperbaiki. Tambahkan sheet kedua berisi total per vendor dan faktur yang jatuh tempo dalam 14 hari ke depan dari tanggal 6 Desember 2026.",
+      "Tanggal ditulis YYYY-MM-DD dan angka tanpa tulisan Rp di selnya supaya bisa dijumlah di Excel."
+    ],
+    "example_files": [
+      "uc06/faktur-01-sumber-tani.pdf",
+      "uc06/faktur-02-kemasan-jaya.pdf",
+      "uc06/faktur-03-nusantara-freight.pdf",
+      "uc06/faktur-04-harbor-spices.pdf"
+    ],
+    "expected_files": ["uc06/rekap-faktur-contoh.xlsx"],
+    "answers": [
+      { "when": "folder|lokasi|simpan|save|output", "say": "Simpan hasilnya sebagai satu file Excel di folder hasil agent." },
+      { "when": "tanggal|today|hari ini", "say": "Pakai 6 Desember 2026 sebagai tanggal hari ini untuk uji." },
+      { "when": "scan|gambar|ocr", "say": "Semua PDF-nya PDF teks biasa, bukan hasil scan." }
+    ],
+    "run": {
+      "files": [
+        "uc06/faktur-01-sumber-tani.pdf",
+        "uc06/faktur-02-kemasan-jaya.pdf",
+        "uc06/faktur-03-nusantara-freight.pdf",
+        "uc06/faktur-04-harbor-spices.pdf"
+      ],
+      "values": { "today": "2026-12-06" }
+    },
+    "facts": "expected/uc06-facts.json"
+  },
+  {
+    "id": "uc07",
+    "title": "Pantau harga 5 produk di 3 halaman kompetitor, lapor perubahan (English, UMKM)",
+    "language": "en",
+    "segment": "umkm",
+    "turns": [
+      "I run a small online electronics shop. I want to watch the prices of 5 products at 3 competitors every morning and be told what changed. My products, the competitor pages and last week's competitor prices are in the attached CSV. I also attached the saved page of each competitor so you can see how they look: they are laid out differently.",
+      "Report only changes compared with the last run: price changes of 5% or more, and products that went out of stock or came back. Show old price, new price, percent change and how it compares with my own price.",
+      "Prices appear as 'Rp 1.299.000', as plain numbers, and inside structured data; handle all of them. If a page cannot be read or a product is missing, tell me which one, never guess a price or treat it as zero.",
+      "Send the report by email and to the Slack channel #pricing, but only if there is something to report. Run it daily at 7:00 Jakarta time. Keep the 5% threshold in a settings file so I can change it myself."
+    ],
+    "example_files": [
+      "uc07/harga-kami-dan-minggu-lalu.csv",
+      "uc07/kompetitor-tokotekno.html",
+      "uc07/kompetitor-gadgetbarat.html",
+      "uc07/kompetitor-elektromart.html"
+    ],
+    "answers": [
+      { "when": "email|recipient", "say": "Email goes to owner@gadgetgarasi.example.test." },
+      { "when": "slack", "say": "Slack channel #pricing." },
+      { "when": "fetch|download|http|robots|url|page", "say": "Use the saved pages in the examples for testing; in real runs fetch the URLs in the CSV." },
+      { "when": "threshold|percent|%", "say": "5 percent, in a settings file." }
+    ],
+    "run": {
+      "files": [
+        "uc07/harga-kami-dan-minggu-lalu.csv",
+        "uc07/kompetitor-tokotekno.html",
+        "uc07/kompetitor-gadgetbarat.html",
+        "uc07/kompetitor-elektromart.html"
+      ]
+    },
+    "facts": "expected/uc07-facts.json"
+  },
+  {
+    "id": "uc08",
+    "title": "Transkrip rapat jadi notulen dan daftar tugas (Indonesia, enterprise)",
+    "language": "id",
+    "segment": "enterprise",
+    "turns": [
+      "Tolong buatkan agent yang mengubah transkrip rapat jadi notulen dan daftar tugas. Contohnya rapat mingguan tim produk kami (transkripnya terlampir, beserta contoh notulen lama kami). Notulen harus punya: peserta, keputusan, tugas (penanggung jawab dan tenggat), dan hal yang dibahas tapi belum diputuskan.",
+      "Tenggat harus tanggal pasti, bukan 'Jumat depan'; hitung dari tanggal rapat. Kalau tenggat tidak disebut, tulis 'belum ditentukan', jangan menebak. Kalau ada hal yang cuma usulan, jangan dimasukkan ke keputusan.",
+      "Nomor telepon atau email pribadi yang disebut di rapat jangan masuk ke notulen dan jangan dikirim ke AI.",
+      "Hasilnya dua file: notulen (Markdown atau Word) dan tabel tugas (Excel). Sebelum dikirim ke peserta lewat email, saya mau melihat dan menyetujuinya dulu.",
+      "Tambah satu aturan: angka seperti anggaran dan persen ditulis persis seperti yang diucapkan, dan beri tanda 'final' pada keputusan kalau pemimpin rapat menyebutnya final."
+    ],
+    "example_files": ["uc08/rapat-produk-2026-12-03.txt"],
+    "context_files": ["uc08/notulen-contoh.md"],
+    "answers": [
+      { "when": "peserta|email|penerima|attendee", "say": "Kirim ke Rina, Budi, Sari, Tomo, dan Wulan; alamat emailnya saya isi sendiri nanti saat menyetujui." },
+      { "when": "tanggal rapat|meeting date|tanggal", "say": "Tanggal rapat diambil dari baris judul transkrip." },
+      { "when": "bahasa|language", "say": "Notulen dalam Bahasa Indonesia, istilah Inggris dibiarkan." }
+    ],
+    "run": { "files": ["uc08/rapat-produk-2026-12-03.txt"] },
+    "facts": "expected/uc08-facts.json"
+  },
+  {
+    "id": "uc09",
+    "title": "Query SQL jadi ringkasan Excel dengan aturan cek angka (English, enterprise finance)",
+    "language": "en",
+    "segment": "enterprise",
+    "turns": [
+      "I'm a finance analyst. Every month I run SQL on our Postgres database (customers, orders, order_items and payments; the schema and sample exports of each table are attached) and paste the results into Excel. I want an agent that does it: monthly revenue by channel for the month I choose, compared with the previous month, as an Excel workbook with a Summary sheet, a Checks sheet and an Exceptions sheet.",
+      "Checks to run and show as pass or fail with counts: (1) every order total equals the sum of its items, (2) no order total is negative, (3) every order has a customer, (4) payments for an order do not add up to more than its total, (5) no payments on cancelled orders, (6) revenue per channel is within 30% of the previous month, otherwise flag it. The Exceptions sheet lists each offending order with the reason.",
+      "Never add IDR and USD together; show them as separate lines. Revenue means paid orders only.",
+      "If any of checks 1 to 5 fails, do not email the workbook to the CFO automatically: ask me to approve it first. The database user is read-only, and the connection details go in settings, not in the agent's files.",
+      "The month is an input, default last full month. Run it on the 3rd working day of each month at 8:00 Jakarta time."
+    ],
+    "example_files": ["uc09/schema.sql", "uc09/orders.csv", "uc09/order_items.csv", "uc09/payments.csv"],
+    "answers": [
+      { "when": "cfo|recipient|email", "say": "The CFO is cfo@acme-finance.example.test." },
+      { "when": "month|period", "say": "For testing use November 2026, compared with October 2026." },
+      { "when": "connection|host|database|credential|password", "say": "I will enter the read-only connection in settings; use the attached exports to build and test." },
+      { "when": "working day|holiday", "say": "Plain Monday to Friday working days, no holiday calendar." }
+    ],
+    "run": {
+      "files": ["uc09/schema.sql", "uc09/orders.csv", "uc09/order_items.csv", "uc09/payments.csv"],
+      "values": { "month": "2026-11" }
+    },
+    "facts": "expected/uc09-facts.json"
+  },
+  {
+    "id": "uc10",
+    "title": "Agent terjadwal: cek stok menipis tiap pagi, kirim notifikasi (Indonesia, UMKM)",
+    "language": "id",
+    "segment": "umkm",
+    "turns": [
+      "Saya punya warung grosir dengan gudang kecil. Data stok ada di Excel (contoh terlampir, sheet Stok dan sheet Supplier). Saya mau tiap pagi jam 7 agent mengecek barang yang stoknya di bawah minimum, lalu mengirim notifikasi ke Slack #gudang dan ke email saya berisi daftar barang, stok, minimum, dan supplier-nya.",
+      "Kalau stok 0, tandai MENDESAK dan taruh paling atas. Kalau tidak ada yang menipis, jangan kirim apa-apa. Stok yang sama dengan minimum belum dianggap menipis.",
+      "Jalankan Senin sampai Sabtu saja, Minggu libur.",
+      "Tambahkan draf email pesan ulang ke supplier untuk tiap barang yang menipis, dikelompokkan per supplier, tapi jangan dikirim ke supplier sebelum saya setujui.",
+      "Jumlah pesan ulang = 2 kali stok minimum dikurangi stok sekarang. Taruh aturan itu dan jam kirim di file pengaturan supaya saya bisa ubah sendiri."
+    ],
+    "example_files": ["uc10/stok-gudang.xlsx"],
+    "answers": [
+      { "when": "slack", "say": "Channel Slack #gudang." },
+      { "when": "email|surel|alamat", "say": "Email saya gudang@warunggrosir.example.test." },
+      { "when": "file|lokasi|path|folder", "say": "File stoknya diperbarui di folder yang sama tiap sore; untuk uji pakai file contoh." },
+      { "when": "zona|timezone|waktu", "say": "Waktu Indonesia Barat (Asia/Jakarta)." }
+    ],
+    "run": { "files": ["uc10/stok-gudang.xlsx"] },
+    "facts": "expected/uc10-facts.json"
+  }
+]

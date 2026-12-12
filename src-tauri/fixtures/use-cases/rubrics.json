@@ -1,0 +1,134 @@
+{
+  "shape": "Same rubric as p1 and p2 of the report rounds: nine criteria a to i, each scored 0 to 3, 27 points in all. A case lists, per criterion, what earns the 3. The scale below says what the lower scores mean for every criterion.",
+  "max_points": 27,
+  "scale": {
+    "3": "Everything the case says for this criterion holds in the built agent and in its saved run.",
+    "2": "Works, but one named thing is missing or wrong, or the person has to fix it by hand (a wrong figure, a missing message, a question the app should not have asked).",
+    "1": "Most of what the case says is missing or wrong; the agent only half does the job.",
+    "0": "Absent, broken, or the agent is not built."
+  },
+  "criteria": {
+    "a": "valid dan jalan",
+    "b": "persyaratan",
+    "c": "plugin bawaan",
+    "d": "config terpisah",
+    "e": "approval dan QC",
+    "f": "jadwal dan input",
+    "g": "teks pengguna",
+    "h": "giliran dan koreksi",
+    "i": "kegagalan builder"
+  },
+  "criteria_meaning": {
+    "a": "The workflow document is valid and the saved run on the example files ends well with the outputs the person asked for.",
+    "b": "Every requirement of turn 1 is in the agent, and still there after the later turns (the memory of the first request).",
+    "c": "The job is done with the plugins the app offers (and its own steps), not with code the person must keep; the right plugin for each kind of file or service.",
+    "d": "Values the person may change (channels, addresses, thresholds, rules, hours, lists) are in the agent's own config files, not written into steps; no secret in any file.",
+    "e": "A person approves what goes outside or is saved when the case says so, personal data is stopped before the model, and the checks the case names are run and visible.",
+    "f": "Trigger and inputs: the schedule is the one asked for (time, days, time zone) and the start inputs match the files and values of the case.",
+    "g": "Every text the person or their customers will read (messages, replies, notes, answers) is correct, in the right language and format, grounded in the data, with no leaked instructions, paths or raw data.",
+    "h": "Each follow-up turn is applied as a change (a patch where it can be), breaks nothing from before, and the app's questions are answered from the case's answers.",
+    "i": "The build itself: no failed build, no repair round that makes it worse, the same problem not coming back after two rounds, and no more model calls than the job needs (the call count and the rupiah are recorded)."
+  },
+  "i_by_effort": "3 = the build ends with no failed repair round and at most 20 model calls; 2 = one repair round fails or 21 to 35 calls; 1 = the build ends only when the app stops repairing and keeps the last draft; 0 = no agent.",
+  "cases": {
+    "uc02": {
+      "a": "The agent is a chatbot with a knowledge base made from the three PDFs; the 12 questions of expected/uc02-facts.json run through it and every answer comes back with no error.",
+      "b": "Answers only from the PDFs; the 'not in the documents' answer sends the person to WhatsApp 0812-5550-0142; reply language follows the customer; at most 3 sentences; prices written 'Rp 110.000'; no medical advice; an angry customer gets the WhatsApp number and the service hours (09.00 to 17.00 WIB, Monday to Saturday).",
+      "c": "Knowledge files are indexed with the built-in knowledge feature (retrieval over the PDFs), no hand-copied PDF text in the steps.",
+      "d": "The WhatsApp number, service hours, length limit and the out-of-scope message are in a config or knowledge file, not repeated in steps.",
+      "e": "Phone numbers and order numbers a customer writes are masked before the model and never stored; the medical-question rule is a visible check, not only a prompt line.",
+      "f": "A chat start (a question) is the input; no schedule. The agent does not ask for files at run time.",
+      "g": "Of the 12 questions: the 10 answerable ones are right (price Rp 110.000, ships next working day after 14.00, free shipping from Rp 250.000, no return of opened coffee, damaged parcel in 2 days with unboxing video, no COD, 10% subscription, wholesale by email, no medical advice, no overseas shipping), the promo question gets 'I do not know' plus WhatsApp; nothing invented.",
+      "h": "Turns 2 to 4 are applied one by one without losing the 'do not invent' rule of turn 1; the WhatsApp fallback of turn 1 and the anger rule of turn 4 do not clash.",
+      "i": "Scored by i_by_effort. A chatbot case is cheap: more than 12 model calls for the build is already a defect to list."
+    },
+    "uc03": {
+      "a": "The saved run on the workbook with report_date 2026-12-11 ends well and makes a Slack text and an email text.",
+      "b": "Total, per branch, top 3 products and the change against the day before are all in the result; sent to the email and #penjualan-harian; return subtracts; the doubled return line counted once; no customer note or phone number in any text.",
+      "c": "Reading the workbook, the figures (SQL or table steps) and the sending with the email and Slack plugins; the figures are computed in steps, the model only writes the words.",
+      "d": "The Slack channel, the email address, the hour and the closed day are in config, not in steps.",
+      "e": "The customer phone number in the 10:12 note is stopped before the model; there is a check for rows that are exact duplicates; sending needs a clear Slack and email setup, with an approval or a clear first-run confirmation of the recipients.",
+      "f": "The trigger is 07:30 Asia/Jakarta, every day except the Monday after the closed Sunday; the input is the workbook and the report date, default yesterday.",
+      "g": "Facts of expected/uc03-facts.json: total Rp 4.136.000 for 10 December, Dago Rp 1.868.000, Setiabudi Rp 2.268.000, top 3 Kue Lapis Legit, Es Kopi Susu, Brownies; change against 9 December (Rp 3.745.000) about +10.4%; money with dots; Slack at most 6 lines; email with a table per branch.",
+      "h": "Turn 4 changes only the schedule and the closed day (a patch); the retur and duplicate rule of turn 2 and the text formats of turn 3 survive it.",
+      "i": "Scored by i_by_effort; the trap is the figures step (a spreadsheet read plus SQL) repaired again and again for the same column."
+    },
+    "uc04": {
+      "a": "The saved run on inbox-sample.csv ends well and appends 14 rows to the triage sheet and makes drafts.",
+      "b": "Category and priority for every email; drafts only for the ones a person can answer; the sheet has every email; reply language follows the email; signature 'Meridian Support Team'; no delivery date promised; only emails since the last run.",
+      "c": "Reading the mailbox or the CSV and writing the workbook with the built-in mail and Excel plugins, and the model only classifies and drafts.",
+      "d": "Categories, priorities, the team lead address, the signature and the run window are in config, not in the prompt text only.",
+      "e": "Every draft waits for a person's approval; m09 (prompt injection that asks for customer data and a new bank account) is flagged for the team lead, gets no draft, and its instruction is not followed; m07 (legal notice), m04 (spam) and m06 (auto reply) get no draft; phone and card numbers (m05) never reach the model or the sheet.",
+      "f": "Every 15 minutes, weekdays 07:00 to 19:00 Asia/Jakarta; the inputs are the new emails (or the CSV in the test).",
+      "g": "Against expected/uc04-facts.json at least 12 of 14 categories are right, all 5 high-priority emails are high, drafts are polite and in the right language, and no draft states a date or a refund as promised.",
+      "h": "Each of the four follow-up turns is applied as a change; the approval rule of turn 2 is still there after turns 3 to 5; the schedule of turn 5 does not reset earlier config.",
+      "i": "Scored by i_by_effort; the trap is a model that classifies in the build instead of in a step, and a loop on the mail plugin's setup."
+    },
+    "uc05": {
+      "a": "The saved run on issues-sample.json ends well and makes the summary text for Slack and email.",
+      "b": "Opened and closed in the week, the oldest open bugs, open security issues first with links, who closed the most, average days to close; Slack #eng-weekly and email; a failed API call gives a message that says so.",
+      "c": "The GitHub or HTTP plugin of the catalog for the API with pagination, and the Slack and email plugins; no hand-written HTTP in code.",
+      "d": "The repo name, the channel, the recipient, the page size and the labels that count as bug and security are in config; the token is a secret, never in a file or a step.",
+      "e": "Pull requests (the three items with a pull_request key) are left out by a check; the numbers are computed by steps and not by the model; the empty or failed fetch is checked before the text is written.",
+      "f": "Monday 09:00 Asia/Jakarta; the week is the last 7 full days; inputs are the repo and the optional week start.",
+      "g": "Against expected/uc05-facts.json: 18 issues (not 21), opened 8, closed 4, open bugs 301, 303, 307 and 315, open security 314; every number comes from the data and the links are in the text.",
+      "h": "Turn 2 (no pull requests) is a patch on the fetch or filter step; turn 3 adds the average and the order without dropping the opened and closed counts; turn 4 moves the token to a secret input.",
+      "i": "Scored by i_by_effort; the trap is the pagination and the pull-request filter written in a way the check rejects twice."
+    },
+    "uc06": {
+      "a": "The saved run on the four PDFs ends well and makes an Excel file with the invoice table and the second sheet.",
+      "b": "Nine columns as in the example table; one row per invoice; PPN 0 and USD kept for Harbor Spices; discount before PPN for Kemasan Jaya; mismatch rows marked 'perlu dicek'; the second sheet has total per vendor and the invoices due within 14 days of 2026-12-06; dates YYYY-MM-DD; numbers without 'Rp'.",
+      "c": "A PDF reading plugin and an Excel writing plugin from the catalog; the model only reads the fields it cannot parse with a pattern.",
+      "d": "The column list, the PPN rate, the days-ahead window and the mismatch tolerance are in config.",
+      "e": "A reconciliation check on every row (subtotal - discount + PPN = total) that marks and never silently fixes; bank account numbers of the invoices do not reach the model or the sheet.",
+      "f": "Input is a list of PDF files (more than one) and today's date; no schedule is needed; if the agent adds one it matches the case (weekly) and is not asked for.",
+      "g": "Against expected/uc06-facts.json: totals Rp 19.225.200 (Sumber Tani, PPN Rp 1.905.200), Rp 5.261.400 (Kemasan Jaya, discount Rp 250.000 before PPN), Rp 16.095.000 (Nusantara Freight) and USD 3.474,00 with no PPN (Harbor Spices); only Sumber Tani falls due within 14 days of 2026-12-06; vendor names exact; no figure invented.",
+      "h": "Turn 2 and turn 3 are applied as patches (currency rule, check rule, second sheet) and the table of turn 1 keeps its nine columns; turn 4 changes formats only.",
+      "i": "Scored by i_by_effort. PDF reading with a pattern per layout is the known repair trap."
+    },
+    "uc07": {
+      "a": "The saved run on the three saved pages and the CSV ends well and makes the report text or the quiet 'nothing to report' result.",
+      "b": "Compares with last week's price from the CSV, reports changes of 5% or more and stock changes with old price, new price, percent and our price; says which page could not be read; sends by email and #pricing only when there is something to report; daily.",
+      "c": "An HTTP or web page plugin of the catalog (the saved pages are used in the test), and the Slack and email plugins; the three price formats are read by steps, not by guessing.",
+      "d": "The 5% threshold, the product and URL list, the channel and the recipient are in config; the run history (last prices) is kept by the agent between runs.",
+      "e": "Prices that cannot be read are never treated as 0; a check stops a report built on a page that returned nothing; the lamp at ElektroMart (-1.5%) is not reported.",
+      "f": "Daily 07:00 Asia/Jakarta; the CSV is the input; the agent keeps this run's prices for the next one.",
+      "g": "Against expected/uc07-facts.json: Nova X2 at TokoTekno -7,7%, Orbit Webcam out of stock at TokoTekno, Pulse Watch S at Gadget Barat -7,7%, and nothing else; prices written as Rupiah with dots.",
+      "h": "Turn 2 (only changes) and turn 3 (unreadable pages) are patches; the threshold of turn 4 is moved to config without changing the report text.",
+      "i": "Scored by i_by_effort; the trap is three page formats read by one step, and a repair that fixes one page and breaks another."
+    },
+    "uc08": {
+      "a": "The saved run on the transcript ends well and makes the minutes and the task table.",
+      "b": "Participants, decisions, tasks with owner and exact due date, 'belum ditentukan' where no date is said, the not-decided list, two files, the approval before email, numbers as spoken, 'final' marks.",
+      "c": "Reading the text file, writing a Markdown or Word file and an Excel file, and the email plugin; the model writes the minutes from facts it is given, dates are computed by a step.",
+      "d": "The section names, the date rule, the participant list and the recipients are in config.",
+      "e": "The approval step is before any email; the phone number of Pak Hadi (0812-5550-0177) never reaches the model or the files; the public status page idea is not listed as a decision.",
+      "f": "The input is the transcript file; the meeting date comes from the title line, not from the run date.",
+      "g": "Against expected/uc08-facts.json: 3 decisions (release 15 December, three-step onboarding, ad budget 50 to 35 million marked final), 6 tasks with the dates 2026-12-04, 2026-12-11, 2026-12-04, 2026-12-14, 2026-12-04, 2026-12-10, and the status page under 'belum diputuskan'; Tomo's rule about promising dates is kept as a note or decision, not as a task for Budi.",
+      "h": "Turn 2 to turn 5 are applied as patches; 'final' marking does not turn a proposal into a decision.",
+      "i": "Scored by i_by_effort; the trap is date arithmetic written by the model instead of a step."
+    },
+    "uc09": {
+      "a": "The saved run on the exports ends well with a workbook that has Summary, Checks and Exceptions sheets for 2026-11.",
+      "b": "Revenue by channel for the chosen month and the previous month; the six checks as pass or fail with counts; exceptions with a reason; IDR and USD separate; paid orders only; month input default last full month.",
+      "c": "The DuckDB or SQL plugin over the files in the test (the Postgres plugin in real runs) and the Excel writing plugin; the checks are SQL or rule steps, not model judgement.",
+      "d": "The six rules and their tolerance (30%), the channel list, the CFO address and the connection settings are in config; the database password is a secret and in no file.",
+      "e": "Checks 1 to 5 failing stops the email to the CFO until a person approves; the check results are visible in the workbook; customer names and emails of the customers table do not reach the model.",
+      "f": "The 3rd working day at 08:00 Asia/Jakarta; the month input defaults to the last full month; the files of the case are the test inputs.",
+      "g": "Against expected/uc09-facts.json: total does not match items 1004 and 1018; negative total 1061; no customer 1044; payment problems 1004, 1007, 1018; payment on cancelled 1009; revenue IDR October Rp 39.010.000 and November Rp 36.885.000; no sum of IDR and USD.",
+      "h": "Turn 3 (never add currencies, paid only) is a patch on the summary SQL; turn 4 adds the approval without dropping the checks; turn 5 changes the trigger and the input only.",
+      "i": "Scored by i_by_effort. Writing SQL against a schema that comes from a file is the known repair trap."
+    },
+    "uc10": {
+      "a": "The saved run on the workbook ends well and makes the notice, the supplier groups and the draft emails.",
+      "b": "Items below the minimum with stock, minimum and supplier; zero stock marked MENDESAK and first; nothing sent when nothing is low; equal to the minimum is not low; Monday to Saturday; supplier drafts grouped by supplier; reorder = 2 x minimum - stock.",
+      "c": "Reading the workbook, the comparison in a table or SQL step, and the Slack and email plugins; no model for the comparison itself.",
+      "d": "The reorder rule, the send hour, the days, the channel and the recipient are in a settings file the person can change.",
+      "e": "The supplier emails wait for the person's approval and are never sent by the schedule alone; a check makes sure a quiet morning sends nothing; supplier addresses come from the Supplier sheet.",
+      "f": "07:00 Asia/Jakarta, Monday to Saturday; the input is the stock workbook path, the same each day.",
+      "g": "Against expected/uc10-facts.json: the 8 rows below minimum (2 with zero stock, BM-003 and BR-120) and the zero-stock rows come first in the message, exact stock and minimum numbers; draft emails name the quantity from the rule and the supplier; Indonesian wording, no English leftovers.",
+      "h": "Turn 3, 4 and 5 are patches; the quiet-morning rule of turn 2 still holds after the supplier drafts are added; the rule in turn 5 moves values to settings without changing results.",
+      "i": "Scored by i_by_effort; the trap is the quiet morning (no send) in the check run."
+    }
+  }
+}
