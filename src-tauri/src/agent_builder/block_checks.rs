@@ -445,17 +445,24 @@ pub(in crate::agent_builder) fn add_personal_data_checks(flow_yaml: String) -> S
                 continue;
             }
             let check_id = format!("{source}_personal_data_check");
+            // The rows of a sheet read as a table have their contact cells left out and the run goes on; the facts of
+            // a query or of blocks keep the check that stops the run (the checks of the numbers read those steps).
+            let raw_rows = nodes.iter().any(|node| {
+                node.get("id").and_then(Json::as_str) == Some(source.as_str())
+                    && node.get("type").and_then(Json::as_str) == Some(READ_STEP)
+            });
             if !nodes.iter().any(|node| node.get("id").and_then(Json::as_str) == Some(check_id.as_str())) {
                 nodes.push(json!({
                     "id": check_id,
                     "type": "text-check",
                     "text": [source, "data"],
-                    "title": "Leave out emails and phone numbers before the AI reads the rows",
-                    "forbid": [
-                        { "detect": "email", "replace": "" },
-                        { "detect": "phone", "replace": "" },
-                    ],
-                    "on_fail": "output",
+                    "title": if raw_rows { "Leave out emails and phone numbers before the AI reads the rows" } else { "Make sure no email or phone number is left" },
+                    "forbid": if raw_rows {
+                        json!([{ "detect": "email", "replace": "" }, { "detect": "phone", "replace": "" }])
+                    } else {
+                        json!([{ "detect": "email" }, { "detect": "phone" }])
+                    },
+                    "on_fail": if raw_rows { "output" } else { "error" },
                 }));
                 edges.push(json!({ "source": source, "target": check_id }));
             }
@@ -464,8 +471,10 @@ pub(in crate::agent_builder) fn add_personal_data_checks(flow_yaml: String) -> S
             }
             // The model reads the rows the check hands on (`fixed`: the same shape, no email or phone), so a contact
             // column of a sheet is left out and the run goes on (item 378, owner decision: it used to stop the run).
-            if let Some(reader) =
-                nodes.iter_mut().find(|node| node.get("id").and_then(Json::as_str) == Some(model.as_str()))
+            if let Some(reader) = nodes
+                .iter_mut()
+                .filter(|_| raw_rows)
+                .find(|node| node.get("id").and_then(Json::as_str) == Some(model.as_str()))
             {
                 read_fixed_rows(reader, &source, &check_id);
             }
@@ -561,21 +570,15 @@ mod tests {
         assert!(edges.contains(&("sum".into(), "sum_personal_data_check".into())), "{edges:?}");
         assert!(edges.contains(&("sum_personal_data_check".into(), "write".into())), "{edges:?}");
         assert!(!edges.contains(&("sum".into(), "write".into())), "{edges:?}");
-        // The check leaves the personal data out and goes on; the model reads what it hands on.
+        // The facts of blocks keep the check that stops the run, read as before.
         let check = document["graph"]["nodes"]
             .as_array()
             .unwrap()
             .iter()
             .find(|n| n["id"] == "sum_personal_data_check")
             .unwrap();
-        assert_eq!(check["on_fail"], "output", "{check}");
-        assert_eq!(check["forbid"][0]["replace"], "", "{check}");
-        assert!(mended.contains("{{#sum_personal_data_check.fixed.names#}}"), "{mended}");
-        assert!(!mended.contains("{{#sum.data."), "{mended}");
-        assert!(
-            mended.contains("- sum_personal_data_check\n") || mended.contains("sum_personal_data_check\n"),
-            "{mended}"
-        );
+        assert_eq!(check["on_fail"], "error", "{check}");
+        assert!(mended.contains("{{#sum.data.names#}}"), "{mended}");
         // Nothing to add twice, and a step with no direct edge is left to the draft check.
         assert_eq!(add_personal_data_checks(mended.clone()), mended);
         let unwired = draft(NEW_READ, READING_MODEL);

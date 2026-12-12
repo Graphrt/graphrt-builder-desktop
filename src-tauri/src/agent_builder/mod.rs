@@ -1859,7 +1859,9 @@ async fn draft_keeping_last(
             None => flow_yaml,
         };
         // Numbers, addresses and rules the person may change are rows of a table of the project folder, not part of a step.
-        let flow_yaml = match settings_table::move_to_table(&flow_yaml, job) {
+        // (only when the catalog has the step that reads the file: a document with a step graphrt does not know is refused)
+        let can_read_table = crate::plugins::catalog_config_schema("duckdb.query").is_some();
+        let flow_yaml = match settings_table::move_to_table(&flow_yaml, job).filter(|_| can_read_table) {
             Some(moved) => {
                 log::info!("{} setting(s) moved to {}", moved.settings.len(), settings_table::PATH);
                 settings_csv = Some(settings_table::merged(settings_csv.as_deref(), &moved.csv).into_boxed_str());

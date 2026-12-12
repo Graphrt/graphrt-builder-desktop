@@ -781,7 +781,7 @@ graph:
     let db = Arc::new(Database::open_in_memory().unwrap());
     let credentials = Arc::new(CredentialStore::in_memory());
     credentials.set_api_key(crate::credentials::ModelProvider::Openai, "sk-test").unwrap();
-    let model = Arc::new(MockModel::new(Vec::new()));
+    let model = Arc::new(MockModel::new(vec![MockModel::text("done")]));
     let files = tempfile::tempdir().unwrap();
     let runs = RunManager::new(db.clone(), credentials, Arc::new(Quiet))
         .with_model_registry_source(Arc::new(Scripted(model.clone())))
@@ -798,10 +798,10 @@ graph:
     let inputs = serde_json::json!({ "contacts": workbook.display().to_string() });
     let (_, outcome) = run_report(&db, &runs, &rig.service, &agent, inputs, folder.path(), out.path()).await.unwrap();
     eprintln!("CONTACTS-RUN {} {:?}", outcome.status, outcome.error);
-    assert_eq!(outcome.status, "failed", "{:?}", outcome.error);
-    let error = outcome.error.unwrap_or_default();
-    assert!(error.contains("email") && error.contains("phone"), "{error}");
-    assert!(!error.contains("budi@example.test") && !error.contains("5550"), "never the values: {error}");
-    assert!(model.requests().is_empty(), "the model was not called");
+    // Item 378 (owner decision): the contact cells are left out of the rows and the run goes on.
+    assert_eq!(outcome.status, "succeeded", "{:?}", outcome.error);
+    let sent = format!("{:?}", model.requests());
+    assert!(!sent.contains("budi@example.test") && !sent.contains("5550"), "no contact reaches the model: {sent}");
+    assert!(sent.contains("Budi"), "the rest of the row does: {sent}");
     crate::plugins::active::publish(None);
 }
