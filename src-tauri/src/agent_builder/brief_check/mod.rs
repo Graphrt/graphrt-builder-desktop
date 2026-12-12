@@ -557,11 +557,25 @@ fn closing_words(
             Some("I need your answer to the question in the chat before I fix the rest.".to_owned())
         }
     };
-    lines.extend(stop);
-    // A build mode that allows one fix after a chat change (owner decision, item 374): what is left is the person's.
-    if after_change::max_rounds().is_some() && outcome.stop != Stop::Passed {
+    // A build mode that limits the fixes after a chat change (owner decision, item 374): what is left is the
+    // person's, told item by item above; a check that may not fix says so instead of "I tried 0 fix(es)".
+    let limited = after_change::max_rounds().is_some() && outcome.stop != Stop::Passed;
+    if !(limited && outcome.stop == Stop::OutOfRepairs) {
+        lines.extend(stop);
+    }
+    if limited {
         let left = outcome.verdicts.iter().filter(|verdict| !verdict.pass).count() + outcome.known.len();
-        if left > 0 {
+        if left > 0 && after_change::max_rounds() == Some(0) {
+            lines.push(if id {
+                "Saya hanya memeriksa hasil perubahan ini dan tidak memperbaikinya sendiri. Yang belum benar ada di \
+                 daftar bertanda ✗ di atas, satu per butir. Tulis di chat mana yang perlu saya perbaiki."
+                    .to_owned()
+            } else {
+                "I only checked the result of this change and fixed nothing myself. What is not right is marked ✗ \
+                 above, one item each. Tell me in the chat which of them to fix."
+                    .to_owned()
+            });
+        } else if left > 0 {
             lines.push(if id {
                 "Saya hanya mencoba satu kali memperbaiki hasil perubahan ini. Yang masih belum benar ada di daftar \
                  bertanda ✗ di atas, dan untuk itu tidak ada lagi yang saya ubah. Tulis di chat mana yang perlu saya \

@@ -116,6 +116,25 @@ pub async fn check_after_change(
     flow_before: &str,
     on_progress: &(dyn Fn(BuildProgress) + Send + Sync),
 ) -> AppResult<Option<BriefCheckResult>> {
+    // Owner decision (item 374, after round 3): in the good mode the check only checks and tells what is not right.
+    let mode = crate::agent_builder::build_modes::saved_mode(db, agent_id);
+    let limits = crate::agent_builder::build_modes::change_check_limits(
+        crate::agent_builder::build_modes::config(),
+        mode.as_deref(),
+    );
+    check_after_change_within(db, credentials, agent_id, instruction, flow_before, limits, on_progress).await
+}
+
+/// [`check_after_change`] within `limits`.
+async fn check_after_change_within(
+    db: &Database,
+    credentials: &CredentialStore,
+    agent_id: &str,
+    instruction: &str,
+    flow_before: &str,
+    limits: Limits,
+    on_progress: &(dyn Fn(BuildProgress) + Send + Sync),
+) -> AppResult<Option<BriefCheckResult>> {
     let agent = db.get_agent(agent_id)?;
     if !steps_changed(flow_before, &agent.flow_yaml) {
         return Ok(None);
@@ -131,12 +150,6 @@ pub async fn check_after_change(
     // The limits of a build, for this change alone.
     let meter = Meter::for_build(!paths.is_empty());
     let check = super::check_new_agent(db, credentials, agent_id, &paths, on_progress);
-    // Owner decision (item 374, round 3): in the good mode one fix with one repair round, what is left told in the chat.
-    let mode = crate::agent_builder::build_modes::saved_mode(db, agent_id);
-    let limits = crate::agent_builder::build_modes::change_check_limits(
-        crate::agent_builder::build_modes::config(),
-        mode.as_deref(),
-    );
     build_spend::metered(meter, as_limited_check_after_change(answered, limits, check)).await
 }
 
@@ -242,7 +255,12 @@ mod tests {
         assert_eq!(server.requests_to("/chat/completions").len(), 3, "one more call: the judge");
     }
     /// What a check after a change sent to a fake router: the builder's calls, the note, and whether the agent changed.
-    async fn checked_after_a_change(mode: &str, fix_reply: fn(usize) -> String) -> (usize, usize, String, bool) {
+    /// `limits`: those of a mode other than the agent's (`None`: its mode's, `build_modes.yaml`).
+    async fn checked_after_a_change(
+        mode: &str,
+        limits: Option<Limits>,
+        fix_reply: fn(usize) -> String,
+    ) -> (usize, usize, String, bool) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
 
@@ -289,10 +307,14 @@ mod tests {
         let checklist = serde_json::json!({"items": [{"id": "c1", "text": "The tables hold this month's figures", "required": true, "check": {"kind": "judge"}}]});
         db.set_agent_setting(&agent.id, super::super::checklist::SETTING_KEY, &checklist).unwrap();
         let before = SIMPLE.replace("title: Answer the question", "title: Answer");
-        let result = check_after_change(&db, &store, &agent.id, "Answer in English", &before, &|_| {})
-            .await
-            .unwrap()
-            .expect("checked");
+        let result = match limits {
+            None => check_after_change(&db, &store, &agent.id, "Answer in English", &before, &|_| {}).await,
+            Some(limits) => {
+                check_after_change_within(&db, &store, &agent.id, "Answer in English", &before, limits, &|_| {}).await
+            }
+        }
+        .unwrap()
+        .expect("checked");
         let unchanged = db.get_agent(&agent.id).unwrap().flow_yaml == SIMPLE;
         (builder_calls.load(Ordering::SeqCst), explanations.load(Ordering::SeqCst), result.summary, unchanged)
     }
@@ -311,43 +333,59 @@ mod tests {
         "I changed the result.\n```yaml\nreplace_steps:\n- id: end\n  type: end\n  outputs:\n  - { variable: result, value_selector: [no_such_step, text], value_type: string }\n```\n".to_owned()
     }
 
-    /// Owner decision (item 374, round 3): after a chat change of an agent built in the good mode, the check asks for
-    /// one fix; the items it does not fix are told to the person, in plain words. The economy mode keeps its limit
-    /// (two fixes). Round 3's good checks cost Rp 15,597 and Rp 14,015.
+    /// Owner decision (item 374, after round 3): after a chat change of an agent built in the good mode, the check
+    /// only checks: it asks the builder for no fix, the agent stays as the person's change left it, and what is not
+    /// right is told item by item. Round 3's judge reason; its good checks cost Rp 15,597 and Rp 14,015, almost all of
+    /// it the fix.
     #[tokio::test]
-    async fn the_good_mode_tries_one_fix_after_a_change_and_tells_what_is_left() {
-        let (calls, _, summary, unchanged) = checked_after_a_change("good", a_fix_that_changes_little).await;
-        assert_eq!(calls, 1, "one fix: {summary}");
-        assert!(!unchanged, "the fix that validates is kept");
-        assert!(summary.contains("✗ The tables hold this month's figures"), "{summary}");
-        assert!(summary.contains("I tried to fix the result of this change once"), "{summary}");
-        assert!(summary.contains("Cost of checking this change"), "{summary}");
-
-        // The economy mode keeps the check's own limits (two fixes, the repairs of any change); here its rounds stop
-        // because the same item fails after the fix, and no "once" note is added.
+    async fn the_good_mode_only_checks_after_a_change_and_tells_what_is_not_right() {
         let modes = crate::agent_builder::build_modes::config();
-        assert_eq!(crate::agent_builder::build_modes::change_check_limits(modes, Some("economy")), Limits::default());
         assert_eq!(
             crate::agent_builder::build_modes::change_check_limits(modes, Some("good")),
-            Limits { rounds: Some(1), repairs: Some(1) }
+            Limits { rounds: Some(0), repairs: None }
         );
-        let (_, _, summary, _) = checked_after_a_change("economy", a_fix_that_changes_little).await;
-        assert!(!summary.contains("I tried to fix the result of this change once"), "{summary}");
+        let (calls, explained, summary, unchanged) =
+            checked_after_a_change("good", None, a_fix_that_changes_little).await;
+        assert_eq!(calls, 0, "no fix is asked for: {summary}");
+        assert_eq!(explained, 0);
+        assert!(unchanged, "the agent stays as the change left it");
+        assert!(summary.contains("✗ The tables hold this month's figures"), "{summary}");
+        assert!(summary.contains("I only checked the result of this change and fixed nothing myself"), "{summary}");
+        assert!(!summary.contains("I tried 0 fix"), "{summary}");
+        assert!(summary.contains("Cost of checking this change"), "{summary}");
     }
 
-    /// The fix of the good mode gets one repair round; a fix that still does not validate is not saved, is not
-    /// explained by a model, and what is wrong is told. The economy mode repairs as any change.
+    /// The economy mode keeps the check's own limits: it asks for a fix, keeps one that validates, and adds no note.
     #[tokio::test]
-    async fn a_fix_of_the_good_mode_that_does_not_validate_after_one_repair_is_not_saved() {
-        let (calls, explained, summary, unchanged) = checked_after_a_change("good", a_fix_that_never_validates).await;
+    async fn the_economy_mode_still_fixes_after_a_change() {
+        let modes = crate::agent_builder::build_modes::config();
+        assert_eq!(crate::agent_builder::build_modes::change_check_limits(modes, Some("economy")), Limits::default());
+        let (calls, _, summary, unchanged) = checked_after_a_change("economy", None, a_fix_that_changes_little).await;
+        assert!(calls >= 1, "{summary}");
+        assert!(!unchanged, "the fix that validates is kept");
+        assert!(!summary.contains("I only checked"), "{summary}");
+        assert!(!summary.contains("I tried to fix the result of this change once"), "{summary}");
+
+        let (calls, _, _, unchanged) = checked_after_a_change("economy", None, a_fix_that_never_validates).await;
+        assert!(calls > 2, "the economy mode repairs as before: {calls}");
+        assert!(unchanged);
+    }
+
+    /// A mode that allows one fix with one repair round (the setting #509 gave the good mode): a fix that still does
+    /// not validate is not saved, is not explained by a model, and what is left is told.
+    #[tokio::test]
+    async fn one_fix_with_one_repair_is_not_saved_when_it_does_not_validate() {
+        let once = Some(Limits { rounds: Some(1), repairs: Some(1) });
+        let (calls, explained, summary, unchanged) =
+            checked_after_a_change("good", once, a_fix_that_never_validates).await;
         assert_eq!(calls, 2, "the fix and one repair: {summary}");
         assert_eq!(explained, 0, "no model explains a fix the app asked for");
         assert!(unchanged, "the agent stays as it was");
         assert!(summary.contains("✗ The tables hold this month's figures"), "{summary}");
         assert!(summary.contains("I tried to fix the result of this change once"), "{summary}");
 
-        let (calls, _, _, unchanged) = checked_after_a_change("economy", a_fix_that_never_validates).await;
-        assert!(calls > 2, "the economy mode repairs as before: {calls}");
-        assert!(unchanged);
+        let (calls, _, summary, unchanged) = checked_after_a_change("good", once, a_fix_that_changes_little).await;
+        assert_eq!(calls, 1, "one fix: {summary}");
+        assert!(!unchanged, "the fix that validates is kept");
     }
 }
