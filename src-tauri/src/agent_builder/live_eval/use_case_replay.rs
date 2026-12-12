@@ -219,6 +219,72 @@ async fn the_check_replays_the_agents_of_the_use_case_round() {
             ),
             ..case("uc10", "", include_str!("../brief_check/fixtures/item375-uc10-checklist-reply.json"), &[], &[])
         },
+        // Item 378's rerun 4 (round of 2026-12-12): the agents as the round left them, then as the app's own mends leave
+        // them now. The saved run of uc03 and uc10 stopped on `pii_detected` (the model read the sheet's rows next to the
+        // check that leaves contacts out), uc07 could not be tried (`crosses scopes`) and read a settings file nobody made.
+        case(
+            "uc03 (rerun 4 as built)",
+            include_str!("../brief_check/fixtures/item378-rerun4-uc03-flow.yaml"),
+            include_str!("../brief_check/fixtures/item375-uc03-checklist-reply.json"),
+            &[],
+            &[],
+        ),
+        Case {
+            name: "uc03 (rerun 4 mended)",
+            flow: Box::leak(
+                crate::agent_builder::block_checks::add_personal_data_checks(
+                    include_str!("../brief_check/fixtures/item378-rerun4-uc03-flow.yaml").to_owned(),
+                )
+                .into_boxed_str(),
+            ),
+            ..case(
+                "uc03",
+                "",
+                include_str!("../brief_check/fixtures/item375-uc03-checklist-reply.json"),
+                &[],
+                &["pii_detected"],
+            )
+        },
+        case(
+            "uc07 (rerun 4 as built)",
+            include_str!("../brief_check/fixtures/item378-rerun4-uc07-flow.yaml"),
+            include_str!("../brief_check/fixtures/item375-uc07-checklist-reply.json"),
+            &[],
+            &[],
+        ),
+        Case {
+            name: "uc07 (rerun 4 mended)",
+            ..case(
+                "uc07",
+                include_str!("../brief_check/fixtures/item378-rerun4-uc07-flow.yaml"),
+                include_str!("../brief_check/fixtures/item375-uc07-checklist-reply.json"),
+                &[],
+                &["crosses scopes", "not_found", "could not be tried"],
+            )
+        },
+        case(
+            "uc10 (rerun 4 as built)",
+            include_str!("../brief_check/fixtures/item378-rerun4-uc10-flow.yaml"),
+            include_str!("../brief_check/fixtures/item375-uc10-checklist-reply.json"),
+            &[],
+            &[],
+        ),
+        Case {
+            name: "uc10 (rerun 4 mended)",
+            flow: Box::leak(
+                crate::agent_builder::block_checks::add_personal_data_checks(
+                    include_str!("../brief_check/fixtures/item378-rerun4-uc10-flow.yaml").to_owned(),
+                )
+                .into_boxed_str(),
+            ),
+            ..case(
+                "uc10",
+                "",
+                include_str!("../brief_check/fixtures/item375-uc10-checklist-reply.json"),
+                &[],
+                &["pii_detected", "not_found", "could not be tried"],
+            )
+        },
         case(
             "uc10",
             include_str!("../brief_check/fixtures/item375-uc10-flow.yaml"),

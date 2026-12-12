@@ -1,0 +1,152 @@
+version: "1"
+name: chatbot-kopi-kenari
+description: >-
+  Menjawab pertanyaan pelanggan Kopi Kenari berdasarkan dokumen katalog,
+  pengiriman, retur, dan FAQ.
+conversation:
+- name: notes
+  type: string
+  value: ""
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: message
+      type: paragraph
+      required: true
+      label: Pesan pelanggan
+  - id: sort_message
+    type: question-classifier
+    title: Klasifikasikan pesan
+    model:
+      provider: graphrt
+      name: gemini-3.5-flash-lite
+    query_variable_selector:
+    - start
+    - message
+    classes:
+    - id: question
+      name: Pertanyaan seputar produk
+      harga: null
+      pengiriman: null
+      atau retur: null
+    - id: handoff
+      name: Meminta berbicara dengan orang atau marah
+  - id: search_knowledge
+    type: knowledge-retrieval
+    title: Cari di dokumen Kopi Kenari
+    query_variable_selector:
+    - start
+    - message
+    dataset_ids:
+    - kb_13f7629d62094efbb2836069f746d42d
+    multiple_retrieval_config:
+      top_k: 4
+  - id: write_answer
+    type: llm
+    title: Tulis jawaban
+    model:
+      provider: graphrt
+      name: gemini-3.5-flash-lite
+      completion_params:
+        temperature: 0.2
+    context:
+      enabled: true
+      variable_selector:
+      - search_knowledge
+      - result
+    prompt_template:
+    - role: system
+      text: |
+        Anda adalah asisten chatbot resmi untuk toko kopi online Kopi Kenari.
+        Tugas Anda menjawab pertanyaan pelanggan seputar produk, harga, pengiriman, dan retur berdasarkan konteks dokumen berikut:
+        {{#context#}}
+
+        Aturan penting:
+        1. Jawab HANYA berdasarkan informasi yang ada di dalam konteks dokumen di atas.
+        2. Jangan pernah mengarang informasi baru atau menambahkan asumsi.
+        3. Jika jawaban tidak tercantum di dokumen atau Anda tidak yakin, katakan secara jujur dan sopan bahwa Anda belum mengetahui informasinya, lalu arahkan pelanggan untuk menghubungi WhatsApp atau email kami yang ada di FAQ pemesanan.
+        4. Gunakan bahasa yang sama dengan pesan pelanggan (Bahasa Indonesia atau Inggris), maksimal 3 kalimat, ramah tapi jangan lebay.
+        5. Jika menyebut harga, selalu gunakan format Rp dan titik ribuan, misalnya Rp 85.000.
+        6. Write your reply in the same language as the customer's message: English if they write English, Indonesian if they write Indonesian, and so on.
+    - role: user
+      text: "{{#start.message#}}"
+  - id: send_answer
+    type: answer
+    title: Kirim jawaban
+    answer: "{{#write_answer.text#}}"
+  - id: answer_done
+    type: end
+    outputs: []
+  - id: write_handoff
+    type: llm
+    title: Tulis pesan pengalihan
+    model:
+      provider: graphrt
+      name: gemini-3.5-flash-lite
+      completion_params:
+        temperature: 0.2
+    context:
+      enabled: true
+      variable_selector:
+      - search_knowledge
+      - result
+    prompt_template:
+    - role: system
+      text: |
+        Jika pelanggan marah atau ingin berbicara dengan orang, berikan nomor WhatsApp dan jam layanan kami dari FAQ pemesanan. Jangan berdebat dan jangan meminta maaf secara berlebihan. Berbicaralah dengan tenang dan profesional berdasarkan informasi dokumen berikut jika relevan:
+        {{#context#}}
+        Write your reply in the same language as the customer's message: English if they write English, Indonesian if they write Indonesian, and so on.
+    - role: user
+      text: "{{#start.message#}}"
+  - id: send_handoff
+    type: answer
+    title: Kirim pesan pengalihan
+    answer: "{{#write_handoff.text#}}"
+  - id: mark_handoff
+    type: template-transform
+    title: Tandai handoff
+    template: "true"
+    variables: []
+  - id: handoff_reason
+    type: template-transform
+    title: Alasan handoff
+    template: asked_for_person
+    variables: []
+  - id: handoff_done
+    type: end
+    outputs:
+    - variable: handoff
+      value_selector:
+      - mark_handoff
+      - output
+    - variable: handoff_reason
+      value_selector:
+      - handoff_reason
+      - output
+  edges:
+  - source: start
+    target: sort_message
+  - source: sort_message
+    target: search_knowledge
+    handle: question
+  - source: search_knowledge
+    target: write_answer
+  - source: write_answer
+    target: send_answer
+  - source: send_answer
+    target: answer_done
+  - source: sort_message
+    target: search_knowledge
+    handle: handoff
+  - source: search_knowledge
+    target: write_handoff
+  - source: write_handoff
+    target: send_handoff
+  - source: send_handoff
+    target: mark_handoff
+  - source: mark_handoff
+    target: handoff_reason
+  - source: handoff_reason
+    target: handoff_done

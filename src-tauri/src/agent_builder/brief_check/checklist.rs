@@ -195,6 +195,16 @@ pub(crate) fn is_app_id(id: &str) -> bool {
 }
 
 impl Checklist {
+    /// The checklist with `extra` items after its own (an item whose id the list has is left out).
+    pub(crate) fn with_items(mut self, extra: Vec<Item>) -> Self {
+        for item in extra {
+            if !self.items.iter().any(|own| own.id == item.id) {
+                self.items.push(item);
+            }
+        }
+        self
+    }
+
     /// The checklist with the app's own items first (`app_items` of `brief_check.yaml`), those whose `when` fits.
     pub(crate) fn with_app_items(
         mut self,

@@ -846,8 +846,15 @@ pub(super) fn facts_without_pii_check(flow_yaml: &str) -> Option<String> {
     for source in duckdb_steps(nodes).chain(block_steps(nodes)) {
         let Some(id) = source.get("id").and_then(Json::as_str) else { continue };
         let reads_blocks = matches!(source.get("type").and_then(Json::as_str), Some(BLOCKS_STEP | "excel-csv.read"));
+        // The check that leaves the contacts of a sheet's rows out covers a model that reads what it hands on, not one
+        // that reads the rows themselves (item 378's rerun 4).
+        let covering: Vec<Json> = if source.get("type").and_then(Json::as_str) == Some("excel-csv.read") {
+            nodes.iter().filter(|node| !super::block_checks::leaves_contacts_out(node)).cloned().collect()
+        } else {
+            nodes.clone()
+        };
         for reader in nodes.iter().filter(|node| is_model(node)) {
-            let Some(path) = read_paths(reader, id).into_iter().find(|path| !pii_checked(nodes, path)) else {
+            let Some(path) = read_paths(reader, id).into_iter().find(|path| !pii_checked(&covering, path)) else {
                 continue;
             };
             let reader_id = reader.get("id").and_then(Json::as_str).unwrap_or("?");
