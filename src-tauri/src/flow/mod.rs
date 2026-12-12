@@ -384,6 +384,23 @@ pub fn find_unknown_tools(flow_yaml: &str, agents: &[KnownAgent]) -> AppResult<O
     Ok(known_tools::unknown_tools_problem(&graph, agents))
 }
 
+/// The steps no edge leads to from the entry of their scope (graphrt's "is not reachable" warning), by id, in node
+/// order. graphrt compiles such a document and the run ends "succeeded" without them and every step after them: item
+/// 374's round 3 left `read_campaign_detail` with no edge into it, so `write` and the deck step never ran and the saved
+/// run made nothing in one second.
+///
+/// # Errors
+/// Same as [`compile_flow`]: the document is compiled first.
+pub fn find_unreachable_steps(flow_yaml: &str) -> AppResult<Vec<String>> {
+    let graph = compile_draft(flow_yaml)?;
+    Ok(graph
+        .warnings()
+        .iter()
+        .filter(|warning| warning.contains("is not reachable from the entry"))
+        .filter_map(|warning| warning.split('`').nth(1).map(str::to_owned))
+        .collect())
+}
+
 /// Steps that read the output of a top-level step that never runs before them (the
 /// value would be empty at run time), see [`references`].
 ///

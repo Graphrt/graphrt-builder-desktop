@@ -289,3 +289,42 @@ async fn a_chat_change_is_offered_a_patch_from_its_first_request() {
     let system = format!("{:?}", first.messages.first().unwrap());
     assert!(!system.contains("# Reply format"), "{system}");
 }
+
+/// Item 374's round 3 (R3): the check after turn 3 sent its fix request ("... the monthly period ...") through the
+/// change, the change read it as a schedule and saved "the 1st of every month at 08:00" over the person's 2nd working
+/// day. A request the app writes never touches the schedule; the same words typed by the person still do.
+#[tokio::test]
+async fn a_fix_request_of_the_check_leaves_the_persons_schedule_alone() {
+    use crate::storage::models::{MissedRunPolicy, NewTrigger};
+    let fix_request = include_str!("brief_check/fixtures/item374-r3-economy-fix-request.txt");
+    assert!(
+        schedule_change::requested(fix_request, language::Language::English).is_some(),
+        "the request reads like a schedule"
+    );
+    let db = Database::open_in_memory().unwrap();
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Cafe offers".into(),
+            kind: AgentKind::Task,
+            description: "Send cafes an offer on WhatsApp after I approve each message.".into(),
+            flow_yaml: APPROVAL_LOOP.into(),
+        })
+        .unwrap();
+    db.create_trigger(
+        NewTrigger {
+            agent_id: agent.id.clone(),
+            cron_expression: "0 0 8 W#2 * *".into(),
+            timezone: "Asia/Jakarta".into(),
+            missed_run_policy: MissedRunPolicy::Skip,
+            inputs: serde_json::json!({}),
+        },
+        None,
+    )
+    .unwrap();
+    let changed = APPROVAL_LOOP.replace("No more than 60 words.", "No more than 50 words.");
+    assert_ne!(changed, APPROVAL_LOOP, "the fixture's prompt changed; update this test");
+    let (_, builder) = builder_replaying(vec![fenced(&changed)]);
+    revise_from_the_app(&db, &builder, &agent.id, fix_request, &|_| {}).await.unwrap();
+    let saved = db.list_triggers(Some(&agent.id)).unwrap();
+    assert_eq!(saved[0].cron_expression, "0 0 8 W#2 * *");
+}

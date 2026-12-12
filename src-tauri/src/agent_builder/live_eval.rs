@@ -661,6 +661,7 @@ async fn full_document_build(db: &Database, builder: &BuilderModel, request: Bui
         change: None,
         samples: None,
         knowledge_base: None,
+        from_the_app: false,
     };
     let draft = draft_until_valid(builder, messages, &|_| {}, "Drafting the steps", context).await?;
     db.create_agent(NewAgent {

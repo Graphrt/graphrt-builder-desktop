@@ -79,6 +79,11 @@ impl Evidence {
         evidence
     }
 
+    /// Whether the run made no text and no file at all.
+    pub(crate) fn made_nothing(&self) -> bool {
+        self.texts.iter().all(|piece| piece.text.trim().is_empty()) && self.decks.is_empty() && self.files.is_empty()
+    }
+
     /// Every paragraph the run made, with where it is (`slide 3 of report.pptx`, `result of step write`).
     pub(crate) fn paragraphs(&self) -> Vec<(String, String)> {
         let mut found = Vec::new();

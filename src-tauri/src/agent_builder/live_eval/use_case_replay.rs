@@ -47,6 +47,7 @@ fn case(
         max_fixes: 2,
         after: None,
         answered_before: false,
+        before: None,
     }
 }
 

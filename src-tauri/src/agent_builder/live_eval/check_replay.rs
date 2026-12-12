@@ -174,6 +174,9 @@ pub(super) struct Case {
     pub(super) after: Option<&'static str>,
     /// An earlier change answered the campaign question (kept with the agent).
     pub(super) answered_before: bool,
+    /// The agent before the change, checked first as a build is: what that check sends is known to the check after the
+    /// change ([`brief_check::sent`]).
+    pub(super) before: Option<&'static str>,
 }
 
 /// Builds the agent of `case` as the build would have left it (its example file structure and rates file), runs the
@@ -191,7 +194,7 @@ pub(super) async fn replay_with(case: &Case, paths: Vec<String>) -> (BriefCheckR
             name: case.name.into(),
             kind: AgentKind::Task,
             description: case.request.into(),
-            flow_yaml: case.flow.into(),
+            flow_yaml: case.before.unwrap_or(case.flow).into(),
         })
         .unwrap();
     let attached = file_structure::attached_files_note(&paths).await.unwrap().unwrap();
@@ -202,7 +205,7 @@ pub(super) async fn replay_with(case: &Case, paths: Vec<String>) -> (BriefCheckR
     }
     let language = language::detect(case.request);
     let config = brief_check::config::config();
-    let judge_answers: Vec<_> = (0..6).map(|_| MockModel::text(r#"{"results": []}"#)).collect();
+    let judge_answers: Vec<_> = (0..12).map(|_| MockModel::text(r#"{"results": []}"#)).collect();
     let cheap =
         Arc::new(MockModel::new(std::iter::once(MockModel::text(case.checklist)).chain(judge_answers).collect()));
     let files = attached.files.clone();
@@ -275,12 +278,18 @@ pub(super) async fn replay_with(case: &Case, paths: Vec<String>) -> (BriefCheckR
         }
         outcome
     };
+    // The check of the build first, on the agent before the change, then the change (its fixes are not replayed).
+    if case.before.is_some() {
+        let ignore = |_request: String| async { FixOutcome::NoChange };
+        brief_check::check_agent(&setup, &run, ignore).await.unwrap();
+        db.update_agent_flow(&agent.id, case.flow, "the change of the recorded turn").unwrap();
+    }
     let requests = Mutex::new(Vec::new());
     let fix = |request: String| {
         requests.lock().unwrap().push(request);
         async { FixOutcome::NoChange }
     };
-    let check = brief_check::check_agent(&setup, run, fix);
+    let check = brief_check::check_agent(&setup, &run, fix);
     let result = match case.after {
         Some(change) => {
             brief_check::after_change::as_check_after_change(
@@ -330,6 +339,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: None,
             answered_before: false,
+            before: None,
         },
         Case {
             name: "round 32 p1 (before the check's fix)",
@@ -350,6 +360,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: None,
             answered_before: false,
+            before: None,
         },
         Case {
             name: "round 31 p2",
@@ -366,6 +377,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: None,
             answered_before: false,
+            before: None,
         },
         Case {
             name: "round 32 p2 (before the check's fix)",
@@ -382,6 +394,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: None,
             answered_before: false,
+            before: None,
         },
         Case {
             name: "round 32 p2, second run (one brand input)",
@@ -401,6 +414,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: None,
             answered_before: false,
+            before: None,
         },
         Case {
             name: "round 32 p2, the cheap model gives no JSON, the agent's model tries again",
@@ -417,6 +431,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: None,
             answered_before: false,
+            before: None,
         },
         Case {
             name: "round 32 p2, the cheap model gives no JSON, the build cannot pay the agent's model",
@@ -435,6 +450,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 0,
             after: None,
             answered_before: false,
+            before: None,
         },
         Case {
             name: "round 33 p2 (the campaign question not answered yet)",
@@ -452,6 +468,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: None,
             answered_before: false,
+            before: None,
         },
         Case {
             name: "round 33 p2, the cheap model answers JSON only when the step asks for it",
@@ -468,6 +485,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: None,
             answered_before: false,
+            before: None,
         },
         Case {
             name: "item 374 economy p2 (Gemini build, before the check)",
@@ -495,6 +513,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: None,
             answered_before: false,
+            before: None,
         },
         Case {
             name: "item 374 round 2 good p2 (Claude build, before the check)",
@@ -511,6 +530,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: None,
             answered_before: false,
+            before: None,
         },
         Case {
             name: "item 374 round 2 economy p2 (Gemini build, before the check)",
@@ -532,6 +552,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: None,
             answered_before: false,
+            before: None,
         },
         Case {
             name: "item 374 round 2 good p2 after the check's fix",
@@ -552,6 +573,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: None,
             answered_before: false,
+            before: None,
         },
         Case {
             name: "item 374 round 2 economy p2 after turn 2 (the campaign answer)",
@@ -570,6 +592,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: Some(include_str!("../brief_check/fixtures/item374-economy-turn2-instruction.txt")),
             answered_before: false,
+            before: None,
         },
         Case {
             name: "item 374 round 2 good p2 after turn 2 (the campaign answer)",
@@ -587,6 +610,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: Some(include_str!("../brief_check/fixtures/item374-economy-turn2-instruction.txt")),
             answered_before: false,
+            before: None,
         },
         Case {
             name: "item 374 round 2 economy p2 after turn 3",
@@ -603,6 +627,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: Some("Make it run on the 2nd working day of each month at 8 in the morning, and ask me to approve the text before anything is saved or emailed to the CRM lead."),
             answered_before: true,
+            before: None,
         },
         Case {
             name: "item 374 round 2 economy p2 after turn 4",
@@ -619,6 +644,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: Some("Write it in English, no semicolons, and every number has to come from the data. Show me which checks you do before the text is written."),
             answered_before: true,
+            before: None,
         },
         Case {
             name: "item 374 round 2 economy p2 after turn 5",
@@ -635,6 +661,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: Some("Add Vietnam to the countries and move the schedule to 9 in the morning."),
             answered_before: true,
+            before: None,
         },
         Case {
             name: "item 374 round 2 good p2 after turn 3",
@@ -651,6 +678,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: Some("Make it run on the 2nd working day of each month at 8 in the morning, and ask me to approve the text before anything is saved or emailed to the CRM lead."),
             answered_before: true,
+            before: None,
         },
         Case {
             name: "item 374 round 2 good p2 after turn 4",
@@ -667,6 +695,7 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: Some("Write it in English, no semicolons, and every number has to come from the data. Show me which checks you do before the text is written."),
             answered_before: true,
+            before: None,
         },
         Case {
             name: "item 374 round 2 good p2 after turn 5",
@@ -683,6 +712,25 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             max_fixes: 1,
             after: Some("Add Vietnam to the countries and move the schedule to 9 in the morning."),
             answered_before: true,
+            before: None,
+        },
+        Case {
+            name: "item 374 round 3 good, the check after turn 2 sends only what is new",
+            request: P2_REQUEST,
+            flow: include_str!("../brief_check/fixtures/item374-r3-good-flow-t2.yaml"),
+            checklist: include_str!("../brief_check/fixtures/item374-r2-good-checklist-reply.json"),
+            // The build's check sent the September tables; after turn 2 the same failure is held, not sent again.
+            caught: &["sent to the builder before, not sent again"],
+            passed: &["✓ The agent runs on the example files without an error"],
+            not_sent: &["still show last period's figures"],
+            not_said: &[],
+            cheap_breaks: false,
+            cheap_needs_asking: false,
+            agent_model_retry: true,
+            max_fixes: 1,
+            after: Some(include_str!("../brief_check/fixtures/item374-economy-turn2-instruction.txt")),
+            answered_before: false,
+            before: Some(include_str!("../brief_check/fixtures/item374-r3-good-flow-t1.yaml")),
         },
     ];
     let mut failures = Vec::new();

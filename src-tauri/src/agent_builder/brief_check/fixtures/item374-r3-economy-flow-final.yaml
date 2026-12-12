@@ -1,0 +1,636 @@
+version: "1"
+name: monthly-crm-channel-report
+description: >-
+  A monthly report on CRM channel performance per country and brand based on
+  attached files.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Month (YYYY-MM)
+    - variable: brand
+      type: text-input
+      required: true
+      label: Brand to filter
+    - variable: template_detail
+      type: file
+      required: true
+      label: template-detail-report.xlsx
+    - variable: monthly_segment_campaign
+      type: file
+      required: true
+      label: monthly-segment-campaign.xlsx
+    - variable: raw_transactions
+      type: file
+      required: true
+      label: raw-transactions.csv
+    - variable: sku_parquet
+      type: file
+      required: true
+      label: sku-2026-10.parquet
+    - variable: last_deck
+      type: file
+      required: true
+      label: aurora-mbr-2026-09.pptx
+  - id: read_summary
+    type: excel-csv.extract_blocks
+    title: Extract blocks from CRM summary sheet
+    input: uploads/{{#start.template_detail#}}
+    sheet: summary not welcom
+    name_from: first_value
+    digest: true
+  - id: check_summary_blocks
+    type: text-check
+    title: Check summary blocks for personal data
+    text:
+    - read_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: read_segment_summary
+    type: excel-csv.read
+    title: Read Segment Summary sheet
+    input: uploads/{{#start.monthly_segment_campaign#}}
+    sheet: Segment Summary Collab
+  - id: compute_metrics
+    type: duckdb.query
+    title: Compute channel and SKU metrics per brand and country
+    tables:
+      trx:
+        path: uploads/{{#start.raw_transactions#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+        drop_columns: []
+        keep_columns:
+        - ordertime
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - GMV
+        - medium
+        - Country
+        - Automation_wa
+        - Automation_email
+        - brand
+        - increment_id_1
+        - email
+        - coupon_rule_name
+        - rfm
+        - type_trx
+      sku_data:
+        path: uploads/{{#start.sku_parquet#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        drop_columns: []
+        keep_columns:
+        - ordertime
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - GMV
+        - medium
+        - Country
+        - Automation_wa
+        - Automation_email
+        - brand
+        - gmv_sku
+        - qty_sku
+        - brand_name
+        - sku_code
+        - increment_id_1
+        - email
+      segment_summary:
+        rows: "{{#read_segment_summary.data.rows#}}"
+    params:
+      month: "{{#start.month#}}"
+      brand: "{{#start.brand#}}"
+    queries:
+    - name: channel_breakdown
+      sql: |-
+        SELECT Country, brand,
+               round(sum(CASE WHEN medium = 'email' OR Automation_email THEN GMV ELSE 0 END), 2) AS gmv_local_email,
+               round(sum(CASE WHEN medium = 'wa' OR Automation_wa THEN GMV ELSE 0 END), 2) AS gmv_local_wa,
+               round(sum(GMV), 2) AS gmv_local_total,
+               count(DISTINCT increment_id) AS orders_total,
+               sum(CASE WHEN medium = 'email' OR Automation_email THEN 1 ELSE 0 END) AS orders_email,
+               sum(CASE WHEN medium = 'wa' OR Automation_wa THEN 1 ELSE 0 END) AS orders_wa
+        FROM trx WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+          AND (brand = $brand OR position(brand in $brand) > 0)
+          AND Country IN ('ID', 'PH', 'MY', 'SG', 'VN')
+        GROUP BY Country, brand
+    - name: sku_performance
+      sql: |-
+        SELECT Country, brand_name,
+               count(DISTINCT sku_code) AS active_skus,
+               round(sum(gmv_sku), 2) AS gmv_local_sku,
+               sum(qty_sku) AS qty_sku_total
+        FROM sku_data WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+          AND (brand_name = $brand OR position(brand_name in $brand) > 0)
+          AND Country IN ('ID', 'PH', 'MY', 'SG', 'VN')
+        GROUP BY Country, brand_name
+    - name: segment_customers
+      sql: |-
+        SELECT Country, rfm AS segment,
+               count(DISTINCT customer_email) AS unique_customers,
+               count(DISTINCT increment_id) AS orders_total,
+               round(sum(GMV), 2) AS gmv_local_total
+        FROM trx WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+          AND (brand = $brand OR position(brand in $brand) > 0)
+          AND Country IN ('ID', 'PH', 'MY', 'SG', 'VN')
+        GROUP BY Country, rfm
+    sql: |-
+      SELECT {'month': $month, 'brand': $brand,
+              'channels': coalesce((SELECT list({'country': Country, 'brand': brand, 'gmv_local_email': gmv_local_email, 'gmv_local_wa': gmv_local_wa, 'gmv_local_total': gmv_local_total, 'orders_total': orders_total, 'orders_email': orders_email, 'orders_wa': orders_wa} ORDER BY gmv_local_total DESC) FROM channel_breakdown), []),
+              'skus': coalesce((SELECT list({'country': Country, 'brand_name': brand_name, 'active_skus': active_skus, 'gmv_local_sku': gmv_local_sku, 'qty_sku_total': qty_sku_total} ORDER BY gmv_local_sku DESC) FROM sku_performance), []),
+              'segments': coalesce((SELECT list({'country': Country, 'segment': segment, 'unique_customers': unique_customers, 'orders_total': orders_total, 'gmv_local_total': gmv_local_total} ORDER BY gmv_local_total DESC) FROM segment_customers), [])} AS facts
+  - id: no_personal_data
+    type: text-check
+    title: Make sure no email or phone number is left
+    text:
+    - compute_metrics
+    - data
+    - value
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: pre_write_qc
+    type: rule-check
+    title: Check facts before writing report
+    values:
+      facts:
+      - compute_metrics
+      - data
+      - value
+    rules:
+    - id: check_metrics_present
+      when: facts.channels | length == 0
+      severity: error
+      message: No channel metrics available for the selected month and brand.
+    on_fail: error
+  - id: qc
+    type: rule-check
+    title: Validate country channel metrics
+    values:
+      facts:
+      - compute_metrics
+      - data
+      - value
+    rules:
+    - id: empty_channels
+      when: facts.channels | length == 0
+      severity: error
+      message: No channel data found for {{ facts.month }} and brand {{ facts.brand }}.
+    - id: no_orders
+      for_each: facts.channels
+      when: item.orders_total is number and item.orders_total == 0
+      severity: warning
+      section: "{{ item.Country }}"
+      message: Zero orders recorded for {{ item.Country }} in raw-transactions.csv.
+    - id: no_gmv
+      for_each: facts.channels
+      when: item.gmv_local_total is number and item.gmv_local_total <= 0
+      severity: warning
+      section: "{{ item.Country }}"
+      message: No GMV generated for {{ item.Country }}; verify transactions export.
+    on_fail: error
+  - id: write
+    type: llm
+    title: Write the monthly channel report
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    prompt_template:
+    - role: system
+      text: |-
+        You write the monthly CRM channel report in English. Use only the numbers in the facts and CRM blocks, stating the country and brand each belongs to. Short plain sentences, no semicolons.
+
+        NUMBER FORMAT
+        Write every figure the way a person reads it in a report, never as it is stored in the data. A ratio in the facts is a percentage: 0.1773 is 17.73% and 0.19 is 19%, with the decimals the tables of the report show for that figure. A count or an amount has the thousand separator of English: 2,600 and 45,043, never 2600 or 45043.47, and an amount is followed by its currency code (USD 45,043) with the decimals of the report's tables. A change is words and a percentage: "up by 13%" or "down by 15%", never a bare 0.1295. Never copy a raw value from the facts (0.1773, 4225942346.2). Keep every digit of a figure as it is in the facts: only the way it is written changes (the separator, the percent sign, the currency code), never the number.
+
+        EMPTY FIGURES
+        A figure that is empty (null) or missing in the facts is left out of the sentence: it is never written as 0, and the sentence does not say that it is missing. Say what the facts do hold; when a market has no sales in USD because its rate is not filled in, write its customers and leave the sales out.
+
+        ENTRIES
+        Write the entry of every market of the facts first, each one complete, in the order of the facts. A market is never left out for lack of room: shorten the entries of segments or campaigns instead, because the deck has a slide for each market and a slide with no entry keeps last month's text and figures.
+    - role: user
+      text: |-
+        Facts for {{#start.month#}}, Brand {{#start.brand#}}:
+        {{#compute_metrics.data.value#}}
+
+        CRM Summary Blocks:
+        {{#read_summary.data.digest#}}
+        New Vs Existing tab:
+        {{#digest_1.data.digest#}}
+        Uplift tab:
+        {{#digest_2.data.digest#}}
+        Segment Summary Collab tab:
+        {{#read_segment_summary.data#}}
+
+        Write one entry for each of these names, in this order, none left out, with its key numbers as written in the facts: {{#read_summary.data.names#}}. Title each entry with a readable name (spell the label out: brand and country, not the raw code). Never state the number of entries as a number of countries or segments unless the facts give that number.
+        campaign_detail tab:
+        {{#read_campaign_detail.data#}}
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+          highlights:
+            type: array
+            items:
+              type: string
+        required:
+        - summary
+        - highlights
+    grounding:
+      facts:
+      - - compute_metrics
+        - data
+        - value
+      - - read_summary
+        - data
+        - facts
+      - - digest_1
+        - data
+        - facts
+      - - digest_2
+        - data
+        - facts
+      - - read_segment_summary
+        - data
+        - rows
+      - - read_campaign_detail
+        - data
+        - rows
+      check: numbers
+      numbers:
+        tolerance: rounding
+        ratios_as_percent: true
+      attribution:
+        entities:
+        - from:
+          - compute_metrics
+          - data
+          - value
+          - channels
+          label: Country
+      on_fail: output
+    pii_guard: block
+    revise:
+      checks:
+        forbid:
+        - name: raw_ratio
+          pattern: (?:^|[\s(])0[.,]\d{2,}(?:[\s),;:]|[.,](?:\s|$)|$)
+          message: >-
+            Write a ratio as a percentage with the decimals of the report tables (0.1773 is
+            17.73%), never as a decimal.
+        - name: raw_number
+          pattern: >-
+            (?:^|[\s(])(?:\d{5,}|(?:1[0-8]|2[1-9]|[3-9]\d)\d{2})(?:[.,]\d+)?(?:[\s),;:%]|[.,](?:\s|$)|$)
+          message: >-
+            Write a number of five digits or more with the thousand separator and an amount
+            with its currency code (2,600 and USD 45,043), never 2600 or 45043.47.
+        - name: meta_text
+          text: facts list
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: list of facts
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: the facts
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: in the facts
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: was not provided
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: were not provided
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: not provided in
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: not given in
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: the provided data
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: meta_text
+          text: the data provided
+          message: "Do not mention the facts, a list of facts or what was not provided: write the figure, or leave the sentence out."
+        - name: zero_money
+          pattern: >-
+            (?i)(?:^|[^\d.,])(?:USD|IDR|SGD|MYR|PHP|VND|THB|Rp|\$)\s?0(?:[.,]0+)?(?:[^\d.,]|[.,](?:[^\d]|$)|$)
+          message: "A sales figure of 0 means the figure is empty in the facts: leave the sales out of the sentence, do not write USD 0."
+        - name: semicolon
+          text: ;
+          message: Use a full stop instead of a semicolon.
+      max_rounds: 2
+    timeout_ms: 360000
+  - id: fill_deck
+    type: pptx-template.fill
+    title: Fill last month's deck with current period numbers
+    template: uploads/{{#start.last_deck#}}
+    values:
+      month: "{{#start.month#}}"
+      summary: "{{#write.structured_output.summary#}}"
+      highlights: "{{#write.structured_output.highlights#}}"
+      campaign_slides: "{{#campaign_slides.data.value.campaign_slides#}}"
+    output_name: store-report-{{#start.month#}}.pptx
+    report_unchanged: true
+    if_exists: overwrite
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - write
+      - structured_output
+      - summary
+    - variable: deck
+      value_selector:
+      - fill_deck
+      - data
+      - deck
+    - variable: deck_flags
+      value_selector:
+      - fill_deck
+      - data
+      - flags
+    - variable: qc_flags
+      value_selector:
+      - qc
+      - flags
+    - variable: unsupported_numbers
+      value_selector:
+      - write
+      - unsupported
+    - variable: fill_deck_deck_check_flags
+      value_selector:
+      - fill_deck_deck_check
+      - flags
+  - id: digest_1
+    type: excel-csv.extract_blocks
+    title: Read the tab New Vs Existing
+    input: uploads/{{#start.template_detail#}}
+    sheet: New Vs Existing
+    name_from: first_value
+    digest: true
+  - id: digest_2
+    type: excel-csv.extract_blocks
+    title: Read the tab Uplift
+    input: uploads/{{#start.template_detail#}}
+    sheet: Uplift
+    name_from: title
+    digest: true
+  - id: read_segment_summary_personal_data_check
+    type: text-check
+    title: Make sure no email or phone number is left
+    text:
+    - read_segment_summary
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: digest_1_personal_data_check
+    type: text-check
+    title: Make sure no email or phone number is left
+    text:
+    - digest_1
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: digest_2_personal_data_check
+    type: text-check
+    title: Make sure no email or phone number is left
+    text:
+    - digest_2
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: fill_deck_deck_check
+    type: rule-check
+    title: Check the deck was filled
+    values:
+      deck:
+      - fill_deck
+      - data
+    rules:
+    - id: deck_not_filled
+      when: deck.table_cells > 0 and deck.table_cells_changed == 0
+      severity: error
+      message: "The deck was not filled: no table cell differs from the template, so the new numbers did not reach it. Add a template map or marks to the deck, then run again."
+    on_fail: error
+  - id: campaign_slides
+    type: duckdb.query
+    title: Compute best and worst campaigns per country
+    tables:
+      campaigns:
+        rows: "{{#read_campaign_detail.data.rows#}}"
+      trx:
+        path: uploads/{{#start.raw_transactions#}}
+        hash_columns:
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+        drop_columns: []
+        keep_columns:
+        - ordertime
+        - campaign
+        - Country
+        - brand
+        - customer_email
+        - customer_firstname
+        - customer_lastname
+        - increment_id
+        - telephone
+        - increment_id_1
+        - email
+        - coupon_rule_name
+    params:
+      month: "{{#start.month#}}"
+      brand: "{{#start.brand#}}"
+    queries:
+    - name: campaign_markets
+      sql: |-
+        SELECT DISTINCT campaign, Country
+        FROM trx
+        WHERE strftime(CAST(ordertime AS DATE), '%Y-%m') = $month
+          AND (brand = $brand OR brand = 'Aurora Run')
+          AND Country IN ('ID', 'PH', 'MY', 'SG', 'VN')
+    - name: parsed_campaigns
+      sql: |-
+        SELECT
+          COALESCE(
+            m.Country,
+            CASE
+              WHEN c."DF" LIKE '%.id%' OR c."DF" LIKE '%ID%' THEN 'ID'
+              WHEN c."DF" LIKE '%.ph%' OR c."DF" LIKE '%PH%' THEN 'PH'
+              WHEN c."DF" LIKE '%.my%' OR c."DF" LIKE '%MY%' THEN 'MY'
+              WHEN c."DF" LIKE '%.sg%' OR c."DF" LIKE '%SG%' THEN 'SG'
+              WHEN c."DF" LIKE '%.vn%' OR c."DF" LIKE '%VN%' THEN 'VN'
+              WHEN c."Name" LIKE '%_ID_%' OR c."Name" LIKE '% ID %' OR c."Name" LIKE '%-ID-%' THEN 'ID'
+              WHEN c."Name" LIKE '%_PH_%' OR c."Name" LIKE '% PH %' OR c."Name" LIKE '%-PH-%' THEN 'PH'
+              WHEN c."Name" LIKE '%_MY_%' OR c."Name" LIKE '% MY %' OR c."Name" LIKE '%-MY-%' THEN 'MY'
+              WHEN c."Name" LIKE '%_SG_%' OR c."Name" LIKE '% SG %' OR c."Name" LIKE '%-SG-%' THEN 'SG'
+              WHEN c."Name" LIKE '%_VN_%' OR c."Name" LIKE '% VN %' OR c."Name" LIKE '%-VN-%' THEN 'VN'
+              ELSE NULL
+            END
+          ) AS code,
+          c."Name" AS name,
+          c."Subject" AS topic,
+          TRY_CAST(c."Open Rate" AS DOUBLE) AS open_rate,
+          TRY_CAST(c."CTR" AS DOUBLE) AS ctr
+        FROM campaigns c
+        LEFT JOIN campaign_markets m ON c."Name" = m.campaign
+        WHERE strftime(CAST(c."Send Date" AS DATE), '%Y-%m') = $month
+    - name: market_list
+      sql: SELECT unnest(['ID', 'PH', 'MY', 'SG', 'VN']) AS code
+    sql: |-
+      SELECT {'campaign_slides': coalesce((
+        SELECT list({
+          'code': m.code,
+          'best': (
+            SELECT {'name': name, 'topic': topic, 'open_rate': open_rate, 'ctr': ctr}
+            FROM parsed_campaigns p
+            WHERE p.code = m.code
+            ORDER BY ctr DESC NULLS LAST
+            LIMIT 1
+          ),
+          'worst': (
+            SELECT {'name': name, 'topic': topic, 'open_rate': open_rate, 'ctr': ctr}
+            FROM parsed_campaigns p
+            WHERE p.code = m.code
+            ORDER BY ctr ASC NULLS LAST
+            LIMIT 1
+          )
+        })
+        FROM market_list m
+      ), [])} AS facts
+  - id: read_campaign_detail
+    type: excel-csv.read
+    title: Read campaign detail sheet
+    input: uploads/{{#start.template_detail#}}
+    sheet: campaign_detail
+  - id: read_campaign_detail_personal_data_check
+    type: text-check
+    title: Make sure no email or phone number is left
+    text:
+    - read_campaign_detail
+    - data
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: approve_report
+    type: human-input
+    title: Approve the monthly report
+    prompt: |-
+      Review the monthly report summary before saving and emailing it:
+
+      {{#write.structured_output.summary#}}
+    form:
+      fields:
+      - name: summary
+        label: Report Summary
+        type: paragraph
+        required: false
+        default: "{{#write.structured_output.summary#}}"
+    actions:
+    - id: approve
+      title: Approve and Save
+      outcome: approve
+    - id: skip
+      title: Skip Saving
+      outcome: reject
+  edges:
+  - source: start
+    target: read_summary
+  - source: start
+    target: read_segment_summary
+  - source: read_summary
+    target: check_summary_blocks
+  - source: read_segment_summary
+    target: compute_metrics
+  - source: check_summary_blocks
+    target: write
+  - source: compute_metrics
+    target: no_personal_data
+  - source: no_personal_data
+    target: pre_write_qc
+  - source: pre_write_qc
+    target: qc
+  - source: qc
+    target: write
+  - source: fill_deck_deck_check
+    target: end
+  - source: start
+    target: digest_1
+  - source: start
+    target: digest_2
+  - source: digest_1_personal_data_check
+    target: write
+  - source: digest_2_personal_data_check
+    target: write
+  - source: read_segment_summary_personal_data_check
+    target: write
+  - source: read_segment_summary
+    target: read_segment_summary_personal_data_check
+  - source: digest_1
+    target: digest_1_personal_data_check
+  - source: digest_2
+    target: digest_2_personal_data_check
+  - source: fill_deck
+    target: fill_deck_deck_check
+  - source: start
+    target: campaign_slides
+  - source: campaign_slides
+    target: fill_deck
+  - source: read_campaign_detail_personal_data_check
+    target: write
+  - source: read_campaign_detail
+    target: read_campaign_detail_personal_data_check
+  - source: read_campaign_detail
+    target: campaign_slides
+  - source: write
+    target: approve_report
+  - source: approve_report
+    target: fill_deck
+    handle: approve
