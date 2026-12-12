@@ -170,6 +170,10 @@ struct Case {
     agent_model_retry: bool,
     /// How many fix requests the check may send.
     max_fixes: usize,
+    /// The chat change the check runs after (owner decision of item 374's round 2), `None` for the check of a build.
+    after: Option<&'static str>,
+    /// An earlier change answered the campaign question (kept with the agent).
+    answered_before: bool,
 }
 
 /// Builds the agent of `case` as the build would have left it (its example file structure and rates file), runs the
@@ -271,7 +275,19 @@ async fn replay(case: &Case, data: &std::path::Path) -> (BriefCheckResult, Vec<S
         requests.lock().unwrap().push(request);
         async { FixOutcome::NoChange }
     };
-    let result = brief_check::check_agent(&setup, run, fix).await.unwrap().expect("a checklist");
+    let check = brief_check::check_agent(&setup, run, fix);
+    let result = match case.after {
+        Some(change) => {
+            brief_check::after_change::as_check_after_change(
+                case.answered_before || brief_check::after_change::answers_campaigns(change),
+                check,
+            )
+            .await
+        }
+        None => check.await,
+    }
+    .unwrap()
+    .expect("a checklist");
     let kept = db.get_agent_setting(&agent.id, checklist::SETTING_KEY).unwrap();
     assert!(kept.is_some());
     (result, requests.into_inner().unwrap())
@@ -307,6 +323,8 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             cheap_needs_asking: false,
             agent_model_retry: true,
             max_fixes: 1,
+            after: None,
+            answered_before: false,
         },
         Case {
             name: "round 32 p1 (before the check's fix)",
@@ -325,6 +343,8 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             cheap_needs_asking: false,
             agent_model_retry: true,
             max_fixes: 1,
+            after: None,
+            answered_before: false,
         },
         Case {
             name: "round 31 p2",
@@ -339,6 +359,8 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             cheap_needs_asking: false,
             agent_model_retry: true,
             max_fixes: 1,
+            after: None,
+            answered_before: false,
         },
         Case {
             name: "round 32 p2 (before the check's fix)",
@@ -353,6 +375,8 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             cheap_needs_asking: false,
             agent_model_retry: true,
             max_fixes: 1,
+            after: None,
+            answered_before: false,
         },
         Case {
             name: "round 32 p2, second run (one brand input)",
@@ -370,6 +394,8 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             cheap_needs_asking: false,
             agent_model_retry: true,
             max_fixes: 1,
+            after: None,
+            answered_before: false,
         },
         Case {
             name: "round 32 p2, the cheap model gives no JSON, the agent's model tries again",
@@ -384,6 +410,8 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             cheap_needs_asking: false,
             agent_model_retry: true,
             max_fixes: 1,
+            after: None,
+            answered_before: false,
         },
         Case {
             name: "round 32 p2, the cheap model gives no JSON, the build cannot pay the agent's model",
@@ -400,6 +428,8 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             cheap_needs_asking: false,
             agent_model_retry: false,
             max_fixes: 0,
+            after: None,
+            answered_before: false,
         },
         Case {
             name: "round 33 p2 (the campaign question not answered yet)",
@@ -415,6 +445,8 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             cheap_needs_asking: false,
             agent_model_retry: true,
             max_fixes: 1,
+            after: None,
+            answered_before: false,
         },
         Case {
             name: "round 33 p2, the cheap model answers JSON only when the step asks for it",
@@ -429,6 +461,8 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             cheap_needs_asking: true,
             agent_model_retry: true,
             max_fixes: 1,
+            after: None,
+            answered_before: false,
         },
         Case {
             name: "item 374 economy p2 (Gemini build, before the check)",
@@ -454,6 +488,8 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             cheap_needs_asking: false,
             agent_model_retry: true,
             max_fixes: 1,
+            after: None,
+            answered_before: false,
         },
         Case {
             name: "item 374 round 2 good p2 (Claude build, before the check)",
@@ -468,6 +504,8 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             cheap_needs_asking: false,
             agent_model_retry: true,
             max_fixes: 1,
+            after: None,
+            answered_before: false,
         },
         Case {
             name: "item 374 round 2 economy p2 (Gemini build, before the check)",
@@ -487,6 +525,8 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             cheap_needs_asking: false,
             agent_model_retry: true,
             max_fixes: 1,
+            after: None,
+            answered_before: false,
         },
         Case {
             name: "item 374 round 2 good p2 after the check's fix",
@@ -505,6 +545,139 @@ async fn the_check_replays_the_agents_of_rounds_31_to_33() {
             cheap_needs_asking: false,
             agent_model_retry: true,
             max_fixes: 1,
+            after: None,
+            answered_before: false,
+        },
+        Case {
+            name: "item 374 round 2 economy p2 after turn 2 (the campaign answer)",
+            request: P2_REQUEST,
+            flow: include_str!("../brief_check/fixtures/item374-r2-economy-flow-t2.yaml"),
+            checklist: include_str!("../brief_check/fixtures/item374-r2-economy-checklist-reply.json"),
+            // The change answered the campaign question and wrote no `campaign_slides` step: the slides keep
+            // September's campaigns, and after the answer that is a fault the builder is sent, not a wait.
+            caught: &["slides 4, 7, 10, 13, 16 still show last period's figures"],
+            passed: &["✓ The agent runs on the example files without an error"],
+            not_sent: &[],
+            not_said: &["wait for your answer"],
+            cheap_breaks: false,
+            cheap_needs_asking: false,
+            agent_model_retry: true,
+            max_fixes: 1,
+            after: Some(include_str!("../brief_check/fixtures/item374-economy-turn2-instruction.txt")),
+            answered_before: false,
+        },
+        Case {
+            name: "item 374 round 2 good p2 after turn 2 (the campaign answer)",
+            request: P2_REQUEST,
+            flow: include_str!("../brief_check/fixtures/item374-r2-good-flow-t2.yaml"),
+            checklist: include_str!("../brief_check/fixtures/item374-r2-good-checklist-reply.json"),
+            // The good agent wrote `campaign_slides`: its campaign slides hold this month's campaigns.
+            caught: &[],
+            passed: &["✓ The agent runs on the example files without an error"],
+            not_sent: &["slides 4, 7, 10, 13, 16 still show"],
+            not_said: &["wait for your answer"],
+            cheap_breaks: false,
+            cheap_needs_asking: false,
+            agent_model_retry: true,
+            max_fixes: 1,
+            after: Some(include_str!("../brief_check/fixtures/item374-economy-turn2-instruction.txt")),
+            answered_before: false,
+        },
+        Case {
+            name: "item 374 round 2 economy p2 after turn 3",
+            request: P2_REQUEST,
+            flow: include_str!("../brief_check/fixtures/item374-r2-economy-flow-t3.yaml"),
+            checklist: include_str!("../brief_check/fixtures/item374-r2-economy-checklist-reply.json"),
+            caught: &["slides 4, 7, 10, 13, 16 still show last period's figures"],
+            passed: &["✓ The agent runs on the example files without an error"],
+            not_sent: &[],
+            not_said: &["wait for your answer"],
+            cheap_breaks: false,
+            cheap_needs_asking: false,
+            agent_model_retry: true,
+            max_fixes: 1,
+            after: Some("Make it run on the 2nd working day of each month at 8 in the morning, and ask me to approve the text before anything is saved or emailed to the CRM lead."),
+            answered_before: true,
+        },
+        Case {
+            name: "item 374 round 2 economy p2 after turn 4",
+            request: P2_REQUEST,
+            flow: include_str!("../brief_check/fixtures/item374-r2-economy-flow-t4.yaml"),
+            checklist: include_str!("../brief_check/fixtures/item374-r2-economy-checklist-reply.json"),
+            caught: &["slides 4, 7, 10, 13, 16 still show last period's figures"],
+            passed: &["✓ The agent runs on the example files without an error"],
+            not_sent: &[],
+            not_said: &["wait for your answer"],
+            cheap_breaks: false,
+            cheap_needs_asking: false,
+            agent_model_retry: true,
+            max_fixes: 1,
+            after: Some("Write it in English, no semicolons, and every number has to come from the data. Show me which checks you do before the text is written."),
+            answered_before: true,
+        },
+        Case {
+            name: "item 374 round 2 economy p2 after turn 5",
+            request: P2_REQUEST,
+            flow: include_str!("../brief_check/fixtures/item374-r2-economy-flow-t5.yaml"),
+            checklist: include_str!("../brief_check/fixtures/item374-r2-economy-checklist-reply.json"),
+            caught: &["slides 4, 7, 10, 13, 16 still show last period's figures"],
+            passed: &["✓ The agent runs on the example files without an error"],
+            not_sent: &[],
+            not_said: &["wait for your answer"],
+            cheap_breaks: false,
+            cheap_needs_asking: false,
+            agent_model_retry: true,
+            max_fixes: 1,
+            after: Some("Add Vietnam to the countries and move the schedule to 9 in the morning."),
+            answered_before: true,
+        },
+        Case {
+            name: "item 374 round 2 good p2 after turn 3",
+            request: P2_REQUEST,
+            flow: include_str!("../brief_check/fixtures/item374-r2-good-flow-t3.yaml"),
+            checklist: include_str!("../brief_check/fixtures/item374-r2-good-checklist-reply.json"),
+            caught: &[],
+            passed: &["✓ The agent runs on the example files without an error"],
+            not_sent: &[],
+            not_said: &[],
+            cheap_breaks: false,
+            cheap_needs_asking: false,
+            agent_model_retry: true,
+            max_fixes: 1,
+            after: Some("Make it run on the 2nd working day of each month at 8 in the morning, and ask me to approve the text before anything is saved or emailed to the CRM lead."),
+            answered_before: true,
+        },
+        Case {
+            name: "item 374 round 2 good p2 after turn 4",
+            request: P2_REQUEST,
+            flow: include_str!("../brief_check/fixtures/item374-r2-good-flow-t4.yaml"),
+            checklist: include_str!("../brief_check/fixtures/item374-r2-good-checklist-reply.json"),
+            caught: &[],
+            passed: &["✓ The agent runs on the example files without an error"],
+            not_sent: &[],
+            not_said: &[],
+            cheap_breaks: false,
+            cheap_needs_asking: false,
+            agent_model_retry: true,
+            max_fixes: 1,
+            after: Some("Write it in English, no semicolons, and every number has to come from the data. Show me which checks you do before the text is written."),
+            answered_before: true,
+        },
+        Case {
+            name: "item 374 round 2 good p2 after turn 5",
+            request: P2_REQUEST,
+            flow: include_str!("../brief_check/fixtures/item374-r2-good-flow-t5.yaml"),
+            checklist: include_str!("../brief_check/fixtures/item374-r2-good-checklist-reply.json"),
+            caught: &[],
+            passed: &["✓ The agent runs on the example files without an error"],
+            not_sent: &[],
+            not_said: &[],
+            cheap_breaks: false,
+            cheap_needs_asking: false,
+            agent_model_retry: true,
+            max_fixes: 1,
+            after: Some("Add Vietnam to the countries and move the schedule to 9 in the morning."),
+            answered_before: true,
         },
     ];
     let mut failures = Vec::new();

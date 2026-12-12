@@ -25,8 +25,12 @@ pub(crate) struct Waiting {
 /// The slides of the deck of the draft the app still asks the person about: the campaign slides until the step that
 /// answers their question is there, and the slides the map does not reach.
 pub(crate) fn pending_slides(flow_yaml: &str, files: &[ExampleFileInfo]) -> BTreeSet<usize> {
-    let mut slides: BTreeSet<usize> =
-        super::super::deck_campaigns::pending_slides(flow_yaml, files).into_iter().collect();
+    // After a change that answered the campaign question, its slides no longer wait: what they still lack is a fault.
+    let mut slides: BTreeSet<usize> = if super::after_change::campaigns_answered() {
+        BTreeSet::new()
+    } else {
+        super::super::deck_campaigns::pending_slides(flow_yaml, files).into_iter().collect()
+    };
     slides.extend(super::super::deck_stale::pending_slides(flow_yaml, files));
     slides
 }

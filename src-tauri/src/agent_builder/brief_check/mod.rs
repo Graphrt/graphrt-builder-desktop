@@ -16,6 +16,7 @@
 //! The person reads the outcome in the chat: each item with a mark, and what the build cost against its limit. Models,
 //! limits, checks and words are in `brief_check.yaml`.
 
+pub(crate) mod after_change;
 pub(crate) mod checklist;
 pub(crate) mod config;
 pub(crate) mod evidence;
@@ -261,10 +262,26 @@ where
     let brief_lines: Vec<String> = brief.items.iter().map(|item| format!("{}: {}", item.key, item.text)).collect();
     // What the example files hold in each currency, for the amounts written in it (read once, on this computer).
     let money_ceilings = money_scale::ceilings(setup.example_paths, &setup.config.money_currencies);
-    let Some(checklist) =
-        make_checklist(setup, &agent.description, &agent.flow_yaml, &brief_lines, language, !money_ceilings.is_empty())
+    // After a chat change the checklist of the build is the list again (the request is the same): no new checklist.
+    let kept = after_change::running()
+        .then(|| setup.db.get_agent_setting(setup.agent_id, checklist::SETTING_KEY).ok().flatten())
+        .flatten()
+        .and_then(|value| serde_json::from_value::<Checklist>(value).ok());
+    let made = match kept {
+        Some(kept) => Some(kept),
+        None => {
+            make_checklist(
+                setup,
+                &agent.description,
+                &agent.flow_yaml,
+                &brief_lines,
+                language,
+                !money_ceilings.is_empty(),
+            )
             .await
-    else {
+        }
+    };
+    let Some(checklist) = made else {
         return Ok(None);
     };
     if let Err(error) =
