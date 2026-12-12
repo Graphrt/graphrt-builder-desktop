@@ -130,6 +130,37 @@ async fn an_email_with_no_account_is_asked_and_the_answer_names_the_plugin_to_th
     assert_eq!(result.agent.id, agent.id);
 }
 
+/// Item 378 (item 375's round): four jobs with example files spent their first turn on this question and were not
+/// checked against the request. With the files the build goes on to the model, told not to guess the account.
+#[tokio::test]
+async fn a_job_with_example_files_is_drafted_and_the_model_is_told_not_to_pick_the_account() {
+    let db = Database::open_in_memory().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let csv = folder.path().join("kurs.csv");
+    std::fs::write(&csv, "tanggal,kurs\n2026-12-01,16400\n2026-12-02,16550\n").unwrap();
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::mail_catalog(&[]))));
+    let drafts = vec![draft_reply("Kurs"); 4];
+    let (mock, builder) = builder_replaying(&drafts);
+    let request = BuildRequest {
+        description: RATE_JOB.into(),
+        kind: Some(AgentKind::Task),
+        example_files: vec![csv.display().to_string()],
+        ..Default::default()
+    };
+    // (the scripted draft reads no file, so the build ends without an agent: what matters is that it was not held)
+    let outcome = build_agent_with_model(&db, &builder, request, &|_| {}).await;
+    crate::plugins::active::publish_catalog(None);
+
+    assert!(outcome.is_err(), "the scripted draft is refused");
+    assert!(db.list_agents().unwrap().is_empty(), "no agent waits for an answer");
+    let asked_to_the_model = mock.requests()[0].messages[1].text();
+    assert!(
+        asked_to_the_model.contains("Sending email: the job sends by email without saying from which account"),
+        "{asked_to_the_model}"
+    );
+}
+
 #[tokio::test]
 async fn a_job_a_person_runs_and_a_job_that_names_its_source_are_built_at_once() {
     let db = Database::open_in_memory().unwrap();

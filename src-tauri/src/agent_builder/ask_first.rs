@@ -441,6 +441,22 @@ mod sender_tests {
     }
 
     #[test]
+    fn a_build_that_was_not_held_back_asks_the_account_in_its_reply_unless_the_builder_did() {
+        let catalog = crate::plugins::tests::mail_catalog(&[]);
+        let operations = crate::plugins::operations::operations_of(&[], Some(&catalog));
+        let facts = facts_of(&operations, Some(&catalog));
+        let rate =
+            "Pantau harga kurs USD ke IDR setiap hari jam 9 dan kirim email ke saya kalau kursnya di atas 16.500.";
+        let open = email_senders_to_ask(rate, &facts);
+        let asked = provider_choice::sender_fallback_question(&open, &[], Language::Indonesian);
+        assert!(asked.is_some_and(|question| question.starts_with("Email-nya dikirim dari akun mana?")));
+        let builders_own = vec!["Pakai Gmail atau Outlook untuk mengirim email?".to_owned()];
+        assert_eq!(provider_choice::sender_fallback_question(&open, &builders_own, Language::Indonesian), None);
+        assert!(provider_choice::sender_note(&open).is_some());
+        assert!(provider_choice::sender_note(&[]).is_none());
+    }
+
+    #[test]
     fn a_sending_operation_the_plans_leave_out_still_makes_a_plugin_a_sender() {
         // The plans offer no operation of any plugin here (as when a required field is a list): the catalog's node
         // kinds still say who sends email.
