@@ -201,6 +201,7 @@ async fn the_check_replays_the_agents_of_the_use_case_round() {
                 &[],
                 &["made nothing"],
             )
+        },
         // Item 378: uc10's agent with its recipient and channel moved to `config/settings.csv`: the settings step must run
         // on the real duckdb plugin and the steps after it read the table.
         Case {
