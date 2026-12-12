@@ -36,6 +36,7 @@ mod fixture_run;
 mod language;
 mod report;
 mod round27;
+mod use_cases;
 
 /// Writes what the trial runs of the builds since the last call did, one line each, for the report of a round: whether the
 /// steps were run on the example files, and when they were not, why (`TRIAL ran`, `TRIAL skipped: <the sentence the person

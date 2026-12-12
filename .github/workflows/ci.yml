@@ -92,6 +92,7 @@ jobs:
               - 'src-tauri/src/projects/**'
               - 'src-tauri/src/plugins/**'
               - 'src-tauri/fixtures/report-dataset/**'
+              - 'src-tauri/fixtures/use-cases/**'
               - 'src-tauri/Cargo.toml'
               - 'src-tauri/Cargo.lock'
               - '.github/workflows/ci.yml'

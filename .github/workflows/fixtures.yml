@@ -57,6 +57,11 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install --quiet openpyxl pyarrow python-pptx
           "$RUNNER_TEMP/venv/bin/python" src-tauri/fixtures/report-dataset/make_dataset.py --out "$RUNNER_TEMP/dataset" --small
           ls -la "$RUNNER_TEMP/dataset/data"
+      # The use-case set of the builder rounds (item 375): the example files and facts are made and checked, no model.
+      - name: Make and check the use-case set
+        run: |
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet reportlab
+          "$RUNNER_TEMP/venv/bin/python" src-tauri/fixtures/use-cases/make_use_cases.py --check
       # The plugins as the app installs them: the folder of each, with its node modules, below the app's data folder.
       - name: Install the plugins the tests run
         run: |
