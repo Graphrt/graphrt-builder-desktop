@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{AppError, AppResult};
 
 /// Most files of each role one build takes.
-pub(crate) const MAX_CONTEXT_FILES: usize = 3;
+pub(crate) const MAX_CONTEXT_FILES: usize = 6;
 pub(crate) const MAX_KNOWLEDGE_FILES: usize = 10;
 
 /// What a file is for.
@@ -78,7 +78,10 @@ pub struct FileRoleSuggestion {
 }
 
 const TABULAR: &[&str] = &["xlsx", "xlsm", "xls", "csv", "tsv", "pptx"];
-const DOCUMENTS: &[&str] = &["pdf", "docx", "md", "markdown", "txt", "text"];
+const DOCUMENTS: &[&str] =
+    &["pdf", "docx", "md", "markdown", "txt", "text", "html", "htm", "json", "yaml", "yml", "xml"];
+/// Text files that are only background (a table schema is not something an agent looks things up in).
+const BACKGROUND_TEXT: &[&str] = &["sql"];
 /// Spreadsheets the knowledge index reads (`xlsm` and `xls` it does not).
 const KNOWLEDGE_TABULAR: &[&str] = &["xlsx", "csv", "tsv", "pptx"];
 
@@ -226,7 +229,10 @@ pub(crate) fn allowed_roles(path: &str) -> Vec<FileRole> {
     if TABULAR.contains(&extension) || extension == "parquet" {
         roles.push(FileRole::Example);
     }
-    if matches!(extension, "pdf" | "docx" | "md" | "markdown" | "txt" | "text" | "pptx") {
+    if matches!(extension, "pdf" | "docx" | "md" | "markdown" | "txt" | "text" | "pptx")
+        || DOCUMENTS.contains(&extension)
+        || BACKGROUND_TEXT.contains(&extension)
+    {
         roles.push(FileRole::Context);
     }
     if KNOWLEDGE_TABULAR.contains(&extension) || DOCUMENTS.contains(&extension) {

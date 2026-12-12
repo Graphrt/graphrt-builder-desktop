@@ -38,6 +38,9 @@ modes:
     # last one had right, and ended with no agent. After three rounds in one build or change, the rest go to 3.8 Flash.
     repair_after: 3
     repair_then: gemini-3.8-flash
+    # A chatbot's answers are written by this model, not by the one the router picks (item 375: Opus and Sonnet for FAQ
+    # answers, about Rp 760 each). The same model as the check's trial run.
+    chatbot: gemini-3.5-flash-lite
     estimate_idr:
       with_example_files: [7000, 26000]
       without_example_files: [2000, 6000]

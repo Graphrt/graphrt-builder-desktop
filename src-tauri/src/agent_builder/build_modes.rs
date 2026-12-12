@@ -42,13 +42,17 @@ pub struct Mode {
     /// The model of the repair rounds after `repair_after`; empty: `repair` to the end.
     #[serde(default)]
     pub repair_then: String,
+    /// The model the answers of a chatbot built in this mode are written by (its steps asked for `graphrt-auto`, where
+    /// the router picked Opus or Sonnet for a FAQ answer); empty: left to the router.
+    #[serde(default)]
+    pub chatbot: String,
     pub estimate_idr: Estimate,
 }
 
 impl Mode {
     /// The models this mode names (none for a mode that leaves every call to the router).
     fn named_models(&self) -> Vec<&str> {
-        [self.draft.trim(), self.repair.trim(), self.change.trim(), self.repair_then.trim()]
+        [self.draft.trim(), self.repair.trim(), self.change.trim(), self.repair_then.trim(), self.chatbot.trim()]
             .into_iter()
             .filter(|model| !model.is_empty())
             .collect()
@@ -86,6 +90,8 @@ pub struct StageModels {
     /// The repair model after `repair_after` rounds, and that count.
     repair_then: Option<String>,
     repair_after: u32,
+    /// The model of a chatbot's answers ([`Mode::chatbot`]).
+    chatbot: Option<String>,
 }
 
 impl StageModels {
@@ -99,6 +105,7 @@ impl StageModels {
             repair: named(&mode.repair),
             repair_then: named(&mode.repair_then),
             repair_after: mode.repair_after,
+            chatbot: named(&mode.chatbot),
         }
     }
 
@@ -112,6 +119,7 @@ impl StageModels {
             repair: named(&mode.repair),
             repair_then: named(&mode.repair_then),
             repair_after: mode.repair_after,
+            chatbot: named(&mode.chatbot),
         }
     }
 
@@ -162,6 +170,30 @@ pub fn saved_mode(db: &crate::storage::Database, agent_id: &str) -> Option<Strin
             None
         }
     }
+}
+
+/// `flow_yaml` of a chatbot (it has an `answer` step) with the model of the build mode running now on the steps that asked
+/// the router to pick (`graphrt-auto`): in a mode that names none, outside a build or for any other agent it is as it was.
+pub(crate) fn name_the_chatbot_model(flow_yaml: String) -> String {
+    let Some(model) = STAGE_MODELS.try_with(|models| models.chatbot.clone()).ok().flatten() else { return flow_yaml };
+    let Ok(mut document) = serde_saphyr::from_str::<serde_json::Value>(&flow_yaml) else { return flow_yaml };
+    let Some(nodes) = document.pointer_mut("/graph/nodes").and_then(|nodes| nodes.as_array_mut()) else {
+        return flow_yaml;
+    };
+    if !nodes.iter().any(|node| node.get("type").and_then(|kind| kind.as_str()) == Some("answer")) {
+        return flow_yaml;
+    }
+    let mut changed = false;
+    for node in nodes {
+        if node.pointer("/model/name").and_then(|name| name.as_str()) == Some("graphrt-auto") {
+            node["model"]["name"] = serde_json::Value::String(model.clone());
+            changed = true;
+        }
+    }
+    if !changed {
+        return flow_yaml;
+    }
+    serde_saphyr::to_string(&document).unwrap_or(flow_yaml)
 }
 
 tokio::task_local! {
@@ -356,5 +388,28 @@ mod tests {
         remember_served(url, served(&["gemini-3.8-flash"]));
         assert_eq!(remembered_served(url), Some(served(&["gemini-3.8-flash"])));
         assert_eq!(remembered_served("https://other.test/v1"), None);
+    }
+
+    /// Item 375's uc02: the FAQ answers of a chatbot went through the model the router picked (Opus, Sonnet).
+    #[test]
+    fn a_chatbot_built_in_economy_answers_with_the_economy_model_and_no_other_agent_does() {
+        let config = config();
+        let chatbot = "graph:\n  nodes:\n    - { id: a, type: llm, model: { provider: graphrt, name: graphrt-auto } }\n    - { id: r, type: answer, answer: x }\n  edges: []\n";
+        let task = chatbot.replace("type: answer", "type: end");
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let (economy, good, outside) = runtime.block_on(async {
+            let economy = in_mode(StageModels::of(config, Some("economy")), async {
+                (name_the_chatbot_model(chatbot.to_owned()), name_the_chatbot_model(task.clone()))
+            })
+            .await;
+            let good =
+                in_mode(StageModels::of(config, Some("good")), async { name_the_chatbot_model(chatbot.to_owned()) })
+                    .await;
+            (economy, good, name_the_chatbot_model(chatbot.to_owned()))
+        });
+        assert!(economy.0.contains("gemini-3.5-flash-lite") && !economy.0.contains("graphrt-auto"), "{}", economy.0);
+        assert_eq!(economy.1, task, "an agent that is not a chatbot is left to the router");
+        assert_eq!(good, chatbot);
+        assert_eq!(outside, chatbot);
     }
 }

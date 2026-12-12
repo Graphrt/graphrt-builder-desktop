@@ -31,6 +31,37 @@ pub(super) fn source_has_personal_data(files: &[ExampleFileInfo]) -> bool {
     files.iter().any(|file| !file.personal_columns.is_empty())
 }
 
+/// Words that say a thing must not happen.
+const NEGATIONS: &[&str] = &["jangan", "tidak", "never", "not", "don", "dont", "without", "tanpa", "dilarang"];
+/// Words for the model a request keeps personal data from.
+const MODEL_WORDS: &[&str] = &["ai", "model", "llm", "gpt", "claude", "chatgpt", "gemini"];
+/// Words that name personal data.
+const PERSONAL_WORDS: &[&str] =
+    &["pribadi", "personal", "telepon", "phone", "nik", "pii", "privacy", "privasi", "ktp", "kartu", "card", "hp"];
+
+/// Whether the request says personal data must not go to the AI ("jangan dikirim ke AI", "must not go to the model").
+/// Item 375's uc08 said it in one sentence of the prompt and the transcript with its phone numbers still reached the
+/// model step: such a request is as good as a file that holds personal data.
+///
+/// @example "Nomor telepon pribadi jangan dikirim ke AI" is true
+/// @example "Summarize the AI news" is false
+pub(super) fn request_keeps_personal_data_from_model(request: &str) -> bool {
+    let words: Vec<String> = request
+        .to_lowercase()
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let personal = words.iter().any(|word| PERSONAL_WORDS.contains(&word.as_str()));
+    personal
+        && words.iter().enumerate().any(|(index, word)| {
+            NEGATIONS.contains(&word.as_str())
+                && words[index + 1..(index + 9).min(words.len())]
+                    .iter()
+                    .any(|next| MODEL_WORDS.contains(&next.as_str()))
+        })
+}
+
 /// Whether the catalog offers the `pii-mask` plugin for this graphrt, with both the steps used here.
 pub(super) fn pii_mask_available() -> bool {
     crate::plugins::active::current_catalog().is_some_and(|catalog| {
@@ -181,8 +212,13 @@ fn wrap_with_mask(nodes: &mut Vec<Json>, edges: &mut Vec<Json>, model_id: &str, 
 /// `flow_yaml` with `pii_guard: block` on its `llm` steps, and `pii-mask` around the ones it fits,
 /// when the attached files hold personal data. Unchanged otherwise, or when the document cannot be
 /// read or written back.
-pub(super) fn add_pii_protection(flow_yaml: String, files: &[ExampleFileInfo], masking_available: bool) -> String {
-    if !source_has_personal_data(files) {
+pub(super) fn add_pii_protection(
+    flow_yaml: String,
+    files: &[ExampleFileInfo],
+    masking_available: bool,
+    request: &str,
+) -> String {
+    if !source_has_personal_data(files) && !request_keeps_personal_data_from_model(request) {
         return flow_yaml;
     }
     let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };

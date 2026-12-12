@@ -108,7 +108,7 @@ fn a_file_with_two_roles_and_too_many_background_files_are_refused() {
     let pdf = vec!["/a/policy.pdf".to_owned()];
     let twice = check_chosen(&ChosenFiles { example: &[], context: &pdf, knowledge: &pdf, expected: &[] }).unwrap_err();
     assert!(twice.to_string().contains("two uses"), "{twice}");
-    let many: Vec<String> = (0..4).map(|index| format!("/a/note{index}.txt")).collect();
+    let many: Vec<String> = (0..7).map(|index| format!("/a/note{index}.txt")).collect();
     assert!(check_chosen(&ChosenFiles { example: &[], context: &many, knowledge: &[], expected: &[] }).is_err());
 }
 
@@ -125,7 +125,11 @@ fn a_result_is_never_the_usual_role_and_json_has_no_other() {
     let sheet = suggest_one("monthly report", "/a/sales.xlsx");
     assert_eq!(sheet.role, Some(FileRole::Example));
     assert!(sheet.allowed.contains(&FileRole::Expected));
-    assert_eq!(allowed_roles("/a/report.json"), vec![FileRole::Expected]);
+    // Item 378: a JSON, a web page or a SQL schema is background too (the round could not attach them).
+    assert_eq!(allowed_roles("/a/report.json"), vec![FileRole::Context, FileRole::Knowledge, FileRole::Expected]);
+    assert_eq!(allowed_roles("/a/page.html"), vec![FileRole::Context, FileRole::Knowledge]);
+    assert_eq!(allowed_roles("/a/schema.sql"), vec![FileRole::Context]);
+    assert_eq!(suggest_one("write from this schema", "/a/schema.sql").role, Some(FileRole::Context));
     assert!(!allowed_roles("/a/old.xls").contains(&FileRole::Expected));
     let chosen = ["/a/sales.xlsx".to_owned()];
     assert!(check_chosen(&ChosenFiles { expected: &chosen, ..ChosenFiles::default() }).is_ok());

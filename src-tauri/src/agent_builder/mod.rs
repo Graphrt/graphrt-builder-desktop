@@ -51,6 +51,7 @@ mod channels;
 pub mod chat_files;
 #[cfg(test)]
 mod check_fix_tests;
+mod code_checks;
 pub(crate) mod config_split;
 mod context_files;
 #[cfg(test)]
@@ -1773,6 +1774,7 @@ async fn draft_keeping_last(
         let written = flow::quote_text_fields(&written).unwrap_or(written);
         let flow_yaml = use_available_models(written, builder);
         // The router chooses the model of `graphrt-auto`: a temperature it may refuse is left out.
+        let flow_yaml = build_modes::name_the_chatbot_model(flow_yaml);
         let flow_yaml = router_params::drop_temperature_for_router_choice(flow_yaml);
         // A model step that reads a guessed path into a response gets the whole response instead.
         let flow_yaml = whole_response::read_whole_responses(flow_yaml);
@@ -1829,7 +1831,7 @@ async fn draft_keeping_last(
         // The check for emails and phone numbers before a model reads the person's cells is always the same.
         let flow_yaml = block_checks::add_personal_data_checks(flow_yaml);
         // Files that hold personal data: the model steps get graphrt's `pii_guard`, and `pii-mask` where it fits.
-        let flow_yaml = pii_guard::add_pii_protection(flow_yaml, files, pii_guard::pii_mask_available());
+        let flow_yaml = pii_guard::add_pii_protection(flow_yaml, files, pii_guard::pii_mask_available(), job);
         // A narrative step that reads the blocks of a tab is told to write an entry for each block.
         // (in the language the person asked the text in, which may not be the one they write in)
         let flow_yaml = block_checks::use_the_digest(flow_yaml);
@@ -2512,6 +2514,7 @@ fn validate_draft_waiving(
         gate(waivers::PARTS, report_parts::unread_problem(flow_yaml, trust.files, trust.request)),
         unused_tables::unused_tables_problem(flow_yaml),
         sql_addresses::address_in_query_problem(flow_yaml),
+        code_checks::first_run_problem(flow_yaml),
         sql_params::unbound_params_problem(flow_yaml),
         sql_params::file_function_problem(flow_yaml),
         keep_columns::listed_columns_problem(flow_yaml, trust.files),

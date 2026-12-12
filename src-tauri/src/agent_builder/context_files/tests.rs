@@ -47,3 +47,23 @@ async fn a_missing_or_empty_file_is_refused_by_name() {
     let error = background_note(&[empty.to_string_lossy().into_owned()]).await.unwrap_err();
     assert!(error.to_string().contains("empty.txt"), "{error}");
 }
+
+/// Item 378: item 375's uc05, uc06 and uc07 could not attach a JSON sample, a web page and a SQL schema as background.
+#[tokio::test]
+async fn a_sql_schema_a_json_sample_and_a_web_page_are_read_as_background() {
+    let folder = tempfile::tempdir().unwrap();
+    let write = |name: &str, body: &str| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, body).unwrap();
+        path.display().to_string()
+    };
+    let paths = [
+        write("schema.sql", "CREATE TABLE orders (id INT, total NUMERIC);"),
+        write("sample.json", "[{\"number\": 42, \"state\": \"open\"}]"),
+        write("page.html", "<html><body><p>Harga Rp 100.000</p></body></html>"),
+    ];
+    let note = background_note(&paths).await.unwrap().unwrap();
+    assert!(note.contains("CREATE TABLE orders"), "{note}");
+    assert!(note.contains("\"state\"") || note.contains("open"), "{note}");
+    assert!(note.contains("Harga Rp 100.000"), "{note}");
+}
