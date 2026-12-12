@@ -143,3 +143,19 @@ fn defect_5_a_grounded_text_that_reaches_a_send_is_stopped_before_the_card() {
     // The others write a file, a deck or a draft: nothing they say leaves the computer on its own.
     assert_eq!(gated, ["uc03"]);
 }
+
+/// Item 378, P2 (faults 7 and 9 of the report): the recorded flows with an address in the SQL and a temperature on the
+/// router's own choice of model.
+#[test]
+fn p2_the_address_in_uc09_s_sql_and_the_temperature_of_the_router_s_steps_are_found_in_the_recordings() {
+    let problem =
+        super::sql_addresses::address_in_query_problem(flow_of("uc09")).expect("uc09 wrote the CFO's address in SQL");
+    assert!(problem.contains("cfo"), "{problem}");
+    for id in ["uc03", "uc04", "uc05", "uc06", "uc07", "uc08", "uc10"] {
+        assert_eq!(super::sql_addresses::address_in_query_problem(flow_of(id)), None, "{id}");
+    }
+    let uc03 = flow_of("uc03");
+    assert!(uc03.contains("temperature"));
+    let mended = super::router_params::drop_temperature_for_router_choice(uc03.to_owned());
+    assert!(!mended.contains("temperature"), "uc03's steps ask the router and take no temperature");
+}

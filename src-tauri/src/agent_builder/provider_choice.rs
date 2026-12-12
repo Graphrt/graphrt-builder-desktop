@@ -118,7 +118,13 @@ const DATA_NEIGHBOURS: &[&str] = &[
 ];
 
 /// Words after a topic word that make it a verb ("email me", "email the report").
-const VERB_FOLLOWERS: &[&str] = &["me", "us", "him", "her", "them", "it", "saya", "aku", "kami"];
+const VERB_FOLLOWERS: &[&str] = &[
+    "me", "us", "him", "her", "them", "it", "saya", "aku", "kami", "the", "a", "an", "this", "that", "these", "those",
+    "my", "our", "your", "ini", "itu",
+];
+
+/// Words after a topic word that say where something goes: "Email goes to owner@x" names a recipient, not a mailbox.
+const GOES_TO: &[&str] = &["goes", "go", "gets", "sent", "delivered", "address", "dikirim"];
 
 /// Words of a plugin name that say nothing about which provider it is.
 const GENERIC_NAME_WORDS: &[&str] = &["api", "graph", "web", "bot", "cloud", "app", "business"];
@@ -279,7 +285,8 @@ pub(super) fn reads(job: &str, topic: &Topic) -> bool {
         let near = |words: &[String]| words.iter().any(|word| DATA_NEIGHBOURS.contains(&word.as_str()));
         let after_words = &words[index + 1..(index + 4).min(words.len())];
         let data = near(before) || near(after_words);
-        if !verb && !destination && !data {
+        let goes_to = after.is_some_and(|next| GOES_TO.contains(&next));
+        if !verb && !destination && !data && !goes_to {
             source = true;
         }
     }
@@ -776,6 +783,17 @@ mod tests {
         }
         // A mailbox to work through still is one.
         assert_eq!(choices_to_ask("Check my email every morning and summarize it", &mail_plugins(), &[]).len(), 1);
+    }
+
+    /// Item 375's uc07 and uc09: "Email goes to owner@x" and "do not email the workbook" send, they do not read.
+    #[test]
+    fn an_email_the_job_sends_or_names_as_a_recipient_is_not_a_mailbox_to_read() {
+        for job in [
+            "Report only changes compared with the last run. Email goes to owner@gadgetgarasi.example.test. In real runs fetch the URLs in the CSV.",
+            "If any of checks 1 to 5 fails, do not email the workbook to the CFO automatically: ask me to approve it first.",
+        ] {
+            assert!(choices_to_ask(job, &mail_plugins(), &[]).is_empty(), "{job}");
+        }
     }
 
     #[test]
