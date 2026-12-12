@@ -2504,6 +2504,20 @@ fn validate_draft(flow_yaml: &str, builder: &BuilderModel, trust: &DraftTrust<'_
     validate_draft_waiving(flow_yaml, builder, trust, &[])
 }
 
+/// What the model is told when its draft uses providers that are not set up; `place` is where
+/// they would have to be (this computer, or this team in Graphrt Studio).
+fn unavailable_providers_message(
+    unavailable: &[&str],
+    place: &str,
+    fallback_provider: &str,
+    fallback_model: &str,
+) -> String {
+    format!(
+        "model nodes use provider(s) {} that are not set up {place}; use provider `{fallback_provider}` with model `{fallback_model}`",
+        unavailable.join(", ")
+    )
+}
+
 /// [`validate_draft`] without the checks in `waived` ([`waivers`]): the ones the model returned the
 /// same problem for twice, which the person is told were not passed.
 fn validate_draft_waiving(
@@ -2524,11 +2538,11 @@ fn validate_draft_waiving(
         .filter(|provider| !builder.available_providers.iter().any(|available| available == provider))
         .collect();
     if !unavailable.is_empty() {
-        return Err(format!(
-            "model nodes use provider(s) {} that are not set up on this computer; use provider `{}` with model `{}`",
-            unavailable.join(", "),
+        return Err(unavailable_providers_message(
+            &unavailable,
+            credentials::current_provider_set_up_place(),
             provider_name(builder.choice.provider),
-            builder.choice.name
+            &builder.choice.name,
         ));
     }
     // Local CLI providers answer text only: no tool-calling agent steps, no images.

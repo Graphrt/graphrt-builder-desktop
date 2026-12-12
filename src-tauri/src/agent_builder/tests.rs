@@ -2056,3 +2056,22 @@ async fn a_repair_of_a_new_agent_may_send_only_the_steps_it_mends() {
     assert!(!agent.flow_yaml.contains("vision"), "{}", agent.flow_yaml);
     assert!(agent.flow_yaml.contains("id: reply"), "the steps the patch does not name stay: {}", agent.flow_yaml);
 }
+
+mod unavailable_providers_message_tests {
+    use super::super::unavailable_providers_message;
+    use crate::credentials::provider_set_up_place;
+
+    #[test]
+    fn the_desktop_text_names_this_computer_and_the_studio_text_names_the_team() {
+        let desktop = unavailable_providers_message(&["gemini"], provider_set_up_place(false), "openai", "gpt-4o-mini");
+        assert_eq!(
+            desktop,
+            "model nodes use provider(s) gemini that are not set up on this computer; use provider `openai` with model `gpt-4o-mini`"
+        );
+        let studio = unavailable_providers_message(&["gemini"], provider_set_up_place(true), "openai", "gpt-4o-mini");
+        assert_eq!(
+            studio,
+            "model nodes use provider(s) gemini that are not set up for this team; use provider `openai` with model `gpt-4o-mini`"
+        );
+    }
+}

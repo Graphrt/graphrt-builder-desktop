@@ -1180,6 +1180,31 @@ pub const NO_MODEL_CONNECTED: &str =
 pub const NO_MODEL_CONNECTED: &str =
     "an AI model (an owner of the team adds a model provider's API key in Connections > AI models)";
 
+/// Where a model provider has to be set up, for the messages that say it is not: this computer in
+/// the desktop app, the team in Graphrt Studio (keys are the team's, kept on the server).
+pub(crate) fn provider_set_up_place(studio: bool) -> &'static str {
+    if studio {
+        "for this team"
+    } else {
+        "on this computer"
+    }
+}
+
+/// What to do about a provider that is not set up: in Graphrt Studio an owner of the team adds
+/// the key, there is no other computer to connect it on.
+pub(crate) fn provider_set_up_advice(studio: bool) -> &'static str {
+    if studio {
+        "an owner of the team adds its API key in Connections > AI models, or pick another model"
+    } else {
+        "connect it in Connections or pick another model"
+    }
+}
+
+/// [`provider_set_up_place`] for the build that is running.
+pub(crate) fn current_provider_set_up_place() -> &'static str {
+    provider_set_up_place(!cfg!(feature = "desktop"))
+}
+
 /// Whether `provider` can be used right now (key stored, Ollama, or a CLI turned on and installed).
 pub fn is_provider_ready(store: &CredentialStore, db: &Database, provider: ModelProvider) -> AppResult<bool> {
     store.is_configured(provider, db)
@@ -1228,6 +1253,15 @@ mod tests {
 
     fn test_database() -> Database {
         Database::open_in_memory().expect("in-memory database opens")
+    }
+
+    #[test]
+    fn a_provider_that_is_not_set_up_is_named_for_the_computer_or_for_the_team() {
+        assert_eq!(provider_set_up_place(false), "on this computer");
+        assert_eq!(provider_set_up_place(true), "for this team");
+        assert_eq!(provider_set_up_advice(false), "connect it in Connections or pick another model");
+        assert!(provider_set_up_advice(true).starts_with("an owner of the team adds its API key"));
+        assert!(!provider_set_up_advice(true).contains("computer"));
     }
 
     #[test]

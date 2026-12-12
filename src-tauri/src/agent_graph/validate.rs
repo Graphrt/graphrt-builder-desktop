@@ -15,6 +15,7 @@ use graphrt_core::{Graph, Registry, Workflow};
 
 use super::model::{GraphEdgeView, GraphNodeView, GraphProblem, ProblemSeverity};
 use super::problem_codes;
+use crate::credentials;
 use crate::flow;
 
 /// Kinds that read a `model: {provider, name}` block.
@@ -180,14 +181,27 @@ fn provider_problems(
             let provider = node.config.get("model")?.get("provider")?.as_str().map(str::trim)?;
             let is_set_up = provider.is_empty() || available_providers.iter().any(|available| available == provider);
             (!is_set_up).then(|| {
-                let message = format!(
-                    "{} uses {provider}, which is not set up on this computer: connect it in Connections or pick another model",
-                    display_title(nodes, &node.id)
-                );
-                problem(ProblemSeverity::Error, problem_codes::MODEL_PROVIDER_NOT_SET_UP, message, Some(node.id.clone()), None)
+                let message = provider_message(&display_title(nodes, &node.id), provider, !cfg!(feature = "desktop"));
+                problem(
+                    ProblemSeverity::Error,
+                    problem_codes::MODEL_PROVIDER_NOT_SET_UP,
+                    message,
+                    Some(node.id.clone()),
+                    None,
+                )
             })
         })
         .collect()
+}
+
+/// Says a model step's provider is not set up: on this computer in the desktop app, for the team
+/// in Graphrt Studio (where the fix is the team's key, not a connection on a computer).
+fn provider_message(title: &str, provider: &str, studio: bool) -> String {
+    format!(
+        "{title} uses {provider}, which is not set up {}: {}",
+        credentials::provider_set_up_place(studio),
+        credentials::provider_set_up_advice(studio)
+    )
 }
 
 /// A graphrt build error, pinned to the node or edge it names.
@@ -245,4 +259,23 @@ fn problem(
 /// True when any problem blocks saving and Test.
 pub(super) fn has_errors(problems: &[GraphProblem]) -> bool {
     problems.iter().any(|problem| problem.severity == ProblemSeverity::Error)
+}
+
+#[cfg(test)]
+mod provider_message_tests {
+    use super::provider_message;
+
+    #[test]
+    fn the_desktop_text_names_this_computer_and_the_studio_text_names_the_team() {
+        let desktop = provider_message("Answer", "openai", false);
+        assert_eq!(
+            desktop,
+            "Answer uses openai, which is not set up on this computer: connect it in Connections or pick another model"
+        );
+        let studio = provider_message("Answer", "openai", true);
+        assert_eq!(
+            studio,
+            "Answer uses openai, which is not set up for this team: an owner of the team adds its API key in Connections > AI models, or pick another model"
+        );
+    }
 }

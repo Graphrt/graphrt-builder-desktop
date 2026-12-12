@@ -343,6 +343,9 @@ fn model_providers_that_are_not_set_up_are_errors() {
     let problem =
         graph.problems.iter().find(|problem| problem.code == problem_codes::MODEL_PROVIDER_NOT_SET_UP).unwrap();
     assert_eq!(problem.node_id.as_deref(), Some("answer_question"));
+    // The build that is running says where: this computer in the app, this team in Graphrt Studio.
+    let place = if cfg!(feature = "desktop") { "on this computer" } else { "for this team" };
+    assert!(problem.message.contains(&format!("which is not set up {place}")), "{}", problem.message);
 }
 
 #[test]
