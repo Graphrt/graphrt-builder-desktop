@@ -57,13 +57,13 @@ fn has_edge(document: &Json, source: &str, target: &str) -> bool {
 
 #[test]
 fn files_without_personal_columns_change_nothing() {
-    assert_eq!(add_pii_protection(REPLY.to_owned(), &files_with(&[]), true), REPLY);
-    assert_eq!(add_pii_protection(REPLY.to_owned(), &[], true), REPLY);
+    assert_eq!(add_pii_protection(REPLY.to_owned(), &files_with(&[]), true, ""), REPLY);
+    assert_eq!(add_pii_protection(REPLY.to_owned(), &[], true, ""), REPLY);
 }
 
 #[test]
 fn a_model_step_gets_the_guard_when_the_files_hold_personal_data() {
-    let changed = add_pii_protection(REPLY.to_owned(), &files_with(&["email"]), false);
+    let changed = add_pii_protection(REPLY.to_owned(), &files_with(&["email"]), false, "");
     let document = parse(&changed);
     assert_eq!(node(&document, "draft")["pii_guard"], "block");
     // Without the plugin nothing else changes: same steps, same edges.
@@ -77,19 +77,19 @@ fn a_step_that_sets_its_own_guard_keeps_it() {
         "      model: { provider: openai, name: gpt-4o-mini }\n",
         "      model: { provider: openai, name: gpt-4o-mini }\n      pii_guard: warn\n",
     );
-    let document = parse(&add_pii_protection(own, &files_with(&["phone"]), false));
+    let document = parse(&add_pii_protection(own, &files_with(&["phone"]), false, ""));
     assert_eq!(node(&document, "draft")["pii_guard"], "warn");
 }
 
 #[test]
 fn only_llm_steps_are_guarded() {
     let flow = REPLY.replace("type: llm", "type: agent");
-    assert_eq!(add_pii_protection(flow.clone(), &files_with(&["email"]), false), flow);
+    assert_eq!(add_pii_protection(flow.clone(), &files_with(&["email"]), false, ""), flow);
 }
 
 #[test]
 fn a_text_input_to_the_model_is_masked_and_the_answer_restored() {
-    let changed = add_pii_protection(REPLY.to_owned(), &files_with(&["email"]), true);
+    let changed = add_pii_protection(REPLY.to_owned(), &files_with(&["email"]), true, "");
     let document = parse(&changed);
 
     let mask = node(&document, "mask_draft_message");
@@ -121,7 +121,7 @@ fn a_text_input_to_the_model_is_masked_and_the_answer_restored() {
 #[test]
 fn a_model_whose_other_outputs_are_read_is_only_guarded() {
     let reads_usage = REPLY.replace("answer: \"{{#draft.text#}}\"", "answer: \"{{#draft.usage#}}\"");
-    let document = parse(&add_pii_protection(reads_usage, &files_with(&["email"]), true));
+    let document = parse(&add_pii_protection(reads_usage, &files_with(&["email"]), true, ""));
     assert_eq!(node(&document, "draft")["pii_guard"], "block");
     assert!(document["graph"]["nodes"].as_array().unwrap().iter().all(|node| node["type"] != "pii-mask.mask"));
 }
@@ -129,25 +129,46 @@ fn a_model_whose_other_outputs_are_read_is_only_guarded() {
 #[test]
 fn a_model_that_reads_no_text_input_is_only_guarded() {
     let flow = REPLY.replace("Reply to: {{#start.message#}}", "Reply to: {{#env.NOTE#}}");
-    let document = parse(&add_pii_protection(flow, &files_with(&["email"]), true));
+    let document = parse(&add_pii_protection(flow, &files_with(&["email"]), true, ""));
     assert_eq!(node(&document, "draft")["pii_guard"], "block");
     assert_eq!(document["graph"]["nodes"].as_array().unwrap().len(), 4);
 }
 
 #[test]
 fn the_draft_without_a_readable_document_is_returned_as_it_is() {
-    assert_eq!(add_pii_protection("not: [valid".to_owned(), &files_with(&["email"]), true), "not: [valid");
+    assert_eq!(add_pii_protection("not: [valid".to_owned(), &files_with(&["email"]), true, ""), "not: [valid");
 }
 
 #[test]
 fn running_it_twice_changes_nothing_more() {
-    let once = add_pii_protection(REPLY.to_owned(), &files_with(&["email"]), true);
-    let twice = add_pii_protection(once.clone(), &files_with(&["email"]), true);
+    let once = add_pii_protection(REPLY.to_owned(), &files_with(&["email"]), true, "");
+    let twice = add_pii_protection(once.clone(), &files_with(&["email"]), true, "");
     assert_eq!(parse(&once), parse(&twice));
 }
 
 #[test]
 fn the_guarded_draft_still_compiles() {
-    let changed = add_pii_protection(REPLY.to_owned(), &files_with(&["email"]), false);
+    let changed = add_pii_protection(REPLY.to_owned(), &files_with(&["email"]), false, "");
     crate::flow::compile_flow(&changed).expect("the draft with pii_guard compiles");
+}
+
+#[test]
+fn a_request_that_keeps_personal_data_from_the_model_guards_the_model_steps_without_a_personal_column() {
+    for request in [
+        "Nomor telepon atau email pribadi yang disebut di rapat jangan masuk ke notulen dan jangan dikirim ke AI.",
+        "Phone numbers must not go to the AI.",
+        "Never send customer phone numbers to the model",
+    ] {
+        assert!(request_keeps_personal_data_from_model(request), "{request}");
+        let changed = add_pii_protection(REPLY.to_owned(), &files_with(&[]), false, request);
+        assert!(changed.contains("pii_guard"), "{request}: {changed}");
+    }
+    for request in [
+        "Summarize the AI news every morning",
+        "Jangan kirim email ke pelanggan",
+        "Use the model gpt-4o for the phone book",
+    ] {
+        assert!(!request_keeps_personal_data_from_model(request), "{request}");
+    }
+    assert_eq!(add_pii_protection(REPLY.to_owned(), &files_with(&[]), true, "Summarize the AI news"), REPLY);
 }

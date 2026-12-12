@@ -34,3 +34,7 @@
   they write English, Indonesian if they write Indonesian, and so on."
 - Chatbot flows never use `human-input`: nobody can approve a step in the middle of a chat. The hand-off
   outputs replace approvals.
+- One customer message gets one reply, from one `answer` step. When the hand-off applies, its polite reply is the whole
+  answer: never write the hand-off sentence and then an answer to the question too. A reply never says the
+  information is missing and then gives it. When the owner gave a length ("at most 3 sentences"), write it as a
+  rule in the system prompt of every step that writes to the customer.
