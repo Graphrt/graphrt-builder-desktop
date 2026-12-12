@@ -83,6 +83,24 @@ async fn the_check_replays_the_agents_of_the_use_case_round() {
             &[],
             &[],
         ),
+        // Item 378's rerun: uc03's agent as the check saw it, whose number check refused "9,24%" (a fact of 0.0924). The
+        // replay runs it as the app's own mends leave it (`ratios_as_percent`), so the trial must no longer fail on it.
+        Case {
+            name: "uc03 (item 378 rerun)",
+            flow: Box::leak(
+                crate::agent_builder::grounding_numbers::read_ratios_as_percent(
+                    include_str!("../brief_check/fixtures/item378-uc03-flow.yaml").to_owned(),
+                )
+                .into_boxed_str(),
+            ),
+            ..case(
+                "uc03",
+                "",
+                include_str!("../brief_check/fixtures/item375-uc03-checklist-reply.json"),
+                &[],
+                &["numbers_not_in_the_facts"],
+            )
+        },
         case(
             "uc04",
             include_str!("../brief_check/fixtures/item375-uc04-flow.yaml"),
@@ -137,7 +155,7 @@ async fn the_check_replays_the_agents_of_the_use_case_round() {
     let mut failures = Vec::new();
     for case in cases.iter().filter(|case| case.name.contains(only.as_str())) {
         println!("== {}", case.name);
-        let paths = example_paths(case.name, &root);
+        let paths = example_paths(&case.name[..4], &root);
         if paths.is_empty() {
             // The build had no example file, so the app does no trial run and no check against the request.
             println!("  skipped: the case attaches no example file");
