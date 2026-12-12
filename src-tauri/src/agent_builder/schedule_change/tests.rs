@@ -285,3 +285,18 @@ fn every_cron_of_these_readings_is_one_the_scheduler_holds() {
             .unwrap_or_else(|error| panic!("{cron}: {error}"));
     }
 }
+
+/// Item 378's rerun: a sentence about the data was read as the schedule, and the days of a sentence about the shop as
+/// the days of the schedule.
+#[test]
+fn a_sentence_about_the_data_or_the_shop_is_not_about_when_the_agent_runs() {
+    let note = "File stoknya diperbarui di folder yang sama tiap sore; untuk uji pakai file contoh.";
+    assert_eq!(requested_for(note, Indonesian, true), None);
+    assert_eq!(requested_for("The export is updated every evening", English, true), None);
+    // The job's own words still are a schedule, and a message about running too.
+    assert_eq!(cron("Setiap sore kirim rekap", Indonesian).as_deref(), Some("0 0 17 * * *"));
+    assert!(matches!(requested_for("Jalankan tiap sore", Indonesian, true), Some(Requested::Cron { .. })));
+    // The first sentence's "tiap pagi" does not give the second sentence's days a schedule.
+    let both = "Hari Minggu toko tutup, jadi Senin pagi tidak usah kirim. Tiap pagi rekap.";
+    assert!(!matches!(requested_for(both, Indonesian, true), Some(Requested::DaysOnly(_))));
+}

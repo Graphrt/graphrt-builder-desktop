@@ -101,6 +101,7 @@ pub(super) fn may_hold(request: &BuildRequest) -> bool {
         && request.knowledge_files.is_empty()
         && request.expected_files.is_empty()
         && request.example_files.is_empty()
+        && request.context_files.is_empty()
 }
 
 /// A question of the app without its last sentence about what the draft does meanwhile ("Until you choose, the
