@@ -127,8 +127,7 @@ pub(super) fn add(flow_yaml: String, files: &[ExampleFileInfo], keep_rows_from_m
                 (id_of(node).to_owned(), node.get("sheet").and_then(Json::as_str).unwrap_or("sheet").to_owned())
             })
             .collect();
-        // The rows of a tab are cells of the person's file: when the request keeps personal data from the model, or a
-        // file holds some, the narrative gets the figures the queries made and not the rows (item 378: uc03's narrative
+        // The rows of a tab are cells of the person's file: when the request keeps personal data from the model, the narrative gets the figures the queries made and not the rows (item 378: uc03's narrative
         // read the notes column of the sales tab, with customers' phone numbers, and its trial run was refused).
         let rows = if keep_rows_from_model { Vec::new() } else { rows };
         for (id, sheet) in rows {

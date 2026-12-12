@@ -1823,8 +1823,8 @@ async fn draft_keeping_last(
         let flow_yaml = block_queries::set_header_rows(flow_yaml, files);
         let flow_yaml = block_queries::add_block_queries(flow_yaml, files);
         // The tabs of the workbooks the narrative does not read yet are given to it and to the check of its numbers.
-        let keep_rows_from_model =
-            pii_guard::request_keeps_personal_data_from_model(job) || pii_guard::source_has_personal_data(files);
+        // (only when the request says so: a file with personal columns is behind the check for emails and phones)
+        let keep_rows_from_model = pii_guard::request_keeps_personal_data_from_model(job);
         let (flow_yaml, digests) = workbook_digests::add(flow_yaml, files, keep_rows_from_model);
         if let Some(note) = workbook_digests::note(&digests, language) {
             if !stuck_notes.contains(&note) {
