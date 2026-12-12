@@ -398,7 +398,9 @@ where
             outcome
         }
     };
-    let outcome = rounds::run(&checklist.items, setup.config.max_repairs, check, gate, fixing).await;
+    // After a chat change, the agent's build mode may allow fewer fixes (`build_modes.yaml`).
+    let max_repairs = after_change::max_rounds().unwrap_or(setup.config.max_repairs);
+    let outcome = rounds::run(&checklist.items, max_repairs, check, gate, fixing).await;
     if let Some(version) = outcome.restore {
         setup.db.restore_agent_version(setup.agent_id, version)?;
     }
@@ -556,6 +558,22 @@ fn closing_words(
         }
     };
     lines.extend(stop);
+    // A build mode that allows one fix after a chat change (owner decision, item 374): what is left is the person's.
+    if after_change::max_rounds().is_some() && outcome.stop != Stop::Passed {
+        let left = outcome.verdicts.iter().filter(|verdict| !verdict.pass).count() + outcome.known.len();
+        if left > 0 {
+            lines.push(if id {
+                "Saya hanya mencoba satu kali memperbaiki hasil perubahan ini. Yang masih belum benar ada di daftar \
+                 bertanda ✗ di atas, dan untuk itu tidak ada lagi yang saya ubah. Tulis di chat mana yang perlu saya \
+                 perbaiki."
+                    .to_owned()
+            } else {
+                "I tried to fix the result of this change once. What is still not right is marked ✗ above, and I \
+                 changed nothing more for it. Tell me in the chat which of them to fix."
+                    .to_owned()
+            });
+        }
+    }
     let spent = rupiah(meter.spent_idr());
     let limit = rupiah(meter.limit_idr() as f64);
     // The check after a chat change has its own limit: it is not the build's cost (item 374's round 3).

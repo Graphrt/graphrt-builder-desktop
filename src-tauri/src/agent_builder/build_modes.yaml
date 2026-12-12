@@ -27,6 +27,11 @@ modes:
     repair: ""
     change: ""
     # What a build costs, in rupiah: the low and the high end, with and without example files.
+    # Owner decision (item 374, round 3): the check after a chat change asks for one fix, with one repair round; a fix
+    # that does not validate or makes it worse is not kept, and what is still wrong is told in the chat. Round 3's
+    # checks after a change cost Rp 15,597 and Rp 14,015 in this mode (one fix with two or three repairs on Sonnet).
+    change_check_rounds: 1
+    change_check_repairs: 1
     estimate_idr:
       with_example_files: [30000, 45000]
       without_example_files: [8000, 20000]

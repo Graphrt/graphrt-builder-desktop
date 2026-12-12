@@ -21,6 +21,18 @@ use crate::storage::Database;
 struct AfterChange {
     /// The change answered the app's question about the campaign slides: they no longer wait for the person.
     campaigns_answered: bool,
+    /// The limits of the agent's build mode (`build_modes.yaml`) for this check.
+    limits: Limits,
+}
+
+/// How much the check after a change may fix, by the agent's build mode (`build_modes.yaml`): `None` keeps the
+/// check's own limit (`max_repairs` of `brief_check.yaml`) and the repairs of any change.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Limits {
+    /// Most fixes the check asks the builder for after a change.
+    pub rounds: Option<usize>,
+    /// Most repair rounds of each of those fixes (a fix that still does not validate is not saved).
+    pub repairs: Option<usize>,
 }
 
 tokio::task_local! {
@@ -66,8 +78,28 @@ pub(crate) fn answered_before(db: &Database, agent_id: &str) -> bool {
 }
 
 /// Runs `future` (a check) as the check after a chat change.
+#[cfg(test)]
 pub(crate) async fn as_check_after_change<F: std::future::Future>(campaigns_answered: bool, future: F) -> F::Output {
-    AFTER_CHANGE.scope(AfterChange { campaigns_answered }, future).await
+    as_limited_check_after_change(campaigns_answered, Limits::default(), future).await
+}
+
+/// [`as_check_after_change`] within the `limits` of the agent's build mode.
+pub(crate) async fn as_limited_check_after_change<F: std::future::Future>(
+    campaigns_answered: bool,
+    limits: Limits,
+    future: F,
+) -> F::Output {
+    AFTER_CHANGE.scope(AfterChange { campaigns_answered, limits }, future).await
+}
+
+/// The most fixes the check running now may ask for after a change (`None`: the check's own limit).
+pub(crate) fn max_rounds() -> Option<usize> {
+    AFTER_CHANGE.try_with(|context| context.limits.rounds).ok().flatten()
+}
+
+/// The most repair rounds of a fix the check running now asks for after a change (`None`: as any change).
+pub(crate) fn fix_repairs() -> Option<usize> {
+    AFTER_CHANGE.try_with(|context| context.limits.repairs).ok().flatten()
 }
 
 /// The check after the chat change `instruction` of agent `agent_id`, whose document was `flow_before` before it:
@@ -99,7 +131,13 @@ pub async fn check_after_change(
     // The limits of a build, for this change alone.
     let meter = Meter::for_build(!paths.is_empty());
     let check = super::check_new_agent(db, credentials, agent_id, &paths, on_progress);
-    build_spend::metered(meter, as_check_after_change(answered, check)).await
+    // Owner decision (item 374, round 3): in the good mode one fix with one repair round, what is left told in the chat.
+    let mode = crate::agent_builder::build_modes::saved_mode(db, agent_id);
+    let limits = crate::agent_builder::build_modes::change_check_limits(
+        crate::agent_builder::build_modes::config(),
+        mode.as_deref(),
+    );
+    build_spend::metered(meter, as_limited_check_after_change(answered, limits, check)).await
 }
 
 #[cfg(test)]
@@ -202,5 +240,114 @@ mod tests {
             check_after_change(&db, &store, &agent.id, "Move the schedule to 9.", ECONOMY_T1, &|_| {}).await.unwrap();
         assert!(turn3.is_some());
         assert_eq!(server.requests_to("/chat/completions").len(), 3, "one more call: the judge");
+    }
+    /// What a check after a change sent to a fake router: the builder's calls, the note, and whether the agent changed.
+    async fn checked_after_a_change(mode: &str, fix_reply: fn(usize) -> String) -> (usize, usize, String, bool) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        use crate::conversations::channels::fake_http::{FakeResponse, FakeServer};
+        use crate::credentials::ModelProvider;
+        use crate::storage::models::{AgentKind, NewAgent};
+        let stream = |text: &str| {
+            let chunk =
+                serde_json::json!({"choices": [{"index": 0, "delta": {"content": text}, "finish_reason": "stop"}]});
+            FakeResponse::bytes(200, "text/event-stream", format!("data: {chunk}\n\ndata: [DONE]\n\n").into_bytes())
+        };
+        let builder_calls = Arc::new(AtomicUsize::new(0));
+        let explanations = Arc::new(AtomicUsize::new(0));
+        let (counted, explained) = (builder_calls.clone(), explanations.clone());
+        let server = FakeServer::start(move |request| {
+            let body = request.json();
+            let system = body["messages"][0]["content"].as_str().unwrap_or_default().to_owned();
+            if system.starts_with("You check what an automated agent made") {
+                // Round 3's judge: the items stay failing whatever the fix.
+                stream(r#"{"results": [{"id": "c1", "pass": false, "reason": "the tables of slides 2, 5, 8, 11, 14 still show last period's figures"}]}"#)
+            } else if system.starts_with("You help people who are not programmers") {
+                explained.fetch_add(1, Ordering::SeqCst);
+                stream("The fix did not work.")
+            } else {
+                let call = counted.fetch_add(1, Ordering::SeqCst) + 1;
+                stream(&fix_reply(call))
+            }
+        })
+        .await;
+        let db = Database::open_in_memory().unwrap();
+        db.set_setting(crate::graphrt_credit::SETTING_ROUTER_URL, &format!("{}/v1", server.base_url)).unwrap();
+        db.set_setting(crate::credentials::SETTING_OLLAMA_BASE_URL, "http://127.0.0.1:9").unwrap();
+        let store = CredentialStore::in_memory();
+        store.set_api_key(ModelProvider::Graphrt, "grt-after-change-0123456789").unwrap();
+        let agent = db
+            .create_agent(NewAgent {
+                name: "Answers".into(),
+                kind: AgentKind::Task,
+                description: "Answer questions about our bakery in a few sentences.".into(),
+                flow_yaml: SIMPLE.into(),
+            })
+            .unwrap();
+        crate::agent_builder::build_modes::save_mode(&db, &agent.id, Some(mode));
+        let checklist = serde_json::json!({"items": [{"id": "c1", "text": "The tables hold this month's figures", "required": true, "check": {"kind": "judge"}}]});
+        db.set_agent_setting(&agent.id, super::super::checklist::SETTING_KEY, &checklist).unwrap();
+        let before = SIMPLE.replace("title: Answer the question", "title: Answer");
+        let result = check_after_change(&db, &store, &agent.id, "Answer in English", &before, &|_| {})
+            .await
+            .unwrap()
+            .expect("checked");
+        let unchanged = db.get_agent(&agent.id).unwrap().flow_yaml == SIMPLE;
+        (builder_calls.load(Ordering::SeqCst), explanations.load(Ordering::SeqCst), result.summary, unchanged)
+    }
+
+    const SIMPLE: &str = include_str!("../../../fixtures/flows/simple_answer.yaml");
+
+    /// A fix that validates and changes the agent, but the judge still fails the item (round 3's September tables).
+    fn a_fix_that_changes_little(call: usize) -> String {
+        format!(
+            "I made the answer shorter.\n```yaml\nreplace_steps:\n- id: answer_question\n  type: llm\n  title: Answer the question, take {call}\n  model: {{ provider: openai, name: gpt-4o-mini, completion_params: {{ temperature: 0.2, max_tokens: 400 }} }}\n  prompt_template:\n  - {{ role: system, text: \"You answer clearly in at most two sentences.\" }}\n  - {{ role: user, text: \"{{{{#start.question#}}}}\" }}\n```\n"
+        )
+    }
+
+    /// A fix that never validates: the end reads a step that is not there.
+    fn a_fix_that_never_validates(_call: usize) -> String {
+        "I changed the result.\n```yaml\nreplace_steps:\n- id: end\n  type: end\n  outputs:\n  - { variable: result, value_selector: [no_such_step, text], value_type: string }\n```\n".to_owned()
+    }
+
+    /// Owner decision (item 374, round 3): after a chat change of an agent built in the good mode, the check asks for
+    /// one fix; the items it does not fix are told to the person, in plain words. The economy mode keeps its limit
+    /// (two fixes). Round 3's good checks cost Rp 15,597 and Rp 14,015.
+    #[tokio::test]
+    async fn the_good_mode_tries_one_fix_after_a_change_and_tells_what_is_left() {
+        let (calls, _, summary, unchanged) = checked_after_a_change("good", a_fix_that_changes_little).await;
+        assert_eq!(calls, 1, "one fix: {summary}");
+        assert!(!unchanged, "the fix that validates is kept");
+        assert!(summary.contains("✗ The tables hold this month's figures"), "{summary}");
+        assert!(summary.contains("I tried to fix the result of this change once"), "{summary}");
+        assert!(summary.contains("Cost of checking this change"), "{summary}");
+
+        // The economy mode keeps the check's own limits (two fixes, the repairs of any change); here its rounds stop
+        // because the same item fails after the fix, and no "once" note is added.
+        let modes = crate::agent_builder::build_modes::config();
+        assert_eq!(crate::agent_builder::build_modes::change_check_limits(modes, Some("economy")), Limits::default());
+        assert_eq!(
+            crate::agent_builder::build_modes::change_check_limits(modes, Some("good")),
+            Limits { rounds: Some(1), repairs: Some(1) }
+        );
+        let (_, _, summary, _) = checked_after_a_change("economy", a_fix_that_changes_little).await;
+        assert!(!summary.contains("I tried to fix the result of this change once"), "{summary}");
+    }
+
+    /// The fix of the good mode gets one repair round; a fix that still does not validate is not saved, is not
+    /// explained by a model, and what is wrong is told. The economy mode repairs as any change.
+    #[tokio::test]
+    async fn a_fix_of_the_good_mode_that_does_not_validate_after_one_repair_is_not_saved() {
+        let (calls, explained, summary, unchanged) = checked_after_a_change("good", a_fix_that_never_validates).await;
+        assert_eq!(calls, 2, "the fix and one repair: {summary}");
+        assert_eq!(explained, 0, "no model explains a fix the app asked for");
+        assert!(unchanged, "the agent stays as it was");
+        assert!(summary.contains("✗ The tables hold this month's figures"), "{summary}");
+        assert!(summary.contains("I tried to fix the result of this change once"), "{summary}");
+
+        let (calls, _, _, unchanged) = checked_after_a_change("economy", a_fix_that_never_validates).await;
+        assert!(calls > 2, "the economy mode repairs as before: {calls}");
+        assert!(unchanged);
     }
 }
