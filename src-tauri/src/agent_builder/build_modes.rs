@@ -46,6 +46,12 @@ pub struct Mode {
     /// the router picked Opus or Sonnet for a FAQ answer); empty: left to the router.
     #[serde(default)]
     pub chatbot: String,
+    /// Most fixes the check after a chat change asks for (none: the check's own `max_repairs`).
+    #[serde(default)]
+    pub change_check_rounds: Option<usize>,
+    /// Most repair rounds of each of those fixes (none: as any change).
+    #[serde(default)]
+    pub change_check_repairs: Option<usize>,
     pub estimate_idr: Estimate,
 }
 
@@ -141,6 +147,18 @@ impl StageModels {
             (Some(then), after) if after > 0 && round >= after => Some(then.as_str()),
             _ => self.repair.as_deref(),
         }
+    }
+}
+
+/// The limits of the check after a chat change of an agent built in mode `id` (the default mode for `None`).
+pub(crate) fn change_check_limits(
+    config: &ModesConfig,
+    id: Option<&str>,
+) -> crate::agent_builder::brief_check::after_change::Limits {
+    let mode = config.mode(id.unwrap_or(&config.default));
+    crate::agent_builder::brief_check::after_change::Limits {
+        rounds: mode.and_then(|mode| mode.change_check_rounds),
+        repairs: mode.and_then(|mode| mode.change_check_repairs),
     }
 }
 

@@ -1342,14 +1342,20 @@ async fn revise_in_its_mode(
             };
             let drafted =
                 draft_until_valid(builder, messages.clone(), on_progress, "Updating the steps", context).await;
-            let mut draft = explained_failure(
-                drafted,
-                builder,
-                instruction,
-                change_language,
-                &attached_names(files.as_ref().map(|saved| saved.files.as_slice()).unwrap_or_default()),
-            )
-            .await?;
+            // A fix the app asked for that does not validate is not saved and needs no sentences of a model: the check
+            // tells the person what is still wrong (round 3 paid Sonnet Rp 283 for them).
+            let mut draft = if extras.from_the_app {
+                drafted?
+            } else {
+                explained_failure(
+                    drafted,
+                    builder,
+                    instruction,
+                    change_language,
+                    &attached_names(files.as_ref().map(|saved| saved.files.as_slice()).unwrap_or_default()),
+                )
+                .await?
+            };
             // An order answered with "if you want, I can change it" is asked for once more: the
             // person already said what they want.
             if draft.answer.is_some() && intent::gives_an_order(instruction) {
@@ -2006,6 +2012,11 @@ async fn draft_keeping_last(
         // only when it binds the query goes back like any other problem. After the repair rounds
         // it is told to the person instead of failing the build, and so is a trial that could not run.
         let max_repairs = if files.is_empty() { MAX_REPAIR_ATTEMPTS } else { MAX_REPAIR_ATTEMPTS_WITH_FILES };
+        // A fix the check asks for after a chat change has the repairs of the agent's build mode (`build_modes.yaml`).
+        let max_repairs = match (from_the_app, brief_check::after_change::fix_repairs()) {
+            (true, Some(most)) => max_repairs.min(most),
+            _ => max_repairs,
+        };
         let mut trial_note: Option<String> = None;
         // A change that only adds must not narrow the report, and a value a filter compares a column
         // with must be one the example file has (read locally; no cell value goes to the model).
