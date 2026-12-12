@@ -144,12 +144,22 @@ pub(super) fn requested_for(text: &str, language: Language, has_schedule: bool) 
     }
     // "Senin sampai Sabtu", "Monday and Thursday", "Minggu libur": the days of the week, when the words are about
     // running ("jalankan", "setiap", "schedule"). A day alone in a sentence about the data is not one.
-    let says_when_to_run = words.iter().any(|word| {
-        SCHEDULE_CONTEXT_WORDS.iter().any(|known| word.starts_with(known))
-            || ["setiap", "tiap", "every", "each"].contains(&word.as_str())
+    // Read sentence by sentence: "Hari Minggu toko tutup ... ganti jamnya" is about the shop, and "tiap pagi" of the
+    // job's first sentence must not make it a schedule (item 378's rerun: a warning about "Senin, Minggu").
+    let days_asked = text.split(['.', '!', '?', '\n', ';']).find_map(|sentence| {
+        let words = when::words_of(sentence);
+        let says_when_to_run = words.iter().any(|word| {
+            SCHEDULE_CONTEXT_WORDS.iter().any(|known| word.starts_with(known))
+                || ["setiap", "tiap", "every", "each"].contains(&word.as_str())
+        });
+        if says_when_to_run {
+            when::days_in(&words)
+        } else {
+            None
+        }
     });
-    if says_when_to_run {
-        if let Some(days) = when::days_in(&when::words_of(text)) {
+    {
+        if let Some(days) = days_asked {
             let named_time = guided::named_hour(text).map(|hour| (hour, minute_of(text, hour)));
             return Some(match named_time {
                 Some((hour, minute)) => Requested::Cron {
@@ -176,7 +186,10 @@ pub(super) fn requested_for(text: &str, language: Language, has_schedule: bool) 
             return Some(Requested::Unclear);
         }
     }
-    if let Some((cron, words)) = guided::requested_schedule(text, language) {
+    // "File stoknya diperbarui tiap sore": how often the data changes, not when the agent runs (item 378's rerun saved
+    // 17:00 over the 07:00 the person asked). Only a message with a word about running is a schedule then.
+    let about_the_data = describes_the_data(&words) && !mentions_schedule;
+    if let Some((cron, words)) = guided::requested_schedule(text, language).filter(|_| !about_the_data) {
         let (cron, words) = with_minute(cron, words, text);
         return Some(Requested::Cron { cron, words });
     }
@@ -239,6 +252,31 @@ fn moves_the_time(words: &[String]) -> bool {
     words.iter().enumerate().any(|(index, word)| {
         MOVE_WORDS.contains(&word.as_str())
             && words[index + 1..(index + 4).min(words.len())].iter().any(|next| TIME_NOUNS.contains(&next.as_str()))
+    })
+}
+
+/// Verbs of what happens to the data, not to the agent ("diperbarui", "is updated").
+const DATA_CHANGE_VERBS: &[&str] = &[
+    "diperbarui",
+    "diupdate",
+    "diisi",
+    "masuk",
+    "berubah",
+    "datang",
+    "updated",
+    "refreshed",
+    "changes",
+    "arrives",
+    "exported",
+    "diekspor",
+    "diunggah",
+];
+
+/// Whether a repeat word of the text follows a verb about the data ("diperbarui tiap sore", "is exported every day").
+fn describes_the_data(words: &[String]) -> bool {
+    words.iter().enumerate().any(|(index, word)| {
+        DATA_CHANGE_VERBS.contains(&word.as_str())
+            && words[index + 1..(index + 6).min(words.len())].iter().any(|next| REPEAT_CUES.contains(&next.as_str()))
     })
 }
 
