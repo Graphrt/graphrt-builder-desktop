@@ -154,6 +154,9 @@ export function pluginSettingsPath(pluginName: string): string {
 /** "Import a project" (Home › Agents › Import): a Graphrt project folder becomes an agent. */
 export const importProjectPath = '/new/import'
 
+/** Record a browser task: do it once in a browser window, get an agent (New agent). */
+export const recordBrowserPath = '/new/record'
+
 /** The add / update wizard of a catalog skill. */
 export const skillAddPattern = '/skills/add/:skillName'
 

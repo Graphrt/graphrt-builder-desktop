@@ -9,6 +9,7 @@ pub mod agent_tools;
 pub mod agents;
 pub mod app_settings;
 pub mod app_update;
+pub mod browser_recorder;
 pub mod builder;
 pub mod chains;
 pub mod channels;

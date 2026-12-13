@@ -28,6 +28,8 @@ pub struct AppState {
     pub node_runtime: Arc<NodeRuntime>,
     /// Installed graphrt plugins (they run on `node_runtime`).
     pub plugins: Arc<crate::plugins::PluginService>,
+    /// Record a task in a browser window and make an agent of it (New agent > Record a browser task).
+    pub browser_recorder: Arc<crate::browser_recorder::BrowserRecorder>,
     /// Agent skills: the catalog's, the ones written here, and what each may use.
     pub skills: Arc<crate::skills::SkillService>,
     /// What agents learned: lessons, the ones waiting for the owner, feedback on runs.

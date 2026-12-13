@@ -37,6 +37,7 @@ pub mod events;
 pub(crate) mod host;
 mod icons;
 mod install;
+pub mod isolated;
 mod job_match;
 pub(crate) mod malware_yank;
 pub(crate) mod marketplace;

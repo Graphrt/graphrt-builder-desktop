@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Added
+
+- **Record a browser task** (New agent): once the Browser automation plugin is installed, a fourth card opens a small wizard. You confirm the page and the sites it may use, optionally log in first (the login is saved encrypted by the plugin), and do the task once in a browser window while the steps appear in the app. **Pause** leaves what you do out, **Mark as sensitive** drops a typed value, and **Finish recording** opens a check screen where you remove steps, choose "Ask every time" for a value, name the agent and save it. Saving can add the sites to the plugin's own list so the agent can run. The recording runs on a plugin process of its own, so the settings you stored are not changed. Passwords, codes and card numbers are never read by the plugin, and a login form is not recorded. It works in the desktop app only (the window opens on your screen). Not in this release: highlighting each step in a "try run" and pausing inside the plugin; both need a change in the plugin.
+
 ## [0.4.10] - 2026-12-12
 
 The app and Put it online run graphrt 0.17.0 (was 0.15.0).
