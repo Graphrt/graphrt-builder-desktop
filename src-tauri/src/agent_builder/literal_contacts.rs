@@ -85,6 +85,114 @@ pub(crate) fn leave_literals_out(flow_yaml: String) -> String {
     }
 }
 
+/// The fields of one line of a CSV file (a field in quotes may hold commas and doubled quotes).
+fn csv_fields(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut field = String::new();
+    let mut quoted = false;
+    let mut characters = line.chars().peekable();
+    while let Some(character) = characters.next() {
+        match character {
+            '"' if quoted && characters.peek() == Some(&'"') => {
+                field.push('"');
+                characters.next();
+            }
+            '"' => quoted = !quoted,
+            ',' if !quoted => fields.push(std::mem::take(&mut field)),
+            other => field.push(other),
+        }
+    }
+    fields.push(field);
+    fields
+}
+
+/// The settings of the table that hold an address or a number of a person, with what stands where they were read.
+pub(super) fn contact_settings(settings_csv: &str) -> Vec<(String, &'static str)> {
+    settings_csv
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let fields = csv_fields(line);
+            let (key, value) = (fields.first()?.trim().to_owned(), fields.get(1)?.trim().to_owned());
+            let shape = if EMAIL.as_ref().is_some_and(|email| email.is_match(&value)) {
+                EMAIL_LEFT_OUT
+            } else if NUMBERS.iter().any(|number| number.is_match(&value)) {
+                NUMBER_LEFT_OUT
+            } else {
+                return None;
+            };
+            (!key.is_empty()).then_some((key, shape))
+        })
+        .collect()
+}
+
+fn replace_reads(value: &mut Json, reads: &[(Regex, &'static str)]) -> usize {
+    match value {
+        Json::String(text) => {
+            let mut changed = 0;
+            for (read, stands) in reads {
+                if read.is_match(text) {
+                    *text = read.replace_all(text, *stands).into_owned();
+                    changed += 1;
+                }
+            }
+            changed
+        }
+        Json::Array(items) => items.iter_mut().map(|item| replace_reads(item, reads)).sum(),
+        Json::Object(fields) => fields.values_mut().map(|item| replace_reads(item, reads)).sum(),
+        _ => 0,
+    }
+}
+
+/// `flow_yaml` with the reads of an address or a number of the owner's settings taken out of the text of its guarded model
+/// steps (`{{#app_settings.data.value.kirim_email_to#}}` where the table holds an email): the guard stops on the value
+/// the table holds, and the step never needs it, the step that sends reads the row. The model steps of a document read the
+/// table when the model wrote the read or when the app moved an address there; the value the owner wrote is theirs, but the
+/// engine's guard cannot tell. Unchanged when the table holds no such value, no guarded step reads one, or the document
+/// cannot be read or written back.
+pub(crate) fn leave_setting_reads_out(flow_yaml: String, settings_csv: Option<&str>) -> String {
+    let contacts = settings_csv.map(contact_settings).unwrap_or_default();
+    if contacts.is_empty() {
+        return flow_yaml;
+    }
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let Some(nodes) = document.get_mut("graph").and_then(|graph| graph.get_mut("nodes")).and_then(Json::as_array_mut)
+    else {
+        return flow_yaml;
+    };
+    let owner_steps: Vec<String> = nodes
+        .iter()
+        .filter(|node| super::owner_data::is_owner_source(node))
+        .filter_map(|node| node.get("id").and_then(Json::as_str).map(str::to_owned))
+        .collect();
+    let reads: Vec<(Regex, &'static str)> = owner_steps
+        .iter()
+        .flat_map(|step| contacts.iter().map(move |(key, stands)| (step, key, *stands)))
+        .filter_map(|(step, key, stands)| {
+            let pattern =
+                format!(r"\{{\{{#{}\.data\.(?:value|facts)\.{}#\}}\}}", regex::escape(step), regex::escape(key));
+            Regex::new(&pattern).ok().map(|read| (read, stands))
+        })
+        .collect();
+    if reads.is_empty() {
+        return flow_yaml;
+    }
+    let changed: usize = nodes.iter_mut().filter(|node| is_guarded(node)).map(|node| replace_reads(node, &reads)).sum();
+    if changed == 0 {
+        return flow_yaml;
+    }
+    match serde_saphyr::to_string(&Json::Object(document)) {
+        Ok(yaml) => {
+            log::info!("{changed} read(s) of an address of the settings left out of guarded model steps");
+            yaml
+        }
+        Err(error) => {
+            log::warn!("could not write the document back after leaving a setting out of a prompt: {error}");
+            flow_yaml
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,5 +223,31 @@ mod tests {
         assert_eq!(guarded.matches("[number left out]").count(), 2, "{guarded}");
         let open = flow("");
         assert_eq!(leave_literals_out(open.clone()), open);
+    }
+
+    const WITH_SETTINGS: &str = "version: \"1\"\nname: T\ngraph:\n  nodes:\n    - id: app_settings\n      type: duckdb.query\n      tables:\n        settings:\n          path: config/settings.csv\n      sql: SELECT 1 AS facts\n    - id: m\n      type: llm\n      pii_guard: block\n      prompt_template:\n      - role: system\n        text: Send it to {{#app_settings.data.value.kirim_email_to#}} at {{#app_settings.data.value.jam_kirim#}}, limit {{#app_settings.data.value.limit#}}\n  edges: []\n";
+    const TABLE: &str = "setting,value,note\nkirim_email_to,gudang@warunggrosir.example.test,\"to of the step \"\"Send\"\"\"\njam_kirim,08:00,hour\nlimit,3,x\n";
+
+    #[test]
+    fn the_address_of_the_settings_is_not_read_into_a_guarded_step_but_the_hour_and_the_limit_are() {
+        let left = leave_setting_reads_out(WITH_SETTINGS.to_owned(), Some(TABLE));
+        assert!(!left.contains("kirim_email_to"), "{left}");
+        assert!(left.contains("Send it to [address left out] at {{#app_settings.data.value.jam_kirim#}}"), "{left}");
+        assert!(left.contains("{{#app_settings.data.value.limit#}}"), "{left}");
+        assert_eq!(leave_setting_reads_out(left.clone(), Some(TABLE)), left);
+    }
+
+    #[test]
+    fn a_step_without_the_guard_and_a_table_without_an_address_keep_their_reads() {
+        let open = WITH_SETTINGS.replace("      pii_guard: block\n", "");
+        assert_eq!(leave_setting_reads_out(open.clone(), Some(TABLE)), open);
+        assert_eq!(
+            leave_setting_reads_out(WITH_SETTINGS.to_owned(), Some("setting,value,note\nlimit,3,x\n")),
+            WITH_SETTINGS
+        );
+        assert_eq!(leave_setting_reads_out(WITH_SETTINGS.to_owned(), None), WITH_SETTINGS);
+        // A read of a step that is not the owner's table is not touched.
+        let other = WITH_SETTINGS.replace("path: config/settings.csv", "path: uploads/stock.csv");
+        assert_eq!(leave_setting_reads_out(other.clone(), Some(TABLE)), other);
     }
 }

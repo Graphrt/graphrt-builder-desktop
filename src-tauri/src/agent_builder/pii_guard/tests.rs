@@ -172,3 +172,65 @@ fn a_request_that_keeps_personal_data_from_the_model_guards_the_model_steps_with
     }
     assert_eq!(add_pii_protection(REPLY.to_owned(), &files_with(&[]), true, "Summarize the AI news"), REPLY);
 }
+
+/// The chatbot of rerun 8's uc02: a shop that gives its own phone number and email from its FAQ.
+const SHOP_BOT: &str = r#"version: "1"
+name: shop
+graph:
+  nodes:
+    - { id: start, type: start, variables: [{ variable: message, type: paragraph, required: true }] }
+    - { id: look_up, type: knowledge-retrieval, query_variable_selector: [start, message], dataset_ids: [kb_1] }
+    - id: answer
+      type: llm
+      context: { enabled: true, variable_selector: [look_up, result] }
+      prompt_template:
+        - { role: system, text: "Answer from {{#context#}}" }
+        - { role: user, text: "{{#start.message#}}" }
+    - id: handoff
+      type: llm
+      prompt_template:
+        - { role: user, text: "{{#start.message#}}" }
+    - { id: say, type: answer, answer: "{{#answer.text#}}" }
+  edges:
+    - { source: start, target: look_up }
+    - { source: look_up, target: answer }
+    - { source: start, target: handoff }
+    - { source: answer, target: say }
+"#;
+
+const SAYS_KEEP_FROM_AI: &str = "Customers write their phone number in the chat, it must never reach the AI";
+
+#[test]
+fn the_faq_of_the_shop_does_not_stop_the_answer_but_the_message_of_the_customer_is_still_checked() {
+    let built = add_pii_protection(SHOP_BOT.to_owned(), &[], true, SAYS_KEEP_FROM_AI);
+    let document = parse(&built);
+    // The step that reads the FAQ has no engine guard (it would stop on the shop's own number), and the customer's
+    // message goes through the mask and a check that stops the run on what the mask missed.
+    let answer = node(&document, "answer");
+    assert!(answer.get("pii_guard").is_none(), "{built}");
+    let check = node(&document, "mask_answer_message_check");
+    assert_eq!(check["on_fail"], "error");
+    assert!(has_edge(&document, "mask_answer_message", "mask_answer_message_check"));
+    assert!(has_edge(&document, "mask_answer_message_check", "answer"));
+    // The step that reads only the customer's message keeps the guard, whatever the mask does.
+    assert_eq!(node(&document, "handoff")["pii_guard"], "block", "{built}");
+    // A second pass (a revision) changes nothing.
+    assert_eq!(add_pii_protection(built.clone(), &[], true, SAYS_KEEP_FROM_AI), built);
+}
+
+#[test]
+fn without_the_mask_a_step_that_reads_the_faq_and_the_raw_message_keeps_the_engine_guard() {
+    let built = add_pii_protection(SHOP_BOT.to_owned(), &[], false, SAYS_KEEP_FROM_AI);
+    let document = parse(&built);
+    assert_eq!(node(&document, "answer")["pii_guard"], "block", "{built}");
+    assert_eq!(node(&document, "handoff")["pii_guard"], "block", "{built}");
+    assert!(document["graph"]["nodes"].as_array().unwrap().iter().all(|node| node["type"] != "text-check"));
+}
+
+#[test]
+fn a_step_with_the_history_of_the_conversation_keeps_the_engine_guard_even_with_the_mask() {
+    let remembering =
+        SHOP_BOT.replace("      context:", "      memory: { window: { enabled: true, size: 5 } }\n      context:");
+    let built = add_pii_protection(remembering, &[], true, SAYS_KEEP_FROM_AI);
+    assert_eq!(node(&parse(&built), "answer")["pii_guard"], "block", "{built}");
+}
