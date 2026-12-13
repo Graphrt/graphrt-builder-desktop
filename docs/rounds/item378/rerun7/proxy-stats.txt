@@ -1,0 +1,20 @@
+uc09 calls 24 ok 24 non200 0 refused 0 {'gemini-3.8-flash': 4, 'gemini-3.5-flash-lite': 16, 'claude-haiku-5-5': 2, 'claude-opus-5-5': 2}
+  statuses Counter({200: 24}) errs Counter()
+uc02 calls 8 ok 8 non200 0 refused 0 {'gemini-3.8-flash': 1, 'claude-haiku-5-5': 3, 'gemini-3.5-flash-lite': 4}
+  statuses Counter({200: 8}) errs Counter()
+uc03 calls 24 ok 24 non200 0 refused 0 {'gemini-3.8-flash': 5, 'gemini-3.5-flash-lite': 16, 'claude-haiku-5-5': 3}
+  statuses Counter({200: 24}) errs Counter()
+uc08 calls 12 ok 12 non200 0 refused 0 {'gemini-3.8-flash': 1, 'claude-haiku-5-5': 3, 'gemini-3.5-flash-lite': 5, 'claude-opus-5-5': 3}
+  statuses Counter({200: 12}) errs Counter()
+uc07 calls 11 ok 11 non200 0 refused 0 {'gemini-3.8-flash': 1, 'claude-haiku-5-5': 3, 'gemini-3.5-flash-lite': 7}
+  statuses Counter({200: 11}) errs Counter()
+uc04 calls 45 ok 45 non200 0 refused 0 {'gemini-3.8-flash': 1, 'gemini-3.5-flash-lite': 41, 'claude-haiku-5-5': 3}
+  statuses Counter({200: 45}) errs Counter()
+uc05 calls 19 ok 19 non200 0 refused 0 {'gemini-3.8-flash': 1, 'gemini-3.5-flash-lite': 12, 'claude-haiku-5-5': 6}
+  statuses Counter({200: 19}) errs Counter()
+uc10 calls 23 ok 22 non200 1 refused 0 {'gemini-3.8-flash': 1, 'gemini-3.5-flash-lite': 18, 'claude-haiku-5-5': 3}
+  statuses Counter({200: 22, 402: 1}) errs Counter({'{"balance_micro": 34948398553, "code": "confirm_required", "': 1})
+uc06 calls 17 ok 16 non200 1 refused 0 {'gemini-3.8-flash': 1, 'claude-haiku-5-5': 3, 'gemini-3.5-flash-lite': 12}
+  statuses Counter({200: 16, 402: 1}) errs Counter({'{"balance_micro": 28732179275, "code": "confirm_required", "': 1})
+uc01 calls 25 ok 20 non200 5 refused 1 {'gemini-3.8-flash': 5, 'gemini-3.5-flash-lite': 13, 'claude-haiku-5-5': 2}
+  statuses Counter({200: 20, 402: 4, None: 1}) errs Counter({'{"balance_micro": 12108426606, "code": "confirm_required", "': 2, '{"balance_micro": 25103090494, "code": "confirm_required", "': 1, '{"balance_micro": 13932605060, "code": "confirm_required", "': 1, '': 1})
