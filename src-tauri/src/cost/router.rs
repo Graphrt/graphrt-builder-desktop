@@ -127,7 +127,10 @@ mod tests {
     #[tokio::test]
     async fn without_a_graphrt_sign_in_the_person_is_asked_to_sign_in_and_the_router_is_not_called() {
         let error = prices(None).post("estimate", &serde_json::json!({})).await.unwrap_err();
-        assert!(matches!(&error, AppError::Credentials(words) if words.contains("Connections > AI models")), "{error:?}");
+        assert!(
+            matches!(&error, AppError::Credentials(words) if words.contains("Connections > AI models")),
+            "{error:?}"
+        );
     }
 
     #[tokio::test]
