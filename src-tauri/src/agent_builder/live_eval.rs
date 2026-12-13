@@ -37,8 +37,11 @@ mod figures;
 mod fixture_run;
 mod language;
 mod mock_services;
+mod rca_files;
 mod rca_harness;
+mod rca_owner;
 mod rca_replay;
+mod rca_trials;
 mod report;
 mod report_files;
 mod round27;
@@ -675,6 +678,7 @@ async fn full_document_build(db: &Database, builder: &BuilderModel, request: Bui
         change: None,
         samples: None,
         knowledge_base: None,
+        saved_settings: None,
         from_the_app: false,
     };
     let draft = draft_until_valid(builder, messages, &|_| {}, "Drafting the steps", context).await?;

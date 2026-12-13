@@ -54,6 +54,7 @@ pub mod chat_files;
 mod check_fix_tests;
 mod claims;
 mod code_checks;
+mod config_files;
 pub(crate) mod config_split;
 mod context_files;
 #[cfg(test)]
@@ -143,6 +144,7 @@ mod narrative_rules;
 mod narrative_tests;
 mod needs;
 mod output_file;
+pub(crate) mod owner_data;
 #[cfg(test)]
 mod p1_round_tests;
 mod period_scope;
@@ -163,6 +165,7 @@ mod qc_pack;
 mod question_topics;
 #[cfg(test)]
 mod rca1_tests;
+pub mod readiness;
 mod reasoning_effort;
 mod repair;
 mod repeated_approval;
@@ -727,6 +730,7 @@ async fn build_core(
                     settings: None,
                 }),
                 knowledge_base: request.knowledge_base.as_ref(),
+                saved_settings: None,
                 from_the_app: false,
             };
             let mut last_document = None;
@@ -1377,6 +1381,7 @@ async fn revise_in_its_mode(
                     settings: saved_settings.as_deref(),
                 }),
                 knowledge_base: extras.knowledge_base.as_ref(),
+                saved_settings: saved_settings.as_deref(),
                 from_the_app: extras.from_the_app,
             };
             let drafted =
@@ -1780,6 +1785,7 @@ async fn draft_keeping_last(
         samples,
         plugins,
         knowledge_base,
+        saved_settings,
         from_the_app,
     } = context;
     let is_a_change = unchanged.is_some();
@@ -1935,12 +1941,16 @@ async fn draft_keeping_last(
                 stuck_notes.push(note);
             }
         }
+        // The owner's own files (the settings the app made) are not the person's data: no check stops on them.
+        let flow_yaml = owner_data::drop_owner_checks(flow_yaml);
         // The check for emails and phone numbers before a model reads the person's cells is always the same.
         let flow_yaml = block_checks::add_item_personal_data_checks(block_checks::add_personal_data_checks(flow_yaml));
         // Files that hold personal data: the model steps get graphrt's `pii_guard`, and `pii-mask` where it fits.
         let flow_yaml = pii_guard::add_pii_protection(flow_yaml, files, pii_guard::pii_mask_available(), job);
         // An address or number the model wrote into the text of a guarded step (the team's own mailbox) stops every run.
         let flow_yaml = literal_contacts::leave_literals_out(flow_yaml);
+        // The same for the address the settings table holds, read by a guarded step: the sending step reads it, not the model.
+        let flow_yaml = literal_contacts::leave_setting_reads_out(flow_yaml, settings_csv.as_deref());
         // A narrative step that reads the blocks of a tab is told to write an entry for each block.
         // (in the language the person asked the text in, which may not be the one they write in)
         let flow_yaml = block_checks::use_the_digest(flow_yaml);
@@ -2114,6 +2124,14 @@ async fn draft_keeping_last(
                 None => Ok(summary),
             },
             (other, _) => other,
+        };
+        // A file a table reads must be one the saved agent has at its first run (item 378's rerun 8, uc07).
+        let validated = match validated {
+            Ok(summary) => match config_files::problem(&flow_yaml, settings_csv.as_deref().or(saved_settings)) {
+                Some(problem) => Err(problem),
+                None => Ok(summary),
+            },
+            other => other,
         };
         // The steps that need no model are tried on the example files: a SQL error DuckDB finds
         // only when it binds the query goes back like any other problem. After the repair rounds
@@ -2396,6 +2414,9 @@ struct DraftContext<'a> {
     plugins: Option<&'a crate::plugins::plugin_prompt::PluginPrompt>,
     /// The knowledge base of the person's knowledge files: a draft must read it (a new agent only).
     knowledge_base: Option<&'a knowledge_files::KnowledgeBaseRef>,
+    /// The table of settings the agent already has (`config/settings.csv`), for a change: a document that reads the
+    /// file finds it there ([`config_files`]).
+    saved_settings: Option<&'a str>,
     /// The change is one the app asked for (the check's fix): a draft whose trial on the example files still fails
     /// after the repairs is not saved, as a person's change with a note would be (item 374's round 3 saved such a fix,
     /// and the agent no longer ran).

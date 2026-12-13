@@ -94,6 +94,21 @@ pub(crate) fn current_search() -> Option<Arc<super::PluginService>> {
 }
 
 /// The published catalog, if the app has one (fetched or saved).
+/// Whether the catalog says the plugin `name` reaches nothing outside the computer: no network, no secrets, no hosts and no
+/// program it may start. `None` when the catalog is not loaded or does not list it. A step of such a plugin that does not
+/// change anything (see [`super::operations::sends`]) can be run in a trial without a credential and without being seen.
+pub(crate) fn plugin_reaches_nothing_outside(name: &str) -> Option<bool> {
+    let catalog = current_catalog()?;
+    let entry = catalog.plugins.iter().find(|entry| entry.name == name)?;
+    let permissions = &entry.permissions;
+    let starts_programs = match &permissions.exec {
+        Some(super::models::CatalogPrograms::Any(any)) => *any,
+        Some(super::models::CatalogPrograms::Named(names)) => !names.is_empty(),
+        None => false,
+    };
+    Some(!permissions.network && !permissions.secrets && permissions.domains.is_empty() && !starts_programs)
+}
+
 pub(crate) fn current_catalog() -> Option<Arc<CatalogIndex>> {
     #[cfg(test)]
     if !test_isolation::visible(test_isolation::CATALOG) {

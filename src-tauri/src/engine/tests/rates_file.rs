@@ -51,3 +51,43 @@ fn an_agent_that_does_not_read_the_file_or_has_no_folder_gets_nothing() {
     assert!(!files.agent_folder(&agent.id).unwrap().join("config").exists(), "no project folder, nothing to copy");
     harness.runs.put_rates_in_workspace(&agent.id, "graph: { nodes: [] }");
 }
+
+const SETTINGS_FLOW: &str = r#"version: "1"
+name: prices
+graph:
+  nodes:
+    - { id: start, type: start }
+    - id: settings
+      type: duckdb.query
+      tables: { settings: { path: config/settings.csv } }
+      sql: "SELECT value FROM settings"
+    - { id: end, type: end }
+  edges:
+    - { source: start, target: settings }
+    - { source: settings, target: end }
+"#;
+
+/// Item 378, rerun 8 (uc07): a change that moved the settings to the table of an agent that is one document kept the rows
+/// in the app's database only (it has no project folder), and its first run stopped with `not_found: tables.settings.path`.
+#[test]
+fn the_table_of_settings_of_an_agent_with_no_folder_is_put_in_the_workspace_from_what_the_builder_kept() {
+    let home = tempfile::tempdir().unwrap();
+    let files = Arc::new(crate::agent_files::AgentFiles::new(&home.path().join("app-data")));
+    let mut harness = harness_with_answers(&[]);
+    harness.runs = harness.runs.with_agent_files(files.clone());
+    let agent = create_agent(&harness.db, SETTINGS_FLOW);
+    let table = "setting,value,note\nlimit,3,the most\n";
+    // What a change does: the rows are kept, and there is no folder to write them to.
+    crate::projects::built::save_settings(&harness.db, &agent.id, table).unwrap();
+    assert!(crate::projects::built::project_folder(&harness.db, &agent.id).unwrap().is_none());
+
+    harness.runs.put_rates_in_workspace(&agent.id, SETTINGS_FLOW);
+    let copied = files.agent_folder(&agent.id).unwrap().join("config/settings.csv");
+    assert_eq!(std::fs::read_to_string(&copied).unwrap(), table);
+
+    // The kept text changes (a later change adds a row): the next run has it.
+    let more = "setting,value,note\nlimit,3,the most\nowner,a@b.example.test,who\n";
+    crate::projects::built::save_settings(&harness.db, &agent.id, more).unwrap();
+    harness.runs.put_rates_in_workspace(&agent.id, SETTINGS_FLOW);
+    assert_eq!(std::fs::read_to_string(&copied).unwrap(), more);
+}

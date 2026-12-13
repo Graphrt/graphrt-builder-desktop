@@ -38,11 +38,14 @@ pub struct RunPluginEnv {
     pub project: PluginEnv,
     /// Used only where the plugin has no value (the person set none).
     pub defaults: PluginEnv,
+    /// Plugins that open a window on the person's screen in this run (a test run the person watches):
+    /// they get the app's display variables and a process of their own.
+    pub windows: BTreeSet<String>,
 }
 
 impl RunPluginEnv {
     pub fn is_empty(&self) -> bool {
-        self.project.values().chain(self.defaults.values()).all(BTreeMap::is_empty)
+        self.windows.is_empty() && self.project.values().chain(self.defaults.values()).all(BTreeMap::is_empty)
     }
 }
 
@@ -66,15 +69,7 @@ pub(crate) fn run_plugins(env: &RunPluginEnv) -> AppResult<Option<RunPlugins>> {
         return Ok(None);
     }
     let Some(snapshot) = super::active::current() else { return Ok(None) };
-    run_plugins_of(&snapshot, env, crate::flow::node_registry())
-}
-
-pub(super) fn run_plugins_of(
-    snapshot: &PluginSnapshot,
-    env: &RunPluginEnv,
-    base_registry: graphrt_core::Registry,
-) -> AppResult<Option<RunPlugins>> {
-    run_plugins_with_windows(snapshot, env, base_registry, &BTreeSet::new())
+    run_plugins_with_windows(&snapshot, env, crate::flow::node_registry(), &env.windows)
 }
 
 /// Variables that tell a program which screen to open a window on (X11, Wayland). A plugin
@@ -97,7 +92,7 @@ fn with_display(mut manifest: LoadedManifest) -> AppResult<LoadedManifest> {
     Ok(manifest)
 }
 
-/// [`run_plugins_of`], and the plugins in `windows` also get the app's display variables (they open
+/// [`run_plugins`] on a given snapshot, and the plugins in `windows` also get the app's display variables (they open
 /// a window on the person's screen: the recorder, a login window). Such a plugin always gets a
 /// process of its own, even without other settings.
 pub(super) fn run_plugins_with_windows(

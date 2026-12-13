@@ -845,6 +845,11 @@ pub(super) fn facts_without_pii_check(flow_yaml: &str) -> Option<String> {
     let mut problems = Vec::new();
     for source in duckdb_steps(nodes).chain(block_steps(nodes)) {
         let Some(id) = source.get("id").and_then(Json::as_str) else { continue };
+        // What the owner wrote (the settings table the app made from the request) is not what the people of the agent
+        // hand in: a check that stops on any address would stop on the address the report is for.
+        if super::owner_data::is_owner_source(source) {
+            continue;
+        }
         let reads_blocks = matches!(source.get("type").and_then(Json::as_str), Some(BLOCKS_STEP | "excel-csv.read"));
         // The check that leaves the contacts of a sheet's rows out covers a model that reads what it hands on, not one
         // that reads the rows themselves (item 378's rerun 4).
@@ -1094,6 +1099,21 @@ mod tests {
             "{}{SECOND_STEP}{rest}    - id: write\n      type: llm\n      prompt_template:\n        - {{ role: user, text: \"{prompt}\" }}\n",
             step(TABLE, "SELECT 1")
         )
+    }
+
+    #[test]
+    fn the_owners_settings_need_no_text_check_but_the_users_rows_next_to_them_still_do() {
+        let owner = "    - id: app_settings\n      type: duckdb.query\n      tables:\n        settings:\n          path: config/settings.csv\n      sql: SELECT 1 AS facts\n";
+        let reads = |ids: &[&str]| {
+            let prompt: String = ids.iter().map(|id| format!("{{{{#{id}.data.value.x#}}}} ")).collect();
+            format!(
+                "{}{owner}    - id: write\n      type: llm\n      prompt_template:\n        - {{ role: user, text: \"{prompt}\" }}\n",
+                step(TABLE, "SELECT 1")
+            )
+        };
+        assert_eq!(facts_without_pii_check(&reads(&["app_settings"])), None);
+        let problem = facts_without_pii_check(&reads(&["app_settings", "numbers"])).unwrap();
+        assert!(problem.contains("reads `numbers.data.value.x`") && !problem.contains("app_settings"), "{problem}");
     }
 
     #[test]

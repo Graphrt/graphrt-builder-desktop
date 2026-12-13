@@ -23,6 +23,9 @@ mod recording;
 mod review_flow;
 mod skills_and_learning;
 mod trusted_lookups;
+// Runs a stand-in browser plugin with `python3` (Linux and macOS runners have it).
+#[cfg(unix)]
+mod watched_browser_run;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

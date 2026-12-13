@@ -1,6 +1,6 @@
 import { hostCan } from '@/host'
 import { callBackend, hasRealBackend } from './client'
-import type { BeginRecordingRequest, Draft, LoginCheck, RecorderView, SaveRecordingRequest } from './browserRecorderTypes'
+import type { BeginRecordingRequest, Draft, LoginCheck, RecorderView, SaveRecordingRequest, WatchSupport } from './browserRecorderTypes'
 import { listInstalledPlugins } from './plugins'
 import type { InstalledPlugin } from './pluginTypes'
 import type { Agent } from './types'
@@ -24,6 +24,15 @@ export async function findBrowserRecorderPlugin(): Promise<InstalledPlugin | nul
   if (!canRecordBrowser()) return null
   const plugins = await listInstalledPlugins()
   return plugins.find((plugin) => plugin.name === browserAutomationPlugin) ?? null
+}
+
+/**
+ * Whether a test run of an agent that opens a browser page can be watched: on this computer's screen, with
+ * the plugin new enough. Anything else (including the web app) is `unavailable`.
+ */
+export async function getBrowserWatchSupport(): Promise<WatchSupport> {
+  if (!canRecordBrowser()) return 'unavailable'
+  return callBackend('browser_watch_support')
 }
 
 /**

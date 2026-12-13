@@ -489,6 +489,7 @@ macro_rules! for_each_command {
             commands::plugins::run_plugin_action,
             commands::plugins::check_plugin_session,
             commands::browser_recorder::begin_browser_recording,
+            commands::browser_recorder::browser_watch_support,
             commands::browser_recorder::finish_browser_login,
             commands::browser_recorder::get_browser_recording,
             commands::browser_recorder::pause_browser_recording,

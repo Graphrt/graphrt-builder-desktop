@@ -6,7 +6,7 @@ import { RecordBrowserPage } from '../RecordBrowserPage'
 
 /**
  * Record a browser task: the three steps (where, do the task, check and save), the live panel with
- * pause and "sensitive", the review that starts with paused steps removed, and what leaves the page
+ * pause and "sensitive", the review of what the plugin recorded, and what leaves the page
  * for the backend. The recorder itself is the plugin's, so the backend is a script here.
  */
 
@@ -15,6 +15,7 @@ let plugin: Partial<InstalledPlugin> | null
 let view: RecorderView
 let loginAnswers: LoginCheck[]
 let failing: Record<string, string> = {}
+let watchSupport: 'ready' | 'needs_update' | 'unavailable' = 'ready'
 
 function recorderView(over: Partial<RecorderView> = {}): RecorderView {
   return { phase: 'recording', steps: [], inputs: [], warnings: [], elapsedSeconds: 0, stopReason: null, domains: ['tugas.example.com'], ...over }
@@ -31,7 +32,6 @@ const draft: Draft = {
     inputs: [{ name: 'cari_tugas', label: 'Cari tugas', secret: false, default: 'Laporan Q4' }],
     hosts: ['tugas.example.com'],
   },
-  pausedSteps: ['s4'],
   warnings: ['rapuh: periksa manual'],
   stopReason: null,
   name: 'Tandai tugas',
@@ -67,6 +67,8 @@ vi.mock('@/api/client', async (importOriginal) => {
           return null
         case 'save_browser_recording':
           return { id: 'agent-1', name: (args.request as { name: string }).name }
+        case 'browser_watch_support':
+          return watchSupport
         case 'list_installed_plugins':
           return plugin ? [plugin] : []
         default:
@@ -78,7 +80,7 @@ vi.mock('@/api/client', async (importOriginal) => {
 
 vi.mock('@/api/browserRecorder', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/api/browserRecorder')>()
-  return { ...original, canRecordBrowser: () => true, findBrowserRecorderPlugin: async () => plugin as InstalledPlugin | null }
+  return { ...original, canRecordBrowser: () => true, findBrowserRecorderPlugin: async () => plugin as InstalledPlugin | null, getBrowserWatchSupport: async () => watchSupport }
 })
 
 function renderPage() {
@@ -101,9 +103,20 @@ async function fillSetup(url = 'https://tugas.example.com/board') {
 beforeEach(() => {
   calls.length = 0
   failing = {}
+  watchSupport = 'ready'
   loginAnswers = []
   plugin = { name: 'browser-automation', trusted: true, loadError: null }
   view = recorderView()
+})
+
+describe('RecordBrowserPage with a plugin that is too old', () => {
+  it('says to update the plugin and offers no start', async () => {
+    watchSupport = 'needs_update'
+    renderPage()
+
+    expect(await screen.findByText(/too old to record with a real pause/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open the browser' })).not.toBeInTheDocument()
+  })
 })
 
 describe('RecordBrowserPage setup', () => {
@@ -219,8 +232,8 @@ describe('RecordBrowserPage recording to saving', () => {
 
     view = recorderView({
       steps: [
-        { n: 1, op: 'open', description: 'Open tugas.example.com/board', sensitive: false, paused: false },
-        { n: 2, op: 'type', description: 'Type in Cari tugas (••• 10 characters: Lap)', sensitive: false, paused: false },
+        { n: 1, op: 'open', description: 'Open tugas.example.com/board', sensitive: false },
+        { n: 2, op: 'type', description: 'Type in Cari tugas (••• 10 characters: Lap)', sensitive: false },
       ],
       elapsedSeconds: 75,
     })
@@ -241,8 +254,22 @@ describe('RecordBrowserPage recording to saving', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
     expect(await screen.findByRole('button', { name: 'Resume' })).toBeInTheDocument()
     expect(screen.getByText('Paused')).toBeInTheDocument()
+    expect(screen.getByText(/nothing you do in the window is kept or read/)).toBeInTheDocument()
+    expect(called('pause_browser_recording')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
     expect(await screen.findByRole('button', { name: 'Pause' })).toBeInTheDocument()
+  })
+
+  it('shows the plugin\'s warning about resuming on another page in the person\'s words', async () => {
+    await startRecording()
+    view = recorderView({ warnings: ['The recording was resumed on a different page than it was paused on: the workflow opens that page itself at this point.'] })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1100)
+    })
+
+    fireEvent.click(screen.getByText('Check these later'))
+    expect(screen.getByText(/resumed on a different page than you paused on/)).toBeInTheDocument()
+    expect(screen.queryByText(/The recording was resumed/)).not.toBeInTheDocument()
   })
 
   it('goes to the review when the window was closed', async () => {
@@ -258,7 +285,7 @@ describe('RecordBrowserPage recording to saving', () => {
     await screen.findByRole('heading', { name: 'Check what was recorded' })
   })
 
-  it('starts the review with the paused steps removed and saves what the person chose', async () => {
+  it('lists what the plugin recorded and saves what the person chose', async () => {
     await startRecording()
     fireEvent.click(screen.getByRole('button', { name: 'Finish recording' }))
     await screen.findByRole('heading', { name: 'Check what was recorded' })
@@ -267,9 +294,8 @@ describe('RecordBrowserPage recording to saving', () => {
     expect(screen.getByText('Type in “Cari tugas”')).toBeInTheDocument()
     expect(screen.getByText('Click “Selesai”')).toBeInTheDocument()
     expect(screen.getByText('Fragile: it may break when the page changes')).toBeInTheDocument()
-    const paused = screen.getByText('Press Escape').closest('li')
-    expect(paused).toHaveTextContent('Done while paused')
-    expect(paused).toHaveTextContent('Removed')
+    // Nothing is dropped for the person: the plugin never made a step while paused.
+    expect(screen.getByText('Press Escape').closest('li')).not.toHaveTextContent('Removed')
 
     const clickRow = screen.getByText('Click “Selesai”').closest('li') as HTMLElement
     fireEvent.click(within(clickRow).getByRole('button', { name: 'Remove' }))
@@ -281,7 +307,7 @@ describe('RecordBrowserPage recording to saving', () => {
     expect(called('save_browser_recording')[0]?.args.request).toEqual({
       yaml: draft.yaml,
       name: 'Tandai selesai',
-      removeSteps: ['s4', 's3'],
+      removeSteps: ['s3'],
       secretInputs: ['cari_tugas'],
       allowDomains: ['tugas.example.com'],
     })

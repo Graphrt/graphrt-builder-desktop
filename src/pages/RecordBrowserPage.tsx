@@ -5,6 +5,7 @@ import {
   cancelBrowserRecording,
   canRecordBrowser,
   findBrowserRecorderPlugin,
+  getBrowserWatchSupport,
   finishBrowserLogin,
   getBrowserRecording,
   markBrowserStepSensitive,
@@ -31,7 +32,7 @@ import { SetupStep } from './record-browser/SetupStep'
 /** How often the live panel asks the recorder for the steps so far. */
 const POLL_MS = 1000
 
-type PluginState = { kind: 'checking' } | { kind: 'missing' } | { kind: 'untrusted' } | { kind: 'broken'; reason: string } | { kind: 'ready' }
+type PluginState = { kind: 'checking' } | { kind: 'missing' } | { kind: 'untrusted' } | { kind: 'outdated' } | { kind: 'broken'; reason: string } | { kind: 'ready' }
 
 /**
  * New agent › Record a browser task. Three steps: say where (page, sites, login), do the task in a
@@ -63,7 +64,12 @@ export function RecordBrowserPage() {
         if (cancelled) return
         if (!found) setPlugin({ kind: 'missing' })
         else if (found.loadError) setPlugin({ kind: 'broken', reason: found.loadError })
-        else setPlugin(found.trusted ? { kind: 'ready' } : { kind: 'untrusted' })
+        else if (!found.trusted) setPlugin({ kind: 'untrusted' })
+        // The app asks the backend, which knows which plugin versions have a real pause.
+        else
+          return getBrowserWatchSupport().then((support) => {
+            if (!cancelled) setPlugin(support === 'needs_update' ? { kind: 'outdated' } : { kind: 'ready' })
+          })
       })
       .catch((error: unknown) => !cancelled && setPlugin({ kind: 'broken', reason: describeError(error) }))
     return () => {
@@ -171,7 +177,7 @@ export function RecordBrowserPage() {
       setDraft(made)
       setChoices({
         name: made.name,
-        removed: new Set(made.pausedSteps),
+        removed: new Set<string>(),
         secrets: new Set(made.review.inputs.filter((input) => input.secret).map((input) => input.name)),
         allowSites: made.domains.length > 0,
       })
@@ -223,6 +229,7 @@ export function RecordBrowserPage() {
           {!desktop && <Notice tone="info">{t.desktopOnly}</Notice>}
           {desktop && plugin.kind === 'missing' && <PluginProblem text={t.pluginMissing} to={routePaths.plugins} label={t.openPlugins} />}
           {desktop && plugin.kind === 'untrusted' && <PluginProblem text={t.pluginNotTrusted} to={pluginDetailPath('browser-automation')} label={t.openPlugin} />}
+          {desktop && plugin.kind === 'outdated' && <PluginProblem text={t.pluginOutdated} to={pluginDetailPath('browser-automation')} label={t.openPlugin} />}
           {desktop && plugin.kind === 'broken' && <PluginProblem text={t.pluginBroken(plugin.reason)} to={pluginDetailPath('browser-automation')} label={t.openPlugin} />}
           {ready && stage === 'setup' && <SetupStep busy={busy} failure={failure} onStart={(request) => void start(request)} />}
           {ready && stage === 'login' && <LoginStep checking={busy} lastCheck={loginCheck} failure={failure} onDone={() => void loginDone()} onCancel={() => void discard()} />}

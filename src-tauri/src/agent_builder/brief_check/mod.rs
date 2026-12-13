@@ -58,6 +58,9 @@ use tools::{Tool, ToolLog};
 pub struct BriefCheckResult {
     /// Every required item passed.
     pub passed: bool,
+    /// The agent runs to the end on the example files, or was not tried; `false` when it still stops with a run error after
+    /// the fixes and is marked not ready ([`super::readiness`]).
+    pub ready: bool,
     /// What the chat says, in the person's language.
     pub summary: String,
     /// The tools used, in order ([`tools::Tool::name`]).
@@ -419,10 +422,49 @@ where
     let summary =
         closing_words(&checklist, &outcome, run_note.as_deref(), model_note.as_deref(), &setup.meter, language);
     let latest = setup.db.get_agent(setup.agent_id)?;
+    // An agent that still stops with a run error after the fixes is not ready: said first in the chat, and kept with the
+    // agent for the lists that show what needs the person (item 378's rerun 8: "0 of 13 items met" was a chat line only).
+    // The rounds are over (the fixes were tried, or could not go on) and the run still stops: not ready. An answer the
+    // builder waits for from the person is not the end of the rounds.
+    let run_error = rounds::run_error(&checklist.items, &outcome.verdicts);
+    let not_ready = run_error.filter(|_| !matches!(outcome.stop, Stop::NeedsAnswer | Stop::NotChecked(_)));
+    let ready = not_ready.is_none();
+    let summary = match not_ready {
+        Some(reason) => {
+            if let Err(error) = super::readiness::mark(setup.db, setup.agent_id, latest.current_version, reason) {
+                log::warn!("could not mark agent {} not ready: {error}", setup.agent_id);
+            }
+            format!("{}\n{summary}", not_ready_words(reason, language))
+        }
+        None => {
+            // The agent ran to the end on the example files: an earlier mark of this agent ends.
+            if setup.with_example_files && run_note.is_none() && outcome.checks > 0 && run_error.is_none() {
+                if let Err(error) = super::readiness::clear(setup.db, setup.agent_id) {
+                    log::warn!("could not take the not-ready mark off agent {}: {error}", setup.agent_id);
+                }
+            }
+            summary
+        }
+    };
     super::history::record_note(setup.db, &latest, &summary);
     progress(setup.on_progress, BuildStage::Done, &first_line(&summary));
     let passed = outcome.stop == Stop::Passed && outcome.waiting.is_empty() && outcome.known.is_empty();
-    Ok(Some(BriefCheckResult { passed, summary, tools: tool_log.names() }))
+    Ok(Some(BriefCheckResult { passed, ready, summary, tools: tool_log.names() }))
+}
+
+/// The line at the top of the summary of an agent that does not run to the end.
+fn not_ready_words(reason: &str, language: Language) -> String {
+    if language == Language::Indonesian {
+        format!(
+            "Belum siap dijalankan: setelah perbaikan, agent masih berhenti saat dicoba dengan file contoh ({reason}). \
+             Agent ini tersimpan, tetapi perlu diperbaiki sebelum dipakai; ia muncul di daftar \"Perlu perhatian\"."
+        )
+    } else {
+        format!(
+            "Not ready to run: after the fixes the agent still stops when tried on your example files ({reason}). \
+             The agent is saved, but it needs fixing before it is used; it shows in your \"Needs you\" list."
+        )
+    }
 }
 
 fn first_line(text: &str) -> String {

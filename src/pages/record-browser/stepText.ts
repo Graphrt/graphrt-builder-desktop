@@ -19,3 +19,11 @@ export function describeReviewStep(t: Messages['browserRecorder'], step: ReviewS
       return t.stepOther(step.op)
   }
 }
+
+/** The plugin's warning that the person resumed on another page, which it writes in English, in the person's language. */
+const RESUMED_ELSEWHERE = 'The recording was resumed on a different page'
+
+/** A warning of the plugin as the person reads it: the pause one is translated, the rest are shown as the plugin wrote them. */
+export function warningText(t: Messages['browserRecorder'], warning: string): string {
+  return warning.startsWith(RESUMED_ELSEWHERE) ? t.resumedElsewhere : warning
+}
