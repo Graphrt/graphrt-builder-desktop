@@ -1,0 +1,10 @@
+# What the harness of the rounds gives an input or a field of an approval form that the case has no value for.
+# Words in English and Indonesian (the agents of the rounds are written in the person's language); edit this file to teach
+# the harness another one, no code needed. A value of the case is matched by shape first (a date for a date, an address for
+# an address), then by a word the names share.
+email_words: [email, mail, recipient, recipients, penerima, tujuan, alamat]
+channel_words: [channel, slack, saluran]
+date_words: [date, tanggal, today, hari, week, minggu, month, bulan, period, periode, timestamp, time, waktu]
+email_value: owner@example.test
+channel_value: "#test"
+text_value: test

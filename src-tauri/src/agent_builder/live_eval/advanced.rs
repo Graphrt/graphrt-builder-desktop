@@ -13,7 +13,9 @@ use std::time::Instant;
 
 use serde_json::json;
 
-use super::report::{copy_dir, data_dir, plugin_service, report_inputs, run_report, shellexpand_home, APP_DATA};
+use super::report::{
+    copy_dir, data_dir, plugin_service, report_inputs, run_report, run_report_for_case, shellexpand_home, APP_DATA,
+};
 use super::{env_or, eval_setup, first_line, force_path_from_env, EvalSetup, PrintLogger, QuietSink, NO_OLLAMA};
 use crate::agent_builder::{build_agent_in, revise_agent_with_model, BuildRequest};
 use crate::agent_files::AgentFiles;
@@ -158,13 +160,15 @@ fn case_answer(
 }
 
 /// The test inputs of a use-case agent: each file input gets the run file that shares a word with its name (else the next
-/// unused one), a list of files gets all of them, a text input its default or the value of the case that shares a word.
-fn case_inputs(flow_yaml: &str, prompt: &serde_json::Value) -> serde_json::Value {
+/// unused one), a list of files gets all of them, any other input the value of the case that goes with it (by what it looks
+/// like, then by a shared word, in any language: [`super::case_values`]), else its default.
+pub(super) fn case_inputs(flow_yaml: &str, prompt: &serde_json::Value) -> serde_json::Value {
     let files = uc_files(&prompt["run"], "files");
     let values = prompt["run"]["values"].as_object().cloned().unwrap_or_default();
     let mut inputs = serde_json::Map::new();
     let Ok(summary) = crate::flow::summarize_flow(flow_yaml) else { return json!({}) };
     let mut unused: Vec<String> = files.clone();
+    let mut used_values = std::collections::BTreeSet::new();
     for input in summary.inputs {
         let asked = format!("{} {}", input.name, input.label).to_lowercase();
         let words: Vec<String> =
@@ -182,46 +186,23 @@ fn case_inputs(flow_yaml: &str, prompt: &serde_json::Value) -> serde_json::Value
                 }
             }
             "file-list" | "array[file]" => json!(files),
-            _ => {
-                let from_case = values.iter().find(|(key, _)| {
-                    words.iter().any(|w| key.to_lowercase().contains(w.as_str()) || w.contains(&key.to_lowercase()))
-                });
-                if let Some((_, value)) = from_case {
-                    value.clone()
-                } else if let Some(default) = &input.default_value {
-                    default.clone()
-                } else if [
-                    "date",
-                    "tanggal",
-                    "today",
-                    "hari",
-                    "week",
-                    "minggu",
-                    "month",
-                    "bulan",
-                    "period",
-                    "timestamp",
-                    "time",
-                ]
-                .iter()
-                .any(|w| asked.contains(w))
-                    && !values.is_empty()
-                {
-                    values.values().next().cloned().unwrap_or_default()
-                } else if ["email", "mail", "recipient", "penerima", "tujuan"].iter().any(|w| asked.contains(w)) {
-                    json!("owner@example.test")
-                } else if ["channel", "slack"].iter().any(|w| asked.contains(w)) {
-                    json!("#test")
-                } else if input.input_type == "number" {
-                    json!(1)
-                } else if input.input_type == "checkbox" {
-                    json!(true)
-                } else if input.input_type == "select" {
-                    json!(input.options.first().cloned().unwrap_or_default())
-                } else {
-                    json!("test")
-                }
-            }
+            _ => match super::case_values::from_case(
+                &input.name,
+                &input.label,
+                &input.input_type,
+                input.default_value.as_ref(),
+                &values,
+                &mut used_values,
+            ) {
+                Some(value) => value,
+                None => match &input.default_value {
+                    Some(default) => default.clone(),
+                    None if input.input_type == "number" => json!(1),
+                    None if input.input_type == "checkbox" => json!(true),
+                    None if input.input_type == "select" => json!(input.options.first().cloned().unwrap_or_default()),
+                    None => super::case_values::made_up(&input.name, &input.label, &input.input_type, &values),
+                },
+            },
         };
         inputs.insert(input.name, value);
     }
@@ -843,13 +824,30 @@ async fn live_eval_advanced() {
             let inputs =
                 if uc_case { case_inputs(&agent.flow_yaml, prompt) } else { report_inputs(&agent.flow_yaml, &data) };
             std::fs::write(dir.join("inputs.json"), serde_json::to_string_pretty(&inputs).unwrap()).unwrap();
-            match run_report(&db, &runs, &plugins, &agent, inputs, &data, &dir.join("out")).await {
+            let case_values = prompt["run"]["values"].as_object().cloned().unwrap_or_default();
+            match run_report_for_case(&db, &runs, &plugins, &agent, inputs, &data, &dir.join("out"), &case_values).await
+            {
                 Ok((run_id, outcome)) => {
                     let events = db.list_run_events(&run_id).unwrap_or_default();
                     let lines: Vec<String> = events.iter().map(|r| r.event.to_string()).collect();
                     std::fs::write(dir.join("events.jsonl"), lines.join("\n")).unwrap();
                     std::fs::write(dir.join("run.json"), serde_json::to_string_pretty(&json!({"status": outcome.status, "error": outcome.error, "seconds": outcome.seconds, "questions": outcome.questions, "outputs": outcome.outputs})).unwrap()).unwrap();
                     copy_dir(files_dir.path(), &dir.join("workspace"));
+                    // What the saved run wrote, against what the check said it did not (item 378's rerun 8, uc09).
+                    let written = super::report_files::files_below(&dir.join("workspace"));
+                    println!(
+                        "RUN-FILES {} file(s): {}",
+                        written.len(),
+                        written.iter().take(8).cloned().collect::<Vec<_>>().join(", ")
+                    );
+                    let check_summary = std::fs::read_to_string(dir.join("brief-check.json"))
+                        .ok()
+                        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                        .and_then(|check| check["summary"].as_str().map(str::to_owned))
+                        .unwrap_or_default();
+                    for contradiction in super::report_files::contradicted_file_claims(&check_summary, &written) {
+                        println!("CHECK-VS-RUN {contradiction}");
+                    }
                     println!("WALLET-AFTER-RUN {:?}", wallet_micro().await);
                     println!(
                         "[{model_name}] {id} a{attempt} RUN {} {}s {}",
