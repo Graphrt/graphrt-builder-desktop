@@ -52,6 +52,7 @@ mod channels;
 pub mod chat_files;
 #[cfg(test)]
 mod check_fix_tests;
+mod claims;
 mod code_checks;
 pub(crate) mod config_split;
 mod context_files;
@@ -2140,6 +2141,16 @@ async fn draft_keeping_last(
         let validated = match validated {
             Ok(summary) if !waived.contains(&waivers::HANDMADE) => {
                 match handmade_steps::problem(&flow_yaml, job, unchanged, plugins).await {
+                    Some(problem) => Err(problem),
+                    None => Ok(summary),
+                }
+            }
+            other => other,
+        };
+        // What the opening sentences say the agent does is done by a step of the document (`claims.yaml`).
+        let validated = match validated {
+            Ok(summary) if !waived.contains(&waivers::CLAIM) => {
+                match claims::unbacked_claim(&live::opening_text(&first_reply), &flow_yaml, language) {
                     Some(problem) => Err(problem),
                     None => Ok(summary),
                 }

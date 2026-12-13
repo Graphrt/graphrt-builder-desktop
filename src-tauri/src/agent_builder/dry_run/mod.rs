@@ -218,80 +218,113 @@ async fn try_the_draft(
     installed: &mut Vec<String>,
 ) -> (Outcome, bool) {
     let config = trial_config();
-    // A file input with no example file leaves out the steps that read it; the rest is tried.
+    // A file input with no example file leaves out the steps that read it, and so does a plugin that is not installed and
+    // that the trial may not install; the rest is tried.
     let mut left_out: Vec<String> = Vec::new();
-    let (subflow, inputs) = loop {
-        let Some(subflow) = subflow::select(flow_yaml, subflow::Mode::Full(config), &left_out) else {
-            return (Outcome::Passed, false);
+    let mut left_out_plugins: Vec<String> = Vec::new();
+    let mut not_tried: Option<(Vec<String>, String)> = None;
+    loop {
+        let (subflow, inputs) = loop {
+            let Some(subflow) = subflow::select(flow_yaml, subflow::Mode::Full(config), &left_out, &left_out_plugins)
+            else {
+                // Nothing is left to try. When plugins were left out, that is why: the person is told.
+                return match not_tried {
+                    Some((_, reason)) => (Outcome::Skipped(skipped_sentence(&reason, language)), false),
+                    None => (Outcome::Passed, false),
+                };
+            };
+            match inputs_for(&subflow, flow_yaml, files, samples.paths) {
+                Ok(inputs) => break (subflow, inputs),
+                Err(InputsError::NoExample(name)) if !left_out.contains(&name) => left_out.push(name),
+                Err(InputsError::NoExample(name)) => {
+                    let reason = format!("it has no example file for `{name}`");
+                    return (Outcome::Skipped(skipped_sentence(&reason, language)), false);
+                }
+                Err(InputsError::Other(reason)) => {
+                    return (Outcome::Skipped(skipped_sentence(&reason, language)), false)
+                }
+            }
         };
-        match inputs_for(&subflow, flow_yaml, files, samples.paths) {
-            Ok(inputs) => break (subflow, inputs),
-            Err(InputsError::NoExample(name)) if !left_out.contains(&name) => left_out.push(name),
-            Err(InputsError::NoExample(name)) => {
-                let reason = format!("it has no example file for `{name}`");
-                return (Outcome::Skipped(skipped_sentence(&reason, language)), false);
+        let mut outputs = StepOutputs::new();
+        let limit = Duration::from_secs(config.time_limit_seconds);
+        // The rates file the app writes next to a report that converts money: a row for each market and no rate yet.
+        let mut config_files: Vec<(&str, String)> = Vec::new();
+        if super::markets::reads_file(flow_yaml) {
+            config_files.push((super::markets::PATH, super::markets::skeleton(&super::currency::market_values(files))));
+        }
+        if super::settings_table::reads_file(flow_yaml) {
+            let text = samples.settings.map(str::to_owned).or_else(|| super::settings_table::skeleton(flow_yaml));
+            config_files.extend(text.map(|text| (super::settings_table::PATH, text)));
+        }
+        let mut ended = tokio::time::timeout(
+            limit,
+            run_collecting(samples.db, &subflow, inputs.clone(), &config_files, &mut outputs),
+        )
+        .await;
+        let mut not_installed: Option<InstallFailure> = None;
+        if let Ok(Err(Failure::Missing(names))) = &ended {
+            match install(names.clone()).await {
+                Ok(()) => {
+                    installed.extend(names.iter().cloned());
+                    outputs.clear();
+                    ended = tokio::time::timeout(
+                        limit,
+                        run_collecting(samples.db, &subflow, inputs, &config_files, &mut outputs),
+                    )
+                    .await;
+                }
+                Err(failure) => not_installed = Some(failure),
             }
-            Err(InputsError::Other(reason)) => return (Outcome::Skipped(skipped_sentence(&reason, language)), false),
         }
-    };
-    let mut outputs = StepOutputs::new();
-    let limit = Duration::from_secs(config.time_limit_seconds);
-    // The rates file the app writes next to a report that converts money: a row for each market and no rate yet.
-    let mut config_files: Vec<(&str, String)> = Vec::new();
-    if super::markets::reads_file(flow_yaml) {
-        config_files.push((super::markets::PATH, super::markets::skeleton(&super::currency::market_values(files))));
-    }
-    if super::settings_table::reads_file(flow_yaml) {
-        let text = samples.settings.map(str::to_owned).or_else(|| super::settings_table::skeleton(flow_yaml));
-        config_files.extend(text.map(|text| (super::settings_table::PATH, text)));
-    }
-    let mut ended =
-        tokio::time::timeout(limit, run_collecting(samples.db, &subflow, inputs.clone(), &config_files, &mut outputs))
-            .await;
-    let mut not_installed: Option<InstallFailure> = None;
-    if let Ok(Err(Failure::Missing(names))) = &ended {
-        match install(names.clone()).await {
-            Ok(()) => {
-                installed.extend(names.iter().cloned());
-                outputs.clear();
-                ended = tokio::time::timeout(
-                    limit,
-                    run_collecting(samples.db, &subflow, inputs, &config_files, &mut outputs),
-                )
-                .await;
+        // A plugin that cannot be installed is left out with what reads it, and the rest is tried (item 378's rerun 6
+        // skipped five of nine trials for a plugin, or for an example file, that only some steps needed).
+        if let (Ok(Err(Failure::Missing(names))), Some(failure)) = (&ended, &not_installed) {
+            let new: Vec<String> = names.iter().filter(|name| !left_out_plugins.contains(name)).cloned().collect();
+            if !new.is_empty() {
+                let reason = not_installed_reason(names, Some(failure), language);
+                log::info!("the trial run leaves out the steps of {}: {reason}", new.join(", "));
+                left_out_plugins.extend(new);
+                not_tried = Some((names.clone(), reason));
+                continue;
             }
-            Err(failure) => not_installed = Some(failure),
         }
-    }
-    // What the steps gave before the run ended is compared with what the later steps read, also
-    // when a step after them failed: a rule that cannot read its facts is how that looks.
-    let read_problem = || {
-        outputs_problem(flow_yaml, &outputs)
-            .or_else(|| super::deck_campaigns::coverage_problem(&outputs, files))
-            .map_or(Outcome::Passed, Outcome::Problem)
-    };
-    match ended {
-        Err(_) => (
-            Outcome::Skipped(skipped_sentence(
-                &format!("it took longer than {} seconds", config.time_limit_seconds),
-                language,
-            )),
-            false,
-        ),
-        Ok(Ok(())) => (read_problem(), true),
-        Ok(Err(Failure::Missing(names))) => {
-            let reason = not_installed_reason(&names, not_installed.as_ref(), language);
-            log::info!("the trial run could not start: {reason}");
-            (Outcome::Skipped(skipped_sentence(&reason, language)), false)
-        }
-        Ok(Err(Failure::NotRun(reason))) => {
-            log::info!("the trial run of the draft could not start: {reason}");
-            (Outcome::Skipped(skipped_sentence(&short(&reason), language)), false)
-        }
-        Ok(Err(Failure::Step { id, error, error_type })) => match step_failure(&subflow, &id, &error, &error_type) {
-            Outcome::Passed => (read_problem(), true),
-            other => (other, true),
-        },
+        // What the steps gave before the run ended is compared with what the later steps read, also
+        // when a step after them failed: a rule that cannot read its facts is how that looks.
+        let read_problem = || {
+            outputs_problem(flow_yaml, &outputs)
+                .or_else(|| super::deck_campaigns::coverage_problem(&outputs, files))
+                .map_or(Outcome::Passed, Outcome::Problem)
+        };
+        // What ran clean is the trial of the steps that could run: the person is told which were not tried.
+        let tried_part = |outcome: Outcome| match (outcome, &not_tried) {
+            (Outcome::Passed, Some((names, _))) => Outcome::Skipped(partly_tried_sentence(names, language)),
+            (other, _) => other,
+        };
+        return match ended {
+            Err(_) => (
+                Outcome::Skipped(skipped_sentence(
+                    &format!("it took longer than {} seconds", config.time_limit_seconds),
+                    language,
+                )),
+                false,
+            ),
+            Ok(Ok(())) => (tried_part(read_problem()), true),
+            Ok(Err(Failure::Missing(names))) => {
+                let reason = not_installed_reason(&names, not_installed.as_ref(), language);
+                log::info!("the trial run could not start: {reason}");
+                (Outcome::Skipped(skipped_sentence(&reason, language)), false)
+            }
+            Ok(Err(Failure::NotRun(reason))) => {
+                log::info!("the trial run of the draft could not start: {reason}");
+                (Outcome::Skipped(skipped_sentence(&short(&reason), language)), false)
+            }
+            Ok(Err(Failure::Step { id, error, error_type })) => {
+                match step_failure(&subflow, &id, &error, &error_type) {
+                    Outcome::Passed => (tried_part(read_problem()), true),
+                    other => (other, true),
+                }
+            }
+        };
     }
 }
 
@@ -410,9 +443,6 @@ fn inputs_for(
     files: &[ExampleFileInfo],
     paths: &[String],
 ) -> Result<IndexMap<String, Value>, InputsError> {
-    if paths.is_empty() {
-        return Err(InputsError::Other("no example file is attached to this agent".to_owned()));
-    }
     let nodes: Vec<Json> = serde_saphyr::from_str::<Json>(flow_yaml)
         .ok()
         .and_then(|document| document.pointer("/graph/nodes").and_then(Json::as_array).cloned())
@@ -428,6 +458,9 @@ fn inputs_for(
             let value = filtered.get(&input.name).cloned().unwrap_or_else(|| input.sample.clone());
             values.insert(input.name.clone(), Value::from_json(value));
             continue;
+        }
+        if paths.is_empty() {
+            return Err(InputsError::NoExample(input.name.clone()));
         }
         let file = super::input_files::file_of_input(&nodes, &input.name, files)
             .ok_or_else(|| InputsError::NoExample(input.name.clone()))?;
@@ -750,6 +783,21 @@ fn sql_hint(error: &str) -> &'static str {
          DuckDB's own function names"
     } else {
         "Fix the SQL so DuckDB can run it on these files"
+    }
+}
+
+/// The sentence for the person when the trial ran without the steps of plugins it could not install.
+fn partly_tried_sentence(names: &[String], language: Language) -> String {
+    let list = names.join(", ");
+    match language {
+        Language::Indonesian => format!(
+            "Saya sudah mencoba langkah agen ini pada file contoh Anda, kecuali langkah {list} (belum terpasang dan tidak bisa saya pasang sekarang). Periksa langkah itu dengan teliti pada run pertama."
+        ),
+        _ => format!(
+            "I tried the steps of this agent on your example files, except those of {list} (not installed, and I could not install {} just now). Check {} closely on the first run.",
+            if names.len() == 1 { "it" } else { "them" },
+            if names.len() == 1 { "that step" } else { "those steps" }
+        ),
     }
 }
 

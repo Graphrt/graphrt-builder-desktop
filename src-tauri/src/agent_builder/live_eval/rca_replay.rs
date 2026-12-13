@@ -209,3 +209,64 @@ async fn rca_literals() {
     }
     println!("RCA3 total: literal addresses before {before_total}, after {after_total}; English app titles in Indonesian agents before {titles_before}, after {titles_after}");
 }
+
+/// Item 378's proposal 2 on the final agents of a recorded round: what the trial run (`dry_run::check`) does with each
+/// of them on its example files, and which opening sentences of the first reply (`call-01-reply.txt`) say what no step of
+/// the final document does (`claims`). No model; the plugins the trial needs are installed from the catalog as the
+/// app does. `GRAPHRT_RCA_ROUND=<round> GRAPHRT_UC_DATA=<folder> cargo test --lib
+/// agent_builder::live_eval::rca_replay::rca_trial -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the recorded round, its example files, node and the network to the plugin catalog; no model"]
+async fn rca_trial() {
+    use crate::agent_builder::language::Language;
+    let round = PathBuf::from(shellexpand_home(&std::env::var("GRAPHRT_RCA_ROUND").expect("GRAPHRT_RCA_ROUND")));
+    let data = PathBuf::from(shellexpand_home(&std::env::var("GRAPHRT_UC_DATA").expect("GRAPHRT_UC_DATA")));
+    let credentials = Arc::new(CredentialStore::in_memory());
+    let app_data = tempfile::tempdir().unwrap();
+    let _ = APP_DATA.set(app_data.path().to_path_buf());
+    let _plugins = plugin_service(app_data.path(), credentials).await;
+    let cases: serde_json::Value = serde_json::from_str(CASES).expect("use-cases.json");
+    let db = Database::open_in_memory().unwrap();
+    let (mut ran, mut cases_seen, mut claimed) = (0, 0, 0);
+    for case in cases.as_array().expect("cases") {
+        let id = case["id"].as_str().unwrap_or_default();
+        let case_dir = round.join("raw").join(id);
+        let flow_path = case_dir.join("graphrt-auto").join(format!("{id}-a1")).join("flow.yaml");
+        let Ok(flow) = std::fs::read_to_string(&flow_path) else { continue };
+        cases_seen += 1;
+        let paths = files_of(case, "example_files", &data);
+        let files = match crate::agent_builder::file_structure::attached_files_note(&paths).await {
+            Ok(Some(attached)) => attached.files,
+            _ => Vec::new(),
+        };
+        let language = if case["language"] == "id" { Language::Indonesian } else { Language::English };
+        let settings = crate::agent_builder::settings_table::skeleton(&flow);
+        let outcome = crate::agent_builder::dry_run::check(
+            &flow,
+            &files,
+            crate::agent_builder::dry_run::Samples { db: &db, paths: &paths, settings: settings.as_deref() },
+            language,
+        )
+        .await;
+        let record = crate::agent_builder::dry_run::take_records(&paths).pop();
+        let status = record.as_ref().map_or("none", |record| record.status);
+        let reason =
+            record.as_ref().map(|record| record.reason.chars().take(110).collect::<String>()).unwrap_or_default();
+        if status == "ran" || status == "found a problem" {
+            ran += 1;
+        }
+        let first = std::fs::read_to_string(case_dir.join("call-01-reply.txt")).unwrap_or_default();
+        let opening = crate::agent_builder::live::opening_text(&first);
+        let claim = crate::agent_builder::claims::unbacked_claim(&opening, &flow, language);
+        if claim.is_some() {
+            claimed += 1;
+        }
+        println!(
+            "RCA2 {id}: trial {status}{}; unbacked claim in the first reply: {}",
+            if reason.is_empty() { String::new() } else { format!(" [{reason}]") },
+            claim.is_some()
+        );
+        let _ = outcome;
+    }
+    println!("RCA2 total: cases {cases_seen}, trial ran {ran}, claims without a step {claimed}");
+}

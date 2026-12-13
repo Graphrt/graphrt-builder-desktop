@@ -76,11 +76,18 @@ fn is_kept_kind(kind: &str) -> bool {
 /// cannot be read.
 #[cfg(test)]
 pub(super) fn deterministic(flow_yaml: &str) -> Option<Subflow> {
-    select(flow_yaml, Mode::ModelFree, &[])
+    select(flow_yaml, Mode::ModelFree, &[], &[])
 }
 
-/// The trial document of `flow_yaml` for `mode`.
-pub(super) fn select(flow_yaml: &str, mode: Mode<'_>, left_out_inputs: &[String]) -> Option<Subflow> {
+/// The trial document of `flow_yaml` for `mode`. The steps that read an input in `left_out_inputs` (no example file stands
+/// for it) and the steps of a plugin in `left_out_plugins` (not installed, and the trial may not install it) are left out
+/// with what reads them; the rest is tried. `None` when nothing is left to try.
+pub(super) fn select(
+    flow_yaml: &str,
+    mode: Mode<'_>,
+    left_out_inputs: &[String],
+    left_out_plugins: &[String],
+) -> Option<Subflow> {
     let mut document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
     let graph = document.get("graph")?.as_object()?;
     let nodes = graph.get("nodes")?.as_array()?.clone();
@@ -89,8 +96,16 @@ pub(super) fn select(flow_yaml: &str, mode: Mode<'_>, left_out_inputs: &[String]
     let kind_of = |node: &Json| node.get("type").and_then(Json::as_str).unwrap_or_default().to_owned();
 
     // Out: every step that is not deterministic, then every step that reads one that is out.
-    let mut out: BTreeSet<String> =
-        nodes.iter().filter(|node| kind_of(node) != "start" && !mode.keeps(&kind_of(node))).map(id_of).collect();
+    let of_a_left_out_plugin = |kind: &str| {
+        kind.split_once('.').is_some_and(|(plugin, _)| left_out_plugins.iter().any(|left_out| left_out == plugin))
+    };
+    let mut out: BTreeSet<String> = nodes
+        .iter()
+        .filter(|node| {
+            kind_of(node) != "start" && (!mode.keeps(&kind_of(node)) || of_a_left_out_plugin(&kind_of(node)))
+        })
+        .map(id_of)
+        .collect();
     // A step that reads an input the trial has no file for (a deck, with only a workbook attached) is left out too.
     for node in &nodes {
         let reads_left_out = selectors_read(node).iter().any(|path| {
@@ -122,7 +137,13 @@ pub(super) fn select(flow_yaml: &str, mode: Mode<'_>, left_out_inputs: &[String]
     let kept: Vec<&Json> = nodes.iter().filter(|node| !out.contains(&id_of(node))).collect();
     let steps: Vec<(String, String)> =
         kept.iter().filter(|node| kind_of(node) != "start").map(|node| (id_of(node), kind_of(node))).collect();
-    if !steps.iter().any(|(_, kind)| kind == "duckdb.query") {
+    // The old trial was about the SQL of the draft; the full one tries every step it can run (a draft with no SQL has
+    // steps that read each other's outputs too, and item 378's rerun 6 tried only the four of nine that had a query).
+    let worth_trying = match mode {
+        Mode::ModelFree => steps.iter().any(|(_, kind)| kind == "duckdb.query"),
+        Mode::Full(_) => !steps.is_empty(),
+    };
+    if !worth_trying {
         return None;
     }
     let kept_ids: BTreeSet<String> = kept.iter().map(|node| id_of(node)).collect();
