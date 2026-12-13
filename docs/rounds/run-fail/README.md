@@ -9,7 +9,7 @@ Sumber: kajian `builder-run-fail-rca` (bagian 5): 7 dari 10 agent hasil builder 
 | Usulan 1: penjaga data pribadi hanya untuk data pengguna | #529 | `live_eval/rca_owner.rs` |
 | Usulan 3: berkas yang dibaca dokumen ada di agent tersimpan | #530 | `live_eval/rca_files.rs` |
 | Usulan 2: uji coba, label "ran", cek terhadap permintaan, build belum siap | #531 | `live_eval/rca_trials.rs` |
-| Alat ukur (harness live_eval) | PR 4 (lihat daftar PR) | `live_eval/rca_harness.rs` |
+| Alat ukur (harness live_eval) | #532 | `live_eval/rca_harness.rs` |
 
 ## Angka sebelum dan sesudah
 
