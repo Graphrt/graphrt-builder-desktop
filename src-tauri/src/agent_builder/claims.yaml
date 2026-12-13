@@ -1,0 +1,18 @@
+# What the model's opening sentences say the agent does, and the steps the document must have to back it. A sentence makes
+# a claim when it has a word of `says` (a verb that is about the web by itself), or a word of `does` together with a word
+# of `about`, and none of `except` (words that say the data is a file or a table the agent was given). Words are whole
+# words, lower case, English and Indonesian. The document must have a step that does it: a step of `kinds`, a step of a
+# plugin whose name, title or description has a word of `plugin_words`, or whose own name has one. A claim with no such
+# step is sent back once; the model fixes the document or the sentence. Edit this file to teach the check another claim,
+# no code needed.
+claims:
+  - id: reads_web_pages
+    says: [fetch, fetches, fetching, scrape, scrapes, scraping, crawl, crawls, crawling, browse, browses, browsing, mengunjungi, menjelajahi]
+    does: [open, opens, read, reads, visit, visits, ambil, mengambil, membuka, membaca, memantau, monitors, tracks]
+    about: [website, websites, webpage, webpages, web, url, urls, situs, laman, link, links]
+    except: [file, files, sheet, sheets, excel, csv, spreadsheet, workbook, database, table, tables, sql, berkas, tabel, lembar, attachment, attached, upload, uploaded]
+    kinds: [http-request]
+    plugin_words: [web, browser, scrape, scraper, crawl, crawler, page, html, website, fetch]
+    says_en: "fetches the pages of the web"
+    says_id: "mengambil halaman web"
+    needs_en: "a step that fetches a page (an `http-request` step with the page's address, or a step of a plugin that browses or scrapes the web)"

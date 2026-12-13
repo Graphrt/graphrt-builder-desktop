@@ -89,6 +89,9 @@ pub(super) const HTTP_EMAIL: &str = "http_email";
 /// A request to write into a sheet and no step that writes to one ([`super::sheet_write`]).
 pub(super) const SHEET_WRITE: &str = "sheet_write";
 
+/// A sentence of the reply that says what the agent does, and no step of the document does it ([`super::claims`]).
+pub(super) const CLAIM: &str = "claim";
+
 /// Each waivable check, the words its message always has, and what the person is told.
 const WAIVERS: &[(&str, &str)] = &[
     (TABLE_AS_COLUMN, "is read as a column, but"),
@@ -121,6 +124,7 @@ const WAIVERS: &[(&str, &str)] = &[
     (DELIVERY, "and no step of the document sends through"),
     (HTTP_EMAIL, "sends an email with an `http-request`"),
     (SHEET_WRITE, "and no step of the document writes to one"),
+    (CLAIM, "and no step of the document does it"),
 ];
 
 /// Whether a check is about what the numbers cover and not about a draft that breaks: it is sent back
@@ -142,6 +146,7 @@ pub(super) fn is_soft(key: &str) -> bool {
             | DELIVERY
             | HTTP_EMAIL
             | SHEET_WRITE
+            | CLAIM
     )
 }
 
@@ -251,6 +256,18 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
             "Anda minta hasil ditulis ke sheet atau Excel, tetapi belum ada langkah yang menulis ke sana, jadi sheet itu tidak terisi",
             "you asked for the result to be written into a sheet or Excel file, but no step writes to one yet, so it stays empty",
         ),
+        CLAIM => {
+            return match language {
+                Language::Indonesian => "Kalimat pembuka saya menyebut sesuatu yang dilakukan agen (misalnya mengambil halaman web), \
+                    tetapi belum ada langkah yang melakukannya. Agen tetap saya buat tanpa bagian itu: minta saya menambahkannya, \
+                    atau periksa dulu apakah agen ini memang melakukan yang Anda perlukan."
+                    .to_owned(),
+                _ => "My opening sentences say the agent does something (for example fetches web pages), but no step does it \
+                    yet. I built the agent without that part: ask me to add it, or check first that the agent does what you \
+                    need."
+                    .to_owned(),
+            };
+        }
         DATA_QC => (
             "cek kualitas data belum memakai langkah bawaan (duckdb dan rule-check), jadi hasilnya bisa berbeda tiap run",
             "the checks of the data do not use the built-in steps (duckdb and rule-check), so their result can differ from run to run",

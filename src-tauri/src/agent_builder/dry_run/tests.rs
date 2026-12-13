@@ -83,10 +83,86 @@ fn only_the_steps_that_need_no_model_and_change_nothing_are_kept() {
 }
 
 #[test]
-fn a_draft_with_no_sql_has_nothing_to_try() {
+fn a_draft_with_no_sql_has_nothing_to_try_in_the_old_trial_but_the_full_one_tries_its_steps() {
     let no_sql = REPORT.replace("duckdb.query", "template-transform");
     assert_eq!(subflow::deterministic(&no_sql), None);
     assert_eq!(subflow::deterministic("not: [a workflow"), None);
+    // Item 378's rerun 6: five of nine drafts were not tried. A draft with no query still has steps that read each other.
+    let config = trial_config();
+    let full = subflow::select(&no_sql, subflow::Mode::Full(config), &[], &[]).expect("the steps are tried");
+    assert!(ids(&full).contains(&"numbers"), "{:?}", ids(&full));
+    assert_eq!(subflow::select("not: [a workflow", subflow::Mode::Full(config), &[], &[]), None);
+}
+
+#[test]
+fn the_steps_of_a_plugin_the_trial_may_not_install_are_left_out_with_what_reads_them() {
+    let config = trial_config();
+    let flow = |kind: &str| {
+        format!(
+            "version: \"1\"\nname: t\ngraph:\n  nodes:\n    - {{ id: start, type: start, variables: [{{ variable: month, type: text-input, label: Month }}] }}\n    - {{ id: cards, type: {kind}, title: Cards, template: x }}\n    - {{ id: after_cards, type: template-transform, template: \"{{{{ c }}}}\", variables: [{{ variable: c, value_selector: [cards, data] }}] }}\n    - {{ id: alone, type: template-transform, template: ok }}\n  edges:\n    - {{ source: start, target: cards }}\n    - {{ source: cards, target: after_cards }}\n    - {{ source: start, target: alone }}\n"
+        )
+    };
+    let all = subflow::select(&flow("ui-render.card"), subflow::Mode::Full(config), &[], &[]).unwrap();
+    assert_eq!(ids(&all), ["cards", "after_cards", "alone"]);
+    let without =
+        subflow::select(&flow("ui-render.card"), subflow::Mode::Full(config), &[], &["ui-render".to_owned()]).unwrap();
+    assert_eq!(ids(&without), ["alone"], "what reads the left out plugin is out with it");
+}
+
+/// A document with a step of a plugin nobody can install and steps that need no plugin.
+const WITH_A_PLUGIN_THAT_IS_MISSING: &str = r#"
+version: "1"
+name: trial
+graph:
+  nodes:
+    - { id: start, type: start, variables: [{ variable: month, type: text-input, label: Month }] }
+    - { id: cards, type: ui-render.card, title: Cards, template: x }
+    - { id: after_cards, type: template-transform, template: "{{ c }}", variables: [{ variable: c, value_selector: [cards, data] }] }
+    - { id: alone, type: template-transform, template: ok }
+  edges:
+    - { source: start, target: cards }
+    - { source: cards, target: after_cards }
+    - { source: start, target: alone }
+"#;
+
+/// Item 378's rerun 6 (uc01: "ui-render is not installed yet", the trial skipped): the plugin that cannot be installed is
+/// left out and the rest is tried, and the person is told which steps were not.
+#[tokio::test]
+async fn a_plugin_that_cannot_be_installed_leaves_its_steps_untried_but_the_rest_is_tried() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish(None);
+    let db = Database::open_in_memory().unwrap();
+    let (asked, installer) = installer_answering(Err(InstallFailure::NotAllowed));
+    let samples = Samples { db: &db, paths: &[], settings: None };
+    let outcome = check_with(WITH_A_PLUGIN_THAT_IS_MISSING, &[], samples, English, &installer).await;
+    let Outcome::Skipped(note) = outcome else { panic!("the untried part is said, got {outcome:?}") };
+    assert!(
+        note.starts_with("I tried the steps of this agent on your example files, except those of ui-render"),
+        "{note}"
+    );
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    let (_, installer) = installer_answering(Err(InstallFailure::NotAllowed));
+    let outcome = check_with(WITH_A_PLUGIN_THAT_IS_MISSING, &[], samples, Indonesian, &installer).await;
+    let Outcome::Skipped(note) = outcome else { panic!("{outcome:?}") };
+    assert!(
+        note.starts_with("Saya sudah mencoba langkah agen ini pada file contoh Anda, kecuali langkah ui-render"),
+        "{note}"
+    );
+}
+
+/// An agent with no example file is tried too: what reads a file is left out, the rest runs.
+#[tokio::test]
+async fn an_agent_with_no_example_file_is_tried_on_the_steps_that_read_none() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish(None);
+    let db = Database::open_in_memory().unwrap();
+    let (asked, installer) = installer_answering(Ok(()));
+    let flow = WITH_A_PLUGIN_THAT_IS_MISSING.replace("ui-render.card", "template-transform");
+    let outcome = check_with(&flow, &[], Samples { db: &db, paths: &[], settings: None }, English, &installer).await;
+    assert!(matches!(outcome, Outcome::Passed), "{outcome:?}");
+    assert!(asked.lock().unwrap().is_empty());
+    let records = take_records(&[]);
+    assert!(records.iter().any(|record| record.status == "ran"), "{records:?}");
 }
 
 #[test]
@@ -168,9 +244,9 @@ async fn when_a_plugin_is_not_installed_the_trial_is_skipped_and_says_so() {
     assert!(note.starts_with("I did not try the SQL steps on your example files:"), "{note}");
     assert!(note.contains("not installed yet"), "{note}");
 
+    // With no example file the steps that read it are left out; nothing else is left to try.
     let outcome = check(REPORT, &[workbook()], Samples { db: &db, paths: &[], settings: None }, Indonesian).await;
-    let Outcome::Skipped(note) = outcome else { panic!("skipped, got {outcome:?}") };
-    assert!(note.starts_with("Saya belum mencoba langkah SQL"), "{note}");
+    assert!(matches!(outcome, Outcome::Passed), "{outcome:?}");
 }
 
 /// A document with only built-in steps: the engine plumbing of the trial, with no plugin.
@@ -469,7 +545,8 @@ graph:
 #[test]
 fn the_full_trial_keeps_model_steps_and_approvals_and_leaves_out_what_sends() {
     let config = trial_config();
-    let subflow = subflow::select(&FULL_FLOW.replace("__WHEN__", "true"), subflow::Mode::Full(config), &[]).unwrap();
+    let subflow =
+        subflow::select(&FULL_FLOW.replace("__WHEN__", "true"), subflow::Mode::Full(config), &[], &[]).unwrap();
     let ids: Vec<&str> = subflow.steps.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(ids, ["numbers", "write", "check", "approve"], "the message to WhatsApp is left out");
     let document: serde_json::Value = serde_saphyr::from_str(&subflow.yaml).unwrap();
@@ -482,6 +559,7 @@ fn the_full_trial_keeps_model_steps_and_approvals_and_leaves_out_what_sends() {
         &FULL_FLOW.replace("__WHEN__", "true"),
         subflow::Mode::Full(config),
         &["raw_transactions".to_owned()],
+        &[],
     );
     assert!(without_deck.is_none(), "nothing reads the example file any more, no SQL step is left to try");
 }
