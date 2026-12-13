@@ -486,6 +486,8 @@ macro_rules! for_each_command {
             commands::plugins::set_plugin_config,
             commands::plugins::delete_plugin_config,
             commands::plugins::browser_runtime_status,
+            commands::plugins::plugin_browser_status,
+            commands::plugins::install_plugin_browser,
             commands::plugins::run_plugin_action,
             commands::plugins::check_plugin_session,
             commands::browser_recorder::begin_browser_recording,

@@ -33,13 +33,15 @@ interface PluginInstallButtonProps extends PluginActionProps {
   ariaLabel?: string
   /** The approval next to the button says the plugin runtime downloads too (see `pluginRuntimeInstallNote`). */
   withPluginRuntime?: boolean
+  /** The note next to the button says the plugin's browser (Chromium) downloads too (see `browserInstallNote`). */
+  withBrowser?: boolean
 }
 
 /**
  * Installs right away: render it only where what the plugin asks for is on screen next
  * to it (the detail page, or the card's approval step), so the click is an informed OK.
  */
-export function PluginInstallButton({ item, plugins, size = 'sm', ariaLabel, withPluginRuntime = false, describedBy }: PluginInstallButtonProps) {
+export function PluginInstallButton({ item, plugins, size = 'sm', ariaLabel, withPluginRuntime = false, withBrowser = false, describedBy }: PluginInstallButtonProps) {
   const t = useT().plugins
   const isInstalling = plugins.operationByName[item.name] === 'installing'
   return (
@@ -48,7 +50,7 @@ export function PluginInstallButton({ item, plugins, size = 'sm', ariaLabel, wit
       aria-label={ariaLabel ?? t.installPlugin(item.displayName)}
       aria-describedby={describedBy}
       disabled={isBusy(item, plugins) || waitsForNewerApp(item)}
-      onClick={() => void plugins.install(item.name, item.permissions, { withPluginRuntime })}
+      onClick={() => void plugins.install(item.name, item.permissions, { withPluginRuntime, withBrowser })}
     >
       {isInstalling ? t.installing : t.install}
     </Button>
@@ -141,16 +143,23 @@ export function PluginRemoveButton({ item, plugins, size = 'sm' }: PluginActionP
 /** Live install / update progress and the last failed action of one plugin. Nothing when idle. */
 export function PluginOperationFeedback({ pluginName, plugins }: { pluginName: string; plugins: PluginsState }) {
   const progress = plugins.progressByName[pluginName]
+  const browserProgress = plugins.browserProgressByName[pluginName]
   const errorMessage = plugins.errorByName[pluginName]
   const failure = plugins.failureByName[pluginName]
   const help = failure ? explainBackendError(failure.error) : null
-  if (!progress && !errorMessage) return null
+  if (!progress && !browserProgress && !errorMessage) return null
   return (
     <div className="flex flex-col gap-1">
-      {progress && (
+      {browserProgress ? (
         <span role="status" className="text-[13px] text-ink-2">
-          {describeInstallProgress(progress)}
+          {browserProgress}
         </span>
+      ) : (
+        progress && (
+          <span role="status" className="text-[13px] text-ink-2">
+            {describeInstallProgress(progress)}
+          </span>
+        )
       )}
       {failure && help ? (
         <ErrorHelpNotice help={help} title={failure.title} detail={describeError(failure.error)} pluginName={pluginName} hidesRemedy />

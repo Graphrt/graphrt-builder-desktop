@@ -324,6 +324,10 @@ export const plugins = defineMessages(
     noPluginNamed: (plugin: string, reason: string) => `No plugin named “${plugin}”: ${reason}`,
     operations: { installing: 'install', updating: 'update', removing: 'remove', trusting: 'change trust for' },
     couldNotOperate: (verb: string, plugin: string, reason: string) => `Could not ${verb} ${plugin}: ${reason}`,
+    downloadingBrowser: 'Downloading the browser (Chromium)…',
+    browserDownloadFailed: (reason: string) =>
+      `it is installed, but its browser (Chromium) could not be downloaded: ${reason}. Check the internet connection and try again from the plugin page; until then the plugin answers "setup required"`,
+    browserInstallNote: 'It also downloads its own browser (Chromium, about 150 MB) once, so it needs the internet for a few minutes.',
     runtimeDownloadFailed: (reason: string) => `it is installed, but the plugin runtime (Node.js) could not be downloaded: ${reason}. Try again from the Plugins page`,
     catalogUnreachableWith: (reason: string) => `${reason}, so the last saved copy is shown`,
     catalogUnreachable: 'the catalog could not be reached, so the last saved copy is shown',
@@ -662,6 +666,10 @@ export const plugins = defineMessages(
     noPluginNamed: (plugin, reason) => `Tidak ada plugin bernama “${plugin}” karena ${reason}`,
     operations: { installing: 'memasang', updating: 'memperbarui', removing: 'menghapus', trusting: 'mengubah status percaya' },
     couldNotOperate: (verb, plugin, reason) => `Gagal ${verb} ${plugin}. ${reason}`,
+    downloadingBrowser: 'Mengunduh browser (Chromium)…',
+    browserDownloadFailed: (reason) =>
+      `plugin sudah terpasang, tapi browser (Chromium) miliknya gagal diunduh. ${reason}. Periksa koneksi internet lalu coba lagi dari halaman plugin. Sampai itu berhasil plugin menjawab "perlu setup"`,
+    browserInstallNote: 'Plugin ini juga mengunduh browser sendiri (Chromium, sekitar 150 MB) satu kali, jadi butuh internet beberapa menit.',
     runtimeDownloadFailed: (reason) => `plugin sudah terpasang, tapi runtime plugin (Node.js) gagal diunduh. ${reason}. Coba lagi dari halaman Plugin`,
     catalogUnreachableWith: (reason) => `${reason}, jadi salinan tersimpan terakhir yang ditampilkan`,
     catalogUnreachable: 'katalog tidak bisa dijangkau, jadi salinan tersimpan terakhir yang ditampilkan',

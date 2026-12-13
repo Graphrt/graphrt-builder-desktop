@@ -270,6 +270,21 @@ export function installBrowserRuntime(): Promise<void> {
   return callBackend('install_browser_runtime')
 }
 
+/** Whether Chromium is ready for one installed plugin: the build its own Playwright expects. */
+export function getPluginBrowserStatus(name: string): Promise<BrowserRuntimeStatus> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.getBrowserRuntimeStatus()
+  return callBackend('plugin_browser_status', { name })
+}
+
+/**
+ * Downloads the Chromium an installed plugin needs (the app runs `playwright install chromium` in the plugin's
+ * folder). Progress arrives through {@link listenToBrowserRuntimeEvents}; the plugin stays installed when it fails.
+ */
+export function installPluginBrowser(name: string): Promise<void> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.installBrowserRuntime()
+  return callBackend('install_plugin_browser', { name })
+}
+
 /** The plugin runtime (Node.js) and browser runtime status, version and location. */
 export function getPluginRuntimeInfo(): Promise<PluginRuntimeInfo> {
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return samplePluginsBackend.getPluginRuntimeInfo()
