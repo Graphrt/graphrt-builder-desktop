@@ -372,6 +372,7 @@ async fn brief_check_like_the_app(
     progress: &(dyn Fn(crate::agent_builder::BuildProgress) + Send + Sync),
     meter: &Arc<crate::agent_builder::build_spend::Meter>,
     dir: &std::path::Path,
+    file_name: &str,
 ) {
     use crate::agent_builder::brief_check::{
         self,
@@ -471,7 +472,7 @@ async fn brief_check_like_the_app(
             );
             let checklist = db.get_agent_setting(agent_id, brief_check::checklist::SETTING_KEY).ok().flatten();
             let _ = std::fs::write(
-                dir.join("brief-check.json"),
+                dir.join(file_name),
                 serde_json::to_string_pretty(&json!({"passed": result.passed, "summary": result.summary, "tools": result.tools, "checklist": checklist, "spent_idr": meter.spent_idr()})).unwrap_or_default(),
             );
         }
@@ -614,6 +615,7 @@ async fn live_eval_advanced() {
                             &progress,
                             &meter,
                             &dir,
+                            "brief-check.json",
                         )
                         .await;
                     }
@@ -737,6 +739,23 @@ async fn live_eval_advanced() {
                         );
                     }
                 }
+            }
+            // Item 378 N15: the first check ran before the turns. When a turn could not be built, the check is made
+            // again, as the app makes it after a chat change, and it must carry an item for that request.
+            if !crate::agent_builder::unbuilt::kept(&db, &agent.id).is_empty() {
+                println!("UNBUILT {:?}", crate::agent_builder::unbuilt::kept(&db, &agent.id));
+                brief_check_like_the_app(
+                    &db,
+                    &credentials,
+                    &build_builder,
+                    &agent.id,
+                    &example_files,
+                    &progress,
+                    &meter,
+                    &dir,
+                    "brief-check-final.json",
+                )
+                .await;
             }
             let triggers: Vec<String> = db
                 .list_triggers(Some(&agent.id))

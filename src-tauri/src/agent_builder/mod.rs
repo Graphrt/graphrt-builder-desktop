@@ -124,6 +124,7 @@ mod kind;
 pub mod knowledge_files;
 mod language;
 mod leaked_text;
+pub(crate) mod literal_contacts;
 mod live;
 #[cfg(test)]
 mod live_eval;
@@ -168,6 +169,8 @@ mod report_output;
 mod report_parts;
 #[cfg(test)]
 mod rerun4_tests;
+#[cfg(test)]
+mod rerun5_tests;
 #[cfg(test)]
 mod revision_trial_tests;
 #[cfg(test)]
@@ -1928,6 +1931,8 @@ async fn draft_keeping_last(
         let flow_yaml = block_checks::add_item_personal_data_checks(block_checks::add_personal_data_checks(flow_yaml));
         // Files that hold personal data: the model steps get graphrt's `pii_guard`, and `pii-mask` where it fits.
         let flow_yaml = pii_guard::add_pii_protection(flow_yaml, files, pii_guard::pii_mask_available(), job);
+        // An address or number the model wrote into the text of a guarded step (the team's own mailbox) stops every run.
+        let flow_yaml = literal_contacts::leave_literals_out(flow_yaml);
         // A narrative step that reads the blocks of a tab is told to write an entry for each block.
         // (in the language the person asked the text in, which may not be the one they write in)
         let flow_yaml = block_checks::use_the_digest(flow_yaml);

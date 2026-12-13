@@ -73,9 +73,12 @@ pub(super) fn unknown_tools_problem(graph: &Graph, agents: &[KnownAgent]) -> Opt
 
 /// Every tool `node` names: a `tool` step's provider and tool, an `agent` step's `tools`.
 fn named_tools(node: &GraphNode) -> Vec<NamedTool<'_>> {
-    let config = &node.doc.config;
-    let step_id: &str = &node.id;
-    match &*node.kind {
+    named_tools_of(&node.id, &node.kind, &node.doc.config)
+}
+
+/// [`named_tools`] for a step as written in the document (`kind` and `config`).
+fn named_tools_of<'a>(step_id: &'a str, kind: &str, config: &'a Map<String, Json>) -> Vec<NamedTool<'a>> {
+    match kind {
         "tool" => tool_step_reference(config)
             .map(|(provider, name)| NamedTool { step_id, provider, name })
             .into_iter()
@@ -90,6 +93,38 @@ fn named_tools(node: &GraphNode) -> Vec<NamedTool<'_>> {
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// The tool providers the steps of `workflow` name that are plugins of the catalog and not installed (or that
+/// failed to load), sorted. `agent` steps list `tools: [excel-csv/*]` and `tool` steps `provider_id`; neither is a
+/// node kind, so the node check never saw them and a saved run failed with `unknown tool provider` (round
+/// rerun5, item 378 N14). Built-in providers, `agents` and MCP servers are not plugins and never count.
+pub(super) fn missing_plugin_providers(workflow: &graphrt_core::Workflow) -> Vec<String> {
+    let catalog = crate::plugins::active::current_catalog();
+    let snapshot = crate::plugins::active::current();
+    let mut missing: Vec<String> = workflow
+        .graph
+        .nodes
+        .iter()
+        .flat_map(|node| named_tools_of(&node.id, &node.kind, &node.config))
+        .map(|tool| tool.provider.trim())
+        .filter(|provider| graphrt_plugin::is_valid_name(provider))
+        .filter(|provider| !is_built_in_provider(provider))
+        .filter(|provider| catalog.as_ref().is_some_and(|catalog| catalog.plugins.iter().any(|p| p.name == *provider)))
+        .filter(|provider| {
+            !snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.plugins.iter().any(|plugin| plugin.name == *provider && plugin.load_error.is_none())
+            })
+        })
+        .map(str::to_owned)
+        .collect();
+    missing.sort();
+    missing.dedup();
+    missing
+}
+
+fn is_built_in_provider(provider: &str) -> bool {
+    provider == AGENT_TOOL_PROVIDER || crate::agent_files::built_in_tool_names(provider).is_some()
 }
 
 /// `(provider, tool_name)` of a `tool` step (graphrt reads `provider_id`, `provider` or `provider_name`).

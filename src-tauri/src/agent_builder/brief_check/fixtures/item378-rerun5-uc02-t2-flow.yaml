@@ -1,0 +1,144 @@
+version: "1"
+name: chatbot-kopi-kenari
+description: >-
+  Menjawab pertanyaan pelanggan Kopi Kenari berdasarkan dokumen produk,
+  pengiriman, retur, dan FAQ, atau mengarahkan ke WhatsApp jika tidak ditemukan.
+conversation:
+- name: notes
+  type: string
+  value: ""
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: message
+      type: paragraph
+      required: true
+      label: Pesan pelanggan
+  - id: sort_message
+    type: question-classifier
+    title: Klasifikasikan pesan pelanggan
+    model:
+      provider: graphrt
+      name: gemini-3.5-flash-lite
+    query_variable_selector:
+    - start
+    - message
+    classes:
+    - id: question
+      name: Pertanyaan seputar produk
+      harga: null
+      pengiriman: null
+      retur: null
+      atau cara pemesanan: null
+    - id: handoff
+      name: Pelanggan ingin memesan langsung
+      meminta bicara dengan manusia: null
+      atau komplain: null
+  - id: lookup_docs
+    type: knowledge-retrieval
+    title: Cari jawaban di dokumen PDF
+    query_variable_selector:
+    - start
+    - message
+    dataset_ids:
+    - kb_805311e18e1241a78496a8bf1ced3d31
+    multiple_retrieval_config:
+      top_k: 4
+  - id: write_answer
+    type: llm
+    title: Susun jawaban untuk pelanggan
+    model:
+      provider: graphrt
+      name: gemini-3.5-flash-lite
+    context:
+      enabled: true
+      variable_selector:
+      - lookup_docs
+      - result
+    prompt_template:
+    - role: system
+      text: |
+        Anda adalah asisten virtual resmi untuk toko kopi online Kopi Kenari.
+        Tugas Anda menjawab pertanyaan pelanggan tentang produk, harga, pengiriman, dan retur hanya berdasarkan konteks dokumen berikut:
+        {{#context#}}
+
+        Aturan penting:
+        1. Jawab pakai bahasa yang dipakai pelanggan (Indonesia atau Inggris), maksimal 3 kalimat, ramah tapi jangan lebay.
+        2. Hanya gunakan informasi yang ada di konteks di atas. Jangan pernah mengarang informasi, harga, atau kebijakan.
+        3. Jika menyebut harga selalu pakai Rp dan titik ribuan, misalnya Rp 85.000.
+        4. Pakai nomor WhatsApp dan email yang ada di FAQ pemesanan.
+        5. Jika jawaban tidak ditemukan di dalam dokumen atau informasinya kurang lengkap, katakan secara jujur bahwa Anda belum memiliki informasinya dan arahkan pelanggan untuk menghubungi tim Kopi Kenari melalui WhatsApp.
+        6. Catatan percakapan sebelumnya (jika ada): {{#conversation.notes#}}
+        Write your reply in the same language as the customer's message: English if they write English, Indonesian if they write Indonesian, and so on.
+    - role: user
+      text: "{{#start.message#}}"
+  - id: send_answer
+    type: answer
+    title: Kirim jawaban
+    answer: "{{#write_answer.text#}}"
+  - id: answer_done
+    type: end
+    outputs: []
+  - id: write_handoff
+    type: llm
+    title: Buat pesan pengalihan ke pemilik
+    model:
+      provider: graphrt
+      name: gemini-3.5-flash-lite
+    prompt_template:
+    - role: system
+      text: |
+        Balas dengan sopan dalam 1-2 kalimat bahwa pesanan atau permintaannya akan segera ditangani oleh tim/pemilik Kopi Kenari, atau arahkan mereka untuk menghubungi WhatsApp Kopi Kenari.
+        Write your reply in the same language as the customer's message: English if they write English, Indonesian if they write Indonesian, and so on.
+    - role: user
+      text: "{{#start.message#}}"
+  - id: send_handoff
+    type: answer
+    title: Kirim pesan pengalihan
+    answer: "{{#write_handoff.text#}}"
+  - id: mark_handoff
+    type: template-transform
+    title: Tandai handoff
+    template: "true"
+    variables: []
+  - id: handoff_reason
+    type: template-transform
+    title: Alasan handoff
+    template: order_to_confirm
+    variables: []
+  - id: handoff_done
+    type: end
+    outputs:
+    - variable: handoff
+      value_selector:
+      - mark_handoff
+      - output
+    - variable: handoff_reason
+      value_selector:
+      - handoff_reason
+      - output
+  edges:
+  - source: start
+    target: sort_message
+  - source: sort_message
+    target: lookup_docs
+    handle: question
+  - source: lookup_docs
+    target: write_answer
+  - source: write_answer
+    target: send_answer
+  - source: send_answer
+    target: answer_done
+  - source: sort_message
+    target: write_handoff
+    handle: handoff
+  - source: write_handoff
+    target: send_handoff
+  - source: send_handoff
+    target: mark_handoff
+  - source: mark_handoff
+    target: handoff_reason
+  - source: handoff_reason
+    target: handoff_done

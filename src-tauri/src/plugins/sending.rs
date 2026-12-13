@@ -116,6 +116,11 @@ const LOCAL_WORK_KINDS: &[&str] = &[
     "state-store.filter_unseen",
     "state-store.is_seen",
     "state-store.mark_seen",
+    // personal data swapped for tokens and back, on this computer and without a model (the builder adds these itself,
+    // so a flow it guards must not be refused for "sending" without asking: item 378 rerun 5, uc02 turn 3)
+    "pii-mask.mask",
+    "pii-mask.unmask",
+    "pii-mask.guard",
 ];
 
 /// Whether a plugin node kind (`whatsapp-api.send_text`) sends or changes
@@ -181,6 +186,13 @@ mod tests {
             "notion-api.update-page",
         ] {
             assert!(is_sending_plugin_kind(kind), "{kind}");
+        }
+    }
+
+    #[test]
+    fn the_masking_steps_the_builder_adds_send_nothing() {
+        for kind in ["pii-mask.mask", "pii-mask.unmask", "pii-mask.guard"] {
+            assert!(!is_sending_plugin_kind(kind), "{kind}");
         }
     }
 

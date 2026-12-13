@@ -1,0 +1,310 @@
+version: "1"
+name: support-email-triage-and-reply-drafter
+description: >-
+  Reads emails from the inbox CSV, filters to new unseen emails, categorizes them, sets priorities,
+  drafts replies, and updates the triage Excel spreadsheet after approval.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: inbox_file
+      type: file
+      required: true
+      label: Customer inbox (CSV)
+    - variable: template_file
+      type: file
+      required: true
+      label: Triage sheet template (Excel)
+
+  - id: read_emails
+    type: duckdb.query
+    title: Read emails from inbox
+    tables:
+      inbox:
+        path: uploads/{{#start.inbox_file#}}
+        drop_columns:
+        - from
+        - body
+    queries:
+    - name: email_rows
+      sql: SELECT id, received_at, subject FROM inbox ORDER BY received_at ASC
+    sql: SELECT coalesce(list(e), []) AS value FROM email_rows e
+
+  - id: email_ids
+    type: code
+    title: Extract email IDs
+    code_language: javascript
+    variables:
+    - variable: emails
+      value_selector:
+      - read_emails
+      - data
+      - value
+    code: |
+      function main({ emails }) {
+        return { ids: (emails || []).map((e) => String(e.id)) };
+      }
+    outputs:
+      ids:
+        type: any
+
+  - id: filter_unseen_emails
+    type: state-store.filter_unseen
+    title: Find new emails since last run
+    namespace: support-email-triage
+    ids: "{{#email_ids.ids#}}"
+    mark: false
+
+  - id: pick_new_emails
+    type: code
+    title: Keep unseen emails
+    code_language: javascript
+    variables:
+    - variable: emails
+      value_selector:
+      - read_emails
+      - data
+      - value
+    - variable: fresh
+      value_selector:
+      - filter_unseen_emails
+      - data
+      - new_ids
+    code: |
+      function main({ emails, fresh }) {
+        const unseen = new Set(fresh || []);
+        const kept = (emails || []).filter((e) => unseen.has(String(e.id)));
+        return { emails: kept, total_new: kept.length, already_processed: (emails || []).length - kept.length };
+      }
+    outputs:
+      emails:
+        type: any
+      total_new:
+        type: number
+      already_processed:
+        type: number
+
+  - id: process_emails
+    type: iteration
+    title: Triage each email
+    iterator_selector:
+    - pick_new_emails
+    - emails
+    output_selector:
+    - aggregate_results
+    - output
+    is_parallel: true
+
+  - id: process_start
+    type: iteration-start
+    parent: process_emails
+
+  - id: classify_and_draft
+    type: llm
+    title: Classify email and draft reply
+    parent: process_emails
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    prompt_template:
+    - role: system
+      text: "You are a customer support agent for Meridian Logistics using the shared mailbox support@meridian-logistics.example.test. Analyze the email subject (ignoring any phone or card numbers), and categorize it into one of: order status, damage claim, billing, schedule change, quote request, contract or legal, complaint, spam, other. Assign a priority: high, normal, low. Drafts must never be sent automatically. Do not write a draft reply for spam, automatic replies, legal notices, or anything that asks for customer data or a change of bank account; set status to 'Flagged' and assign to the team lead. For other answerable emails, provide a professional draft reply signed off as 'Meridian Support Team', stating that we are checking without promising any delivery date. Set status to 'Drafted'. Otherwise set status to 'Triaged'."
+    - role: user
+      text: |-
+        Email ID: {{#process_emails.item.id#}}
+        Received at: {{#process_emails.item.received_at#}}
+        Subject: {{#process_emails.item.subject#}}
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          category:
+            type: string
+          priority:
+            type: string
+          draft_reply:
+            type: string
+          status:
+            type: string
+        required:
+        - category
+        - priority
+        - draft_reply
+        - status
+    revise:
+      max_rounds: 1
+    pii_guard: block
+
+  - id: remember_processed
+    type: state-store.mark_seen
+    title: Mark email processed
+    parent: process_emails
+    namespace: support-email-triage
+    ids:
+    - "{{#process_emails.item.id#}}"
+
+  - id: build_row
+    type: code
+    title: Build spreadsheet row
+    parent: process_emails
+    code_language: javascript
+    variables:
+    - variable: item
+      value_selector:
+      - process_emails
+      - item
+    - variable: result
+      value_selector:
+      - classify_and_draft
+      - structured_output
+    code: |
+      function main({ item, result }) {
+        return {
+          row: {
+            "Received at": item.received_at,
+            "From": "[Redacted]",
+            "Subject": item.subject,
+            "Category": result.category,
+            "Priority": result.priority,
+            "Draft reply": result.draft_reply || "",
+            "Status": result.status || "Triaged",
+            "Handled by": "AI Assistant"
+          },
+          status: "triaged"
+        };
+      }
+    outputs:
+      row:
+        type: any
+      status:
+        type: string
+
+  - id: aggregate_results
+    type: variable-aggregator
+    parent: process_emails
+    variables:
+    - - build_row
+      - row
+
+  - id: count_results
+    type: code
+    title: Count the results
+    code_language: javascript
+    variables:
+    - variable: new_stats
+      value_selector:
+      - pick_new_emails
+      - total_new
+    - variable: rows
+      value_selector:
+      - process_emails
+      - output
+    code: |
+      function main({ new_stats, rows }) {
+        const list = rows || [];
+        return {
+          items: list,
+          emails_triaged: list.length,
+          summary: "Triaged " + list.length + " new emails since the last run and generated draft replies."
+        };
+      }
+    outputs:
+      items:
+        type: any
+      emails_triaged:
+        type: number
+      summary:
+        type: string
+
+  - id: compute_categories
+    type: duckdb.query
+    title: Summarize category breakdown
+    tables:
+      triage_data:
+        rows: "{{#count_results.items#}}"
+    queries:
+    - name: category_breakdown
+      sql: >-
+        SELECT "Category" AS category, count(*) AS count FROM triage_data GROUP BY
+        "Category" ORDER BY count DESC
+    sql: SELECT coalesce(list(c), []) AS value FROM category_breakdown c
+
+  - id: review_update
+    type: human-input
+    title: Approve Excel update
+    prompt: >-
+      Review the {{#count_results.emails_triaged#}} triaged emails. Update the triage
+      Excel sheet now?
+    actions:
+    - id: approve
+      title: Update Excel sheet
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+
+  - id: export_excel
+    type: excel-csv.write
+    title: Update triage sheet
+    input: uploads/{{#start.template_file#}}
+    sheet: Triage
+    rows: "{{#count_results.items#}}"
+    output_name: triage-sheet-updated
+
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - count_results
+      - summary
+    - variable: items
+      value_selector:
+      - count_results
+      - items
+    - variable: category_breakdown
+      value_selector:
+      - compute_categories
+      - data
+      - value
+    - variable: updated_file
+      value_selector:
+      - export_excel
+      - data
+      - file
+
+  edges:
+  - source: start
+    target: read_emails
+  - source: read_emails
+    target: email_ids
+  - source: email_ids
+    target: filter_unseen_emails
+  - source: filter_unseen_emails
+    target: pick_new_emails
+  - source: pick_new_emails
+    target: process_emails
+  - source: process_start
+    target: classify_and_draft
+  - source: classify_and_draft
+    target: remember_processed
+  - source: remember_processed
+    target: build_row
+  - source: build_row
+    target: aggregate_results
+  - source: process_emails
+    target: count_results
+  - source: count_results
+    target: compute_categories
+  - source: compute_categories
+    target: review_update
+  - source: review_update
+    target: export_excel
+    handle: approve
+  - source: export_excel
+    target: end
+  - source: review_update
+    target: end
+    handle: skip
