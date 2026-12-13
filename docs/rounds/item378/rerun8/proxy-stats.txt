@@ -1,0 +1,20 @@
+uc09 calls 17 ok 17 non200 0 refused 0 {'gemini-3.8-flash': 1, 'gemini-3.5-flash-lite': 14, 'claude-haiku-5-5': 2}
+  statuses Counter({200: 17}) errs Counter()
+uc02 calls 25 ok 25 non200 0 refused 0 {'gemini-3.8-flash': 1, 'claude-haiku-5-5': 3, 'gemini-3.5-flash-lite': 21}
+  statuses Counter({200: 25}) errs Counter()
+uc03 calls 25 ok 24 non200 1 refused 1 {'gemini-3.8-flash': 6, 'gemini-3.5-flash-lite': 16, 'claude-haiku-5-5': 1, 'claude-sonnet-5-5': 1}
+  statuses Counter({200: 24, None: 1}) errs Counter({'': 1})
+uc08 calls 13 ok 13 non200 0 refused 0 {'gemini-3.8-flash': 1, 'claude-haiku-5-5': 3, 'gemini-3.5-flash-lite': 5, 'claude-sonnet-5-5': 4}
+  statuses Counter({200: 13}) errs Counter()
+uc07 calls 35 ok 15 non200 20 refused 0 {'gemini-3.8-flash': 2, 'gemini-3.5-flash-lite': 12, 'claude-haiku-5-5': 1}
+  statuses Counter({400: 20, 200: 15}) errs Counter({'{"code": "provider_rejected", "message": "provider_rejected:': 20})
+uc04 calls 43 ok 43 non200 0 refused 0 {'gemini-3.8-flash': 2, 'gemini-3.5-flash-lite': 39, 'claude-haiku-5-5': 2}
+  statuses Counter({200: 43}) errs Counter()
+uc05 calls 15 ok 15 non200 0 refused 0 {'gemini-3.8-flash': 1, 'gemini-3.5-flash-lite': 11, 'claude-haiku-5-5': 3}
+  statuses Counter({200: 15}) errs Counter()
+uc10 calls 28 ok 28 non200 0 refused 0 {'gemini-3.8-flash': 2, 'gemini-3.5-flash-lite': 20, 'claude-haiku-5-5': 6}
+  statuses Counter({200: 28}) errs Counter()
+uc06 calls 9 ok 9 non200 0 refused 0 {'gemini-3.8-flash': 1, 'gemini-3.5-flash-lite': 7, 'claude-haiku-5-5': 1}
+  statuses Counter({200: 9}) errs Counter()
+uc01 calls 25 ok 25 non200 0 refused 0 {'gemini-3.8-flash': 3, 'gemini-3.5-flash-lite': 19, 'claude-haiku-5-5': 3}
+  statuses Counter({200: 25}) errs Counter()
