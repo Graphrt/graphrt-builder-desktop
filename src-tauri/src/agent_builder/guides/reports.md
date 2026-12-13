@@ -31,6 +31,9 @@
     `text: [<that step>, data, value]`): one check on one SQL step does not cover another's output, and a free-text
     column (a coupon name) can hold an email even when no column is named like one. Put a `text-check` with `forbid: [{ detect: email }, { detect: phone }]`
     and `on_fail: error` on the facts before the first model step.
+    The step that reads only `config/settings.csv` (the owner's own table: the recipient, the channel) gets none: those
+    values are the owner's, not the people's, and the sending steps read them. A model step never reads an address or a
+    number of that table in its text (it does not need them to write the report).
   - One `llm` step writes the narrative from the facts, with structured output (a field per text of the
     report), `grounding: { facts: [<facts selector>], check: numbers, on_fail: output }` (add `attribution`
     with the brands or stores as entities when it names several) and `revise` whose `checks` hold the

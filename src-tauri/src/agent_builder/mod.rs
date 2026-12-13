@@ -144,6 +144,7 @@ mod narrative_rules;
 mod narrative_tests;
 mod needs;
 mod output_file;
+pub(crate) mod owner_data;
 #[cfg(test)]
 mod p1_round_tests;
 mod period_scope;
@@ -1939,12 +1940,16 @@ async fn draft_keeping_last(
                 stuck_notes.push(note);
             }
         }
+        // The owner's own files (the settings the app made) are not the person's data: no check stops on them.
+        let flow_yaml = owner_data::drop_owner_checks(flow_yaml);
         // The check for emails and phone numbers before a model reads the person's cells is always the same.
         let flow_yaml = block_checks::add_item_personal_data_checks(block_checks::add_personal_data_checks(flow_yaml));
         // Files that hold personal data: the model steps get graphrt's `pii_guard`, and `pii-mask` where it fits.
         let flow_yaml = pii_guard::add_pii_protection(flow_yaml, files, pii_guard::pii_mask_available(), job);
         // An address or number the model wrote into the text of a guarded step (the team's own mailbox) stops every run.
         let flow_yaml = literal_contacts::leave_literals_out(flow_yaml);
+        // The same for the address the settings table holds, read by a guarded step: the sending step reads it, not the model.
+        let flow_yaml = literal_contacts::leave_setting_reads_out(flow_yaml, settings_csv.as_deref());
         // A narrative step that reads the blocks of a tab is told to write an entry for each block.
         // (in the language the person asked the text in, which may not be the one they write in)
         let flow_yaml = block_checks::use_the_digest(flow_yaml);

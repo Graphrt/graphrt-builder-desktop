@@ -493,9 +493,11 @@ pub(in crate::agent_builder) fn add_personal_data_checks(flow_yaml: String) -> S
     let Some(graph) = document.get_mut("graph").and_then(Json::as_object_mut) else { return flow_yaml };
     let mut nodes: Vec<Json> = graph.get("nodes").and_then(Json::as_array).cloned().unwrap_or_default();
     let mut edges: Vec<Json> = graph.get("edges").and_then(Json::as_array).cloned().unwrap_or_default();
+    // The owner's own files (the settings the app made from the request) are not the person's data: no check of them.
     let reads_cells = |node: &Json| {
-        matches!(node.get("type").and_then(Json::as_str), Some("duckdb.query" | READ_STEP | BLOCKS_STEP))
-            || is_message_read(node)
+        (matches!(node.get("type").and_then(Json::as_str), Some("duckdb.query" | READ_STEP | BLOCKS_STEP))
+            || is_message_read(node))
+            && !super::owner_data::is_owner_source(node)
     };
     let is_model = |node: &Json| {
         matches!(
@@ -818,6 +820,19 @@ mod tests {
         assert_eq!(super::super::sql_checks::facts_without_pii_check(&flow), None);
         let document: Json = serde_saphyr::from_str(&flow).unwrap();
         assert_eq!(document.pointer("/graph/nodes").and_then(Json::as_array).map(Vec::len), Some(7));
+    }
+
+    #[test]
+    fn the_settings_of_the_owner_get_no_check_and_the_rows_of_the_person_still_do() {
+        let flow = |path: &str| {
+            format!(
+                "graph:\n  nodes:\n    - id: start\n      type: start\n    - id: app_settings\n      type: duckdb.query\n      tables:\n        t:\n          path: {path}\n      sql: SELECT 1\n    - id: write\n      type: llm\n      prompt_template:\n        - {{ role: user, text: \"{{{{#app_settings.data.value.limit#}}}}\" }}\n  edges:\n    - {{ source: start, target: app_settings }}\n    - {{ source: app_settings, target: write }}\n"
+            )
+        };
+        let owner = flow("config/settings.csv");
+        assert_eq!(add_personal_data_checks(owner.clone()), owner);
+        let person = add_personal_data_checks(flow("uploads/stock.csv"));
+        assert!(person.contains("app_settings_personal_data_check"), "{person}");
     }
 
     #[test]

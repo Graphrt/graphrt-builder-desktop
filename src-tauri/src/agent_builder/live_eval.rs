@@ -36,6 +36,7 @@ mod figures;
 mod fixture_run;
 mod language;
 mod rca_files;
+mod rca_owner;
 mod rca_replay;
 mod report;
 mod round27;
