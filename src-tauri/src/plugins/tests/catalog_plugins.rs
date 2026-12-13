@@ -154,6 +154,31 @@ async fn the_published_catalog_feeds_summaries_approval_checks_and_missing_plugi
     assert!(guide.contains("Plugin `fixture-mail` (not installed yet)"), "{guide}");
 }
 
+/// Item 378 N14: an `agent` step that lists a catalog plugin's tools (`tools: [fixture-mail/*]`) has no node of the
+/// plugin, yet the saved run failed with `unknown tool provider` when the plugin was not installed.
+#[tokio::test]
+async fn a_plugin_named_only_in_an_agent_steps_tools_is_a_missing_plugin() {
+    let fixture = fixture_with_catalog().await;
+    let _lock = ACTIVE_SNAPSHOT_LOCK.lock().await;
+    fixture.service.activate();
+
+    let agent_flow = |tools: &str| {
+        format!(
+            "version: \"1\"\nname: Notes\ngraph:\n  nodes:\n    - id: start\n      type: start\n      variables: []\n    - id: work\n      type: agent\n      model: {{ provider: openai, name: gpt-4o-mini }}\n      instruction: Do the job\n      query: go\n      tools: {tools}\n    - id: end\n      type: end\n      outputs: []\n  edges:\n    - {{ source: start, target: work }}\n    - {{ source: work, target: end }}\n"
+        )
+    };
+    let with_plugin_tools = crate::flow::find_missing_plugins(&agent_flow("[files/*, fixture-mail/*]"));
+    let with_built_ins_and_mcp =
+        crate::flow::find_missing_plugins(&agent_flow("[files/*, documents/*, \"mcp:maps/*\"]"));
+    let installed_plugin = crate::flow::find_missing_plugins(&agent_flow(&format!("[{PLUGIN}/*]")));
+    crate::plugins::active::publish(None);
+    crate::plugins::active::publish_catalog(None);
+
+    assert_eq!(with_plugin_tools, vec!["fixture-mail".to_owned()]);
+    assert!(with_built_ins_and_mcp.is_empty(), "{with_built_ins_and_mcp:?}");
+    assert!(installed_plugin.is_empty(), "{installed_plugin:?}");
+}
+
 fn requirement<'a>(requirements: &'a [PluginRequirement], name: &str) -> &'a PluginRequirement {
     requirements.iter().find(|requirement| requirement.name == name).unwrap()
 }

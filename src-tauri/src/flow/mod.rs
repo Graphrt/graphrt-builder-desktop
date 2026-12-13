@@ -248,7 +248,7 @@ fn compile_with(flow_yaml: &str, registry: &graphrt_core::Registry) -> AppResult
     Ok(graph)
 }
 
-/// Plugins whose node kinds the document uses but that are not installed (or
+/// Plugins whose node kinds or tools the document uses but that are not installed (or
 /// failed to load), sorted by name. Read from the raw document, so it works
 /// without the catalog too. An unreadable document yields none.
 pub fn find_missing_plugins(flow_yaml: &str) -> Vec<String> {
@@ -262,6 +262,7 @@ pub fn find_missing_plugins(flow_yaml: &str) -> Vec<String> {
         .filter_map(|node| node.kind.split_once('.').map(|(plugin, _)| plugin.to_owned()))
         .filter(|plugin| graphrt_plugin::is_valid_name(plugin))
         .collect();
+    missing.extend(known_tools::missing_plugin_providers(&workflow));
     missing.sort();
     missing.dedup();
     missing

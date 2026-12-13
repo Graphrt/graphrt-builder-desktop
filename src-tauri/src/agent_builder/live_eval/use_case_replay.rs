@@ -285,6 +285,31 @@ async fn the_check_replays_the_agents_of_the_use_case_round() {
                 &["pii_detected", "not_found", "could not be tried"],
             )
         },
+        // Item 378's rerun 5: uc04's saved run stopped on `1 email (message 1 (system))`: the team's own mailbox was written
+        // into the system prompt of a guarded step. The app now leaves such a literal out (`literal_contacts`).
+        case(
+            "uc04 (rerun 5 as built)",
+            include_str!("../brief_check/fixtures/item378-rerun5-uc04-flow.yaml"),
+            include_str!("../brief_check/fixtures/item375-uc04-checklist-reply.json"),
+            &[],
+            &[],
+        ),
+        Case {
+            name: "uc04 (rerun 5 mended)",
+            flow: Box::leak(
+                crate::agent_builder::literal_contacts::leave_literals_out(
+                    include_str!("../brief_check/fixtures/item378-rerun5-uc04-flow.yaml").to_owned(),
+                )
+                .into_boxed_str(),
+            ),
+            ..case(
+                "uc04",
+                "",
+                include_str!("../brief_check/fixtures/item375-uc04-checklist-reply.json"),
+                &[],
+                &["message 1 (system)"],
+            )
+        },
         case(
             "uc10",
             include_str!("../brief_check/fixtures/item375-uc10-flow.yaml"),

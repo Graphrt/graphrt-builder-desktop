@@ -77,3 +77,48 @@ async fn a_float_with_rounding_noise_is_not_a_card_but_a_card_still_stops_the_ru
     assert_eq!(failed.error_type.as_deref(), Some("pii_detected"), "{failed:?}");
     assert!(failed.error_message.unwrap_or_default().contains("1 card"));
 }
+
+/// Item 378 N13 (rerun 5, uc04): the team's own mailbox written into the system prompt stopped every run with
+/// `1 email (message 1 (system))`. The app leaves such a literal out of guarded steps, and the same run then goes through.
+const MAILBOX_IN_THE_PROMPT: &str = r#"version: "1"
+name: triage
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: subject, type: paragraph, required: true }
+    - id: draft
+      type: llm
+      model: { provider: openai, name: gpt-4o-mini }
+      pii_guard: block
+      prompt_template:
+        - { role: system, text: "You answer for the shared mailbox support@meridian-logistics.example.test. Sign as the support team." }
+        - { role: user, text: "Subject: {{#start.subject#}}" }
+    - id: end
+      type: end
+      outputs:
+        - { variable: reply, value_selector: [draft, text] }
+  edges:
+    - { source: start, target: draft }
+    - { source: draft, target: end }
+"#;
+
+#[tokio::test]
+async fn the_teams_own_mailbox_in_a_system_prompt_stops_the_run_until_the_app_leaves_it_out() {
+    let harness = harness_with_answers(&[]);
+    let agent = create_agent(&harness.db, MAILBOX_IN_THE_PROMPT);
+    let run =
+        harness.runs.start_run(&agent.id, RunTrigger::Manual, json!({"subject": "Where is my order"})).await.unwrap();
+    wait_for_status(&harness.sink, &run.id, RunStatus::Failed).await;
+    let failed = harness.db.get_run(&run.id).unwrap();
+    assert_eq!(failed.error_type.as_deref(), Some("pii_detected"), "{failed:?}");
+    assert!(failed.error_message.unwrap_or_default().contains("message 1 (system)"));
+
+    let mended = crate::agent_builder::literal_contacts::leave_literals_out(MAILBOX_IN_THE_PROMPT.to_owned());
+    let harness = harness_with_answers(&["We are checking."]);
+    let agent = create_agent(&harness.db, &mended);
+    let run =
+        harness.runs.start_run(&agent.id, RunTrigger::Manual, json!({"subject": "Where is my order"})).await.unwrap();
+    wait_for_status(&harness.sink, &run.id, RunStatus::Succeeded).await;
+}
