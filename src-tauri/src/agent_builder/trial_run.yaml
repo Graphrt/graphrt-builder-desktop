@@ -9,9 +9,11 @@ time_limit_seconds: 120
 max_file_mb: 25
 # Most rounds the builder spends on problems the trial found, for one draft (the other repair rounds are counted apart).
 max_repairs: 2
-# Steps of these plugins (kind prefixes) are run; any other plugin's steps are left out with what reads them.
-# A step the app counts as sending or changing something (`plugins::sending`) is left out whatever its plugin.
-run_plugin_prefixes: [excel-csv, duckdb, pptx-template, text-compare, ui-render]
+# A plugin step is run when the catalog says its plugin reaches nothing outside the computer (no network, no secrets, no
+# hosts, no program) and the app does not count the step as sending or changing something (`plugins::sending`): it needs no
+# credential and nobody sees it. Any other plugin's steps are left out with what reads them.
+# These plugins are run too when the catalog does not list them (a plugin of the person's own, a catalog that did not load).
+run_plugin_prefixes: [excel-csv, duckdb, pptx-template, text-compare, ui-render, pii-mask]
 # When a plugin the trial needs is not installed, install it (from the official catalog, with the permissions it
 # declares) if it is one of these, then try again; otherwise the trial is skipped with a sentence for the person.
 install_plugins: true

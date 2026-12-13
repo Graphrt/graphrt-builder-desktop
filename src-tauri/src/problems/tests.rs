@@ -556,3 +556,30 @@ async fn retry_starts_a_new_run_with_the_same_inputs() {
     assert_eq!(finished.status, RunStatus::Succeeded);
     assert_eq!(retry::inputs_for_retry(&db, &finished).unwrap(), json!({"question": "What is Rust?"}));
 }
+
+/// Item 378: an agent the builder's check could not make run to the end is in the list, with the step and what it said and
+/// a way to the builder; the next change of the agent takes it off.
+#[test]
+fn an_agent_the_builders_check_could_not_make_run_is_listed_until_it_changes() {
+    let fixture = Fixture::new();
+    let agent = fixture.agent("Inbox sorter", SIMPLE_ANSWER);
+    assert!(fixture.problems_of(ProblemKind::BuildNotReady).is_empty());
+    crate::agent_builder::readiness::mark(
+        &fixture.db,
+        &agent.id,
+        agent.current_version,
+        "step `mask_subject` failed: `detect` knows email, phone; not: credit_card",
+    )
+    .unwrap();
+    let problems = fixture.problems_of(ProblemKind::BuildNotReady);
+    assert_eq!(problems.len(), 1);
+    let problem = &problems[0];
+    assert_eq!(problem.title, "Inbox sorter stops when it is tried on the example files");
+    assert!(problem.detail.contains("not: credit_card"), "{}", problem.detail);
+    assert!(problem.needs_attention);
+    assert_eq!(action_kinds(problem), [ProblemActionKind::OpenBuilder]);
+    assert_eq!(problem.agent_id.as_deref(), Some(agent.id.as_str()));
+
+    fixture.db.update_agent_flow(&agent.id, &format!("{SIMPLE_ANSWER}\n# changed"), "changed").unwrap();
+    assert!(fixture.problems_of(ProblemKind::BuildNotReady).is_empty());
+}

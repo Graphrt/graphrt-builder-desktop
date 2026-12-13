@@ -101,6 +101,19 @@ pub(crate) fn failing_required(items: &[Item], verdicts: &[Verdict]) -> BTreeSet
         .collect()
 }
 
+/// What the run of the kept version stopped with, when a run item of the checklist failed: the reason of its verdict (the
+/// step and its error). `None` when every run item passed, or none was judged. An item of the request that is not met
+/// is not a run error.
+pub(crate) fn run_error<'a>(items: &[Item], verdicts: &'a [Verdict]) -> Option<&'a str> {
+    verdicts
+        .iter()
+        .find(|verdict| {
+            !verdict.pass
+                && items.iter().any(|item| item.id == verdict.id && item.check == super::checklist::Check::RunOk)
+        })
+        .map(|verdict| verdict.reason.as_str())
+}
+
 /// The request to the builder: `header`, then each failed item (the required first) with what is missing.
 pub(crate) fn fix_request(header: &str, items: &[Item], verdicts: &[Verdict]) -> String {
     let mut lines = Vec::new();

@@ -774,3 +774,136 @@ fn the_masking_plugin_is_one_the_app_installs_by_itself() {
         .iter()
         .any(|name| name == "pii-mask"));
 }
+
+// ---------------------------------------------------------------------------------------
+// Item 378, run-fail proposal 2: what the trial runs, and what it calls a problem or "ran"
+// ---------------------------------------------------------------------------------------
+
+fn catalog_of(plugins: serde_json::Value) -> Arc<crate::plugins::models::CatalogIndex> {
+    Arc::new(serde_json::from_value(serde_json::json!({ "schema": 1, "plugins": plugins })).unwrap())
+}
+
+fn plugin_entry(name: &str, network: bool, secrets: bool) -> serde_json::Value {
+    serde_json::json!({
+        "name": name, "version": "0.1.0", "tarball_url": format!("https://plugins.example.test/{name}.tgz"),
+        "sha256": "a".repeat(64), "permissions": { "network": network, "secrets": secrets }
+    })
+}
+
+const LOCAL_AND_NETWORK_PLUGINS: &str = r#"
+version: "1"
+name: mixed
+graph:
+  nodes:
+    - { id: start, type: start, variables: [ { variable: note, type: paragraph, required: true } ] }
+    - { id: mask, type: pii-mask.mask, text: "{{#start.note#}}", detect: [email] }
+    - { id: weather, type: weather.get_forecast, city: Jakarta }
+    - { id: mystery, type: mystery.get_thing, thing: 1 }
+    - { id: sender, type: pii-mask.send_report, text: x }
+    - { id: end, type: end, outputs: [ { variable: masked, value_selector: [mask, data] } ] }
+  edges:
+    - { source: start, target: mask }
+    - { source: start, target: weather }
+    - { source: start, target: mystery }
+    - { source: start, target: sender }
+    - { source: mask, target: end }
+"#;
+
+/// A step of a plugin the catalog says reaches nothing outside the computer is run, whatever the plugin is called, when it
+/// sends nothing; a plugin with a network, a plugin the catalog does not list, and a step that sends are left out.
+#[tokio::test]
+async fn the_trial_runs_the_steps_of_a_plugin_that_reaches_nothing_outside_and_leaves_out_the_rest() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish_catalog(Some(catalog_of(serde_json::json!([
+        plugin_entry("pii-mask", false, false),
+        plugin_entry("weather", true, false),
+    ]))));
+    let config = trial_config();
+    let with_catalog = subflow::select(LOCAL_AND_NETWORK_PLUGINS, subflow::Mode::Full(config), &[], &[]);
+    crate::plugins::active::publish_catalog(None);
+    let without_catalog = subflow::select(LOCAL_AND_NETWORK_PLUGINS, subflow::Mode::Full(config), &[], &[]);
+    let kept = |subflow: &Option<subflow::Subflow>| -> Vec<String> {
+        subflow.as_ref().map(|subflow| subflow.steps.iter().map(|(id, _)| id.clone()).collect()).unwrap_or_default()
+    };
+    assert_eq!(kept(&with_catalog), ["mask"], "pii-mask runs; the network, the unlisted and the sending step do not");
+    // With no catalog the five plugins of `trial_run.yaml` (pii-mask now among them) still run.
+    assert_eq!(kept(&without_catalog), ["mask"]);
+}
+
+const STOPS_ON_AN_ADDRESS: &str = r#"
+version: "1"
+name: stops
+graph:
+  nodes:
+    - { id: start, type: start, variables: [] }
+    - { id: facts, type: template-transform, template: "Write to gudang@warunggrosir.example.test", variables: [] }
+    - id: no_contacts
+      type: text-check
+      text: [facts, output]
+      forbid: [ { detect: email }, { detect: phone } ]
+      on_fail: error
+    - { id: end, type: end, outputs: [ { variable: text, value_selector: [facts, output] } ] }
+  edges:
+    - { source: start, target: facts }
+    - { source: facts, target: no_contacts }
+    - { source: no_contacts, target: end }
+"#;
+
+/// Item 378's rerun 8 (uc10): the trial stopped at a `text-check` that failed, called it "not a fault of the draft" and
+/// recorded "ran"; the saved agent stopped at the same step at its first run.
+#[tokio::test]
+async fn a_text_check_that_stops_the_run_is_a_problem_of_the_draft_not_a_trial_that_ran() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish(None);
+    let db = Database::open_in_memory().unwrap();
+    let paths = vec!["/nonexistent/text-check-trial.csv".to_owned()];
+    let (_, installer) = installer_answering(Ok(()));
+    let outcome =
+        check_with(STOPS_ON_AN_ADDRESS, &[], Samples { db: &db, paths: &paths, settings: None }, English, &installer)
+            .await;
+    let Outcome::Problem(problem) = outcome else { panic!("expected a problem, got {outcome:?}") };
+    assert!(problem.contains("step `no_contacts`") && problem.contains("contains an email address"), "{problem}");
+    let records = take_records(&paths);
+    assert!(records.iter().all(|record| record.status == "found a problem"), "{records:?}");
+}
+
+#[tokio::test]
+async fn a_run_that_stops_for_the_computers_reason_is_recorded_as_stopped_not_as_ran() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish(None);
+    let db = Database::open_in_memory().unwrap();
+    let paths = vec!["/nonexistent/stopped-trial.csv".to_owned()];
+    let (_, installer) = installer_answering(Ok(()));
+    let flow = STOPS_ON_AN_ADDRESS.replace("Write to gudang@warunggrosir.example.test", "{{ 1 / 0 }}");
+    let outcome = check_with(&flow, &[], Samples { db: &db, paths: &paths, settings: None }, English, &installer).await;
+    assert!(matches!(outcome, Outcome::Passed), "{outcome:?}");
+    let records = take_records(&paths);
+    let record = records.first().expect("one record");
+    assert_eq!(record.status, "stopped early", "{records:?}");
+    assert!(record.reason.starts_with("at step `facts`"), "{}", record.reason);
+}
+
+#[test]
+fn the_status_of_a_trial_says_what_happened() {
+    assert_eq!(status_of(&Outcome::Passed, &Tried::Ran).0, "ran");
+    assert_eq!(status_of(&Outcome::Passed, &Tried::Nothing).0, "nothing to try");
+    let (status, reason) = status_of(&Outcome::Passed, &Tried::StoppedAt("send".into(), "no trust".into()));
+    assert_eq!((status, reason.as_str()), ("stopped early", "at step `send`: no trust"));
+}
+
+/// A plugin step the engine refuses (`invalid_input`) is the draft's own fault, with the plugin's words for it: the
+/// detectors it knows come back to the model (rerun 8's uc04 wrote `credit_card`; the plugin lists `card`).
+#[test]
+fn the_error_of_a_plugin_goes_back_with_the_step_in_the_words_of_the_plugin() {
+    let flow = subflow::Subflow {
+        yaml: String::new(),
+        inputs: Vec::new(),
+        steps: vec![("mask_subject".into(), "pii-mask.mask".into())],
+    };
+    let said = "iteration item 0 failed: `detect` knows email, phone, nik, npwp, card, account, person, address; not: credit_card";
+    let Outcome::Problem(problem) = step_failure(&flow, "mask_subject", said, "invalid_input") else {
+        panic!("expected a problem")
+    };
+    assert!(problem.contains("step `mask_subject`") && problem.contains("not: credit_card"), "{problem}");
+    assert!(problem.contains("`detect` knows email, phone, nik, npwp, card"), "{problem}");
+}

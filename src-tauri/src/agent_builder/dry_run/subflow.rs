@@ -54,15 +54,25 @@ impl Mode<'_> {
         match self {
             Mode::ModelFree => is_kept_kind(kind),
             Mode::Full(config) => {
-                is_kept_kind(kind)
-                    || kind == "llm"
-                    || kind == "human-input"
-                    || (!crate::plugins::operations::sends(kind)
-                        && kind.split_once('.').is_some_and(|(plugin, _)| {
-                            config.run_plugin_prefixes.iter().any(|prefix| prefix == plugin)
-                        }))
+                is_kept_kind(kind) || kind == "llm" || kind == "human-input" || runs_in_the_trial(kind, config)
             }
         }
+    }
+}
+
+/// Whether a plugin step is run in the trial: it sends and changes nothing (`plugins::operations::sends`), and its plugin
+/// reaches nothing outside the computer (the catalog gives it no network, no secret, no host and no program), so it
+/// needs no credential and nobody sees what it does. A plugin the catalog does not list is run only when
+/// `run_plugin_prefixes` names it. Item 378's rerun 8 (uc04): `pii-mask.mask` was left out of the trial by a list of five
+/// plugins, and its `detect: [credit_card]` stopped every run of the saved agent.
+pub(super) fn runs_in_the_trial(kind: &str, config: &super::TrialConfig) -> bool {
+    let Some((plugin, _)) = kind.split_once('.') else { return false };
+    if crate::plugins::operations::sends(kind) {
+        return false;
+    }
+    match crate::plugins::active::plugin_reaches_nothing_outside(plugin) {
+        Some(local) => local,
+        None => config.run_plugin_prefixes.iter().any(|prefix| prefix == plugin),
     }
 }
 

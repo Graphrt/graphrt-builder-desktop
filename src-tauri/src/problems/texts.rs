@@ -156,6 +156,21 @@ impl ProblemTexts {
         )
     }
 
+    pub(super) fn build_not_ready_title(self, agent: &str) -> String {
+        self.pick(
+            format!("{agent} stops when it is tried on the example files"),
+            format!("{agent} berhenti saat dicoba dengan file contoh"),
+        )
+    }
+    pub(super) fn build_not_ready_detail(self, reason: &str) -> String {
+        self.pick(
+            format!("The builder's check could not make it run to the end. Ask for the fix in its chat. {reason}"),
+            format!(
+                "Pengecekan builder belum berhasil membuatnya jalan sampai akhir. Minta perbaikannya di chat. {reason}"
+            ),
+        )
+    }
+
     // Failed run report
 
     pub(super) fn a_step(self) -> String {

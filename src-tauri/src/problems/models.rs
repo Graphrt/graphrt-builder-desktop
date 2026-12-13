@@ -27,6 +27,8 @@ pub enum ProblemKind {
     ScheduleInvalid,
     /// An agent's last scheduled runs all failed.
     ScheduleFailing,
+    /// The builder's check left an agent that stops with a run error: saved, not ready to run.
+    BuildNotReady,
 }
 
 /// What a button on a problem does. Every kind maps to real navigation or a command.
