@@ -1,0 +1,8 @@
+# Names a model gives a field of a plugin step that the plugin calls something else. When a step lacks a required field,
+# has no field of the plugin besides, and writes exactly one of the other names of the same group (with a value of the
+# type the field has), the app writes the value under the field's own name (and logs it). A group is the same
+# thing under another name: never a field with another meaning. Edit this file to teach the app another pair.
+groups:
+  - [sql, query, statement]
+  - [path, endpoint, route, api_path]
+  - [file, filename, file_name, filepath, file_path]

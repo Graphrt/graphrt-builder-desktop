@@ -160,6 +160,8 @@ mod provider_choice;
 mod provider_choice_tests;
 mod qc_pack;
 mod question_topics;
+#[cfg(test)]
+mod rca1_tests;
 mod reasoning_effort;
 mod repair;
 mod repeated_approval;
@@ -2566,18 +2568,49 @@ fn validate_draft_waiving(
     waived: &[&'static str],
 ) -> Result<FlowSummary, String> {
     let gate = |key: &str, problem: Option<String>| if waived.contains(&key) { None } else { problem };
-    let summary = flow::summarize_flow(flow_yaml).map_err(|error| match error {
-        AppError::InvalidInput(_) => "the reply did not contain a workflow document".to_owned(),
-        other => other.to_string(),
-    })?;
+    // Everything the static checks find is sent back in one message (item 378's root cause A): a draft that was wrong
+    // at three levels (a provider, a field of a plugin step, an approval) cost three model calls of 30 thousand tokens
+    // each, one level per call. A level that makes the ones after it meaningless (a document that does not compile)
+    // is the last of its message.
+    let mut findings: Vec<String> = Vec::new();
+    // The first error of compiling the document: the checks that read the compiled document cannot run, and the
+    // checks of the text of the document still do, so the message carries both.
+    let mut compile_error: Option<String> = None;
+    // The fields of plugin steps are judged on the document as the model wrote it; the checks that read the compiled
+    // document run on `flow_yaml`, which is the same document unless a field of a plugin step is all that keeps it from
+    // compiling: then it is the document with those fields filled in (never kept), so the findings of the rest of the
+    // checks come in the same message.
+    let written = flow_yaml;
+    let mut filled_document: Option<String> = None;
+    let summary = match flow::summarize_flow(written) {
+        Ok(summary) => Some(summary),
+        Err(AppError::InvalidInput(_)) => return Err("the reply did not contain a workflow document".to_owned()),
+        Err(other) => {
+            let tolerant = plugin_steps::with_required_fields_filled(written)
+                .and_then(|document| flow::summarize_flow(&document).ok().map(|summary| (document, summary)));
+            match tolerant {
+                Some((document, summary)) => {
+                    filled_document = Some(document);
+                    compile_error = Some(other.to_string());
+                    Some(summary)
+                }
+                None => {
+                    compile_error = Some(other.to_string());
+                    None
+                }
+            }
+        }
+    };
+    let flow_yaml = filled_document.as_deref().unwrap_or(written);
+    let compile_error_of_fields = filled_document.is_some().then(|| compile_error.take()).flatten();
     let unavailable: Vec<&str> = summary
-        .model_providers
         .iter()
+        .flat_map(|summary| summary.model_providers.iter())
         .map(String::as_str)
         .filter(|provider| !builder.available_providers.iter().any(|available| available == provider))
         .collect();
     if !unavailable.is_empty() {
-        return Err(unavailable_providers_message(
+        findings.push(unavailable_providers_message(
             &unavailable,
             credentials::current_provider_set_up_place(),
             provider_name(builder.choice.provider),
@@ -2585,18 +2618,18 @@ fn validate_draft_waiving(
         ));
     }
     // Local CLI providers answer text only: no tool-calling agent steps, no images.
-    let capability_gaps = flow::find_local_cli_capability_gaps(flow_yaml).map_err(|error| error.to_string())?;
+    let capability_gaps = kept(flow::find_local_cli_capability_gaps(flow_yaml), &mut compile_error).unwrap_or_default();
     if !capability_gaps.is_empty() {
-        return Err(format!(
+        findings.push(format!(
             "{}. Local CLI providers cannot call tools or read images: use an `llm` step instead of an `agent` \
              step with tools, or give that step a provider with an API key",
             capability_gaps.join("; ")
         ));
     }
     // Placeholder hosts (copied from examples) can only fail at run time.
-    let placeholders = flow::find_placeholder_http_steps(flow_yaml).map_err(|error| error.to_string())?;
+    let placeholders = kept(flow::find_placeholder_http_steps(flow_yaml), &mut compile_error).unwrap_or_default();
     if !placeholders.is_empty() {
-        return Err(format!(
+        findings.push(format!(
             "these steps call placeholder addresses that do not exist: {}. Use the real API of the service, or a \
              plugin step if a listed plugin, installed or not, covers it: look at the plugin list first and prefer \
              its steps. Only when no listed plugin covers a part of the job, and it is a lookup of businesses or \
@@ -2611,30 +2644,24 @@ fn validate_draft_waiving(
     }
     // graphrt looks a tool up only when the step runs: an invented agent or file tool
     // ("agents/csv_reader", "documents/create_pptx") compiles and fails the first run.
-    if let Some(problem) = flow::find_unknown_tools(flow_yaml, trust.agents).map_err(|error| error.to_string())? {
-        return Err(problem);
-    }
+    findings.extend(kept(flow::find_unknown_tools(flow_yaml, trust.agents), &mut compile_error).flatten());
     // File tools only see the agent's workspace: a file the person gives is a `file` input.
     if let Some(problem) = file_inputs::file_paths_as_text(flow_yaml) {
-        return Err(problem);
+        findings.push(problem);
     }
     // An installed plugin checks its fields only when it runs; the catalog knows them now.
-    let config_problems = plugin_steps::config_problems(flow_yaml);
+    let config_problems = plugin_steps::config_problems(written);
+    // The compiler refused the document for a reason the check of the fields does not name: it is said as it is.
+    if config_problems.is_empty() {
+        findings.extend(compile_error_of_fields);
+    }
     if !config_problems.is_empty() {
-        return Err(config_problems.join("; "));
+        findings.push(config_problems.join("; "));
     }
-    if let Some(problem) = plugin_steps::file_paths_without_uploads(flow_yaml) {
-        return Err(problem);
-    }
-    if let Some(problem) = plugin_steps::literal_upload_paths(flow_yaml) {
-        return Err(problem);
-    }
-    if let Some(problem) = plugin_steps::personal_columns_problem(flow_yaml, trust.columns) {
-        return Err(problem);
-    }
-    if let Some(problem) = plugin_steps::nested_templates_problem(flow_yaml) {
-        return Err(problem);
-    }
+    findings.extend(plugin_steps::file_paths_without_uploads(flow_yaml));
+    findings.extend(plugin_steps::literal_upload_paths(flow_yaml));
+    findings.extend(plugin_steps::personal_columns_problem(flow_yaml, trust.columns));
+    findings.extend(plugin_steps::nested_templates_problem(flow_yaml));
     // What the draft does with the person's files, in one message so a repair round fixes all of it:
     // a file in a template is only its name (a model step without file tools invents the content),
     // one `file` input per attached example file and each sheet read through its own workbook's
@@ -2694,32 +2721,38 @@ fn validate_draft_waiving(
     .into_iter()
     .flatten()
     .collect();
-    if !file_problems.is_empty() {
-        return Err(file_problems.join(". Also: "));
-    }
-    let template_problems = flow::find_template_problems(flow_yaml).map_err(|error| error.to_string())?;
+    findings.extend(file_problems);
+    let template_problems = kept(flow::find_template_problems(flow_yaml), &mut compile_error).unwrap_or_default();
     if !template_problems.is_empty() {
-        return Err(template_problems.join("; "));
+        findings.push(template_problems.join("; "));
     }
-    // Raw template code in what the person reads, and addresses a model made up.
-    let graph = flow::compile_draft(flow_yaml).map_err(|error| error.to_string())?;
-    if let Some(problem) = draft_audit::draft_problem(&graph) {
-        return Err(problem);
-    }
+    // Raw template code in what the person reads, and addresses a model made up. A document that does not compile
+    // (a step graphrt does not know, a field it refuses) ends the message: the checks after it read the compiled
+    // document.
+    let graph = match flow::compile_draft(flow_yaml) {
+        Ok(graph) if compile_error.is_none() => graph,
+        failed => {
+            let error =
+                compile_error.unwrap_or_else(|| failed.err().map(|error| error.to_string()).unwrap_or_default());
+            // The error says what the check of the step's fields said already (with the step's contract): once.
+            if !explained_by(&findings, &error) {
+                findings.push(error);
+            }
+            return Err(joined(findings));
+        }
+    };
+    let Some(summary) = summary else { return Err(joined(findings)) };
+    findings.extend(draft_audit::draft_problem(&graph));
     // The person reads an approval text as written: "<area>" is never filled in.
-    if let Some(problem) = needs::placeholder_problem(flow_yaml) {
-        return Err(problem);
-    }
+    findings.extend(needs::placeholder_problem(flow_yaml));
     // A key the draft does not declare never shows in Needs, and the step fails when it runs.
-    if let Some(problem) = needs::missing_key_problem(flow_yaml) {
-        return Err(problem);
-    }
+    findings.extend(needs::missing_key_problem(flow_yaml));
     // graphrt accepts reading a step that has not run yet; the value is then empty
     // (a chatbot built like that answers nothing).
     let unrun = flow::find_unrun_references(flow_yaml).map_err(|error| error.to_string())?;
     if !unrun.is_empty() {
         let problems: Vec<String> = unrun.iter().map(flow::UnrunReference::message).collect();
-        return Err(format!(
+        findings.push(format!(
             "{}. Connect the edges so every step you read runs before the step that reads it (for example \
              classifier -> `llm` step -> `answer` step), or read a step that does",
             problems.join("; ")
@@ -2733,14 +2766,14 @@ fn validate_draft_waiving(
         .filter(|step| step.trustable_host.as_ref().is_none_or(|host| !trust.proposed_hosts.contains(host)))
         .collect();
     if !blocking.is_empty() {
-        return Err(unapproved_steps_problem(&blocking));
+        findings.push(unapproved_steps_problem(&blocking));
     }
     // After the reads and the approvals (their sentences say more): a step no edge leads to never runs, and neither does any step after it: graphrt runs the rest and the run ends
     // "succeeded" with nothing made (item 374's round 3).
     let unreachable = flow::find_unreachable_steps(flow_yaml).map_err(|error| error.to_string())?;
     if !unreachable.is_empty() {
         let named = unreachable.iter().map(|id| format!("`{id}`")).collect::<Vec<_>>().join(", ");
-        return Err(format!(
+        findings.push(format!(
             "no edge leads to step {named} from `start`, so it never runs, and neither does any step after it (the run \
              would end with nothing made). Add the edge from the step it needs (or from `start`) to it"
         ));
@@ -2748,12 +2781,12 @@ fn validate_draft_waiving(
     // An approval that answers by itself when its time runs out does not ask anyone.
     let timeouts = flow::find_timeouts_that_send(flow_yaml, trust.trusted_hosts).map_err(|error| error.to_string())?;
     if !timeouts.is_empty() {
-        return Err(format!("{}. An approval must never send by itself", timeouts.join("; ")));
+        findings.push(format!("{}. An approval must never send by itself", timeouts.join("; ")));
     }
     // A button's `outcome` is what the team's activity says the person decided: only the two words count.
     let invalid_outcomes = flow::find_invalid_outcomes(flow_yaml).map_err(|error| error.to_string())?;
     if !invalid_outcomes.is_empty() {
-        return Err(invalid_outcomes.join("; "));
+        findings.push(invalid_outcomes.join("; "));
     }
     // Last, after everything that keeps the agent from sending or breaking: exact work handed to a
     // model, and inputs the run asks for that no step uses.
@@ -2770,10 +2803,35 @@ fn validate_draft_waiving(
     .into_iter()
     .flatten()
     .collect();
-    if !exact_problems.is_empty() {
-        return Err(exact_problems.join(". Also: "));
+    findings.extend(exact_problems);
+    if findings.is_empty() {
+        Ok(summary)
+    } else {
+        Err(joined(findings))
     }
-    Ok(summary)
+}
+
+/// Whether a finding is about the step the compile `error` names (`node `id` (...)`).
+fn explained_by(findings: &[String], error: &str) -> bool {
+    let Some(id) = error.split_once("node `").and_then(|(_, rest)| rest.split('`').next()) else { return false };
+    findings.iter().any(|finding| finding.starts_with(&format!("step `{id}` ")))
+}
+
+/// `result`'s value, or `None` with its error kept in `error` (the first one) when it failed.
+fn kept<T>(result: AppResult<T>, error: &mut Option<String>) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(failed) => {
+            error.get_or_insert_with(|| failed.to_string());
+            None
+        }
+    }
+}
+
+/// The findings of one validation as one repair message: each is a problem of its own, so the model fixes all of them in
+/// one round.
+fn joined(findings: Vec<String>) -> String {
+    findings.join(". Also: ")
 }
 
 /// The repair message for steps that send without an approval; lookups on a host

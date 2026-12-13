@@ -435,6 +435,54 @@ pub(super) fn leaves_contacts_out(node: &Json) -> bool {
             .is_some_and(|rules| rules.iter().any(|rule| rule.get("replace").is_some()))
 }
 
+/// The edges into `model` that come from `source` or from a step that runs after it, when `source` and `model` are in the
+/// same scope (an edge between two scopes is refused) and no edge of them leaves the model's scope; empty otherwise. A check
+/// put on those edges runs after the source and before the model on every path that has read the source.
+fn edges_after_source(edges: &[Json], nodes: &[Json], source: &str, model: &str) -> Vec<usize> {
+    let end = |edge: &Json, name: &str| edge.get(name).and_then(Json::as_str).map(str::to_owned);
+    let parent = |id: &str| {
+        nodes
+            .iter()
+            .find(|node| node.get("id").and_then(Json::as_str) == Some(id))
+            .and_then(|node| node.get("parent").and_then(Json::as_str))
+            .map(str::to_owned)
+    };
+    if parent(source) != parent(model) {
+        return Vec::new();
+    }
+    let mut after: std::collections::BTreeSet<String> = std::collections::BTreeSet::from([source.to_owned()]);
+    loop {
+        let before = after.len();
+        for edge in edges {
+            if let (Some(from), Some(to)) = (end(edge, "source"), end(edge, "target")) {
+                if after.contains(&from) {
+                    after.insert(to);
+                }
+            }
+        }
+        if after.len() == before {
+            break;
+        }
+    }
+    let way_ins: Vec<usize> = edges
+        .iter()
+        .enumerate()
+        .filter(|(_, edge)| end(edge, "target").as_deref() == Some(model))
+        .map(|(i, _)| i)
+        .collect();
+    let from_after: Vec<usize> = way_ins
+        .iter()
+        .copied()
+        .filter(|index| end(&edges[*index], "source").is_some_and(|from| after.contains(&from) && from != model))
+        .collect();
+    // Every way in must come from the source's side: another way in could reach the model before the source has run.
+    if from_after.len() == way_ins.len() {
+        from_after
+    } else {
+        Vec::new()
+    }
+}
+
 /// `flow_yaml` with a `text-check` that leaves out emails and phone numbers (it does not stop the run) between each step that outputs
 /// cells of the person's data (`duckdb.query`, `excel-csv.read`, `excel-csv.extract_blocks`) and
 /// each model step that reads it without one: the check is always the same, models forgot it after
@@ -498,7 +546,15 @@ pub(in crate::agent_builder) fn add_personal_data_checks(flow_yaml: String) -> S
                 })
                 .map(|(index, _)| index)
                 .collect();
-            if direct.is_empty() && !raw_rows {
+            // A step between the source and the model (a check of the numbers, a rule): the check goes before the model,
+            // on each way in that comes from the source's side of the graph (item 378's rerun 6 sent the same finding
+            // back twice in uc10: the model left the `text-check` out with a `rule-check` between).
+            let through: Vec<usize> = if direct.is_empty() && !raw_rows {
+                edges_after_source(&edges, &nodes, &source, &model)
+            } else {
+                Vec::new()
+            };
+            if direct.is_empty() && !raw_rows && through.is_empty() {
                 continue;
             }
             let check_id = format!("{source}_personal_data_check");
@@ -530,6 +586,14 @@ pub(in crate::agent_builder) fn add_personal_data_checks(flow_yaml: String) -> S
             }
             for index in direct.iter() {
                 edges[*index] = json!({ "source": check_id, "target": model });
+            }
+            if !through.is_empty() {
+                for index in through.iter() {
+                    let mut way_in = edges[*index].clone();
+                    way_in["target"] = json!(check_id);
+                    edges[*index] = way_in;
+                }
+                edges.push(json!({ "source": check_id, "target": model }));
             }
             // A model that read the rows with no edge from the sheet (a step between them) is still told to wait for the
             // check, when the two are in the same scope (an edge into a loop's body from outside it is refused).
@@ -788,6 +852,36 @@ mod tests {
         assert_eq!(add_personal_data_checks(mended.clone()), mended);
         let unwired = draft(NEW_READ, READING_MODEL);
         assert_eq!(add_personal_data_checks(unwired.clone()), unwired);
+    }
+
+    /// Item 378's rerun 6 (uc10): a `rule-check` between the facts and the model, so no edge from the facts to the model, and the
+    /// finding went back to the model twice. The check goes before the model, on the way in that comes after the facts.
+    #[test]
+    fn a_model_that_reads_the_facts_after_another_step_gets_the_check_before_it() {
+        let gate = "    - { id: gate, type: template-transform, template: x }\n";
+        let edges = |extra: &str| {
+            format!(
+                "{}  edges:\n    - {{ source: start, target: sum }}\n    - {{ source: sum, target: gate }}\n    - {{ source: gate, target: write }}\n{extra}",
+                draft(NEW_READ, &format!("{gate}{READING_MODEL}"))
+            )
+        };
+        let flow = edges("");
+        let mended = add_personal_data_checks(flow.clone());
+        assert_eq!(super::super::sql_checks::facts_without_pii_check(&mended), None, "{mended}");
+        let document: Json = serde_saphyr::from_str(&mended).unwrap();
+        let ways: Vec<(String, String)> = document["graph"]["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|edge| (edge["source"].as_str().unwrap().to_owned(), edge["target"].as_str().unwrap().to_owned()))
+            .collect();
+        assert!(ways.contains(&("gate".into(), "sum_personal_data_check".into())), "{ways:?}");
+        assert!(ways.contains(&("sum_personal_data_check".into(), "write".into())), "{ways:?}");
+        assert!(!ways.contains(&("gate".into(), "write".into())), "{ways:?}");
+        assert_eq!(add_personal_data_checks(mended.clone()), mended, "once is enough");
+        // Another way into the model, from a step that does not come after the facts: the model may run before them.
+        let another_way = edges("    - { source: start, target: write }\n");
+        assert_eq!(add_personal_data_checks(another_way.clone()), another_way);
     }
 
     /// Item 378's rerun of uc10: the model read the supplier sheet (a contact column "Email pesan") and the app's check

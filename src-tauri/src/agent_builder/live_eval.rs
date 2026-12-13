@@ -35,6 +35,7 @@ mod experimental;
 mod figures;
 mod fixture_run;
 mod language;
+mod rca_replay;
 mod report;
 mod round27;
 mod use_case_replay;

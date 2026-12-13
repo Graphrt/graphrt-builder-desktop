@@ -56,13 +56,20 @@ fn looks_like_workflow(text: &str) -> bool {
     text.lines().any(|line| line.trim_end() == "graph:" || line.starts_with("graph:"))
 }
 
+/// What follows a fence marker that is one: nothing, or the language of the block (`yaml`). A marker followed by more
+/// (a code step's `.replace(/```json/gi, "")`, a text that holds three backticks) is content of the document, not a fence:
+/// cut in two it made the document unreadable in every round of item 378's uc06.
+fn is_fence_tail(tail: &str) -> bool {
+    tail.trim().chars().all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '+'))
+}
+
 /// `text` with a fence that follows prose on the same line moved to its own line: gpt-5.4-mini
 /// wrote "Here is the whole workflow.```yaml" and the document was taken for no document at all.
 fn fences_on_their_own_lines(text: &str) -> String {
     let mut fixed = String::with_capacity(text.len() + 16);
     for line in text.lines() {
         match line.find("```") {
-            Some(at) if at > 0 && !line[..at].trim().is_empty() => {
+            Some(at) if at > 0 && !line[..at].trim().is_empty() && is_fence_tail(&line[at + 3..]) => {
                 fixed.push_str(line[..at].trim_end());
                 fixed.push('\n');
                 fixed.push_str(&line[at..]);
@@ -91,7 +98,9 @@ fn fenced_blocks(text: &str) -> Vec<FencedBlock> {
                     current = Some(FencedBlock { language: info.trim().to_ascii_lowercase(), body: String::new() });
                     continue;
                 }
-                Some(block) if info.trim().is_empty() => {
+                // A closing fence is not indented as content is (CommonMark: at most three spaces): a bare ``` line deeper
+                // in a document is a text of one of its steps.
+                Some(block) if info.trim().is_empty() && indentation(line) <= 3 => {
                     blocks.push(block);
                     continue;
                 }
@@ -106,6 +115,10 @@ fn fenced_blocks(text: &str) -> Vec<FencedBlock> {
     }
     blocks.extend(current);
     blocks
+}
+
+fn indentation(line: &str) -> usize {
+    line.chars().take_while(|character| *character == ' ').count()
 }
 
 /// Reply without fences: skip any prose before the `version:` line.
@@ -361,6 +374,24 @@ mod tests {
         assert!(has_workflow_document(reply));
         assert!(workflow_yaml(reply).starts_with("version: \"1\"\ngraph:"), "{}", workflow_yaml(reply));
         assert!(!has_workflow_document("Use `a` and ```b``` here."));
+    }
+
+    /// Item 378's uc06, in rerun 4 and rerun 6 (eight repair rounds): a code step that strips Markdown fences from a model's
+    /// answer holds three backticks in its text. They were taken for a fence, the line cut in two, and the document ended
+    /// there.
+    #[test]
+    fn three_backticks_inside_a_text_of_the_document_are_not_a_fence() {
+        let reply = "Fixed.\n```yaml\nversion: \"1\"\ngraph:\n  nodes:\n    - id: parse\n      type: code\n      code: |\n        \
+                     const clean = raw.replace(/```json/gi, \"\").replace(/```/g, \"\").trim();\n        if (clean.startsWith(\"```\")) {\n          \
+                     return 1;\n        }\n  edges: []\n```\nBrief: none";
+        let document = workflow_yaml(reply);
+        assert!(document.contains("replace(/```json/gi, \"\").replace(/```/g, \"\")"), "{document}");
+        assert!(document.contains("startsWith(\"```\")"), "{document}");
+        assert!(document.trim_end().ends_with("edges: []"), "{document}");
+        assert!(serde_saphyr::from_str::<serde_json::Value>(&document).is_ok(), "{document}");
+        // A bare fence line deeper in the document is a text of a step; the fence at the margin closes the block.
+        let nested = "```yaml\nversion: \"1\"\ngraph:\n  nodes:\n    - id: a\n      text: |\n        ```\n        quoted\n        ```\n  edges: []\n```\n";
+        assert!(workflow_yaml(nested).contains("quoted") && workflow_yaml(nested).trim_end().ends_with("edges: []"));
     }
 
     #[test]
