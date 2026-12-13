@@ -1,0 +1,20 @@
+# The titles of steps the app adds to an agent itself (not the ones the model writes), and the same in Indonesian.
+# An Indonesian agent shows Indonesian ones; every other language keeps the English. `prefixes` end where the model's
+# own name for something begins ("Read the tab Summary"). Edit this file to teach the app another title, no code needed.
+titles:
+  "Hide personal data": "Sembunyikan data pribadi"
+  "Put personal data back": "Kembalikan data pribadi"
+  "Make sure every number of the text is in the facts": "Pastikan setiap angka di teks ada di datanya"
+  "Make sure the report text is not empty": "Pastikan teks laporan tidak kosong"
+  "Read the settings": "Baca pengaturan"
+  "Leave out emails and phone numbers before the AI reads the rows": "Buang email dan nomor telepon sebelum AI membaca baris"
+  "Leave out emails and phone numbers before the AI reads the row": "Buang email dan nomor telepon sebelum AI membaca baris itu"
+  "Make sure no email or phone number is left": "Pastikan tidak ada email atau nomor telepon yang tersisa"
+  "Write the QC report": "Tulis laporan QC"
+  "Save the QC report": "Simpan laporan QC"
+  "Compare the narrative with the reference": "Bandingkan narasi dengan referensi"
+  "Read the reference narrative": "Baca narasi referensi"
+  "Make sure the reference holds no email or phone number": "Pastikan referensi tidak memuat email atau nomor telepon"
+  "Save the evaluation": "Simpan evaluasi"
+prefixes:
+  "Read the tab ": "Baca tab "
