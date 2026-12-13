@@ -1,0 +1,8 @@
+uc04 calls 48 ok 43 non200 5 refused 2 {'gemini-3.8-flash': 9, 'gemini-3.5-flash-lite': 32, 'claude-haiku-5-5': 2}
+  statuses Counter({200: 43, 402: 2, None: 2, 429: 1}) errs Counter({'': 2, '{"balance_micro": 43353823537, "code": "confirm_required", "': 1, '{"code": "rate_limit_exceeded", "message": "rate_limit_excee': 1, '{"balance_micro": 36032942236, "code": "confirm_required", "': 1})
+uc08 calls 11 ok 10 non200 1 refused 0 {'gemini-3.8-flash': 1, 'claude-haiku-5-5': 3, 'gemini-3.5-flash-lite': 6}
+  statuses Counter({200: 10, 402: 1}) errs Counter({'{"balance_micro": 31334797406, "code": "confirm_required", "': 1})
+uc02 calls 34 ok 33 non200 1 refused 0 {'gemini-3.8-flash': 1, 'claude-haiku-5-5': 2, 'gemini-3.5-flash-lite': 30}
+  statuses Counter({200: 33, 402: 1}) errs Counter({'{"balance_micro": 29130274406, "code": "confirm_required", "': 1})
+uc03 calls 25 ok 23 non200 2 refused 0 {'gemini-3.8-flash': 7, 'gemini-3.5-flash-lite': 13, 'claude-haiku-5-5': 3}
+  statuses Counter({200: 23, 402: 2}) errs Counter({'{"balance_micro": 26413625502, "code": "confirm_required", "': 1, '{"balance_micro": 13030378715, "code": "confirm_required", "': 1})
