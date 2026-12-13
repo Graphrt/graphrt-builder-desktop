@@ -25,6 +25,9 @@ pub const PATH: &str = "config/settings.csv";
 pub const HEADER: &str = "setting,value,note";
 /// The id of the step that reads the file.
 const STEP_ID: &str = "settings";
+/// The id of the step the app adds to read the rows it made when the document has a step of its own that reads the file
+/// (the model's rows are its own: the app never edits its query).
+const APP_STEP_ID: &str = "app_settings";
 
 /// Whether the document reads the file, so the project folder must have it.
 pub(crate) fn reads_file(flow_yaml: &str) -> bool {
@@ -70,8 +73,25 @@ const RUN_CUES: &[&str] = &[
     "i enter",
     "saya isi",
 ];
-/// Fields of a plugin step that hold a recipient or a channel.
-const ADDRESS_FIELDS: &[&str] = &["to", "cc", "bcc", "recipient", "recipients", "email", "channel", "chat_id"];
+/// Fields of a plugin step that hold a recipient or a channel. A field the plugin's schema describes as one is too
+/// ([`field_holds_address`]).
+const ADDRESS_FIELDS: &[&str] = &[
+    "to",
+    "cc",
+    "bcc",
+    "recipient",
+    "recipients",
+    "email",
+    "channel",
+    "channel_id",
+    "chat_id",
+    "phone",
+    "phone_number",
+    "whatsapp",
+];
+/// Words of the description of a plugin's field that say it holds a recipient or a channel.
+const ADDRESS_DESCRIPTION_WORDS: &[&str] =
+    &["recipient", "recipients", "e-mail address", "email address", "channel", "chat id"];
 
 /// What [`move_to_table`] made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,10 +113,30 @@ fn channel_pattern() -> Option<&'static Regex> {
     PATTERN.get_or_init(|| Regex::new(r"^#[\w-]{2,}$").ok()).as_ref()
 }
 
+fn phone_pattern() -> Option<&'static Regex> {
+    static PATTERN: OnceLock<Option<Regex>> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"^\+[0-9]{8,15}$").ok()).as_ref()
+}
+
 fn is_address(text: &str) -> bool {
     let text = text.trim();
     email_pattern().is_some_and(|pattern| pattern.is_match(text))
         || channel_pattern().is_some_and(|pattern| pattern.is_match(text))
+        || phone_pattern().is_some_and(|pattern| pattern.is_match(text))
+}
+
+/// Whether `field` of the plugin step `kind` holds a recipient or a channel: by its name, or by what the catalog's schema
+/// says of it (a field the plugin calls `target` and describes as "the channel to post in").
+fn field_holds_address(kind: &str, field: &str) -> bool {
+    if ADDRESS_FIELDS.contains(&field) {
+        return true;
+    }
+    let Some(schema) = crate::plugins::catalog_config_schema(kind) else { return false };
+    schema
+        .pointer(&format!("/properties/{field}/description"))
+        .and_then(Json::as_str)
+        .map(str::to_lowercase)
+        .is_some_and(|description| ADDRESS_DESCRIPTION_WORDS.iter().any(|word| description.contains(word)))
 }
 
 /// The only email address of `request`, when it holds exactly one.
@@ -185,7 +225,7 @@ struct Setting {
 }
 
 /// Finds the literal addresses in the plugin steps of `nodes`, replaces each with what reads its row, and lists them.
-fn lift_addresses(nodes: &mut [Json], taken: &mut Vec<String>) -> Vec<Setting> {
+fn lift_addresses(nodes: &mut [Json], taken: &mut Vec<String>, step_id: &str) -> Vec<Setting> {
     let mut found = Vec::new();
     for node in nodes.iter_mut() {
         let kind = node.get("type").and_then(Json::as_str).unwrap_or_default().to_owned();
@@ -194,22 +234,57 @@ fn lift_addresses(nodes: &mut [Json], taken: &mut Vec<String>) -> Vec<Setting> {
         }
         let id = node.get("id").and_then(Json::as_str).unwrap_or_default().to_owned();
         let title = node.get("title").and_then(Json::as_str).unwrap_or(&id).to_owned();
-        lift_in(node, &id, &title, None, &mut found, taken);
+        lift_in(node, &Lifting { kind: &kind, id: &id, title: &title, step_id }, None, &mut found, taken);
     }
     found
 }
 
+/// Every text of `value` that says `literal` (an address, a channel) says `reference` instead. A channel is only a whole
+/// name (`#gudang` is not in `#gudang-lama`).
+fn mention_as_reference(value: &mut Json, literal: &str, reference: &str) {
+    match value {
+        Json::String(text) => {
+            if !text.contains(literal) {
+                return;
+            }
+            let mut rebuilt = String::new();
+            let mut rest = text.as_str();
+            while let Some(at) = rest.find(literal) {
+                let after = &rest[at + literal.len()..];
+                let continues = literal.starts_with('#')
+                    && after.chars().next().is_some_and(|next| next.is_alphanumeric() || next == '-' || next == '_');
+                rebuilt.push_str(&rest[..at]);
+                rebuilt.push_str(if continues { literal } else { reference });
+                rest = after;
+            }
+            rebuilt.push_str(rest);
+            *text = rebuilt;
+        }
+        Json::Array(items) => items.iter_mut().for_each(|item| mention_as_reference(item, literal, reference)),
+        Json::Object(fields) => fields.values_mut().for_each(|item| mention_as_reference(item, literal, reference)),
+        _ => {}
+    }
+}
+
+/// The step whose fields are looked at, and the step that will read the rows.
+struct Lifting<'a> {
+    kind: &'a str,
+    id: &'a str,
+    title: &'a str,
+    step_id: &'a str,
+}
+
 fn lift_in(
     value: &mut Json,
-    id: &str,
-    title: &str,
+    step: &Lifting<'_>,
     field: Option<&str>,
     found: &mut Vec<Setting>,
     taken: &mut Vec<String>,
 ) {
+    let Lifting { kind, id, title, step_id } = *step;
     match value {
         Json::String(text) => {
-            let Some(field) = field.filter(|field| ADDRESS_FIELDS.contains(field)) else { return };
+            let Some(field) = field.filter(|field| field_holds_address(kind, field)) else { return };
             if !is_address(text) {
                 return;
             }
@@ -226,37 +301,54 @@ fn lift_in(
                 note: format!("{field} of the step \"{title}\""),
                 numeric: false,
             });
-            *text = format!("{{{{#{STEP_ID}.data.value.{key}#}}}}");
+            *text = format!("{{{{#{step_id}.data.value.{key}#}}}}");
         }
-        Json::Array(items) => items.iter_mut().for_each(|item| lift_in(item, id, title, field, found, taken)),
+        Json::Array(items) => items.iter_mut().for_each(|item| lift_in(item, step, field, found, taken)),
         Json::Object(fields) => {
             for (name, item) in fields.iter_mut() {
-                lift_in(item, id, title, Some(name.as_str()), found, taken);
+                lift_in(item, step, Some(name.as_str()), found, taken);
             }
         }
         _ => {}
     }
 }
 
-/// `flow_yaml` with its settings moved to the table, the file, and what moved; `None` when nothing moves, the document
-/// reads the file already or cannot be read.
+/// The keys the document's own queries read from the file (`setting = 'key'`).
+fn keys_read(flow_yaml: &str) -> Vec<String> {
+    static KEY: OnceLock<Option<Regex>> = OnceLock::new();
+    let Some(pattern) = KEY.get_or_init(|| Regex::new(r"setting\s*=\s*'([A-Za-z0-9_]+)'").ok()).as_ref() else {
+        return Vec::new();
+    };
+    pattern.captures_iter(flow_yaml).filter_map(|found| found.get(1)).map(|key| key.as_str().to_owned()).collect()
+}
+
+/// `flow_yaml` with its settings moved to the table, the file, and what moved; `None` when nothing moves or the document
+/// cannot be read.
+///
+/// A document that reads the file with a step of its own keeps that step and its rows (it is the model's query, and the
+/// person's edits): only the addresses and channels still written into its plugin steps (item 378's rerun 6: four of
+/// the seven documents with a file of their own still sent to a literal address) move, to rows read by a step of the app's
+/// (`app_settings`).
 pub(super) fn move_to_table(flow_yaml: &str, request: &str) -> Option<Moved> {
-    if reads_file(flow_yaml) {
-        return None;
-    }
+    let has_own_file = reads_file(flow_yaml);
+    let step_id = if has_own_file { APP_STEP_ID } else { STEP_ID };
     let mut document: Json = serde_saphyr::from_str(flow_yaml).ok()?;
     let graph = document.get_mut("graph")?.as_object_mut()?;
     let mut nodes: Vec<Json> = graph.get("nodes")?.as_array()?.clone();
     let mut edges: Vec<Json> = graph.get("edges")?.as_array()?.clone();
-    if nodes.iter().any(|node| node.get("id").and_then(Json::as_str) == Some(STEP_ID)) {
+    if nodes.iter().any(|node| node.get("id").and_then(Json::as_str) == Some(step_id)) {
         return None;
     }
     let mut settings: Vec<Setting> = Vec::new();
-    let mut taken: Vec<String> = Vec::new();
+    let mut taken: Vec<String> = if has_own_file { keys_read(flow_yaml) } else { Vec::new() };
 
     // Inputs that are settings.
     let start_at = nodes.iter().position(|node| node.get("type").and_then(Json::as_str) == Some("start"))?;
-    let variables: Vec<Json> = nodes[start_at].get("variables").and_then(Json::as_array).cloned().unwrap_or_default();
+    let variables: Vec<Json> = if has_own_file {
+        Vec::new()
+    } else {
+        nodes[start_at].get("variables").and_then(Json::as_array).cloned().unwrap_or_default()
+    };
     let mut kept: Vec<Json> = Vec::new();
     for variable in variables {
         let name = variable.get("variable").and_then(Json::as_str).unwrap_or_default().to_owned();
@@ -298,12 +390,20 @@ pub(super) fn move_to_table(flow_yaml: &str, request: &str) -> Option<Moved> {
             numeric: kind == "number",
         });
     }
-    if let Some(start) = nodes[start_at].as_object_mut() {
+    if let Some(start) = nodes[start_at].as_object_mut().filter(|_| !has_own_file) {
         start.insert("variables".into(), Json::Array(kept));
     }
 
-    // Addresses written into the steps of plugins.
-    settings.extend(lift_addresses(&mut nodes, &mut taken));
+    // Addresses written into the steps of plugins, and where the text of a step says them (an approval that tells the
+    // person "this goes to #gudang and gudang@..." reads the row, so it is not stale when the row changes).
+    let lifted = lift_addresses(&mut nodes, &mut taken, step_id);
+    for setting in &lifted {
+        let reference = format!("{{{{#{step_id}.data.value.{}#}}}}", setting.key);
+        for node in nodes.iter_mut() {
+            mention_as_reference(node, &setting.value, &reference);
+        }
+    }
+    settings.extend(lifted);
     if settings.is_empty() {
         return None;
     }
@@ -323,7 +423,7 @@ pub(super) fn move_to_table(flow_yaml: &str, request: &str) -> Option<Moved> {
     let mut table = Map::new();
     table.insert("settings".into(), json!({ "path": PATH }));
     let step = json!({
-        "id": STEP_ID,
+        "id": step_id,
         "type": "duckdb.query",
         "title": "Read the settings",
         "tables": Json::Object(table),
@@ -333,11 +433,11 @@ pub(super) fn move_to_table(flow_yaml: &str, request: &str) -> Option<Moved> {
     for edge in edges.iter_mut() {
         if edge.get("source").and_then(Json::as_str) == Some("start") {
             if let Some(fields) = edge.as_object_mut() {
-                fields.insert("source".into(), json!(STEP_ID));
+                fields.insert("source".into(), json!(step_id));
             }
         }
     }
-    edges.push(json!({ "source": "start", "target": STEP_ID }));
+    edges.push(json!({ "source": "start", "target": step_id }));
     graph.insert("nodes".into(), Json::Array(nodes));
     graph.insert("edges".into(), Json::Array(edges));
 
@@ -348,6 +448,15 @@ pub(super) fn move_to_table(flow_yaml: &str, request: &str) -> Option<Moved> {
         csv: csv.join("\n") + "\n",
         settings: settings.into_iter().map(|setting| setting.key).collect(),
     })
+}
+
+/// How many addresses, channels and phone numbers are written into the plugin steps of the document (what
+/// [`move_to_table`] would move): the measure of the replay of recorded rounds (`live_eval::rca_replay`).
+#[cfg(test)]
+pub(super) fn literal_addresses(flow_yaml: &str) -> usize {
+    let Ok(mut document) = serde_saphyr::from_str::<Json>(flow_yaml) else { return 0 };
+    let Some(nodes) = document.pointer_mut("/graph/nodes").and_then(Json::as_array_mut) else { return 0 };
+    lift_addresses(nodes, &mut Vec::new(), STEP_ID).len()
 }
 
 /// `existing` (the table the agent has, with the person's edits) with the rows of `added` it lacks: a setting the

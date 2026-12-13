@@ -2007,6 +2007,8 @@ async fn draft_keeping_last(
         let flow_yaml = drafts::make_drafts_editable(flow_yaml);
         // Steps the model left untitled get a title in the job's language, not the app's English one.
         let flow_yaml = app_texts::title_untitled_steps(flow_yaml, language);
+        // ... and the steps the app added have the person's language too.
+        let flow_yaml = app_texts::localize_app_titles(flow_yaml, language);
         // A question before a lookup the job never asked for becomes a proposal to trust its host.
         let (flow_yaml, mut lookup_hosts) = needs::drop_unrequested_lookup_approvals(flow_yaml, job, kept_approvals);
         // A lookup on a well-known public API is proposed for trust rather than sent back:

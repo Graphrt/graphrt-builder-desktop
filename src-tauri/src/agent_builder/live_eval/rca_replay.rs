@@ -150,3 +150,62 @@ async fn rca_replay() {
         std::fs::write(shellexpand_home(&out), serde_json::to_string_pretty(&results).unwrap()).unwrap();
     }
 }
+
+/// Item 378's proposal 3 on the final agents of a recorded round: the addresses, channels and phone numbers still written
+/// into plugin steps before and after the app's move to `config/settings.csv` (`settings_table`). No model.
+/// `GRAPHRT_RCA_ROUND=<round> cargo test --lib agent_builder::live_eval::rca_replay::rca_literals -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the recorded round and the network to the plugin catalog; no model"]
+async fn rca_literals() {
+    let round = PathBuf::from(shellexpand_home(&std::env::var("GRAPHRT_RCA_ROUND").expect("GRAPHRT_RCA_ROUND")));
+    let credentials = Arc::new(CredentialStore::in_memory());
+    let app_data = tempfile::tempdir().unwrap();
+    let _ = APP_DATA.set(app_data.path().to_path_buf());
+    let _plugins = plugin_service(app_data.path(), credentials).await;
+    let cases: serde_json::Value = serde_json::from_str(CASES).expect("use-cases.json");
+    let (mut before_total, mut after_total) = (0, 0);
+    let (mut titles_before, mut titles_after) = (0, 0);
+    for case in cases.as_array().expect("cases") {
+        let id = case["id"].as_str().unwrap_or_default();
+        let path = round.join("raw").join(id).join("graphrt-auto").join(format!("{id}-a1")).join("flow.yaml");
+        let Ok(flow) = std::fs::read_to_string(&path) else { continue };
+        let request = case["turns"]
+            .as_array()
+            .map(|turns| turns.iter().filter_map(|t| t.as_str()).collect::<Vec<_>>().join("\n"));
+        let before = crate::agent_builder::settings_table::literal_addresses(&flow);
+        let moved = crate::agent_builder::settings_table::move_to_table(&flow, &request.unwrap_or_default());
+        let after = moved
+            .as_ref()
+            .map_or(before, |moved| crate::agent_builder::settings_table::literal_addresses(&moved.flow_yaml));
+        if let (Ok(out), Some(moved)) = (std::env::var("GRAPHRT_RCA_OUT"), moved.as_ref()) {
+            let folder = PathBuf::from(shellexpand_home(&out));
+            let _ = std::fs::create_dir_all(&folder);
+            let _ = std::fs::write(folder.join(format!("{id}-after.yaml")), &moved.flow_yaml);
+            let _ = std::fs::write(folder.join(format!("{id}-settings.csv")), &moved.csv);
+        }
+        let rows = moved.map_or(0, |moved| moved.settings.len());
+        let language = if case["language"] == "id" {
+            crate::agent_builder::language::Language::Indonesian
+        } else {
+            crate::agent_builder::language::Language::English
+        };
+        let english_before = crate::agent_builder::app_texts::english_app_titles(&flow);
+        let localized = crate::agent_builder::app_texts::localize_app_titles(flow.clone(), language);
+        let english_after = if language == crate::agent_builder::language::Language::Indonesian {
+            crate::agent_builder::app_texts::english_app_titles(&localized)
+        } else {
+            english_before
+        };
+        println!(
+            "RCA3 {id} ({}): literal addresses before {before}, after {after}, rows made {rows}; English titles of app steps before {english_before}, after {english_after}",
+            case["language"].as_str().unwrap_or("?")
+        );
+        before_total += before;
+        after_total += after;
+        if language == crate::agent_builder::language::Language::Indonesian {
+            titles_before += english_before;
+            titles_after += english_after;
+        }
+    }
+    println!("RCA3 total: literal addresses before {before_total}, after {after_total}; English app titles in Indonesian agents before {titles_before}, after {titles_after}");
+}

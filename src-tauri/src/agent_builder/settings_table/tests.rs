@@ -3,6 +3,7 @@ use super::*;
 const UC05: &str = include_str!("../brief_check/fixtures/item378-rerun2-uc05-flow.yaml");
 const UC07: &str = include_str!("../brief_check/fixtures/item378-rerun2-uc07-flow.yaml");
 const UC10: &str = include_str!("../brief_check/fixtures/item378-rerun3-uc10-flow.yaml");
+const UC03_RERUN6: &str = include_str!("../brief_check/fixtures/item378-rerun6-uc03-flow.yaml");
 const CASES: &str = include_str!("../../../fixtures/use-cases/use-cases.json");
 
 fn request_of(id: &str) -> String {
@@ -176,4 +177,60 @@ fn the_recorded_flows_keep_every_reference_when_their_settings_move() {
     }
     assert!(flows >= 30, "the recordings are found: {flows}");
     println!("{moved_count} of {flows} recorded flows had settings to move");
+}
+
+/// Item 378's rerun 6 (uc03, uc05, uc07, uc10): the model read `config/settings.csv` with a step of its own, so the app left
+/// the document alone, and the email step still sent to a literal address and the Slack step posted in a literal channel.
+#[test]
+fn a_document_that_reads_the_file_itself_still_gets_its_literal_addresses_and_channels_in_the_table() {
+    assert!(reads_file(UC03_RERUN6));
+    assert!(UC03_RERUN6.contains("to: owner@rotimentari.example.test"));
+    let moved = move_to_table(UC03_RERUN6, &request_of("uc03")).expect("the literal addresses move");
+    assert!(!moved.flow_yaml.contains("owner@rotimentari.example.test"), "{}", moved.flow_yaml);
+    assert!(!moved.flow_yaml.contains("channel: \"#penjualan-harian\""), "{}", moved.flow_yaml);
+    assert!(
+        moved.csv.contains("owner@rotimentari.example.test") && moved.csv.contains("#penjualan-harian"),
+        "{}",
+        moved.csv
+    );
+    assert!(moved.flow_yaml.contains("{{#app_settings.data.value."), "{}", moved.flow_yaml);
+    // The model's own step and its rows are as they were; the app's rows are read by a step of its own after `start`.
+    assert!(
+        moved.flow_yaml.contains("setting = 'ambang_penurunan'")
+            || moved.flow_yaml.contains("path: config/settings.csv")
+    );
+    let document: Json = serde_saphyr::from_str(&moved.flow_yaml).unwrap();
+    let edges = document["graph"]["edges"].as_array().unwrap();
+    assert!(edges.iter().any(|edge| edge["source"] == "start" && edge["target"] == "app_settings"), "{edges:?}");
+    assert!(!edges.iter().any(|edge| edge["source"] == "start" && edge["target"] != "app_settings"), "{edges:?}");
+    // The person's file keeps what is in it: the new rows are added to it, the old ones stay.
+    let theirs = "setting,value,note\nambang_penurunan,15,Alert threshold\n";
+    let whole = merged(Some(theirs), &moved.csv);
+    assert!(whole.starts_with(theirs.trim_end()) && whole.contains("owner@rotimentari.example.test"), "{whole}");
+    // Once is enough.
+    assert_eq!(move_to_table(&moved.flow_yaml, &request_of("uc03")), None);
+}
+
+#[test]
+fn a_phone_number_in_a_field_of_a_message_step_is_a_row_but_the_text_of_a_message_is_not() {
+    let flow = "graph:\n  nodes:\n    - { id: start, type: start }\n    - { id: send, type: whatsapp-web.send_message, to: \"+6281234567890\", text: \"call +6281234567891 now\" }\n  edges:\n    - { source: start, target: send }\n";
+    let moved = move_to_table(flow, "Send a WhatsApp message to my manager").expect("the number moves");
+    assert!(moved.csv.contains("+6281234567890"), "{}", moved.csv);
+    assert!(moved.flow_yaml.contains("call +6281234567891 now"), "{}", moved.flow_yaml);
+}
+
+/// The approval of uc10 told the person where the draft goes by writing the address and the channel; it says the rows now.
+#[test]
+fn a_text_that_names_a_moved_address_or_channel_reads_the_row_too() {
+    let moved = move_to_table(UC10, &request_of("uc10")).expect("uc10 has addresses");
+    assert!(!moved.flow_yaml.contains("gudang@warunggrosir.example.test"), "{}", moved.flow_yaml);
+    let flow = "graph:\n  nodes:\n    - { id: start, type: start }\n    - { id: ask, type: human-input, prompt: \"Sent to #gudang and #gudang-lama and a@b.test\" }\n    - { id: post, type: slack.api_request, channel: \"#gudang\" }\n    - { id: mail, type: email.send_email, to: a@b.test }\n  edges:\n    - { source: start, target: ask }\n";
+    let moved = move_to_table(flow, "Post it").expect("moves");
+    let ask = &moved.flow_yaml;
+    assert!(
+        ask.contains(
+            "Sent to {{#settings.data.value.post_channel#}} and #gudang-lama and {{#settings.data.value.mail_to#}}"
+        ),
+        "{ask}"
+    );
 }

@@ -7,6 +7,11 @@
 //! here; any other language keeps English. UI labels are not here: they follow the app's
 //! language setting.
 
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+
 use super::language::Language;
 
 /// A text the app writes into an agent.
@@ -127,6 +132,85 @@ pub(crate) fn title_untitled_steps(flow_yaml: String, language: Language) -> Str
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct AppTitles {
+    titles: BTreeMap<String, String>,
+    prefixes: BTreeMap<String, String>,
+}
+
+fn app_titles() -> &'static AppTitles {
+    static PARSED: OnceLock<AppTitles> = OnceLock::new();
+    PARSED.get_or_init(|| {
+        serde_saphyr::from_str::<AppTitles>(include_str!("app_titles.yaml")).unwrap_or_else(|error| {
+            log::error!("app_titles.yaml is not valid: {error}");
+            AppTitles { titles: BTreeMap::new(), prefixes: BTreeMap::new() }
+        })
+    })
+}
+
+/// The Indonesian title of a step the app added, when `title` is the English one it wrote.
+fn indonesian_app_title(title: &str) -> Option<String> {
+    let known = app_titles();
+    if let Some(indonesian) = known.titles.get(title) {
+        return Some(indonesian.clone());
+    }
+    known.prefixes.iter().find_map(|(english, indonesian)| {
+        title.strip_prefix(english.as_str()).filter(|rest| !rest.is_empty()).map(|rest| format!("{indonesian}{rest}"))
+    })
+}
+
+/// How many steps of `flow_yaml` still have the English title of a step the app adds: what an Indonesian agent
+/// ([`localize_app_titles`]) should have none of (the measure of `live_eval::rca_replay`).
+#[cfg(test)]
+pub(crate) fn english_app_titles(flow_yaml: &str) -> usize {
+    let Ok(document) = serde_saphyr::from_str::<serde_json::Value>(flow_yaml) else { return 0 };
+    document
+        .pointer("/graph/nodes")
+        .and_then(serde_json::Value::as_array)
+        .map(|nodes| {
+            nodes
+                .iter()
+                .filter_map(|node| node.get("title").and_then(serde_json::Value::as_str))
+                .filter(|title| indonesian_app_title(title).is_some())
+                .count()
+        })
+        .unwrap_or_default()
+}
+
+/// `flow_yaml` with the English titles of the steps the app adds (`app_titles.yaml`) in Indonesian, for an Indonesian
+/// agent: the model wrote the person's steps in their language and the app's own stayed English in the same list (item 378's
+/// rerun 6, uc03: "Make sure every number of the text is in the facts" between steps in Indonesian). Returned as it is for
+/// other languages, or when nothing is English.
+pub(crate) fn localize_app_titles(flow_yaml: String, language: Language) -> String {
+    if language != Language::Indonesian {
+        return flow_yaml;
+    }
+    let Ok(mut document) = serde_saphyr::from_str::<serde_json::Value>(&flow_yaml) else { return flow_yaml };
+    let Some(nodes) = document.pointer_mut("/graph/nodes").and_then(serde_json::Value::as_array_mut) else {
+        return flow_yaml;
+    };
+    let mut changed = 0;
+    for node in nodes.iter_mut() {
+        let Some(fields) = node.as_object_mut() else { continue };
+        let Some(indonesian) = fields.get("title").and_then(serde_json::Value::as_str).and_then(indonesian_app_title)
+        else {
+            continue;
+        };
+        fields.insert("title".into(), serde_json::Value::String(indonesian));
+        changed += 1;
+    }
+    if changed == 0 {
+        return flow_yaml;
+    }
+    match serde_saphyr::to_string(&document) {
+        Ok(yaml) => yaml,
+        Err(error) => {
+            log::warn!("could not write the document back after translating the titles of the app's steps: {error}");
+            flow_yaml
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,5 +265,19 @@ graph:
         assert_eq!(AppText::Approve.in_language(Language::Indonesian), "Setujui");
         assert_eq!(AppText::Approve.in_language(Language::English), "Approve");
         assert_eq!(AppText::KeepFirstPart.in_language(Language::Unknown), "Keep the first part of what was found");
+    }
+
+    #[test]
+    fn the_steps_the_app_adds_have_indonesian_titles_in_an_indonesian_agent_and_the_models_titles_stay() {
+        let flow = "graph:\n  nodes:\n    - { id: a, type: text-check, title: Make sure no email or phone number is left }\n    - { id: b, type: excel-csv.read, title: Read the tab Ringkasan }\n    - { id: c, type: llm, title: Make sure the model is happy }\n    - { id: d, type: llm, title: Tulis rekap }\n  edges: []\n";
+        assert_eq!(english_app_titles(flow), 2);
+        let localized = localize_app_titles(flow.to_owned(), Language::Indonesian);
+        assert!(localized.contains("Pastikan tidak ada email atau nomor telepon yang tersisa"), "{localized}");
+        assert!(localized.contains("Baca tab Ringkasan"), "{localized}");
+        // A title the model wrote that is not one of the app's is not touched, and the document is the same afterwards.
+        assert!(localized.contains("Make sure the model is happy") && localized.contains("Tulis rekap"), "{localized}");
+        assert_eq!(english_app_titles(&localized), 0);
+        assert_eq!(localize_app_titles(localized.clone(), Language::Indonesian), localized);
+        assert_eq!(localize_app_titles(flow.to_owned(), Language::English), flow);
     }
 }
