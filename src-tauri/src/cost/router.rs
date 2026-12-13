@@ -24,6 +24,23 @@ pub trait PriceSource: Send + Sync {
     fn post<'a>(&'a self, path: &'a str, body: &'a Value) -> BoxFuture<'a, AppResult<Value>>;
 }
 
+/// What a person reads when there is no Graphrt sign in to ask the router with.
+const SIGN_IN_FOR_PRICES: &str =
+    "Prices come from the Graphrt router, which needs a Graphrt sign in. Sign in from Connections > AI models (Graphrt Credit); the other models you use do not need it.";
+
+/// What a person reads when the router does not accept the sign in that was sent.
+const SIGN_IN_REFUSED: &str =
+    "The Graphrt router did not accept the Graphrt sign in. Sign in again from Connections > AI models (Graphrt Credit).";
+
+/// The error for an answer of the router that is not a success: a refused sign in is a credentials
+/// problem with a way out, anything else keeps the router's words.
+fn refusal(status: reqwest::StatusCode, message: &str) -> AppError {
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return AppError::Credentials(SIGN_IN_REFUSED.into());
+    }
+    AppError::Model(format!("the Graphrt router said no ({status}): {message}"))
+}
+
 /// The Graphrt router, with the token of Graphrt Credit when the person has connected it.
 pub struct RouterPrices {
     config: RouterConfig,
@@ -51,23 +68,26 @@ impl RouterPrices {
 impl PriceSource for RouterPrices {
     fn post<'a>(&'a self, path: &'a str, body: &'a Value) -> BoxFuture<'a, AppResult<Value>> {
         Box::pin(async move {
+            // The router answers these calls to a signed in caller only: without a token it would say
+            // "invalid_token" (401), so ask for the sign in here, before the network.
+            let Some(token) = &self.token else {
+                return Err(AppError::Credentials(SIGN_IN_FOR_PRICES.into()));
+            };
             let mut request = self
                 .client
                 .post(format!("{}/{path}", self.config.base_url))
                 .header("content-type", "application/json")
                 .timeout(TIMEOUT)
-                .body(body.to_string());
-            if let Some(token) = &self.token {
-                request = request.bearer_auth(token);
-                let headers = crate::graphrt_credit::owner_headers(
-                    token,
-                    self.config.team_id.as_deref(),
-                    self.config.user_id.as_deref(),
-                    None,
-                );
-                for (name, value) in headers {
-                    request = request.header(name, value);
-                }
+                .body(body.to_string())
+                .bearer_auth(token);
+            let headers = crate::graphrt_credit::owner_headers(
+                token,
+                self.config.team_id.as_deref(),
+                self.config.user_id.as_deref(),
+                None,
+            );
+            for (name, value) in headers {
+                request = request.header(name, value);
             }
             let response = request.send().await.map_err(|_| {
                 AppError::Model("could not reach the Graphrt router; check the internet connection".into())
@@ -86,7 +106,41 @@ impl PriceSource for RouterPrices {
                 return Ok(value);
             }
             let message = value.pointer("/error/message").and_then(Value::as_str).unwrap_or("no reason given");
-            Err(AppError::Model(format!("the Graphrt router said no ({status}): {message}")))
+            Err(refusal(status, message))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn prices(token: Option<&str>) -> RouterPrices {
+        RouterPrices {
+            // Nothing listens here: a test that reaches the network fails with "could not reach".
+            config: RouterConfig::new("http://127.0.0.1:9", None).unwrap(),
+            token: token.map(str::to_owned),
+            client: crate::conversations::channels::channel_http_client().unwrap(),
+        }
+    }
+
+    #[tokio::test]
+    async fn without_a_graphrt_sign_in_the_person_is_asked_to_sign_in_and_the_router_is_not_called() {
+        let error = prices(None).post("estimate", &serde_json::json!({})).await.unwrap_err();
+        assert!(matches!(&error, AppError::Credentials(words) if words.contains("Connections > AI models")), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn with_a_token_the_router_is_asked() {
+        let error = prices(Some("gca1.test")).post("estimate", &serde_json::json!({})).await.unwrap_err();
+        assert!(matches!(&error, AppError::Model(words) if words.contains("could not reach")), "{error:?}");
+    }
+
+    #[test]
+    fn a_401_of_the_router_says_sign_in_again_and_other_refusals_keep_the_router_words() {
+        let refused = refusal(reqwest::StatusCode::UNAUTHORIZED, "missing or invalid router token");
+        assert!(matches!(&refused, AppError::Credentials(words) if words.contains("Sign in again")), "{refused:?}");
+        let other = refusal(reqwest::StatusCode::UNPROCESSABLE_ENTITY, "model x has no price");
+        assert!(matches!(&other, AppError::Model(words) if words.contains("422") && words.contains("no price")));
     }
 }
