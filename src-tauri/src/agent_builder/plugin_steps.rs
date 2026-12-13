@@ -42,6 +42,7 @@ pub(super) fn tidy(flow_yaml: String) -> String {
         let Some(fields) = node.as_object_mut() else { continue };
         if let Some(schema) = crate::plugins::catalog_config_schema(&kind) {
             mended += mend_choices(&schema, fields);
+            mended += mend_field_names(&schema, fields);
         }
         if kind == "duckdb.query" {
             mended += keep_hashed_columns_once(fields);
@@ -146,7 +147,8 @@ fn keep_hashed_columns_once(fields: &mut serde_json::Map<String, serde_json::Val
     mended
 }
 
-/// The problems of plugin step fields by the catalog's schemas, one per step; empty when
+/// The problems of plugin step fields by the catalog's schemas, one message per step with all its problems and the step's
+/// contract (its fields and outputs), so the model sees what the step has instead of guessing another name; empty when
 /// there are none (or the document cannot be read: compiling reports that).
 pub(super) fn config_problems(flow_yaml: &str) -> Vec<String> {
     // A deck map written in the document (an object, a list, a text that holds one) is a file at the run, and the deck
@@ -160,15 +162,169 @@ pub(super) fn config_problems(flow_yaml: &str) -> Vec<String> {
         .iter()
         .filter(|node| node.kind.contains('.'))
         .filter_map(|node| {
-            let problem = crate::plugins::catalog_config_problem(&node.kind, &node.config).or_else(|| {
-                // The schema lists `sql`, `file` and `queries` as optional; the plugin needs one.
-                let has_sql = ["sql", "file", "queries"].iter().any(|field| node.config.contains_key(*field));
-                (node.kind == "duckdb.query" && !has_sql)
-                    .then(|| "give the SQL as `sql`, a `.sql` file as `file`, or named `queries`".to_owned())
-            });
-            problem.map(|problem| format!("step `{}` (`{}`): {problem}", node.id, node.kind))
+            let mut problems = crate::plugins::catalog_config_problems(&node.kind, &node.config);
+            // The schema lists `sql`, `file` and `queries` as optional; the plugin needs one.
+            let has_sql = ["sql", "file", "queries"].iter().any(|field| node.config.contains_key(*field));
+            if node.kind == "duckdb.query" && !has_sql {
+                problems.push("give the SQL as `sql`, a `.sql` file as `file`, or named `queries`".to_owned());
+            }
+            if problems.is_empty() {
+                return None;
+            }
+            let contract = crate::plugins::catalog_contract(&node.kind)
+                .map(|contract| format!(". `{}` has {contract}", node.kind))
+                .unwrap_or_default();
+            Some(format!("step `{}` (`{}`): {}{contract}", node.id, node.kind, problems.join("; ")))
         })
         .collect()
+}
+
+/// `flow_yaml` with the fields of plugin steps that the catalog's schemas refuse filled in with a value of the right type
+/// (a required field the step lacks, a value of another type, a choice the field does not have): a document that cannot
+/// compile for that reason only is compiled in this form, so the checks that read the compiled document still run and the
+/// model gets their findings in the same message. Never the document the agent keeps. `None` when nothing is changed.
+pub(super) fn with_required_fields_filled(flow_yaml: &str) -> Option<String> {
+    let Ok(serde_json::Value::Object(mut document)) = serde_saphyr::from_str::<serde_json::Value>(flow_yaml) else {
+        return None;
+    };
+    let nodes = document.get_mut("graph")?.get_mut("nodes")?.as_array_mut()?;
+    let mut changed = 0;
+    for node in nodes.iter_mut() {
+        let Some(kind) = node.get("type").and_then(serde_json::Value::as_str).map(str::to_owned) else { continue };
+        if !kind.contains('.') {
+            continue;
+        }
+        let (Some(schema), Some(fields)) = (crate::plugins::catalog_config_schema(&kind), node.as_object_mut()) else {
+            continue;
+        };
+        let required: Vec<&str> = schema
+            .get("required")
+            .and_then(serde_json::Value::as_array)
+            .map(|names| names.iter().filter_map(serde_json::Value::as_str).collect())
+            .unwrap_or_default();
+        let properties = schema.get("properties").and_then(serde_json::Value::as_object);
+        for name in required {
+            if fields.get(name).is_none_or(serde_json::Value::is_null) {
+                let property = properties.and_then(|properties| properties.get(name));
+                fields.insert(name.to_owned(), value_for(property));
+                changed += 1;
+            }
+        }
+        for (name, property) in properties.into_iter().flatten() {
+            let Some(value) = fields.get(name) else { continue };
+            if value.is_null() || value.as_str().is_some_and(|text| text.contains("{{")) {
+                continue;
+            }
+            let type_names: Vec<&str> = match property.get("type") {
+                Some(serde_json::Value::String(name)) => vec![name.as_str()],
+                Some(serde_json::Value::Array(names)) => names.iter().filter_map(serde_json::Value::as_str).collect(),
+                _ => Vec::new(),
+            };
+            let wrong_type = !type_names.is_empty() && !type_names.iter().any(|name| is_of_type(name, value));
+            let wrong_choice = property
+                .get("enum")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|choices| !choices.contains(value));
+            if wrong_type || wrong_choice {
+                fields.insert(name.clone(), value_for(Some(property)));
+                changed += 1;
+            }
+        }
+    }
+    if changed == 0 {
+        return None;
+    }
+    serde_saphyr::to_string(&serde_json::Value::Object(document)).ok()
+}
+
+fn is_of_type(name: &str, value: &serde_json::Value) -> bool {
+    match name {
+        "string" => value.is_string(),
+        "number" => value.is_number(),
+        "integer" => value.is_i64() || value.is_u64(),
+        "boolean" => value.is_boolean(),
+        "array" => value.is_array(),
+        "object" => value.is_object(),
+        _ => true,
+    }
+}
+
+/// A value that fits `property`: its first choice, else the empty value of its type.
+fn value_for(property: Option<&serde_json::Value>) -> serde_json::Value {
+    let Some(property) = property else { return serde_json::Value::String("placeholder".to_owned()) };
+    if let Some(choice) = property.get("enum").and_then(serde_json::Value::as_array).and_then(|choices| choices.first())
+    {
+        return choice.clone();
+    }
+    let type_name = match property.get("type") {
+        Some(serde_json::Value::String(name)) => name.as_str(),
+        Some(serde_json::Value::Array(names)) => names.iter().find_map(serde_json::Value::as_str).unwrap_or("string"),
+        _ => "string",
+    };
+    match type_name {
+        "array" => serde_json::json!([]),
+        "object" => serde_json::json!({}),
+        "number" | "integer" => serde_json::json!(0),
+        "boolean" => serde_json::json!(false),
+        _ => serde_json::Value::String("placeholder".to_owned()),
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct FieldAliases {
+    groups: Vec<Vec<String>>,
+}
+
+fn field_aliases() -> &'static FieldAliases {
+    static PARSED: std::sync::OnceLock<FieldAliases> = std::sync::OnceLock::new();
+    PARSED.get_or_init(|| {
+        serde_saphyr::from_str::<FieldAliases>(include_str!("plugin_field_aliases.yaml")).unwrap_or_else(|error| {
+            log::error!("plugin_field_aliases.yaml is not valid: {error}");
+            FieldAliases { groups: Vec::new() }
+        })
+    })
+}
+
+/// A required field the step lacks, written under another name of the same thing (`query` for `sql`): the value moves to
+/// the field's own name. Only when the schema has no field by the written name, the field is the only required one the
+/// step lacks, the other name is in its group (`plugin_field_aliases.yaml`), and the value has the field's type.
+fn mend_field_names(schema: &serde_json::Value, fields: &mut serde_json::Map<String, serde_json::Value>) -> usize {
+    let properties = schema.get("properties").and_then(serde_json::Value::as_object);
+    let required: Vec<&str> = schema
+        .get("required")
+        .and_then(serde_json::Value::as_array)
+        .map(|names| names.iter().filter_map(serde_json::Value::as_str).collect())
+        .unwrap_or_default();
+    let missing: Vec<&str> =
+        required.iter().copied().filter(|name| fields.get(*name).is_none_or(|v| v.is_null())).collect();
+    let [lacking] = missing.as_slice() else { return 0 };
+    let Some(group) = field_aliases().groups.iter().find(|group| group.iter().any(|name| name == lacking)) else {
+        return 0;
+    };
+    let own_type =
+        properties.and_then(|properties| properties.get(*lacking)).and_then(|p| p.get("type")).and_then(|t| t.as_str());
+    let written: Vec<String> = group
+        .iter()
+        .filter(|name| name.as_str() != *lacking && fields.contains_key(name.as_str()))
+        .filter(|name| properties.is_none_or(|properties| !properties.contains_key(name.as_str())))
+        .filter(|name| {
+            let value = &fields[name.as_str()];
+            match own_type {
+                Some("string") => value.is_string(),
+                Some("array") => value.is_array(),
+                Some("object") => value.is_object(),
+                Some("number" | "integer") => value.is_number(),
+                Some("boolean") => value.is_boolean(),
+                _ => true,
+            }
+        })
+        .cloned()
+        .collect();
+    let [other] = written.as_slice() else { return 0 };
+    let Some(value) = fields.remove(other) else { return 0 };
+    log::info!("a plugin step wrote `{other}` for its field `{lacking}`: moved");
+    fields.insert((*lacking).to_owned(), value);
+    1
 }
 
 /// The problem to send back when a local-file plugin step reads a `file` / `file-list`
@@ -624,6 +780,66 @@ graph:
 
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(wrong.len(), 1, "a map that is neither a path nor an object is still refused: {wrong:?}");
+    }
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+
+    fn flow(step: &str) -> String {
+        format!("version: \"1\"\nname: t\ngraph:\n  nodes:\n    - {{ id: start, type: start }}\n{step}  edges: []\n")
+    }
+
+    /// Item 378's uc09: three rounds on "missing required config field `rows`", the model writing `sheets` each time. The
+    /// message now names the step's fields and outputs, and says every problem of the step at once.
+    #[tokio::test]
+    async fn a_step_with_a_field_it_does_not_have_is_told_the_fields_it_has() {
+        let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+        crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(crate::plugins::tests::report_catalog())));
+        let problems =
+            config_problems(&flow("    - id: out\n      type: excel-csv.write\n      format: pdf\n      sheets: {}\n"));
+        crate::plugins::active::publish_catalog(None);
+
+        let [problem] = problems.as_slice() else { panic!("one message for the step: {problems:?}") };
+        assert!(
+            problem.starts_with("step `out` (`excel-csv.write`): missing required config field `rows`"),
+            "{problem}"
+        );
+        assert!(problem.contains("config field `format` must be one of"), "{problem}");
+        assert!(
+            problem.contains("`excel-csv.write` has fields (* required): rows* (array), columns (array)"),
+            "{problem}"
+        );
+        assert!(
+            problem.contains("format (string: csv | xlsx)") && problem.ends_with("outputs: data, next_cursor"),
+            "{problem}"
+        );
+    }
+
+    /// Item 378's uc09 and uc10 (`query` for `sql`, `endpoint` for `path`): the value goes under the field's own name, once,
+    /// and only when it is the one field the step lacks and the other name is one of its group.
+    #[tokio::test]
+    async fn a_value_written_under_another_name_of_the_required_field_moves_to_it() {
+        let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+        crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(crate::plugins::tests::report_catalog())));
+        let step = |field: &str, value: &str| {
+            format!("    - id: read\n      type: local-files.read_file\n      {field}: {value}\n")
+        };
+        let moved = tidy(flow(&step("endpoint", "uploads/a.txt")));
+        let two_names = tidy(flow(&format!("{}      route: uploads/b.txt\n", step("endpoint", "uploads/a.txt"))));
+        let wrong_type = tidy(flow(&step("endpoint", "[uploads/a.txt]")));
+        let other_meaning = tidy(flow(&step("content", "text")));
+        crate::plugins::active::publish_catalog(None);
+
+        assert!(moved.contains("path: uploads/a.txt") && !moved.contains("endpoint"), "{moved}");
+        assert!(
+            two_names.contains("endpoint") && two_names.contains("route") && !two_names.contains("path:"),
+            "{two_names}"
+        );
+        assert!(wrong_type.contains("endpoint") && !wrong_type.contains("path:"), "{wrong_type}");
+        assert!(other_meaning.contains("content: text") && !other_meaning.contains("path:"), "{other_meaning}");
+        assert!(config_problems(&moved).is_empty());
     }
 }
 

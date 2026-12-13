@@ -317,6 +317,10 @@ pub(super) async fn plugin_service(
     // fields and outputs) are fetched and published. Without it the rounds' prompts listed the steps of plugins that are
     // not installed by title only, and the checks had no schema until the background sync finished (item 378's RCA).
     service.refresh_catalog_for_builder().await;
+    // The app keeps the details on disk between sessions, so its prompts have them; this harness starts with an empty
+    // folder every time, so it waits for the whole sync (the build command's five seconds are for the details left to fetch).
+    service.wait_for_detail_sync().await;
+    service.publish_known_catalog();
     service
 }
 

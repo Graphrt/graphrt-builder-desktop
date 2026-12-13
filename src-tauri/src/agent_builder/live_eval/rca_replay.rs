@@ -92,6 +92,9 @@ async fn rca_replay() {
     let app_data = tempfile::tempdir().unwrap();
     let _ = APP_DATA.set(app_data.path().to_path_buf());
     let _plugins = plugin_service(app_data.path(), credentials.clone()).await;
+    for kind in ["excel-csv.write", "postgres.query", "slack.api_request"] {
+        println!("RCA catalog: `{kind}` has a schema: {}", crate::plugins::catalog_config_schema(kind).is_some());
+    }
     let mut results = Vec::new();
     for case in cases.as_array().expect("cases") {
         let id = case["id"].as_str().unwrap_or_default();

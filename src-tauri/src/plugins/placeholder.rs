@@ -79,14 +79,6 @@ impl Node for PlaceholderNode {
     }
 }
 
-/// The problem with a plugin step's config by the catalog's schema of `kind`, for drafts of
-/// installed plugins too (an installed plugin's step is only checked by the plugin when it
-/// runs); `None` when the config fits or the catalog does not list `kind`.
-pub(crate) fn catalog_config_problem(kind: &str, config: &Map<String, Json>) -> Option<String> {
-    let schema = catalog_config_schema(kind)?;
-    check_node_config(kind, &schema, config).err()
-}
-
 /// [`check_config`] for the step `kind`. A deck step's template map is an object in the agent's
 /// document and a file only for the run (see `deck_map`), where the schema says text.
 fn check_node_config(kind: &str, schema: &Json, config: &Map<String, Json>) -> Result<(), String> {
@@ -135,26 +127,100 @@ pub(crate) fn catalog_output_names(kind: &str) -> Option<Vec<String>> {
 /// # Errors
 /// A message naming the first problem, meant for the model to fix.
 pub(crate) fn check_config(schema: &Json, config: &Map<String, Json>) -> Result<(), String> {
+    match all_config_problems(schema, config).into_iter().next() {
+        Some(problem) => Err(problem),
+        None => Ok(()),
+    }
+}
+
+/// Every problem [`check_config`] finds, in the order it would find them: a step with two wrong fields is told both at
+/// once.
+pub(crate) fn all_config_problems(schema: &Json, config: &Map<String, Json>) -> Vec<String> {
     let properties = schema.get("properties").and_then(Json::as_object);
+    let mut problems = Vec::new();
     for field in schema.get("required").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_str) {
         if config.get(field).is_none_or(Json::is_null) {
-            return Err(format!("missing required config field `{field}`"));
+            problems.push(format!("missing required config field `{field}`"));
         }
     }
     let closed = schema.get("additionalProperties") == Some(&Json::Bool(false));
     for (field, value) in config {
         let Some(property) = properties.and_then(|properties| properties.get(field)) else {
             if closed {
-                return Err(format!("unknown config field `{field}`"));
+                problems.push(format!("unknown config field `{field}`"));
             }
             continue;
         };
         if is_reference(value) || value.is_null() {
             continue;
         }
-        check_value(field, property, value)?;
+        if let Err(problem) = check_value(field, property, value) {
+            problems.push(problem);
+        }
     }
-    Ok(())
+    problems
+}
+
+/// The problems with a plugin step's config by the catalog's schema of `kind` (all of them, see [`all_config_problems`]);
+/// empty when the config fits or the catalog does not list `kind`.
+pub(crate) fn catalog_config_problems(kind: &str, config: &Map<String, Json>) -> Vec<String> {
+    let Some(schema) = catalog_config_schema(kind) else { return Vec::new() };
+    if kind.starts_with("pptx-template.") && config.get("map").is_some_and(Json::is_object) {
+        let mut config = config.clone();
+        config.insert("map".to_owned(), Json::String("deck-maps/map.yaml".to_owned()));
+        return all_config_problems(&schema, &config);
+    }
+    all_config_problems(&schema, config)
+}
+
+/// The step's contract in one line, from the catalog: its fields (required ones first and marked `*`, with their type and
+/// choices) and the outputs it gives: `fields: path* (string), rows* (array), sheet (string); outputs: data`. A message
+/// about a wrong field carries it, so the model sees which fields the step has instead of guessing another name.
+pub(crate) fn catalog_contract(kind: &str) -> Option<String> {
+    let schema = catalog_config_schema(kind)?;
+    let line = contract_of(&schema, catalog_output_names(kind).unwrap_or_default().as_slice());
+    (!line.is_empty()).then_some(line)
+}
+
+/// How many fields a contract line lists: the steps of the catalog have 4 on average, and a few have more than 20.
+const MAX_CONTRACT_FIELDS: usize = 12;
+
+fn contract_of(schema: &Json, outputs: &[String]) -> String {
+    let required: Vec<&str> =
+        schema.get("required").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_str).collect();
+    let mut fields: Vec<(&String, &Json)> = schema
+        .get("properties")
+        .and_then(Json::as_object)
+        .map(|properties| properties.iter().collect())
+        .unwrap_or_default();
+    fields.sort_by_key(|(name, _)| !required.contains(&name.as_str()));
+    let total = fields.len();
+    let listed: Vec<String> = fields
+        .into_iter()
+        .take(MAX_CONTRACT_FIELDS)
+        .map(|(name, property)| {
+            let kind = match property.get("type") {
+                Some(Json::String(kind)) => kind.clone(),
+                Some(Json::Array(kinds)) => kinds.iter().filter_map(Json::as_str).collect::<Vec<_>>().join(" or "),
+                _ => "any".to_owned(),
+            };
+            let choices = property
+                .get("enum")
+                .and_then(Json::as_array)
+                .map(|choices| format!(": {}", choices.iter().filter_map(Json::as_str).collect::<Vec<_>>().join(" | ")))
+                .unwrap_or_default();
+            format!("{name}{} ({kind}{choices})", if required.contains(&name.as_str()) { "*" } else { "" })
+        })
+        .collect();
+    if listed.is_empty() && outputs.is_empty() {
+        return String::new();
+    }
+    let more = if total > listed.len() { format!(", and {} more", total - listed.len()) } else { String::new() };
+    let mut line = format!("fields (* required): {}{more}", listed.join(", "));
+    if !outputs.is_empty() {
+        line.push_str(&format!("; outputs: {}", outputs.join(", ")));
+    }
+    line
 }
 
 fn check_value(field: &str, property: &Json, value: &Json) -> Result<(), String> {
