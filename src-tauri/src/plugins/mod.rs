@@ -1265,6 +1265,31 @@ impl PluginService {
         self.node_runtime.browser_runtime_status()
     }
 
+    /// Whether Chromium is ready for the installed plugin `name`: the build its own Playwright expects.
+    ///
+    /// # Errors
+    /// `NotFound` when the plugin is not installed.
+    pub fn browser_status_for_plugin(&self, name: &str) -> AppResult<BrowserRuntimeStatus> {
+        self.require_installed(name)?;
+        let plugin_dir = self.plugins_dir.join(name);
+        Ok(self
+            .node_runtime
+            .browser_runtime_status_for(&plugin_dir)
+            .unwrap_or_else(|_| self.node_runtime.browser_runtime_status()))
+    }
+
+    /// Downloads the Chromium build the installed plugin `name` needs (what `node
+    /// node_modules/playwright/cli.js install chromium` does in its folder). Progress goes to
+    /// `node-runtime-event`; a plugin that already has its browser returns at once.
+    ///
+    /// # Errors
+    /// `NotFound` when the plugin is not installed; otherwise as `NodeRuntime::install_browser_runtime_for`
+    /// (the plugin runtime missing, no Playwright in the plugin, a failed download).
+    pub async fn install_browser_for_plugin(&self, name: &str) -> AppResult<()> {
+        self.require_installed(name)?;
+        self.node_runtime.install_browser_runtime_for(&self.plugins_dir.join(name)).await
+    }
+
     /// Whether the plugin runtime (Node) is installed.
     pub fn plugin_runtime_status(&self) -> PluginRuntimeStatus {
         self.node_runtime.node_runtime_status()

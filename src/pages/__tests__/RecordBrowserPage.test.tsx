@@ -16,6 +16,10 @@ let view: RecorderView
 let loginAnswers: LoginCheck[]
 let failing: Record<string, string> = {}
 let watchSupport: 'ready' | 'needs_update' | 'unavailable' = 'ready'
+let browserStatus: 'installed' | 'not_installed' = 'installed'
+let catalogEntry: Record<string, unknown> | null
+
+const permissions = { network: true, secrets: true, env: ['BROWSER_AUTOMATION_ALLOWED_DOMAINS'] }
 
 function recorderView(over: Partial<RecorderView> = {}): RecorderView {
   return { phase: 'recording', steps: [], inputs: [], warnings: [], elapsedSeconds: 0, stopReason: null, domains: ['tugas.example.com'], ...over }
@@ -43,6 +47,7 @@ vi.mock('@/api/client', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/api/client')>()
   return {
     ...original,
+    hasRealBackend: () => true,
     callBackend: async (command: string, args: Record<string, unknown> = {}) => {
       calls.push({ command, args })
       if (failing[command]) throw new Error(failing[command])
@@ -71,6 +76,21 @@ vi.mock('@/api/client', async (importOriginal) => {
           return watchSupport
         case 'list_installed_plugins':
           return plugin ? [plugin] : []
+        case 'list_plugin_catalog':
+          return { plugins: catalogEntry ? [catalogEntry] : [], generatedAt: null, fromCache: false, fetchedAt: null, fetchError: null }
+        case 'plugin_browser_status':
+          return browserStatus
+        case 'node_runtime_info':
+          return { status: 'installed', version: 'v22', pinnedVersion: '22', path: null, source: 'downloaded', removable: true, downloadable: true, browserStatus, browsersPath: '' }
+        case 'install_plugin':
+          plugin = { name: 'browser-automation', trusted: false, loadError: null, permissions }
+          return plugin
+        case 'set_plugin_trusted':
+          plugin = { ...plugin, trusted: true }
+          return plugin
+        case 'install_plugin_browser':
+          browserStatus = 'installed'
+          return null
         default:
           return command.startsWith('list_') ? [] : null
       }
@@ -104,6 +124,28 @@ beforeEach(() => {
   calls.length = 0
   failing = {}
   watchSupport = 'ready'
+  browserStatus = 'installed'
+  catalogEntry = {
+    name: 'browser-automation',
+    displayName: 'Browser Automation',
+    version: '0.1.0-experimental.4',
+    description: 'Act on allowlisted websites in a real Chromium.',
+    permissions,
+    needsBrowser: true,
+    nodes: [],
+    tools: [],
+    readmeUrl: null,
+    iconUrl: null,
+    warning: 'Some sites forbid automation in their terms.',
+    status: 'experimental',
+    tosRisk: 'medium',
+    sizeBytes: 1,
+    source: 'official',
+    publisher: 'graphrt',
+    installedVersion: null,
+    updateAvailable: false,
+    updateNeedsApproval: false,
+  }
   loginAnswers = []
   plugin = { name: 'browser-automation', trusted: true, loadError: null }
   view = recorderView()
@@ -176,8 +218,6 @@ describe('RecordBrowserPage setup', () => {
   })
 
   it.each([
-    [null, /not installed yet/],
-    [{ name: 'browser-automation', trusted: false, loadError: null }, /Trust the Browser automation plugin/],
     [{ name: 'browser-automation', trusted: true, loadError: 'checksum mismatch' }, /could not start: checksum mismatch/],
   ])('does not offer the form when the plugin is %j', async (state, message) => {
     plugin = state
@@ -185,6 +225,95 @@ describe('RecordBrowserPage setup', () => {
 
     expect(await screen.findByText(message)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Open the browser' })).not.toBeInTheDocument()
+  })
+})
+
+describe('RecordBrowserPage getting the plugin ready', () => {
+  it('installs it from the catalog with its browser, turns it on and goes on to the wizard', async () => {
+    plugin = null
+    browserStatus = 'not_installed'
+    renderPage()
+
+    // What the person approves is on screen: the experimental label, the catalog's warning, what it asks for, the download.
+    expect(await screen.findByText('Install the Browser automation plugin')).toBeInTheDocument()
+    expect(screen.getByText('Experimental')).toBeInTheDocument()
+    expect(screen.getByText('Some sites forbid automation in their terms.')).toBeInTheDocument()
+    expect(screen.getByText(/It asks for: internet, secrets/)).toBeInTheDocument()
+    expect(screen.getByText(/about 150 MB/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open the browser' })).not.toBeInTheDocument()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Install and turn on' }))
+
+    expect(await screen.findByRole('textbox', { name: 'Name of the agent' })).toBeInTheDocument()
+    expect(called('install_plugin')[0]?.args).toMatchObject({ name: 'browser-automation', permissions })
+    // The browser is downloaded for that plugin (not "any plugin that has Playwright"), then the plugin is trusted
+    // with the permissions that were shown.
+    expect(called('install_plugin_browser')[0]?.args).toEqual({ name: 'browser-automation' })
+    expect(called('set_plugin_trusted')[0]?.args).toMatchObject({ name: 'browser-automation', trusted: true, permissions })
+    const order = calls.map((call) => call.command)
+    expect(order.indexOf('install_plugin')).toBeLessThan(order.indexOf('install_plugin_browser'))
+    expect(order.indexOf('install_plugin_browser')).toBeLessThan(order.indexOf('set_plugin_trusted'))
+  })
+
+  it('keeps the plugin and says why the browser did not download, with a button to try again', async () => {
+    plugin = null
+    browserStatus = 'not_installed'
+    failing = { install_plugin_browser: 'download failed: connection reset' }
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Install and turn on' }))
+
+    expect(await screen.findByText(/its browser \(Chromium\) could not be downloaded: download failed: connection reset/)).toBeInTheDocument()
+    expect(screen.getByText(/did not download yet|is not downloaded yet/)).toBeInTheDocument()
+    expect(called('set_plugin_trusted')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Open the browser' })).not.toBeInTheDocument()
+
+    failing = {}
+    fireEvent.click(screen.getByRole('button', { name: 'Download the browser' }))
+    expect(await screen.findByRole('textbox', { name: 'Name of the agent' })).toBeInTheDocument()
+    expect(called('install_plugin')).toHaveLength(1)
+  })
+
+  it('does not trust a plugin that did not install, and shows the error', async () => {
+    plugin = null
+    failing = { install_plugin: 'checksum mismatch' }
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Install and turn on' }))
+
+    expect(await screen.findByText(/checksum mismatch/)).toBeInTheDocument()
+    expect(called('set_plugin_trusted')).toHaveLength(0)
+    expect(called('install_plugin_browser')).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'Install and turn on' })).toBeEnabled()
+  })
+
+  it('says so when the catalog does not list the plugin', async () => {
+    plugin = null
+    catalogEntry = null
+    renderPage()
+
+    expect(await screen.findByText(/does not list Browser automation/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Install and turn on' })).not.toBeInTheDocument()
+  })
+
+  it('asks the person to turn on an installed plugin that is not trusted', async () => {
+    plugin = { name: 'browser-automation', trusted: false, loadError: null, permissions }
+    renderPage()
+    const turnOn = await screen.findByRole('button', { name: 'Turn it on' })
+    // The button waits for the plugin list; a click before that does nothing.
+    await waitFor(() => expect(turnOn).toBeEnabled())
+    fireEvent.click(turnOn)
+
+    expect(await screen.findByRole('textbox', { name: 'Name of the agent' })).toBeInTheDocument()
+    expect(called('set_plugin_trusted')[0]?.args).toMatchObject({ trusted: true, permissions })
+  })
+
+  it('offers the browser download alone when the plugin is installed and trusted but has no browser yet', async () => {
+    browserStatus = 'not_installed'
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Download the browser' }))
+
+    expect(await screen.findByRole('textbox', { name: 'Name of the agent' })).toBeInTheDocument()
+    expect(called('install_plugin')).toHaveLength(0)
+    expect(called('install_plugin_browser')).toHaveLength(1)
   })
 })
 

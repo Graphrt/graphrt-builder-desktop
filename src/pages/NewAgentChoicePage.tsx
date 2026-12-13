@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { createBlankAgent } from '@/api/agents'
-import { findBrowserRecorderPlugin } from '@/api/browserRecorder'
+import { canRecordBrowser, findBrowserRecorderPlugin } from '@/api/browserRecorder'
 import { offersProjectImport } from '@/api/projects'
 import { AppShell } from '@/components/layout'
 import { Icon, LogoMark, type IconName } from '@/components/ui'
@@ -35,7 +35,7 @@ function ChoiceGrid({ children }: { children: ReactNode }) {
 }
 
 /**
- * Screen 02 · New agent. The first question: how do you want to start? Three cards, and a fourth to record a browser task once its plugin is installed.
+ * Screen 02 · New agent. The first question: how do you want to start? Three cards, and a fourth to record a browser task (desktop app only; it installs its plugin when needed).
  * Import opens the project import (only where the app can read a folder), "Start from scratch"
  * makes an empty agent and opens its Nodes tab with no model involved, and "Describe it to AI"
  * opens the describe screen (02b) with the prompt and the templates.
@@ -45,13 +45,15 @@ export function NewAgentChoicePage() {
   const t = messages().newAgent.chooser
   const [isMaking, setIsMaking] = useState(false)
   const [makeError, setMakeError] = useState<string | null>(null)
-  // Recording a browser task is offered once its plugin is installed (and only where a window can open).
-  const [offersRecording, setOffersRecording] = useState(false)
+  // Recording a browser task is offered where a window can open. Without the plugin the card says "Install and
+  // record": the wizard installs it from the catalog, with its browser, and goes on.
+  const offersRecording = canRecordBrowser()
+  const [pluginInstalled, setPluginInstalled] = useState(false)
 
   useEffect(() => {
     let cancelled = false
     findBrowserRecorderPlugin()
-      .then((plugin) => !cancelled && setOffersRecording(plugin !== null))
+      .then((plugin) => !cancelled && setPluginInstalled(plugin !== null))
       .catch(() => undefined)
     return () => {
       cancelled = true
@@ -89,7 +91,7 @@ export function NewAgentChoicePage() {
           </button>
           {offersRecording && (
             <Link to={recordBrowserPath} className={cardClassName}>
-              <ChoiceCardBody icon="monitor" title={messages().browserRecorder.cardTitle} description={messages().browserRecorder.cardDescription} cue={messages().browserRecorder.cardCue} />
+              <ChoiceCardBody icon="monitor" title={messages().browserRecorder.cardTitle} description={messages().browserRecorder.cardDescription} cue={pluginInstalled ? messages().browserRecorder.cardCue : messages().browserRecorder.cardCueInstall} />
             </Link>
           )}
           <Link to={routePaths.describeAgent} className={cardClassName}>

@@ -359,3 +359,38 @@ graph:
     assert!(!db.get_agent(&agent.id).unwrap().flow_yaml.contains("headed"), "the saved agent stays hidden");
     crate::plugins::active::publish(None);
 }
+
+/// The one-click install of the recorder's plugin, the part that downloads its Chromium, on the REAL release
+/// tarball of `browser-automation` (the one the catalog's `tarball_url` points at; `BROWSER_AUTOMATION_TARBALL`
+/// names a local copy of it) and the real Playwright: nothing but this test's own `HOME` is touched.
+///
+/// Ignored: it downloads about 150 MB. Run it with a private `HOME` (Playwright keeps its browsers in
+/// `$HOME/.cache/ms-playwright`, and the app's browser check reads the same folder) so the cache starts empty:
+/// `HOME=$(mktemp -d) BROWSER_AUTOMATION_TARBALL=/path/browser-automation-0.1.0-experimental.4.tar.gz \
+///  cargo test --lib a_real_catalog_plugin_downloads_its_own_chromium -- --ignored --nocapture`
+#[tokio::test]
+#[ignore = "downloads Chromium (about 150 MB) into $HOME/.cache/ms-playwright; needs the release tarball and a Node"]
+async fn a_real_catalog_plugin_downloads_its_own_chromium() {
+    use crate::node_runtime::BrowserRuntimeStatus;
+    let tarball = std::env::var("BROWSER_AUTOMATION_TARBALL").expect("set BROWSER_AUTOMATION_TARBALL");
+    let _guard = ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let fixture = Fixture::new();
+    AppSettings { developer_mode: true, ..AppSettings::default() }.save(&fixture.db).unwrap();
+
+    // Before: not installed, so nothing to ask about and nothing to download.
+    assert!(matches!(fixture.service.browser_status_for_plugin("browser-automation"), Err(AppError::NotFound(_))));
+    fixture.service.install_local(&tarball, false).await.unwrap();
+
+    assert_eq!(
+        fixture.service.browser_status_for_plugin("browser-automation").unwrap(),
+        BrowserRuntimeStatus::NotInstalled,
+        "run with a HOME that has no ms-playwright folder"
+    );
+    fixture.service.install_browser_for_plugin("browser-automation").await.unwrap();
+    assert_eq!(
+        fixture.service.browser_status_for_plugin("browser-automation").unwrap(),
+        BrowserRuntimeStatus::Installed
+    );
+    // A second call finds it and does nothing.
+    fixture.service.install_browser_for_plugin("browser-automation").await.unwrap();
+}

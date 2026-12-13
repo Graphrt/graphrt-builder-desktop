@@ -170,6 +170,29 @@ describe('PluginDetailPage', () => {
     expect(await within(setUp).findByText('Installed')).toBeInTheDocument()
   })
 
+  it('installs the browser of a plugin that needs one in the same click, and says so before', async () => {
+    setSampleBrowserRuntimeStatus('not_installed')
+    const downloadBrowser = vi.spyOn(samplePluginsBackend, 'installBrowserRuntime')
+    await renderLoadedPluginPage('whatsapp-web')
+    expect(screen.getByText(/It also downloads its own browser \(Chromium, about 150 MB\) once/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Install WhatsApp Web' }))
+
+    await waitFor(() => expect(downloadBrowser).toHaveBeenCalledTimes(1))
+    expect(await screen.findByRole('button', { name: 'Remove WhatsApp Web' })).toBeInTheDocument()
+  })
+
+  it('keeps the plugin installed and says what to do when its browser does not download', async () => {
+    setSampleBrowserRuntimeStatus('not_installed')
+    vi.spyOn(samplePluginsBackend, 'installBrowserRuntime').mockRejectedValue(new BackendError('internal', 'connection reset'))
+    await renderLoadedPluginPage('whatsapp-web')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Install WhatsApp Web' }))
+
+    expect(await screen.findByText(/it is installed, but its browser \(Chromium\) could not be downloaded: .*connection reset/)).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Remove WhatsApp Web' })).toBeInTheDocument()
+  })
+
   it('updates and removes an installed plugin', async () => {
     await renderLoadedPluginPage('google-maps-scraper')
     expect(screen.getByText('Update available')).toBeInTheDocument()

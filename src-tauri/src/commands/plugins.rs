@@ -198,6 +198,19 @@ pub fn browser_runtime_status(state: State<'_, AppState>) -> BrowserRuntimeStatu
     state.plugins.browser_runtime_status()
 }
 
+/// Whether Chromium is ready for one installed plugin (the build its own Playwright expects).
+#[crate::host::command]
+pub fn plugin_browser_status(state: State<'_, AppState>, name: String) -> AppResult<BrowserRuntimeStatus> {
+    state.plugins.browser_status_for_plugin(name.trim())
+}
+
+/// Downloads the Chromium an installed plugin needs, right after it was installed from the catalog.
+/// Progress arrives as `node-runtime-event`; the plugin stays installed when the download fails.
+#[crate::host::command]
+pub async fn install_plugin_browser(state: State<'_, AppState>, name: String) -> AppResult<()> {
+    state.plugins.install_browser_for_plugin(name.trim()).await
+}
+
 /// Runs one node kind a trusted plugin declares (e.g. `whatsapp-web.login`).
 #[crate::host::command]
 pub async fn run_plugin_action(

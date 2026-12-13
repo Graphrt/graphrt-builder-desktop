@@ -505,6 +505,20 @@ fn assert_nothing_installed(fixture: &Fixture) {
 }
 
 #[tokio::test]
+async fn the_browser_of_a_plugin_is_asked_about_by_name_and_only_for_installed_plugins() {
+    let fixture = installed_fixture().await;
+
+    // The echo fixture ships no Playwright: the answer falls back to "any Chromium" (whatever this computer has).
+    assert_eq!(fixture.service.browser_status_for_plugin(PLUGIN).unwrap(), fixture.service.browser_runtime_status());
+    assert!(matches!(fixture.service.browser_status_for_plugin("not-installed"), Err(AppError::NotFound(_))));
+    assert!(matches!(fixture.service.install_browser_for_plugin("not-installed").await, Err(AppError::NotFound(_))));
+    // A folder name that is not an installed plugin never reaches the installer.
+    assert!(fixture.service.install_browser_for_plugin("../escape").await.is_err());
+    // An installed plugin that has no Playwright of its own is a clear error, not a download.
+    assert!(fixture.service.install_browser_for_plugin(PLUGIN).await.is_err());
+}
+
+#[tokio::test]
 async fn install_from_catalog_loads_the_plugin_and_its_node_kinds() {
     let fixture = Fixture::new();
     fixture.publish("1.0.0", good_tarball());

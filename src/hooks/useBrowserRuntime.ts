@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { getBrowserRuntimeStatus, installBrowserRuntime, listenToBrowserRuntimeEvents } from '@/api/plugins'
+import { getBrowserRuntimeStatus, getPluginBrowserStatus, installBrowserRuntime, installPluginBrowser, listenToBrowserRuntimeEvents } from '@/api/plugins'
 import { isPluginRuntimeEvent, type BrowserRuntimeEvent, type BrowserRuntimeStatus } from '@/api/pluginTypes'
 import { describeError } from '@/lib/agentDisplay'
 import { useAsyncData } from './useAsyncData'
@@ -34,9 +34,12 @@ export function describeBrowserRuntimeEvent(runtimeEvent: unknown): string | nul
   return message ?? percent
 }
 
-/** The browser runtime (Chromium) browser plugins need: its status and the install action with progress. */
-export function useBrowserRuntime(): BrowserRuntimeState {
-  const statusState = useAsyncData(getBrowserRuntimeStatus, [])
+/**
+ * The browser runtime (Chromium) browser plugins need: its status and the install action with progress.
+ * With `pluginName` (an installed plugin) both are about the Chromium build that plugin's own Playwright expects.
+ */
+export function useBrowserRuntime(pluginName?: string): BrowserRuntimeState {
+  const statusState = useAsyncData(() => (pluginName ? getPluginBrowserStatus(pluginName) : getBrowserRuntimeStatus()), [pluginName])
   const [isInstalling, setIsInstalling] = useState(false)
   const [progressText, setProgressText] = useState<string | null>(null)
   const [installError, setInstallError] = useState<string | null>(null)
@@ -53,7 +56,7 @@ export function useBrowserRuntime(): BrowserRuntimeState {
     setInstallError(null)
     setProgressText(null)
     try {
-      await installBrowserRuntime()
+      await (pluginName ? installPluginBrowser(pluginName) : installBrowserRuntime())
     } catch (installFailure) {
       setInstallError(describeError(installFailure))
     } finally {
@@ -61,7 +64,7 @@ export function useBrowserRuntime(): BrowserRuntimeState {
       setIsInstalling(false)
       setProgressText(null)
     }
-  }, [reload])
+  }, [reload, pluginName])
 
   const status = isInstalling ? 'installing' : statusState.data
   return { status, loadError: statusState.error, isInstalling, progressText, installError, install }

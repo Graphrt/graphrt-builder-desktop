@@ -1,19 +1,22 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   deletePluginConfig,
   installPlugin,
+  installPluginBrowser,
   installPluginRuntime,
   listInstalledPlugins,
   listPluginCatalog,
+  listenToBrowserRuntimeEvents,
   listenToPluginEvents,
   removePlugin,
   setPluginConfig,
   setPluginTrusted,
   updatePlugin,
 } from '@/api/plugins'
-import type { InstalledPlugin, PluginCatalog, PluginEvent, PluginInstallStage, PluginPermissions } from '@/api/pluginTypes'
+import type { BrowserRuntimeEvent, InstalledPlugin, PluginCatalog, PluginEvent, PluginInstallStage, PluginPermissions } from '@/api/pluginTypes'
 import { describeError } from '@/lib/agentDisplay'
 import { findPluginDisplayName } from '@/lib/pluginDisplayName'
+import { describeBrowserRuntimeEvent } from './useBrowserRuntime'
 import { useAsyncData, type AsyncDataState } from './useAsyncData'
 import { useBackendSubscription } from './useBackendSubscription'
 import { toError } from '@/lib/errors'
@@ -46,19 +49,45 @@ export interface PluginInstallOptions {
    * when the approval on screen said so (see `pluginRuntimeInstallNote`).
    */
   withPluginRuntime?: boolean
+  /**
+   * Also download the Chromium the plugin needs (a plugin whose catalog entry says `needs_browser`), after the
+   * runtime. Pass true only when the screen said so (see `browserInstallNote`).
+   */
+  withBrowser?: boolean
+}
+
+/** Tells the screen when the Chromium download of a plugin starts and ends, so events of it can be shown as its progress. */
+interface BrowserDownloadWatch {
+  started: (name: string) => void
+  ended: (name: string) => void
 }
 
 /**
- * Installs a plugin, then the plugin runtime when the approval included it. A failed runtime
- * download keeps the plugin installed and says so.
+ * Installs a plugin, then the plugin runtime and the browser when the approval included them. A failed
+ * download keeps the plugin installed and says so (and what to do: the plugin page offers it again).
  */
-async function installPluginWithRuntime(name: string, approvedPermissions: PluginPermissions, options: PluginInstallOptions | undefined): Promise<void> {
+async function installPluginWithRuntime(
+  name: string,
+  approvedPermissions: PluginPermissions,
+  options: PluginInstallOptions | undefined,
+  browserWatch: BrowserDownloadWatch,
+): Promise<void> {
   await installPlugin(name, approvedPermissions)
-  if (!options?.withPluginRuntime) return
+  if (options?.withPluginRuntime) {
+    try {
+      await installPluginRuntime()
+    } catch (runtimeError) {
+      throw new Error(messages().plugins.runtimeDownloadFailed(describeError(runtimeError)))
+    }
+  }
+  if (!options?.withBrowser) return
+  browserWatch.started(name)
   try {
-    await installPluginRuntime()
-  } catch (runtimeError) {
-    throw new Error(messages().plugins.runtimeDownloadFailed(describeError(runtimeError)))
+    await installPluginBrowser(name)
+  } catch (browserError) {
+    throw new Error(messages().plugins.browserDownloadFailed(describeError(browserError)))
+  } finally {
+    browserWatch.ended(name)
   }
 }
 
@@ -70,13 +99,19 @@ export interface PluginOperationFailure {
 
 export interface PluginsState extends AsyncDataState<PluginInventory> {
   progressByName: Record<string, PluginInstallProgress>
+  /** While a plugin's Chromium downloads: the line to show ("Downloading Chromium · 40%"), else absent. */
+  browserProgressByName: Record<string, string>
   operationByName: Record<string, PluginOperation>
   /** Last failed install / update / remove / trust per plugin, as text to show. */
   errorByName: Record<string, string>
   /** The same failures with what they rejected with, to explain a known error kind. */
   failureByName: Record<string, PluginOperationFailure>
-  /** Installs with what the screen showed as the limit: a plugin asking for more is refused. */
-  install: (name: string, approvedPermissions: PluginPermissions, options?: PluginInstallOptions) => Promise<void>
+  /**
+   * Installs with what the screen showed as the limit: a plugin asking for more is refused. Resolves with the
+   * text of what went wrong (the same as `errorByName`), or null when everything asked for was done; the plugin
+   * can be installed even then (its runtime or browser did not download).
+   */
+  install: (name: string, approvedPermissions: PluginPermissions, options?: PluginInstallOptions) => Promise<string | null>
   /** Updates; an update that asks for more needs the permissions the person approved. */
   update: (name: string, approvedPermissions?: PluginPermissions) => Promise<void>
   remove: (name: string) => Promise<void>
@@ -130,6 +165,32 @@ function usePluginInstallProgress(reload: () => Promise<void>) {
   return { progressByName, clearProgress }
 }
 
+/** Follows the Chromium download of the plugin being installed (`node-runtime-event`), as a line per plugin. */
+function useBrowserDownloadProgress() {
+  const [browserProgressByName, setBrowserProgressByName] = useState<Record<string, string>>({})
+  const downloading = useRef<string | null>(null)
+  const handleEvent = useCallback((runtimeEvent: BrowserRuntimeEvent) => {
+    const name = downloading.current
+    const line = describeBrowserRuntimeEvent(runtimeEvent)
+    if (name && line) setBrowserProgressByName((previous) => ({ ...previous, [name]: line }))
+  }, [])
+  useBackendSubscription(listenToBrowserRuntimeEvents, handleEvent)
+  const watch = useMemo<BrowserDownloadWatch>(
+    () => ({
+      started: (name) => {
+        downloading.current = name
+        setBrowserProgressByName((previous) => ({ ...previous, [name]: messages().plugins.downloadingBrowser }))
+      },
+      ended: (name) => {
+        downloading.current = null
+        setBrowserProgressByName((previous) => withoutKey(previous, name))
+      },
+    }),
+    [],
+  )
+  return { browserProgressByName, watch }
+}
+
 /** Saving and clearing settings: errors reach the caller (the inline form shows them). */
 function usePluginConfigActions(reload: () => Promise<void>) {
   const saveConfig = useCallback(
@@ -160,23 +221,27 @@ export function usePlugins(): PluginsState {
   const inventoryState = useAsyncData(loadPluginInventory, [])
   const { reload, data: inventory } = inventoryState
   const { progressByName, clearProgress } = usePluginInstallProgress(reload)
+  const { browserProgressByName, watch: browserWatch } = useBrowserDownloadProgress()
   const { saveConfig, clearConfig } = usePluginConfigActions(reload)
   const [operationByName, setOperationByName] = useState<Record<string, PluginOperation>>({})
   const [errorByName, setErrorByName] = useState<Record<string, string>>({})
   const [failureByName, setFailureByName] = useState<Record<string, PluginOperationFailure>>({})
 
   const runOperation = useCallback(
-    async (name: string, operation: PluginOperation, work: () => Promise<unknown>) => {
+    async (name: string, operation: PluginOperation, work: () => Promise<unknown>): Promise<string | null> => {
       setOperationByName((previous) => ({ ...previous, [name]: operation }))
       setErrorByName((previous) => withoutKey(previous, name))
       setFailureByName((previous) => withoutKey(previous, name))
       try {
         await work()
         await reload()
+        return null
       } catch (operationError) {
         const pluginLabel = findInventoryDisplayName(inventory, name)
-        setErrorByName((previous) => ({ ...previous, [name]: messages().plugins.couldNotOperate(operationVerbs[operation], pluginLabel, describeError(operationError)) }))
+        const message = messages().plugins.couldNotOperate(operationVerbs[operation], pluginLabel, describeError(operationError))
+        setErrorByName((previous) => ({ ...previous, [name]: message }))
         setFailureByName((previous) => ({ ...previous, [name]: { title: messages().errorHelp.operationFailed(operationVerbs[operation], pluginLabel), error: operationError } }))
+        return message
       } finally {
         setOperationByName((previous) => withoutKey(previous, name))
         clearProgress(name)
@@ -188,13 +253,14 @@ export function usePlugins(): PluginsState {
   return {
     ...inventoryState,
     progressByName,
+    browserProgressByName,
     operationByName,
     errorByName,
     failureByName,
-    install: (name, approvedPermissions, options) => runOperation(name, 'installing', () => installPluginWithRuntime(name, approvedPermissions, options)),
-    update: (name, approvedPermissions) => runOperation(name, 'updating', () => updatePlugin(name, approvedPermissions ?? null)),
-    remove: (name) => runOperation(name, 'removing', () => removePlugin(name)),
-    setTrusted: (name, trusted, approvedPermissions) => runOperation(name, 'trusting', () => setPluginTrusted(name, trusted, approvedPermissions)),
+    install: (name, approvedPermissions, options) => runOperation(name, 'installing', () => installPluginWithRuntime(name, approvedPermissions, options, browserWatch)),
+    update: (name, approvedPermissions) => runOperation(name, 'updating', () => updatePlugin(name, approvedPermissions ?? null)).then(() => undefined),
+    remove: (name) => runOperation(name, 'removing', () => removePlugin(name)).then(() => undefined),
+    setTrusted: (name, trusted, approvedPermissions) => runOperation(name, 'trusting', () => setPluginTrusted(name, trusted, approvedPermissions)).then(() => undefined),
     saveConfig,
     clearConfig,
   }

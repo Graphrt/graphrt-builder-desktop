@@ -5,6 +5,28 @@ agent. It is the Desktop side of the `browser-automation` plugin's recorder (spe
 `docs/specs/browser-automation.md` in graphrt-plugins). The card shows only in the desktop app and
 only when the plugin is installed.
 
+## Getting the plugin (one click)
+
+The card is shown in the desktop app whether or not the plugin is installed (without it the card says "Install and record").
+The wizard then has one button per missing piece, and goes on to step 1 as soon as nothing is missing:
+
+1. **Install and turn on.** Shows the catalog's own words first: the *Experimental* label, the plugin's terms-of-service warning
+   (`tos_notes`), what it asks for and "about 150 MB, once". The plugin is `experimental`, so the marketplace offers it on its **beta**
+   channel only; the app already reads that listing for plugins with no stable version, so there is no switch to flip. One click
+   installs it from the catalog (with the plugin runtime, Node, when that is missing too), runs
+   `node node_modules/playwright/cli.js install chromium` in the installed plugin's folder (`install_plugin_browser`, with `HOME` set and no
+   custom `PLAYWRIGHT_BROWSERS_PATH`), then trusts it with exactly the permissions that were on screen.
+   The same download follows **Install** on the plugin's own page for every plugin whose catalog entry says `needs_browser`.
+2. **Progress and failure.** The download's lines come from `node-runtime-event` ("Downloading the browser · 40%"). If it fails (offline,
+   disk full) the plugin **stays installed**; the page says why (`it is installed, but its browser (Chromium) could not be downloaded: ...`),
+   the wizard shows **Download the browser** to try again, and until then the plugin itself answers `setup_required`.
+   The wizard asks `plugin_browser_status` (the Chromium build that plugin's own Playwright expects) before it opens a window, so a missing
+   browser is explained here, not as an error of the window.
+3. **Turn it on** for an installed plugin that is not trusted yet; **Download the browser** for a trusted one that has none.
+
+Checking it with the real release: `cargo test --lib a_real_catalog_plugin_downloads_its_own_chromium -- --ignored` (its comment gives the
+private `HOME` and the tarball variable; it downloads about 150 MB).
+
 ## What you do
 
 1. **Where.** Name the agent, give the page to start on, confirm the sites the recording may use (filled from the

@@ -69,11 +69,12 @@ function HeaderActions({ item, plugins, pluginRuntime }: { item: PluginListItem;
     const needsPluginRuntime = isPluginRuntimeMissing(pluginRuntime)
     return (
       <div className="ml-auto flex max-w-[260px] flex-col items-end gap-1.5">
-        <PluginInstallButton item={item} plugins={plugins} size="md" withPluginRuntime={needsPluginRuntime} />
+        <PluginInstallButton item={item} plugins={plugins} size="md" withPluginRuntime={needsPluginRuntime} withBrowser={item.needsBrowser} />
         <span className="text-right text-[12px] leading-normal text-muted">
           {messages().plugins.runsCodeShort(communityNote ? `${communityNote} ` : '')}
         </span>
         {needsPluginRuntime && <span className="text-right text-[12px] leading-normal text-muted">{pluginRuntimeInstallNote()}</span>}
+        {item.needsBrowser && <span className="text-right text-[12px] leading-normal text-muted">{messages().plugins.browserInstallNote}</span>}
         <span className="text-right text-[12px] font-medium leading-normal text-ink-2">{pluginInstallTrustNote()}</span>
       </div>
     )
