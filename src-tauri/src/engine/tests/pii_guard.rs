@@ -122,3 +122,89 @@ async fn the_teams_own_mailbox_in_a_system_prompt_stops_the_run_until_the_app_le
         harness.runs.start_run(&agent.id, RunTrigger::Manual, json!({"subject": "Where is my order"})).await.unwrap();
     wait_for_status(&harness.sink, &run.id, RunStatus::Succeeded).await;
 }
+
+/// Item 378, rerun 8 (uc02): the shop's own phone number and email, found by the FAQ lookup, stopped 10 of 12 answers
+/// because the engine's guard checks the whole model input. The builder now takes the guard off a step that reads the
+/// FAQ and the masked message of the customer, and checks the customer's text with the same shapes instead.
+fn shop_bot(guard: &str) -> String {
+    let rules = serde_json::to_string(&crate::agent_builder::owner_data::forbid_rules()).unwrap();
+    format!(
+        r#"version: "1"
+name: shop
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - {{ variable: message, type: paragraph, required: true }}
+    - {{ id: faq, type: template-transform, template: "Call us on +62 812 5550 0111 or write to help@kopi.example.test", variables: [] }}
+    - id: customer_check
+      type: text-check
+      text: [start, message]
+      forbid: {rules}
+      on_fail: error
+    - id: answer
+      type: llm
+      model: {{ provider: openai, name: gpt-4o-mini }}
+{guard}      prompt_template:
+        - {{ role: system, text: "Answer from this: {{{{#faq.output#}}}}" }}
+        - {{ role: user, text: "{{{{#start.message#}}}}" }}
+    - id: end
+      type: end
+      outputs:
+        - {{ variable: reply, value_selector: [answer, text] }}
+  edges:
+    - {{ source: start, target: faq }}
+    - {{ source: start, target: customer_check }}
+    - {{ source: faq, target: answer }}
+    - {{ source: customer_check, target: answer }}
+    - {{ source: answer, target: end }}
+"#
+    )
+}
+
+#[tokio::test]
+async fn the_shops_own_contacts_do_not_stop_an_answer_when_the_customers_text_is_what_is_checked() {
+    let harness = harness_with_answers(&["Write to us any time."]);
+    let agent = create_agent(&harness.db, &shop_bot(""));
+    let run = harness
+        .runs
+        .start_run(&agent.id, RunTrigger::Manual, json!({"message": "How long does delivery take?"}))
+        .await
+        .unwrap();
+    wait_for_status(&harness.sink, &run.id, RunStatus::Succeeded).await;
+}
+
+#[tokio::test]
+async fn what_the_customer_hands_in_is_still_stopped_before_the_model_is_called() {
+    for message in [
+        "My email is budi@contoh.test",
+        "Call me on 0812-5550-0111",
+        "Call me on +62 812 5550 0111",
+        "My card is 4111 1111 1111 1111",
+        "NPWP 12.345.678.9-012.345",
+    ] {
+        // The model has no answer: a call would fail with another error than `text_check`.
+        let harness = harness_with_answers(&[]);
+        let agent = create_agent(&harness.db, &shop_bot(""));
+        let run = harness.runs.start_run(&agent.id, RunTrigger::Manual, json!({ "message": message })).await.unwrap();
+        wait_for_status(&harness.sink, &run.id, RunStatus::Failed).await;
+        let failed = harness.db.get_run(&run.id).unwrap();
+        assert_eq!(failed.error_type.as_deref(), Some("text_check"), "{message}: {failed:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_engines_guard_on_the_same_step_is_what_stopped_the_shops_own_contacts() {
+    // The same document with `pii_guard: block` on the step: the FAQ's own number and email stop a harmless question.
+    let harness = harness_with_answers(&[]);
+    let agent = create_agent(&harness.db, &shop_bot("      pii_guard: block\n"));
+    let run = harness
+        .runs
+        .start_run(&agent.id, RunTrigger::Manual, json!({"message": "How long does delivery take?"}))
+        .await
+        .unwrap();
+    wait_for_status(&harness.sink, &run.id, RunStatus::Failed).await;
+    let failed = harness.db.get_run(&run.id).unwrap();
+    assert_eq!(failed.error_type.as_deref(), Some("pii_detected"), "{failed:?}");
+}

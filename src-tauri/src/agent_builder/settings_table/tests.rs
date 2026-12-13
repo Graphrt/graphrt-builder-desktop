@@ -234,3 +234,37 @@ fn a_text_that_names_a_moved_address_or_channel_reads_the_row_too() {
         "{ask}"
     );
 }
+
+#[test]
+fn an_address_the_text_of_a_model_step_says_stays_literal_for_the_app_to_leave_out_and_a_message_to_the_person_reads_the_row(
+) {
+    let flow = r#"version: "1"
+name: stock
+graph:
+  nodes:
+    - { id: start, type: start, variables: [] }
+    - id: write
+      type: llm
+      pii_guard: block
+      prompt_template:
+        - { role: system, text: "Mail the owner at gudang@warunggrosir.example.test" }
+    - { id: ask, type: human-input, prompt: "Goes to gudang@warunggrosir.example.test", actions: [{ id: ok, title: Send, outcome: approve }] }
+    - { id: send, type: email.send_email, to: gudang@warunggrosir.example.test }
+  edges:
+    - { source: start, target: write }
+    - { source: write, target: ask }
+    - { source: ask, target: send }
+"#;
+    let moved = move_to_table(flow, "mail the stock list to the owner").expect("the address moves");
+    let document: Json = serde_saphyr::from_str(&moved.flow_yaml).unwrap();
+    let text_of = |id: &str| {
+        document["graph"]["nodes"].as_array().unwrap().iter().find(|node| node["id"] == id).unwrap().to_string()
+    };
+    // The model never reads the address from the row (a guarded step stops on it); the text the person reads does.
+    assert!(!text_of("write").contains("{{#settings.data.value."), "{}", text_of("write"));
+    assert!(text_of("ask").contains("{{#settings.data.value."), "{}", text_of("ask"));
+    assert!(text_of("send").contains("{{#settings.data.value."), "{}", text_of("send"));
+    // The app leaves the literal out of the guarded step afterwards.
+    let left = crate::agent_builder::literal_contacts::leave_literals_out(moved.flow_yaml);
+    assert!(!left.contains("Mail the owner at gudang@"), "{left}");
+}

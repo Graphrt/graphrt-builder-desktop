@@ -209,6 +209,33 @@ fn wrap_with_mask(nodes: &mut Vec<Json>, edges: &mut Vec<Json>, model_id: &str, 
     true
 }
 
+/// Takes `pii_guard` off the `llm` step `model_id` and checks the masked text of the user instead, when the step reads the
+/// owner's data next to it ([`super::owner_data::guard_can_move_to_the_user_text`]); `false` (nothing changed) otherwise.
+fn guard_moves_to_the_user_text(nodes: &mut Vec<Json>, edges: &mut Vec<Json>, model_id: &str) -> bool {
+    let Some(model) = nodes.iter().find(|node| text_of(node, "id").as_deref() == Some(model_id)) else { return false };
+    if !super::owner_data::guard_can_move_to_the_user_text(model, nodes) {
+        return false;
+    }
+    let masks = super::owner_data::reads_of(model, nodes).masks;
+    // Every text of the user is checked, or the guard stays: a half-checked step must not lose its guard.
+    let mut with_check = nodes.clone();
+    let mut with_edges = edges.clone();
+    if !masks.iter().all(|mask| super::owner_data::check_masked_text(&mut with_check, &mut with_edges, mask, model_id))
+    {
+        return false;
+    }
+    *nodes = with_check;
+    *edges = with_edges;
+    if let Some(fields) =
+        nodes.iter_mut().find(|node| text_of(node, "id").as_deref() == Some(model_id)).and_then(Json::as_object_mut)
+    {
+        if fields.get(GUARD_KEY).and_then(Json::as_str) == Some(GUARD_VALUE) {
+            fields.remove(GUARD_KEY);
+        }
+    }
+    true
+}
+
 /// `flow_yaml` with `pii_guard: block` on its `llm` steps, and `pii-mask` around the ones it fits,
 /// when the attached files hold personal data. Unchanged otherwise, or when the document cannot be
 /// read or written back.
@@ -231,24 +258,32 @@ pub(super) fn add_pii_protection(
         .filter_map(|node| text_of(node, "id"))
         .collect();
     let inputs = text_inputs(&nodes);
-    let (mut guarded, mut masked) = (0, 0);
+    let (mut guarded, mut masked, mut moved) = (0, 0, 0);
     for id in &models {
         if masking_available && wrap_with_mask(&mut nodes, &mut edges, id, &inputs) {
             masked += 1;
+        }
+        // A step that reads the owner's data (the FAQ a chatbot finds) next to the masked text of the user: the engine's
+        // guard cannot tell them apart and would stop on the shop's own phone number, so the user's text is checked instead.
+        if guard_moves_to_the_user_text(&mut nodes, &mut edges, id) {
+            moved += 1;
+            continue;
         }
         let model = nodes.iter_mut().find(|node| text_of(node, "id").as_deref() == Some(id.as_str()));
         if model.is_some_and(set_guard) {
             guarded += 1;
         }
     }
-    if guarded == 0 && masked == 0 {
+    if guarded == 0 && masked == 0 && moved == 0 {
         return flow_yaml;
     }
     graph.insert("nodes".into(), Json::Array(nodes));
     graph.insert("edges".into(), Json::Array(edges));
     match serde_saphyr::to_string(&Json::Object(document)) {
         Ok(yaml) => {
-            log::info!("personal data in the files: {guarded} model step(s) guarded, {masked} wrapped with pii-mask");
+            log::info!(
+                "personal data in the files: {guarded} model step(s) guarded, {masked} wrapped with pii-mask, {moved} checked on the user's text"
+            );
             yaml
         }
         Err(error) => {
