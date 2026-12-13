@@ -74,7 +74,39 @@ pub(super) fn run_plugins_of(
     env: &RunPluginEnv,
     base_registry: graphrt_core::Registry,
 ) -> AppResult<Option<RunPlugins>> {
-    let names: BTreeSet<&String> = env.project.keys().chain(env.defaults.keys()).collect();
+    run_plugins_with_windows(snapshot, env, base_registry, &BTreeSet::new())
+}
+
+/// Variables that tell a program which screen to open a window on (X11, Wayland). A plugin
+/// process otherwise starts without them, so a browser window cannot open on Linux.
+const DISPLAY_VARIABLES: [&str; 5] =
+    ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE"];
+
+/// `manifest` with the app's own display variables (those that are set), so a window the plugin opens
+/// shows on the person's screen.
+fn with_display(mut manifest: LoadedManifest) -> AppResult<LoadedManifest> {
+    let name = manifest.manifest.name.clone();
+    let Runtime::Process(process) = &mut manifest.manifest.runtime else {
+        return Err(AppError::InvalidInput(format!("{name} is not a plugin that runs as a process")));
+    };
+    for variable in DISPLAY_VARIABLES {
+        if let Some(value) = crate::child_env::host_var(variable).and_then(|value| value.into_string().ok()) {
+            process.env.insert(variable.to_owned(), value);
+        }
+    }
+    Ok(manifest)
+}
+
+/// [`run_plugins_of`], and the plugins in `windows` also get the app's display variables (they open
+/// a window on the person's screen: the recorder, a login window). Such a plugin always gets a
+/// process of its own, even without other settings.
+pub(super) fn run_plugins_with_windows(
+    snapshot: &PluginSnapshot,
+    env: &RunPluginEnv,
+    base_registry: graphrt_core::Registry,
+    windows: &BTreeSet<String>,
+) -> AppResult<Option<RunPlugins>> {
+    let names: BTreeSet<&String> = env.project.keys().chain(env.defaults.keys()).chain(windows.iter()).collect();
     let mut changed = Vec::new();
     for name in names {
         let Some(prepared) = snapshot.build.prepared.get(name) else {
@@ -86,7 +118,11 @@ pub(super) fn run_plugins_of(
         let empty = BTreeMap::new();
         let project = env.project.get(name).unwrap_or(&empty);
         let defaults = env.defaults.get(name).unwrap_or(&empty);
-        if let Some(manifest) = with_values(prepared, requested, project, defaults)? {
+        let mut manifest = with_values(prepared, requested, project, defaults)?;
+        if windows.contains(name) {
+            manifest = Some(with_display(manifest.unwrap_or_else(|| prepared.clone()))?);
+        }
+        if let Some(manifest) = manifest {
             changed.push(manifest);
         }
     }

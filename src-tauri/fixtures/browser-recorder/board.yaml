@@ -1,0 +1,26 @@
+# Direkam oleh browser-automation.record_stop pada 2026-12-13.
+# Edit bebas. Jalankan: graphrt run tandai-tugas-selesai.yaml --plugins . (ganti isian dengan --input <nama>=<nilai>)
+# Prasyarat: BROWSER_AUTOMATION_ALLOWED_DOMAINS=tugas.example.com.
+version: "1"
+name: tandai-tugas-selesai
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: cari_tugas, type: text-input, required: false, label: "Cari tugas", default: "Laporan Q4" }
+    - { id: open, type: browser-automation.open, url: "https://tugas.example.com/board" }
+    - { id: s2, type: browser-automation.type, session: "{{#open.data.session#}}", target: { role: searchbox, name: "Cari tugas", exact: true }, fallbacks: [ { label: "Cari tugas", exact: true }, { css: "input[placeholder=\"judul\"]" } ], text: "{{#start.cari_tugas#}}", submit: true }
+    - { id: s3, type: browser-automation.click, session: "{{#open.data.session#}}", target: { role: button, name: "Selesai", exact: true, within: { role: row, has_text: "{{#start.cari_tugas#}}" } }, fallbacks: [ { text: "Selesai", exact: true, within: { role: row, has_text: "{{#start.cari_tugas#}}" } } ] }
+    - { id: s4, type: browser-automation.select, session: "{{#open.data.session#}}", target: { role: combobox, name: "Status", exact: true }, fallbacks: [ { label: "Status", exact: true }, { css: "#status" } ], option: "Selesai" }
+    - { id: s5, type: browser-automation.select, session: "{{#open.data.session#}}", target: { role: checkbox, name: "Kirim notifikasi", exact: true }, fallbacks: [ { label: "Kirim notifikasi", exact: true }, { css: "#notify" } ], checked: true }
+    - { id: close, type: browser-automation.close, session: "{{#open.data.session#}}" }
+    - { id: answer, type: answer, answer: "Rekaman tandai-tugas-selesai selesai dijalankan." }
+  edges:
+    - { source: start, target: open }
+    - { source: open, target: s2 }
+    - { source: s2, target: s3 }
+    - { source: s3, target: s4 }
+    - { source: s4, target: s5 }
+    - { source: s5, target: close }
+    - { source: close, target: answer }

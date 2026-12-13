@@ -3,7 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { hasFinishedWelcome } from './lib/firstLaunch'
 import { capabilityLandingPath } from './lib/capabilities'
 import { prefetchWhenIdle, type ChunkLoader } from './lib/prefetchWhenIdle'
-import { adminPath, adminTabPattern, agentRoutePatterns, capabilitiesPath, connectionsTabPattern, importProjectPath, knowledgeDetailPattern, pluginDetailPattern,
+import { adminPath, adminTabPattern, agentRoutePatterns, capabilitiesPath, connectionsTabPattern, importProjectPath, knowledgeDetailPattern, recordBrowserPath, pluginDetailPattern,
   publisherPattern, routePaths, skillAddPattern, skillDetailPattern, skillEditPattern } from './routes'
 import { ScreenLoading } from './components/layout/ScreenLoading'
 import { CreditRefusalHost } from './components/credit/CreditRefusalDialog'
@@ -29,6 +29,7 @@ const WelcomePage = lazyScreen(() => import('./pages/WelcomePage'), 'WelcomePage
 const NewAgentChoicePage = lazyScreen(() => import('./pages/NewAgentChoicePage'), 'NewAgentChoicePage')
 const NewAgentPage = lazyScreen(() => import('./pages/NewAgentPage'), 'NewAgentPage')
 const ImportProjectPage = lazyScreen(() => import('./pages/ImportProjectPage'), 'ImportProjectPage')
+const RecordBrowserPage = lazyScreen(() => import('./pages/RecordBrowserPage'), 'RecordBrowserPage')
 const GeneratingPage = lazyScreen(() => import('./pages/GeneratingPage'), 'GeneratingPage')
 const BuilderPage = lazyScreen(() => import('./pages/BuilderPage'), 'BuilderPage')
 const ConnectWhatsAppPage = lazyScreen(() => import('./pages/ConnectWhatsAppPage'), 'ConnectWhatsAppPage')
@@ -95,6 +96,7 @@ const screenRoutes = [
   { path: routePaths.newAgent, element: <NewAgentChoicePage /> },
   { path: routePaths.describeAgent, element: <NewAgentPage /> },
   { path: importProjectPath, element: <ImportProjectPage /> },
+  { path: recordBrowserPath, element: <RecordBrowserPage /> },
   { path: routePaths.generating, element: <GeneratingPage /> },
   { path: agentRoutePatterns.builder, element: <BuilderPage /> },
   { path: agentRoutePatterns.connectWhatsApp, element: <ConnectWhatsAppPage /> },

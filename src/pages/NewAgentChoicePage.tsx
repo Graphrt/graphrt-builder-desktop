@@ -1,13 +1,14 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { createBlankAgent } from '@/api/agents'
+import { findBrowserRecorderPlugin } from '@/api/browserRecorder'
 import { offersProjectImport } from '@/api/projects'
 import { AppShell } from '@/components/layout'
 import { Icon, LogoMark, type IconName } from '@/components/ui'
 import { hostCan } from '@/host'
 import { messages } from '@/i18n'
 import { describeError } from '@/lib/agentDisplay'
-import { agentPath, builderTabParam, importProjectPath, routePaths } from '@/routes'
+import { agentPath, builderTabParam, importProjectPath, recordBrowserPath, routePaths } from '@/routes'
 
 const cardClassName =
   'group flex h-full w-full cursor-pointer flex-col gap-3 rounded-[14px] border border-line bg-surface p-5 text-left text-ink no-underline hover:border-brand disabled:cursor-wait disabled:opacity-60'
@@ -34,7 +35,7 @@ function ChoiceGrid({ children }: { children: ReactNode }) {
 }
 
 /**
- * Screen 02 · New agent. The first question: how do you want to start? Three cards.
+ * Screen 02 · New agent. The first question: how do you want to start? Three cards, and a fourth to record a browser task once its plugin is installed.
  * Import opens the project import (only where the app can read a folder), "Start from scratch"
  * makes an empty agent and opens its Nodes tab with no model involved, and "Describe it to AI"
  * opens the describe screen (02b) with the prompt and the templates.
@@ -44,6 +45,18 @@ export function NewAgentChoicePage() {
   const t = messages().newAgent.chooser
   const [isMaking, setIsMaking] = useState(false)
   const [makeError, setMakeError] = useState<string | null>(null)
+  // Recording a browser task is offered once its plugin is installed (and only where a window can open).
+  const [offersRecording, setOffersRecording] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    findBrowserRecorderPlugin()
+      .then((plugin) => !cancelled && setOffersRecording(plugin !== null))
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   async function startFromScratch() {
     setIsMaking(true)
@@ -74,6 +87,11 @@ export function NewAgentChoicePage() {
           <button type="button" onClick={() => void startFromScratch()} disabled={isMaking} className={cardClassName}>
             <ChoiceCardBody icon="edit" title={t.scratchTitle} description={t.scratchDescription} cue={isMaking ? t.scratchMaking : t.scratchCue} />
           </button>
+          {offersRecording && (
+            <Link to={recordBrowserPath} className={cardClassName}>
+              <ChoiceCardBody icon="monitor" title={messages().browserRecorder.cardTitle} description={messages().browserRecorder.cardDescription} cue={messages().browserRecorder.cardCue} />
+            </Link>
+          )}
           <Link to={routePaths.describeAgent} className={cardClassName}>
             <ChoiceCardBody icon="lightbulb" title={t.aiTitle} description={t.aiDescription} cue={t.aiCue} />
           </Link>

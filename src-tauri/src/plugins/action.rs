@@ -84,6 +84,18 @@ pub(super) async fn run_action(
     ActionOutcome { result, failure_type }
 }
 
+/// Like [`run_action`], on registries the caller built (a plugin with its own process, see
+/// `isolated`): they already hold the plugin's node kinds.
+pub(super) async fn run_action_with(
+    registry: &graphrt_core::Registry,
+    tools: graphrt_core::tool::ToolRegistry,
+    document: &str,
+) -> ActionOutcome {
+    let mut failure_type = None;
+    let result = run_graph(registry, tools, document, &mut failure_type).await;
+    ActionOutcome { result, failure_type }
+}
+
 async fn run_action_graph(
     snapshot: &PluginSnapshot,
     base_registry: graphrt_core::Registry,
@@ -92,10 +104,19 @@ async fn run_action_graph(
 ) -> AppResult<serde_json::Map<String, serde_json::Value>> {
     let mut registry = base_registry;
     snapshot.register_nodes(&mut registry);
-    let graph =
-        graphrt_core::Graph::from_text(document, &registry).map_err(|error| AppError::Workflow(error.to_string()))?;
     let mut tools = graphrt_core::tool::ToolRegistry::new();
     snapshot.add_tools(&mut tools);
+    run_graph(&registry, tools, document, failure_type).await
+}
+
+async fn run_graph(
+    registry: &graphrt_core::Registry,
+    tools: graphrt_core::tool::ToolRegistry,
+    document: &str,
+    failure_type: &mut Option<String>,
+) -> AppResult<serde_json::Map<String, serde_json::Value>> {
+    let graph =
+        graphrt_core::Graph::from_text(document, registry).map_err(|error| AppError::Workflow(error.to_string()))?;
     let limits = Limits {
         max_duration_ms: u64::try_from(ACTION_TIMEOUT.as_millis()).ok(),
         default_node_timeout_ms: u64::try_from(ACTION_TIMEOUT.as_millis()).ok(),

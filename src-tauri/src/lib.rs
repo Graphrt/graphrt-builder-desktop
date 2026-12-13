@@ -38,6 +38,7 @@ pub mod agent_steps;
 pub mod azure_openai;
 pub mod bedrock;
 pub mod blank_agent;
+pub mod browser_recorder;
 pub mod chains;
 pub mod chatbot_setup;
 pub mod child_env;
@@ -487,6 +488,15 @@ macro_rules! for_each_command {
             commands::plugins::browser_runtime_status,
             commands::plugins::run_plugin_action,
             commands::plugins::check_plugin_session,
+            commands::browser_recorder::begin_browser_recording,
+            commands::browser_recorder::finish_browser_login,
+            commands::browser_recorder::get_browser_recording,
+            commands::browser_recorder::pause_browser_recording,
+            commands::browser_recorder::resume_browser_recording,
+            commands::browser_recorder::mark_browser_step_sensitive,
+            commands::browser_recorder::stop_browser_recording,
+            commands::browser_recorder::cancel_browser_recording,
+            commands::browser_recorder::save_browser_recording,
             commands::plugins::list_agent_plugin_requirements,
             commands::plugins::open_plugin_readme,
             commands::plugins::open_plugin_repository,
@@ -739,6 +749,7 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
     desktop::app_settings::publish_internal_recipients(&db);
     // The person's choice about the marketplace plugin search, before the first build can ask.
     plugins.set_plugin_search_enabled(desktop::app_settings::AppSettings::load_or_default(&db).plugin_search_enabled);
+    let browser_recorder = Arc::new(browser_recorder::BrowserRecorder::new(plugins.clone(), db.clone()));
     let whatsapp_web =
         Arc::new(conversations::channels::whatsapp_web::WhatsAppWebService::new(db.clone(), plugins.clone()));
     let whatsapp_online = Arc::new(conversations::channels::whatsapp_online::WhatsAppOnlineService::new(
@@ -847,6 +858,7 @@ pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::er
         chains: chain_runner,
         knowledge,
         node_runtime,
+        browser_recorder,
         plugins,
         skills,
         learning,

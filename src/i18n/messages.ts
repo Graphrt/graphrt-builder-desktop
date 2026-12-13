@@ -5,6 +5,7 @@ import { team } from './locales/team'
 import { chatbot } from './locales/chatbot'
 import { channels } from './locales/channels'
 import { newAgent } from './locales/newAgent'
+import { browserRecorder } from './locales/browserRecorder'
 import { nodes } from './locales/nodes'
 import { builder } from './locales/builder'
 import { deploy } from './locales/deploy'
@@ -53,6 +54,7 @@ const english = {
   chatbot: chatbot.en,
   channels: channels.en,
   newAgent: newAgent.en,
+  browserRecorder: browserRecorder.en,
   nodes: nodes.en,
   builder: builder.en,
   deploy: deploy.en,
@@ -100,6 +102,7 @@ const indonesian: Messages = {
   chatbot: chatbot.id,
   channels: channels.id,
   newAgent: newAgent.id,
+  browserRecorder: browserRecorder.id,
   nodes: nodes.id,
   builder: builder.id,
   deploy: deploy.id,

@@ -21,6 +21,8 @@ use crate::storage::Database;
 mod app_requirement;
 mod approval;
 mod auto_update;
+mod browser_recorder;
+mod browser_recorder_real;
 mod catalog_plugins;
 mod catalog_signature;
 mod catalog_v2;
