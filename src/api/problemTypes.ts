@@ -15,6 +15,7 @@ export type ProblemKind =
   | 'plugin_runtime_missing'
   | 'schedule_invalid'
   | 'schedule_failing'
+  | 'build_not_ready'
 
 /** What a problem button does; each maps to a screen or a command. */
 export type ProblemActionKind =

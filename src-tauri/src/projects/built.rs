@@ -326,6 +326,29 @@ pub fn settings_text(db: &Database, agent_id: &str) -> AppResult<Option<String>>
     config_text(db, agent_id, crate::agent_builder::settings_table::PATH, SETTINGS_KEY)
 }
 
+/// The files of the app's own tables an agent's document reads (`config/markets.csv`, `config/settings.csv`) with the text
+/// each has: the file of the project folder (the person's edits included), else the text the builder kept. What a run puts
+/// in the agent's workspace before it starts, and what the check against the request puts in its own. A table the document
+/// does not read, or the agent has none of, is not listed; a read that fails is logged and not listed.
+pub fn config_files_of(db: &Database, agent_id: &str, flow_yaml: &str) -> Vec<(&'static str, String)> {
+    use crate::agent_builder::{markets, settings_table};
+    let mut files = Vec::new();
+    for (path, reads) in
+        [(markets::PATH, markets::reads_file(flow_yaml)), (settings_table::PATH, settings_table::reads_file(flow_yaml))]
+    {
+        if !reads {
+            continue;
+        }
+        let found = if path == markets::PATH { rates_text(db, agent_id) } else { settings_text(db, agent_id) };
+        match found {
+            Ok(Some(text)) => files.push((path, text)),
+            Ok(None) => {}
+            Err(error) => log::warn!("the file {path} of agent {agent_id} could not be read: {error}"),
+        }
+    }
+    files
+}
+
 fn config_text(db: &Database, agent_id: &str, path: &str, key: &str) -> AppResult<Option<String>> {
     if let Some(folder) = project_folder(db, agent_id)? {
         if let Ok(text) = std::fs::read_to_string(folder.join(path)) {

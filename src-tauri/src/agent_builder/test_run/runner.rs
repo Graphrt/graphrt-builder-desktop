@@ -10,6 +10,7 @@ use serde_json::Value as Json;
 
 use super::fixture::FixtureModel;
 use super::rewrite::{Mode, Plan, FIXTURE_PROVIDER};
+use crate::agent_files::{AgentFiles, FileAccess, FileScope};
 use crate::credentials::{CredentialStore, ModelProvider};
 use crate::engine::{prepare_engine_and_env, KeychainModelRegistrySource, ModelRegistrySource, RunScope};
 use crate::error::AppResult;
@@ -21,6 +22,9 @@ use super::super::language::Language;
 
 /// Longest a test run may take, in all.
 const TIME_LIMIT: Duration = Duration::from_secs(180);
+
+/// The folder name of a document that is not an agent yet: nobody else's files are below it.
+const CHECK_FILES_ID: &str = "agent-check";
 
 /// Most characters of an error the person is shown.
 const MAX_ERROR_CHARS: usize = 400;
@@ -146,19 +150,27 @@ async fn run(plan: &Plan, setup: &Setup<'_>) -> Execution {
             _ => "this agent reads files, but the example files it was built from are not available",
         });
     }
-    // The agent's own folder, as a real run has it: the example files are copied to `uploads/`
-    // and the plugins read and save only below it.
+    // The agent's own folder, as a real run has it: the example files are copied to `uploads/`, the plugins read and save
+    // only below it, and the `files` tools of a step work in it (item 378's rerun 8, uc06: a run with no `files` provider
+    // failed the check against the request with "unknown tool provider `files`" while the agent itself ran).
     let workspace = match tempfile::tempdir() {
         Ok(workspace) => workspace,
         Err(error) => return Execution::not_run(format!("no room for a work folder ({error})")),
     };
-    let root = workspace.path().to_path_buf();
+    let agent_files = Arc::new(AgentFiles::new(workspace.path()));
+    let file_scope = FileScope::agent(setup.agent_id.unwrap_or(CHECK_FILES_ID));
+    let root = match agent_files.agent_folder(setup.agent_id.unwrap_or(CHECK_FILES_ID)) {
+        Ok(root) => root,
+        Err(error) => return Execution::not_run(format!("no room for a work folder ({error})")),
+    };
+    let file_access = FileAccess { files: agent_files, scope: file_scope };
     let output = root.join(crate::agent_files::REPORTS_DIR);
     if let Err(error) = std::fs::create_dir_all(root.join("uploads")).and_then(|()| std::fs::create_dir_all(&output)) {
         return Execution::not_run(format!("could not set up a work folder ({error})"));
     }
-    // The rates a report reads (`config/markets.csv`) are in the agent's workspace on a real run: here too. Round 31's
-    // check against the request failed its run on the missing file, a failure the person's run never has.
+    // The files of the agent's project a real run has in its workspace (`config/markets.csv`, `config/settings.csv`) are
+    // put there by the same function the run uses (`crate::projects::built::config_files_of`). Round 31's check against
+    // the request failed its run on a missing file, a failure the person's run never has.
     if let Some(agent_id) = setup.agent_id {
         if let Err(error) = put_rates(setup.db, agent_id, &plan.yaml, &root) {
             return Execution::not_run(format!("could not put the rates file in the work folder ({error})"));
@@ -187,8 +199,12 @@ async fn run(plan: &Plan, setup: &Setup<'_>) -> Execution {
         project: Default::default(),
         defaults: crate::plugins::run_env::folder_defaults(&plugins, &root, &output),
     };
-    let scope =
-        RunScope { agent_id: None, trusted_hosts: setup.trusted_hosts, files: None, plugin_env: Some(&plugin_env) };
+    let scope = RunScope {
+        agent_id: None,
+        trusted_hosts: setup.trusted_hosts,
+        files: Some(&file_access),
+        plugin_env: Some(&plugin_env),
+    };
     let fixture_credentials;
     let fixture_models;
     let (credentials, models): (&CredentialStore, &dyn ModelRegistrySource) = match setup.mode {
@@ -232,33 +248,15 @@ async fn run(plan: &Plan, setup: &Setup<'_>) -> Execution {
     execution
 }
 
-/// Writes the agent's `config/markets.csv` below `root` when its document reads it and the agent has one.
+/// Writes the agent's `config/markets.csv` and `config/settings.csv` below `root` when its document reads them and the
+/// agent has them: the files a real run has in its workspace, from the same function.
 pub(in crate::agent_builder) fn put_rates(
     db: &Database,
     agent_id: &str,
     flow_yaml: &str,
     root: &Path,
 ) -> std::io::Result<()> {
-    use crate::agent_builder::{markets, settings_table};
-    for (path, reads) in
-        [(markets::PATH, markets::reads_file(flow_yaml)), (settings_table::PATH, settings_table::reads_file(flow_yaml))]
-    {
-        if !reads {
-            continue;
-        }
-        let found = if path == markets::PATH {
-            crate::projects::built::rates_text(db, agent_id)
-        } else {
-            crate::projects::built::settings_text(db, agent_id)
-        };
-        let text = match found {
-            Ok(Some(text)) => text,
-            Ok(None) => continue,
-            Err(error) => {
-                log::warn!("the file {path} of agent {agent_id} could not be read for a test run: {error}");
-                continue;
-            }
-        };
+    for (path, text) in crate::projects::built::config_files_of(db, agent_id, flow_yaml) {
         let target = root.join(path);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;

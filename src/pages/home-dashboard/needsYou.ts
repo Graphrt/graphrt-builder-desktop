@@ -19,8 +19,8 @@ import { messages } from '@/i18n'
 /** Order of the list: answers people wait on first, then what stops agents from running. */
 export const needsYouKindOrder: AttentionKind[] = ['approval', 'chat', 'failed_run', 'setup', 'schedule', 'connection']
 
-/** Problems that mean an agent cannot run until something is installed, trusted or filled in. */
-const setupProblemKinds = new Set<ProblemKind>(['missing_credentials', 'plugin_missing', 'plugin_not_loaded', 'plugin_untrusted', 'browser_missing', 'plugin_runtime_missing'])
+/** Problems that mean an agent cannot run until something is installed, trusted or filled in (or, for a build the check could not make run, fixed). */
+const setupProblemKinds = new Set<ProblemKind>(['missing_credentials', 'plugin_missing', 'plugin_not_loaded', 'plugin_untrusted', 'browser_missing', 'plugin_runtime_missing', 'build_not_ready'])
 
 /** True for a problem that keeps an agent from running until it is set up. */
 export function isSetupProblem(problem: Problem): boolean {

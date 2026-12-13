@@ -16,6 +16,7 @@
 //! (a plugin not trusted, a file it may not read) is a skip, never a refusal.
 
 pub(crate) mod model;
+mod probe;
 mod subflow;
 
 use std::sync::OnceLock;
@@ -92,6 +93,19 @@ pub(super) enum Outcome {
     Problem(String),
     /// Not tried; why, as a sentence for the person.
     Skipped(String),
+}
+
+/// How far the trial got.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Tried {
+    /// Nothing was left to try (the draft has no step the trial runs).
+    Nothing,
+    /// The steps ran to the end.
+    Ran,
+    /// The run stopped at a step for a reason that is not the draft's fault (the computer's: a plugin not trusted, a file it
+    /// may not read), so the steps after it were not tried: step, and what it said. Item 378's rerun 8 recorded such trials
+    /// as "ran".
+    StoppedAt(String, String),
 }
 
 /// Where the example files are on this computer: the paths of the build, or the references the
@@ -197,18 +211,67 @@ pub(super) async fn check_with(
     install: &Installer,
 ) -> Outcome {
     let mut installed: Vec<String> = Vec::new();
-    let (outcome, ran) = try_the_draft(flow_yaml, files, samples, language, install, &mut installed).await;
-    let (status, reason) = match (&outcome, ran) {
-        (Outcome::Passed, true) => ("ran", String::new()),
-        (Outcome::Passed, false) => ("nothing to try", String::new()),
-        (Outcome::Problem(problem), _) => ("found a problem", problem.chars().take(300).collect()),
-        (Outcome::Skipped(note), _) => ("skipped", note.clone()),
+    let (outcome, tried) = try_the_draft(flow_yaml, files, samples, language, install, &mut installed).await;
+    // A step the trial could not reach is tried on its own: the plugin may refuse what the document wrote for it.
+    let outcome = match outcome {
+        Outcome::Passed => try_unreached_steps(flow_yaml, samples.db, language, install, &mut installed)
+            .await
+            .map_or(Outcome::Passed, Outcome::Problem),
+        other => other,
     };
+    let (status, reason) = status_of(&outcome, &tried);
     record(TrialRecord { status, reason, installed, paths: samples.paths.to_vec() });
     outcome
 }
 
-/// The trial itself. The second value says whether the steps were run (a draft with nothing to try is not).
+/// The problem the plugin steps the trial could not reach have of their own ([`probe`]), or `None`.
+async fn try_unreached_steps(
+    flow_yaml: &str,
+    db: &Database,
+    language: Language,
+    install: &Installer,
+    installed: &mut Vec<String>,
+) -> Option<String> {
+    let config = trial_config();
+    let kept: Vec<String> = subflow::select(flow_yaml, subflow::Mode::Full(config), &[], &[])
+        .map(|subflow| subflow.steps.into_iter().map(|(id, _)| id).collect())
+        .unwrap_or_default();
+    let mut tried_install = false;
+    for probe in probe::candidates(flow_yaml, &kept, config) {
+        let mut found = probe::run(db, &probe).await;
+        if let (probe::Found::Missing(names), false) = (&found, tried_install) {
+            // The plugin is installed as the trial installs the ones it runs; when it cannot be, the step is left alone.
+            tried_install = true;
+            if install(names.clone()).await.is_ok() {
+                installed.extend(names.iter().cloned());
+                found = probe::run(db, &probe).await;
+            }
+        }
+        if let probe::Found::Refused(id, error) = found {
+            let _ = language;
+            return Some(format!(
+                "step `{id}` is refused when it runs: {}. Give the plugin only values it accepts for the settings you wrote \
+                 for the step (the plugin says which)",
+                short(&error)
+            ));
+        }
+    }
+    None
+}
+
+/// What a trial is recorded as: `ran` only when the steps ran to the end; a run that stopped at a step for a reason that is
+/// not the draft's fault is `stopped early` with the step, so a report does not count it as a trial that ran.
+fn status_of(outcome: &Outcome, tried: &Tried) -> (&'static str, String) {
+    match (outcome, tried) {
+        (Outcome::Passed, Tried::Ran) => ("ran", String::new()),
+        (Outcome::Passed, Tried::StoppedAt(step, said)) => ("stopped early", format!("at step `{step}`: {said}")),
+        (Outcome::Passed, Tried::Nothing) => ("nothing to try", String::new()),
+        (Outcome::Problem(problem), _) => ("found a problem", problem.chars().take(300).collect()),
+        (Outcome::Skipped(note), _) => ("skipped", note.clone()),
+    }
+}
+
+/// The trial itself. The second value says how far the steps got (a draft with nothing to try is not).
 async fn try_the_draft(
     flow_yaml: &str,
     files: &[ExampleFileInfo],
@@ -216,7 +279,7 @@ async fn try_the_draft(
     language: Language,
     install: &Installer,
     installed: &mut Vec<String>,
-) -> (Outcome, bool) {
+) -> (Outcome, Tried) {
     let config = trial_config();
     // A file input with no example file leaves out the steps that read it, and so does a plugin that is not installed and
     // that the trial may not install; the rest is tried.
@@ -229,8 +292,8 @@ async fn try_the_draft(
             else {
                 // Nothing is left to try. When plugins were left out, that is why: the person is told.
                 return match not_tried {
-                    Some((_, reason)) => (Outcome::Skipped(skipped_sentence(&reason, language)), false),
-                    None => (Outcome::Passed, false),
+                    Some((_, reason)) => (Outcome::Skipped(skipped_sentence(&reason, language)), Tried::Nothing),
+                    None => (Outcome::Passed, Tried::Nothing),
                 };
             };
             match inputs_for(&subflow, flow_yaml, files, samples.paths) {
@@ -238,10 +301,10 @@ async fn try_the_draft(
                 Err(InputsError::NoExample(name)) if !left_out.contains(&name) => left_out.push(name),
                 Err(InputsError::NoExample(name)) => {
                     let reason = format!("it has no example file for `{name}`");
-                    return (Outcome::Skipped(skipped_sentence(&reason, language)), false);
+                    return (Outcome::Skipped(skipped_sentence(&reason, language)), Tried::Nothing);
                 }
                 Err(InputsError::Other(reason)) => {
-                    return (Outcome::Skipped(skipped_sentence(&reason, language)), false)
+                    return (Outcome::Skipped(skipped_sentence(&reason, language)), Tried::Nothing)
                 }
             }
         };
@@ -306,22 +369,22 @@ async fn try_the_draft(
                     &format!("it took longer than {} seconds", config.time_limit_seconds),
                     language,
                 )),
-                false,
+                Tried::Nothing,
             ),
-            Ok(Ok(())) => (tried_part(read_problem()), true),
+            Ok(Ok(())) => (tried_part(read_problem()), Tried::Ran),
             Ok(Err(Failure::Missing(names))) => {
                 let reason = not_installed_reason(&names, not_installed.as_ref(), language);
                 log::info!("the trial run could not start: {reason}");
-                (Outcome::Skipped(skipped_sentence(&reason, language)), false)
+                (Outcome::Skipped(skipped_sentence(&reason, language)), Tried::Nothing)
             }
             Ok(Err(Failure::NotRun(reason))) => {
                 log::info!("the trial run of the draft could not start: {reason}");
-                (Outcome::Skipped(skipped_sentence(&short(&reason), language)), false)
+                (Outcome::Skipped(skipped_sentence(&short(&reason), language)), Tried::Nothing)
             }
             Ok(Err(Failure::Step { id, error, error_type })) => {
                 match step_failure(&subflow, &id, &error, &error_type) {
-                    Outcome::Passed => (tried_part(read_problem()), true),
-                    other => (other, true),
+                    Outcome::Passed => (tried_part(read_problem()), Tried::StoppedAt(id, short(&error))),
+                    other => (other, Tried::Ran),
                 }
             }
         };
@@ -736,6 +799,13 @@ fn step_failure(subflow: &subflow::Subflow, id: &str, error: &str, error_type: &
              number it needs as a value computed by the SQL step, and compare with a filter",
         ),
         "invalid_input" => Some("Fix the step so the engine accepts it"),
+        // A check the draft has stops on what the steps before it made of the example files: the real run stops on the
+        // same data (item 378's rerun 8, uc10: the trial said "not a fault of the draft" and the saved agent never ran).
+        "text_check" => Some(
+            "A `text-check` that stops the run found personal data in what the steps before it made from your files: hash \
+             or drop those columns in the SQL, or give the check `on_fail: output` with a rule that leaves the value out, \
+             when the data is not the person's (the owner's own settings are not checked at all)",
+        ),
         // What a step would send to a model holds personal data of the example files.
         "pii_detected" => Some(
             "The model would be given personal data of your files: hash or drop those columns in the SQL before the \

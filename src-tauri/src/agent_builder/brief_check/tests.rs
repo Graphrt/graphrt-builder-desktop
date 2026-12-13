@@ -1577,3 +1577,100 @@ async fn a_request_the_agent_now_does_is_no_longer_kept() {
     assert!(result.passed, "{}", result.summary);
     assert!(crate::agent_builder::unbuilt::kept(&db, &agent_id).is_empty());
 }
+
+fn setup_for<'a>(
+    db: &'a Database,
+    agent_id: &'a str,
+    config: &'a BriefCheckConfig,
+    cheap: Arc<MockModel>,
+    files: &'a [ExampleFileInfo],
+    on_progress: &'a (dyn Fn(BuildProgress) + Send + Sync),
+) -> Setup<'a> {
+    Setup {
+        db,
+        agent_id,
+        config,
+        cheap,
+        meter: Meter::with_limits(75_000, 50_000),
+        on_progress,
+        files,
+        structure_note: None,
+        with_example_files: true,
+        example_paths: &[],
+    }
+}
+
+const PLUGIN_ERROR: &str =
+    "iteration item 0 failed: `detect` knows email, phone, nik, npwp, card, account, person, address; not: credit_card";
+
+/// Item 378's rerun 8 (uc04, uc10): the check ended "0 of N items met" because the agent did not run, said so in the chat,
+/// and the agent was saved looking finished. Now an agent that still stops with a run error after the fixes is marked not
+/// ready, said first in the chat, and shows in the lists of what needs the person; the plugin's own words are in the
+/// request of the fix.
+#[tokio::test]
+async fn an_agent_that_still_stops_with_a_run_error_after_the_fixes_is_marked_not_ready() {
+    let (db, agent_id) = database_with_agent();
+    let cheap =
+        Arc::new(MockModel::new(vec![MockModel::text(&checklist_reply()), MockModel::text(r#"{"results": []}"#)]));
+    let (config, files, on_progress) = (test_config(), example_files(), |_: BuildProgress| {});
+    let setup = setup_for(&db, &agent_id, &config, cheap, &files, &on_progress);
+    let run = |_flow: String| async {
+        RunOutcome {
+            end: RunEnd::Failed { step: "mask_subject".into(), error: PLUGIN_ERROR.into() },
+            ..run_with(Evidence::default())
+        }
+    };
+    let requests = Mutex::new(Vec::new());
+    let fix = |request: String| {
+        requests.lock().unwrap().push(request);
+        let before = db.get_agent(&agent_id).unwrap().current_version;
+        db.update_agent_flow(&agent_id, &format!("{P2_AGENT}\n# tried"), "tried").unwrap();
+        async move { FixOutcome::Changed(Fixed { summary: "tried".into(), previous_version: before }) }
+    };
+    let result = check_agent(&setup, run, fix).await.unwrap().unwrap();
+
+    assert!(!result.passed && !result.ready, "{}", result.summary);
+    assert!(result.summary.starts_with("Not ready to run:"), "{}", result.summary);
+    assert!(result.summary.contains("not: credit_card"), "the plugin's words are in the chat: {}", result.summary);
+    let requests = requests.into_inner().unwrap();
+    assert!(!requests.is_empty() && requests[0].contains("`detect` knows email, phone, nik"), "{requests:?}");
+    // The mark is kept with the agent as it is now, and the Problems list shows it.
+    let mark = crate::agent_builder::readiness::current(&db, &agent_id).expect("marked not ready");
+    assert!(mark.reason.contains("mask_subject") && mark.reason.contains("credit_card"), "{mark:?}");
+}
+
+#[tokio::test]
+async fn an_agent_that_runs_to_the_end_is_ready_and_loses_an_earlier_mark() {
+    let (db, agent_id) = database_with_agent();
+    let version = db.get_agent(&agent_id).unwrap().current_version;
+    crate::agent_builder::readiness::mark(&db, &agent_id, version, "step `x` failed: old").unwrap();
+    let cheap = Arc::new(MockModel::new(vec![
+        MockModel::text(&checklist_reply()),
+        MockModel::text(r#"{"results": [{"id": "c7", "pass": true}]}"#),
+    ]));
+    let (config, files, on_progress) = (test_config(), example_files(), |_: BuildProgress| {});
+    let setup = setup_for(&db, &agent_id, &config, cheap, &files, &on_progress);
+    let run = |_flow: String| async { run_with(fixed_deck()) };
+    let fix = |_request: String| async { FixOutcome::NoChange };
+    let result = check_agent(&setup, run, fix).await.unwrap().unwrap();
+    assert!(result.ready, "{}", result.summary);
+    assert!(crate::agent_builder::readiness::current(&db, &agent_id).is_none());
+    assert!(!result.summary.starts_with("Not ready"), "{}", result.summary);
+}
+
+/// An item of the request that is not met is not a run error: the agent ran, it is ready.
+#[tokio::test]
+async fn an_item_that_is_not_met_does_not_make_an_agent_that_runs_not_ready() {
+    let (db, agent_id) = database_with_agent();
+    let cheap = Arc::new(MockModel::new(vec![
+        MockModel::text(&checklist_reply()),
+        MockModel::text(r#"{"results": [{"id": "c7", "pass": false, "reason": "no change in the paragraphs"}]}"#),
+    ]));
+    let (config, files, on_progress) = (test_config(), example_files(), |_: BuildProgress| {});
+    let setup = setup_for(&db, &agent_id, &config, cheap, &files, &on_progress);
+    let run = |_flow: String| async { run_with(round30_deck()) };
+    let fix = |_request: String| async { FixOutcome::NoChange };
+    let result = check_agent(&setup, run, fix).await.unwrap().unwrap();
+    assert!(!result.passed && result.ready, "{}", result.summary);
+    assert!(crate::agent_builder::readiness::current(&db, &agent_id).is_none());
+}

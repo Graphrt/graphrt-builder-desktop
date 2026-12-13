@@ -455,3 +455,68 @@ fn a_real_run_does_not_ask_the_builder_to_fix_a_read_that_failed() {
     assert!(is_fixable(&fixture_plan, &failed("write"), Mode::Fixture));
     assert!(!is_fixable(&plan, &Execution { ended: Ended::Succeeded, ..failed("x") }, Mode::Real));
 }
+
+/// The models of a run that answer from a script, served as `openai`.
+#[derive(Debug)]
+struct Scripted(std::sync::Arc<graphrt_llm::mock::MockModel>);
+
+impl crate::engine::ModelRegistrySource for Scripted {
+    fn build_registry(
+        &self,
+        _credentials: &CredentialStore,
+        _db: &Database,
+    ) -> crate::error::AppResult<graphrt_llm::ModelRegistry> {
+        Ok(graphrt_llm::ModelRegistry::new().with("openai", self.0.clone()))
+    }
+}
+
+const READS_FILES: &str = r#"
+version: "1"
+name: invoices
+graph:
+  nodes:
+    - { id: start, type: start, variables: [ { variable: invoices, type: file-list, required: true, label: Invoices } ] }
+    - id: read
+      type: agent
+      title: Read the invoices
+      model: { provider: openai, name: gpt-4o-mini }
+      tools: [ "files/*" ]
+      instruction: "Read the files below uploads/ and list them."
+      query: "The files: {{#start.invoices#}}"
+    - { id: end, type: end, outputs: [ { variable: text, value_selector: [read, text] } ] }
+  edges:
+    - { source: start, target: read }
+    - { source: read, target: end }
+"#;
+
+/// Item 378's rerun 8 (uc06): the check against the request gave a run no `files` tools, so an agent step that reads the
+/// invoices failed with "unknown tool provider `files`" while the saved agent ran to the end: "0 of 12 items met" for an
+/// agent that worked. The run of the check has the agent's folder and its file tools as a real run has them.
+#[tokio::test]
+async fn a_run_of_the_check_has_the_file_tools_of_a_real_run() {
+    let db = database();
+    let trusted = no_hosts();
+    let credentials = CredentialStore::in_memory();
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, "fixture-key").unwrap();
+    let examples = tempfile::tempdir().unwrap();
+    let invoice = examples.path().join("faktur-1.pdf");
+    std::fs::write(&invoice, b"%PDF-1.4 not really").unwrap();
+    let models =
+        Scripted(std::sync::Arc::new(graphrt_llm::mock::MockModel::new(vec![graphrt_llm::mock::MockModel::text(
+            "Read faktur-1.pdf",
+        )])));
+    let plan = plan(READS_FILES, Mode::Real, &trusted, None).unwrap();
+    let example_paths = vec![invoice.display().to_string()];
+    let setup = Setup {
+        db: &db,
+        credentials: &credentials,
+        mode: Mode::Real,
+        trusted_hosts: &trusted,
+        example_paths: &example_paths,
+        agent_id: None,
+        models: Some(&models),
+        language: Language::English,
+    };
+    let execution = execute(&plan, &setup).await;
+    assert_eq!(execution.ended, Ended::Succeeded, "{execution:?}");
+}

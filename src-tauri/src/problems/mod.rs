@@ -80,6 +80,7 @@ pub fn collect_problems(sources: &ProblemSources<'_>) -> AppResult<Vec<Problem>>
     problems.extend(plugin_runtime_problems(sources, &agents, texts));
     problems.extend(browser_problems(sources, &agents, texts));
     problems.extend(schedule_problems(&triggers, &recent_runs, &agent_names, texts));
+    problems.extend(not_ready_problems(sources.db, &agents, texts));
     Ok(problems)
 }
 
@@ -129,6 +130,33 @@ fn failed_run_problems(
         });
     }
     Ok(problems)
+}
+
+/// An agent the builder's check could not make run to the end (`agent_builder::readiness`), while the agent is as it was
+/// checked.
+fn not_ready_problems(db: &Database, agents: &[AgentContext], texts: ProblemTexts) -> Vec<Problem> {
+    agents
+        .iter()
+        .filter_map(|context| {
+            let mark = crate::agent_builder::readiness::current(db, &context.agent.id)?;
+            Some(Problem {
+                id: format!("build_not_ready:{}", context.agent.id),
+                kind: ProblemKind::BuildNotReady,
+                title: texts.build_not_ready_title(&context.agent.name),
+                detail: texts.build_not_ready_detail(&mark.reason),
+                needs_attention: true,
+                agent_id: Some(context.agent.id.clone()),
+                agent_name: Some(context.agent.name.clone()),
+                run_id: None,
+                occurred_at: None,
+                actions: vec![ProblemAction::for_agent(
+                    ProblemActionKind::OpenBuilder,
+                    &texts.open_builder(),
+                    &context.agent.id,
+                )],
+            })
+        })
+        .collect()
 }
 
 /// "OpenAI key", or "Claude Code turned on" for a local CLI provider.

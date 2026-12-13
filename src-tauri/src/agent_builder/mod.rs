@@ -163,6 +163,7 @@ mod qc_pack;
 mod question_topics;
 #[cfg(test)]
 mod rca1_tests;
+pub mod readiness;
 mod reasoning_effort;
 mod repair;
 mod repeated_approval;
