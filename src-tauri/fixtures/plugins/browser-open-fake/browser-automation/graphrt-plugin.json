@@ -1,0 +1,24 @@
+{
+  "name": "browser-automation",
+  "version": "0.1.0-experimental.4",
+  "description": "Stands in for the catalog's browser-automation in tests: says how `open` was asked for and whether the process knows the screen",
+  "protocol_version": 1,
+  "runtime": "process",
+  "command": "python3",
+  "args": ["-u", "plugin.py"],
+  "permissions": { "network": false, "secrets": false, "env": [] },
+  "nodes": [
+    {
+      "kind": "browser-automation.open",
+      "title": "Open a page",
+      "description": "Reports its own options and the display of the process.",
+      "category": "integration",
+      "config_schema": {
+        "type": "object",
+        "properties": { "url": { "type": "string" }, "headed": { "type": "boolean" }, "highlight": { "type": "boolean" } },
+        "required": ["url"]
+      },
+      "outputs": [{ "name": "data", "type": "object" }]
+    }
+  ]
+}

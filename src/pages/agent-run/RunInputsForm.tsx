@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent, type ReactNode } from 'react'
 import type { RunInputs } from '@/api/runReviewTypes'
 import type { FlowInput } from '@/api/types'
 import { ListRowsInput } from './ListRowsInput'
@@ -13,6 +13,8 @@ interface RunInputsFormProps {
   lastInputs: RunInputs | null
   isStarting: boolean
   onStart: (inputs: RunInputs) => void
+  /** A choice that goes with the inputs (watching a browser test), shown above the Start button. */
+  extra?: ReactNode
 }
 
 const switchViewClassNames = 'cursor-pointer border-0 bg-transparent p-0 text-[12px] font-medium text-brand-strong hover:underline'
@@ -108,7 +110,7 @@ export function InputControl({ input, value, onChange }: { input: FlowInput; val
  * graphrt type) and prefilled from the last run. Start stays disabled while a required input
  * is empty or a value cannot be read.
  */
-export function RunInputsForm({ inputs, lastInputs, isStarting, onStart }: RunInputsFormProps) {
+export function RunInputsForm({ inputs, lastInputs, isStarting, onStart, extra }: RunInputsFormProps) {
   const [values, setValues] = useState<RunInputValues>(() => initialRunInputValues(inputs, lastInputs))
   const { inputs: parsedInputs, problems } = parseRunInputValues(inputs, values)
 
@@ -129,6 +131,7 @@ export function RunInputsForm({ inputs, lastInputs, isStarting, onStart }: RunIn
         <InputControl key={input.name} input={input} value={values[input.name] ?? ''} onChange={(value) => setValues((current) => ({ ...current, [input.name]: value }))} />
       ))}
       {problems.length > 0 && <p className="m-0 text-[12px] text-amber-strong">{problems.join(' · ')}</p>}
+      {extra}
       <div>
         <button
           type="submit"

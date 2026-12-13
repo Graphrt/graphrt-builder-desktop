@@ -21,6 +21,7 @@ import { RunInputsForm } from '@/pages/agent-run/RunInputsForm'
 import { RunNarrationFeed } from '@/pages/agent-run/RunNarrationFeed'
 import { BuildChatPanel, BuilderReply, RunPanel, RunTitleRow, RunWorkspace, UserChatBubble, runHeaderActionClassNames } from '@/pages/agent-run/RunWorkspace'
 import { StatusPill } from '@/pages/agent-run/StatusPill'
+import { WatchChoice, useWatchChoice } from '@/pages/agent-run/WatchChoice'
 import { StepProgressList } from '@/pages/agent-run/StepProgressList'
 import { HelperRunsCard } from '@/pages/agent-run/HelperRunsCard'
 import { buildHelperTree, readRunEnd, settleHelperStatuses } from '@/pages/agent-run/runAbilityEvents'
@@ -60,15 +61,17 @@ function focusApprovalCard(approvalCard: HTMLElement | null): void {
 interface FinishedRunActionsProps {
   agentId: string
   runInputs: RunInputs | null
+  /** The test was watched in a browser window: running it again is too. */
+  watch: boolean
 }
 
 /** "Run again" (same inputs) and "Edit steps", once the test ended without success. */
-function FinishedRunActions({ agentId, runInputs }: FinishedRunActionsProps) {
+function FinishedRunActions({ agentId, runInputs, watch }: FinishedRunActionsProps) {
   const { startTest, startError, isStarting } = useStartTestRun(agentId)
   return (
     <div className="flex flex-wrap items-center gap-2">
       {startError && <span className="text-[13px] text-danger">{startError.message}</span>}
-      <button type="button" disabled={isStarting} onClick={() => void startTest(runInputs ?? {})} className={joinClassNames(runHeaderActionClassNames, 'disabled:cursor-not-allowed disabled:opacity-50')}>
+      <button type="button" disabled={isStarting} onClick={() => void startTest(runInputs ?? {}, watch)} className={joinClassNames(runHeaderActionClassNames, 'disabled:cursor-not-allowed disabled:opacity-50')}>
         {isStarting ? messages().agentRun.starting : messages().agentRun.runAgain}
       </button>
       <Link to={agentPath('builder', agentId)} className={runHeaderActionClassNames}>
@@ -126,6 +129,8 @@ interface TestRunScreenProps {
 /** The run panel and chat for one run id; remounted (fresh state) for every new run. */
 function TestRunScreen({ agentId, agent, runId, flowSummary }: TestRunScreenProps) {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const watched = searchParams.get('watch') === '1'
   const { run, events, error: liveError } = useRunLive(runId)
   const { data: runInputs } = useLoadedData(() => getRunInputs(runId), [runId])
   const { answerError, isSubmitting, answerApproval } = useApprovalAnswer(runId)
@@ -178,7 +183,7 @@ function TestRunScreen({ agentId, agent, runId, flowSummary }: TestRunScreenProp
                 {messages().agentRun.stopRun}
               </button>
             ) : (
-              <FinishedRunActions agentId={agentId} runInputs={runInputs} />
+              <FinishedRunActions agentId={agentId} runInputs={runInputs} watch={watched} />
             )
           }
         >
@@ -222,12 +227,12 @@ function useStartTestRun(agentId: string) {
     }
   }, [])
 
-  const startTest = async (inputs: RunInputs) => {
+  const startTest = async (inputs: RunInputs, watch = false) => {
     setIsStarting(true)
     setStartError(null)
     try {
-      const startedRun = await startRun(agentId, 'test', inputs)
-      if (isMountedRef.current) setSearchParams({ runId: startedRun.id })
+      const startedRun = await startRun(agentId, 'test', inputs, { watch })
+      if (isMountedRef.current) setSearchParams(watch ? { runId: startedRun.id, watch: '1' } : { runId: startedRun.id })
     } catch (startFailure) {
       if (isMountedRef.current) setStartError(toError(startFailure))
     } finally {
@@ -258,6 +263,7 @@ function isMissingPluginsError(startError: Error | null): boolean {
 function TestSetupScreen({ agentId, agent, flowSummary, flowSummaryError, isFlowSummaryLoading }: TestSetupScreenProps) {
   const lastInputs = useLoadedData(() => getLastRunInputs(agentId), [agentId])
   const { startTest, startError, isStarting } = useStartTestRun(agentId)
+  const watching = useWatchChoice(flowSummary)
   const isReady = !isFlowSummaryLoading && !lastInputs.isLoading && flowSummary !== null
   const stepTemplate = toRunStepTemplate(flowSummary)
 
@@ -282,7 +288,13 @@ function TestSetupScreen({ agentId, agent, flowSummary, flowSummaryError, isFlow
             <RunErrorNotice title={isMissingPluginsError(startError) ? messages().agentRun.setUpItsPluginsInThe : messages().agentRun.couldNotStartTheTest} error={startError} />
           )}
           {isReady ? (
-            <RunInputsForm inputs={flowSummary.inputs} lastInputs={lastInputs.data} isStarting={isStarting} onStart={(inputs) => void startTest(inputs)} />
+            <RunInputsForm
+              inputs={flowSummary.inputs}
+              lastInputs={lastInputs.data}
+              isStarting={isStarting}
+              onStart={(inputs) => void startTest(inputs, watching.watch)}
+              extra={<WatchChoice support={watching.support} watch={watching.watch} onChange={watching.setWatch} disabled={isStarting} />}
+            />
           ) : (
             !flowSummaryError && <p className="m-0 text-body">{messages().agentRun.loadingTheAgentsInputs}</p>
           )}

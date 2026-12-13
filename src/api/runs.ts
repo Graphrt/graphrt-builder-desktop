@@ -6,10 +6,11 @@ import type { Run, RunEventPayload, RunEventRecord, RunFilter, RunTrigger } from
 
 export const RUN_EVENT = 'run-event'
 
-/** Starts the agent's current version; events follow through {@link subscribeToRunEvents}. */
-export function startRun(agentId: string, trigger: RunTrigger, inputs: Record<string, unknown>): Promise<Run> {
+/** Starts the agent's current version; events follow through {@link subscribeToRunEvents}. `watch` shows its browser steps in a window. */
+export function startRun(agentId: string, trigger: RunTrigger, inputs: Record<string, unknown>, options: { watch?: boolean } = {}): Promise<Run> {
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleRunsBackend.startRun(agentId, trigger, inputs)
-  return callBackend('start_run', { agentId, trigger, inputs })
+  // `watch`: a visible browser window with each step framed (a test of an agent that opens a page).
+  return callBackend('start_run', { agentId, trigger, inputs, watch: options.watch === true ? true : null })
 }
 
 /**

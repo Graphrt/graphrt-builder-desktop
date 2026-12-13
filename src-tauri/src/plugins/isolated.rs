@@ -56,7 +56,7 @@ impl PluginService {
         }
         let mut project = PluginEnv::new();
         project.insert(name.to_owned(), values);
-        let env = RunPluginEnv { project, defaults: PluginEnv::new() };
+        let env = RunPluginEnv { project, ..Default::default() };
         let own = run_env::run_plugins_with_windows(
             &snapshot,
             &env,

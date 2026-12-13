@@ -291,7 +291,7 @@ impl RunManager {
     ) -> AppResult<RunFolders> {
         self.put_rates_in_workspace(agent_id, flow_yaml);
         if let Some(project) = project {
-            let mut plugin_env = RunPluginEnv { project: project.plugin_env.clone(), defaults: Default::default() };
+            let mut plugin_env = RunPluginEnv { project: project.plugin_env.clone(), ..Default::default() };
             plugin_env.defaults = self.project_folder_defaults(agent_id, flow_yaml, project)?;
             return Ok(RunFolders { plugin_env, agent_folder: None });
         }
@@ -308,7 +308,7 @@ impl RunManager {
             std::fs::create_dir_all(&output)
                 .map_err(|error| AppError::Internal(format!("could not create the agent's reports folder: {error}")))?;
         }
-        Ok(RunFolders { plugin_env: RunPluginEnv { project: Default::default(), defaults }, agent_folder: Some(root) })
+        Ok(RunFolders { plugin_env: RunPluginEnv { defaults, ..Default::default() }, agent_folder: Some(root) })
     }
 
     /// A report that converts money reads `config/markets.csv` as a table of its `duckdb.query` step, and a plugin reads
@@ -500,7 +500,24 @@ impl RunManager {
         inputs: serde_json::Value,
         recording: RecordingRequest,
     ) -> AppResult<Run> {
-        self.start_run_with(agent_id, trigger, inputs, InputFiles::AttachChosen, recording).await
+        self.start_run_with(agent_id, trigger, inputs, InputFiles::AttachChosen, recording, false).await
+    }
+
+    /// [`Self::start_run_with_chosen_files`] for a test the person watches: every `browser-automation.open`
+    /// step of the run opens a visible window and frames what is done in it (`headed`, `highlight`), in a
+    /// copy of the workflow used for this run only. The caller checks that the plugin can (see
+    /// `browser_recorder::version`).
+    ///
+    /// # Errors
+    /// As [`Self::start_run_with_chosen_files`].
+    pub async fn start_run_watched(
+        &self,
+        agent_id: &str,
+        trigger: RunTrigger,
+        inputs: serde_json::Value,
+    ) -> AppResult<Run> {
+        self.start_run_with(agent_id, trigger, inputs, InputFiles::AttachChosen, RecordingRequest::FollowSetting, true)
+            .await
     }
 
     async fn start_run_inner(
@@ -510,7 +527,7 @@ impl RunManager {
         inputs: serde_json::Value,
         input_files: InputFiles,
     ) -> AppResult<Run> {
-        self.start_run_with(agent_id, trigger, inputs, input_files, RecordingRequest::FollowSetting).await
+        self.start_run_with(agent_id, trigger, inputs, input_files, RecordingRequest::FollowSetting, false).await
     }
 
     /// The agent, its project, the flow and the version a run starts on: the current ones, or
@@ -547,16 +564,22 @@ impl RunManager {
         inputs: serde_json::Value,
         input_files: InputFiles,
         recording: RecordingRequest,
+        watch: bool,
     ) -> AppResult<Run> {
         let (agent, project, agent_flow, agent_version) = self.flow_to_start(agent_id, &recording)?;
         let tools = self.agent_tools(&agent.id);
         let trusted_hosts = self.db.trusted_lookup_hosts(&agent.id)?;
-        let folders = self.run_folders(&agent.id, &agent_flow, project.as_ref())?;
+        let mut folders = self.run_folders(&agent.id, &agent_flow, project.as_ref())?;
         // A template map kept in the document is a file the deck step reads: written to the agent's folder.
-        let flow_to_run = match &folders.agent_folder {
+        let mut flow_to_run = match &folders.agent_folder {
             Some(folder) => crate::deck_map::materialize(&agent_flow, folder)?,
             None => agent_flow.clone(),
         };
+        // A test the person watches: a visible, framed browser window, on a process that knows the screen.
+        if watch {
+            flow_to_run = crate::browser_recorder::watch::watch_copy(&flow_to_run)?;
+            folders.plugin_env.windows.insert(crate::browser_recorder::PLUGIN.to_owned());
+        }
         // The run's id is its recording's name, so the recording is opened once the run exists;
         // a replay is served from the recording of the run it replays.
         let secrets = self.recording_secrets(&agent_flow);

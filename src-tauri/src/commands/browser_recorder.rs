@@ -1,6 +1,6 @@
 //! Commands of New agent > Record a browser task (see `crate::browser_recorder`).
 
-use crate::browser_recorder::{BeginRequest, Draft, LoginCheck, RecorderView, SaveRequest};
+use crate::browser_recorder::{BeginRequest, Draft, LoginCheck, RecorderView, SaveRequest, WatchSupport};
 use crate::error::AppResult;
 use crate::host::State;
 use crate::state::AppState;
@@ -11,6 +11,12 @@ use crate::storage::models::Agent;
 #[crate::host::command]
 pub async fn begin_browser_recording(state: State<'_, AppState>, request: BeginRequest) -> AppResult<RecorderView> {
     state.browser_recorder.begin(request).await
+}
+
+/// Whether a test run can be watched (a visible window with each step framed) with the installed plugin.
+#[crate::host::command]
+pub fn browser_watch_support(state: State<'_, AppState>) -> AppResult<WatchSupport> {
+    Ok(state.browser_recorder.watch_support())
 }
 
 /// "I'm logged in": checks the saved login and starts recording.

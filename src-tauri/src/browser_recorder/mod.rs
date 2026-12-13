@@ -8,11 +8,11 @@
 //!   a process of its own with `BROWSER_AUTOMATION_ALLOWED_DOMAINS` set (see `plugins::isolated`). The
 //!   stored plugin settings are not changed. The process, and with it the window, ends when the
 //!   recording is stopped or cancelled, or the app closes.
-//! - **Pause and "mark as sensitive" are the app's.** The plugin has no pause and takes the sensitive
-//!   steps only when it stops. The app notes the step numbers recorded while paused and the ones
-//!   marked, hands the marked ones to `record_stop` and offers the paused ones as dropped in the review.
-//!   What is typed while paused is still seen by the plugin (never a sensitive field's value) until the
-//!   review drops it.
+//! - **Pause is the plugin's** (`record_pause`, `record_resume`, from `0.1.0-experimental.4`, see
+//!   `version`): while paused nothing the person does becomes a step, a warning or a value the plugin
+//!   reads, so the app keeps no bookkeeping of its own for it. **"Mark as sensitive" is the app's**: the
+//!   plugin takes the sensitive steps when it stops, so the app notes the marked step numbers and hands
+//!   them to `record_stop`.
 //! - **Review and save** (`workflow`): drop steps, make a typed value a secret, rename, then save the
 //!   workflow as an agent. Saving can also add the sites to the plugin's own list of sites it may act on,
 //!   because the saved agent runs on the plugin's stored settings.
@@ -21,11 +21,12 @@
 //! it only handles what the plugin returns, and logs no step text.
 
 mod domains;
+pub mod version;
+pub mod watch;
 pub mod workflow;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
@@ -42,9 +43,6 @@ pub use domains::{normalize_domains, suggested_domain};
 /// The plugin the recorder drives.
 pub const PLUGIN: &str = "browser-automation";
 const ALLOWED_DOMAINS: &str = "BROWSER_AUTOMATION_ALLOWED_DOMAINS";
-/// How long the page gets to report the field that was being typed in when the window lost focus
-/// (clicking a button of this app), before the step count is read for pause and resume.
-const SETTLE: Duration = Duration::from_millis(700);
 /// The login window may stay open this long (the plugin's own cap is 900 seconds).
 const LOGIN_WINDOW_SECONDS: u32 = 600;
 const MAX_NAME_CHARS: usize = 60;
@@ -74,7 +72,7 @@ pub enum Phase {
     /// A window is open for the person to log in; nothing is recorded.
     LoggingIn,
     Recording,
-    /// The app is not keeping what is done now (see the module docs).
+    /// The plugin is not keeping what is done now (a pause the person asked for).
     Paused,
     /// The window was closed or a limit was reached; the workflow can be collected.
     Ended,
@@ -92,8 +90,6 @@ pub struct LiveStep {
     pub description: String,
     /// Marked as sensitive: its value is dropped when the recording stops.
     pub sensitive: bool,
-    /// Done while paused: dropped in the review unless the person keeps it.
-    pub paused: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -133,6 +129,17 @@ impl RecorderView {
     }
 }
 
+/// Whether a test run can be watched (a visible window, each step framed) with the installed plugin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WatchSupport {
+    Ready,
+    /// The plugin is installed and trusted but older than [`version::MIN_VERSION`].
+    NeedsUpdate,
+    /// No plugin to watch with: not installed, not trusted or not loaded.
+    Unavailable,
+}
+
 /// How the login step went when the person says they are done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -152,8 +159,6 @@ pub struct Draft {
     /// The workflow text the plugin returned; send it back with the edits to save it.
     pub yaml: String,
     pub review: workflow::Review,
-    /// Ids of the steps done while paused: the review starts with them dropped.
-    pub paused_steps: Vec<String>,
     pub warnings: Vec<String>,
     pub stop_reason: Option<String>,
     pub name: String,
@@ -181,18 +186,6 @@ pub struct SaveRequest {
 struct Marks {
     /// Typing steps marked as sensitive.
     sensitive: BTreeSet<u32>,
-    /// Paused stretches as `(last step before, last step of the stretch)`; `None` while it lasts.
-    paused: Vec<(u32, Option<u32>)>,
-}
-
-impl Marks {
-    fn is_paused_now(&self) -> bool {
-        self.paused.last().is_some_and(|(_, end)| end.is_none())
-    }
-
-    fn was_paused(&self, n: u32) -> bool {
-        self.paused.iter().any(|(before, end)| n > *before && end.is_none_or(|end| n <= end))
-    }
 }
 
 struct Session {
@@ -211,7 +204,6 @@ pub struct BrowserRecorder {
     plugins: Arc<PluginService>,
     db: Arc<Database>,
     session: Mutex<Option<Session>>,
-    settle: Duration,
 }
 
 impl std::fmt::Debug for BrowserRecorder {
@@ -294,21 +286,14 @@ fn clean_name(name: &str) -> AppResult<String> {
 
 impl BrowserRecorder {
     pub fn new(plugins: Arc<PluginService>, db: Arc<Database>) -> Self {
-        Self { plugins, db, session: Mutex::new(None), settle: SETTLE }
-    }
-
-    /// Waits `settle` instead of the usual moment before reading the step count (tests).
-    #[cfg(test)]
-    pub(crate) fn with_settle(mut self, settle: Duration) -> Self {
-        self.settle = settle;
-        self
+        Self { plugins, db, session: Mutex::new(None) }
     }
 
     /// Opens the window: the login page when `log_in_first`, else the recording itself.
     ///
     /// # Errors
     /// `InvalidInput` for a bad name, address, site or saved-login name, a recording already going
-    /// on, or a plugin that is missing or not trusted; the plugin's own errors (`PluginStepFailed`)
+    /// on, or a plugin that is missing, not trusted or older than [`version::MIN_VERSION`]; the plugin's own errors (`PluginStepFailed`)
     /// such as a missing screen, a refused site or a missing browser.
     pub async fn begin(&self, request: BeginRequest) -> AppResult<RecorderView> {
         let mut slot = self.session.lock().await;
@@ -316,6 +301,7 @@ impl BrowserRecorder {
             return Err(AppError::InvalidInput("a recording is already going on; stop or cancel it first".into()));
         }
         let name = clean_name(&request.name)?;
+        self.require_current_plugin()?;
         let domains = normalize_domains(&request.url, &request.domains)?;
         let profile = profile_name(request.profile.as_deref())?;
         if request.log_in_first && profile.is_none() {
@@ -341,6 +327,33 @@ impl BrowserRecorder {
         let view = Self::view_without_steps(&session);
         *slot = Some(session);
         Ok(view)
+    }
+
+    /// A plugin older than `0.1.0-experimental.4` has no pause and no watchable run: it answers `Unknown
+    /// operation` or ignores the options.
+    ///
+    /// # Errors
+    /// `NotFound` when the plugin is not installed; `InvalidInput` when it is too old.
+    pub fn require_current_plugin(&self) -> AppResult<()> {
+        let installed = self.plugins.installed(PLUGIN)?;
+        if version::is_supported(&installed.version) {
+            return Ok(());
+        }
+        Err(AppError::InvalidInput(version::update_message(&installed.version)))
+    }
+
+    /// Whether a test run can be watched with the plugin as it is installed now.
+    pub fn watch_support(&self) -> WatchSupport {
+        match self.plugins.installed(PLUGIN) {
+            Ok(installed) if installed.trusted && installed.load_error.is_none() => {
+                if version::is_supported(&installed.version) {
+                    WatchSupport::Ready
+                } else {
+                    WatchSupport::NeedsUpdate
+                }
+            }
+            _ => WatchSupport::Unavailable,
+        }
     }
 
     async fn start_recording(session: &mut Session) -> AppResult<()> {
@@ -416,7 +429,6 @@ impl BrowserRecorder {
                             op: step.get("op")?.as_str()?.to_owned(),
                             description: if sensitive { hide_typed_value(description) } else { description.to_owned() },
                             sensitive,
-                            paused: session.marks.was_paused(n),
                         })
                     })
                     .collect()
@@ -438,13 +450,10 @@ impl BrowserRecorder {
                     .collect()
             })
             .unwrap_or_default();
-        let ended = data.get("state").and_then(Json::as_str) == Some("stopped");
-        let phase = if ended {
-            Phase::Ended
-        } else if session.marks.is_paused_now() {
-            Phase::Paused
-        } else {
-            Phase::Recording
+        let phase = match data.get("state").and_then(Json::as_str) {
+            Some("stopped") => Phase::Ended,
+            Some("paused") => Phase::Paused,
+            _ => Phase::Recording,
         };
         Ok(RecorderView {
             phase,
@@ -457,42 +466,30 @@ impl BrowserRecorder {
         })
     }
 
-    /// The highest step number the plugin has, after the page had a moment to report the field
-    /// that was being typed in.
-    async fn settled_step_count(&self, session: &Session) -> AppResult<u32> {
-        tokio::time::sleep(self.settle).await;
-        Ok(Self::read_status(session).await?.steps.iter().map(|step| step.n).max().unwrap_or(0))
-    }
-
-    /// Stops keeping what the person does until [`Self::resume`].
+    /// Asks the plugin to stop keeping what the person does until [`Self::resume`]. A second pause
+    /// changes nothing.
     ///
     /// # Errors
-    /// `InvalidInput` when there is no recording or it is paused already.
+    /// `InvalidInput` when there is no recording; the plugin's errors (also when the recording
+    /// already ended).
     pub async fn pause(&self) -> AppResult<RecorderView> {
-        let mut slot = self.session.lock().await;
-        let session = slot.as_mut().filter(|session| session.recording.is_some()).ok_or_else(no_recording)?;
-        if session.marks.is_paused_now() {
-            return Err(AppError::InvalidInput("the recording is paused already".into()));
-        }
-        let last = self.settled_step_count(session).await?;
-        session.marks.paused.push((last, None));
-        Self::read_status(session).await
+        self.switch("browser-automation.record_pause").await
     }
 
-    /// Keeps what the person does again.
+    /// Keeps what the person does again. When the page is not the one paused on, the plugin adds an
+    /// `open` step and a warning, which the live list and the review show.
     ///
     /// # Errors
-    /// `InvalidInput` when there is no recording or it is not paused.
+    /// As [`Self::pause`].
     pub async fn resume(&self) -> AppResult<RecorderView> {
+        self.switch("browser-automation.record_resume").await
+    }
+
+    async fn switch(&self, kind: &str) -> AppResult<RecorderView> {
         let mut slot = self.session.lock().await;
         let session = slot.as_mut().filter(|session| session.recording.is_some()).ok_or_else(no_recording)?;
-        if !session.marks.is_paused_now() {
-            return Err(AppError::InvalidInput("the recording is not paused".into()));
-        }
-        let last = self.settled_step_count(session).await?;
-        if let Some((_, end)) = session.marks.paused.last_mut() {
-            *end = Some(last);
-        }
+        let id = session.recording.clone().ok_or_else(no_recording)?;
+        session.plugin.run(kind, json!({ "recording": id })).await?;
         Self::read_status(session).await
     }
 
@@ -536,12 +533,9 @@ impl BrowserRecorder {
             .ok_or_else(|| AppError::Internal("the plugin returned no workflow".into()))?
             .to_owned();
         let review = workflow::review(&yaml)?;
-        let paused_steps =
-            review.steps.iter().filter(|step| session.marks.was_paused(step.n)).map(|step| step.id.clone()).collect();
         let draft = Draft {
             yaml,
             review,
-            paused_steps,
             warnings: text_list(data.get("warnings")),
             stop_reason: data
                 .get("stop_reason")

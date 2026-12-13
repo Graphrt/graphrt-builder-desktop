@@ -639,6 +639,7 @@ async fn run_collecting(
     let plugin_env = RunPluginEnv {
         project: Default::default(),
         defaults: crate::plugins::run_env::folder_defaults(&plugins, &root, &output),
+        ..Default::default()
     };
     let credentials = CredentialStore::in_memory();
     // The made-up model is served as `openai`, which a run asks a key for before it starts: any text is one.

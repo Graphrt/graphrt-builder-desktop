@@ -53,6 +53,8 @@ let statusCalls = 0;
 let recording = null;
 let loginOpen = false;
 let loginSaved = false;
+let paused = false;
+let pauseCalls = [];
 lines.on("line", (line) => {
   const message = JSON.parse(line);
   if (message.method === "initialize") return reply(message.id, { protocol_version: 1 });
@@ -64,16 +66,22 @@ lines.on("line", (line) => {
     recording = { id: "rec-1", name: config.name, profile: config.profile ?? null };
     return reply(message.id, { outputs: { data: { recording: "rec-1", state: "recording", domains } } });
   }
+  if (kind === "browser-automation.record_pause" || kind === "browser-automation.record_resume") {
+    if (!recording || config.recording !== recording.id) return fail(message.id, "not_found", "unknown recording");
+    paused = kind.endsWith("pause");
+    pauseCalls.push(kind.split(".")[1]);
+    return reply(message.id, { outputs: { data: { recording: "rec-1", state: paused ? "paused" : "recording" } } });
+  }
   if (kind === "browser-automation.record_status") {
     if (!recording || config.recording !== recording.id) return fail(message.id, "not_found", "unknown recording");
     statusCalls += 1;
     const shown = steps.slice(0, Math.min(statusCalls, steps.length));
-    return reply(message.id, { outputs: { data: { recording: "rec-1", state: "recording", started_at: "x", elapsed_seconds: statusCalls, step_count: shown.length, steps: shown, inputs: [{ name: "cari", label: "Cari", sensitive: false }], warnings: ["rapuh: periksa manual", `display=${process.env.DISPLAY ?? "none"}`] } } });
+    return reply(message.id, { outputs: { data: { recording: "rec-1", state: paused ? "paused" : "recording", started_at: "x", elapsed_seconds: statusCalls, step_count: shown.length, steps: shown, inputs: [{ name: "cari", label: "Cari", sensitive: false }], warnings: ["rapuh: periksa manual", `display=${process.env.DISPLAY ?? "none"}`] } } });
   }
   if (kind === "browser-automation.record_stop") {
     if (!recording || config.recording !== recording.id) return fail(message.id, "not_found", "unknown recording");
     const sensitive = (config.sensitive_steps ?? []).join(",");
-    return reply(message.id, { outputs: { data: { recording: "rec-1", state: "stopped", stop_reason: "stopped by record_stop", step_count: 5, workflow, inputs: [], warnings: [`sensitive_steps=${sensitive}`, `profile=${recording.profile}`] } } });
+    return reply(message.id, { outputs: { data: { recording: "rec-1", state: "stopped", stop_reason: "stopped by record_stop", step_count: 5, workflow, inputs: [], warnings: [`sensitive_steps=${sensitive}`, `profile=${recording.profile}`, `pause_calls=${pauseCalls.join(",")}`] } } });
   }
   if (kind === "browser-automation.login") {
     loginOpen = true;
@@ -87,17 +95,28 @@ lines.on("line", (line) => {
 process.on("SIGUSR2", () => {});
 "##;
 
-fn manifest() -> serde_json::Value {
+fn manifest(version: &str) -> serde_json::Value {
     let node = |kind: &str| {
         serde_json::json!({ "kind": format!("browser-automation.{kind}"), "title": kind, "category": "integration",
             "config_schema": { "type": "object" }, "outputs": [{ "name": "data", "type": "any" }] })
     };
-    let nodes =
-        ["open", "close", "click", "type", "record_start", "record_status", "record_stop", "login", "session_status"]
-            .map(node);
+    let nodes = [
+        "open",
+        "close",
+        "click",
+        "type",
+        "record_start",
+        "record_status",
+        "record_pause",
+        "record_resume",
+        "record_stop",
+        "login",
+        "session_status",
+    ]
+    .map(node);
     serde_json::json!({
         "name": NAME,
-        "version": "0.1.0-experimental.3",
+        "version": version,
         "description": "Stand-in for the browser-automation plugin (test fixture)",
         "runtime": "process",
         "command": "node",
@@ -113,12 +132,17 @@ fn settings() -> serde_json::Value {
 }
 
 async fn recorder() -> (BrowserRecorder, Arc<PluginService>, Arc<Database>, tempfile::TempDir) {
+    recorder_of("0.1.0-experimental.4").await
+}
+
+/// The recorder over a stand-in plugin that says it is `version`.
+async fn recorder_of(version: &str) -> (BrowserRecorder, Arc<PluginService>, Arc<Database>, tempfile::TempDir) {
     let fixture = Fixture::new();
     AppSettings { developer_mode: true, ..AppSettings::default() }.save(&fixture.db).unwrap();
     let picked = tempfile::tempdir().unwrap();
     let folder = picked.path().join(NAME);
     std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("graphrt-plugin.json"), serde_json::to_vec_pretty(&manifest()).unwrap()).unwrap();
+    std::fs::write(folder.join("graphrt-plugin.json"), serde_json::to_vec_pretty(&manifest(version)).unwrap()).unwrap();
     std::fs::write(folder.join("graphrt-settings.json"), serde_json::to_vec_pretty(&settings()).unwrap()).unwrap();
     std::fs::write(folder.join("plugin.mjs"), SCRIPT).unwrap();
     fixture.service.install_local(folder.to_str().unwrap(), false).await.unwrap();
@@ -128,7 +152,7 @@ async fn recorder() -> (BrowserRecorder, Arc<PluginService>, Arc<Database>, temp
     trust(&service, NAME).await.unwrap();
     // Saving compiles the workflow, which reads the published snapshot (callers hold ACTIVE_SNAPSHOT_LOCK).
     crate::plugins::active::publish(Some(service.snapshot()));
-    (BrowserRecorder::new(service.clone(), db.clone()).with_settle(Duration::ZERO), service, db, app_data)
+    (BrowserRecorder::new(service.clone(), db.clone()), service, db, app_data)
 }
 
 fn request(url: &str, domains: &[&str]) -> BeginRequest {
@@ -191,7 +215,7 @@ async fn a_site_outside_the_confirmed_list_never_reaches_the_plugin() {
 }
 
 #[tokio::test]
-async fn pause_and_sensitive_marks_become_what_the_review_starts_with() {
+async fn pause_and_resume_are_the_plugins_and_a_sensitive_mark_reaches_the_stop() {
     if !node_is_available() {
         return;
     }
@@ -200,15 +224,14 @@ async fn pause_and_sensitive_marks_become_what_the_review_starts_with() {
     recorder.begin(request("https://tugas.example.com/board", &[])).await.unwrap();
     recorder.status().await.unwrap();
 
-    // The stand-in shows one more step at every status read: pausing reads steps 1-2, resuming
-    // reads up to step 4, so steps 3 and 4 were done while paused.
+    // The state comes from the plugin's own `record_status`, not from anything the app noted.
     let paused = recorder.pause().await.unwrap();
     assert_eq!(paused.phase, Phase::Paused);
-    assert!(recorder.pause().await.is_err(), "already paused");
+    assert_eq!(recorder.status().await.unwrap().phase, Phase::Paused, "polling shows it too");
+    let paused_again = recorder.pause().await.unwrap();
+    assert_eq!(paused_again.phase, Phase::Paused, "a second pause changes nothing");
     let resumed = recorder.resume().await.unwrap();
     assert_eq!(resumed.phase, Phase::Recording);
-    assert!(resumed.steps.iter().filter(|step| step.paused).map(|step| step.n).eq([3, 4]), "{:?}", resumed.steps);
-    assert!(recorder.resume().await.is_err(), "not paused");
 
     let marked = recorder.mark_sensitive(2, true).await.unwrap();
     assert!(marked.steps.iter().any(|step| step.n == 2 && step.sensitive));
@@ -216,12 +239,46 @@ async fn pause_and_sensitive_marks_become_what_the_review_starts_with() {
 
     let draft = recorder.stop().await.unwrap();
 
-    assert_eq!(draft.paused_steps, ["s3", "s4"]);
+    assert!(
+        draft.warnings.contains(&"pause_calls=record_pause,record_pause,record_resume".to_owned()),
+        "{:?}",
+        draft.warnings
+    );
     assert!(draft.warnings.contains(&"sensitive_steps=2".to_owned()), "{:?}", draft.warnings);
+    // Nothing is marked as done while paused: the plugin never made those steps.
     assert_eq!(draft.review.steps.len(), 4);
     assert_eq!(draft.domains, ["tugas.example.com"]);
     assert_eq!(recorder.status().await.unwrap().phase, Phase::Idle, "the recording is over");
     assert!(recorder.stop().await.is_err());
+    assert!(recorder.pause().await.is_err(), "no recording any more");
+}
+
+#[tokio::test]
+async fn a_plugin_without_a_real_pause_is_asked_to_update_before_anything_starts() {
+    if !node_is_available() {
+        return;
+    }
+    let _guard = ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let (recorder, _service, _db, _app) = recorder_of("0.1.0-experimental.3").await;
+
+    let error = recorder.begin(request("https://tugas.example.com/board", &[])).await.unwrap_err().to_string();
+
+    assert!(error.contains("0.1.0-experimental.4") && error.contains("0.1.0-experimental.3"), "{error}");
+    assert_eq!(recorder.status().await.unwrap().phase, Phase::Idle, "no window was opened");
+}
+
+#[tokio::test]
+async fn watching_a_test_needs_a_trusted_plugin_that_is_new_enough() {
+    if !node_is_available() {
+        return;
+    }
+    use crate::browser_recorder::WatchSupport;
+    let _guard = ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let (current, _service, _db, _app) = recorder().await;
+    let (old, _old_service, _old_db, _old_app) = recorder_of("0.1.0-experimental.3").await;
+
+    assert_eq!(current.watch_support(), WatchSupport::Ready);
+    assert_eq!(old.watch_support(), WatchSupport::NeedsUpdate);
 }
 
 #[tokio::test]
@@ -294,7 +351,7 @@ async fn saving_makes_an_agent_with_the_edits_and_allows_the_sites() {
         .save(SaveRequest {
             yaml: draft.yaml.clone(),
             name: "Tandai tugas selesai".into(),
-            remove_steps: draft.paused_steps.iter().cloned().chain(["s3".to_owned()]).collect(),
+            remove_steps: vec!["s3".to_owned()],
             secret_inputs: vec!["catatan".into()],
             allow_domains: vec!["tugas.example.com".into()],
         })
