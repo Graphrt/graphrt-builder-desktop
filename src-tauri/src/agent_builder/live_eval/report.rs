@@ -313,6 +313,10 @@ pub(super) async fn plugin_service(
     // local word matcher, which the app only uses offline), and drafts may use catalog plugins that are not installed.
     let service = start_like_the_app(service.with_marketplace(crate::plugins::DEFAULT_MARKETPLACE_URL));
     service.catalog(true).await.expect("the plugin catalog");
+    // As the app's build command does before a build (`commands/builder.rs`): the details of the catalog's plugins (their
+    // fields and outputs) are fetched and published. Without it the rounds' prompts listed the steps of plugins that are
+    // not installed by title only, and the checks had no schema until the background sync finished (item 378's RCA).
+    service.refresh_catalog_for_builder().await;
     service
 }
 
