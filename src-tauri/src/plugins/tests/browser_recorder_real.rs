@@ -186,8 +186,10 @@ async fn a_real_window_is_recorded_and_saved() {
     if let Some(n) = typing {
         recorder.mark_sensitive(n, true).await.unwrap();
     }
-    recorder.pause().await.unwrap();
-    recorder.resume().await.unwrap();
+    // The plugin's own pause: its status says `paused`, and the polling view follows.
+    assert_eq!(recorder.pause().await.unwrap().phase, Phase::Paused);
+    assert_eq!(recorder.status().await.unwrap().phase, Phase::Paused);
+    assert_eq!(recorder.resume().await.unwrap().phase, Phase::Recording);
     let draft = recorder.stop().await.unwrap();
     let agent = recorder
         .save(SaveRequest {
@@ -207,12 +209,153 @@ async fn a_real_window_is_recorded_and_saved() {
             "markedSensitive": typing,
             "review": draft.review,
             "warnings": draft.warnings,
-            "pausedSteps": draft.paused_steps,
             "yaml": draft.yaml,
             "agentFlow": agent.flow_yaml,
         }))
         .unwrap(),
     )
     .unwrap();
+    crate::plugins::active::publish(None);
+}
+
+/// A page with a field and a button, served on 127.0.0.1 for the test below. Returns its address.
+fn serve_fixture_page() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        const PAGE: &str = "<!doctype html><title>Tugas</title><label>Cari tugas <input name=q id=q></label>\
+            <button onclick=\"document.title='selesai'\">Selesai</button>";
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut request = [0_u8; 2048];
+            let _ = stream.read(&mut request);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{PAGE}",
+                PAGE.len()
+            );
+        }
+    });
+    format!("http://{address}/")
+}
+
+#[derive(Debug)]
+struct QuietSink;
+
+impl crate::engine::RunEventSink for QuietSink {
+    fn send(&self, _payload: crate::engine::RunEventPayload) {}
+}
+
+/// The test run the person watches, on the REAL plugin and a real Chromium window: the agent is saved with a
+/// hidden `open`, a watched run shows a window and frames each action (the plugin's action log says
+/// `headed` and `highlight`), and a normal run of the same agent stays hidden. Needs `npm ci` in the plugin
+/// folder, a screen (`xvfb-run -a`) and plugin `0.1.0-experimental.4` or newer; the fixture page is on
+/// 127.0.0.1, which only `plugin-e2e.mjs` allows (see `a_real_window_is_recorded_and_saved`).
+#[tokio::test]
+#[ignore = "needs a screen (xvfb-run) and a plugin checkout with node_modules"]
+async fn a_real_watched_run_shows_a_window_and_a_normal_run_does_not() {
+    let Some(dir) = plugin_dir() else { panic!("set BROWSER_AUTOMATION_PLUGIN_DIR") };
+    let url = serve_fixture_page();
+    let _guard = ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let fixture = Fixture::new();
+    AppSettings { developer_mode: true, ..AppSettings::default() }.save(&fixture.db).unwrap();
+    let picked = tempfile::tempdir().unwrap();
+    let folder = picked.path().join("browser-automation");
+    copy_plugin(&dir, &folder, true);
+    std::fs::write(
+        folder.join("plugin-e2e.mjs"),
+        "import { startPlugin } from \"./lib/shared/operations.mjs\";\n\
+         import { installShutdownHandlers } from \"./lib/shutdown.mjs\";\n\
+         import { createPluginDefinition } from \"./definition.mjs\";\n\
+         const definition = createPluginDefinition({ allowedTestHosts: [\"127.0.0.1\"] });\n\
+         const shutdown = installShutdownHandlers({ closeAllClients: definition.closeAllClients, waitForRunningOperations: definition.waitForRunningOperations });\n\
+         await startPlugin(definition);\n\
+         await shutdown(\"host closed the connection\", { letRunningFinish: true });\n",
+    )
+    .unwrap();
+    let manifest_path = folder.join("graphrt-plugin.json");
+    let manifest = std::fs::read_to_string(&manifest_path).unwrap().replace("\"plugin.mjs\"", "\"plugin-e2e.mjs\"");
+    std::fs::write(&manifest_path, manifest).unwrap();
+    pin_files(&folder);
+    fixture.service.install_local(folder.to_str().unwrap(), false).await.unwrap();
+    let db = fixture.db.clone();
+    let Fixture { service, .. } = fixture;
+    trust(&service, "browser-automation").await.unwrap();
+    let audit = picked.path().join("audit.jsonl");
+    service.set_config("browser-automation", DOMAINS, "127.0.0.1").await.unwrap();
+    service.set_config("browser-automation", "BROWSER_AUTOMATION_AUDIT_FILE", &audit.to_string_lossy()).await.unwrap();
+    let service = Arc::new(service);
+    crate::plugins::active::publish(Some(service.snapshot()));
+
+    let flow = format!(
+        r#"version: "1"
+name: tandai
+graph:
+  nodes:
+    - {{ id: start, type: start }}
+    - {{ id: open, type: browser-automation.open, url: "{url}" }}
+    - {{ id: s2, type: browser-automation.type, session: "{{{{#open.data.session#}}}}", target: {{ label: "Cari tugas" }}, text: "laporan" }}
+    - {{ id: s3, type: browser-automation.click, session: "{{{{#open.data.session#}}}}", target: {{ role: button, name: "Selesai" }} }}
+    - {{ id: close, type: browser-automation.close, session: "{{{{#open.data.session#}}}}" }}
+    - {{ id: end, type: end, outputs: [{{ variable: ok, value_selector: [s3, data] }}] }}
+  edges:
+    - {{ source: start, target: open }}
+    - {{ source: open, target: s2 }}
+    - {{ source: s2, target: s3 }}
+    - {{ source: s3, target: close }}
+    - {{ source: close, target: end }}
+"#
+    );
+    let agent = db
+        .create_agent(crate::storage::models::NewAgent {
+            name: "Tandai".into(),
+            kind: crate::storage::models::AgentKind::Task,
+            description: "test".into(),
+            flow_yaml: flow,
+        })
+        .unwrap();
+    let credentials = Arc::new(crate::credentials::CredentialStore::in_memory());
+    let runs = crate::engine::RunManager::new(db.clone(), credentials, Arc::new(QuietSink));
+
+    let finish = |run_id: String| {
+        let db = db.clone();
+        async move {
+            for _ in 0..120 {
+                let run = db.get_run(&run_id).unwrap();
+                if !matches!(run.status, crate::storage::models::RunStatus::Running) {
+                    return run;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            panic!("the run did not end");
+        }
+    };
+    let watched = runs
+        .start_run_watched(&agent.id, crate::storage::models::RunTrigger::Test, serde_json::json!({}))
+        .await
+        .unwrap();
+    let watched = finish(watched.id).await;
+    assert_eq!(watched.status, crate::storage::models::RunStatus::Succeeded, "{:?}", watched.error_message);
+    let after_watched = std::fs::read_to_string(&audit).unwrap();
+    let normal = runs
+        .start_run_with_chosen_files(&agent.id, crate::storage::models::RunTrigger::Test, serde_json::json!({}))
+        .await
+        .unwrap();
+    let normal = finish(normal.id).await;
+    assert_eq!(normal.status, crate::storage::models::RunStatus::Succeeded, "{:?}", normal.error_message);
+    let all = std::fs::read_to_string(&audit).unwrap();
+    let normal_lines = &all[after_watched.len()..];
+
+    eprintln!("WATCHED AUDIT:\n{after_watched}\nNORMAL AUDIT:\n{normal_lines}");
+    assert!(
+        after_watched.contains("\"headed\":true") && after_watched.contains("\"highlight\":true"),
+        "{after_watched}"
+    );
+    assert!(
+        !normal_lines.is_empty() && !normal_lines.contains("headed") && !normal_lines.contains("highlight"),
+        "{normal_lines}"
+    );
+    assert!(!db.get_agent(&agent.id).unwrap().flow_yaml.contains("headed"), "the saved agent stays hidden");
     crate::plugins::active::publish(None);
 }

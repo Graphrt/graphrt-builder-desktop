@@ -2,6 +2,7 @@ import type { RecorderView } from '@/api/browserRecorderTypes'
 import { Badge, Button, Icon, Spinner, StatusDot } from '@/components/ui'
 import { useT } from '@/i18n'
 import { Notice } from './Notice'
+import { warningText } from './stepText'
 
 /**
  * Step 2: the live panel. The browser window is where the task is done; this lists each step as it
@@ -54,7 +55,6 @@ export function RecordingStep({
           <li key={step.n} className="flex flex-wrap items-center gap-2 rounded-[10px] border border-line bg-surface px-3 py-2">
             <span className="w-6 shrink-0 text-[12px] font-semibold text-muted">{step.n}</span>
             <span className="min-w-0 flex-1 break-words text-[14px] text-ink">{step.description}</span>
-            {step.paused && <Badge tone="amber">{t.donePausedBadge}</Badge>}
             {step.sensitive && <Badge tone="brand">{t.sensitiveMarked}</Badge>}
             {step.op === 'type' && !ended && (
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => onSensitive(step.n, !step.sensitive)}>
@@ -69,12 +69,12 @@ export function RecordingStep({
           <summary className="cursor-pointer font-semibold text-ink-2">{t.liveWarningsTitle}</summary>
           <ul className="mt-2 mb-0 flex flex-col gap-1 pl-5">
             {view.warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
+              <li key={warning}>{warningText(t, warning)}</li>
             ))}
           </ul>
         </details>
       )}
-      {paused && <Notice tone="warn">{t.resumedNote}</Notice>}
+      {paused && <Notice tone="warn" role="status">{t.pausedNote}</Notice>}
       {!ended && !paused && <p className="m-0 text-[12px] text-muted">{t.pauseNote}</p>}
       {failure && <Notice tone="error">{failure}</Notice>}
       <div className="flex flex-wrap items-center gap-2">

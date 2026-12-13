@@ -4,7 +4,7 @@ import { Badge, Button, Icon, Spinner, joinClassNames } from '@/components/ui'
 import { useT } from '@/i18n'
 import { Notice } from './Notice'
 import { hintClassNames, inputClassNames, labelClassNames } from './fieldStyles'
-import { describeReviewStep } from './stepText'
+import { describeReviewStep, warningText } from './stepText'
 
 /** What the person chose so far in the review. */
 export interface ReviewChoices {
@@ -53,7 +53,7 @@ export function ReviewStep({
           <strong className="block">{t.warningsTitle}</strong>
           <ul className="mt-1 mb-0 flex flex-col gap-0.5 pl-4">
             {draft.warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
+              <li key={warning}>{warningText(t, warning)}</li>
             ))}
           </ul>
         </Notice>
@@ -67,7 +67,6 @@ export function ReviewStep({
             return (
               <li key={step.id} className="flex flex-wrap items-center gap-2 rounded-[10px] border border-line bg-surface px-3 py-2">
                 <span className={joinClassNames('min-w-0 flex-1 break-words text-[14px]', removed ? 'text-muted line-through' : 'text-ink')}>{describeReviewStep(t, step)}</span>
-                {draft.pausedSteps.includes(step.id) && <Badge tone="amber">{t.pausedBadge}</Badge>}
                 {step.fragile && !removed && <Badge tone="amber">{t.fragile}</Badge>}
                 {removed && <Badge>{t.stepRemoved}</Badge>}
                 <Button size="sm" variant="ghost" onClick={() => onChange({ ...choices, removed: toggle(choices.removed, step.id) })} disabled={saving}>

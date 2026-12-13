@@ -10,7 +10,12 @@ pub async fn start_run(
     agent_id: String,
     trigger: RunTrigger,
     inputs: serde_json::Value,
+    watch: Option<bool>,
 ) -> AppResult<Run> {
+    if watch == Some(true) {
+        state.browser_recorder.require_current_plugin()?;
+        return state.runs.start_run_watched(&agent_id, trigger, inputs).await;
+    }
     state.runs.start_run_with_chosen_files(&agent_id, trigger, inputs).await
 }
 

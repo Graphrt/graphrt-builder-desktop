@@ -5,6 +5,12 @@
  */
 
 /** Where the recording is. `idle`: no recording. */
+/**
+ * Whether a test run can be watched (a visible window, each step framed) with the installed plugin:
+ * `needs_update` when the plugin is older than `0.1.0-experimental.4`.
+ */
+export type WatchSupport = 'ready' | 'needs_update' | 'unavailable'
+
 export type RecorderPhase = 'logging_in' | 'recording' | 'paused' | 'ended' | 'idle'
 
 export interface BeginRecordingRequest {
@@ -25,8 +31,6 @@ export interface LiveStep {
   description: string
   /** Marked as sensitive: its value is dropped when the recording stops. */
   sensitive: boolean
-  /** Done while paused: the review starts with it dropped. */
-  paused: boolean
 }
 
 export interface LiveInput {
@@ -79,8 +83,6 @@ export interface Draft {
   /** Send back with the edits to save. */
   yaml: string
   review: { steps: ReviewStep[]; inputs: ReviewInput[]; hosts: string[] }
-  /** Ids of steps done while paused: the review starts with them dropped. */
-  pausedSteps: string[]
   warnings: string[]
   stopReason: string | null
   name: string

@@ -24,22 +24,49 @@ only when the plugin is installed.
   discard the recording, or when the app closes.
 - A plugin process starts without a screen (graphrt passes only `PATH`, `HOME`, ...), so this process also gets the app's
   `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `XDG_RUNTIME_DIR` and `XDG_SESSION_TYPE`. No other plugin gets them.
-- The plugin has no pause and takes "sensitive" only when it stops. The app notes the step numbers recorded while paused and the ones
-  marked, gives the marked ones to `record_stop` (`sensitive_steps`) and starts the check screen with the paused ones removed.
-  Pausing therefore leaves steps out of the agent, but the plugin still sees them (never a sensitive field's value) until then.
+- **Pause is the plugin's** (`record_pause`, `record_resume`, plugin `0.1.0-experimental.4` or newer; `browser_recorder::version` keeps the rule
+  and an older plugin is asked to update before a window opens). While paused nothing becomes a step, a warning or a value the plugin
+  reads; `record_status` says `state: "paused"` and the live list follows it. The field being typed in is taken at the pause, and one
+  still focused is dropped at the resume. Resuming on another page than the one paused on adds a `close` + `open` step and the warning
+  "The recording was resumed on a different page...", which the app shows in the person's language. The app keeps no step-range
+  bookkeeping any more.
+- "Mark as sensitive" is still the app's: the plugin takes `sensitive_steps` only when it stops, so the app notes the marked step
+  numbers and gives them to `record_stop` (a live `record_mark_sensitive` op was not built).
 - The check screen edits the YAML the plugin returned (`browser_recorder/workflow.rs`): drop steps (the nodes around them are
   joined again), make an input a secret, rename. A workflow that is not one straight line is refused rather than rewired.
 - Nothing typed in a password, code or card field is ever read by the plugin; a value marked as sensitive is also hidden from the
   live list. No step text is written to the app's log.
 
+## Watching a test run
+
+On the Test screen of an agent whose workflow has a `browser-automation.open` step, "Watch it in a browser window" is on by default
+(desktop app only, plugin `0.1.0-experimental.4` or newer; an older plugin gets a note to update). The run is started with
+`start_run(..., watch: true)`:
+
+- the run uses **a copy of the workflow** (`browser_recorder::watch::watch_copy`) with `headed: true` and `highlight: true` on every
+  `open` step; the saved agent, its versions and its normal runs are not changed (hidden, headless);
+- the plugin process of that run gets the app's display variables (`RunPluginEnv::windows`, the same ones the recorder's process gets),
+  because graphrt starts a plugin without `DISPLAY`. Other plugins and other runs do not get them;
+- `highlight` frames the element for a fixed 400 ms and is drawn by Playwright as an overlay element, so a page script could notice it:
+  it is for tests a person watches, never for real runs;
+- without a screen the plugin answers `setup_required` and the test stops with that message;
+- Run again on a finished watched test is watched again.
+
+The plugin must **not** run under `--plugin-sandbox enforce` for the recorder, `login` or watched runs (the window cannot reach the
+screen once a sandbox is declared). The app does not start plugins that way.
+
 ## Not here yet
 
-- "Try it" runs the saved agent like any agent, headless. Showing each step on a visible window (`highlight`) and a pause that
-  the plugin itself honours need a change in the plugin.
 - Redoing one failed step by recording again from that point.
+- A live "mark as sensitive" in the plugin (the app uses `sensitive_steps` when the recording stops).
 
 ## Checking it by hand
 
 `cargo test --lib browser_recorder_real` runs against a checkout of the plugin when `BROWSER_AUTOMATION_PLUGIN_DIR` is set (the
 recorded workflow of the plugin's own test compiles with the real node descriptors and saves). The ignored test
 `a_real_window_is_recorded_and_saved` drives a real Chromium window on a virtual display; its comment says what it needs.
+
+The ignored test `a_real_watched_run_shows_a_window_and_a_normal_run_does_not` runs a saved agent watched and normal against the real
+plugin and a fixture page on 127.0.0.1 (`xvfb-run -a cargo test --lib a_real_watched_run -- --ignored`, with
+`BROWSER_AUTOMATION_PLUGIN_DIR` pointing at a plugin checkout that had `npm ci`); the plugin's action log shows `headed` and `highlight` on
+the watched run only.

@@ -186,6 +186,7 @@ async fn run(plan: &Plan, setup: &Setup<'_>) -> Execution {
     let plugin_env = RunPluginEnv {
         project: Default::default(),
         defaults: crate::plugins::run_env::folder_defaults(&plugins, &root, &output),
+        ..Default::default()
     };
     let scope =
         RunScope { agent_id: None, trusted_hosts: setup.trusted_hosts, files: None, plugin_env: Some(&plugin_env) };
