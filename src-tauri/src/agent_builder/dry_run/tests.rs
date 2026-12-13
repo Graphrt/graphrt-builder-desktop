@@ -686,3 +686,13 @@ async fn a_missing_plugin_is_installed_and_the_trial_then_runs() {
     assert_eq!(records[0].installed, vec!["duckdb".to_owned()]);
     assert_eq!(records[1].status, "found a problem");
 }
+
+#[test]
+fn the_masking_plugin_is_one_the_app_installs_by_itself() {
+    // Item 378's rerun 6, uc02: a chatbot that masks personal data answered nothing, because no one installed it.
+    assert!(trial_config().installable.iter().any(|name| name == "pii-mask"));
+    assert!(crate::agent_builder::brief_check::config::config()
+        .installable_plugins
+        .iter()
+        .any(|name| name == "pii-mask"));
+}

@@ -1,0 +1,127 @@
+version: "1"
+name: pembuat-notulen-rapat
+description: >-
+  Mengubah transkrip rapat menjadi notulen rapi dan daftar tugas dengan format
+  sesuai contoh tim.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: berkas_transkrip
+      type: file
+      required: true
+      label: Berkas transkrip rapat (.txt)
+    - variable: contoh_notulen
+      type: file
+      required: false
+      label: Berkas contoh notulen lama (.md atau .txt)
+    - variable: email_peserta
+      type: text-input
+      required: true
+      label: Email peserta rapat (pisahkan dengan koma)
+  - id: susun_notulen
+    type: agent
+    title: Susun notulen dan daftar tugas
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    tools:
+    - files/*
+    - documents/*
+    instruction: |
+      Anda adalah asisten pencatat rapat profesional untuk tim produk.
+      Gunakan tools files/* untuk membaca file transkrip di uploads/{{#start.berkas_transkrip#}}.
+      Jika ada file contoh di uploads/{{#start.contoh_notulen#}}, baca juga untuk mengikuti gaya penulisan dan format strukturnya.
+
+      Aturan penulisan notulen dan tugas:
+      1. Tulis seluruh isi notulen dalam bahasa Indonesia.
+      2. Jangan sertakan nomor telepon atau email pribadi yang disebut di dalam rapat ke dalam notulen.
+      3. Struktur notulen harus memuat bagian dengan judul berikut:
+         - Peserta
+         - Keputusan
+         - Tugas (dalam bentuk daftar atau ringkasan)
+         - Belum diputuskan (hal yang dibahas tapi belum diputuskan)
+      4. Ketentuan khusus tenggat dan keputusan:
+         - Tenggat harus berupa tanggal pasti (hitung dari tanggal rapat, misalnya YYYY-MM-DD), bukan waktu relatif seperti 'Jumat depan'.
+         - Jika tenggat tidak disebutkan secara pasti, tulis 'belum ditentukan' dan jangan menebak-nebak.
+         - Jika ada hal yang cuma usulan dan belum disepakati, jangan dimasukkan ke bagian Keputusan.
+         - Angka seperti anggaran dan persen harus ditulis persis seperti yang diucapkan di dalam rapat.
+         - Beri tanda 'final' pada keputusan jika pemimpin rapat menyebutnya final.
+      5. Gunakan hanya fakta yang ada di transkrip rapat. Jangan mengarang keputusan, nama, atau tenggat.
+      6. Simpan hasil notulen ke file Markdown di folder reports/ dengan nama reports/notulen-rapat.md menggunakan create_docx atau write file tool.
+      7. Buat juga daftar tugas dalam bentuk file Excel (.xlsx) di folder reports/ dengan nama reports/daftar-tugas.xlsx menggunakan create_xlsx, yang berisi kolom: Tugas, Penanggung jawab, dan Tenggat.
+      8. Berikan jawaban teks ringkas yang merangkum hasil rapat beserta konfirmasi bahwa kedua file telah dibuat.
+    query: >-
+      Tolong baca transkrip rapat di uploads/{{#start.berkas_transkrip#}} (dan contoh
+      notulen di uploads/{{#start.contoh_notulen#}} jika ada). Abaikan dan jangan
+      masukkan nomor telepon atau email pribadi ke dalam notulen. Buat notulen lengkap
+      dengan bagian Peserta, Keputusan, Tugas, dan Belum diputuskan, ikuti aturan penulisan
+      angka dan tanda 'final' pada keputusan, serta simpan notulen ke
+      reports/notulen-rapat.md dan daftar tugas ke Excel reports/daftar-tugas.xlsx.
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - susun_notulen
+      - text
+    - variable: files
+      value_selector:
+      - susun_notulen
+      - files
+  - id: tinjau_email
+    type: human-input
+    title: Tinjau notulen dan daftar tugas sebelum dikirim
+    prompt: "Berikut adalah hasil ringkasan rapat. File notulen (reports/notulen-rapat.md) dan daftar tugas (reports/daftar-tugas.xlsx) siap dikirim ke: {{#start.email_peserta#}}. Silakan setujui untuk mengirim email."
+    form:
+      fields:
+      - name: subjek
+        label: Subjek Email
+        type: text-input
+        required: false
+        default: Notulen dan Daftar Tugas Rapat
+      - name: pesan
+        label: Pesan Pengantar
+        type: paragraph
+        required: false
+        default: |-
+          Halo,
+
+          Berikut terlampir notulen rapat dan daftar tugas untuk ditinjau bersama.
+
+          Salam,
+          Tim
+    actions:
+    - id: kirim
+      title: Kirim Email
+      outcome: approve
+    - id: lewati
+      title: Lewati / Jangan Kirim
+      outcome: reject
+  - id: kirim_email
+    type: email.send_email
+    title: Kirim email ke peserta
+    to: "{{#start.email_peserta#}}"
+    subject: "{{#tinjau_email.subjek#}}"
+    text: "{{#tinjau_email.pesan#}}"
+  - id: catat_status
+    type: template-transform
+    title: Catat status pengiriman
+    template: terkirim
+    variables: []
+  edges:
+  - source: start
+    target: susun_notulen
+  - source: susun_notulen
+    target: tinjau_email
+  - source: tinjau_email
+    target: kirim_email
+    handle: kirim
+  - source: kirim_email
+    target: catat_status
+  - source: catat_status
+    target: end
+  - source: tinjau_email
+    target: end
+    handle: lewati

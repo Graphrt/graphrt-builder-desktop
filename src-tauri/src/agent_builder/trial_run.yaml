@@ -15,6 +15,6 @@ run_plugin_prefixes: [excel-csv, duckdb, pptx-template, text-compare, ui-render]
 # When a plugin the trial needs is not installed, install it (from the official catalog, with the permissions it
 # declares) if it is one of these, then try again; otherwise the trial is skipped with a sentence for the person.
 install_plugins: true
-installable: [duckdb, excel-csv, pptx-template, text-compare]
+installable: [duckdb, excel-csv, pptx-template, text-compare, pii-mask]
 # Longest the installs may take, in seconds.
 install_seconds: 90

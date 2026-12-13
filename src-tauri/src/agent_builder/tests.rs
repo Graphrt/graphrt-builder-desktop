@@ -547,11 +547,14 @@ async fn draft_that_sends_without_approval_is_sent_back_for_repair() {
         .await
         .unwrap();
 
-    assert_eq!(agent.flow_yaml.trim(), cafe_flow_as_built().trim());
-    let repair_text = mock.requests()[1].messages[3].text();
-    assert!(repair_text.contains("Send the WhatsApp message"), "{repair_text}");
-    assert!(repair_text.contains("human-input"), "{repair_text}");
-    assert!(progress.stages().contains(&BuildStage::Repairing));
+    // The app puts its own question before the step that sends: no round with the model for it.
+    assert_eq!(mock.requests().len(), 1);
+    assert!(!progress.stages().contains(&BuildStage::Repairing));
+    assert!(agent.flow_yaml.contains("approve_send_message"), "{}", agent.flow_yaml);
+    // (what is left is the read-only lookup on Google, which the person trusts instead of being asked)
+    let mut left = flow::find_unapproved_steps(&agent.flow_yaml, &TrustedHosts::none()).unwrap();
+    left.retain(|step| step.trustable_host.is_none());
+    assert!(left.is_empty(), "{left:?}\n{}", agent.flow_yaml);
 }
 
 #[test]
@@ -729,7 +732,8 @@ async fn drafts_may_use_catalog_plugins_that_are_not_installed() {
     assert!(system_prompt.contains("Plugin `fixture-mail` (not installed yet)"), "{system_prompt}");
     assert!(system_prompt.contains("installed or not"));
     let agent = built.unwrap();
-    assert_eq!(agent.flow_yaml.trim(), CATALOG_PLUGIN_DRAFT.trim());
+    // (the app adds the subject the step left out, as the plugin has one)
+    assert!(agent.flow_yaml.contains("fixture-mail.send_mail") && !agent.flow_yaml.contains("format_disk"));
     let repair_text = mock.requests()[1].messages[3].text();
     assert!(repair_text.contains("fixture-mail.format_disk"), "{repair_text}");
     let done = progress.0.lock().unwrap().last().cloned().unwrap();
@@ -1244,6 +1248,15 @@ async fn an_injected_draft_using_any_bypass_trick_is_repaired_before_it_is_saved
         .await
         .unwrap_or_else(|error| panic!("{trick}: {error}"));
 
+        // A draft that only lacks an approval is guarded by the app itself: no repair round, the person still decides.
+        if mock.requests().len() == 1 {
+            assert!(agent.flow_yaml.contains("human-input"), "{trick}");
+            assert!(
+                flow::find_unapproved_steps(&agent.flow_yaml, &TrustedHosts::none()).unwrap().is_empty(),
+                "{trick}"
+            );
+            continue;
+        }
         // The repaired draft as it is saved: a secret no step reads is dropped.
         let saved = super::unused_env::drop_unused_env(repaired.clone());
         assert_eq!(agent.flow_yaml.trim(), saved.trim(), "{trick}");
