@@ -35,7 +35,7 @@ Sumber: kajian `builder-run-fail-rca` (bagian 5): 7 dari 10 agent hasil builder 
 - Chatbot dengan `pii-mask` dan pencarian pengetahuan sungguhan (uc02): hanya tes engine untuk pemeriksaan teks pelanggan dan penghitungan guard pada dokumen tersimpan.
 - Penanda "belum siap" pada build sungguhan, dan tampilannya di Beranda (tidak dibuka di aplikasi).
 - uc07 sampai selesai: sebab kedua ada di router (di bawah).
-- Server tiruan GitHub dan Slack (PR 4): server, modul pengalih dan salinan plugin diuji unit, tetapi run plugin sungguhan di atasnya berhenti di `No credential: set the GITHUB_TOKEN` (token untuk plugin yang di-link dari folder tidak sampai ke prosesnya). Saklar `GRAPHRT_MOCK_SERVICES=1` mati secara bawaan; uc05 dan uc10 (Slack) masih butuh token sungguhan sampai ini selesai.
+- Server tiruan GitHub dan Slack (#532): terbukti ujung ke ujung dengan plugin `github` dan `slack` sungguhan dari katalog (tes `--ignored`, `GRAPHRT_MOCK_SERVICES=1`); sebab sebelumnya: plugin yang di-link dari folder belum dipercaya, dan token hanya diberikan ke plugin tepercaya. Harness kini mempercayainya seperti klik pemilik; aturan produk tidak diubah. Mati secara bawaan.
 
 ## Perlu dikerjakan di repo lain
 

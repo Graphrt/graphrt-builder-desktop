@@ -355,7 +355,12 @@ fn add_local_native_bindings(plugin: &str) {
     copy_dir(&bindings, &target);
 }
 
-async fn install_needed(plugins: &PluginService, names: &[String], data: &Path, out: &Path) -> Result<(), String> {
+pub(super) async fn install_needed(
+    plugins: &PluginService,
+    names: &[String],
+    data: &Path,
+    out: &Path,
+) -> Result<(), String> {
     let catalog = plugins.catalog(false).await.map_err(|error| format!("catalog: {error}"))?;
     for name in names {
         let entry = catalog

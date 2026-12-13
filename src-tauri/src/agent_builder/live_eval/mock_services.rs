@@ -5,9 +5,8 @@
 //! now serves the few routes these agents call on a port of this computer, gives the plugins a made-up token, and points the
 //! installed plugin at the server: the plugin's entry file imports a small module that sends the requests of
 //! `https://api.github.com` and `https://slack.com/api` to it. Nothing is sent to GitHub or Slack, and no real token is used.
-//! NOT PROVEN end to end: the stand-in, the redirect module and the plugin copy are tested; a run of the real `github` and
-//! `slack` plugins on it stopped at `No credential: set the GITHUB_TOKEN` (the token set for a plugin linked from a folder did
-//! not reach its process), so `GRAPHRT_MOCK_SERVICES=1` is off by default and a paid round must not rely on it yet.
+//! The token reaches a plugin only when it is trusted (`plugins::host::prepare_for_host`); a plugin linked from a folder is not
+//! until someone trusts it, so `prepare` does what the person's click does. Off by default (`GRAPHRT_MOCK_SERVICES=1`).
 //! The plugin code is the catalog's, apart from that one import, added to a copy the harness links from its own folder.
 
 use std::path::Path;
@@ -223,7 +222,15 @@ pub(super) async fn prepare(
     // The catalog copy goes (a plugin of one name is installed once); the changed copy takes its place.
     plugins.remove(name).await.map_err(|error| format!("could not take the installed {name} out: {error}"))?;
     plugins.link_project_plugin(&copy).await.map_err(|error| format!("could not link the copy of {name}: {error}"))?;
-    plugins.set_config(name, setting, token).await.map(|_| ()).map_err(|error| format!("{name} {setting}: {error}"))
+    plugins.set_config(name, setting, token).await.map_err(|error| format!("{name} {setting}: {error}"))?;
+    // A plugin gets its stored settings only when it is trusted, with the permissions its manifest asks for approved: the
+    // click of the person that the harness stands in for. The product's rule is not changed.
+    let permissions = plugins.installed(name).map_err(|error| format!("{name}: {error}"))?.permissions;
+    plugins
+        .set_trusted(name, true, Some(&permissions))
+        .await
+        .map(|_| ())
+        .map_err(|error| format!("could not trust {name}: {error}"))
 }
 
 /// The made-up token of the plugin `name`, with the name of the setting it goes in.
@@ -285,4 +292,58 @@ mod tests {
         assert_eq!(mock_token("email"), None);
         assert!(MOCK_TOKENS.iter().all(|(_, _, token)| token.contains("mock")));
     }
+}
+
+/// The `github` and `slack` plugins of the catalog, run for real on the stand-in with the made-up token: installed in a folder
+/// of the harness, pointed at the stand-in, trusted, and the steps of their own examples run. Needs the network to the plugin
+/// catalog and node; no model.
+/// `GRAPHRT_MOCK_SERVICES=1 cargo test --lib agent_builder::live_eval::mock_services -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the network to the plugin catalog and node; no model"]
+async fn the_github_and_slack_plugins_run_on_the_standin_with_a_made_up_token() {
+    use crate::credentials::CredentialStore;
+    use crate::engine::RunManager;
+    use crate::storage::models::{AgentKind, NewAgent};
+    std::env::set_var("GRAPHRT_MOCK_SERVICES", "1");
+    let credentials = Arc::new(CredentialStore::in_memory());
+    let app_data = tempfile::tempdir().unwrap();
+    let _ = super::report::APP_DATA.set(app_data.path().to_path_buf());
+    let plugins = super::report::plugin_service(app_data.path(), credentials.clone()).await;
+    let db = Arc::new(crate::storage::Database::open_in_memory().unwrap());
+    let flow = r#"version: "1"
+name: standin
+graph:
+  nodes:
+    - { id: start, type: start }
+    - { id: repo, type: github.get_repo, owner: acme, repo: web }
+    - { id: issues, type: github.list_issues, owner: acme, repo: web, limit: 5 }
+    - { id: whoami, type: slack.auth_test }
+    - { id: channels, type: slack.list_conversations, limit: 5 }
+    - { id: answer, type: answer, answer: "{{#repo.data.full_name#}} {{#whoami.data.user#}}" }
+  edges:
+    - { source: start, target: repo }
+    - { source: repo, target: issues }
+    - { source: issues, target: whoami }
+    - { source: whoami, target: channels }
+    - { source: channels, target: answer }
+"#;
+    let agent = db
+        .create_agent(NewAgent {
+            name: "standin".into(),
+            kind: AgentKind::Task,
+            description: "t".into(),
+            flow_yaml: flow.into(),
+        })
+        .unwrap();
+    let runs = RunManager::new(db.clone(), credentials.clone(), Arc::new(super::QuietSink));
+    let (out, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    super::report::install_needed(&plugins, &["github".to_owned(), "slack".to_owned()], data.path(), out.path())
+        .await
+        .unwrap();
+    let (_, outcome) =
+        super::report::run_report(&db, &runs, &plugins, &agent, json!({}), data.path(), out.path()).await.unwrap();
+    assert_eq!(outcome.status, "succeeded", "{:?}", outcome.error);
+    let seen = services().await.unwrap().requests.lock().unwrap().clone();
+    assert!(seen.iter().any(|(_, path)| path.starts_with("/github/repos/acme/web")), "{seen:?}");
+    assert!(seen.iter().any(|(_, path)| path.starts_with("/slack/api/auth.test")), "{seen:?}");
 }
