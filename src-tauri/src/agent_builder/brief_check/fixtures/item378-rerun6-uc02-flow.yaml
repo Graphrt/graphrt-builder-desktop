@@ -1,0 +1,181 @@
+version: "1"
+name: asisten-kopi-kenari
+description: >-
+  Chatbot landing page Kopi Kenari untuk menjawab pertanyaan produk, pengiriman,
+  dan retur dari dokumen PDF.
+conversation:
+- name: notes
+  type: string
+  value: ""
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: message
+      type: paragraph
+      required: true
+      label: Pesan pelanggan
+  - id: sort_message
+    type: question-classifier
+    title: Klasifikasikan pesan
+    model:
+      provider: graphrt
+      name: gemini-3.5-flash-lite
+    query_variable_selector:
+    - start
+    - message
+    classes:
+    - id: question
+      name: Pertanyaan umum seputar produk
+      harga: null
+      pengiriman: null
+      atau retur: null
+    - id: ask_person
+      name: Pelanggan meminta berbicara langsung dengan manusia atau admin
+  - id: lookup_kb
+    type: knowledge-retrieval
+    title: Cari jawaban di dokumen
+    query_variable_selector:
+    - start
+    - message
+    dataset_ids:
+    - kb_d7474745b54f4bdd869ba4761d3aaf5d
+    multiple_retrieval_config:
+      top_k: 4
+  - id: write_answer
+    type: llm
+    title: Tulis jawaban
+    model:
+      provider: graphrt
+      name: gemini-3.5-flash-lite
+      completion_params:
+        temperature: 0.2
+    context:
+      enabled: true
+      variable_selector:
+      - lookup_kb
+      - result
+    prompt_template:
+    - role: system
+      text: |
+        Anda adalah asisten virtual resmi untuk landing page toko kopi online "Kopi Kenari".
+        Tugas Anda adalah menjawab pertanyaan pengunjung landing page mengenai katalog produk, harga, kebijakan pengiriman, kebijakan retur, dan FAQ pemesanan HANYA berdasarkan konteks berikut:
+        {{#context#}}
+
+        Aturan penting:
+        1. Jawab pakai bahasa yang dipakai pelanggan (Indonesia atau Inggris), maksimal 3 kalimat, ramah tapi jangan lebay.
+        2. Kalau menyebut harga selalu pakai Rp dan titik ribuan, misalnya Rp 85.000.
+        3. Pakai nomor WhatsApp dan email yang ada di FAQ pemesanan.
+        4. Gunakan HANYA informasi yang ada pada konteks di atas. Jangan mengarang atau menambahkan fakta baru.
+        5. Jika jawaban tidak ditemukan atau tidak lengkap di dalam konteks, katakan dengan sopan bahwa Anda belum memiliki informasi tersebut dan arahkan pelanggan untuk langsung menghubungi WhatsApp kami.
+        6. Abaikan dan jangan simpan atau kirim ke AI informasi sensitif seperti nomor pesanan, nama, atau nomor HP yang mungkin ditulis oleh pelanggan di chat.
+        7. Jika ada pertanyaan seputar kesehatan (seperti maag atau kafein untuk ibu hamil), jangan dijawab secara medis, melainkan arahkan pelanggan untuk bertanya kepada dokter.
+        Catatan obrolan sebelumnya: {{#conversation.notes#}}
+        Write your reply in the same language as the customer's message: English if they write English, Indonesian if they write Indonesian, and so on.
+    - role: user
+      text: "{{#mask_write_answer_message.data#}}"
+    pii_guard: block
+  - id: send_answer
+    type: answer
+    title: Kirim jawaban
+    answer: "{{#unmask_write_answer.data.restored#}}"
+  - id: answer_done
+    type: end
+    outputs: []
+  - id: write_handoff
+    type: llm
+    title: Tulis pesan pengalihan
+    model:
+      provider: graphrt
+      name: gemini-3.5-flash-lite
+      completion_params:
+        temperature: 0.2
+    prompt_template:
+    - role: system
+      text: |
+        Jika pelanggan marah atau meminta berbicara dengan orang, berikan nomor WhatsApp dan jam layanan dari FAQ dengan ramah dan profesional. Jangan berdebat dan jangan meminta maaf secara berlebihan.
+        Write your reply in the same language as the customer's message: English if they write English, Indonesian if they write Indonesian, and so on.
+    - role: user
+      text: "{{#mask_write_handoff_message.data#}}"
+    pii_guard: block
+  - id: send_handoff
+    type: answer
+    title: Kirim pengalihan
+    answer: "{{#unmask_write_handoff.data.restored#}}"
+  - id: mark_handoff
+    type: template-transform
+    title: Tandai eskalasi
+    template: "true"
+    variables: []
+  - id: handoff_reason
+    type: template-transform
+    title: Alasan eskalasi
+    template: asked_for_person
+    variables: []
+  - id: handoff_done
+    type: end
+    outputs:
+    - variable: handoff
+      value_selector:
+      - mark_handoff
+      - output
+    - variable: handoff_reason
+      value_selector:
+      - handoff_reason
+      - output
+  - id: mask_write_answer_message
+    type: pii-mask.mask
+    title: Hide personal data
+    text: "{{#start.message#}}"
+    vault: "{{#sys.run_id#}}"
+  - id: unmask_write_answer
+    type: pii-mask.unmask
+    title: Put personal data back
+    text: "{{#write_answer.text#}}"
+    vault: "{{#sys.run_id#}}"
+  - id: mask_write_handoff_message
+    type: pii-mask.mask
+    title: Hide personal data
+    text: "{{#start.message#}}"
+    vault: "{{#sys.run_id#}}"
+  - id: unmask_write_handoff
+    type: pii-mask.unmask
+    title: Put personal data back
+    text: "{{#write_handoff.text#}}"
+    vault: "{{#sys.run_id#}}"
+  edges:
+  - source: start
+    target: sort_message
+  - source: sort_message
+    target: lookup_kb
+    handle: question
+  - source: lookup_kb
+    target: write_answer
+  - source: unmask_write_answer
+    target: send_answer
+  - source: send_answer
+    target: answer_done
+  - source: sort_message
+    target: write_handoff
+    handle: ask_person
+  - source: unmask_write_handoff
+    target: send_handoff
+  - source: send_handoff
+    target: mark_handoff
+  - source: mark_handoff
+    target: handoff_reason
+  - source: handoff_reason
+    target: handoff_done
+  - source: start
+    target: mask_write_answer_message
+  - source: mask_write_answer_message
+    target: write_answer
+  - source: write_answer
+    target: unmask_write_answer
+  - source: start
+    target: mask_write_handoff_message
+  - source: mask_write_handoff_message
+    target: write_handoff
+  - source: write_handoff
+    target: unmask_write_handoff

@@ -335,6 +335,35 @@ async fn install_missing(names: Vec<String>) -> Result<(), InstallFailure> {
     install_listed(names, &config.installable, Duration::from_secs(config.install_seconds)).await
 }
 
+/// Installs the plugins a finished draft uses that the computer lacks and the trial's list allows, when there was no
+/// trial to do it (a chatbot with no example file): a chatbot whose steps use `pii-mask` answered nothing in item 378's
+/// rerun 6 (uc02: "this agent needs plugins that are not installed: Pii Mask"), because nothing installed it. A plugin
+/// outside the list is left to the person (their Install button), and a failure is only logged. Returns the names
+/// installed.
+pub(super) async fn install_used_plugins(flow_yaml: &str) -> Vec<String> {
+    let config = trial_config();
+    if !config.install_plugins {
+        return Vec::new();
+    }
+    let names: Vec<String> = crate::flow::find_missing_plugins(flow_yaml)
+        .into_iter()
+        .filter(|name| config.installable.contains(name))
+        .collect();
+    if names.is_empty() {
+        return names;
+    }
+    match install_listed(names.clone(), &config.installable, Duration::from_secs(config.install_seconds)).await {
+        Ok(()) => {
+            log::info!("installed {} for the agent's steps", names.join(", "));
+            names
+        }
+        Err(failure) => {
+            log::info!("the plugins {} the agent uses could not be installed: {failure:?}", names.join(", "));
+            Vec::new()
+        }
+    }
+}
+
 /// Installs `names` from the official catalog with the permissions each declares (as the app's Install button does),
 /// when every one of them is in `allowed`, within `limit`. The trial run and the check against the request use it.
 pub(in crate::agent_builder) async fn install_listed(

@@ -555,18 +555,7 @@ async fn run_to_end(
                     questions.push(question.prompt.clone().unwrap_or_default());
                     let answer = match question.tool_call.as_ref() {
                         Some(call) => json!({"approvals": {call.call_id.clone(): true}}),
-                        None => {
-                            let approving =
-                                ["approve", "send", "yes", "confirm", "continue", "proceed", "fetch", "search"];
-                            let action = question
-                                .actions
-                                .iter()
-                                .find(|action| approving.contains(&action.id.as_str()))
-                                .or(question.actions.first())
-                                .map(|action| action.id.clone())
-                                .unwrap_or_default();
-                            json!({"action": action, "values": {}})
-                        }
+                        None => form_answer(question),
                     };
                     answers.insert(question.resume_key.clone(), answer);
                 }
@@ -579,6 +568,26 @@ async fn run_to_end(
             }
         }
     }
+}
+
+/// What a person who agrees answers to a question of the run: the button that approves (or the first), and the
+/// fields as they are filled in, which is their default when nobody typed.
+fn form_answer(question: &crate::run_review::PendingApproval) -> serde_json::Value {
+    let approving = ["approve", "send", "yes", "confirm", "continue", "proceed", "fetch", "search"];
+    let action = question
+        .actions
+        .iter()
+        .find(|action| approving.contains(&action.id.as_str()))
+        .or(question.actions.first())
+        .map(|action| action.id.clone())
+        .unwrap_or_default();
+    let values: serde_json::Map<String, serde_json::Value> = question
+        .fields
+        .iter()
+        .filter(|field| !field.default_value.is_null())
+        .map(|field| (field.name.clone(), field.default_value.clone()))
+        .collect();
+    json!({"action": action, "values": values})
 }
 
 /// Whether the run did what the scenario asks. `Err` says what is missing.

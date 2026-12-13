@@ -63,7 +63,7 @@ max_items: 10
 # catalog, with the permissions each declares, as the trial run of a draft does). Round 32: right after a build the
 # person had not installed the deck's plugins yet, and the check could not run the agent. A step of any other plugin
 # the computer lacks is shown as what it would do, and the rest of the agent runs.
-installable_plugins: [duckdb, excel-csv, pptx-template, text-compare]
+installable_plugins: [duckdb, excel-csv, pptx-template, text-compare, pii-mask]
 # Longest the installs may take, in seconds.
 install_seconds: 90
 # Most changes the builder is asked for after a failed check.

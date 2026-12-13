@@ -32,6 +32,7 @@
 
 mod answered_questions;
 mod app_texts;
+mod approval_mend;
 mod approval_order;
 pub mod ask_first;
 #[cfg(test)]
@@ -78,6 +79,7 @@ mod draft_history;
 mod drafts;
 mod dry_run;
 pub mod edit_lock;
+mod email_subject;
 mod empty_reply;
 mod end_outputs;
 mod entity_grain;
@@ -172,6 +174,8 @@ mod rerun4_tests;
 #[cfg(test)]
 mod rerun5_tests;
 #[cfg(test)]
+mod rerun6_tests;
+#[cfg(test)]
 mod revision_trial_tests;
 #[cfg(test)]
 mod round14_questions_tests;
@@ -195,6 +199,7 @@ mod selector_parts;
 mod served_log;
 pub(crate) mod settings_table;
 mod sql_addresses;
+mod transient_errors;
 /// The log line of a call, for the tests of the credit module.
 #[cfg(test)]
 pub(crate) use served_log::line as served_log_line;
@@ -2033,6 +2038,10 @@ async fn draft_keeping_last(
             }
             None => flow_yaml,
         };
+        // An email step with no subject (or one read from an approval field with no default) gets the agent's name.
+        let flow_yaml = email_subject::add_missing_subjects(flow_yaml);
+        // A step that sends with no approval before it gets the app's own question (no repair round for it).
+        let flow_yaml = approval_mend::add_missing_approvals(flow_yaml, trusted_hosts, language);
         let explanation = with_trust_proposals(live::opening_text(&reply), &lookup_hosts);
         let proposed_hosts = extract::proposed_trusted_hosts(&explanation);
         let trust = DraftTrust { trusted_hosts, proposed_hosts: &proposed_hosts, agents, columns, files, request: job };
@@ -2159,6 +2168,12 @@ async fn draft_keeping_last(
                 }
                 dry_run::Outcome::Passed => Ok(summary),
             },
+            (Ok(summary), None) => {
+                // No example file, so no trial run to install what the steps use: the plugins the app may install
+                // by itself are installed now (a chatbot that masks personal data needs `pii-mask` to answer).
+                dry_run::install_used_plugins(&flow_yaml).await;
+                Ok(summary)
+            }
             (other, _) => other,
         };
         let explanation = match trial_note {
@@ -2823,13 +2838,16 @@ async fn ask_model_for(
     };
     let mut retried = false;
     let mut confirmations = 0;
+    // The tries again of an error that passes (a busy provider), and whether the stage's own model is left.
+    let mut transient_retries = 0;
+    let mut without_named_model = false;
     // What the model wrote so far when its reply stopped at the output limit, and the conversation that asks for the rest.
     let mut written = String::new();
     let mut conversation = messages.to_vec();
     let mut continuations = 0;
     loop {
         // The build's mode may name a model for this stage (`build_modes.yaml`); a named model gets no pinned tier.
-        let named = build_modes::named_model(stage, &builder.choice);
+        let named = build_modes::named_model(stage, &builder.choice).filter(|_| !without_named_model);
         let model_name = named.clone().unwrap_or_else(|| builder.choice.name.clone());
         let request = ChatRequest::new(model_name, conversation.clone()).with_max_tokens(if continuations == 0 {
             reply_limits::limit(&builder.choice)
@@ -2906,6 +2924,19 @@ async fn ask_model_for(
                 retried = true;
             }
             Err(error) => {
+                // A busy provider or a cut-off answer passes: the call is made again after a wait, the last time
+                // without the stage's own model, so the router can answer with another one.
+                if let Some(retry) = transient_errors::retry_for(&error, transient_retries) {
+                    log::info!(
+                        "the model call failed ({error}); trying again in {:?}{}",
+                        retry.wait,
+                        if retry.without_named_model { " without the stage's own model" } else { "" }
+                    );
+                    transient_retries += 1;
+                    without_named_model |= retry.without_named_model;
+                    tokio::time::sleep(retry.wait).await;
+                    continue;
+                }
                 // Graphrt Credit asks to confirm an expensive step: the build waits for the dialog and sends the
                 // same request again with the person's yes, instead of failing after the calls it paid.
                 if confirmations < credit_wait::MAX_PER_CALL {
