@@ -1,0 +1,288 @@
+//! A local stand-in for GitHub and Slack, and a fake credential, for the rounds of the harness.
+//!
+//! Item 378's rerun 8 (uc05): the rig had no `GITHUB_TOKEN`, so the saved agent stopped at its first step in four rounds out
+//! of four, and everything after that step was never tried (`SLACK_BOT_TOKEN` did the same to uc10 in rerun 7). The harness
+//! now serves the few routes these agents call on a port of this computer, gives the plugins a made-up token, and points the
+//! installed plugin at the server: the plugin's entry file imports a small module that sends the requests of
+//! `https://api.github.com` and `https://slack.com/api` to it. Nothing is sent to GitHub or Slack, and no real token is used.
+//! NOT PROVEN end to end: the stand-in, the redirect module and the plugin copy are tested; a run of the real `github` and
+//! `slack` plugins on it stopped at `No credential: set the GITHUB_TOKEN` (the token set for a plugin linked from a folder did
+//! not reach its process), so `GRAPHRT_MOCK_SERVICES=1` is off by default and a paid round must not rely on it yet.
+//! The plugin code is the catalog's, apart from that one import, added to a copy the harness links from its own folder.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value as Json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+/// The token a plugin is given: it is accepted by the stand-in and by nothing else.
+pub(super) const MOCK_TOKENS: &[(&str, &str, &str)] = &[
+    ("github", "GITHUB_TOKEN", "ghp_mock0000000000000000000000000000000000"),
+    ("slack", "SLACK_BOT_TOKEN", "xoxb-mock-0000000000-0000000000-mockmockmockmock"),
+];
+
+/// The file the redirect is in, next to the plugin's entry file.
+const REDIRECT_FILE: &str = "graphrt-mock-redirect.mjs";
+/// The line that makes the plugin's entry file load it first.
+const IMPORT_LINE: &str = "import \"./graphrt-mock-redirect.mjs\";";
+
+/// The stand-in server: its port and the requests it answered.
+pub(super) struct MockServices {
+    pub port: u16,
+    pub requests: Arc<Mutex<Vec<(String, String)>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for MockServices {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn issue(number: u64, title: &str) -> Json {
+    json!({
+        "number": number, "title": title, "state": "open", "html_url": format!("https://example.test/issues/{number}"),
+        "user": { "login": "mock-reporter" }, "labels": [ { "name": "bug" } ], "comments": 2,
+        "created_at": "2026-12-05T10:00:00Z", "updated_at": "2026-12-08T09:30:00Z", "body": "A made-up issue for the harness."
+    })
+}
+
+/// What the stand-in answers to `method path`: the status and the JSON body. A route it does not know gets an empty answer
+/// that the plugin accepts (`{}` for GitHub, `{"ok": true}` for Slack), never an error: the harness measures the agent.
+pub(super) fn answer(method: &str, path: &str) -> (u16, Json) {
+    let path = path.split('?').next().unwrap_or(path);
+    if let Some(rest) = path.strip_prefix("/github") {
+        let parts: Vec<&str> = rest.trim_matches('/').split('/').filter(|part| !part.is_empty()).collect();
+        return match (method, parts.as_slice()) {
+            ("GET", ["user"]) => (200, json!({ "login": "mock-user", "id": 1 })),
+            ("GET", ["repos", owner, repo]) => (
+                200,
+                json!({ "full_name": format!("{owner}/{repo}"), "name": repo, "stargazers_count": 1, "default_branch": "main", "private": false }),
+            ),
+            ("GET", ["repos", _, _, "issues"]) => (
+                200,
+                json!([
+                    issue(1, "Login fails on Safari"),
+                    issue(2, "Export is slow for large files"),
+                    issue(3, "Typo on the pricing page")
+                ]),
+            ),
+            ("GET", ["repos", _, _, "pulls"]) => (200, json!([])),
+            ("GET", _) => (200, json!({})),
+            _ => (201, json!({ "id": 1, "number": 1, "html_url": "https://example.test/mock" })),
+        };
+    }
+    if let Some(rest) = path.strip_prefix("/slack/api/") {
+        return (
+            200,
+            match rest.trim_matches('/') {
+                "auth.test" => {
+                    json!({ "ok": true, "user": "mockbot", "team": "Mock Team", "user_id": "U0MOCK", "team_id": "T0MOCK", "url": "https://mock.slack.com/" })
+                }
+                "conversations.list" => json!({
+                    "ok": true,
+                    "channels": [ { "id": "C0MOCK", "name": "general", "is_channel": true }, { "id": "C1MOCK", "name": "test", "is_channel": true } ],
+                    "response_metadata": { "next_cursor": "" }
+                }),
+                "chat.postMessage" => {
+                    json!({ "ok": true, "channel": "C0MOCK", "ts": "1733000000.000100", "message": { "text": "ok" } })
+                }
+                _ => json!({ "ok": true }),
+            },
+        );
+    }
+    (404, json!({ "message": "not a route of the stand-in" }))
+}
+
+async fn serve(listener: TcpListener, requests: Arc<Mutex<Vec<(String, String)>>>) {
+    loop {
+        let Ok((mut stream, _)) = listener.accept().await else { return };
+        let requests = requests.clone();
+        tokio::spawn(async move {
+            let mut buffer = Vec::new();
+            let mut chunk = [0u8; 4096];
+            // Read until the head and the whole body (by `content-length`) are in.
+            let head_end = loop {
+                let Ok(read) = stream.read(&mut chunk).await else { return };
+                if read == 0 {
+                    return;
+                }
+                buffer.extend_from_slice(&chunk[..read]);
+                if let Some(at) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+                    break at + 4;
+                }
+            };
+            let head = String::from_utf8_lossy(&buffer[..head_end]).to_string();
+            let length: usize = head
+                .lines()
+                .find_map(|line| {
+                    line.to_lowercase().strip_prefix("content-length:").map(|value| value.trim().parse().unwrap_or(0))
+                })
+                .unwrap_or(0);
+            while buffer.len() < head_end + length {
+                let Ok(read) = stream.read(&mut chunk).await else { return };
+                if read == 0 {
+                    break;
+                }
+                buffer.extend_from_slice(&chunk[..read]);
+            }
+            let mut first = head.lines().next().unwrap_or_default().split_whitespace();
+            let (method, path) =
+                (first.next().unwrap_or_default().to_owned(), first.next().unwrap_or_default().to_owned());
+            if let Ok(mut seen) = requests.lock() {
+                seen.push((method.clone(), path.clone()));
+            }
+            let (status, body) = answer(&method, &path);
+            let body = body.to_string();
+            let reply = format!(
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes()).await;
+            let _ = stream.shutdown().await;
+        });
+    }
+}
+
+impl MockServices {
+    /// Serves on a free port of this computer.
+    pub(super) async fn start() -> std::io::Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let task = tokio::spawn(serve(listener, requests.clone()));
+        Ok(Self { port, requests, task })
+    }
+}
+
+/// The module that sends the requests of the two APIs to `port`: it wraps `fetch` and changes nothing else.
+pub(super) fn redirect_module(port: u16) -> String {
+    format!(
+        r#"// Written by the harness of the rounds: GitHub and Slack are answered on this computer.
+const routes = [
+  ["https://api.github.com", "http://127.0.0.1:{port}/github"],
+  ["https://slack.com/api", "http://127.0.0.1:{port}/slack/api"],
+];
+const realFetch = globalThis.fetch;
+globalThis.fetch = (input, init) => {{
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  for (const [from, to] of routes) {{
+    if (url.startsWith(from)) {{
+      const target = to + url.slice(from.length);
+      return realFetch(typeof input === "string" || input instanceof URL ? target : new Request(target, input), init);
+    }}
+  }}
+  return realFetch(input, init);
+}};
+"#
+    )
+}
+
+/// Points the plugin installed in `plugin_dir` at the stand-in on `port`: writes the redirect next to its entry file and makes
+/// the entry file import it first (once). The copy in the harness's own folder is changed, never the catalog's.
+pub(super) fn point_plugin_at_mock(plugin_dir: &Path, port: u16) -> std::io::Result<()> {
+    std::fs::write(plugin_dir.join(REDIRECT_FILE), redirect_module(port))?;
+    let entry = plugin_dir.join("plugin.mjs");
+    let text = std::fs::read_to_string(&entry)?;
+    if !text.contains(IMPORT_LINE) {
+        std::fs::write(&entry, format!("{IMPORT_LINE}\n{text}"))?;
+    }
+    Ok(())
+}
+
+/// Whether the harness answers GitHub and Slack itself (`GRAPHRT_MOCK_SERVICES=1`).
+pub(super) fn enabled() -> bool {
+    std::env::var("GRAPHRT_MOCK_SERVICES").as_deref() == Ok("1")
+}
+
+static SERVICES: tokio::sync::OnceCell<MockServices> = tokio::sync::OnceCell::const_new();
+
+/// The stand-in of this process, started on the first call.
+pub(super) async fn services() -> std::io::Result<&'static MockServices> {
+    SERVICES.get_or_try_init(MockServices::start).await
+}
+
+/// Gives the plugin `name`, installed below `app_data` by the harness, what it needs to talk to the stand-in: its code is
+/// pointed at it and it gets the made-up token. Nothing for a plugin that has no stand-in.
+pub(super) async fn prepare(
+    plugins: &crate::plugins::PluginService,
+    app_data: &Path,
+    name: &str,
+) -> Result<(), String> {
+    let Some((setting, token)) = mock_token(name) else { return Ok(()) };
+    let services = services().await.map_err(|error| format!("the stand-in for {name} did not start: {error}"))?;
+    // The installed copy is checked against the catalog's checksums, so it is left alone: a copy next to it is changed and
+    // linked as the plugin of a project (what a developer's own plugin is), in the harness's folder.
+    let copy = app_data.join("mock-plugins").join(name);
+    let _ = std::fs::remove_dir_all(&copy);
+    super::report::copy_dir(&app_data.join("plugins").join(name), &copy);
+    point_plugin_at_mock(&copy, services.port)
+        .map_err(|error| format!("could not point {name} at the stand-in: {error}"))?;
+    // The catalog copy goes (a plugin of one name is installed once); the changed copy takes its place.
+    plugins.remove(name).await.map_err(|error| format!("could not take the installed {name} out: {error}"))?;
+    plugins.link_project_plugin(&copy).await.map_err(|error| format!("could not link the copy of {name}: {error}"))?;
+    plugins.set_config(name, setting, token).await.map(|_| ()).map_err(|error| format!("{name} {setting}: {error}"))
+}
+
+/// The made-up token of the plugin `name`, with the name of the setting it goes in.
+pub(super) fn mock_token(name: &str) -> Option<(&'static str, &'static str)> {
+    MOCK_TOKENS.iter().find(|(plugin, _, _)| *plugin == name).map(|(_, setting, token)| (*setting, *token))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_standin_answers_the_routes_the_use_cases_call() {
+        assert_eq!(answer("GET", "/github/user").1["login"], "mock-user");
+        let issues = answer("GET", "/github/repos/acme/web/issues?state=open&per_page=5").1;
+        assert_eq!(issues.as_array().map(Vec::len), Some(3));
+        assert_eq!(answer("GET", "/github/repos/acme/web").1["full_name"], "acme/web");
+        assert_eq!(answer("POST", "/github/repos/acme/web/issues").0, 201);
+        assert_eq!(answer("POST", "/slack/api/auth.test").1["ok"], true);
+        assert_eq!(answer("POST", "/slack/api/chat.postMessage").1["channel"], "C0MOCK");
+        assert_eq!(answer("POST", "/slack/api/something.else").1, json!({ "ok": true }));
+        assert_eq!(answer("GET", "/elsewhere").0, 404);
+    }
+
+    #[tokio::test]
+    async fn the_server_answers_over_a_socket_and_remembers_what_was_asked() {
+        let services = MockServices::start().await.unwrap();
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", services.port)).await.unwrap();
+        stream
+            .write_all(b"POST /slack/api/auth.test HTTP/1.1\r\nhost: x\r\ncontent-length: 2\r\n\r\n{}")
+            .await
+            .unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).await.unwrap();
+        assert!(reply.starts_with("HTTP/1.1 200") && reply.contains("\"user\":\"mockbot\""), "{reply}");
+        assert_eq!(
+            services.requests.lock().unwrap().as_slice(),
+            [("POST".to_owned(), "/slack/api/auth.test".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_plugin_is_pointed_at_the_standin_once_and_keeps_its_own_code() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("plugin.mjs"), "startPlugin(pluginDefinition);\n").unwrap();
+        point_plugin_at_mock(folder.path(), 4321).unwrap();
+        point_plugin_at_mock(folder.path(), 4321).unwrap();
+        let entry = std::fs::read_to_string(folder.path().join("plugin.mjs")).unwrap();
+        assert_eq!(entry.matches(IMPORT_LINE).count(), 1, "{entry}");
+        assert!(entry.ends_with("startPlugin(pluginDefinition);\n"));
+        let module = std::fs::read_to_string(folder.path().join(REDIRECT_FILE)).unwrap();
+        assert!(module.contains("http://127.0.0.1:4321/github") && module.contains("http://127.0.0.1:4321/slack/api"));
+    }
+
+    #[test]
+    fn only_the_two_plugins_get_a_made_up_token() {
+        assert_eq!(mock_token("github").map(|(setting, _)| setting), Some("GITHUB_TOKEN"));
+        assert_eq!(mock_token("slack").map(|(setting, _)| setting), Some("SLACK_BOT_TOKEN"));
+        assert_eq!(mock_token("email"), None);
+        assert!(MOCK_TOKENS.iter().all(|(_, _, token)| token.contains("mock")));
+    }
+}

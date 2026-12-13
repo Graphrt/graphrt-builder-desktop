@@ -1,0 +1,106 @@
+//! Item 378's run-fail measure fixes (the harness of the rounds), measured on the saved agents of recorded rounds with no
+//! model: the inputs the harness gives a case, and the fields of an approval form it leaves empty. See `docs/rounds/run-fail/`.
+//!
+//! `GRAPHRT_RCA_ROUND=<round> cargo test --lib agent_builder::live_eval::rca_harness -- --ignored --nocapture`
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use super::report::{plugin_service, shellexpand_home, APP_DATA};
+use crate::credentials::CredentialStore;
+
+const CASES: &str = include_str!("../../../fixtures/use-cases/use-cases.json");
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the recorded round and the network to the plugin catalog; no model"]
+async fn rca_harness() {
+    let round = PathBuf::from(shellexpand_home(&std::env::var("GRAPHRT_RCA_ROUND").expect("GRAPHRT_RCA_ROUND")));
+    let credentials = Arc::new(CredentialStore::in_memory());
+    let app_data = tempfile::tempdir().unwrap();
+    let _ = APP_DATA.set(app_data.path().to_path_buf());
+    let _plugins = plugin_service(app_data.path(), credentials).await;
+    let cases: serde_json::Value = serde_json::from_str(CASES).expect("use-cases.json");
+    let (mut with_values, mut value_used_before, mut value_used_after) = (0, 0, 0);
+    let (mut required_before, mut required_after) = (0, 0);
+    let mut contradicted = 0;
+    for case in cases.as_array().expect("cases") {
+        let id = case["id"].as_str().unwrap_or_default();
+        let dir = round.join("raw").join(id).join("graphrt-auto").join(format!("{id}-a1"));
+        let Ok(flow) = std::fs::read_to_string(dir.join("flow.yaml")) else { continue };
+        // The inputs: does the value of the case reach the agent?
+        let values = case["run"]["values"].as_object().cloned().unwrap_or_default();
+        if !values.is_empty() {
+            let recorded: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(dir.join("inputs.json")).unwrap_or_default())
+                    .unwrap_or_default();
+            let now = super::advanced::case_inputs(&flow, case);
+            let reached = |inputs: &serde_json::Value| {
+                values
+                    .values()
+                    .filter(|value| inputs.as_object().is_some_and(|map| map.values().any(|given| given == *value)))
+                    .count()
+            };
+            with_values += values.len();
+            value_used_before += reached(&recorded);
+            value_used_after += reached(&now);
+            println!(
+                "RCA4 {id}: values of the case {}, reached the agent before {}, after {}",
+                values.len(),
+                reached(&recorded),
+                reached(&now)
+            );
+        }
+        // The check says no file was written; the folder of the saved run says otherwise.
+        let summary = std::fs::read_to_string(dir.join("brief-check.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|check| check["summary"].as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let written = super::report_files::files_below(&dir.join("workspace"));
+        for claim in super::report_files::contradicted_file_claims(&summary, &written) {
+            contradicted += 1;
+            println!("RCA4 {id}: {claim}");
+        }
+        // The approval forms: required fields with no default, which an empty answer leaves empty.
+        let Ok(document) = serde_saphyr::from_str::<serde_json::Value>(&flow) else { continue };
+        let nodes = document.pointer("/graph/nodes").and_then(|nodes| nodes.as_array()).cloned().unwrap_or_default();
+        for node in nodes.iter().filter(|node| node["type"] == "human-input") {
+            let fields: Vec<(String, String, String, bool, serde_json::Value)> = node
+                .pointer("/form/fields")
+                .and_then(|fields| fields.as_array())
+                .map(|fields| {
+                    fields
+                        .iter()
+                        .map(|field| {
+                            (
+                                field["name"].as_str().unwrap_or_default().to_owned(),
+                                field["label"].as_str().unwrap_or_default().to_owned(),
+                                field["type"].as_str().unwrap_or("text").to_owned(),
+                                field["required"].as_bool().unwrap_or(false),
+                                field.get("default").cloned().unwrap_or(serde_json::Value::Null),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let blank = |default: &serde_json::Value| default.is_null() || default == &serde_json::json!("");
+            let empty = fields.iter().filter(|(_, _, _, required, default)| *required && blank(default)).count();
+            let filled = super::case_values::approval_values(&fields, &values);
+            let still_empty = fields
+                .iter()
+                .filter(|(name, _, _, required, default)| *required && blank(default) && !filled.contains_key(name))
+                .count();
+            required_before += empty;
+            required_after += still_empty;
+            if empty > 0 {
+                println!(
+                    "RCA4 {id}: approval `{}` has {empty} required field(s) with no default: empty answer leaves {empty} empty, now {still_empty}",
+                    node["id"].as_str().unwrap_or("?")
+                );
+            }
+        }
+    }
+    println!(
+        "RCA4 total: values of cases {with_values}, reached the agent before {value_used_before}, after {value_used_after}; required approval fields left empty before {required_before}, after {required_after}; \"no file written\" claims that the saved run's folder contradicts {contradicted} (the report said them; the harness now says so)"
+    );
+}

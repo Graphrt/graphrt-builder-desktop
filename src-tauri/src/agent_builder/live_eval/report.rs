@@ -368,7 +368,10 @@ async fn install_needed(plugins: &PluginService, names: &[String], data: &Path, 
         let local = PathBuf::from(std::env::var("HOME").unwrap_or_default())
             .join(".local/share/com.graphrt.desktop/plugins")
             .join(name);
-        if local.join("graphrt-plugin.json").is_file() && plugins.link_project_plugin(&local).await.is_ok() {
+        // A plugin the harness answers for is installed in the harness's own folder, never linked from the app's: its code
+        // is pointed at the stand-in (`mock_services`).
+        let mocked = super::mock_services::enabled() && super::mock_services::mock_token(name).is_some();
+        if !mocked && local.join("graphrt-plugin.json").is_file() && plugins.link_project_plugin(&local).await.is_ok() {
             plugins.activate();
             continue;
         }
@@ -388,6 +391,9 @@ async fn install_needed(plugins: &PluginService, names: &[String], data: &Path, 
             return Err(format!("{name} does not load: {problem}"));
         }
         add_local_native_bindings(name);
+        if let (true, Some(app_data)) = (super::mock_services::enabled(), APP_DATA.get()) {
+            super::mock_services::prepare(plugins, app_data, name).await?;
+        }
         // The app gives local-file plugins the agent's folder per run; a person sets nothing.
         // `GRAPHRT_REPORT_PLUGIN_DIRS=1` sets the folders globally instead (the 0.9.0 behaviour).
         if std::env::var("GRAPHRT_REPORT_PLUGIN_DIRS").as_deref() != Ok("1") {
@@ -426,6 +432,22 @@ pub(super) async fn run_report(
     inputs: serde_json::Value,
     data: &Path,
     out: &Path,
+) -> Result<(String, Outcome), String> {
+    run_report_for_case(db, runs, plugins, agent, inputs, data, out, &serde_json::Map::new()).await
+}
+
+/// [`run_report`] for a case that has values of its own (`run.values` of the case): the fields of an approval form take
+/// them like the inputs do ([`super::case_values`]).
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn run_report_for_case(
+    db: &Arc<Database>,
+    runs: &RunManager,
+    plugins: &PluginService,
+    agent: &Agent,
+    inputs: serde_json::Value,
+    data: &Path,
+    out: &Path,
+    case_values: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<(String, Outcome), String> {
     let run = match runs.start_run_with_chosen_files(&agent.id, RunTrigger::Test, inputs.clone()).await {
         Ok(run) => run,
@@ -483,7 +505,23 @@ pub(super) async fn run_report(
                                 .or(question.actions.first())
                                 .map(|action| action.id.clone())
                                 .unwrap_or_default();
-                            json!({"action": action, "values": {}})
+                            // The fields as a person who agrees leaves them: their default, the value of the case, and
+                            // for a required field with neither, a made-up one (an empty form stopped uc08 three rounds).
+                            let fields: Vec<(String, String, String, bool, serde_json::Value)> = question
+                                .fields
+                                .iter()
+                                .map(|field| {
+                                    (
+                                        field.name.clone(),
+                                        field.label.clone(),
+                                        field.field_type.clone(),
+                                        field.required,
+                                        field.default_value.clone(),
+                                    )
+                                })
+                                .collect();
+                            let values = super::case_values::approval_values(&fields, case_values);
+                            json!({"action": action, "values": values})
                         }
                     };
                     answers.insert(question.resume_key.clone(), answer);
