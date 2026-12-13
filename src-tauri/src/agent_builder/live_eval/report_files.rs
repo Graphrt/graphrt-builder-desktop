@@ -17,7 +17,7 @@ pub(super) fn files_below(root: &Path) -> Vec<String> {
                 walk(base, &path, found);
             } else if found.len() < 500 {
                 if let Ok(relative) = path.strip_prefix(base) {
-                    found.push(relative.display().to_string());
+                    found.push(relative.to_string_lossy().replace('\\', "/"));
                 }
             }
         }
