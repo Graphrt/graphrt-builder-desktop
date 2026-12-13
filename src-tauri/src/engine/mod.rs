@@ -313,7 +313,7 @@ impl RunManager {
 
     /// A report that converts money reads `config/markets.csv` as a table of its `duckdb.query` step, and a plugin reads
     /// below the agent's workspace, not the project folder the builder made: the file of the folder (the person's own
-    /// edits included) is copied to `config/markets.csv` of the workspace before the run. A failure is logged: the
+    /// edits included, else the text the builder kept for an agent that is one document) is put in the workspace before the run. A failure is logged: the
     /// query then stops with the plugin's own words about the missing file.
     fn put_rates_in_workspace(&self, agent_id: &str, flow_yaml: &str) {
         use crate::agent_builder::{markets, settings_table};
@@ -323,18 +323,19 @@ impl RunManager {
         ] {
             let Some(files) = self.agent_files.as_ref().filter(|_| reads) else { continue };
             let copied = (|| -> AppResult<bool> {
-                let Some(folder) = crate::projects::built::project_folder(&self.db, agent_id)? else {
-                    return Ok(false);
+                // The file of the project folder (the person's own edits included), else the text the builder made and
+                // kept: an agent that is one document has no folder (item 378's rerun 8, uc07: the file was only kept).
+                let text = if path == markets::PATH {
+                    crate::projects::built::rates_text(&self.db, agent_id)?
+                } else {
+                    crate::projects::built::settings_text(&self.db, agent_id)?
                 };
-                let source = folder.join(path);
-                if !source.is_file() {
-                    return Ok(false);
-                }
+                let Some(text) = text else { return Ok(false) };
                 let target = files.agent_folder(agent_id)?.join(path);
                 if let Some(parent) = target.parent() {
                     std::fs::create_dir_all(parent).map_err(|error| AppError::Internal(error.to_string()))?;
                 }
-                std::fs::copy(&source, &target).map_err(|error| AppError::Internal(error.to_string()))?;
+                std::fs::write(&target, text).map_err(|error| AppError::Internal(error.to_string()))?;
                 Ok(true)
             })();
             if let Err(error) = copied {

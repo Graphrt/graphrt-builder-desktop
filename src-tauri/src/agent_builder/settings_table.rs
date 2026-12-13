@@ -399,7 +399,9 @@ pub(super) fn move_to_table(flow_yaml: &str, request: &str) -> Option<Moved> {
     let lifted = lift_addresses(&mut nodes, &mut taken, step_id);
     for setting in &lifted {
         let reference = format!("{{{{#{step_id}.data.value.{}#}}}}", setting.key);
-        for node in nodes.iter_mut() {
+        // A step that sends what it reads to a model is not given the address: a guarded one stops on it, and it never
+        // needs it (the sending steps read the row). Item 378's rerun 8, uc10.
+        for node in nodes.iter_mut().filter(|node| !super::owner_data::is_model_step(node)) {
             mention_as_reference(node, &setting.value, &reference);
         }
     }
