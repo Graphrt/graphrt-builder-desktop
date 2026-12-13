@@ -1,0 +1,1 @@
+note: uc04 per-case cap (16000) refused 2 calls at #37/#38 (router holds of parallel iteration inflated 'spent'); from uc08 cap.txt is held at the total 40000 by a watcher
