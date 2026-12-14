@@ -433,6 +433,53 @@ pub(super) fn apply(db: &Database, agent_id: &str, instruction: &str, language: 
     }
 }
 
+/// The schedule the person's messages leave asked for: what [`apply`] saves, message after message, from the oldest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Asked {
+    pub cron: String,
+    pub words: String,
+    /// The day of the month is the 1st only because a build reads "monthly" so: a default and not an ask.
+    pub default_day: bool,
+}
+
+/// The schedule `messages` (the person's, oldest first: the request that built the agent, then each change) ask for. A
+/// later message that names a schedule replaces the one before; one that only moves the time or the days of the week
+/// changes that one, as [`apply`] does ("Senin sampai Sabtu" after "tiap pagi jam 7" is Monday to Saturday at 07:00, not
+/// what the first message said). `None` when none names a schedule cron holds.
+pub(super) fn asked_over(messages: &[&str], language: Language) -> Option<Asked> {
+    let mut asked: Option<Asked> = None;
+    for message in messages {
+        let Some(requested) = requested_for(message, language, asked.is_some()) else { continue };
+        let current = asked.as_ref();
+        let next = match requested {
+            Requested::Cron { cron, words } => {
+                let default_day = !names_a_day(message) && cron.split_whitespace().nth(3) == Some("1");
+                Some(Asked { cron, words, default_day })
+            }
+            Requested::HourOnly(hour, minute) => current.and_then(|asked| {
+                with_time(&asked.cron, hour, minute).map(|cron| Asked {
+                    cron,
+                    words: at_words(hour, minute, language),
+                    default_day: asked.default_day,
+                })
+            }),
+            Requested::DaysOnly(days) => current.and_then(|asked| {
+                with_days(Some(&asked.cron), days, language).map(|(cron, words)| Asked {
+                    cron,
+                    words,
+                    default_day: asked.default_day,
+                })
+            }),
+            // What cron cannot hold, or a change with no time: nothing is saved for it, so what was asked before stays.
+            Requested::Unsupported { .. } | Requested::Unclear => None,
+        };
+        if next.is_some() {
+            asked = next;
+        }
+    }
+    asked
+}
+
 fn save(db: &Database, agent_id: &str, existing: Option<&Trigger>, cron: &str) -> AppResult<bool> {
     let timezone = existing
         .map(|trigger| trigger.timezone.clone())

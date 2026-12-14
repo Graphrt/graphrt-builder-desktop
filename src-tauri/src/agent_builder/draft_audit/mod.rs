@@ -14,6 +14,7 @@ use serde_json::Value as Json;
 
 use super::language::Language;
 use super::schedule_change;
+use crate::storage::models::BuilderMessageRole;
 use crate::storage::Database;
 
 pub(crate) use dead_steps::selectors_read;
@@ -147,20 +148,33 @@ fn points_inside_a_network(host: &str) -> bool {
 // The saved schedule against what the person asked for
 // ---------------------------------------------------------------------------------------
 
-/// A sentence for the person when the agent's saved schedule is not the one `request` asks
-/// for, or `None` (no schedule asked, none saved, or they match). The builder never changes a
-/// schedule by itself: the person decides, so the note says what is saved and what was asked.
+/// A sentence for the person when the agent's saved schedule is not the one the person asked for, or `None` (no schedule
+/// asked, none saved, or they match). What was asked is read over the whole chat, newest last: the request that built the
+/// agent, the changes asked before and `request`, the one now (item 378's rerun 11: "Senin sampai Sabtu" asked in turn 3
+/// was called a mismatch with "setiap hari" of the first request in turns 4 and 5). The builder never changes a schedule
+/// by itself: the person decides, so the note says what is saved and what was asked.
 pub(super) fn schedule_note(db: &Database, agent_id: &str, request: &str, language: Language) -> Option<String> {
-    let (expected_cron, asked_words) = match schedule_change::requested(request, language)? {
-        schedule_change::Requested::Cron { cron, words } => (cron, words),
-        // What cron cannot hold, or an hour alone, is not a schedule to compare.
-        _ => return None,
-    };
+    let mut messages: Vec<String> = Vec::new();
+    match db.get_agent(agent_id) {
+        Ok(agent) => messages.push(agent.description),
+        Err(error) => log::warn!("could not read agent {agent_id} for the schedule check: {error}"),
+    }
+    match db.list_builder_messages(agent_id) {
+        Ok(chat) => messages.extend(
+            chat.into_iter().filter(|message| message.role == BuilderMessageRole::User).map(|message| message.text),
+        ),
+        Err(error) => log::warn!("could not read the chat of agent {agent_id} for the schedule check: {error}"),
+    }
+    messages.push(request.to_owned());
+    let messages: Vec<&str> = messages.iter().map(String::as_str).collect();
+    // What cron cannot hold, or an hour alone, is not a schedule to compare.
+    let asked = schedule_change::asked_over(&messages, language)?;
     // "monthly" with no day is read as the 1st by a build: a default, not an ask. Round 22: a saved `0 0 8 W#2 * *`
     // was called a mismatch with "on the 1st of every month" taken from the word "monthly" of the first request.
-    if !schedule_change::names_a_day(request) && expected_cron.split_whitespace().nth(3) == Some("1") {
+    if asked.default_day {
         return None;
     }
+    let (expected_cron, asked_words) = (asked.cron, asked.words);
     let triggers = match db.list_triggers(Some(agent_id)) {
         Ok(triggers) => triggers,
         Err(error) => {
