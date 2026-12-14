@@ -1,4 +1,4 @@
-//! Item 378's reruns 4 to 10, measured with no model: what the checks of "the reply says the agent sends, and the document
+//! Item 378's reruns 4 to 11, measured with no model: what the checks of "the reply says the agent sends, and the document
 //! does not" find in the sessions a paid round recorded (`<round>/raw/<uc>/graphrt-auto/<uc>-a1/`: `transcript.md`,
 //! `flow-t<N>.yaml` for the document after turn N and `flow.yaml` for the last one).
 //!
@@ -53,7 +53,7 @@ fn turns_of(transcript: &str) -> Vec<Turn> {
 
 fn sessions(rounds: &Path) -> Vec<(String, PathBuf)> {
     let mut found = Vec::new();
-    for round in 4..=10 {
+    for round in 4..=11 {
         let raw = rounds.join(format!("round-item378-rerun{round}")).join("raw");
         let Ok(entries) = std::fs::read_dir(&raw) else { continue };
         let mut cases: Vec<String> =
@@ -101,8 +101,10 @@ fn look_at(dir: &Path, channels: &[crate::agent_builder::channels::Channel]) -> 
     else {
         return found;
     };
-    found.buttons =
-        approval_send::buttons_that_send_nothing(&last, channels).into_iter().map(|(_, title)| title).collect();
+    found.buttons = approval_send::buttons_that_send_nothing(&last, channels)
+        .into_iter()
+        .map(|unsent| format!("{} [{}]", unsent.button, unsent.channels.join("+")))
+        .collect();
     let turns = turns_of(&transcript);
     let first = turns.first().map(|turn| turn.user.clone()).unwrap_or_default();
     let catalog = crate::plugins::tests::mail_and_chat_catalog();
@@ -145,7 +147,7 @@ fn look_at(dir: &Path, channels: &[crate::agent_builder::channels::Channel]) -> 
 }
 
 #[test]
-#[ignore = "needs the recorded rounds of item 378 (reruns 4 to 10); no model, no network"]
+#[ignore = "needs the recorded rounds of item 378 (reruns 4 to 11); no model, no network"]
 fn rca_channel_claims_replay() {
     let rounds = match std::env::var("GRAPHRT_RCA_ROUNDS") {
         Ok(path) => PathBuf::from(path),

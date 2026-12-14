@@ -86,7 +86,7 @@ pub(super) const DELIVERY: &str = "delivery";
 /// An email sent with an `http-request` and a mail API's address and key ([`super::delivery`]).
 pub(super) const HTTP_EMAIL: &str = "http_email";
 
-/// An approve button that promises a send ("Kirim Email", "Approve and Send") with no step that sends after it ([`super::approval_send`]).
+/// An approval whose button promises a send ("Kirim Email", "Approve and Send"), or whose text names a channel, with no step after it that sends (through that channel) ([`super::approval_send`]).
 pub(super) const APPROVAL_SEND: &str = "approval_send";
 
 /// A request to write into a sheet and no step that writes to one ([`super::sheet_write`]).
@@ -126,7 +126,7 @@ const WAIVERS: &[(&str, &str)] = &[
     (DATA_QC, "does not make them with the built-in steps"),
     (DELIVERY, "and no step of the document sends through"),
     (HTTP_EMAIL, "sends an email with an `http-request`"),
-    (APPROVAL_SEND, "promises a send, and no step after that button sends anything"),
+    (APPROVAL_SEND, "tells the person something goes out, and no step after that button sends it"),
     (SHEET_WRITE, "and no step of the document writes to one"),
     (CLAIM, "and no step of the document does it"),
 ];
@@ -258,8 +258,8 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
             "an email is sent with a web request and the address and key of a mail service you would have to find, not with an email plugin (ask me to use Gmail, Outlook or SMTP instead if you want)",
         ),
         APPROVAL_SEND => (
-            "tombol persetujuan menjanjikan pengiriman (mis. \"Kirim Email\"), tetapi belum ada langkah yang mengirim sesudahnya, jadi tidak ada yang terkirim",
-            "an approval button promises a send (for example \"Send Email\"), but no step sends after it, so nothing goes out",
+            "persetujuan menjanjikan pengiriman (mis. tombol \"Kirim Email\", atau teks \"dikirim ke Slack dan email\"), tetapi belum ada langkah yang mengirim sesudahnya lewat saluran itu, jadi tidak ada yang terkirim",
+            "an approval promises a send (for example the button \"Send Email\", or a text that says it goes to Slack and email), but no step after it sends through that channel, so nothing goes out",
         ),
         SHEET_WRITE => (
             "Anda minta hasil ditulis ke sheet atau Excel, tetapi belum ada langkah yang menulis ke sana, jadi sheet itu tidak terisi",
