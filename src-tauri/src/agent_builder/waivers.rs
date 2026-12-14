@@ -41,6 +41,9 @@ pub(super) const DECK_STALE: &str = "deck_stale";
 /// A `file` input read by a step that takes another kind of file ([`super::input_kinds`]).
 pub(super) const INPUT_KIND: &str = "input_kind";
 
+/// A `file` input no example file stands for ([`super::file_input_without_example`]).
+pub(super) const FILE_INPUT: &str = "file_input";
+
 /// A brand filter with a text the column never holds ([`super::period_scope`]).
 pub(super) const BRAND_VALUES: &str = "brand_values";
 
@@ -111,6 +114,7 @@ const WAIVERS: &[(&str, &str)] = &[
     (DECK_STALE, "keep last month's text or figures"),
     (BRAND_VALUES, "which is not a value of that column in the attached file"),
     (INPUT_KIND, "A step reads a file of another kind than the input is"),
+    (FILE_INPUT, "is a file no example file stands for"),
     (ATTRIBUTION, "and its grounding has no `attribution`"),
     (PARTS, "The request asks for"),
     (TEXT_CELLS, "write numbers as text for a deck table"),
@@ -142,6 +146,7 @@ pub(super) fn is_soft(key: &str) -> bool {
             | MONEY_NAME
             | DECK_STALE
             | INPUT_KIND
+            | FILE_INPUT
             | BRAND_VALUES
             | ATTRIBUTION
             | PARTS
@@ -288,6 +293,10 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
         BRAND_VALUES => (
             "filter brand atau toko memakai teks yang tidak ada di kolomnya, jadi angkanya bisa kosong",
             "a brand or store filter uses a text its column never holds, so its numbers can be empty",
+        ),
+        FILE_INPUT => (
+            "sebuah input file tidak punya file contoh, jadi langkah yang membacanya tidak bisa saya coba dan Anda harus memilih file yang belum pernah saya lihat di setiap run",
+            "a file input has no example file, so I could not try the steps that read it and you would pick a file I have never seen at every run",
         ),
         INPUT_KIND => (
             "sebuah input file dibaca langkah yang mengambil jenis file lain, jadi run bisa berhenti di awal",

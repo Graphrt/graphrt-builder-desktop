@@ -361,6 +361,11 @@ async fn try_the_draft(
         // What ran clean is the trial of the steps that could run: the person is told which were not tried.
         let tried_part = |outcome: Outcome| match (outcome, &not_tried) {
             (Outcome::Passed, Some((names, _))) => Outcome::Skipped(partly_tried_sentence(names, language)),
+            // The steps that read a file input no example file stands for were left out: that they were not tried is said,
+            // not a pass (item 378's rerun 11: the saved run of uc10 failed on the query the trial had left out).
+            (Outcome::Passed, None) if !left_out.is_empty() => {
+                Outcome::Skipped(partly_tried_inputs_sentence(&left_out, language))
+            }
             (other, _) => other,
         };
         return match ended {
@@ -904,6 +909,20 @@ fn partly_tried_sentence(names: &[String], language: Language) -> String {
 }
 
 /// The sentence for the person when the trial did not run.
+/// The trial ran what it could, and the steps that read the file inputs `inputs` (no example file stands for them) were
+/// left out.
+fn partly_tried_inputs_sentence(inputs: &[String], language: Language) -> String {
+    let list = inputs.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
+    match language {
+        Language::Indonesian => format!(
+            "Saya sudah mencoba langkah agen ini pada file contoh Anda, kecuali langkah yang membaca input file {list}: tidak ada file contoh untuk itu. Periksa langkah itu dengan teliti pada run pertama."
+        ),
+        _ => format!(
+            "I tried the steps of this agent on your example files, except the steps that read the file input {list}: no example file stands for it. Check those steps closely on the first run."
+        ),
+    }
+}
+
 fn skipped_sentence(reason: &str, language: Language) -> String {
     match language {
         Language::Indonesian => format!("Saya belum mencoba langkah SQL pada file contoh Anda: {reason}."),
