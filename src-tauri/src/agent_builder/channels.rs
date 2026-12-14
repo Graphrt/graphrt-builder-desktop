@@ -227,34 +227,64 @@ const NOT_A_STATEMENT: &[&str] = &[
 /// @example "Saya menambahkan persetujuan sebelum dikirim ke peserta melalui email." claims email
 /// @example "Data tidak dikirim ke AI." claims none
 pub(super) fn claimed_sends(sentence: &str, negations: &[&str], channels: &[Channel]) -> Vec<Channel> {
-    if sentence.contains('?') {
-        return Vec::new();
-    }
-    let words = job_words(sentence);
-    if words.iter().any(|word| negations.contains(&word.as_str()) || NOT_A_STATEMENT.contains(&word.as_str())) {
-        return Vec::new();
-    }
+    let Some(words) = plain_statement_words(sentence, negations) else { return Vec::new() };
+    channels
+        .iter()
+        .filter(|channel| {
+            let kept = route_words(&words, channel);
+            sent_to(&kept.join(" "), std::slice::from_ref(channel)).iter().any(|found| found.name == channel.name)
+        })
+        .cloned()
+        .collect()
+}
+
+/// The channels a sentence names as a place something goes, wherever the verb that sends is (a button that says "Kirim"
+/// and a text beside it that says "Slack dan email"): [`claimed_sends`] without the need for a verb in the sentence. A
+/// sentence with a negation, a question or a condition names none, and a channel that is a kind of message or a mailbox
+/// ("draf email", "email masuk") is not one.
+///
+/// @example "Draf ini dikirim ke Slack dan email." names Slack and email
+/// @example "Saya menyiapkan draf email ke pemasok." names none
+pub(super) fn routes_named(sentence: &str, negations: &[&str], channels: &[Channel]) -> Vec<Channel> {
+    let Some(words) = plain_statement_words(sentence, negations) else { return Vec::new() };
     channels
         .iter()
         .filter(|channel| {
             let names = channel_words(channel);
-            // The sentence as the claim reads it: the mentions of the channel that are not a route are left out.
-            let kept: Vec<&str> = words
-                .iter()
-                .enumerate()
-                .filter(|(index, word)| {
-                    !names.contains(word)
-                        || !(index
-                            .checked_sub(1)
-                            .and_then(|before| words.get(before))
-                            .is_some_and(|before| NOT_A_ROUTE_BEFORE.contains(&before.as_str()))
-                            || words.get(index + 1).is_some_and(|after| NOT_A_ROUTE_AFTER.contains(&after.as_str())))
-                })
-                .map(|(_, word)| word.as_str())
-                .collect();
-            sent_to(&kept.join(" "), std::slice::from_ref(channel)).iter().any(|found| found.name == channel.name)
+            route_words(&words, channel).iter().any(|word| names.iter().any(|name| name == word))
         })
         .cloned()
+        .collect()
+}
+
+/// The words of `sentence`, or `None` when it is not a plain statement: a question, a negation or a condition.
+fn plain_statement_words(sentence: &str, negations: &[&str]) -> Option<Vec<String>> {
+    if sentence.contains('?') {
+        return None;
+    }
+    let words = job_words(sentence);
+    if words.iter().any(|word| negations.contains(&word.as_str()) || NOT_A_STATEMENT.contains(&word.as_str())) {
+        return None;
+    }
+    Some(words)
+}
+
+/// `words` as the claim about `channel` reads them: the mentions of the channel that are not a route (a draft, a mailbox)
+/// are left out.
+fn route_words<'a>(words: &'a [String], channel: &Channel) -> Vec<&'a str> {
+    let names = channel_words(channel);
+    words
+        .iter()
+        .enumerate()
+        .filter(|(index, word)| {
+            !names.contains(word)
+                || !(index
+                    .checked_sub(1)
+                    .and_then(|before| words.get(before))
+                    .is_some_and(|before| NOT_A_ROUTE_BEFORE.contains(&before.as_str()))
+                    || words.get(index + 1).is_some_and(|after| NOT_A_ROUTE_AFTER.contains(&after.as_str())))
+        })
+        .map(|(_, word)| word.as_str())
         .collect()
 }
 

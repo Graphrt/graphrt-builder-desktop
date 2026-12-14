@@ -1,0 +1,311 @@
+version: "1"
+name: pemeriksa-stok-minimum-gudang
+description: >-
+  Mengecek barang yang stoknya di bawah minimum dari file Excel dan menyusun
+  laporan untuk Slack dan email.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: stok_file
+      type: file
+      required: true
+      label: File Excel Stok Gudang (stok-gudang.xlsx)
+    - variable: settings_file
+      type: file
+      required: true
+      label: File Pengaturan (settings.csv)
+  - id: read_stok
+    type: excel-csv.read
+    title: Baca sheet Stok
+    input: uploads/{{#start.stok_file#}}
+    sheet: Stok
+    header_row: 1
+  - id: read_supplier
+    type: excel-csv.read
+    title: Baca sheet Supplier
+    input: uploads/{{#start.stok_file#}}
+    sheet: Supplier
+    header_row: 1
+  - id: check_stock
+    type: duckdb.query
+    title: Filter barang di bawah stok minimum
+    tables:
+      stok_table:
+        rows: "{{#read_stok.data.rows#}}"
+        drop_columns: []
+      supplier_table:
+        rows: "{{#read_supplier.data.rows#}}"
+        drop_columns:
+        - Email pesan
+      settings_table:
+        rows: "{{#read_settings.data.rows#}}"
+    queries:
+    - name: low_stock_items
+      sql: |-
+        WITH settings AS (
+          SELECT 
+            MAX(CASE WHEN setting = 'multiplier' THEN CAST(value AS DOUBLE) END) as multiplier,
+            MAX(CASE WHEN setting = 'minimum_stock_multiplier' THEN CAST(value AS DOUBLE) END) as stock_mult
+          FROM settings_table
+        )
+        SELECT
+          s.SKU,
+          s.Nama,
+          s.Kategori,
+          CAST(s.Stok AS DOUBLE) AS stok,
+          CAST(s."Min Stok" AS DOUBLE) AS min_stok,
+          s.Satuan,
+          s.Supplier,
+          CAST(s."Lead Time (hari)" AS BIGINT) AS lead_time,
+          (CAST(s."Min Stok" AS DOUBLE) * COALESCE((SELECT stock_mult FROM settings), 2.0)) - CAST(s.Stok AS DOUBLE) AS jumlah_pesan
+        FROM stok_table s 
+        LEFT JOIN supplier_table sup ON s.Supplier = sup.Supplier 
+        CROSS JOIN settings
+        WHERE CAST(s.Stok AS DOUBLE) < CAST(s."Min Stok" AS DOUBLE) 
+        ORDER BY CASE WHEN CAST(s.Stok AS DOUBLE) = 0 THEN 0 ELSE 1 END ASC, (CAST(s."Min Stok" AS DOUBLE) - CAST(s.Stok AS DOUBLE)) DESC
+    sql: |-
+      SELECT
+        {'total_items': (SELECT count(*) FROM stok_table),
+         'low_stock_count': (SELECT count(*) FROM low_stock_items),
+         'items': coalesce((SELECT list({'sku': SKU, 'nama': Nama, 'kategori': Kategori, 'stok': stok, 'min_stok': min_stok, 'satuan': Satuan, 'supplier': Supplier, 'lead_time': lead_time, 'jumlah_pesan': jumlah_pesan}) FROM low_stock_items), [])} AS facts
+  - id: check_low_stock_rule
+    type: rule-check
+    title: Periksa hasil pengecekan stok
+    values:
+      facts:
+      - check_stock
+      - data
+      - value
+    rules:
+    - id: no_items_found
+      when: facts.items | length == 0
+      severity: error
+      message: Tidak ada data barang yang ditemukan untuk diproses.
+    - id: low_stock_warning
+      when: facts.low_stock_count > 0
+      severity: warning
+      message: Ditemukan {{ facts.low_stock_count }} barang di bawah batas minimum.
+    on_fail: error
+  - id: draft_notification
+    type: llm
+    title: Susun pesan notifikasi
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    prompt_template:
+    - role: system
+      text: "Anda adalah asisten pengelola stok gudang. Buat ringkasan dan daftar barang yang stoknya di bawah minimum dalam bahasa Indonesia yang jelas dan rapi. Jika stok 0, tandai MENDESAK dan taruh paling atas. Stok yang sama dengan minimum belum dianggap menipis. Sertakan kolom SKU, Nama Barang, Kategori, Stok saat ini, Batas Minimum, Satuan, dan Supplier untuk setiap barang. Tulis ringkasan satu kalimat di awal yang menyebutkan jumlah barang yang perlu dipesan ulang. Alamat pengirim: [address left out]."
+    - role: user
+      text: |-
+        Berikut data barang yang di bawah minimum:
+        {{#check_stock.data.value#}}
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+          notification_text:
+            type: string
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                sku:
+                  type: string
+                status:
+                  type: string
+              required:
+              - sku
+              - status
+        required:
+        - summary
+        - notification_text
+        - items
+    pii_guard: block
+    revise:
+      max_rounds: 1
+  - id: approve_notification
+    type: human-input
+    title: Tinjau draf notifikasi dan email supplier
+    prompt: >-
+      Berikut draf notifikasi untuk Slack/email gudang serta draf email pemesanan
+      ulang untuk masing-masing supplier. Anda dapat meninjau dan menyesuaikannya sebelum
+      dikirim.
+    form:
+      fields:
+      - name: message
+        label: Teks Notifikasi Gudang
+        type: paragraph
+        required: false
+        default: "{{#draft_notification.structured_output.notification_text#}}"
+      - name: supplier_emails_text
+        label: Draf Email Supplier
+        type: paragraph
+        required: false
+        default: "{{#format_supplier_emails.output#}}"
+    actions:
+    - id: approve
+      title: Setujui dan Kirim
+      outcome: approve
+    - id: skip
+      title: Lewati
+      outcome: reject
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - draft_notification
+      - structured_output
+      - summary
+    - variable: notification_message
+      value_selector:
+      - approve_notification
+      - message
+    - variable: supplier_emails_draft
+      value_selector:
+      - approve_notification
+      - supplier_emails_text
+    - variable: low_stock_count
+      value_selector:
+      - check_stock
+      - data
+      - value
+      - low_stock_count
+    - variable: total_checked
+      value_selector:
+      - check_stock
+      - data
+      - value
+      - total_items
+    - variable: items
+      value_selector:
+      - draft_notification
+      - structured_output
+      - items
+    - variable: slack_response
+      value_selector:
+      - send_slack_message
+      - data
+  - id: check_stock_personal_data_check
+    type: text-check
+    text:
+    - check_stock
+    - data
+    title: Pastikan tidak ada email atau nomor telepon yang tersisa
+    forbid:
+    - detect: email
+    - detect: phone
+    on_fail: error
+  - id: send_slack_message
+    type: slack.api_request
+    title: Kirim pesan ke Slack
+    path: /chat.postMessage
+    method: POST
+    body:
+      channel: gudang
+      text: "{{#approve_notification.message#}}"
+  - id: draft_supplier_emails
+    type: llm
+    title: Susun draf email untuk supplier
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    prompt_template:
+    - role: system
+      text: >-
+        Anda adalah asisten pengelola stok gudang. Buat draf email pemesanan ulang
+        barang yang stoknya di bawah minimum untuk masing-masing supplier berdasarkan data
+        yang diberikan. Tulis dalam bahasa Indonesia yang profesional dan jelas. Sertakan
+        daftar barang, SKU, jumlah stok saat ini, batas minimum, dan jumlah yang perlu
+        dipesan. Tuliskan nama supplier, email supplier (jika ada pada data), subjek email,
+        dan isi pesan untuk setiap supplier.
+    - role: user
+      text: "Berikut data barang di bawah minimum dan supplier-nya: {{#check_stock.data.value#}}"
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          supplier_emails:
+            type: array
+            items:
+              type: object
+              properties:
+                supplier:
+                  type: string
+                email:
+                  type: string
+                subject:
+                  type: string
+                body:
+                  type: string
+              required:
+              - supplier
+              - subject
+              - body
+        required:
+        - supplier_emails
+    pii_guard: block
+  - id: format_supplier_emails
+    type: template-transform
+    title: Format draf email supplier
+    template: |-
+      {% for se in supplier_list %}Supplier: {{ se.supplier }} ({{ se.email }})
+      Subjek: {{ se.subject }}
+
+      {{ se.body }}
+
+      --------------------
+      {% endfor %}
+    variables:
+    - variable: supplier_list
+      value_selector:
+      - draft_supplier_emails
+      - structured_output
+      - supplier_emails
+  - id: read_settings
+    type: excel-csv.read
+    title: Baca file pengaturan
+    input: uploads/{{#start.settings_file#}}
+    header_row: 1
+  edges:
+  - source: start
+    target: read_supplier
+  - source: read_stok
+    target: check_stock
+  - source: read_supplier
+    target: check_stock
+  - source: check_stock
+    target: check_low_stock_rule
+  - source: check_low_stock_rule
+    target: check_stock_personal_data_check
+  - source: draft_notification
+    target: approve_notification
+  - source: check_stock
+    target: check_stock_personal_data_check
+  - source: approve_notification
+    target: send_slack_message
+    handle: approve
+  - source: send_slack_message
+    target: end
+  - source: approve_notification
+    target: end
+    handle: skip
+  - source: check_stock_personal_data_check
+    target: draft_supplier_emails
+  - source: draft_supplier_emails
+    target: format_supplier_emails
+  - source: format_supplier_emails
+    target: draft_notification
+  - source: start
+    target: read_settings
+  - source: read_settings
+    target: check_stock
+  - source: start
+    target: read_stok
