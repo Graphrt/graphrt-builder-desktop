@@ -176,8 +176,10 @@ mod tests {
         assert_eq!(current(&db, &plain.id), None);
     }
 
-    #[test]
-    fn a_send_button_with_nothing_after_it_makes_the_agent_not_ready_until_the_document_sends() {
+    #[tokio::test]
+    async fn a_send_button_with_nothing_after_it_makes_the_agent_not_ready_until_the_document_sends() {
+        // The catalog is shared by the tests that publish one: this test is the only one that has it while it runs.
+        let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
         // The catalog the app has for this test: the mail and chat plugins.
         crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(
             crate::plugins::tests::mail_and_chat_catalog(),
