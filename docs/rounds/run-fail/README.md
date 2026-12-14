@@ -41,3 +41,6 @@ Sumber: kajian `builder-run-fail-rca` (bagian 5): 7 dari 10 agent hasil builder 
 
 - **Graphrt/graphrt-router**, `src/provider/gemini.rs`, `gemini_schema`: ubah `type: [x, "null"]` menjadi `nullable: true` seperti `graphrt-llm/src/gemini.rs::to_gemini_schema` (graphrt v0.17.0). Tanpa ini uc07 gagal `Unknown name "type" at 'generation_config.response_schema...'` lewat router. Klon lokal (41d3afb) mungkin lebih lama dari yang terpasang.
 - **graphrt (engine)**: opsi `pii_guard` yang memeriksa hanya pesan pengguna, bukan konteks pencarian, akan menggantikan pemeriksaan teks pengganti di #529 untuk chatbot yang memakai `memory`. Tidak dikerjakan.
+
+
+Lanjutan rerun9 (empat perbaikan sisa kegagalan, tanpa ronde berbayar): [FOLLOWUP-RERUN9.md](FOLLOWUP-RERUN9.md).

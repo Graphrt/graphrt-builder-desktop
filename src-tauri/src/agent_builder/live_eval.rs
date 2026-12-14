@@ -36,6 +36,7 @@ mod experimental;
 mod figures;
 mod fixture_run;
 mod language;
+mod mock_pages;
 mod mock_services;
 mod rca_files;
 mod rca_harness;

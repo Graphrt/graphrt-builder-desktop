@@ -127,6 +127,24 @@ fn campaign_order_answer(reply: &str) -> Option<String> {
 
 /// Item 375: the use-case set. `GRAPHRT_UC_DATA` is the folder `make_use_cases.py --out` made.
 fn uc_files(prompt: &serde_json::Value, key: &str) -> Vec<String> {
+    let files = uc_files_as_given(prompt, key);
+    // The files a run is given (not the examples the builder reads): the example hosts they name are the page stand-in's
+    // when the harness answers the services itself (`GRAPHRT_MOCK_SERVICES=1`).
+    if key != "files" || !super::mock_services::enabled() {
+        return files;
+    }
+    let (Ok(runtime), Ok(folder)) = (tokio::runtime::Handle::try_current(), tempfile::tempdir()) else { return files };
+    let folder = folder.keep();
+    let made = tokio::task::block_in_place(|| {
+        runtime.block_on(async {
+            let services = super::mock_services::services().await.ok()?;
+            Some(super::mock_pages::prepare_run_files(&files, &folder, services.port).await)
+        })
+    });
+    made.unwrap_or(files)
+}
+
+fn uc_files_as_given(prompt: &serde_json::Value, key: &str) -> Vec<String> {
     let root = std::env::var("GRAPHRT_UC_DATA").map(|raw| PathBuf::from(shellexpand_home(&raw)));
     prompt[key]
         .as_array()
