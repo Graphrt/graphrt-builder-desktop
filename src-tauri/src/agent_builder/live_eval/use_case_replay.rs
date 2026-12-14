@@ -310,6 +310,15 @@ async fn the_check_replays_the_agents_of_the_use_case_round() {
                 &["message 1 (system)"],
             )
         },
+        // Item 378's rerun 11: uc07's agent whose check failed in `count_results` ("cannot read property 'name' of null") and
+        // whose saved run succeeded.
+        case(
+            "uc07 (rerun 11 as built)",
+            include_str!("../brief_check/fixtures/item378-rerun11-uc07-flow.yaml"),
+            include_str!("../brief_check/fixtures/item375-uc07-checklist-reply.json"),
+            &[],
+            &[],
+        ),
         case(
             "uc10",
             include_str!("../brief_check/fixtures/item375-uc10-flow.yaml"),

@@ -615,3 +615,25 @@ fn only_the_folders_a_plugin_saves_to_are_the_work_folders_whatever_the_person_s
     assert_eq!(saving.len(), 1, "{saving:?}");
     assert_eq!(saving["excel-csv"].keys().collect::<Vec<_>>(), ["EXCEL_CSV_OUTPUT_DIR"]);
 }
+
+const RERUN11_UC07: &str = include_str!("../brief_check/fixtures/item378-rerun11-uc07-flow.yaml");
+
+/// Item 378's rerun 11, uc07: the loop body is an approval, three page fetches one after the other (taken out of the test
+/// run, replaced by samples), then the model step. Taken out one at a time in the order of their names, the fetches cut the
+/// approval off the model step: the loop made `[null, null, null, null, null]` with no error and the step after it failed
+/// on `null` ("cannot read property 'name' of null"), a failure the saved run never had.
+#[test]
+fn steps_taken_out_one_after_the_other_still_lead_the_way_on() {
+    let checked = rewrite::plan_for_check(RERUN11_UC07, &no_hosts(), &[]).unwrap();
+    let edges = edges_of(&checked.yaml);
+    assert!(
+        edges.iter().any(|(source, to, _)| source == "approve_fetch_tokotekno" && to == "extract_and_compare"),
+        "the approval leads to the model step: {edges:?}"
+    );
+    for id in ["fetch_tokotekno", "fetch_gadgetbarat", "fetch_elektromart"] {
+        assert!(
+            edges.iter().all(|(source, to, _)| source != id && to != id),
+            "`{id}` is taken out of the test run: {edges:?}"
+        );
+    }
+}

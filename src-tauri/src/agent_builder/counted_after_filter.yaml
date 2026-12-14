@@ -1,0 +1,5 @@
+# Words of the name of a value a code step returns that say how many things were looked at, not how many passed: "checked"
+# of "products_checked", "processed" of "items_processed". A name is split at anything that is not a letter or a digit,
+# lower case, English and Indonesian. "total" and "all" are not here: "total_new" is the count of the new ones. Edit this
+# file to teach the check another word, no code needed.
+counted_all_words: [checked, processed, examined, inspected, scanned, reviewed, seen, handled, diperiksa, dicek, diproses, ditinjau]
