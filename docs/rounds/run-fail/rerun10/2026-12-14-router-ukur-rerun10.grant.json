@@ -1,0 +1,9 @@
+{
+  "owner_kind": "user",
+  "owner_ref": "acct_4e798c6b7edba4c76d2930e0",
+  "credits": 60000,
+  "label": "test",
+  "reason": "ronde builder Desktop rerun10 2026-12-14 (item 378, #537-#540 merged), owner setuju satu ronde 4 use case yang gagal di rerun9 (uc03 uc04 uc07 uc08) dengan batas keras Rp 60.000; saldo akun uji 0",
+  "created_by": "owner-decision-2026-12-14",
+  "key": "router-ukur-2026-12-14-rerun10-user"
+}
