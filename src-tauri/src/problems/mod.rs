@@ -142,8 +142,16 @@ fn not_ready_problems(db: &Database, agents: &[AgentContext], texts: ProblemText
             Some(Problem {
                 id: format!("build_not_ready:{}", context.agent.id),
                 kind: ProblemKind::BuildNotReady,
-                title: texts.build_not_ready_title(&context.agent.name),
-                detail: texts.build_not_ready_detail(&mark.reason),
+                title: if mark.empty_settings {
+                    texts.empty_settings_title(&context.agent.name)
+                } else {
+                    texts.build_not_ready_title(&context.agent.name)
+                },
+                detail: if mark.empty_settings {
+                    mark.reason.clone()
+                } else {
+                    texts.build_not_ready_detail(&mark.reason)
+                },
                 needs_attention: true,
                 agent_id: Some(context.agent.id.clone()),
                 agent_name: Some(context.agent.name.clone()),

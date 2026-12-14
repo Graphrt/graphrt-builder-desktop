@@ -162,6 +162,12 @@ impl ProblemTexts {
             format!("{agent} berhenti saat dicoba dengan file contoh"),
         )
     }
+    pub(super) fn empty_settings_title(self, agent: &str) -> String {
+        self.pick(
+            format!("{agent} needs a value in its settings table before it can run"),
+            format!("{agent} butuh isian di tabel pengaturannya sebelum bisa jalan"),
+        )
+    }
     pub(super) fn build_not_ready_detail(self, reason: &str) -> String {
         self.pick(
             format!("The builder's check could not make it run to the end. Ask for the fix in its chat. {reason}"),

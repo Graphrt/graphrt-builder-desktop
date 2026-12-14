@@ -1,0 +1,287 @@
+version: "1"
+name: monthly-channel-revenue-report
+description: >-
+  Computes monthly channel and product revenue compared with the previous month
+  from database exports and produces an Excel workbook.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: month
+      type: text-input
+      required: true
+      label: Selected Month (YYYY-MM)
+      default: 2026-02
+    - variable: orders
+      type: file
+      required: true
+      label: orders.csv
+    - variable: order_items
+      type: file
+      required: true
+      label: order_items.csv
+    - variable: payments
+      type: file
+      required: true
+      label: payments.csv
+  - id: compute_revenue
+    type: duckdb.query
+    title: Compute channel, product revenue, checks, and exceptions
+    tables:
+      orders:
+        path: uploads/{{#start.orders#}}
+        hash_columns:
+        - order_id
+        - customer_id
+        drop_columns: []
+      order_items:
+        path: uploads/{{#start.order_items#}}
+        hash_columns:
+        - order_id
+        drop_columns: []
+      payments:
+        path: uploads/{{#start.payments#}}
+        hash_columns:
+        - order_id
+        drop_columns: []
+    params:
+      month: "{{#start.month#}}"
+    queries:
+    - name: current_month
+      sql: >-
+        SELECT channel, currency, sum(total_amount) AS revenue, count(DISTINCT
+        order_id) AS orders_count FROM orders WHERE status = 'paid' AND currency IN ('IDR',
+        'USD') AND strftime(CAST(order_date AS DATE), '%Y-%m') = $month GROUP BY channel,
+        currency
+    - name: prev_month
+      sql: >-
+        SELECT channel, currency, sum(total_amount) AS revenue, count(DISTINCT
+        order_id) AS orders_count FROM orders WHERE status = 'paid' AND currency IN ('IDR',
+        'USD') AND strftime(CAST(order_date AS DATE), '%Y-%m') = strftime(CAST($month || '-01'
+        AS DATE) - INTERVAL 1 MONTH, '%Y-%m') GROUP BY channel, currency
+    - name: summary_table
+      sql: |-
+        SELECT 
+          COALESCE(c.channel, p.channel) AS channel,
+          COALESCE(c.currency, p.currency) AS currency,
+          COALESCE(c.revenue, 0) AS current_revenue,
+          COALESCE(p.revenue, 0) AS prior_revenue,
+          COALESCE(c.revenue, 0) - COALESCE(p.revenue, 0) AS revenue_change,
+          CASE 
+            WHEN p.revenue IS NULL OR p.revenue = 0 THEN 'New'
+            WHEN abs(COALESCE(c.revenue, 0) - p.revenue) / p.revenue > 0.3 THEN 'Flagged (>30% change)'
+            ELSE 'Normal'
+          END AS threshold_status
+        FROM current_month c FULL OUTER JOIN prev_month p ON c.channel = p.channel AND c.currency = p.currency
+    - name: top_products
+      sql: >-
+        SELECT i.sku, sum(i.quantity) AS total_quantity, sum(i.quantity * i.unit_price)
+        AS total_sales FROM order_items i JOIN orders o ON i.order_id = o.order_id WHERE
+        o.status = 'paid' AND strftime(CAST(o.order_date AS DATE), '%Y-%m') = $month
+        GROUP BY i.sku ORDER BY total_sales DESC LIMIT 10
+    - name: order_totals_check
+      sql: |-
+        SELECT 
+          '1. Order total equals sum of items' AS check_name,
+          SUM(CASE WHEN o.total_amount != i.item_sum THEN 1 ELSE 0 END) AS failed_count
+        FROM orders o  JOIN (SELECT order_id, SUM(quantity * unit_price) AS item_sum FROM order_items GROUP BY order_id) i ON o.order_id = i.order_id WHERE strftime(CAST(o.order_date AS DATE), '%Y-%m') = $month
+    - name: negative_totals_check
+      sql: |-
+        SELECT 
+          '2. No negative order total' AS check_name,
+          SUM(CASE WHEN total_amount < 0 THEN 1 ELSE 0 END) AS failed_count
+        FROM orders WHERE strftime(CAST(order_date AS DATE), '%Y-%m') = $month
+    - name: customer_exists_check
+      sql: |-
+        SELECT 
+          '3. Order has customer' AS check_name,
+          SUM(CASE WHEN customer_id IS NULL THEN 1 ELSE 0 END) AS failed_count
+        FROM orders WHERE strftime(CAST(order_date AS DATE), '%Y-%m') = $month
+    - name: payments_total_check
+      sql: |-
+        SELECT 
+          '4. Payments do not exceed order total' AS check_name,
+          SUM(CASE WHEN p.paid_sum > o.total_amount THEN 1 ELSE 0 END) AS failed_count
+        FROM orders o JOIN (SELECT order_id, SUM(amount) AS paid_sum FROM payments GROUP BY order_id) p ON o.order_id = p.order_id WHERE strftime(CAST(o.order_date AS DATE), '%Y-%m') = $month
+    - name: cancelled_payments_check
+      sql: |-
+        SELECT 
+          '5. No payments on cancelled orders' AS check_name,
+          COUNT(p.payment_id) AS failed_count
+        FROM payments p JOIN orders o ON p.order_id = o.order_id WHERE o.status = 'cancelled' AND strftime(CAST(p.paid_at AS DATE), '%Y-%m') = $month
+    - name: channel_revenue_check
+      sql: |-
+        SELECT 
+          '6. Revenue change within 30%' AS check_name,
+          SUM(CASE WHEN threshold_status = 'Flagged (>30% change)' THEN 1 ELSE 0 END) AS failed_count
+        FROM summary_table
+    - name: checks_table
+      sql: |-
+        SELECT check_name, failed_count AS count FROM order_totals_check
+        UNION ALL
+        SELECT check_name, failed_count AS count FROM negative_totals_check
+        UNION ALL
+        SELECT check_name, failed_count AS count FROM customer_exists_check
+        UNION ALL
+        SELECT check_name, failed_count AS count FROM payments_total_check
+        UNION ALL
+        SELECT check_name, failed_count AS count FROM cancelled_payments_check
+        UNION ALL
+        SELECT check_name, failed_count AS count FROM channel_revenue_check
+    - name: exceptions_table
+      sql: |-
+        SELECT o.order_id, o.status, o.channel, o.total_amount, o.currency,
+          CASE 
+            WHEN o.total_amount < 0 THEN 'Negative total amount'
+            WHEN o.customer_id IS NULL THEN 'Missing customer ID'
+            WHEN o.status = 'cancelled' AND p.paid_sum > 0 THEN 'Payment made on cancelled order'
+            ELSE 'General Exception'
+          END AS reason
+        FROM orders o LEFT JOIN (SELECT order_id, SUM(amount) AS paid_sum FROM payments GROUP BY order_id) p ON o.order_id = p.order_id WHERE strftime(CAST(o.order_date AS DATE), '%Y-%m') = $month 
+          AND (o.total_amount < 0 OR o.customer_id IS NULL OR o.status = 'cancelled' AND p.paid_sum > 0)
+    sql: "SELECT {'month': $month, 'cfo_email': 'cfo@acme-finance.example.test', 'has_failures': (SELECT sum(failed_count) FROM (SELECT failed_count FROM order_totals_check UNION ALL SELECT failed_count FROM negative_totals_check UNION ALL SELECT failed_count FROM customer_exists_check UNION ALL SELECT failed_count FROM payments_total_check UNION ALL SELECT failed_count FROM cancelled_payments_check) t) > 0, 'top_products_count': (SELECT count(*) FROM top_products), 'summary_rows': (SELECT coalesce(list(json_object('channel', channel, 'currency', currency, 'current_revenue', current_revenue, 'prior_revenue', prior_revenue, 'revenue_change', revenue_change, 'threshold_status', threshold_status)), []) FROM summary_table), 'top_products_rows': (SELECT coalesce(list(json_object('sku', sku, 'total_quantity', total_quantity, 'total_sales', total_sales)), []) FROM top_products), 'checks_rows': (SELECT coalesce(list(json_object('check_name', check_name, 'count', count)), []) FROM checks_table), 'exceptions_rows': (SELECT coalesce(list(json_object('order_id', order_id, 'status', status, 'channel', channel, 'total_amount', total_amount, 'currency', currency, 'reason', reason)), []) FROM exceptions_table)} AS facts"
+  - id: approve_workbook
+    type: human-input
+    title: Approve Excel Workbook Generation
+    prompt: >-
+      Review and approve generating the monthly channel revenue Excel workbook for
+      {{#start.month#}}.
+    form:
+      fields: []
+    actions:
+    - id: approve
+      title: Approve
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  - id: write_workbook
+    type: excel-csv.write
+    title: Write Summary Sheet
+    format: xlsx
+    sheet_name: Summary
+    output_name: Channel-Revenue-Report-{{#start.month#}}.xlsx
+    csv_injection_protection: true
+    rows: "{{#compute_revenue.data.results.summary_table.rows#}}"
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - compute_revenue
+      - data
+      - value
+      - month
+    - variable: workbook
+      value_selector:
+      - write_exceptions_sheet
+      - data
+      - file
+    - variable: summary_rows
+      value_selector:
+      - compute_revenue
+      - data
+      - value
+      - summary_rows
+    - variable: checks_rows
+      value_selector:
+      - compute_revenue
+      - data
+      - value
+      - checks_rows
+    - variable: exceptions_rows
+      value_selector:
+      - compute_revenue
+      - data
+      - value
+      - exceptions_rows
+  - id: write_checks_sheet
+    type: excel-csv.write
+    title: Write Checks Sheet
+    format: xlsx
+    sheet_name: Checks
+    output_name: Channel-Revenue-Report-{{#start.month#}}-Checks.xlsx
+    csv_injection_protection: true
+    rows: "{{#compute_revenue.data.results.checks_table.rows#}}"
+  - id: write_exceptions_sheet
+    type: excel-csv.write
+    title: Write Exceptions Sheet
+    format: xlsx
+    sheet_name: Exceptions
+    output_name: Channel-Revenue-Report-{{#start.month#}}-Exceptions.xlsx
+    csv_injection_protection: true
+    rows: "{{#compute_revenue.data.results.exceptions_table.rows#}}"
+  - id: check_failures
+    type: if-else
+    title: Check if checks 1-5 failed
+    cases:
+    - case_id: has_failed
+      logical_operator: and
+      conditions:
+      - variable_selector:
+        - compute_revenue
+        - data
+        - value
+        - has_failures
+        comparison_operator: "="
+        value: "true"
+  - id: approve_on_failure
+    type: human-input
+    title: Approve Emailing CFO (Checks Failed)
+    prompt: >-
+      Integrity checks 1 to 5 found failures for {{#start.month#}}. Please review
+      before emailing the workbook to the CFO.
+    form:
+      fields: []
+    actions:
+    - id: approve
+      title: Approve and Send
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  - id: approve_write_checks_sheet
+    type: human-input
+    title: "Ask before: Write Checks Sheet"
+    prompt: >-
+      Go ahead with "Write Checks Sheet"? This step sends or changes something
+      outside the app.
+    actions:
+    - id: approve
+      title: Approve
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  edges:
+  - source: start
+    target: compute_revenue
+  - source: approve_workbook
+    target: approve_write_checks_sheet
+    handle: approve
+  - source: write_checks_sheet
+    target: write_exceptions_sheet
+  - source: write_exceptions_sheet
+    target: end
+  - source: approve_workbook
+    target: write_workbook
+    handle: approve
+  - source: write_workbook
+    target: approve_write_checks_sheet
+  - source: compute_revenue
+    target: approve_workbook
+  - source: compute_revenue
+    target: check_failures
+  - source: check_failures
+    target: approve_on_failure
+    handle: has_failed
+  - source: check_failures
+    target: approve_write_checks_sheet
+    handle: "false"
+  - source: approve_on_failure
+    target: approve_write_checks_sheet
+    handle: approve
+  - source: approve_write_checks_sheet
+    target: write_checks_sheet
+    handle: approve

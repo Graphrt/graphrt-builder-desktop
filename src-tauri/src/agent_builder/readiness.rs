@@ -22,6 +22,10 @@ pub struct NotReady {
     pub version: i64,
     /// What the run ended with, masked and short: the step and its error.
     pub reason: String,
+    /// The agent was not tried: a row of its settings table that a step cannot do without is empty (not stored: found
+    /// again from the table each time, so it ends when the person fills the row).
+    #[serde(default)]
+    pub empty_settings: bool,
 }
 
 /// Marks `agent_id` not ready for `version`.
@@ -29,7 +33,7 @@ pub struct NotReady {
 /// # Errors
 /// Storage errors.
 pub(crate) fn mark(db: &Database, agent_id: &str, version: i64, reason: &str) -> AppResult<()> {
-    let value = serde_json::to_value(NotReady { version, reason: reason.to_owned() })?;
+    let value = serde_json::to_value(NotReady { version, reason: reason.to_owned(), empty_settings: false })?;
     db.set_agent_setting(agent_id, KEY, &value)
 }
 
@@ -41,15 +45,42 @@ pub(crate) fn clear(db: &Database, agent_id: &str) -> AppResult<()> {
     db.delete_agent_setting(agent_id, KEY)
 }
 
-/// The mark of `agent_id` when it holds for the agent as it is now: a change after the check ends it.
+/// The mark of `agent_id` when it holds for the agent as it is now: a change after the check ends it. An agent whose
+/// settings table has an empty row that a step cannot do without (the recipient of an email step the request gave no
+/// address for) is not ready either, for as long as the row is empty ([`empty_settings`]).
 pub fn current(db: &Database, agent_id: &str) -> Option<NotReady> {
-    let mark = db
+    let stored = db
         .get_agent_setting(agent_id, KEY)
         .ok()
         .flatten()
-        .and_then(|value| serde_json::from_value::<NotReady>(value).ok())?;
+        .and_then(|value| serde_json::from_value::<NotReady>(value).ok());
     let agent = db.get_agent(agent_id).ok()?;
-    (mark.version == agent.current_version).then_some(mark)
+    match stored {
+        Some(mark) if mark.version == agent.current_version => Some(mark),
+        _ => empty_settings(db, &agent),
+    }
+}
+
+/// The empty rows of the settings table of `agent` that a required field of a step reads, as a not-ready mark; the table is
+/// the agent's own (the person's edits included).
+pub(crate) fn empty_settings(db: &Database, agent: &crate::storage::models::Agent) -> Option<NotReady> {
+    use super::settings_table;
+    if !settings_table::reads_file(&agent.flow_yaml) {
+        return None;
+    }
+    let table = crate::projects::built::config_files_of(db, &agent.id, &agent.flow_yaml)
+        .into_iter()
+        .find_map(|(path, text)| (path == settings_table::PATH).then_some(text))?;
+    let found = settings_table::empty_required(&agent.flow_yaml, &table);
+    if found.is_empty() {
+        return None;
+    }
+    let language = super::language::detect(&agent.description);
+    Some(NotReady {
+        version: agent.current_version,
+        reason: settings_table::empty_required_words(&found, language),
+        empty_settings: true,
+    })
 }
 
 #[cfg(test)]
@@ -79,6 +110,41 @@ mod tests {
         db.update_agent_flow(&agent.id, "version: \"1\"\nname: b\ngraph:\n  nodes: []\n  edges: []\n", "changed")
             .unwrap();
         assert_eq!(current(&db, &agent.id), None);
+    }
+
+    const UC08: &str = include_str!("brief_check/fixtures/item378-rerun9-uc08-flow.yaml");
+
+    #[test]
+    fn an_empty_recipient_row_makes_the_agent_not_ready_until_the_person_fills_it() {
+        let db = Database::open_in_memory().unwrap();
+        let agent = db
+            .create_agent(NewAgent {
+                name: "Notulen".into(),
+                kind: AgentKind::Task,
+                description: "Kirim notulen rapat ke peserta setelah rapat selesai".into(),
+                flow_yaml: UC08.into(),
+            })
+            .unwrap();
+        crate::projects::built::save_settings(&db, &agent.id, "setting,value,note\nrecipient_emails,,Email peserta\n")
+            .unwrap();
+        let mark = current(&db, &agent.id).expect("the row is empty and the send step needs it");
+        assert!(mark.empty_settings);
+        assert!(mark.reason.contains("recipient_emails") && mark.reason.starts_with("Belum siap"), "{}", mark.reason);
+        // The person fills the row (the table is a file they edit): the mark is gone with no new check.
+        crate::projects::built::save_settings(
+            &db,
+            &agent.id,
+            "setting,value,note\nrecipient_emails,tim@example.test,Email peserta\n",
+        )
+        .unwrap();
+        assert_eq!(current(&db, &agent.id), None);
+        // An agent that reads no table has nothing to be found.
+        let plain = agent_without_table(&db);
+        assert_eq!(current(&db, &plain.id), None);
+    }
+
+    fn agent_without_table(db: &Database) -> crate::storage::models::Agent {
+        agent(db)
     }
 
     #[test]

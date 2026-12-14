@@ -428,7 +428,10 @@ where
     // builder waits for from the person is not the end of the rounds.
     let run_error = rounds::run_error(&checklist.items, &outcome.verdicts);
     let not_ready = run_error.filter(|_| !matches!(outcome.stop, Stop::NeedsAnswer | Stop::NotChecked(_)));
-    let ready = not_ready.is_none();
+    // A row of the settings table that a step cannot do without is empty (the request gave no recipient): the run of the
+    // check only previews the send, so it passes, and the agent still stops on its first real run.
+    let empty_settings = not_ready.is_none().then(|| super::readiness::empty_settings(setup.db, &latest)).flatten();
+    let ready = not_ready.is_none() && empty_settings.is_none();
     let summary = match not_ready {
         Some(reason) => {
             if let Err(error) = super::readiness::mark(setup.db, setup.agent_id, latest.current_version, reason) {
@@ -437,6 +440,10 @@ where
             format!("{}\n{summary}", not_ready_words(reason, language))
         }
         None => {
+            let summary = match &empty_settings {
+                Some(gap) => format!("{}\n{summary}", gap.reason),
+                None => summary,
+            };
             // The agent ran to the end on the example files: an earlier mark of this agent ends.
             if setup.with_example_files && run_note.is_none() && outcome.checks > 0 && run_error.is_none() {
                 if let Err(error) = super::readiness::clear(setup.db, setup.agent_id) {

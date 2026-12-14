@@ -1,0 +1,185 @@
+version: "1"
+name: notulen-rapat-produk
+description: >-
+  Mengubah transkrip rapat tim produk menjadi notulen terstruktur dan daftar
+  tugas berdasar format standar.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: transcript_file
+      type: file
+      required: true
+      label: File transkrip rapat (.txt)
+    - variable: format_template_file
+      type: file
+      required: false
+      label: Contoh notulen acuan (.md atau .txt)
+  - id: settings
+    type: duckdb.query
+    title: Baca pengaturan
+    tables:
+      settings:
+        path: config/settings.csv
+    sql: "SELECT {'recipient_emails': (SELECT value FROM settings WHERE setting = 'recipient_emails')} AS facts"
+  - id: process_notes
+    type: agent
+    title: Buat notulen dan tabel tugas
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    tools:
+    - files/*
+    - documents/*
+    instruction: |
+      Anda adalah asisten pencatat rapat profesional untuk tim produk.
+      Tugas Anda:
+      1. Gunakan file tools untuk membaca transkrip rapat di uploads/{{#start.transcript_file#}}.
+      2. Jika ada contoh notulen di uploads/{{#start.format_template_file#}}, baca file tersebut sebagai panduan gaya penulisan dan struktur dokumen.
+      3. Ekstrak dan susun notulen secara teliti:
+         - Peserta yang hadir (nama dan peran jika disebutkan). PERINGATAN PRIVASI: Jangan pernah menyantumkan nomor telepon atau email pribadi peserta ke dalam notulen.
+         - Keputusan yang disepakati. Beri tanda 'final' pada keputusan jika pemimpin rapat menyebutnya final.
+         - Angka seperti anggaran dan persen wajib ditulis persis seperti yang diucapkan dalam transkrip.
+         - Daftar tugas lengkap dengan uraian tugas, penanggung jawab (PIC tanpa info kontak pribadi), dan tenggat waktu (deadline). CATATAN: Tenggat harus berupa tanggal pasti (misalnya 12 Mei 2024), bukan kalimat relatif seperti 'Jumat depan'; hitung tanggal pasti tersebut dari tanggal pelaksanaan rapat. Kalau tenggat tidak disebut sama sekali, tulis 'belum ditentukan', jangan menebak-nebak.
+         - Hal-hal yang dibahas atau diusulkan namun belum diputuskan.
+      4. Simpan notulen dalam format dokumen (Markdown/Word) ke file baru: reports/notulen-rapat.md menggunakan tool dokumen/file.
+      5. Buat juga file spreadsheet tabel tugas (Excel) yang berisi daftar tugas, PIC, dan tenggat waktu, lalu simpan ke reports/daftar-tugas.xlsx menggunakan tool documents/create_xlsx atau fungsi file yang sesuai.
+      6. Tulislah seluruh rangkuman dan isi dokumen dalam bahasa Indonesia yang lugas, rapi, dan profesional.
+    query: >-
+      Tolong olah transkrip rapat dari uploads/{{#start.transcript_file#}} dan buat
+      notulen lengkap serta file Excel daftar tugas sesuai instruksi.
+  - id: count_summary
+    type: code
+    title: Ringkas hasil pembuatan dan pengiriman
+    code_language: javascript
+    variables:
+    - variable: agent_text
+      value_selector:
+      - process_notes
+      - text
+    - variable: files_created
+      value_selector:
+      - process_notes
+      - files
+    - variable: email_stat
+      value_selector:
+      - email_status
+      - output
+    code: |
+      function main({ agent_text, files_created, email_stat }) {
+        const filesCount = (files_created || []).length;
+        const status = email_stat || "skipped";
+        return {
+          summary: "Notulen rapat dan tabel tugas berhasil disusun, status pengiriman email: " + status + ".",
+          files_count: filesCount,
+          email_status: status,
+          details: agent_text || "Notulen rapat selesai dibuat."
+        };
+      }
+    outputs:
+      summary:
+        type: string
+      files_count:
+        type: number
+      email_status:
+        type: string
+      details:
+        type: string
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - count_summary
+      - summary
+    - variable: files
+      value_selector:
+      - process_notes
+      - files
+    - variable: notes
+      value_selector:
+      - count_summary
+      - details
+    - variable: email_status
+      value_selector:
+      - count_summary
+      - email_status
+  - id: review_documents
+    type: human-input
+    title: Tinjau dan setujui pengiriman notulen
+    prompt: >-
+      Mohon tinjau hasil notulen rapat dan daftar tugas yang akan dikirim ke peserta
+      ({{#settings.data.value.recipient_emails#}}).
+    form:
+      fields:
+      - name: email_subject
+        label: Subjek Email
+        type: text
+        required: false
+        default: Notulen Rapat Tim Produk
+      - name: email_body
+        label: Pesan Pengantar Email
+        type: paragraph
+        required: false
+        default: |-
+          Halo rekan-rekan,
+
+          Berikut terlampir notulen rapat dan daftar tugas untuk ditinjau kembali.
+
+          Salam,
+          Tim Produk
+    actions:
+    - id: send
+      title: Setujui & Kirim Email
+      outcome: approve
+    - id: skip
+      title: Batalkan Pengiriman
+      outcome: reject
+  - id: send_email_notes
+    type: email.send_email
+    title: Kirim notulen via email
+    to: "{{#settings.data.value.recipient_emails#}}"
+    subject: "{{#review_documents.email_subject#}}"
+    text: "{{#review_documents.email_body#}}"
+  - id: mark_sent
+    type: template-transform
+    title: Catat status terkirim
+    template: sent
+    variables: []
+  - id: mark_skipped
+    type: template-transform
+    title: Catat status dibatalkan
+    template: skipped
+    variables: []
+  - id: email_status
+    type: variable-aggregator
+    title: Status pengiriman email
+    variables:
+    - - mark_sent
+      - output
+    - - mark_skipped
+      - output
+  edges:
+  - source: settings
+    target: process_notes
+  - source: process_notes
+    target: review_documents
+  - source: review_documents
+    target: send_email_notes
+    handle: send
+  - source: review_documents
+    target: mark_skipped
+    handle: skip
+  - source: send_email_notes
+    target: mark_sent
+  - source: mark_sent
+    target: email_status
+  - source: mark_skipped
+    target: email_status
+  - source: email_status
+    target: count_summary
+  - source: count_summary
+    target: end
+  - source: start
+    target: settings

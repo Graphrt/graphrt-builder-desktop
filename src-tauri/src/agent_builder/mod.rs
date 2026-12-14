@@ -1813,6 +1813,7 @@ async fn draft_keeping_last(
     // The table of settings the app made from the document (`config/settings.csv`) and the sentence about it.
     let mut settings_csv: Option<Box<str>> = None;
     let mut settings_note: Option<String> = None;
+    let mut empty_rows_note: Option<String> = None;
     // The checks about what the numbers cover that were given up in this build (one sentence for all), and those
     // given up in an earlier turn that still fire (one short reminder).
     let mut given_up: Vec<(&'static str, String)> = Vec::new();
@@ -1910,6 +1911,18 @@ async fn draft_keeping_last(
         // file: a row for each setting it reads, with the default it gives.
         if let Some(whole) = settings_table::completed(&flow_yaml, settings_csv.as_deref()) {
             settings_csv = Some(whole.into_boxed_str());
+        }
+        // A row a step cannot do without (the recipient of a send step) that the request gave no value for is said, not
+        // saved silently: the agent is marked not ready until the row is filled (`readiness::empty_settings`).
+        if let Some(old) = empty_rows_note.take() {
+            stuck_notes.retain(|note| *note != old);
+        }
+        let gaps =
+            settings_csv.as_deref().map(|csv| settings_table::empty_required(&flow_yaml, csv)).unwrap_or_default();
+        if !gaps.is_empty() {
+            let note = settings_table::empty_required_words(&gaps, language);
+            stuck_notes.push(note.clone());
+            empty_rows_note = Some(note);
         }
         // Plugin settings declared as the agent's own secrets would stop every run.
         let flow_yaml = unused_env::drop_unused_env(unused_env::tidy_plugin_fields(flow_yaml));
