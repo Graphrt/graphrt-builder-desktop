@@ -615,13 +615,22 @@ pub struct HostSetup<'h> {
 /// run events and publishing the saved plugin catalog wait for
 /// [`spawn_deferred_startup`], after the UI is shown.
 ///
+/// The variable a Studio host sets on a process it starts after it stopped the previous one for using
+/// more memory than the team's limit; the value is the limit in MB.
+const STOPPED_FOR_MEMORY_ENV: &str = "STUDIO_STOPPED_FOR_MEMORY_MB";
+
+/// The memory limit (MB) the host stopped the previous process for, when it says so.
+fn memory_limit_of_last_stop(read: &dyn Fn(&str) -> Option<String>) -> Option<u64> {
+    read(STOPPED_FOR_MEMORY_ENV)?.trim().parse().ok().filter(|limit| *limit > 0)
+}
+
 /// @throws Box<dyn Error> - when the data folder or the database cannot be opened, or an
 ///         HTTP client cannot be built
 pub fn build_app_state(setup: HostSetup<'_>) -> Result<AppState, Box<dyn std::error::Error>> {
     let HostSetup { data_dir, credentials, events, hooks, deploy_server, plugin_mirror } = setup;
     std::fs::create_dir_all(&data_dir)?;
     let db = Arc::new(open_database(&data_dir.join(DATABASE_FILE_NAME))?);
-    match db.fail_interrupted_runs() {
+    match db.fail_interrupted_runs_with(memory_limit_of_last_stop(&|name| std::env::var(name).ok())) {
         Ok(count) if count > 0 => log::info!("marked {count} interrupted runs as failed"),
         Ok(_) => {}
         Err(error) => log::warn!("could not clean up interrupted runs: {error}"),
@@ -960,4 +969,19 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("failed to start the graphrt desktop app")
         .run(desktop::handle_run_event);
+}
+
+#[cfg(test)]
+mod memory_stop_tests {
+    use super::memory_limit_of_last_stop;
+
+    #[test]
+    fn the_limit_comes_from_the_hosts_variable_and_nothing_else_counts() {
+        let with = |value: &'static str| move |_: &str| Some(value.to_owned());
+        assert_eq!(memory_limit_of_last_stop(&with("1024")), Some(1024));
+        assert_eq!(memory_limit_of_last_stop(&with(" 512\n")), Some(512));
+        assert_eq!(memory_limit_of_last_stop(&with("0")), None);
+        assert_eq!(memory_limit_of_last_stop(&with("lots")), None);
+        assert_eq!(memory_limit_of_last_stop(&|_| None), None);
+    }
 }

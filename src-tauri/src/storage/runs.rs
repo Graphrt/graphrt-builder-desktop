@@ -26,6 +26,19 @@ pub(super) const RUN_COLUMNS: &str = "id, agent_id, agent_version, \"trigger\", 
 const DEFAULT_RUN_LIST_LIMIT: i64 = 100;
 const MAX_RUN_LIST_LIMIT: i64 = 1000;
 const INTERRUPTED_RUN_MESSAGE: &str = "The app closed while this run was in progress";
+const MEMORY_STOP_PREFIX: &str = "The team's memory was full (limit ";
+const MEMORY_STOP_SUFFIX: &str = " MB) and the app was stopped while this run was in progress";
+
+/// The error of a run that a Studio host cut off because the team used more memory than its limit
+/// (`limit_mb`), told to the new process by the host that stopped the old one.
+pub fn memory_stop_message(limit_mb: u64) -> String {
+    format!("{MEMORY_STOP_PREFIX}{limit_mb}{MEMORY_STOP_SUFFIX}")
+}
+
+/// The limit (MB) in an error made by [`memory_stop_message`]; none for any other error.
+pub fn memory_stop_limit(message: &str) -> Option<u64> {
+    message.strip_prefix(MEMORY_STOP_PREFIX)?.strip_suffix(MEMORY_STOP_SUFFIX)?.parse().ok()
+}
 
 impl Database {
     /// Inserts a run in status `Running` with a new id, `started_at = now`.
@@ -255,11 +268,18 @@ impl Database {
     ///
     /// Paused runs are left alone: their snapshot is persisted, so they remain resumable.
     pub fn fail_interrupted_runs(&self) -> AppResult<usize> {
+        self.fail_interrupted_runs_with(None)
+    }
+
+    /// Like [`Self::fail_interrupted_runs`], for a start after the host stopped the app because the team
+    /// used more than `memory_limit_mb`: the runs it cut off say so instead of "the app closed".
+    pub fn fail_interrupted_runs_with(&self, memory_limit_mb: Option<u64>) -> AppResult<usize> {
+        let message = memory_limit_mb.map_or_else(|| INTERRUPTED_RUN_MESSAGE.to_owned(), memory_stop_message);
         let connection = self.lock()?;
         let failed_count = connection.execute(
             "UPDATE runs SET status = ?1, finished_at = ?2, error_message = ?3, snapshot_json = NULL
              WHERE status = ?4",
-            params![RunStatus::Failed, now_rfc3339(), INTERRUPTED_RUN_MESSAGE, RunStatus::Running],
+            params![RunStatus::Failed, now_rfc3339(), message, RunStatus::Running],
         )?;
         Ok(failed_count)
     }
@@ -633,6 +653,22 @@ mod tests {
         assert_eq!(database.get_run_snapshot(&paused.id).unwrap(), r#"{"keep": true}"#);
         assert_eq!(database.get_run(&succeeded.id).unwrap().status, RunStatus::Succeeded);
         assert_eq!(database.fail_interrupted_runs().unwrap(), 0);
+    }
+
+    #[test]
+    fn runs_cut_off_by_a_memory_stop_say_the_limit() {
+        let database = test_database();
+        let running = start_run(&database);
+        assert_eq!(database.fail_interrupted_runs_with(Some(1024)).unwrap(), 1);
+        let message = database.get_run(&running.id).unwrap().error_message.unwrap();
+        assert_eq!(memory_stop_limit(&message), Some(1024));
+        assert_eq!(memory_stop_limit(INTERRUPTED_RUN_MESSAGE), None);
+        assert_eq!(
+            memory_stop_limit(
+                "The team's memory was full (limit lots MB) and the app was stopped while this run was in progress"
+            ),
+            None
+        );
     }
 
     fn set_finished_at(database: &Database, run_id: &str, days_ago: i64) {
