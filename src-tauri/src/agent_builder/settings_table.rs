@@ -52,6 +52,11 @@ const SETTING_WORDS: &[&str] = &[
     "multiplier",
     "faktor",
 ];
+/// Whether `text` (the name or the label of an input) has a word that says it holds a setting.
+pub(super) fn names_a_setting(text: &str) -> bool {
+    words_of(text).iter().any(|word| SETTING_WORDS.contains(&word.as_str()))
+}
+
 /// Input types that hold a value a setting can hold.
 const VALUE_TYPES: &[&str] = &["number", "text-input", "short-text", "paragraph"];
 /// Words that say the person gives a value at each run.

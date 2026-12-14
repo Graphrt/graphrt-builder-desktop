@@ -23,3 +23,6 @@
   computer. Give the `agent` step that reads them `tools: [files/*]`; each picked file is saved for it as
   `uploads/<file name>`, so its `query` says where each one is, e.g. `Sales spreadsheet: uploads/{{#start.sales#}}`
   (a `file-list` input reads `{{#start.files#}}`, a list of files each saved as `uploads/<its name>`).
+- A `file` input is a file the person attached an example of: each one needs an example file of its own, so the app can try
+  the steps that read it. A rule, a number or an address the person may change later (a multiplier, a threshold, a
+  send hour) is never a second `file` input: it is a row of `config/settings.csv`, and the app reads it itself.

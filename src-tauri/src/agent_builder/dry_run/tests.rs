@@ -165,6 +165,42 @@ async fn an_agent_with_no_example_file_is_tried_on_the_steps_that_read_none() {
     assert!(records.iter().any(|record| record.status == "ran"), "{records:?}");
 }
 
+/// Item 378's rerun 11 (uc10): a second file input no example file stands for left out the steps that read it, and the trial
+/// said it ran. What it did not try is said.
+#[tokio::test]
+async fn the_steps_of_a_file_input_with_no_example_file_are_said_not_to_be_tried() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    crate::plugins::active::publish(None);
+    let db = Database::open_in_memory().unwrap();
+    let flow = r#"
+version: "1"
+name: trial
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: stok_file, type: file, required: true, label: "Stok (stok.xlsx)" }
+        - { variable: settings_file, type: file, required: true, label: "Pengaturan (settings.csv)" }
+    - { id: fine, type: template-transform, template: "ok", variables: [{ variable: stok, value_selector: [start, stok_file] }] }
+    - { id: reads_settings, type: template-transform, template: "{{ f }}", variables: [{ variable: f, value_selector: [start, settings_file] }] }
+    - { id: dry_run_end, type: end, outputs: [] }
+  edges:
+    - { source: start, target: fine }
+    - { source: start, target: reads_settings }
+    - { source: fine, target: dry_run_end }
+    - { source: reads_settings, target: dry_run_end }
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("stok.xlsx");
+    std::fs::write(&path, "x").unwrap();
+    let paths = vec![path.display().to_string()];
+    let stok = ExampleFileInfo { name: "stok.xlsx".to_owned(), ..ExampleFileInfo::default() };
+    let outcome = check(flow, &[stok], Samples { db: &db, paths: &paths, settings: None }, English).await;
+    let Outcome::Skipped(note) = outcome else { panic!("the left out steps are said, got {outcome:?}") };
+    assert!(note.contains("`settings_file`") && note.contains("no example file stands for it"), "{note}");
+}
+
 #[test]
 fn a_month_the_sql_reads_gets_a_sample_month() {
     let reads_month = REPORT.replace("SELECT Country", "SELECT '{{#start.month#}}' AS m, Country");
