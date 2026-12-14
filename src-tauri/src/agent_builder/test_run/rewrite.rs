@@ -118,7 +118,7 @@ fn is_lookup(node: &Json) -> bool {
             .is_none_or(|method| ["get", "head", "options"].contains(&method.trim().to_lowercase().as_str()))
 }
 
-fn role_of(node: &Json, mode: Mode, trusted: &TrustedHosts, previewed: &[String]) -> Role {
+fn role_of(node: &Json, mode: Mode, trusted: &TrustedHosts, previewed: &[String], local_writes: bool) -> Role {
     let kind = kind_of(node);
     if kind == "human-input" {
         return Role::Approval;
@@ -126,6 +126,13 @@ fn role_of(node: &Json, mode: Mode, trusted: &TrustedHosts, previewed: &[String]
     // A step of a plugin the run cannot have is shown as what it would do, like a step that sends.
     if previewed.iter().any(|plugin| kind.strip_prefix(plugin.as_str()).is_some_and(|rest| rest.starts_with('.'))) {
         return Role::DryRun;
+    }
+    // A step of a plugin that works on the agent's own files writes below the work folder of the run, which the runner
+    // gives it and which is thrown away: the check against the request lets it write, as a real run does, so the file the
+    // request asks for is there to be judged (item 378's rerun 9, uc06 and uc09: "no .xlsx file was written", the
+    // workbook steps having been shown as what they would do).
+    if local_writes && is_local_plugin(kind) {
+        return Role::Real;
     }
     let config: Map<String, Json> = node.as_object().cloned().unwrap_or_default();
     let sends = !matches!(kind, "start" | "end" | "answer") && crate::flow::is_sending_node(kind, &config, trusted);
@@ -168,14 +175,41 @@ pub(in crate::agent_builder) fn plan_previewing(
     source: Option<Kind>,
     previewed: &[String],
 ) -> Result<Plan, String> {
+    plan_with(flow_yaml, mode, trusted, source, previewed, false)
+}
+
+/// The plan of the check against the request: a real run ([`Mode::Real`]) in which the steps of the plugins that work
+/// on the agent's own files really write them, below the work folder of the run (`runner`), where the check reads what
+/// was made. Everything that reaches outside is still only shown.
+///
+/// # Errors
+/// A sentence when the document cannot be read.
+pub(in crate::agent_builder) fn plan_for_check(
+    flow_yaml: &str,
+    trusted: &TrustedHosts,
+    previewed: &[String],
+) -> Result<Plan, String> {
+    plan_with(flow_yaml, Mode::Real, trusted, None, previewed, true)
+}
+
+fn plan_with(
+    flow_yaml: &str,
+    mode: Mode,
+    trusted: &TrustedHosts,
+    source: Option<Kind>,
+    previewed: &[String],
+    local_writes: bool,
+) -> Result<Plan, String> {
     let mut document: Json =
         serde_saphyr::from_str(flow_yaml).map_err(|error| format!("the agent's steps cannot be read ({error})"))?;
     let graph = document.get("graph").and_then(Json::as_object).ok_or("the agent has no steps")?;
     let nodes: Vec<Json> = graph.get("nodes").and_then(Json::as_array).cloned().unwrap_or_default();
     let edges: Vec<Json> = graph.get("edges").and_then(Json::as_array).cloned().unwrap_or_default();
 
-    let roles: HashMap<String, Role> =
-        nodes.iter().map(|node| (id_of(node).to_owned(), role_of(node, mode, trusted, previewed))).collect();
+    let roles: HashMap<String, Role> = nodes
+        .iter()
+        .map(|node| (id_of(node).to_owned(), role_of(node, mode, trusted, previewed, local_writes)))
+        .collect();
     let is_removed = |id: &str| {
         roles.get(id) == Some(&Role::Fixture)
             && nodes.iter().any(|node| id_of(node) == id && is_outside_read(kind_of(node)))
@@ -376,7 +410,16 @@ fn rewrite_edges(
                     .find(|(_, target, _)| reaches_send(target))
                     .or_else(|| outgoing.iter().find(|(_, _, handle)| !declined(handle)))
                     .or(outgoing.first());
-                kept.extend(chosen.map(|(source, target, _)| (source.clone(), target.clone(), None)));
+                // Every edge of the way taken goes on: an approval that starts two steps ("approve" leads to the summary
+                // workbook and to the checks) starts both (item 378's rerun 9, uc09: the check kept one and the workbook
+                // of the other was never written).
+                let way = chosen.map(|(_, _, handle)| handle.clone());
+                kept.extend(
+                    outgoing
+                        .iter()
+                        .filter(|(_, _, handle)| way.as_ref() == Some(handle))
+                        .map(|(source, target, _)| (source.clone(), target.clone(), None)),
+                );
             }
             Some(Role::DryRun) => {
                 kept.extend(outgoing.iter().map(|(source, target, _)| (source.clone(), target.clone(), None)));
