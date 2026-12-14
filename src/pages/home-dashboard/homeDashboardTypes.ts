@@ -27,7 +27,7 @@ export interface AgentSummaryStat {
   label: string
 }
 
-export type RecentRunStatus = 'Needs you' | 'Done' | 'Failed' | 'Running' | 'Stopped'
+export type RecentRunStatus = 'Needs you' | 'Done' | 'Partial' | 'Failed' | 'Running' | 'Stopped'
 
 export interface RecentRun {
   id: string

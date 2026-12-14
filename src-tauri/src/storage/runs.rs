@@ -210,6 +210,20 @@ impl Database {
         Ok(events)
     }
 
+    /// Whether `run_id` has a step that failed in its events (`node_failed`, handled or not): the cheap way to leave out the runs
+    /// that cannot be partial before their events are read.
+    pub fn run_has_failed_node(&self, run_id: &str) -> AppResult<bool> {
+        let connection = self.lock()?;
+        let found: Option<i64> = connection
+            .query_row(
+                "SELECT 1 FROM run_events WHERE run_id = ?1 AND event_json LIKE '%\"type\":\"node_failed\"%' LIMIT 1",
+                [run_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(found.is_some())
+    }
+
     /// Every run started at or after `since` (RFC 3339, UTC as written by
     /// [`now_rfc3339`]), optionally of one agent, newest first. Not limited:
     /// callers pass a bounded window such as the last 7 days.

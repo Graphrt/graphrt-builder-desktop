@@ -720,7 +720,17 @@ async fn run_collecting(
     run_input.env = env;
     let mut stream = engine.run(run_input);
     let mut failed: Option<(String, String, String)> = None;
+    // The events that tell which items failed in a run that goes on (see `partial_run`).
+    let mut seen: Vec<Json> = Vec::new();
     while let Some(event) = stream.next().await {
+        let keeps = match &event {
+            Event::NodeStarted { .. } | Event::NodeFailed { .. } => true,
+            Event::NodeSucceeded { outputs, .. } => outputs.contains_key("errors"),
+            _ => false,
+        };
+        if keeps {
+            seen.extend(serde_json::to_value(&event).ok());
+        }
         match event {
             Event::NodeFailed { node_id, error, error_type, handled: false, .. } if failed.is_none() => {
                 failed = Some((node_id.to_string(), error, error_type));
@@ -729,7 +739,7 @@ async fn run_collecting(
                 let given = step_outputs.iter().map(|(name, value)| (name.to_owned(), value.to_json())).collect();
                 outputs.insert(node_id.to_string(), Json::Object(given));
             }
-            Event::RunSucceeded { .. } => return Ok(()),
+            Event::RunSucceeded { .. } => return partial_failure(&subflow.yaml, &seen),
             Event::RunFailed { error, .. } => {
                 return Err(match failed {
                     Some((id, error, error_type)) => Failure::Step { id, error, error_type },
@@ -742,6 +752,21 @@ async fn run_collecting(
         }
     }
     Err(Failure::NotRun("the run ended without a result".to_owned()))
+}
+
+/// A run that ended well with items that failed is a failed trial when the document is to blame: the first step whose items
+/// failed, with how many. What a model's made-up answer could have caused is not (`partial_run::split`).
+fn partial_failure(flow_yaml: &str, events: &[Json]) -> Result<(), Failure> {
+    let split = super::partial_run::split(flow_yaml, crate::run_summary::partial_failures(events));
+    if let Some(note) = super::partial_run::suspect_note(&split.suspect, Language::English) {
+        log::info!("the trial run: {note}");
+    }
+    let Some(first) = split.real.first() else { return Ok(()) };
+    Err(Failure::Step {
+        id: first.failed_steps.first().cloned().unwrap_or_else(|| first.step_id.clone()),
+        error: super::partial_run::sentences(&split.real, Language::English),
+        error_type: "partial".to_owned(),
+    })
 }
 
 /// A problem for the model when a step reads something a SQL step did not give on the example
@@ -800,6 +825,12 @@ fn step_failure(subflow: &subflow::Subflow, id: &str, error: &str, error_type: &
              number it needs as a value computed by the SQL step, and compare with a filter",
         ),
         "invalid_input" => Some("Fix the step so the engine accepts it"),
+        // The run went to its end and some items failed on the way (`partial_failure`): the error says which and how many.
+        "partial" => Some(
+            "The run ended, but not every item of the example files went through: look at what the failing items have in \
+             common in the error and make the step accept it (a default for a value they do not have, a check before \
+             the step, or a path for the item that has none), so every item has a result",
+        ),
         // A check the draft has stops on what the steps before it made of the example files: the real run stops on the
         // same data (item 378's rerun 8, uc10: the trial said "not a fault of the draft" and the saved agent never ran).
         "text_check" => Some(

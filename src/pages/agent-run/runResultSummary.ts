@@ -1,5 +1,5 @@
 import { getHost } from '@/host'
-import type { RunSummary } from '@/api/runSummaryTypes'
+import type { PartialFailure, RunSummary } from '@/api/runSummaryTypes'
 import type { RunResultStat } from '@/pages/agent-run/testRunTypes'
 import type { StatusPillTone } from './StatusPill'
 import { formatCounterLabel, formatCounterValue } from './runCounters'
@@ -32,6 +32,8 @@ export interface RunResultView {
   stats: RunResultStat[]
   /** Null when the run listed no items. */
   table: RunResultTable | null
+  /** "Finished in part: 2 of 5 items failed at Compare prices: missing output": null when the run did all of its work. */
+  partialLine: string | null
   /** "5 steps done · 1 skipped · You approved 1, skipped 1"; null when nothing ran. */
   activity: string | null
   /** True when the run reported neither items nor counters. */
@@ -175,10 +177,31 @@ function buildActivity(summary: RunSummary): string | null {
   return parts.length > 0 ? parts.join(' · ') : null
 }
 
+/**
+ * The one line for a run that succeeded and did not finish all of its work: the first step that failed, how many of how
+ * many items, and the first error; "and 1 more step with failures" when there are others. Null for any other run.
+ *
+ * @param summary - The run's summary (RunSummary)
+ * @returns The line, or null (string | null)
+ */
+export function describePartial(summary: Pick<RunSummary, 'status' | 'partial'>): string | null {
+  const [first, ...others] = summary.partial
+  if (summary.status !== 'succeeded' || !first) return null
+  const t = messages().agentRun
+  const line = describeOne(first)
+  return others.length === 0 ? line : `${line} (${t.partialMoreSteps(others.length)})`
+}
+
+function describeOne(failure: PartialFailure): string {
+  const t = messages().agentRun
+  const describe = failure.handled ? t.partialHandledLine : t.partialFailureLine
+  return describe(failure.failed, failure.total, failure.title || failure.stepId, failure.firstError)
+}
+
 function describeStatus(summary: RunSummary): string {
   switch (summary.status) {
     case 'succeeded':
-      return messages().agentRun.theRunFinished
+      return summary.partial.length > 0 ? messages().agentRun.finishedInPart : messages().agentRun.theRunFinished
     case 'failed':
       return messages().agentRun.runDidNotFinish(summary.errorMessage ?? null)
     case 'paused':
@@ -201,6 +224,7 @@ export function buildRunResultView(summary: RunSummary): RunResultView {
   return {
     stats: buildStats(summary),
     table: buildItemTable(summary.items),
+    partialLine: describePartial(summary),
     activity: buildActivity(summary),
     hasNoOutputs: summary.items.length === 0 && summary.counters.length === 0,
     meta: (getHost().kind === 'web' ? messages().agentRun.inTheEditor : messages().agentRun.onThisComputer)(formatRunDay(summary.startedAt)),

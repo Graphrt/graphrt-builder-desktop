@@ -1,4 +1,5 @@
 import { joinClassNames } from '@/components/ui'
+import { messages } from '@/i18n'
 import { runStatusLabels, type RunStatus } from '@/pages/runs/runRecordTypes'
 
 const statusClassNames: Record<RunStatus, string> = {
@@ -19,11 +20,13 @@ export const runStatusDotClassNames: Record<RunStatus, string> = {
 }
 
 /** Compact status pill used in the runs table: a coloured dot and the status in plain words. */
-export function RunStatusPill({ status }: { status: RunStatus }) {
+/** A run that succeeded with something that failed on the way (`partialLine`) is yellow and says so; its line is the tooltip. */
+export function RunStatusPill({ status, partialLine }: { status: RunStatus; partialLine?: string }) {
+  const shown = status === 'done' && partialLine ? 'needsYou' : status
   return (
-    <span className={joinClassNames('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-[3px] text-[12px] font-semibold', statusClassNames[status])}>
-      <span aria-hidden="true" className={joinClassNames('size-1.5 shrink-0 rounded-full', runStatusDotClassNames[status])} />
-      {runStatusLabels[status]}
+    <span title={partialLine} className={joinClassNames('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-[3px] text-[12px] font-semibold', statusClassNames[shown])}>
+      <span aria-hidden="true" className={joinClassNames('size-1.5 shrink-0 rounded-full', runStatusDotClassNames[shown])} />
+      {shown === status ? runStatusLabels[status] : messages().runs.partialLabel}
     </span>
   )
 }

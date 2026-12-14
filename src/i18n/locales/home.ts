@@ -1,6 +1,6 @@
 import { defineMessages } from '../types'
 
-type RecentStatusKey = 'Needs you' | 'Done' | 'Failed' | 'Running' | 'Stopped'
+type RecentStatusKey = 'Needs you' | 'Done' | 'Partial' | 'Failed' | 'Running' | 'Stopped'
 type RunStatusKey = 'succeeded' | 'failed' | 'paused' | 'running' | 'aborted'
 
 /** Home dashboard (screen 09). */
@@ -142,7 +142,8 @@ export const home = defineMessages(
     setUp: 'Set up',
     fixSchedule: 'Fix schedule',
     columns: { agent: 'Agent', started: 'Started', result: 'Result', status: 'Status' },
-    recentStatus: { 'Needs you': 'Needs you', Done: 'Done', Failed: 'Failed', Running: 'Running', Stopped: 'Stopped' } satisfies Record<RecentStatusKey, string>,
+    lastRunPartial: 'Last run done in part',
+    recentStatus: { 'Needs you': 'Needs you', Done: 'Done', Partial: 'Done in part', Failed: 'Failed', Running: 'Running', Stopped: 'Stopped' } satisfies Record<RecentStatusKey, string>,
     couldNotLoadRecentRuns: (reason: string) => `Could not load recent runs: ${reason}`,
     loadingRuns: 'Loading runs…',
     noRunsYet: 'No runs yet. Test an agent to see it here',
@@ -336,7 +337,8 @@ export const home = defineMessages(
     setUp: 'Siapkan',
     fixSchedule: 'Perbaiki jadwal',
     columns: { agent: 'Agent', started: 'Mulai', result: 'Hasil', status: 'Status' },
-    recentStatus: { 'Needs you': 'Perlu kamu', Done: 'Selesai', Failed: 'Gagal', Running: 'Berjalan', Stopped: 'Dihentikan' },
+    lastRunPartial: 'Run terakhir selesai sebagian',
+    recentStatus: { 'Needs you': 'Perlu kamu', Done: 'Selesai', Partial: 'Selesai sebagian', Failed: 'Gagal', Running: 'Berjalan', Stopped: 'Dihentikan' },
     couldNotLoadRecentRuns: (reason) => `Run terbaru gagal dimuat. ${reason}`,
     loadingRuns: 'Memuat run…',
     noRunsYet: 'Belum ada run. Uji coba agent supaya muncul di sini',

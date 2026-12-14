@@ -172,6 +172,7 @@ function WhatNextCard({ agentId, runInputs, runId, status }: { agentId: string; 
 
 function ResultStatusPill({ run, isLoading }: { run: RunSummary | null; isLoading: boolean }) {
   if (isLoading || !run) return <StatusPill tone="neutral" size="title">{messages().agentRun.loading}</StatusPill>
+  if (run.status === 'succeeded' && run.partial.length > 0) return <StatusPill tone="amber" size="title">{messages().agentRun.finishedInPart}</StatusPill>
   if (run.status === 'succeeded') return <StatusPill tone="ok" size="title">{messages().agentRun.succeeded}</StatusPill>
   if (run.status === 'failed') return <StatusPill tone="danger" size="title">{messages().agentRun.failed}</StatusPill>
   if (run.status === 'paused') return <StatusPill tone="amber" size="title">{messages().agentRun.waitingForYou2}</StatusPill>
@@ -262,6 +263,11 @@ function ResultDetails({ resultRun }: { resultRun: ResultRun }) {
   const view = buildRunResultView(resultRun.summary)
   return (
     <>
+      {view.partialLine && (
+        <p role="status" className="m-0 rounded-lg bg-amber-soft px-3 py-2 text-[13px] font-medium text-amber-strong">
+          {view.partialLine}
+        </p>
+      )}
       <RunFilesCard runId={resultRun.summary.runId} files={resultRun.summary.files} />
       <RunStatTiles stats={view.stats} />
       <RunBudgetCard budget={resultRun.summary.budget} isUnavailable={resultRun.summary.budgetUnavailable} />

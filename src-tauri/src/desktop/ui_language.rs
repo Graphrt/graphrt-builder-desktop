@@ -211,6 +211,27 @@ impl UiStrings {
         }
     }
 
+    pub fn finished_in_part_title(self, agent_name: &str) -> String {
+        match self.language {
+            UiLanguage::En => format!("{agent_name} finished in part"),
+            UiLanguage::Id => format!("{agent_name} selesai sebagian"),
+        }
+    }
+
+    /// "2 of 5 items failed at Compare prices: missing output": what a run that succeeded did not finish, for its notification.
+    pub fn partial_body(self, failure: &crate::run_summary::PartialFailure) -> String {
+        let step = if failure.title.is_empty() { &failure.step_id } else { &failure.title };
+        let (failed, total, error) = (failure.failed, failure.total, &failure.first_error);
+        match (self.language, failure.handled) {
+            (UiLanguage::En, false) => format!("{failed} of {total} items failed at {step}: {error}"),
+            (UiLanguage::En, true) => format!("{step} failed {failed} of {total} times and the agent went on: {error}"),
+            (UiLanguage::Id, false) => format!("{failed} dari {total} butir gagal di langkah {step}: {error}"),
+            (UiLanguage::Id, true) => {
+                format!("langkah {step} gagal {failed} dari {total} kali dan agent tetap jalan: {error}")
+            }
+        }
+    }
+
     pub fn see_the_result_body(self) -> &'static str {
         self.pick("Click to see the result", "Klik untuk melihat hasilnya")
     }

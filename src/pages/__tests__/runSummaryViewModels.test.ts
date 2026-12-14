@@ -1,8 +1,9 @@
-import type { AgentRunStats, RunSummary } from '@/api/runSummaryTypes'
+import type { AgentRunStats, PartialFailure, RunSummary } from '@/api/runSummaryTypes'
 import type { Run } from '@/api/types'
 import { formatCounterLabel, formatCounterValue, pickHeadlineCounter } from '@/pages/agent-run/runCounters'
-import { buildItemTable, buildRunResultView, formatDurationMs, toneForItemStatus } from '@/pages/agent-run/runResultSummary'
+import { buildItemTable, buildRunResultView, describePartial, formatDurationMs, toneForItemStatus } from '@/pages/agent-run/runResultSummary'
 import { buildPausedRunItems, buildRecentRunRows, describeAgentRunStats } from '@/pages/home-dashboard/homeViewModel'
+import { toRunRecord } from '@/pages/runs/runViewModel'
 import { agentPath, runReviewPath } from '@/routes'
 
 const now = new Date('2026-11-18T12:00:00')
@@ -34,6 +35,7 @@ function buildSummary(changes: Partial<RunSummary>): RunSummary {
     finishedAt: new Date().toISOString(),
     durationMs: 41_000,
     steps: { succeeded: 0, failed: 0, skipped: 0 },
+    partial: [],
     approvals: { approved: 0, skipped: 0, waiting: 0 },
     usage: null,
     headline: null,
@@ -102,6 +104,7 @@ describe('run result view', () => {
         ],
         usage: { promptTokens: 1000, completionTokens: 240, totalTokens: 1240 },
         steps: { succeeded: 6, failed: 0, skipped: 1 },
+        partial: [],
         approvals: { approved: 2, skipped: 1, waiting: 0 },
       }),
     )
@@ -188,5 +191,49 @@ describe('home view model', () => {
     ])
     expect(rows.map((row) => row.runPath)).toEqual(['/runs?runId=a', '/runs/problems?runId=b', '/runs?runId=c'])
     expect(rows[0].agentPath).toBe(agentPath('builder', 'agent-1'))
+  })
+})
+
+describe('a run that succeeded and did not finish all of its work', () => {
+  const twoOfFive: PartialFailure = {
+    stepId: 'each_product',
+    title: 'Compare prices',
+    failed: 2,
+    total: 5,
+    firstError: 'missing output `our_price`',
+    handled: false,
+  }
+  const handled: PartialFailure = { stepId: 'send_email_report', title: 'Send the report', failed: 1, total: 1, firstError: 'No email password', handled: true }
+
+  it('says how many items failed, at which step and why, in one line', () => {
+    expect(describePartial({ status: 'succeeded', partial: [twoOfFive] })).toBe('Finished in part: 2 of 5 items failed at Compare prices: missing output `our_price`')
+    expect(describePartial({ status: 'succeeded', partial: [handled] })).toBe('Finished in part: Send the report failed 1 of 1 times and the agent went on: No email password')
+    expect(describePartial({ status: 'succeeded', partial: [twoOfFive, handled] })).toBe(
+      'Finished in part: 2 of 5 items failed at Compare prices: missing output `our_price` (and 1 more step with failures)',
+    )
+  })
+
+  it('says nothing for a run that did all of its work or did not succeed', () => {
+    expect(describePartial({ status: 'succeeded', partial: [] })).toBeNull()
+    expect(describePartial({ status: 'failed', partial: [twoOfFive] })).toBeNull()
+  })
+
+  it('shows the line on the result screen and a yellow mark in Home and the run history', () => {
+    const summary = buildSummary({ partial: [twoOfFive], headline: 'Reported 3 of 5 products.' })
+    const view = buildRunResultView(summary)
+    expect(view.partialLine).toBe('Finished in part: 2 of 5 items failed at Compare prices: missing output `our_price`')
+    expect(buildRunResultView(buildSummary({ headline: null })).builderReply).toBe('The run finished')
+    expect(buildRunResultView(buildSummary({ partial: [twoOfFive] })).builderReply).toBe('Finished in part')
+    expect(buildRunResultView(buildSummary({})).partialLine).toBeNull()
+
+    const run = buildRun({ outputs: { summary: 'Reported 3 of 5 products.' } })
+    const [row] = buildRecentRunRows([run], agentName, now, new Map([[run.id, [twoOfFive]]]))
+    expect(row.status).toBe('Partial')
+    expect(row.resultSummary).toContain('2 of 5 items failed')
+    expect(buildRecentRunRows([run], agentName, now)[0].status).toBe('Done')
+    const record = toRunRecord(run, 'Cafe offers', now, [twoOfFive])
+    expect(record.status).toBe('done')
+    expect(record.partialLine).toContain('Compare prices')
+    expect(toRunRecord(run, 'Cafe offers', now).partialLine).toBeUndefined()
   })
 })

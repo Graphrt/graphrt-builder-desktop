@@ -144,6 +144,8 @@ export function summarizeSampleRun(run: Run, events: GraphrtEvent[]): RunSummary
     finishedAt: run.finishedAt,
     durationMs: measureDurationMs(run),
     steps: tally.steps,
+    // The sample runs have no item that fails on the way.
+    partial: [],
     approvals: { ...tally.approvals, waiting: countWaitingApprovals(run) },
     usage: tally.usage.totalTokens > 0 || tally.usage.promptTokens > 0 ? tally.usage : null,
     headline: readHeadline(run.outputs),

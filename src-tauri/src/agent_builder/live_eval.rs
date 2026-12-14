@@ -43,6 +43,7 @@ mod rca_email;
 mod rca_files;
 mod rca_harness;
 mod rca_owner;
+mod rca_partial;
 mod rca_replay;
 mod rca_trials;
 mod report;

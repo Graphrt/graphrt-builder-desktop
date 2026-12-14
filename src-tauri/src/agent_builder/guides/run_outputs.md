@@ -12,3 +12,7 @@
   point at its fields, e.g. `value_selector: [count_results, messages_sent]`. Items the filter left out are a
   counter too (`without_phone`). Add a model step after it only when the job asks for a written report, and
   give it the counted numbers: it words them, it never counts.
+- A loop whose items may fail and go on (`error_handle_mode: continue-on-error` or `remove-abnormal-output`) says so in the
+  report: the `summary` sentence says how many of how many items failed ("Checked 3 of 5 products; 2 failed"), and `items`
+  has one object for every item that failed, with `status: failed` and the reason (the loop's `errors` list gives the
+  index and the error of each). A run in which every item failed never says "0 done" as if nothing had been asked.
