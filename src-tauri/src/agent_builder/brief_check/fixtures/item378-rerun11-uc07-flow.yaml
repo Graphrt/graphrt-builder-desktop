@@ -1,0 +1,335 @@
+version: "1"
+name: competitor-price-watch
+description: >-
+  Watches competitor prices across 5 products and reports daily price changes
+  compared to last week, sending alerts via email and Slack.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: products_csv
+      type: file
+      required: true
+      label: Products and Competitors CSV (harga-kami-dan-minggu-lalu.csv)
+  - id: settings
+    type: duckdb.query
+    title: Read the settings
+    tables:
+      settings:
+        path: config/settings.csv
+    sql: "SELECT {'send_email_report_to': (SELECT value FROM settings WHERE setting = 'send_email_report_to'), 'send_slack_report_channel': (SELECT value FROM settings WHERE setting = 'send_slack_report_channel')} AS facts"
+  - id: load_products
+    type: duckdb.query
+    title: Read product data from CSV
+    tables:
+      items:
+        path: uploads/{{#start.products_csv#}}
+    sql: |-
+      SELECT
+        "Produk Kami" AS product_name,
+        TRY_CAST("Harga Kami" AS DOUBLE) AS our_price,
+        "URL TokoTekno" AS url_tokotekno,
+        TRY_CAST("Harga TokoTekno minggu lalu" AS DOUBLE) AS price_tokotekno_last_week,
+        "URL Gadget Barat" AS url_gadgetbarat,
+        TRY_CAST("Harga Gadget Barat minggu lalu" AS DOUBLE) AS price_gadgetbarat_last_week,
+        "URL ElektroMart" AS url_elektromart,
+        TRY_CAST("Harga ElektroMart minggu lalu" AS DOUBLE) AS price_elektromart_last_week
+      FROM items
+  - id: check_loaded_products
+    type: rule-check
+    title: Check loaded products
+    values:
+      products:
+      - load_products
+      - data
+      - rows
+    rules:
+    - id: no_products_found
+      when: products | length == 0
+      severity: error
+      message: No product rows found in the CSV file. Please check the file format.
+    on_fail: error
+  - id: each_product
+    type: iteration
+    title: Inspect each product
+    iterator_selector:
+    - load_products
+    - data
+    - rows
+    output_selector:
+    - product_summary
+    - output
+    is_parallel: false
+    error_handle_mode: continue-on-error
+  - id: each_start
+    type: iteration-start
+    parent: each_product
+  - id: fetch_tokotekno
+    type: http-request
+    title: Fetch TokoTekno page
+    parent: each_product
+    method: get
+    url: "{{#each_product.item.url_tokotekno#}}"
+    headers: "Accept: text/html"
+    timeout:
+      connect: 5
+      read: 20
+  - id: fetch_gadgetbarat
+    type: http-request
+    title: Fetch Gadget Barat page
+    parent: each_product
+    method: get
+    url: "{{#each_product.item.url_gadgetbarat#}}"
+    headers: "Accept: text/html"
+    timeout:
+      connect: 5
+      read: 20
+  - id: fetch_elektromart
+    type: http-request
+    title: Fetch ElektroMart page
+    parent: each_product
+    method: get
+    url: "{{#each_product.item.url_elektromart#}}"
+    headers: "Accept: text/html"
+    timeout:
+      connect: 5
+      read: 20
+  - id: extract_and_compare
+    type: llm
+    title: Extract current prices and compare
+    parent: each_product
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    prompt_template:
+    - role: system
+      text: >-
+        You are an expert e-commerce pricing analyst. Your task is to extract the
+        current price and stock status for the given product from three different competitor
+        web pages (TokoTekno, Gadget Barat, ElektroMart). Prices may appear as formatted
+        text (e.g., 'Rp 1.299.000'), as plain numbers, or inside structured data; handle
+        all of them accurately and parse them into clean numbers. If a competitor page
+        cannot be read, returns an error, or the product is missing from the page,
+        explicitly state this in the analysis note and set the price to null or indicate that the
+        product was not found; NEVER guess a price or treat it as zero. Compare the
+        current price against last week's price and our price. Report ONLY if there is a price
+        change of 5% or more, or if the product went out of stock or came back in stock.
+        If no significant change occurred, set 'significant_change' to false. Provide
+        clean numbers without currency symbols, or null if out of stock, missing, or not
+        found. Write all descriptions in English.
+    - role: user
+      text: |-
+        Product: {{#each_product.item.product_name#}} Our Price: {{#each_product.item.our_price#}}
+        Competitor 1: TokoTekno Last Week Price: {{#each_product.item.price_tokotekno_last_week#}} Page text: {{#fetch_tokotekno.text#}}
+        Competitor 2: Gadget Barat Last Week Price: {{#each_product.item.price_gadgetbarat_last_week#}} Page text: {{#fetch_gadgetbarat.text#}}
+        Competitor 3: ElektroMart Last Week Price: {{#each_product.item.price_elektromart_last_week#}} Page text: {{#fetch_elektromart.text#}}
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          product_name:
+            type: string
+          significant_change:
+            type: boolean
+          competitor_name:
+            type: string
+          old_price:
+            type: number
+          new_price:
+            type: number
+          percent_change:
+            type: number
+          stock_status:
+            type: string
+          comparison_with_our_price:
+            type: string
+          analysis_note:
+            type: string
+        required:
+        - product_name
+        - significant_change
+        - analysis_note
+    revise:
+      max_rounds: 1
+  - id: product_summary
+    type: template-transform
+    title: Package product result
+    parent: each_product
+    template: |
+      {
+        "name": "{{ each_product_item_product_name }}",
+        "details": {{ extract_and_compare_structured_output | default({}, true) | tojson }},
+        "status": "{{ 'checked' if extract_and_compare_structured_output else 'failed' }}"
+      }
+    variables:
+    - variable: each_product_item_product_name
+      value_selector:
+      - each_product
+      - item
+      - product_name
+    - variable: extract_and_compare_structured_output
+      value_selector:
+      - extract_and_compare
+      - structured_output
+  - id: count_results
+    type: code
+    title: Aggregate price change results
+    code_language: javascript
+    variables:
+    - variable: summaries
+      value_selector:
+      - each_product
+      - output
+    code: |
+      function main({ summaries }) {
+        const list = summaries || [];
+        const items = list.map((entry) => {
+          let data = entry;
+          if (typeof entry === 'string') {
+            try { data = JSON.parse(entry); } catch (e) { data = { name: "Unknown", status: "failed" }; }
+          }
+          return {
+            name: data.name || "Unknown",
+            status: data.status || "failed",
+            details: data.details || {}
+          };
+        });
+
+        const significantItems = items.filter((i) => i.status === "checked" && i.details.significant_change === true);
+        const summary = "Found " + significantItems.length + " significant price or stock changes across competitors today.";
+
+        return {
+          items: significantItems,
+          products_checked: significantItems.length,
+          summary,
+          has_changes: significantItems.length > 0
+        };
+      }
+    outputs:
+      items:
+        type: any
+      products_checked:
+        type: number
+      summary:
+        type: string
+      has_changes:
+        type: boolean
+  - id: check_has_changes
+    type: if-else
+    title: Check if there are changes to report
+    cases:
+    - case_id: report_needed
+      logical_operator: and
+      conditions:
+      - variable_selector:
+        - count_results
+        - has_changes
+        comparison_operator: is
+        value: "true"
+  - id: approve_send_email
+    type: human-input
+    title: Approve sending email report
+    prompt: >-
+      Send competitor price report by email and post to Slack
+      {{#settings.data.value.send_slack_report_channel#}}?
+    form:
+      fields:
+      - name: email_body
+        label: Report Summary
+        type: paragraph
+        required: false
+        default: "{{#count_results.summary#}}"
+    actions:
+    - id: send
+      title: Send Email and Slack
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  - id: send_email_report
+    type: email.send_email
+    title: Send email report
+    to: "{{#settings.data.value.send_email_report_to#}}"
+    subject: Daily Competitor Price Report - Changes Detected
+    text: "{{#count_results.summary#}}"
+  - id: send_slack_report
+    type: slack.api_request
+    title: Post to Slack channel
+    method: POST
+    path: /chat.postMessage
+    body:
+      channel: "{{#settings.data.value.send_slack_report_channel#}}"
+      text: "{{#count_results.summary#}}"
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - count_results
+      - summary
+    - variable: items
+      value_selector:
+      - count_results
+      - items
+    - variable: products_checked
+      value_selector:
+      - count_results
+      - products_checked
+  - id: approve_fetch_tokotekno
+    type: human-input
+    title: "Ask before: Fetch TokoTekno page"
+    prompt: >-
+      Go ahead with "Fetch TokoTekno page"? This step sends or changes something
+      outside the app.
+    actions:
+    - id: approve
+      title: Approve
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+    parent: each_product
+  edges:
+  - source: settings
+    target: load_products
+  - source: load_products
+    target: check_loaded_products
+  - source: check_loaded_products
+    target: each_product
+  - source: each_start
+    target: approve_fetch_tokotekno
+  - source: fetch_tokotekno
+    target: fetch_gadgetbarat
+  - source: fetch_gadgetbarat
+    target: fetch_elektromart
+  - source: fetch_elektromart
+    target: extract_and_compare
+  - source: extract_and_compare
+    target: product_summary
+  - source: each_product
+    target: count_results
+  - source: count_results
+    target: check_has_changes
+  - source: check_has_changes
+    target: approve_send_email
+    handle: report_needed
+  - source: check_has_changes
+    target: end
+    handle: "false"
+  - source: approve_send_email
+    target: send_email_report
+    handle: send
+  - source: approve_send_email
+    target: end
+    handle: skip
+  - source: send_email_report
+    target: send_slack_report
+  - source: send_slack_report
+    target: end
+  - source: approve_fetch_tokotekno
+    target: fetch_tokotekno
+    handle: approve
+  - source: start
+    target: settings

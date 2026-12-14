@@ -44,6 +44,9 @@ pub(super) const INPUT_KIND: &str = "input_kind";
 /// A `file` input no example file stands for ([`super::file_input_without_example`]).
 pub(super) const FILE_INPUT: &str = "file_input";
 
+/// A count named for everything a code step looked at that counts only the list it filtered ([`super::counted_after_filter`]).
+pub(super) const COUNTED_AFTER_FILTER: &str = "counted_after_filter";
+
 /// A brand filter with a text the column never holds ([`super::period_scope`]).
 pub(super) const BRAND_VALUES: &str = "brand_values";
 
@@ -115,6 +118,7 @@ const WAIVERS: &[(&str, &str)] = &[
     (BRAND_VALUES, "which is not a value of that column in the attached file"),
     (INPUT_KIND, "A step reads a file of another kind than the input is"),
     (FILE_INPUT, "is a file no example file stands for"),
+    (COUNTED_AFTER_FILTER, "counts the list left by `.filter(`"),
     (ATTRIBUTION, "and its grounding has no `attribution`"),
     (PARTS, "The request asks for"),
     (TEXT_CELLS, "write numbers as text for a deck table"),
@@ -147,6 +151,7 @@ pub(super) fn is_soft(key: &str) -> bool {
             | DECK_STALE
             | INPUT_KIND
             | FILE_INPUT
+            | COUNTED_AFTER_FILTER
             | BRAND_VALUES
             | ATTRIBUTION
             | PARTS
@@ -297,6 +302,10 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
         FILE_INPUT => (
             "sebuah input file tidak punya file contoh, jadi langkah yang membacanya tidak bisa saya coba dan Anda harus memilih file yang belum pernah saya lihat di setiap run",
             "a file input has no example file, so I could not try the steps that read it and you would pick a file I have never seen at every run",
+        ),
+        COUNTED_AFTER_FILTER => (
+            "sebuah angka bernama \"yang diperiksa\" hanya menghitung daftar yang sudah disaring, jadi terbaca seolah sisanya tidak diperiksa",
+            "a count named for what was looked at counts only the list a filter kept, so it reads as if the others were not looked at",
         ),
         INPUT_KIND => (
             "sebuah input file dibaca langkah yang mengambil jenis file lain, jadi run bisa berhenti di awal",

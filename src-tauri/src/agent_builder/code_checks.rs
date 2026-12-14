@@ -10,7 +10,7 @@ use serde_json::Value as Json;
 const AFTER_PROPERTY: &[&str] = &["in", "instanceof", "of", "as", "satisfies"];
 
 /// `code` with its comments and the insides of its strings blanked, so a word of a text is not read as code.
-fn without_text(code: &str) -> String {
+pub(super) fn without_text(code: &str) -> String {
     let chars: Vec<char> = code.chars().collect();
     let mut out = String::with_capacity(code.len());
     let mut index = 0;

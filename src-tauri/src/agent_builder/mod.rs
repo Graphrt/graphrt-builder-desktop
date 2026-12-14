@@ -60,6 +60,7 @@ pub(crate) mod config_split;
 mod context_files;
 #[cfg(test)]
 mod conversation_tests;
+mod counted_after_filter;
 mod credit_wait;
 mod cross_source;
 mod currency;
@@ -2778,6 +2779,7 @@ fn validate_draft_waiving(
         unused_tables::unused_tables_problem(flow_yaml),
         sql_addresses::address_in_query_problem(flow_yaml),
         code_checks::first_run_problem(flow_yaml),
+        gate(waivers::COUNTED_AFTER_FILTER, counted_after_filter::problem(flow_yaml)),
         sql_params::unbound_params_problem(flow_yaml),
         sql_params::file_function_problem(flow_yaml),
         keep_columns::listed_columns_problem(flow_yaml, trust.files),

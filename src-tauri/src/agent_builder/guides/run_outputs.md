@@ -16,3 +16,6 @@
   report: the `summary` sentence says how many of how many items failed ("Checked 3 of 5 products; 2 failed"), and `items`
   has one object for every item that failed, with `status: failed` and the reason (the loop's `errors` list gives the
   index and the error of each). A run in which every item failed never says "0 done" as if nothing had been asked.
+- A number a `code` step returns is named for what it counts. `products_checked` is every product the step was given
+  (`items.length`); the ones a `.filter(` kept have their own name (`changed_count`, `significant_count`). A list that
+  was cut and counted as "checked" reads as if the others were never looked at.

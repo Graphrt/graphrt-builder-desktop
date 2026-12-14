@@ -427,21 +427,35 @@ fn rewrite_edges(
             _ => kept.extend(outgoing.into_iter().cloned()),
         }
     }
-    // Bypass the removed steps, one at a time (a removed step may follow another).
-    for id in removed {
-        let before: Vec<(String, String, Option<String>)> =
-            kept.iter().filter(|(_, target, _)| target == id).cloned().collect();
-        let after: Vec<(String, String, Option<String>)> =
-            kept.iter().filter(|(source, ..)| source == id).cloned().collect();
-        kept.retain(|(source, target, _)| source != id && target != id);
-        for (predecessor, _, handle) in &before {
-            for (_, successor, _) in &after {
-                if !removed.contains(predecessor) && predecessor != successor {
-                    kept.push((predecessor.clone(), successor.clone(), handle.clone()));
+    // Bypass the removed steps: a step that led to one leads to the steps after it that stay, however many removed steps
+    // follow each other (item 378's rerun 11, uc07: three fetches in a row, taken out one at a time in the order of their
+    // names, cut the loop body off the approval before it, so the loop made nothing and the step after it read `null`).
+    let leads_to = |from: &str| -> Vec<(String, Option<String>)> {
+        let mut found: Vec<(String, Option<String>)> = Vec::new();
+        for (_, target, handle) in kept.iter().filter(|(source, ..)| source == from) {
+            let mut seen: HashSet<&str> = HashSet::new();
+            let mut pending: Vec<&str> = vec![target.as_str()];
+            while let Some(next) = pending.pop() {
+                if !removed.contains(next) {
+                    let reached = (next.to_owned(), handle.clone());
+                    if !found.contains(&reached) {
+                        found.push(reached);
+                    }
+                } else if seen.insert(next) {
+                    pending.extend(kept.iter().filter(|(source, ..)| source == next).map(|(_, to, _)| to.as_str()));
                 }
             }
         }
-    }
+        found
+    };
+    let sources: BTreeSet<String> =
+        kept.iter().map(|(source, ..)| source.clone()).filter(|source| !removed.contains(source)).collect();
+    let bypassed: Vec<(String, String, Option<String>)> = sources
+        .iter()
+        .flat_map(|source| leads_to(source).into_iter().map(|(target, handle)| (source.clone(), target, handle)))
+        .filter(|(source, target, _)| source != target)
+        .collect();
+    let mut kept = bypassed;
     kept.sort();
     kept.dedup();
     kept.into_iter()
