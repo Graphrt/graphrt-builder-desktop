@@ -1,0 +1,439 @@
+version: "1"
+name: daily-competitor-price-tracker
+description: >-
+  Monitors competitor prices across 5 products every morning and compares them
+  with last week and your own store.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: price_sheet
+      type: file
+      required: true
+      label: Price tracking CSV (harga-kami-dan-minggu-lalu.csv)
+  - id: app_settings
+    type: duckdb.query
+    title: Read the settings
+    tables:
+      settings:
+        path: config/settings.csv
+    sql: "SELECT {'send_slack_report_channel': (SELECT value FROM settings WHERE setting = 'send_slack_report_channel')} AS facts"
+  - id: read_csv
+    type: excel-csv.read
+    title: Read product price sheet
+    input: uploads/{{#start.price_sheet#}}
+  - id: parse_rows
+    type: code
+    title: Prepare products and target URLs
+    code_language: javascript
+    variables:
+    - variable: rows
+      value_selector:
+      - read_csv
+      - data
+      - rows
+    code: |
+      function main({ rows }) {
+        const list = (rows || []).map(r => ({
+          name: r["Produk Kami"] || "",
+          our_price: Number(r["Harga Kami"]) || 0,
+          tokotekno_url: r["URL TokoTekno"] || "",
+          tokotekno_last_price: Number(r["Harga TokoTekno minggu lalu"]) || 0,
+          gadgetbarat_url: r["URL Gadget Barat"] || "",
+          gadgetbarat_last_price: Number(r["Harga Gadget Barat minggu lalu"]) || 0,
+          elektromart_url: r["URL ElektroMart"] || "",
+          elektromart_last_price: Number(r["Harga ElektroMart minggu lalu"]) || 0
+        }));
+        const sample = list[0] || {};
+        return {
+          products: list,
+          tokotekno_url: sample.tokotekno_url || "",
+          gadgetbarat_url: sample.gadgetbarat_url || "",
+          elektromart_url: sample.elektromart_url || ""
+        };
+      }
+    outputs:
+      products:
+        type: any
+      tokotekno_url:
+        type: string
+      gadgetbarat_url:
+        type: string
+      elektromart_url:
+        type: string
+  - id: fetch_tokotekno
+    type: http-request
+    title: Fetch TokoTekno page
+    method: get
+    url: "{{#parse_rows.tokotekno_url#}}"
+    headers: "Accept: text/html"
+    timeout:
+      connect: 10
+      read: 30
+    retry:
+      max_retries: 2
+      interval_ms: 2000
+      backoff: 2.0
+  - id: fetch_gadgetbarat
+    type: http-request
+    title: Fetch Gadget Barat page
+    method: get
+    url: "{{#parse_rows.gadgetbarat_url#}}"
+    headers: "Accept: text/html"
+    timeout:
+      connect: 10
+      read: 30
+    retry:
+      max_retries: 2
+      interval_ms: 2000
+      backoff: 2.0
+  - id: fetch_elektromart
+    type: http-request
+    title: Fetch ElektroMart page
+    method: get
+    url: "{{#parse_rows.elektromart_url#}}"
+    headers: "Accept: text/html"
+    timeout:
+      connect: 10
+      read: 30
+    retry:
+      max_retries: 2
+      interval_ms: 2000
+      backoff: 2.0
+  - id: extract_prices
+    type: llm
+    title: Extract current competitor prices
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    prompt_template:
+    - role: system
+      text: >-
+        You extract product prices from competitor page content. Read the text of
+        TokoTekno (HTML cards/text with product names and prices), Gadget Barat (HTML table
+        holding products and prices), and ElektroMart (JSON-LD structured data or product
+        list). Match each product from the reference list and return its current price as
+        an integer number in IDR, handling formats like 'Rp 1.299.000', plain numbers,
+        and structured data. If a page cannot be read or a product is missing, set its
+        price to null—never guess a price or treat it as zero.
+    - role: user
+      text: |-
+        Products to find: {{#parse_rows.products#}}
+        Page content TokoTekno: {{#fetch_tokotekno.text#}}
+        Page content Gadget Barat: {{#fetch_gadgetbarat.text#}}
+        Page content ElektroMart: {{#fetch_elektromart.text#}}
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          items:
+            type: array
+            items:
+              type: object
+              properties:
+                product_name:
+                  type: string
+                tokotekno_current_price:
+                  type:
+                  - number
+                  - "null"
+                gadgetbarat_current_price:
+                  type:
+                  - number
+                  - "null"
+                elektromart_current_price:
+                  type:
+                  - number
+                  - "null"
+              required:
+              - product_name
+              - tokotekno_current_price
+              - gadgetbarat_current_price
+              - elektromart_current_price
+        required:
+        - items
+    revise:
+      max_rounds: 1
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - compare_prices
+      - summary
+    - variable: items
+      value_selector:
+      - compare_prices
+      - items
+    - variable: products_tracked
+      value_selector:
+      - compare_prices
+      - products_tracked
+    - variable: price_changes_found
+      value_selector:
+      - compare_prices
+      - price_changes_found
+    - variable: cheaper_competitor_products
+      value_selector:
+      - compare_prices
+      - cheaper_competitor_products
+  - id: approve_fetch_tokotekno
+    type: human-input
+    title: "Ask before: Fetch TokoTekno page"
+    prompt: >-
+      Go ahead with "Fetch TokoTekno page"? This step sends or changes something
+      outside the app.
+    actions:
+    - id: approve
+      title: Approve
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  - id: approve_fetch_gadgetbarat
+    type: human-input
+    title: "Ask before: Fetch Gadget Barat page"
+    prompt: >-
+      Go ahead with "Fetch Gadget Barat page"? This step sends or changes something
+      outside the app.
+    actions:
+    - id: approve
+      title: Approve
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  - id: approve_fetch_elektromart
+    type: human-input
+    title: "Ask before: Fetch ElektroMart page"
+    prompt: >-
+      Go ahead with "Fetch ElektroMart page"? This step sends or changes something
+      outside the app.
+    actions:
+    - id: approve
+      title: Approve
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  - id: compare_prices
+    type: code
+    title: Filter and format significant price changes
+    code_language: javascript
+    variables:
+    - variable: baseline
+      value_selector:
+      - parse_rows
+      - products
+    - variable: current
+      value_selector:
+      - extract_prices
+      - structured_output
+      - items
+    code: |
+      function main({ baseline, current }) {
+        const currentMap = new Map((current || []).map(c => [c.product_name, c]));
+        let totalChanges = 0;
+        let cheaperCount = 0;
+
+        const items = (baseline || []).map(b => {
+          const cur = currentMap.get(b.name) || {};
+          const competitors = [
+            { name: "TokoTekno", last: b.tokotekno_last_price, cur: cur.tokotekno_current_price },
+            { name: "Gadget Barat", last: b.gadgetbarat_last_price, cur: cur.gadgetbarat_current_price },
+            { name: "ElektroMart", last: b.elektromart_last_price, cur: cur.elektromart_current_price }
+          ];
+
+          const significantChanges = [];
+
+          competitors.forEach(comp => {
+            const oldP = comp.last || 0;
+            const newP = comp.cur;
+
+            // Stock change: out of stock (null/0) to in-stock (>0) or vice versa
+            const wasInStock = oldP > 0;
+            const isInStock = newP !== null && newP !== undefined && newP > 0;
+
+            if (wasInStock !== isInStock) {
+              const statusText = isInStock ? "came back in stock" : "went out of stock";
+              significantChanges.push(`${comp.name} ${statusText} (old: ${oldP}, new: ${newP ?? 'Out of stock'})`);
+              totalChanges++;
+            } else if (wasInStock && isInStock && oldP > 0) {
+              const diffPercent = ((newP - oldP) / oldP) * 100;
+              if (Math.abs(diffPercent) >= 5) {
+                const direction = diffPercent > 0 ? "up" : "down";
+                significantChanges.push(`${comp.name}: changed by ${diffPercent.toFixed(1)}% (${direction}), old price: ${oldP}, new price: ${newP}, compared to our price: ${b.our_price}`);
+                totalChanges++;
+              }
+            }
+          });
+
+          const competitorPrices = competitors.map(c => c.cur).filter(p => typeof p === 'number' && p > 0);
+          const minCompetitor = competitorPrices.length ? Math.min(...competitorPrices) : null;
+          if (minCompetitor && minCompetitor < b.our_price) {
+            cheaperCount++;
+          }
+
+          return {
+            name: b.name,
+            status: significantChanges.length > 0 ? "changed" : "steady",
+            our_price: b.our_price,
+            tokotekno_current_price: cur.tokotekno_current_price,
+            gadgetbarat_current_price: cur.gadgetbarat_current_price,
+            elektromart_current_price: cur.elektromart_current_price,
+            min_competitor_price: minCompetitor,
+            changes: significantChanges.length ? significantChanges.join("; ") : "No significant price changes (>=5%) or stock changes"
+          };
+        });
+
+        return {
+          items,
+          products_tracked: items.length,
+          price_changes_found: totalChanges,
+          cheaper_competitor_products: cheaperCount,
+          summary: `Checked ${items.length} products across 3 competitors: found ${totalChanges} significant changes (>=5% price change or stock status change), with ${cheaperCount} products where competitors undercut your price.`
+        };
+      }
+    outputs:
+      items:
+        type: any
+      products_tracked:
+        type: number
+      price_changes_found:
+        type: number
+      cheaper_competitor_products:
+        type: number
+      summary:
+        type: string
+  - id: read_settings
+    type: excel-csv.read
+    title: Read settings for threshold
+    input: config/settings.csv
+  - id: check_report_needed
+    type: if-else
+    title: Check if report should be sent
+    cases:
+    - case_id: send
+      logical_operator: and
+      conditions:
+      - variable_selector:
+        - compare_prices
+        - price_changes_found
+        comparison_operator: ">"
+        value: "0"
+  - id: approve_email
+    type: human-input
+    title: Approve sending email report
+    prompt: >-
+      Send competitor price report via email to
+      {{#read_settings.data.rows.0.email_recipient#}}?
+    form:
+      fields:
+      - name: body
+        label: Email body
+        type: paragraph
+        required: false
+        default: "{{#compare_prices.summary#}}"
+    actions:
+    - id: send
+      title: Send
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  - id: send_email_report
+    type: email.send_email
+    title: Send email report
+    to: "{{#read_settings.data.rows.0.email_recipient#}}"
+    subject: Daily Competitor Price Report
+    text: "{{#approve_email.body#}}"
+  - id: approve_slack
+    type: human-input
+    title: Approve sending Slack message
+    prompt: "Send competitor price report to Slack #pricing?"
+    form:
+      fields:
+      - name: message
+        label: Slack message
+        type: paragraph
+        required: false
+        default: "{{#compare_prices.summary#}}"
+    actions:
+    - id: send
+      title: Send
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  - id: send_slack_report
+    type: slack.api_request
+    title: Post to Slack
+    method: POST
+    path: /chat.postMessage
+    body:
+      channel: "#pricing"
+      text: "{{#approve_slack.message#}}"
+  edges:
+  - source: app_settings
+    target: read_csv
+  - source: read_csv
+    target: parse_rows
+  - source: parse_rows
+    target: approve_fetch_tokotekno
+  - source: parse_rows
+    target: approve_fetch_gadgetbarat
+  - source: parse_rows
+    target: approve_fetch_elektromart
+  - source: fetch_tokotekno
+    target: extract_prices
+  - source: fetch_gadgetbarat
+    target: extract_prices
+  - source: fetch_elektromart
+    target: extract_prices
+  - source: approve_fetch_tokotekno
+    target: fetch_tokotekno
+    handle: approve
+  - source: approve_fetch_gadgetbarat
+    target: fetch_gadgetbarat
+    handle: approve
+  - source: approve_fetch_elektromart
+    target: fetch_elektromart
+    handle: approve
+  - source: extract_prices
+    target: compare_prices
+  - source: compare_prices
+    target: end
+  - source: app_settings
+    target: read_settings
+  - source: compare_prices
+    target: check_report_needed
+  - source: check_report_needed
+    target: approve_email
+    handle: send
+  - source: approve_email
+    target: send_email_report
+    handle: send
+  - source: send_email_report
+    target: approve_slack
+  - source: approve_slack
+    target: send_slack_report
+    handle: send
+  - source: send_slack_report
+    target: end
+  - source: check_report_needed
+    target: end
+    handle: "false"
+  - source: approve_email
+    target: approve_slack
+    handle: skip
+  - source: approve_slack
+    target: end
+    handle: skip
+  - source: start
+    target: app_settings
+  - source: start
+    target: read_settings
+  - source: read_settings
+    target: read_csv

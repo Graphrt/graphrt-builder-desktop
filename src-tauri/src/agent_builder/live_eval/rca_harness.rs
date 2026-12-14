@@ -104,3 +104,43 @@ async fn rca_harness() {
         "RCA4 total: values of cases {with_values}, reached the agent before {value_used_before}, after {value_used_after}; required approval fields left empty before {required_before}, after {required_after}; \"no file written\" claims that the saved run's folder contradicts {contradicted} (the report said them; the harness now says so)"
     );
 }
+
+/// Item 378's rerun 9, uc08 (and uc03, uc07): a row of the settings table that a required field of a step reads was empty,
+/// and the agent was saved as if it could run. Counts, on the saved agents of a recorded round, the agents the app now marks
+/// not ready for that (`readiness::empty_settings`), with the catalog's required fields. No model.
+/// `GRAPHRT_RCA_ROUND=<round> cargo test --lib agent_builder::live_eval::rca_harness::rca_empty_settings -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the recorded round and the network to the plugin catalog; no model"]
+async fn rca_empty_settings() {
+    use crate::agent_builder::language::Language;
+    use crate::agent_builder::settings_table;
+    let round = PathBuf::from(shellexpand_home(&std::env::var("GRAPHRT_RCA_ROUND").expect("GRAPHRT_RCA_ROUND")));
+    let credentials = Arc::new(CredentialStore::in_memory());
+    let app_data = tempfile::tempdir().unwrap();
+    let _ = APP_DATA.set(app_data.path().to_path_buf());
+    let _plugins = plugin_service(app_data.path(), credentials).await;
+    let cases: serde_json::Value = serde_json::from_str(CASES).expect("use-cases.json");
+    let (mut agents, mut marked) = (0, 0);
+    for case in cases.as_array().expect("cases") {
+        let id = case["id"].as_str().unwrap_or_default();
+        let dir = round.join("raw").join(id).join("graphrt-auto").join(format!("{id}-a1"));
+        let Ok(flow) = std::fs::read_to_string(dir.join("flow.yaml")) else { continue };
+        agents += 1;
+        let table = std::fs::read_dir(dir.join("workspace").join("agent-files"))
+            .ok()
+            .and_then(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .find_map(|entry| std::fs::read_to_string(entry.path().join("config").join("settings.csv")).ok())
+            })
+            .unwrap_or_default();
+        let found = settings_table::empty_required(&flow, &table);
+        if found.is_empty() {
+            println!("RCA9 {id}: no empty row that a required field reads");
+        } else {
+            marked += 1;
+            println!("RCA9 {id}: {}", settings_table::empty_required_words(&found, Language::English));
+        }
+    }
+    println!("RCA9 total: agents {agents}, marked not ready before saving {marked} (before the change: 0)");
+}

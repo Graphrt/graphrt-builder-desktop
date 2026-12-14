@@ -192,7 +192,7 @@ fn eval_path(name: &str) -> String {
 }
 
 /// A CSV text split into rows of cells (quotes, doubled quotes and line breaks inside quotes handled).
-fn parse_csv(text: &str, separator: char) -> Vec<Vec<String>> {
+pub(crate) fn parse_csv(text: &str, separator: char) -> Vec<Vec<String>> {
     let mut rows = Vec::new();
     let (mut row, mut cell, mut quoted) = (Vec::new(), String::new(), false);
     let mut characters = text.chars().peekable();

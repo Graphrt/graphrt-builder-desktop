@@ -268,3 +268,69 @@ graph:
     let left = crate::agent_builder::literal_contacts::leave_literals_out(moved.flow_yaml);
     assert!(!left.contains("Mail the owner at gudang@"), "{left}");
 }
+
+// Item 378's rerun 9: the recipient row of the table was empty and the agent was saved as if it could run.
+const RERUN9_UC03: &str = include_str!("../brief_check/fixtures/item378-rerun9-uc03-flow.yaml");
+const RERUN9_UC07: &str = include_str!("../brief_check/fixtures/item378-rerun9-uc07-flow.yaml");
+const RERUN9_UC08: &str = include_str!("../brief_check/fixtures/item378-rerun9-uc08-flow.yaml");
+
+/// What the catalog says of the email step, and of a chat message that needs a channel and a text.
+fn required(kind: &str) -> Vec<String> {
+    match kind {
+        "email.send_email" => vec!["to".into(), "subject".into()],
+        "slack.post_message" => vec!["channel".into(), "text".into()],
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn an_empty_row_that_is_all_a_required_field_reads_is_found_with_its_step() {
+    let csv = "setting,value,note\nrecipient_emails,,Email peserta rapat\n";
+    let found = empty_required_with(RERUN9_UC08, csv, &required);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        (found[0].setting.as_str(), found[0].step_id.as_str(), found[0].field.as_str()),
+        ("recipient_emails", "send_email_notes", "to")
+    );
+    let words = empty_required_words(&found, Language::Indonesian);
+    assert!(words.starts_with("Belum siap dijalankan"), "{words}");
+    assert!(words.contains("`recipient_emails`") && words.contains("config/settings.csv"), "{words}");
+    assert!(empty_required_words(&found, Language::English).starts_with("Not ready to run"));
+}
+
+#[test]
+fn a_filled_row_or_an_optional_field_is_not_a_gap() {
+    let filled = "setting,value,note\nrecipient_emails,\"a@x.example, b@x.example\",\n";
+    assert!(empty_required_with(RERUN9_UC08, filled, &required).is_empty());
+    // The same document with a step that does not need the field: the empty row is the person's to fill, nothing stops.
+    assert!(empty_required_with(RERUN9_UC08, "setting,value,note\nrecipient_emails,,\n", &|_| Vec::new()).is_empty());
+    // A row nobody reads in a required field.
+    assert!(empty_required_with(RERUN9_UC08, "setting,value,note\nother,,\n", &required).is_empty());
+}
+
+#[test]
+fn the_row_is_found_in_any_agent_whose_required_field_reads_it() {
+    // uc03: a Slack channel with a value and an email recipient row with none.
+    let csv = "setting,value,note\nkirim_slack_channel,#penjualan-harian,\nemail_tujuan,,\nkirim_email_to,owner@rotimentari.example.test,\n";
+    let found = empty_required_with(RERUN9_UC03, csv, &required);
+    assert_eq!(found.iter().map(|gap| gap.setting.as_str()).collect::<Vec<_>>(), ["email_tujuan"], "{found:?}");
+    // uc07: the model read the table as a sheet and asked for a row that is not in it: the recipient is empty too.
+    let csv = "setting,value,note\nsend_slack_report_channel,#pricing,\n";
+    let found = empty_required_with(RERUN9_UC07, csv, &required);
+    assert_eq!(found.iter().map(|gap| gap.setting.as_str()).collect::<Vec<_>>(), ["email_recipient"], "{found:?}");
+}
+
+#[test]
+fn a_field_with_another_address_beside_the_empty_row_is_not_empty() {
+    let flow = RERUN9_UC08.replace(
+        "to: \"{{#settings.data.value.recipient_emails#}}\"",
+        "to: \"{{#settings.data.value.recipient_emails#}}, boss@x.example\"",
+    );
+    assert!(empty_required_with(&flow, "setting,value,note\nrecipient_emails,,\n", &required).is_empty());
+}
+
+#[test]
+fn a_read_of_another_sheet_is_not_a_setting() {
+    let flow = RERUN9_UC07.replace("config/settings.csv", "data/other.csv");
+    assert!(empty_required_with(&flow, "setting,value,note\nx,,\n", &required).is_empty());
+}

@@ -583,6 +583,146 @@ pub(super) fn completed(flow_yaml: &str, existing: Option<&str>) -> Option<Strin
     (Some(whole.as_str()) != existing).then_some(whole)
 }
 
+/// A row of the table with no value that a step cannot do without: the field `field` of step `step_id` reads only that
+/// row (the recipient of a send step), so the step stops on the first run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EmptyRequired {
+    pub setting: String,
+    pub step_id: String,
+    pub step_title: String,
+    pub field: String,
+}
+
+/// The fields of the step `kind` that must have a value, by the catalog's schema. When the catalog does not list the
+/// step, only the fields that name where a step sends to (`to`, `channel`).
+fn required_fields_of(kind: &str) -> Vec<String> {
+    match crate::plugins::catalog_config_schema(kind) {
+        Some(schema) => schema
+            .get("required")
+            .and_then(Json::as_array)
+            .map(|names| names.iter().filter_map(Json::as_str).map(str::to_owned).collect())
+            .unwrap_or_default(),
+        None => vec!["to".to_owned(), "channel".to_owned()],
+    }
+}
+
+/// The text of a field: a string, or the strings of a list joined.
+fn field_text(value: &Json) -> Option<String> {
+    match value {
+        Json::String(text) => Some(text.clone()),
+        Json::Array(items) => {
+            let parts: Vec<&str> = items.iter().filter_map(Json::as_str).collect();
+            (!parts.is_empty() && parts.len() == items.len()).then(|| parts.join(","))
+        }
+        _ => None,
+    }
+}
+
+/// The rows of `csv` (`setting,value,note`) by name, with whether each has a value.
+fn rows_of(csv: &str) -> Vec<(String, bool)> {
+    crate::projects::sample_check::parse_csv(csv, ',')
+        .into_iter()
+        .skip(1)
+        .filter_map(|row| {
+            let key = row.first()?.trim().to_owned();
+            (!key.is_empty()).then(|| (key, row.get(1).is_some_and(|value| !value.trim().is_empty())))
+        })
+        .collect()
+}
+
+/// [`empty_required`] with the fields each step needs given by `required`.
+fn empty_required_with(flow_yaml: &str, csv: &str, required: &dyn Fn(&str) -> Vec<String>) -> Vec<EmptyRequired> {
+    // `{{#settings.data.value.<row>#}}` (the step the app adds) and `{{#read.data.rows.0.<row>#}}` (a step of the model's
+    // own that reads the table as a sheet, where a row it does not find is empty too).
+    static READ: OnceLock<Option<Regex>> = OnceLock::new();
+    let pattern = r"\{\{#([A-Za-z0-9_]+)\.data\.(?:value|rows\.\d+)\.([A-Za-z0-9_]+)#\}\}";
+    let Some(read) = READ.get_or_init(|| Regex::new(pattern).ok()).as_ref() else { return Vec::new() };
+    let rows = rows_of(csv);
+    let Ok(document) = serde_saphyr::from_str::<Json>(flow_yaml) else { return Vec::new() };
+    let nodes = document.pointer("/graph/nodes").and_then(Json::as_array).cloned().unwrap_or_default();
+    // Only what is read from a step that reads the table counts: another sheet's `rows.0.email` is not a setting.
+    let readers: Vec<&str> = nodes
+        .iter()
+        .filter(|node| node.to_string().contains(PATH))
+        .filter_map(|node| node.get("id").and_then(Json::as_str))
+        .collect();
+    let is_empty = |step: &str, key: &str, sheet: bool| {
+        readers.contains(&step)
+            && match rows.iter().find(|(row, _)| row == key) {
+                Some((_, filled)) => !filled,
+                None => sheet,
+            }
+    };
+    let mut found = Vec::new();
+    for node in &nodes {
+        let kind = node.get("type").and_then(Json::as_str).unwrap_or_default();
+        if kind.is_empty() || matches!(kind, "start" | "end") {
+            continue;
+        }
+        let Some(fields) = node.as_object() else { continue };
+        for field in required(kind) {
+            let Some(text) = fields.get(&field).and_then(field_text) else { continue };
+            let mut first_empty: Option<String> = None;
+            let left = read.replace_all(&text, |captures: &regex::Captures<'_>| {
+                let whole = captures.get(0).map_or("", |whole| whole.as_str());
+                let (step, key) =
+                    (captures.get(1).map_or("", |m| m.as_str()), captures.get(2).map_or("", |m| m.as_str()));
+                if is_empty(step, key, whole.contains(".rows.")) {
+                    first_empty.get_or_insert_with(|| key.to_owned());
+                    String::new()
+                } else {
+                    whole.to_owned()
+                }
+            });
+            // Nothing is left of the field but separators: the empty row was all it had.
+            let nothing_left = left.trim_matches(|c: char| c.is_whitespace() || c == ',' || c == ';').is_empty();
+            if let (true, Some(setting)) = (nothing_left, first_empty) {
+                found.push(EmptyRequired {
+                    setting,
+                    step_id: node.get("id").and_then(Json::as_str).unwrap_or_default().to_owned(),
+                    step_title: node.get("title").and_then(Json::as_str).unwrap_or_default().to_owned(),
+                    field: field.clone(),
+                });
+            }
+        }
+    }
+    found
+}
+
+/// The rows of the settings table `csv` that have no value and are all a required field of a step reads: a send step whose
+/// recipient row is empty stops every run on "`to` is required" (item 378's rerun 9, uc08) when the request gave no
+/// address. Generic: any required field of any step (the catalog's schema says which), read from any row.
+pub(crate) fn empty_required(flow_yaml: &str, csv: &str) -> Vec<EmptyRequired> {
+    empty_required_with(flow_yaml, csv, &required_fields_of)
+}
+
+/// What the person is told about the rows [`empty_required`] found: which row, which step, where to fill it.
+pub(crate) fn empty_required_words(found: &[EmptyRequired], language: Language) -> String {
+    let rows = found
+        .iter()
+        .map(|gap| {
+            let step = if gap.step_title.is_empty() { gap.step_id.as_str() } else { gap.step_title.as_str() };
+            match language {
+                Language::Indonesian => {
+                    format!("`{}` (dibutuhkan langkah \"{step}\", isian `{}`)", gap.setting, gap.field)
+                }
+                _ => format!("`{}` (needed by step \"{step}\", field `{}`)", gap.setting, gap.field),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    match language {
+        Language::Indonesian => format!(
+            "Belum siap dijalankan: baris di tabel `{PATH}` masih kosong padahal wajib: {rows}. Permintaan Anda tidak \
+             menyebut nilainya, jadi isi di tabel itu (atau sebutkan di chat) sebelum agent dijalankan."
+        ),
+        _ => format!(
+            "Not ready to run: these rows of the table `{PATH}` are empty and a step cannot do without them: {rows}. \
+             Your request did not give the value, so fill it in the table (or say it in the chat) before the agent runs."
+        ),
+    }
+}
+
 /// What the person is told when settings moved to the table.
 pub(super) fn note(settings: &[String], language: Language) -> String {
     let names = settings.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
