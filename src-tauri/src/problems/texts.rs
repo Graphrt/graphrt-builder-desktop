@@ -197,6 +197,18 @@ impl ProblemTexts {
             format!("Graphrt ditutup atau komputer dinyalakan ulang saat {step} sedang berjalan. {nothing_after}"),
         )
     }
+    pub(super) fn memory_stop_title(self) -> String {
+        self.word("The run stopped because the team's memory is full", "Run berhenti karena memori tim penuh")
+    }
+    pub(super) fn memory_stop_detail(self, limit_mb: u64, nothing_after: &str) -> String {
+        self.pick(
+            format!("The team used more memory than its limit ({limit_mb} MB), so the app was stopped while this step was running. {nothing_after}"),
+            format!("Run berhenti karena memori tim penuh (batas {limit_mb} MB). {nothing_after}"),
+        )
+    }
+    pub(super) fn memory_stop_contact_admin(self) -> String {
+        self.word("If it keeps happening, contact your admin", "Jika terulang, hubungi admin")
+    }
     pub(super) fn runtime_missing_detail(self, step: &str, nothing_after: &str) -> String {
         self.pick(
             format!("{step} uses a plugin, and plugins run on Node.js, which graphrt downloads once (about 30 MB). {nothing_after}"),

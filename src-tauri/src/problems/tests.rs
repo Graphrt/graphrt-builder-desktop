@@ -261,6 +261,14 @@ fn signed_out_and_interrupted_runs_get_their_own_explanation() {
     let report = failed_run_report(&fixture.db, &interrupted.id).unwrap();
     assert_eq!(report.title, "The app closed during this run");
     assert_eq!(report.failed_step_id.as_deref(), Some("answer_question"));
+
+    let cut_off = fixture.db.insert_run(&agent.id, 1, RunTrigger::Manual).unwrap();
+    fixture.db.append_run_event(&cut_off.id, &started).unwrap();
+    fixture.db.fail_interrupted_runs_with(Some(1024)).unwrap();
+    let report = failed_run_report(&fixture.db, &cut_off.id).unwrap();
+    assert_eq!(report.title, "The run stopped because the team's memory is full");
+    assert!(report.explanation.contains("1024 MB"), "{}", report.explanation);
+    assert_eq!(report.failed_step_id.as_deref(), Some("answer_question"));
 }
 
 /// A failed run whose plugin step `search` failed with `error_type`.

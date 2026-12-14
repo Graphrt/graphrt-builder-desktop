@@ -173,6 +173,14 @@ pub(super) fn explain_failure(texts: ProblemTexts, run: &Run, facts: &FailureFac
     let nothing_after = nothing_after.as_str();
     let retry_step = texts.retry_once_fixed();
 
+    if let Some(limit_mb) = run.error_message.as_deref().and_then(crate::storage::runs::memory_stop_limit) {
+        return FailureExplanation {
+            title: texts.memory_stop_title(),
+            explanation: texts.memory_stop_detail(limit_mb, nothing_after),
+            fix_steps: vec![texts.retry_from_start(), texts.memory_stop_contact_admin()],
+            fix_action: None,
+        };
+    }
     if run.error_message.as_deref() == Some(INTERRUPTED_RUN_MESSAGE) {
         return FailureExplanation {
             title: texts.app_closed_title(),
