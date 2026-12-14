@@ -25,6 +25,8 @@ export interface RunRecord {
   /** Full text behind the preview for the hover title, e.g. the raw error. Defaults to `result`. */
   resultTitle?: string
   status: RunStatus
+  /** A run that succeeded and did not finish all of its work: what failed, in one line (the pill is yellow). */
+  partialLine?: string
   /** Subtitle of the detail panel: date, duration and AI cost. */
   timing: string
   steps: RunStep[]

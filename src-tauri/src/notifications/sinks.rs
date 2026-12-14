@@ -28,6 +28,20 @@ impl RunNotifyingSink {
         Self { inner, center, db }
     }
 
+    /// What the run did not finish, from its events; nothing when they cannot be read.
+    fn partial_of(&self, run_id: &str) -> Vec<crate::run_summary::PartialFailure> {
+        match self.db.list_run_events(run_id) {
+            Ok(records) => {
+                let events: Vec<serde_json::Value> = records.into_iter().map(|record| record.event).collect();
+                crate::run_summary::partial_failures(&events)
+            }
+            Err(error) => {
+                log::warn!("not reading what run {run_id} did not finish: {error}");
+                Vec::new()
+            }
+        }
+    }
+
     fn draft_for(&self, payload: &RunEventPayload) -> Option<NotificationDraft> {
         if !is_outcome_status_change(payload) {
             return None;
@@ -48,7 +62,9 @@ impl RunNotifyingSink {
             .get_agent(&payload.agent_id)
             .map(|agent| agent.name)
             .unwrap_or_else(|_| strings.unknown_agent().into());
-        Some(describe_run(strings, &agent_name, &run, payload.status))
+        // A scheduled run that succeeded with items that failed says so (its status is `succeeded` and says nothing).
+        let partial = if payload.status == RunStatus::Succeeded { self.partial_of(&run.id) } else { Vec::new() };
+        Some(describe_run(strings, &agent_name, &run, payload.status, &partial))
     }
 }
 
@@ -69,7 +85,13 @@ fn is_outcome_status_change(payload: &RunEventPayload) -> bool {
 }
 
 /// "Maps leads to WhatsApp needs your approval" / "... failed" / "... finished".
-fn describe_run(strings: UiStrings, agent_name: &str, run: &Run, status: RunStatus) -> NotificationDraft {
+fn describe_run(
+    strings: UiStrings,
+    agent_name: &str,
+    run: &Run,
+    status: RunStatus,
+    partial: &[crate::run_summary::PartialFailure],
+) -> NotificationDraft {
     let target = NotificationTarget::Run { agent_id: run.agent_id.clone(), run_id: run.id.clone() };
     match status {
         RunStatus::Paused => {
@@ -91,6 +113,17 @@ fn describe_run(strings: UiStrings, agent_name: &str, run: &Run, status: RunStat
             let body = run.error_message.clone().unwrap_or_else(|| strings.see_what_went_wrong_body().to_owned());
             NotificationDraft::new(NotificationKind::RunFailed, Severity::Error, strings.failed_title(agent_name), body)
                 .with_target(target)
+        }
+        RunStatus::Succeeded if !partial.is_empty() => {
+            let first = partial.first().map(|failure| strings.partial_body(failure)).unwrap_or_default();
+            let body = if partial.len() > 1 { format!("{first} (+{})", partial.len() - 1) } else { first };
+            NotificationDraft::new(
+                NotificationKind::RunFinished,
+                Severity::Warning,
+                strings.finished_in_part_title(agent_name),
+                body,
+            )
+            .with_target(target)
         }
         _ => NotificationDraft::new(
             NotificationKind::RunFinished,
@@ -298,6 +331,31 @@ mod tests {
 
         assert_eq!(fixture.inbox()[0].kind, NotificationKind::RunFinished);
         assert!(fixture.outside.shown.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_scheduled_run_that_succeeded_with_items_that_failed_says_so_and_a_clean_one_does_not() {
+        let fixture = fixture(AgentKind::Task);
+        let partial = fixture.db.insert_run(&fixture.agent_id, 1, RunTrigger::Schedule).unwrap();
+        // Item 378's uc07 (rerun 10): two of five items failed in an iteration that went on.
+        for line in include_str!("../../fixtures/run-events/item378-rerun10-uc07-two-of-five.jsonl").lines() {
+            fixture.db.append_run_event(&partial.id, &serde_json::from_str(line).unwrap()).unwrap();
+        }
+        fixture.db.finish_run(&partial.id, RunStatus::Succeeded, None, None).unwrap();
+        fixture.run_sink().send(fixture.run_payload(&partial, RunStatus::Succeeded, "status_changed"));
+
+        let clean = fixture.db.insert_run(&fixture.agent_id, 1, RunTrigger::Schedule).unwrap();
+        fixture.db.finish_run(&clean.id, RunStatus::Succeeded, None, None).unwrap();
+        fixture.run_sink().send(fixture.run_payload(&clean, RunStatus::Succeeded, "status_changed"));
+
+        let inbox = fixture.inbox();
+        let (clean_note, partial_note) = (&inbox[0], &inbox[1]);
+        assert_eq!(clean_note.title, "Maps leads to WhatsApp finished");
+        assert_eq!(clean_note.severity, Severity::Success);
+        assert_eq!(partial_note.title, "Maps leads to WhatsApp finished in part");
+        assert_eq!(partial_note.severity, Severity::Warning);
+        assert!(partial_note.body.starts_with("2 of 5 items failed at "), "{}", partial_note.body);
+        assert!(partial_note.body.ends_with("missing output `our_price`"), "{}", partial_note.body);
     }
 
     #[test]

@@ -147,6 +147,7 @@ mod output_file;
 pub(crate) mod owner_data;
 #[cfg(test)]
 mod p1_round_tests;
+mod partial_run;
 mod period_scope;
 mod pii_guard;
 mod plugin_steps;

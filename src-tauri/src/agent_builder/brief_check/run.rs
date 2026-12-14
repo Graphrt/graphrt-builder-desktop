@@ -276,6 +276,9 @@ impl Attempt<'_> {
 /// What a run gave, for the checks.
 async fn outcome_of(plan: &rewrite::Plan, execution: runner::Execution) -> RunOutcome {
     let end = match &execution.ended {
+        runner::Ended::Succeeded if !execution.partial.is_empty() => RunEnd::Partial {
+            reason: crate::agent_builder::partial_run::sentences(&execution.partial, Language::English),
+        },
         runner::Ended::Succeeded => RunEnd::Succeeded,
         runner::Ended::Failed { id, error } => RunEnd::Failed { step: id.clone(), error: error.clone() },
         runner::Ended::Paused(reason) | runner::Ended::NotRun(reason) => {

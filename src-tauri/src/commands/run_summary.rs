@@ -4,7 +4,7 @@ use crate::host::State;
 
 use crate::error::AppResult;
 use crate::run_provenance::{self, RunProvenance};
-use crate::run_summary::{self, AgentRunStats, RunSummary};
+use crate::run_summary::{self, AgentRunStats, PartialRun, RunSummary};
 use crate::state::AppState;
 
 /// Headline, items, counters, step and approval counts of one run.
@@ -28,6 +28,12 @@ pub fn get_run_provenance(
 #[crate::host::command]
 pub fn list_agent_run_stats(state: State<'_, AppState>, agent_id: Option<String>) -> AppResult<Vec<AgentRunStats>> {
     run_summary::agent_run_stats(&state.db, agent_id.as_deref())
+}
+
+/// Which of the runs succeeded with items that failed, and what failed (the yellow mark of Home and the run history).
+#[crate::host::command]
+pub fn list_partial_runs(state: State<'_, AppState>, run_ids: Vec<String>) -> AppResult<Vec<PartialRun>> {
+    run_summary::list_partial_runs(&state.db, &run_ids)
 }
 
 /// Opens the target of a card's `Action.OpenUrl` in the default browser, after the person

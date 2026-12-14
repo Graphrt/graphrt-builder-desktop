@@ -23,6 +23,7 @@ import { RunsEmptyStateView, RunsSummary } from './runs/RunsOverviewParts'
 import { mergeRunsByPlace, toOnlineRunRecord, toPlaceFilter, type RunsPlaceFilter } from './runs/onlineRuns'
 import type { RunRecord } from './runs/runRecordTypes'
 import { chooseRunsEmptyState, summarizeRunsToday } from './runs/runsOverview'
+import { usePartialRuns } from '@/hooks/usePartialRuns'
 import { allAgentsFilterValue, toRunFilter, toRunRecord, toScreenStatus, toStatusFilter, withRunEvents, type RunsStatusFilter } from './runs/runViewModel'
 import { runsStatusParam } from '@/routes'
 import { useT } from '@/i18n'
@@ -69,7 +70,8 @@ export function RunsPage() {
 
   const allRuns = allRunsData.data ?? []
   const allOnlineRecords = (onlineRunsState.data?.runs ?? []).map((onlineRun) => toOnlineRunRecord(onlineRun))
-  const localRecords = (visibleRunsData.data ?? []).map((run) => toRunRecord(run, getAgentName(run.agentId)))
+  const partialRuns = usePartialRuns(visibleRunsData.data)
+  const localRecords = (visibleRunsData.data ?? []).map((run) => toRunRecord(run, getAgentName(run.agentId), new Date(), partialRuns.get(run.id)))
   const onlineRecords = allOnlineRecords
     .filter((record) => agentFilter === allAgentsFilterValue || record.agentId === agentFilter)
     .filter((record) => statusFilter === 'all' || record.status === statusFilter)

@@ -445,6 +445,7 @@ fn a_real_run_does_not_ask_the_builder_to_fix_a_read_that_failed() {
         missing_plugins: Vec::new(),
         tokens: Vec::new(),
         files: Vec::new(),
+        partial: Vec::new(),
     };
     assert!(
         !is_fixable(&plan, &failed("fetch"), Mode::Real),
@@ -454,6 +455,49 @@ fn a_real_run_does_not_ask_the_builder_to_fix_a_read_that_failed() {
     let fixture_plan = self::plan(REMINDERS, Mode::Fixture, &no_hosts(), None).unwrap();
     assert!(is_fixable(&fixture_plan, &failed("write"), Mode::Fixture));
     assert!(!is_fixable(&plan, &Execution { ended: Ended::Succeeded, ..failed("x") }, Mode::Real));
+}
+
+#[test]
+fn a_run_that_ended_well_with_items_that_failed_is_a_failed_test_the_builder_fixes_unless_it_was_a_read_outside() {
+    let trusted = TrustedHosts::from_entries(["api.example.invalid"]);
+    let plan = plan(REMINDERS, Mode::Real, &trusted, None).unwrap();
+    let partial = |step: &str| crate::run_summary::PartialFailure {
+        step_id: "each".to_owned(),
+        title: "Check each".to_owned(),
+        failed: 2,
+        total: 5,
+        first_error: "missing output `our_price`".to_owned(),
+        handled: false,
+        failed_steps: vec![step.to_owned()],
+    };
+    let ended_well = |step: &str| Execution {
+        ended: Ended::Succeeded,
+        succeeded: Vec::new(),
+        outputs: Default::default(),
+        model_calls: 0,
+        missing_plugins: Vec::new(),
+        tokens: Vec::new(),
+        files: Vec::new(),
+        partial: vec![partial(step)],
+    };
+    // The test is not passed, and says how many of how many.
+    let report = report_of(&plan, &ended_well("write"), Mode::Real, None, Language::English);
+    assert_eq!(report.status, Status::Failed);
+    assert_eq!(
+        report.error.as_deref(),
+        Some("Step \"Check each\" failed on 2 of 5 sample items: missing output `our_price`")
+    );
+    let report = report_of(&plan, &ended_well("write"), Mode::Real, None, Language::Indonesian);
+    assert!(report
+        .error
+        .as_deref()
+        .is_some_and(|said| said.starts_with("Langkah \"Check each\" gagal pada 2 dari 5 butir")));
+    // The builder is asked to fix a step of the document, and not a read from outside that a real run cannot mend.
+    assert!(is_fixable(&plan, &ended_well("write"), Mode::Real));
+    assert!(!is_fixable(&plan, &ended_well("fetch"), Mode::Real));
+    // A run that did all of its work passes as before.
+    let clean = Execution { partial: Vec::new(), ..ended_well("write") };
+    assert_eq!(report_of(&plan, &clean, Mode::Real, None, Language::English).status, Status::Passed);
 }
 
 /// The models of a run that answer from a script, served as `openai`.

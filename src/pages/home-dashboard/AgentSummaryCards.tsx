@@ -3,7 +3,7 @@ import { offersProjectImport } from '@/api/projects'
 import { useOnlineStatus } from '@/hooks/useOnlineStatus'
 import { Link } from 'react-router-dom'
 import type { PluginRequirement } from '@/api/pluginRequirementTypes'
-import type { AgentRunStats } from '@/api/runSummaryTypes'
+import type { AgentRunStats, PartialFailure } from '@/api/runSummaryTypes'
 import type { Agent, Run, Trigger } from '@/api/types'
 import { LinkButton, Skeleton, StatusDot, VisuallyHidden } from '@/components/ui'
 import { getKindLabel } from '@/lib/agentDisplay'
@@ -12,6 +12,7 @@ import { agentPath, importProjectPath, pluginDetailPath, routePaths } from '@/ro
 import { describeAgentCardState, type AgentCardAction } from './agentCardState'
 import { HomeSectionHeader } from './HomeSectionHeader'
 import { describeAgentSchedule } from './homeSummaryLines'
+import { describePartial } from '@/pages/agent-run/runResultSummary'
 import { describeAgentRunStats } from './homeViewModel'
 import { describePluginGap } from './needsYou'
 import { DeleteConfirmation, RenameForm } from '@/pages/agent-builder/AgentIdentityHeader'
@@ -24,6 +25,8 @@ interface AgentCardData {
   agentTriggers: Trigger[]
   latestRun: Run | undefined
   runStats: AgentRunStats | undefined
+  /** What failed in the latest run when it succeeded with something failed; undefined otherwise. */
+  latestPartial: PartialFailure[] | undefined
   /** Undefined while unknown. */
   pluginRequirements: PluginRequirement[] | undefined
 }
@@ -69,7 +72,9 @@ function PrimaryAction({ action, agentId, agentTriggers }: { action: AgentCardAc
 }
 
 function AgentSummaryCard(cardData: AgentCardData) {
-  const { agent, agentTriggers, latestRun, pluginRequirements } = cardData
+  const t = useT().home
+  const { agent, agentTriggers, latestRun, latestPartial, pluginRequirements } = cardData
+  const partialLine = latestRun ? describePartial({ status: latestRun.status, partial: latestPartial ?? [] }) : null
   const online = useOnlineStatus(agent.id)
   const cardState = describeAgentCardState(agent, agentTriggers, latestRun, new Date(), online)
   const facts = describeFacts(cardData)
@@ -88,9 +93,18 @@ function AgentSummaryCard(cardData: AgentCardData) {
             </Link>
             <AgentCardMenu agent={agent} onRename={() => setCardMode('rename')} onDelete={() => setCardMode('delete')} />
           </div>
-          <StatusPill tone={cardState.chipTone} size="card">
-            {cardState.chipLabel}
-          </StatusPill>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <StatusPill tone={cardState.chipTone} size="card">
+              {cardState.chipLabel}
+            </StatusPill>
+            {partialLine && (
+              <span title={partialLine}>
+                <StatusPill tone="amber" size="card">
+                  {t.lastRunPartial}
+                </StatusPill>
+              </span>
+            )}
+          </div>
         </div>
       )}
       {cardMode === 'delete' && (
@@ -127,9 +141,11 @@ interface AgentSummaryCardsProps {
   triggers: Trigger[]
   /** Agent id → plugin requirements. */
   pluginRequirements: Map<string, PluginRequirement[]>
+  /** What failed in the runs that succeeded with something failed, by run id. */
+  partialRuns: ReadonlyMap<string, PartialFailure[]>
 }
 
-function AgentCardsBody({ agents, loadError, runs, runStats, triggers, pluginRequirements }: AgentSummaryCardsProps) {
+function AgentCardsBody({ agents, loadError, runs, runStats, triggers, pluginRequirements, partialRuns }: AgentSummaryCardsProps) {
   const t = useT().home
   if (loadError) return <p className="m-0 text-muted">{t.couldNotLoadAgents(loadError.message)}</p>
   if (!agents) {
@@ -165,6 +181,7 @@ function AgentCardsBody({ agents, loadError, runs, runStats, triggers, pluginReq
           agentTriggers={triggers.filter((trigger) => trigger.agentId === agent.id)}
           latestRun={runs?.find((run) => run.agentId === agent.id)}
           runStats={runStats?.find((stats) => stats.agentId === agent.id)}
+          latestPartial={partialRuns.get(runs?.find((run) => run.agentId === agent.id)?.id ?? '')}
           pluginRequirements={pluginRequirements.get(agent.id)}
         />
       ))}

@@ -97,7 +97,7 @@ function RunRow({ run, isSelected, now, onSelectRun }: { run: RunRecord; isSelec
         </div>
       </td>
       <td className={cellClassNames}>
-        <RunStatusPill status={run.status} />
+        <RunStatusPill status={run.status} partialLine={run.partialLine} />
       </td>
       <td className={joinClassNames(cellClassNames, run.status === 'failed' ? 'text-danger' : 'text-body')} title={run.resultTitle ?? run.result}>
         <span className="line-clamp-2 break-words">{toPreviewText(run.result)}</span>

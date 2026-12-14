@@ -1,10 +1,10 @@
 import type { ConnectionReminder } from '@/api/connectionReminderTypes'
 import type { Conversation } from '@/api/conversationTypes'
-import type { AgentRunStats } from '@/api/runSummaryTypes'
+import type { AgentRunStats, PartialFailure } from '@/api/runSummaryTypes'
 import type { Run, RunStatus } from '@/api/types'
 import type { AgentSummaryStat, AttentionItem, RecentRun, RecentRunStatus } from '@/pages/home-dashboard/homeDashboardTypes'
 import { formatCounterLabel, pickHeadlineCounter } from '@/pages/agent-run/runCounters'
-import { formatRunDay } from '@/pages/agent-run/runResultSummary'
+import { describePartial, formatRunDay } from '@/pages/agent-run/runResultSummary'
 import { humanizeRunError } from '@/pages/agent-run/runErrorText'
 import { readPauseDeadline, readPauseQuestion } from '@/pages/agent-run/runPauseQuestion'
 import { formatRelativeTime, runPathFor } from './homeLinks'
@@ -109,19 +109,29 @@ export function describeRunResult(run: Run): string {
  * @param runs - Newest first (Run[])
  * @param agentName - Display name lookup (AgentNameLookup)
  * @param now - Reference time (Date)
+ * @param partialRuns - What failed in the runs that succeeded with something failed, by run id (Map<string, PartialFailure[]>)
  */
-export function buildRecentRunRows(runs: Run[], agentName: AgentNameLookup, now: Date = new Date()): RecentRun[] {
-  return runs.map((run) => ({
-    id: run.id,
-    agentId: run.agentId,
-    agentName: agentName(run.agentId),
-    agentPath: agentPath('builder', run.agentId),
-    startedAt: formatRelativeTime(run.startedAt, now),
-    startedAtTitle: formatDateTime(new Date(run.startedAt)),
-    resultSummary: describeRunResult(run),
-    status: recentRunStatuses[run.status],
-    runPath: runPathFor(run),
-  }))
+export function buildRecentRunRows(
+  runs: Run[],
+  agentName: AgentNameLookup,
+  now: Date = new Date(),
+  partialRuns: ReadonlyMap<string, PartialFailure[]> = new Map(),
+): RecentRun[] {
+  return runs.map((run) => {
+    // A run that succeeded and did not finish all of its work says what failed in place of its headline, and is yellow.
+    const partialLine = describePartial({ status: run.status, partial: partialRuns.get(run.id) ?? [] })
+    return {
+      id: run.id,
+      agentId: run.agentId,
+      agentName: agentName(run.agentId),
+      agentPath: agentPath('builder', run.agentId),
+      startedAt: formatRelativeTime(run.startedAt, now),
+      startedAtTitle: formatDateTime(new Date(run.startedAt)),
+      resultSummary: partialLine ?? describeRunResult(run),
+      status: partialLine ? 'Partial' : recentRunStatuses[run.status],
+      runPath: runPathFor(run),
+    }
+  })
 }
 
 /** "9 minutes", "2 hours", "3 days" (at least one minute). */

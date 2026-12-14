@@ -34,6 +34,11 @@ pub(crate) enum RunEnd {
         step: String,
         error: String,
     },
+    /// The run ended well and items of a step failed on the way (what the steps made is still checked): what failed, said in
+    /// one sentence ([`crate::agent_builder::partial_run`]).
+    Partial {
+        reason: String,
+    },
 }
 
 /// What the program checks read besides the run: the example files the agent was built from.
@@ -61,6 +66,11 @@ pub(crate) fn check(
             Check::RunOk => Some(Verdict::failed(id, format!("step `{step}` failed: {error}"))),
             _ => None,
         };
+    }
+    // The run went to its end with items that failed: it is not "ran without an error" (item 378's uc07 showed "Agent berjalan
+    // tanpa error" next to "semuanya ditandai gagal"), and the items about what it made are checked as for any run.
+    if let (RunEnd::Partial { reason }, Check::RunOk) = (end, &item.check) {
+        return Some(Verdict::failed(id, reason.clone()));
     }
     match &item.check {
         // A run that ended without an error but made nothing (no text, no file): item 374's round 3 had a step no edge

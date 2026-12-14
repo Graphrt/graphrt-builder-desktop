@@ -199,6 +199,7 @@ macro_rules! for_each_command {
             commands::run_summary::get_run_summary,
             commands::run_summary::get_run_provenance,
             commands::run_summary::list_agent_run_stats,
+            commands::run_summary::list_partial_runs,
             commands::run_summary::open_card_link,
             commands::run_summary::open_run_file,
             commands::run_summary::open_run_file_folder,

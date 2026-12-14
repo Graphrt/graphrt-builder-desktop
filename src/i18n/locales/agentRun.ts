@@ -112,6 +112,12 @@ export const agentRun = defineMessages(
     time: 'Time',
     aiTokens: 'AI tokens',
     theRunFinished: 'The run finished',
+    finishedInPart: 'Finished in part',
+    partialFailureLine: (failed: number, total: number, step: string, error: string) =>
+      `Finished in part: ${failed} of ${total} items failed at ${step}: ${error}`,
+    partialHandledLine: (failed: number, total: number, step: string, error: string) =>
+      `Finished in part: ${step} failed ${failed} of ${total} times and the agent went on: ${error}`,
+    partialMoreSteps: (count: number) => `and ${count} more step${count === 1 ? '' : 's'} with failures`,
     theRunWasStopped: 'The run was stopped',
     theRunIsStillGoing: 'The run is still going',
     round: 'Round',
@@ -460,6 +466,10 @@ export const agentRun = defineMessages(
     time: 'Waktu',
     aiTokens: 'Token AI',
     theRunFinished: 'Run selesai',
+    finishedInPart: 'Selesai sebagian',
+    partialFailureLine: (failed, total, step, error) => `Selesai sebagian. ${failed} dari ${total} butir gagal di langkah ${step} (${error}).`,
+    partialHandledLine: (failed, total, step, error) => `Selesai sebagian. Langkah ${step} gagal ${failed} dari ${total} kali dan agent tetap jalan (${error}).`,
+    partialMoreSteps: (count) => `dan ${count} langkah lain yang ada gagalnya`,
     theRunWasStopped: 'Run dihentikan',
     theRunIsStillGoing: 'Run masih berjalan',
     round: 'Putaran',

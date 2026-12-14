@@ -1,3 +1,4 @@
+import type { PartialFailure } from '@/api/runSummaryTypes'
 import type { Run, RunEventRecord, RunFilter, RunStatus as BackendRunStatus, RunTrigger } from '@/api/types'
 import type { RunRecord, RunStatus as RunsScreenStatus, RunStep } from '@/pages/runs/runRecordTypes'
 import { agentPath, routePaths, runReviewPath } from '@/routes'
@@ -5,7 +6,7 @@ import { readRunAnswer } from '@/pages/agent-run/runAnswer'
 import { humanizeRunError } from '@/pages/agent-run/runErrorText'
 import { readPauseDeadline, readPauseQuestion } from '@/pages/agent-run/runPauseQuestion'
 import { buildRunStepViews } from '@/pages/agent-run/runSteps'
-import { formatAiCost, formatClockTime, formatRunDay, formatRunDuration } from '@/pages/agent-run/runResultSummary'
+import { describePartial, formatAiCost, formatClockTime, formatRunDay, formatRunDuration } from '@/pages/agent-run/runResultSummary'
 import { messages } from '@/i18n'
 import { localizedRecord } from '@/i18n/localized'
 
@@ -124,7 +125,7 @@ export function describeRunResult(run: Run): Pick<RunRecord, 'result' | 'resultT
  * @param agentName - Display name of its agent (string)
  * @param now - Reference time for "Today", "Yesterday" and "so far" (Date)
  */
-export function toRunRecord(run: Run, agentName: string, now: Date = new Date()): RunRecord {
+export function toRunRecord(run: Run, agentName: string, now: Date = new Date(), partial: PartialFailure[] = []): RunRecord {
   const { result, resultTitle } = describeRunResult(run)
   return {
     id: run.id,
@@ -138,6 +139,7 @@ export function toRunRecord(run: Run, agentName: string, now: Date = new Date())
     result,
     resultTitle,
     status: toScreenStatus(run.status),
+    partialLine: describePartial({ status: run.status, partial }) ?? undefined,
     timing: buildTiming(run, now),
     steps: [],
     // What the agent answered, in full; else why it failed, what it asks, or the Result column's words.

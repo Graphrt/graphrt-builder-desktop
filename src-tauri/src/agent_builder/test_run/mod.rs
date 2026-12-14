@@ -248,6 +248,11 @@ fn report_of(
             .collect();
     }
     let (status, error) = match &execution.ended {
+        // A run that ended well with items that failed is not a passed test (item 378's uc07: five pages that did not load).
+        Ended::Succeeded if !execution.partial.is_empty() => (
+            Status::Failed,
+            Some(super::partial_run::sentences(&execution.partial, language)).map(|said| capitalised(&said)),
+        ),
         Ended::Succeeded => (Status::Passed, None),
         Ended::Failed { id, error } => {
             let title = plan.steps.iter().find(|step| &step.id == id).map_or(id.as_str(), |step| step.title.as_str());
@@ -294,13 +299,28 @@ fn fix_request(report: &TestRunReport, language: Language) -> String {
 /// Whether the builder can do something about the failure: not when the step that failed reads
 /// from outside on real data (a wrong key, a closed service), which no change of the agent fixes.
 fn is_fixable(plan: &Plan, execution: &Execution, mode: Mode) -> bool {
-    let Ended::Failed { id, .. } = &execution.ended else { return false };
-    let reads_outside = plan.steps.iter().any(|step| {
-        &step.id == id
-            && step.role == Role::Real
-            && (step.kind == "http-request" || step.kind == "tool" || step.kind.contains('.'))
-    });
-    !(mode == Mode::Real && reads_outside)
+    // The steps that failed: the one that stopped the run, or those whose items failed in a run that went on.
+    let failed: Vec<&str> = match &execution.ended {
+        Ended::Failed { id, .. } => vec![id.as_str()],
+        Ended::Succeeded => {
+            execution.partial.iter().flat_map(|found| found.failed_steps.iter().map(String::as_str)).collect()
+        }
+        _ => return false,
+    };
+    let reads_outside = |id: &str| {
+        plan.steps.iter().any(|step| {
+            step.id == id
+                && step.role == Role::Real
+                && (step.kind == "http-request" || step.kind == "tool" || step.kind.contains('.'))
+        })
+    };
+    failed.iter().any(|id| !(mode == Mode::Real && reads_outside(id)))
+}
+
+/// `text` with its first letter in capitals ("langkah ..." to "Langkah ..."), for a sentence that starts a line.
+fn capitalised(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
 /// Runs the test, and while it fails in a step the builder can fix (at most [`MAX_FIXES`] times)

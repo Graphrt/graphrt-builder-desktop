@@ -44,6 +44,7 @@ function buildSummary(changes: Partial<RunSummary>): RunSummary {
     finishedAt: new Date().toISOString(),
     durationMs: 65_000,
     steps: { succeeded: 3, failed: 0, skipped: 0 },
+    partial: [],
     approvals: { approved: 0, skipped: 0, waiting: 0 },
     usage: null,
     headline: null,

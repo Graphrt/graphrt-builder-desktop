@@ -61,6 +61,9 @@ pub(in crate::agent_builder) struct Execution {
     /// The files the run wrote to the agent's output folder (name, bytes), read before the work
     /// folder is removed.
     pub files: Vec<(String, Vec<u8>)>,
+    /// What a run that ended well did not finish: items that failed and went on, a step that sends whose failure was
+    /// handled ([`crate::run_summary::partial_failures`]).
+    pub partial: Vec<crate::run_summary::PartialFailure>,
 }
 
 /// Most files, and most bytes of each, kept from the output folder of a run.
@@ -96,6 +99,7 @@ impl Execution {
             missing_plugins: Vec::new(),
             tokens: Vec::new(),
             files: Vec::new(),
+            partial: Vec::new(),
         }
     }
 }
@@ -315,10 +319,13 @@ async fn collect(mut stream: impl futures::Stream<Item = Event> + Unpin) -> Exec
     let mut so_far = Execution::not_run(String::new());
     so_far.ended = Ended::Succeeded;
     let mut failed: Option<(String, String)> = None;
+    // The events that tell what an item failed on: a step started, a step failed, an iteration that finished with errors.
+    let mut seen: Vec<Json> = Vec::new();
     let ended = loop {
         let Some(event) = stream.next().await else {
             break Ended::NotRun("the run ended without a result".to_owned());
         };
+        seen.extend(partial_evidence(&event));
         match event {
             Event::NodeFailed { node_id, error, handled: false, .. } if failed.is_none() => {
                 failed = Some((node_id.to_string(), error));
@@ -345,7 +352,19 @@ async fn collect(mut stream: impl futures::Stream<Item = Event> + Unpin) -> Exec
             _ => {}
         }
     };
-    Execution { ended, ..so_far }
+    let partial = if ended == Ended::Succeeded { crate::run_summary::partial_failures(&seen) } else { Vec::new() };
+    Execution { ended, partial, ..so_far }
+}
+
+/// The event as JSON when it is one `partial_failures` reads (a step started, a step failed, a step that finished with
+/// `errors`); the output of any other step is not kept.
+fn partial_evidence(event: &Event) -> Option<Json> {
+    let keeps = match event {
+        Event::NodeStarted { .. } | Event::NodeFailed { .. } => true,
+        Event::NodeSucceeded { outputs, .. } => outputs.contains_key("errors"),
+        _ => false,
+    };
+    keeps.then(|| serde_json::to_value(event).ok()).flatten()
 }
 
 /// The error on one line, cut to a short length.

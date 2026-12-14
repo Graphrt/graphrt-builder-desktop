@@ -7,6 +7,7 @@ import { deriveGettingStartedSteps, type GettingStartedStep } from '@/pages/home
 import { GettingStartedCard } from '@/pages/home-dashboard/GettingStartedCard'
 import { getGreetingForHour } from '@/pages/home-dashboard/greeting'
 import { describeNeedsYouCount, describeNextRun } from '@/pages/home-dashboard/homeSummaryLines'
+import { usePartialRuns } from '@/hooks/usePartialRuns'
 import { buildRecentRunRows } from '@/pages/home-dashboard/homeViewModel'
 import { HomeEmptyOverview } from '@/pages/home-dashboard/HomeEmptyOverview'
 import { describeGreetingSubtitle, pickHomeLayout } from '@/pages/home-dashboard/homeLayout'
@@ -75,6 +76,7 @@ export function HomePage() {
   const agentName = useAgentNames()
   const homeData = useHomeData()
   const { agents, agentsError, runs, runsError, runStats, triggers, areTriggersLoading, triggersError, pluginRequirements } = homeData
+  const partialRuns = usePartialRuns(runs)
 
   const layout = pickHomeLayout(agents, agentsError)
   const attentionItems = buildNeedsYouItems({ ...homeData, agentName })
@@ -108,8 +110,8 @@ export function HomePage() {
                 <section aria-label={t.overview} className="flex min-w-0 flex-col gap-8">
                   <UpdatesNotice />
                   {isNeedsYouFirst && needsYouSection}
-                  <AgentSummaryCards agents={agents} loadError={agentsError} runs={runs} runStats={runStats} triggers={triggers} pluginRequirements={pluginRequirements} />
-                  <RecentRunsTable runs={runs ? buildRecentRunRows(runs.slice(0, recentRunLimit), agentName) : null} loadError={runsError} />
+                  <AgentSummaryCards agents={agents} loadError={agentsError} runs={runs} runStats={runStats} triggers={triggers} pluginRequirements={pluginRequirements} partialRuns={partialRuns} />
+                  <RecentRunsTable runs={runs ? buildRecentRunRows(runs.slice(0, recentRunLimit), agentName, new Date(), partialRuns) : null} loadError={runsError} />
                   {!isNeedsYouFirst && needsYouSection}
                 </section>
                 <aside aria-label={t.asideLabel} className="flex min-w-0 flex-col gap-6">

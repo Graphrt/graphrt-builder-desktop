@@ -11,6 +11,7 @@ import { messages, useT } from '@/i18n'
 const runStatusTones: Record<RecentRunStatus, StatusPillTone> = {
   'Needs you': 'amber',
   Done: 'ok',
+  Partial: 'amber',
   Failed: 'danger',
   Running: 'neutral',
   Stopped: 'neutral',

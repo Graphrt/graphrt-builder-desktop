@@ -46,6 +46,33 @@ pub struct StepCounts {
     pub skipped: u32,
 }
 
+/// A step of a run that ended well that did not do all of its work: some of the items it went through failed (the run goes on
+/// with the rest), or it sends and its failure was handled by the document. Item 378's uc07 saved a run whose five pages all
+/// failed to load as a success ("Monitored 0 products"); the run status cannot say it (it has no room for it without a
+/// migration), so it is read from the events the run already has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartialFailure {
+    pub step_id: String,
+    /// The step's title as the person sees it (its id when it has none).
+    pub title: String,
+    /// How many items (or runs of the step) failed.
+    pub failed: u32,
+    /// How many items the step went through (1 for a step that is not in an iteration).
+    pub total: u32,
+    /// The first error, short.
+    pub first_error: String,
+    /// The failure was handled by the document (`on_error`) and the run went on; an item that failed in an iteration is not.
+    pub handled: bool,
+    /// The steps that failed (inside the iteration, or the step itself): for the builder, which checks whether a made-up
+    /// model answer could be the cause. Not part of the summary the screens read.
+    #[serde(skip)]
+    pub failed_steps: Vec<String>,
+}
+
+/// Longest error text kept in a [`PartialFailure`].
+const PARTIAL_ERROR_CHARS: usize = 200;
+
 /// Answers given to "ask me first" steps.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,6 +112,8 @@ pub struct RunSummary {
     /// Wall-clock time from start to finish (including time waiting for the user); `None` until finished.
     pub duration_ms: Option<i64>,
     pub steps: StepCounts,
+    /// What a run that succeeded did not finish: empty for any other status and for a run that did all of its work.
+    pub partial: Vec<PartialFailure>,
     pub approvals: ApprovalCounts,
     /// `None` when no model call reported usage.
     pub usage: Option<TokenUsage>,
@@ -105,6 +134,38 @@ pub struct RunSummary {
     pub budget: Option<crate::run_budget::RunBudget>,
     /// The budget could not be worked out (the card says so instead of showing nothing).
     pub budget_unavailable: bool,
+}
+
+/// A run that ended well and did not finish all of its work, for the lists (Home, Runs). Keep `src/api/runSummaryTypes.ts` in sync.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartialRun {
+    pub run_id: String,
+    pub partial: Vec<PartialFailure>,
+}
+
+/// Most runs a list asks about at once.
+const PARTIAL_LIST_LIMIT: usize = 1000;
+
+/// Which of `run_ids` succeeded with items that failed, and what failed. A run with no failed step in its events is left out
+/// without its events being read; a run that does not exist is left out too.
+///
+/// # Errors
+/// `AppError::Database` when storage fails.
+pub fn list_partial_runs(db: &Database, run_ids: &[String]) -> AppResult<Vec<PartialRun>> {
+    let mut found = Vec::new();
+    for run_id in run_ids.iter().take(PARTIAL_LIST_LIMIT) {
+        let Ok(run) = db.get_run(run_id) else { continue };
+        if run.status != RunStatus::Succeeded || !db.run_has_failed_node(run_id)? {
+            continue;
+        }
+        let events: Vec<Json> = db.list_run_events(run_id)?.into_iter().map(|record| record.event).collect();
+        let partial = partial_failures(&events);
+        if !partial.is_empty() {
+            found.push(PartialRun { run_id: run_id.clone(), partial });
+        }
+    }
+    Ok(found)
 }
 
 /// One agent's runs over the last 7 days, for its Home card. Keep `src/api/runSummaryTypes.ts` in sync.
@@ -164,6 +225,7 @@ pub fn summarize_run(run: &Run, events: &[Json]) -> RunSummary {
         finished_at: run.finished_at.clone(),
         duration_ms: run.finished_at.as_deref().and_then(|finished_at| duration_ms(&run.started_at, finished_at)),
         steps: tally.steps,
+        partial: if run.status == RunStatus::Succeeded { partial_failures(events) } else { Vec::new() },
         approvals,
         usage: (tally.usage.total_tokens > 0 || tally.usage.prompt_tokens > 0).then_some(tally.usage),
         headline: outputs.and_then(read_headline),
@@ -318,6 +380,123 @@ impl EventTally {
     fn is_bookkeeping(&self, event: &Json) -> bool {
         self.kind_of(event).is_some_and(|kind| BOOKKEEPING_NODE_KINDS.contains(&kind))
     }
+}
+
+/// The steps of a run that did not do all of their work, from its events (graphrt `Event`s as JSON, in order): the iteration
+/// steps that finished with `errors` (the items that failed, in the modes that go on after one), and the steps that send or
+/// change something whose failure the document handled (`node_failed` with `handled: true`). Nothing else counts: a step that
+/// failed and was not handled ends the run, and a handled failure of a step that only reads is the document's own fallback.
+pub fn partial_failures(events: &[Json]) -> Vec<PartialFailure> {
+    let mut found: Vec<PartialFailure> = Vec::new();
+    let mut kinds: HashMap<String, (String, String)> = HashMap::new();
+    let mut started: HashMap<String, u32> = HashMap::new();
+    let mut handled: Vec<(String, String, String)> = Vec::new();
+    for event in events {
+        match event_text(event, "type") {
+            Some("node_started") => {
+                let (Some(exec_id), Some(node_id)) = (event_text(event, "exec_id"), event_text(event, "node_id"))
+                else {
+                    continue;
+                };
+                let kind = event_text(event, "kind").unwrap_or_default().to_owned();
+                let title = event_text(event, "title").unwrap_or(node_id).to_owned();
+                kinds.insert(exec_id.to_owned(), (kind, title));
+                *started.entry(node_id.to_owned()).or_insert(0) += 1;
+            }
+            Some("node_succeeded") => {
+                let Some(node_id) = event_text(event, "node_id") else { continue };
+                let Some(errors) = event.pointer("/outputs/errors").and_then(Json::as_array).filter(|e| !e.is_empty())
+                else {
+                    continue;
+                };
+                let (kind, title) =
+                    event_text(event, "exec_id").and_then(|exec_id| kinds.get(exec_id)).cloned().unwrap_or_default();
+                if !CONTAINER_NODE_KINDS.contains(&kind.as_str()) {
+                    continue;
+                }
+                let first =
+                    errors.first().and_then(|error| error.get("error")).and_then(Json::as_str).unwrap_or_default();
+                let items = items_of(events, node_id, event.pointer("/outputs/output").and_then(Json::as_array));
+                found.push(PartialFailure {
+                    step_id: node_id.to_owned(),
+                    title: if title.is_empty() { node_id.to_owned() } else { title },
+                    failed: count_u32(errors.len()),
+                    total: items.max(count_u32(errors.len())),
+                    first_error: short_error(first),
+                    handled: false,
+                    failed_steps: steps_failed_in(events, node_id),
+                });
+            }
+            Some("node_failed") if event.get("handled").and_then(Json::as_bool) == Some(true) => {
+                let (Some(node_id), Some(exec_id)) = (event_text(event, "node_id"), event_text(event, "exec_id"))
+                else {
+                    continue;
+                };
+                let (kind, title) = kinds.get(exec_id).cloned().unwrap_or_default();
+                if crate::plugins::operations::sends(&kind) {
+                    handled.push((
+                        node_id.to_owned(),
+                        title,
+                        event_text(event, "error").unwrap_or_default().to_owned(),
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    for (node_id, title, first_error) in &handled {
+        if found.iter().any(|existing| existing.step_id == *node_id) {
+            continue;
+        }
+        let failed = count_u32(handled.iter().filter(|(other, _, _)| other == node_id).count());
+        found.push(PartialFailure {
+            step_id: node_id.clone(),
+            title: if title.is_empty() { node_id.clone() } else { title.clone() },
+            failed,
+            total: started.get(node_id).copied().unwrap_or(failed).max(failed),
+            first_error: short_error(first_error),
+            handled: true,
+            failed_steps: vec![node_id.clone()],
+        });
+    }
+    found
+}
+
+/// The ids of the steps that failed inside the body of the iteration `node_id` (an event whose frame is one of its items).
+fn steps_failed_in(events: &[Json], node_id: &str) -> Vec<String> {
+    let marker = format!("{node_id}[");
+    let mut steps: Vec<String> = events
+        .iter()
+        .filter(|event| event_text(event, "type") == Some("node_failed"))
+        .filter(|event| event_text(event, "frame").is_some_and(|frame| frame.contains(&marker)))
+        .filter_map(|event| event_text(event, "node_id").map(str::to_owned))
+        .collect();
+    steps.sort();
+    steps.dedup();
+    steps
+}
+
+/// How many items the iteration `node_id` went through: the frames of its body that the events name (`each_product[3]`), else
+/// the length of its output.
+fn items_of(events: &[Json], node_id: &str, output: Option<&Vec<Json>>) -> u32 {
+    let marker = format!("{node_id}[");
+    let mut frames: Vec<&str> = events
+        .iter()
+        .filter_map(|event| event_text(event, "frame"))
+        .filter_map(|frame| frame.find(&marker).and_then(|at| frame[at..].find(']').map(|end| &frame[..at + end + 1])))
+        .collect();
+    frames.sort_unstable();
+    frames.dedup();
+    count_u32(frames.len().max(output.map_or(0, Vec::len)))
+}
+
+fn short_error(error: &str) -> String {
+    let one_line = error.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one_line.chars().count() <= PARTIAL_ERROR_CHARS {
+        return one_line;
+    }
+    let cut: String = one_line.chars().take(PARTIAL_ERROR_CHARS).collect();
+    format!("{}…", cut.trim_end())
 }
 
 fn event_text<'a>(event: &'a Json, field: &str) -> Option<&'a str> {
@@ -639,5 +818,131 @@ mod tests {
         assert_eq!(stats[0].runs_this_week, 0);
         assert_eq!(stats[0].last_run_status, Some(RunStatus::Succeeded));
         assert!(matches!(agent_run_stats(&database, Some("ghost")), Err(AppError::NotFound(_))));
+    }
+}
+
+/// The events of the runs item 378's rounds recorded (`fixtures/run-events/`), to check what a run did not finish.
+#[cfg(test)]
+mod partial_tests {
+    use super::*;
+
+    fn events(text: &str) -> Vec<Json> {
+        text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
+    }
+
+    const ALL_FAILED: &str = include_str!("../fixtures/run-events/item378-rerun7-uc07-all-items-failed.jsonl");
+    const TWO_OF_FIVE: &str = include_str!("../fixtures/run-events/item378-rerun10-uc07-two-of-five.jsonl");
+    const SEND_HANDLED: &str = include_str!("../fixtures/run-events/item378-rerun9-uc05-send-handled.jsonl");
+    const CLEAN: [&str; 4] = [
+        include_str!("../fixtures/run-events/item378-rerun10-uc08-clean.jsonl"),
+        include_str!("../fixtures/run-events/item378-rerun9-uc06-clean.jsonl"),
+        include_str!("../fixtures/run-events/item378-rerun8-uc06-clean.jsonl"),
+        include_str!("../fixtures/run-events/item378-rerun9-uc09-clean.jsonl"),
+    ];
+
+    #[test]
+    fn a_run_whose_five_items_all_failed_is_partial_five_of_five() {
+        let found = partial_failures(&events(ALL_FAILED));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!((found[0].step_id.as_str(), found[0].failed, found[0].total), ("each_product", 5, 5));
+        assert!(found[0].first_error.contains("dns error"), "{}", found[0].first_error);
+        assert!(!found[0].handled);
+    }
+
+    #[test]
+    fn a_run_with_two_items_without_a_price_is_partial_two_of_five() {
+        let found = partial_failures(&events(TWO_OF_FIVE));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!((found[0].step_id.as_str(), found[0].failed, found[0].total), ("each_product", 2, 5));
+        assert_eq!(found[0].first_error, "missing output `our_price`");
+    }
+
+    #[test]
+    fn a_send_step_whose_failure_the_document_handled_is_partial_one_handled() {
+        let found = partial_failures(&events(SEND_HANDLED));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!((found[0].step_id.as_str(), found[0].failed, found[0].total), ("send_email_report", 1, 1));
+        assert!(found[0].handled && found[0].first_error.starts_with("No email password"), "{:?}", found[0]);
+    }
+
+    #[test]
+    fn runs_that_did_all_of_their_work_are_not_partial() {
+        for (number, clean) in CLEAN.iter().enumerate() {
+            assert_eq!(partial_failures(&events(clean)), [], "clean run {number}");
+        }
+    }
+
+    #[test]
+    fn the_summary_of_a_succeeded_run_carries_it_and_a_failed_run_does_not() {
+        use crate::storage::models::{Run, RunTrigger};
+        let run = |status: RunStatus| Run {
+            id: "r".into(),
+            agent_id: "a".into(),
+            agent_version: 1,
+            trigger: RunTrigger::Manual,
+            status,
+            started_at: "2026-12-01T00:00:00Z".into(),
+            finished_at: Some("2026-12-01T00:00:15Z".into()),
+            outputs: None,
+            error_message: None,
+            error_type: None,
+            pause_reasons: None,
+        };
+        let all = events(ALL_FAILED);
+        assert_eq!(summarize_run(&run(RunStatus::Succeeded), &all).partial.len(), 1);
+        assert_eq!(summarize_run(&run(RunStatus::Failed), &all).partial, []);
+    }
+
+    #[test]
+    fn an_error_is_cut_to_one_short_line() {
+        let long = format!("first line\n{}", "x".repeat(400));
+        let cut = short_error(&long);
+        assert!(!cut.contains('\n') && cut.chars().count() <= PARTIAL_ERROR_CHARS + 1, "{cut}");
+        assert_eq!(short_error("  a   b "), "a b");
+    }
+
+    /// Item 378's reruns 4 to 10, recorded runs (`<round>/raw/<uc>/graphrt-auto/<uc>-a1/events.jsonl`): how many runs that
+    /// succeeded say they did not finish all of their work. `GRAPHRT_RCA_ROUNDS=~/.cache/graphrt-rounds cargo test --lib
+    /// run_summary::partial_tests::rca_partial_replay -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs the recorded rounds of item 378 (reruns 4 to 10); no model, no network"]
+    fn rca_partial_replay() {
+        let rounds = match std::env::var("GRAPHRT_RCA_ROUNDS") {
+            Ok(path) => std::path::PathBuf::from(path),
+            Err(_) => std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache/graphrt-rounds"),
+        };
+        let (mut runs, mut succeeded, mut flagged) = (0, 0, 0);
+        for round in 4..=10 {
+            let raw = rounds.join(format!("round-item378-rerun{round}")).join("raw");
+            let Ok(entries) = std::fs::read_dir(&raw) else { continue };
+            let mut cases: Vec<String> =
+                entries.filter_map(Result::ok).map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
+            cases.sort();
+            for case in cases {
+                let path = raw.join(&case).join("graphrt-auto").join(format!("{case}-a1")).join("events.jsonl");
+                let Ok(text) = std::fs::read_to_string(&path) else { continue };
+                runs += 1;
+                let all = events(&text);
+                if all.last().and_then(|event| event_text(event, "type")) != Some("run_succeeded") {
+                    continue;
+                }
+                succeeded += 1;
+                let found = partial_failures(&all);
+                if !found.is_empty() {
+                    flagged += 1;
+                    let said: Vec<String> = found
+                        .iter()
+                        .map(|failure| {
+                            format!(
+                                "{} {}/{} handled={}",
+                                failure.step_id, failure.failed, failure.total, failure.handled
+                            )
+                        })
+                        .collect();
+                    println!("PARTIAL rerun{round} {case}: {}", said.join(", "));
+                }
+            }
+        }
+        println!("PARTIAL runs {runs}: succeeded {succeeded}, said to be in part {flagged}");
     }
 }

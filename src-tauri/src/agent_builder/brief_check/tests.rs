@@ -1079,6 +1079,7 @@ fn a_model_step_the_cheap_model_could_not_answer_is_told_apart_from_a_failed_wor
         missing_plugins: Vec::new(),
         tokens: Vec::new(),
         files: Vec::new(),
+        partial: Vec::new(),
     };
     let patterns = &config::config().cheap_model_failures;
     let note = run::cheap_model_failure(
@@ -1673,4 +1674,25 @@ async fn an_item_that_is_not_met_does_not_make_an_agent_that_runs_not_ready() {
     let result = check_agent(&setup, run, fix).await.unwrap().unwrap();
     assert!(!result.passed && result.ready, "{}", result.summary);
     assert!(crate::agent_builder::readiness::current(&db, &agent_id).is_none());
+}
+
+#[test]
+fn a_run_that_ended_well_with_items_that_failed_does_not_pass_the_run_item_and_the_other_items_are_still_checked() {
+    let item = |id: &str, check: Check| Item { id: id.into(), text: id.into(), required: true, check };
+    let end = RunEnd::Partial { reason: "step \"Check each\" failed on 2 of 5 sample items: missing output".into() };
+    let config = config::config();
+    let known = Known {
+        files: &[],
+        item_scopes: &std::collections::HashMap::new(),
+        money_ceilings: &std::collections::HashMap::new(),
+    };
+    let evidence = Evidence::default();
+    let run =
+        program::check(&item("run", Check::RunOk), &end, &evidence, &known, config).expect("the run item is decided");
+    assert!(!run.pass && run.reason.contains("2 of 5 sample items"), "{run:?}");
+    // What the steps made is checked as for any run (here: no zero amount in nothing), not skipped as after a failed run.
+    let other = program::check(&item("money", Check::NoZeroMoney), &end, &evidence, &known, config);
+    assert!(other.as_ref().is_none_or(|verdict| verdict.pass), "{other:?}");
+    // The same run ended without items that failed passes the run item as before (it made nothing here: the other rule).
+    assert!(program::check(&item("run", Check::RunOk), &RunEnd::Succeeded, &evidence, &known, config).is_some());
 }

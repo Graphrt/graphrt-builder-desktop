@@ -37,6 +37,29 @@ export interface RunCounter {
   value: number
 }
 
+/**
+ * A step of a run that ended well that did not do all of its work: items that failed and the run went on, or a step that sends
+ * whose failure the document handled (`src-tauri/src/run_summary.rs`, `PartialFailure`).
+ */
+export interface PartialFailure {
+  stepId: string
+  /** The step's title as the person sees it. */
+  title: string
+  failed: number
+  /** How many items the step went through (1 for a step that is not in an iteration). */
+  total: number
+  /** The first error, short. */
+  firstError: string
+  /** The document handled the failure and the run went on; false for an item that failed in an iteration. */
+  handled: boolean
+}
+
+/** A run of a list that succeeded with something that failed (`list_partial_runs`). */
+export interface PartialRun {
+  runId: string
+  partial: PartialFailure[]
+}
+
 export interface RunSummary {
   runId: string
   agentId: string
@@ -46,6 +69,8 @@ export interface RunSummary {
   /** Start to finish, including time waiting for the user; null until finished. */
   durationMs: number | null
   steps: StepCounts
+  /** What a run that succeeded did not finish; empty for any other status and for a run that did all of its work. */
+  partial: PartialFailure[]
   approvals: ApprovalCounts
   usage: TokenUsage | null
   /** The run's `summary` output. */

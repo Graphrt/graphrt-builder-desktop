@@ -1,7 +1,7 @@
 import { callBackend, hasRealBackend, toBackendError } from './client'
 import { getHost, hostCan } from '@/host'
 import { sampleRunSummaryBackend } from './sampleBackend/runSummary'
-import type { AgentRunStats, RunSummary } from './runSummaryTypes'
+import type { AgentRunStats, PartialRun, RunSummary } from './runSummaryTypes'
 
 /** Plain-language summaries of runs (screen 07) and weekly agent stats (Home, 09). */
 
@@ -30,6 +30,19 @@ export function getRunSummary(runId: string): Promise<RunSummary> {
 export function listAgentRunStats(agentId?: string): Promise<AgentRunStats[]> {
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleRunSummaryBackend.listAgentRunStats(agentId)
   return callBackend('list_agent_run_stats', { agentId: agentId ?? null })
+}
+
+/**
+ * Which of the runs succeeded with something that failed on the way, and what failed: the yellow mark of Home and the run
+ * history. Runs that did all of their work (and runs that did not succeed) are not in the answer.
+ *
+ * @param runIds - The runs of a list (string[])
+ * @returns One entry per partial run (PartialRun[])
+ */
+export function listPartialRuns(runIds: string[]): Promise<PartialRun[]> {
+  if (runIds.length === 0) return Promise.resolve([])
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return Promise.resolve([])
+  return callBackend('list_partial_runs', { runIds })
 }
 
 /**
