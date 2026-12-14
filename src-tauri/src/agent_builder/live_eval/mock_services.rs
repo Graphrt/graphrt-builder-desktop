@@ -95,6 +95,16 @@ pub(super) fn answer(method: &str, path: &str) -> (u16, Json) {
     (404, json!({ "message": "not a route of the stand-in" }))
 }
 
+/// A saved example page (`GET /pages/<host>/...`, `mock_pages`): its status and HTML; `None` for any other route.
+pub(super) fn page_for(method: &str, path: &str) -> Option<(u16, String)> {
+    let rest = path.strip_prefix("/pages/")?;
+    let host = rest.split(['/', '?']).next().unwrap_or_default();
+    Some(match (method, super::mock_pages::page_of(host)) {
+        ("GET" | "HEAD", Some(html)) => (200, html),
+        _ => (404, "not a page of the stand-in".to_owned()),
+    })
+}
+
 async fn serve(listener: TcpListener, requests: Arc<Mutex<Vec<(String, String)>>>) {
     loop {
         let Ok((mut stream, _)) = listener.accept().await else { return };
@@ -133,10 +143,15 @@ async fn serve(listener: TcpListener, requests: Arc<Mutex<Vec<(String, String)>>
             if let Ok(mut seen) = requests.lock() {
                 seen.push((method.clone(), path.clone()));
             }
-            let (status, body) = answer(&method, &path);
-            let body = body.to_string();
+            let (status, kind, body) = match page_for(&method, &path) {
+                Some((status, html)) => (status, "text/html; charset=utf-8", html),
+                None => {
+                    let (status, body) = answer(&method, &path);
+                    (status, "application/json", body.to_string())
+                }
+            };
             let reply = format!(
-                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()
             );
             let _ = stream.write_all(reply.as_bytes()).await;

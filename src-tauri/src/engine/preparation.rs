@@ -184,6 +184,12 @@ fn ensure_lookups_trusted(graph: &graphrt_core::Graph, trusted_hosts: &TrustedHo
 /// could bounce the lookup, with the values in its query, to a host nobody trusted.
 pub(super) fn egress_policy(graph: &graphrt_core::Graph, trusted_hosts: &TrustedHosts) -> graphrt_http::EgressPolicy {
     let mut policy = graphrt_http::EgressPolicy::default();
+    // Only in a test build: the rounds of the harness serve example pages from this computer (`live_eval::mock_pages`).
+    // A release build has no such switch; its policy is the default.
+    #[cfg(test)]
+    {
+        policy.allow_private = harness_loopback::allowed();
+    }
     if flow::has_trusted_lookups(graph, trusted_hosts) {
         policy.max_redirects = 0;
     }
@@ -328,4 +334,21 @@ pub(crate) fn prepare_engine_and_env(
     let engine = build_engine(flow_yaml, scope, credentials, db, model_source, tools)?;
     let env = workflow_env(flow_yaml, credentials)?;
     Ok((engine, env))
+}
+
+/// Whether the HTTP steps of a run in a test build may reach this computer (off unless the harness of the rounds turns it
+/// on, together with its page server). Compiled out of every other build.
+#[cfg(test)]
+pub(crate) mod harness_loopback {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static ALLOWED: AtomicBool = AtomicBool::new(false);
+
+    pub(crate) fn allow() {
+        ALLOWED.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn allowed() -> bool {
+        ALLOWED.load(Ordering::SeqCst)
+    }
 }

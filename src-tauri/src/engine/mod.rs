@@ -36,6 +36,8 @@ mod driver;
 pub(crate) mod helpers;
 mod observed;
 mod preparation;
+#[cfg(test)]
+pub(crate) use preparation::harness_loopback;
 pub mod prices;
 pub mod spending;
 pub mod tauri_sink;
