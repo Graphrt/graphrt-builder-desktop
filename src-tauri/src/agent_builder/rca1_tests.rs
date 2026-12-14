@@ -57,6 +57,7 @@ async fn a_draft_wrong_at_three_levels_is_sent_back_with_all_three() {
         columns: &[],
         files: &[],
         request: "write a note and send it",
+        asks_email_account: true,
     };
     let problem = validate_draft(THREE_LEVELS, &builder(), &trust);
     crate::plugins::active::publish_catalog(None);

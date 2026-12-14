@@ -68,6 +68,9 @@ pub(in crate::agent_builder) enum Unmet {
 /// Words that ask to send something.
 const SEND_WORDS: &[&str] = &["kirim", "kirimkan", "kirimin", "mengirim", "send", "sends", "attach", "lampirkan"];
 
+/// Words that make the word after them the time of a send ("jam kirim", "jadwal kirim", "send time").
+const TIME_WORDS: &[&str] = &["jam", "waktu", "jadwal", "tanggal", "hari", "time", "schedule", "date"];
+
 /// Words for a file or a picture.
 const FILE_WORDS: &[&str] = &[
     "file",
@@ -98,7 +101,15 @@ const FILE_STEP_WORDS: &[&str] = &["file", "document", "photo", "image", "media"
 fn asks_to_send_a_file(instruction: &str) -> bool {
     sentences(instruction).iter().any(|sentence| {
         let words = words(sentence);
-        words.iter().any(|word| SEND_WORDS.contains(word))
+        // "jam kirim", "send time": the time of the send, not a request to send (item 378, uc10: "taruh ... jam kirim di
+        // file pengaturan" was read as "send the settings file").
+        let is_time = |at: Option<usize>| {
+            at.and_then(|at| words.get(at)).is_some_and(|word| TIME_WORDS.contains(&word.to_lowercase().as_str()))
+        };
+        let asks_to_send = words.iter().enumerate().any(|(index, word)| {
+            SEND_WORDS.contains(word) && !is_time(index.checked_sub(1)) && !is_time(Some(index + 1))
+        });
+        asks_to_send
             && words.iter().any(|word| FILE_WORDS.contains(word))
             && !words.iter().any(|word| REMOVAL_WORDS.contains(word))
     })

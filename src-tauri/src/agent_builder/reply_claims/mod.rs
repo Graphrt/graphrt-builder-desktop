@@ -57,6 +57,9 @@ pub(super) struct ChangeFacts {
     files: Option<Vec<crate::projects::built::ChangedFile>>,
     /// The new document, to find the data references the reply names; `None` skips that check.
     document: Option<String>,
+    /// The channels the catalog can send through (plugins with a message-sending operation), to find the sentences that say
+    /// the agent sends through one. Empty skips that check.
+    channels: Vec<super::channels::Channel>,
 }
 
 impl ChangeFacts {
@@ -86,6 +89,7 @@ impl ChangeFacts {
             is_change: true,
             files: None,
             document: None,
+            channels: super::channels::available_channels(),
         }
     }
 
@@ -93,6 +97,14 @@ impl ChangeFacts {
     /// (`read_summary.data.digest`) is looked for there.
     pub(super) fn with_document(mut self, flow_yaml: &str) -> Self {
         self.document = Some(flow_yaml.to_owned());
+        self
+    }
+
+    /// The same facts with the channels a sentence may say the agent sends through (a change has the app's own; a test or a
+    /// replay of recorded rounds gives the catalog it checks against).
+    #[cfg(test)]
+    pub(super) fn with_channels(mut self, channels: Vec<super::channels::Channel>) -> Self {
+        self.channels = channels;
         self
     }
 
@@ -295,6 +307,9 @@ fn verdict(sentence: &str, facts: &ChangeFacts, language: Language) -> Verdict {
     if let Some(note) = reference_claim_note(sentence, facts, language) {
         return Verdict::Drop(Some(note));
     }
+    if let Some(note) = channel_claim_note(sentence, facts, language) {
+        return Verdict::Drop(Some(note));
+    }
     // A sentence about a name that was asked and not added: the true sentence is added once.
     if facts.missing_names.iter().any(|name| lowered.contains(&name.to_lowercase())) {
         return Verdict::Drop(None);
@@ -413,6 +428,26 @@ fn reference_claim_note(sentence: &str, facts: &ChangeFacts, language: Language)
     })
 }
 
+/// A sentence of a change that says the agent sends through a channel (email, Slack...) no step of the document sends through:
+/// the true sentence says there is no such step yet. `None` for any other sentence, for a build (its replies tell what the
+/// agent will do once the person has chosen) and when the document or the channels are not known. The channels are the
+/// plugins of the catalog with a message-sending operation and the sentence is read as strictly as a job is
+/// ([`super::channels::claimed_sends`]); the words are not about one channel.
+fn channel_claim_note(sentence: &str, facts: &ChangeFacts, language: Language) -> Option<String> {
+    let document = facts.document.as_deref().filter(|_| facts.is_change && !facts.channels.is_empty())?;
+    let claimed = super::channels::claimed_sends(sentence, NEGATIONS, &facts.channels);
+    if claimed.is_empty() {
+        return None;
+    }
+    let missing = super::delivery::channels_without_step(document, &claimed, &facts.channels);
+    if missing.is_empty() {
+        return None;
+    }
+    let titles: Vec<String> =
+        missing.iter().map(|channel| channel.title.split(" (").next().unwrap_or(&channel.title).to_owned()).collect();
+    Some(super::claims::channel_claim_note(&titles, language))
+}
+
 enum Approval {
     NoneExists,
     StillThere,
@@ -458,5 +493,7 @@ fn not_added_sentence(name: &str, language: Language) -> String {
     }
 }
 
+#[cfg(test)]
+mod replay;
 #[cfg(test)]
 mod tests;

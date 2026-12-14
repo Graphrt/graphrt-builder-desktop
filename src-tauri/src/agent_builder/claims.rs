@@ -30,20 +30,47 @@ struct Claim {
 }
 
 #[derive(Debug, Deserialize)]
+struct ChannelClaim {
+    note_en: String,
+    note_id: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct Claims {
     claims: Vec<Claim>,
+    channel_claim: ChannelClaim,
+}
+
+fn parsed() -> &'static Claims {
+    static PARSED: OnceLock<Claims> = OnceLock::new();
+    PARSED.get_or_init(|| {
+        serde_saphyr::from_str::<Claims>(include_str!("claims.yaml")).unwrap_or_else(|error| {
+            log::error!("claims.yaml is not valid: {error}");
+            Claims {
+                claims: Vec::new(),
+                channel_claim: ChannelClaim { note_en: String::new(), note_id: String::new() },
+            }
+        })
+    })
 }
 
 fn claims() -> &'static [Claim] {
-    static PARSED: OnceLock<Claims> = OnceLock::new();
-    &PARSED
-        .get_or_init(|| {
-            serde_saphyr::from_str::<Claims>(include_str!("claims.yaml")).unwrap_or_else(|error| {
-                log::error!("claims.yaml is not valid: {error}");
-                Claims { claims: Vec::new() }
-            })
-        })
-        .claims
+    &parsed().claims
+}
+
+/// The true sentence for a reply that says the agent sends through channels no step sends through: `titles` are the names
+/// of the channels. Empty when `claims.yaml` could not be read.
+pub(super) fn channel_claim_note(titles: &[String], language: Language) -> String {
+    let claim = &parsed().channel_claim;
+    let template = if language == Language::Indonesian { &claim.note_id } else { &claim.note_en };
+    let joined = match titles {
+        [] => String::new(),
+        [only] => only.clone(),
+        [init @ .., last] => {
+            format!("{} {} {last}", init.join(", "), if language == Language::Indonesian { "atau" } else { "or" })
+        }
+    };
+    template.replace("{channels}", &joined)
 }
 
 fn words_of(text: &str) -> Vec<String> {

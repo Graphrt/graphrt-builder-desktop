@@ -232,3 +232,74 @@ fn the_note_is_in_the_language_of_the_job() {
     assert!(reply.contains("belum diubah"), "{reply}");
     assert!(!reply.contains("sekarang membaca"), "{reply}");
 }
+
+// ---------------------------------------------------------------------------------------
+// Sentences that say the agent sends through a channel (item 378, reruns 9 and 10)
+// ---------------------------------------------------------------------------------------
+
+fn channels() -> Vec<crate::agent_builder::channels::Channel> {
+    let catalog = crate::plugins::tests::mail_and_chat_catalog();
+    let operations = crate::plugins::operations::operations_of(&[], Some(&catalog));
+    crate::agent_builder::channels::channels_of(&operations, Some(&catalog))
+}
+
+const UC08_R10_TURN3: &str = include_str!("../brief_check/fixtures/item378-rerun10-uc08-flow.yaml");
+const UC03_R10: &str = include_str!("../brief_check/fixtures/item378-rerun10-uc03-flow.yaml");
+
+/// The facts of a change whose new document is `after`.
+fn channel_facts(after: &str) -> ChangeFacts {
+    // The approvals are the document's own (the documents of the rounds hold steps the test catalog does not know).
+    let approvals: BTreeSet<String> = ["review_output".to_owned()].into();
+    ChangeFacts { approvals_after: approvals, steps_added: 1, is_change: true, ..ChangeFacts::default() }
+        .with_document(after)
+        .with_channels(channels())
+}
+
+#[test]
+fn uc08_says_it_emails_the_participants_and_the_document_has_no_email_step() {
+    // The reply of uc08 rerun 10, turn 4, word for word.
+    let said = "Saya telah memperbarui agent agar menghasilkan dua file dan menambahkan langkah peninjauan serta persetujuan (`human-input`) sebelum dikirimkan ke peserta melalui email. Syarat agent diperbarui: Menambahkan pembuatan tabel tugas dalam format Excel (`excel-csv`), serta langkah tinjauan dan persetujuan (`human-input`) sebelum dikirim ke peserta via email (`email`)..";
+    let reply = explanation_matching(said, &channel_facts(UC08_R10_TURN3), Indonesian);
+    assert!(!reply.to_lowercase().contains("via email"), "{reply}");
+    assert!(reply.contains("Belum ada langkah di agent ini yang mengirim lewat Email."), "{reply}");
+    assert!(!reply.contains("melalui email"), "both sentences say it: {reply}");
+    assert_eq!(reply.matches("Belum ada langkah").count(), 1, "said once: {reply}");
+}
+
+#[test]
+fn a_document_that_sends_through_the_channel_backs_the_sentence() {
+    let said = "Setelah disetujui, laporan dikirim ke Slack lewat langkah kirim_slack dan dikirim ke email Anda.";
+    assert_eq!(explanation_matching(said, &channel_facts(UC03_R10), Indonesian), said);
+    // Gmail is a channel of "email": a step of its plugin backs a sentence that says email.
+    let gmail = "graph:\n  nodes:\n    - { id: start, type: start }\n    - { id: mail, type: gmail-api.send_message }\n  edges: []\n";
+    let said = "The report is sent to your email after you approve it.";
+    assert_eq!(explanation_matching(said, &channel_facts(gmail), English), said);
+}
+
+#[test]
+fn sentences_that_are_not_a_claim_to_send_pass() {
+    let facts = channel_facts(UC08_R10_TURN3);
+    for said in [
+        "Data pribadi tidak dikirim ke AI.",
+        "Agent membaca email masuk dari kotak surat Anda.",
+        "Saya menyiapkan draf email ke pemasok untuk Anda lihat dulu.",
+        "Jam kirim ada di file pengaturan.",
+        "Agent belum mengirim apa pun ke email.",
+        "Saya akan mengirim ke Slack setelah Anda memilih akunnya.",
+        "Apakah laporan dikirim ke email Anda?",
+        "The agent does not send anything to Slack.",
+        "Once you pick an account, it sends to email.",
+    ] {
+        assert_eq!(explanation_matching(said, &facts, Indonesian), said, "{said}");
+    }
+}
+
+#[test]
+fn the_questions_of_the_reply_and_a_build_are_left_alone() {
+    let said = "Saya menambahkan langkah.\nQuestions:\n- Dikirim ke email dari akun mana, Gmail atau SMTP?";
+    assert_eq!(explanation_matching(said, &channel_facts(UC08_R10_TURN3), Indonesian), said);
+    // A build's reply tells what the agent will do once the person has chosen: not checked.
+    let build = ChangeFacts::default().with_document(UC08_R10_TURN3).with_channels(channels());
+    let said = "Hasilnya dikirim ke peserta melalui email.";
+    assert_eq!(explanation_matching(said, &build, Indonesian), said);
+}

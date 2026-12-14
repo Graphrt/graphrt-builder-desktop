@@ -1,0 +1,493 @@
+version: "1"
+name: daily-competitor-price-tracker
+description: >-
+  Monitors prices of 5 products across 3 competitors every morning and highlights
+  changes.
+graph:
+  nodes:
+  - id: start
+    type: start
+    variables:
+    - variable: price_csv
+      type: file
+      required: true
+      label: Product and competitor price list (CSV)
+  - id: app_settings
+    type: duckdb.query
+    title: Read the settings
+    tables:
+      settings:
+        path: config/settings.csv
+    sql: "SELECT {'send_slack_channel': (SELECT value FROM settings WHERE setting = 'send_slack_channel')} AS facts"
+  - id: read_csv
+    type: excel-csv.read
+    title: Read product price list
+    input: uploads/{{#start.price_csv#}}
+  - id: prepare_items
+    type: code
+    title: Prepare products to monitor
+    code_language: javascript
+    variables:
+    - variable: rows
+      value_selector:
+      - read_csv
+      - data
+      - rows
+    - variable: settings_rows
+      value_selector:
+      - read_settings
+      - data
+      - rows
+    code: |
+      function main({ rows, settings_rows }) {
+        let threshold = 5;
+        for (const r of (settings_rows || [])) {
+          if (String(r["setting"] || "").trim() === "price_change_threshold") {
+            const val = Number(r["value"]);
+            if (!isNaN(val)) threshold = val;
+          }
+        }
+        const list = (rows || []).map((row) => ({
+          name: row["Produk Kami"] || "",
+          our_price: Number(row["Harga Kami"]) || 0,
+          tokotekno_url: row["URL TokoTekno"] || "",
+          tokotekno_last_price: Number(row["Harga TokoTekno minggu lalu"]) || 0,
+          gadgetbarat_url: row["URL Gadget Barat"] || "",
+          gadgetbarat_last_price: Number(row["Harga Gadget Barat minggu lalu"]) || 0,
+          elektromart_url: row["URL ElektroMart"] || "",
+          elektromart_last_price: Number(row["Harga ElektroMart minggu lalu"]) || 0,
+          threshold: threshold
+        }));
+        return { items: list, total_products: list.length };
+      }
+    outputs:
+      items:
+        type: any
+      total_products:
+        type: number
+  - id: each_product
+    type: iteration
+    title: Check each product
+    iterator_selector:
+    - prepare_items
+    - items
+    output_selector:
+    - item_result
+    - output
+    is_parallel: false
+    error_handle_mode: continue-on-error
+  - id: each_product_start
+    type: iteration-start
+    parent: each_product
+  - id: approve_scrape
+    type: human-input
+    title: Approve fetching competitor pages
+    parent: each_product
+    prompt: |-
+      Fetch competitor pages for {{#each_product.item.name#}}?
+      - TokoTekno: {{#each_product.item.tokotekno_url#}}
+      - Gadget Barat: {{#each_product.item.gadgetbarat_url#}}
+      - ElektroMart: {{#each_product.item.elektromart_url#}}
+    actions:
+    - id: approve
+      title: Fetch pages
+      outcome: approve
+    - id: skip
+      title: Skip product
+      outcome: reject
+  - id: fetch_tokotekno
+    type: http-request
+    title: Fetch TokoTekno page
+    parent: each_product
+    method: get
+    url: "{{#each_product.item.tokotekno_url#}}"
+    headers: "Accept: text/html,application/xhtml+xml"
+    timeout:
+      connect: 5
+      read: 30
+  - id: fetch_gadgetbarat
+    type: http-request
+    title: Fetch Gadget Barat page
+    parent: each_product
+    method: get
+    url: "{{#each_product.item.gadgetbarat_url#}}"
+    headers: "Accept: text/html,application/xhtml+xml"
+    timeout:
+      connect: 5
+      read: 30
+  - id: fetch_elektromart
+    type: http-request
+    title: Fetch ElektroMart page
+    parent: each_product
+    method: get
+    url: "{{#each_product.item.elektromart_url#}}"
+    headers: "Accept: text/html,application/xhtml+xml"
+    timeout:
+      connect: 5
+      read: 30
+  - id: extract_prices
+    type: llm
+    title: Extract competitor prices from page text
+    parent: each_product
+    model:
+      provider: graphrt
+      name: graphrt-auto
+    prompt_template:
+    - role: system
+      text: |
+        You extract current competitor prices from page text for TokoTekno, Gadget Barat, and ElektroMart.
+        For each competitor, find the current price for the specific product named by the user.
+        Prices may appear formatted (e.g., 'Rp 1.299.000'), as plain numbers, or inside structured data; parse all of these formats correctly into numeric values in IDR.
+        If a page cannot be read, is missing text, or the product is not found, return null for the price and set status to 'not_found' or 'out_of_stock' as appropriate. Never guess a price or treat a missing price as zero.
+    - role: user
+      text: |
+        Target product: {{#each_product.item.name#}}
+
+        TokoTekno page text:
+        {{#fetch_tokotekno.text#}}
+
+        Gadget Barat page text:
+        {{#fetch_gadgetbarat.text#}}
+
+        ElektroMart page text:
+        {{#fetch_elektromart.text#}}
+    structured_output_enabled: true
+    structured_output:
+      schema:
+        type: object
+        properties:
+          tokotekno:
+            type: object
+            properties:
+              price:
+                type:
+                - number
+                - "null"
+              status:
+                type: string
+            required:
+            - status
+          gadgetbarat:
+            type: object
+            properties:
+              price:
+                type:
+                - number
+                - "null"
+              status:
+                type: string
+            required:
+            - status
+          elektromart:
+            type: object
+            properties:
+              price:
+                type:
+                - number
+                - "null"
+              status:
+                type: string
+            required:
+            - status
+        required:
+        - tokotekno
+        - gadgetbarat
+        - elektromart
+    revise:
+      max_rounds: 1
+  - id: compare_prices
+    type: code
+    title: Compare today's prices with last week
+    parent: each_product
+    code_language: javascript
+    variables:
+    - variable: item
+      value_selector:
+      - each_product
+      - item
+    - variable: extracted
+      value_selector:
+      - extract_prices
+      - structured_output
+    code: |
+      function main({ item, extracted }) {
+        const threshold = item.threshold || 5;
+        function calcDiff(current, last) {
+          if (current == null || last == null) return { percent: 0, significant: false, text: "No price comparison" };
+          if (last === 0) return { percent: 100, significant: true, text: "New price recorded" };
+          const change = current - last;
+          const percent = (change / last) * 100;
+          const isSignificant = Math.abs(percent) >= threshold;
+          const text = (change === 0 ? "Same as last week" : (change > 0 ? "Increased by " : "Decreased by ") + Math.abs(change).toLocaleString("id-ID") + " IDR (" + percent.toFixed(1) + "%)");
+          return { percent, significant: isSignificant, text };
+        }
+
+        const tt = extracted?.tokotekno || {};
+        const gb = extracted?.gadgetbarat || {};
+        const em = extracted?.elektromart || {};
+
+        const tt_diff = calcDiff(tt.price, item.tokotekno_last_price);
+        const gb_diff = calcDiff(gb.price, item.gadgetbarat_last_price);
+        const em_diff = calcDiff(em.price, item.elektromart_last_price);
+
+        const tt_stock_change = (tt.status !== 'not_found' && item.tokotekno_last_price === null) || (tt.status === 'out_of_stock' && item.tokotekno_last_price !== null);
+        const gb_stock_change = (gb.status !== 'not_found' && item.gadgetbarat_last_price === null) || (gb.status === 'out_of_stock' && item.gadgetbarat_last_price !== null);
+        const em_stock_change = (em.status !== 'not_found' && item.elektromart_last_price === null) || (em.status === 'out_of_stock' && item.elektromart_last_price !== null);
+
+        const hasSignificantChange = tt_diff.significant || gb_diff.significant || em_diff.significant || tt_stock_change || gb_stock_change || em_stock_change;
+
+        if (!hasSignificantChange) {
+          return { product: item.name, status: "skipped" };
+        }
+
+        return {
+          product: item.name,
+          our_price: item.our_price,
+          tokotekno: {
+            current_price: tt.price,
+            status: tt.status,
+            last_price: item.tokotekno_last_price,
+            comparison: tt_diff.text
+          },
+          gadgetbarat: {
+            current_price: gb.price,
+            status: gb.status,
+            last_price: item.gadgetbarat_last_price,
+            comparison: gb_diff.text
+          },
+          elektromart: {
+            current_price: em.price,
+            status: em.status,
+            last_price: item.elektromart_last_price,
+            comparison: em_diff.text
+          },
+          status: "checked"
+        };
+      }
+    outputs:
+      product:
+        type: string
+      our_price:
+        type: number
+      tokotekno:
+        type: any
+      gadgetbarat:
+        type: any
+      elektromart:
+        type: any
+      status:
+        type: string
+  - id: mark_item_skipped
+    type: code
+    title: Mark item skipped
+    parent: each_product
+    code_language: javascript
+    variables:
+    - variable: item
+      value_selector:
+      - each_product
+      - item
+    code: |
+      function main({ item }) {
+        return {
+          product: item.name,
+          status: "skipped"
+        };
+      }
+    outputs:
+      product:
+        type: string
+      status:
+        type: string
+  - id: item_result
+    type: variable-aggregator
+    title: Combine item status
+    parent: each_product
+    variables:
+    - - compare_prices
+      - status
+    - - mark_item_skipped
+      - status
+  - id: count_results
+    type: code
+    title: Count the results
+    code_language: javascript
+    variables:
+    - variable: items
+      value_selector:
+      - prepare_items
+      - items
+    - variable: statuses
+      value_selector:
+      - each_product
+      - output
+    code: |
+      function main({ items, statuses }) {
+        const list = (items || []).map((item, index) => ({
+          name: item.name,
+          status: (statuses || [])[index] || "failed"
+        }));
+        const checked = list.filter((i) => i.status === "checked").length;
+        const skipped = list.filter((i) => i.status === "skipped").length;
+        const failed = list.filter((i) => i.status === "failed").length;
+
+        return {
+          items: list,
+          products_tracked: list.length,
+          products_checked: checked,
+          products_skipped: skipped,
+          products_failed: failed,
+          has_changes: checked > 0,
+          summary: "Reported significant price changes and stock updates for " + checked + " of " + list.length + " products."
+        };
+      }
+    outputs:
+      items:
+        type: any
+      products_tracked:
+        type: number
+      products_checked:
+        type: number
+      products_skipped:
+        type: number
+      products_failed:
+        type: number
+      has_changes:
+        type: boolean
+      summary:
+        type: string
+  - id: end
+    type: end
+    outputs:
+    - variable: summary
+      value_selector:
+      - count_results
+      - summary
+    - variable: items
+      value_selector:
+      - count_results
+      - items
+    - variable: products_tracked
+      value_selector:
+      - count_results
+      - products_tracked
+    - variable: products_checked
+      value_selector:
+      - count_results
+      - products_checked
+    - variable: products_skipped
+      value_selector:
+      - count_results
+      - products_skipped
+    - variable: products_failed
+      value_selector:
+      - count_results
+      - products_failed
+  - id: read_settings
+    type: excel-csv.read
+    title: Read settings
+    input: config/settings.csv
+  - id: check_changes
+    type: if-else
+    title: Check if there are changes to report
+    cases:
+    - case_id: report
+      logical_operator: and
+      conditions:
+      - variable_selector:
+        - count_results
+        - has_changes
+        comparison_operator: is
+        value: "true"
+  - id: approve_send
+    type: human-input
+    title: Approve sending price change report
+    prompt: >-
+      Send the competitor price report to email and Slack
+      {{#app_settings.data.value.send_slack_channel#}}?
+    form:
+      fields:
+      - name: email_to
+        label: Recipient Email
+        type: text-input
+        required: true
+        default: owner@example.com
+      - name: email_subject
+        label: Email Subject
+        type: text-input
+        required: true
+        default: Daily Competitor Price Report - Significant Changes
+      - name: email_body
+        label: Report Text
+        type: paragraph
+        required: true
+        default: "{{#count_results.summary#}}"
+    actions:
+    - id: send
+      title: Send Report
+      outcome: approve
+    - id: skip
+      title: Skip
+      outcome: reject
+  - id: send_slack
+    type: slack.api_request
+    title: Send report to Slack
+    method: POST
+    path: /chat.postMessage
+    body:
+      channel: "{{#app_settings.data.value.send_slack_channel#}}"
+      text: "{{#approve_send.email_body#}}"
+  - id: send_email
+    type: email.send_email
+    title: Send report by email
+    to: "{{#approve_send.email_to#}}"
+    subject: "{{#approve_send.email_subject#}}"
+    text: "{{#approve_send.email_body#}}"
+  edges:
+  - source: read_csv
+    target: prepare_items
+  - source: prepare_items
+    target: each_product
+  - source: each_product_start
+    target: approve_scrape
+  - source: approve_scrape
+    target: fetch_tokotekno
+    handle: approve
+  - source: fetch_tokotekno
+    target: fetch_gadgetbarat
+  - source: fetch_gadgetbarat
+    target: fetch_elektromart
+  - source: fetch_elektromart
+    target: extract_prices
+  - source: extract_prices
+    target: compare_prices
+  - source: compare_prices
+    target: item_result
+  - source: approve_scrape
+    target: mark_item_skipped
+    handle: skip
+  - source: mark_item_skipped
+    target: item_result
+  - source: each_product
+    target: count_results
+  - source: app_settings
+    target: read_settings
+  - source: read_settings
+    target: read_csv
+  - source: count_results
+    target: check_changes
+  - source: check_changes
+    target: approve_send
+    handle: report
+  - source: approve_send
+    target: send_slack
+    handle: send
+  - source: send_slack
+    target: send_email
+  - source: start
+    target: app_settings
+  - source: check_changes
+    target: end
+    handle: "false"
+  - source: send_email
+    target: end

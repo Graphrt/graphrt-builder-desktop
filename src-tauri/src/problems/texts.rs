@@ -168,6 +168,12 @@ impl ProblemTexts {
             format!("{agent} butuh isian di tabel pengaturannya sebelum bisa jalan"),
         )
     }
+    pub(super) fn send_nowhere_title(self, agent: &str) -> String {
+        self.pick(
+            format!("{agent} has an approval that promises a send, and nothing sends after it"),
+            format!("{agent} punya persetujuan yang menjanjikan pengiriman, tetapi tidak ada langkah yang mengirim"),
+        )
+    }
     pub(super) fn build_not_ready_detail(self, reason: &str) -> String {
         self.pick(
             format!("The builder's check could not make it run to the end. Ask for the fix in its chat. {reason}"),
