@@ -430,7 +430,7 @@ where
     let not_ready = run_error.filter(|_| !matches!(outcome.stop, Stop::NeedsAnswer | Stop::NotChecked(_)));
     // A row of the settings table that a step cannot do without is empty (the request gave no recipient): the run of the
     // check only previews the send, so it passes, and the agent still stops on its first real run.
-    let empty_settings = not_ready.is_none().then(|| super::readiness::empty_settings(setup.db, &latest)).flatten();
+    let empty_settings = not_ready.is_none().then(|| super::readiness::unfinished(setup.db, &latest)).flatten();
     let ready = not_ready.is_none() && empty_settings.is_none();
     let summary = match not_ready {
         Some(reason) => {

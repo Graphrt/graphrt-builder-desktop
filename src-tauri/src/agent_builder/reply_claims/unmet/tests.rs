@@ -147,3 +147,13 @@ fn a_link_and_an_address_the_prompts_held_stay_through_a_change_that_did_not_ask
     let other_api = WITH_LINK.replace("https://api.example.test/v1", "https://api.other.test/v2");
     assert_eq!(values_lost(asked, WITH_LINK, &other_api), Vec::<String>::new());
 }
+
+#[test]
+fn the_time_of_a_send_is_not_a_request_to_send_a_file() {
+    // Item 378, uc10 rerun 7 and 9, turn 5: the message names the send time and a settings file, and asks no file sent.
+    let message = "Jumlah pesan ulang = 2 kali stok minimum dikurangi stok sekarang. Taruh aturan itu dan jam kirim di file pengaturan supaya saya bisa ubah sendiri.";
+    assert!(!of_change_from(message, None, OWNER_DRAFT).contains(&Unmet::SendFile));
+    assert!(!of_change_from("Put the send time in the settings file", None, OWNER_DRAFT).contains(&Unmet::SendFile));
+    // A request to send a file still is one, also next to a time.
+    assert!(of_change_from("Pada jam 7 kirim file stok juga", None, OWNER_DRAFT).contains(&Unmet::SendFile));
+}

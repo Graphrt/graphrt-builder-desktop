@@ -27,6 +27,7 @@
   plugin then shows in the agent's Needs until it is connected. Never ask about the source twice.
 - Sending is a separate question: offer or ask about a sending channel only when the job says to send something.
   When it says not to send ("jangan kirim", "do not send"), offer no channel and add no step that sends.
+- Never write in the reply that the agent sends through a channel ("melalui email", "to Slack") unless the document has the step of that plugin that sends; an approval whose button says it sends ("Kirim Email", "Approve and Send") leads to that step. When the account is not chosen yet, ask which one under Questions and write that the sending comes after the answer.
 - When the job reads from an app (the mailbox, a calendar) without saying which one, and a request note lists several
   plugins that could (for example Gmail, Outlook or Microsoft 365, or any provider over IMAP), do not pick one: the
   first step is a start input the person pastes, and you ask under Questions which account to use, in one short

@@ -356,6 +356,16 @@ pub(crate) fn mail_catalog(only: &[&str]) -> super::models::CatalogIndex {
     catalog_of_entries(&serde_json::to_string(&entries).unwrap())
 }
 
+/// The mail catalog of [`mail_catalog`] and a Slack plugin (`slack.post_message`, `slack.api_request`), never installed.
+pub(crate) fn mail_and_chat_catalog() -> super::models::CatalogIndex {
+    let mut entries: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../fixtures/plugins/catalog-mail.json")).unwrap();
+    let chat: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../fixtures/plugins/catalog-chat.json")).unwrap();
+    entries.extend(chat);
+    catalog_of_entries(&serde_json::to_string(&entries).unwrap())
+}
+
 /// A catalog of the real `currency-rates` entry (description, node kinds and fields copied from its manifest in
 /// graphrt-plugins) next to the mail and chat plugins of [`mail_catalog`], never installed.
 pub(crate) fn rates_catalog() -> super::models::CatalogIndex {

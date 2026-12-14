@@ -1,0 +1,73 @@
+[
+ {
+  "name": "slack",
+  "display_name": "Slack",
+  "version": "0.1.0",
+  "description": "Post messages to Slack channels and call the Slack web API",
+  "tarball_url": "https://plugins.example.test/slack-0.1.0.tar.gz",
+  "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "size_bytes": 4096,
+  "permissions": {
+   "network": true,
+   "secrets": true
+  },
+  "node": ">=20",
+  "nodes": [
+   {
+    "kind": "slack.post_message",
+    "title": "Post message",
+    "description": "Post message for a test",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "channel": {
+       "type": "string"
+      },
+      "text": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "channel",
+      "text"
+     ]
+    },
+    "outputs": [
+     {
+      "name": "result",
+      "type": "object",
+      "description": "Result"
+     }
+    ]
+   },
+   {
+    "kind": "slack.api_request",
+    "title": "API request",
+    "description": "API request for a test",
+    "config_schema": {
+     "type": "object",
+     "properties": {
+      "channel": {
+       "type": "string"
+      },
+      "text": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "channel",
+      "text"
+     ]
+    },
+    "outputs": [
+     {
+      "name": "result",
+      "type": "object",
+      "description": "Result"
+     }
+    ]
+   }
+  ],
+  "tools": []
+ }
+]

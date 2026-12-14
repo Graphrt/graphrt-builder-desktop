@@ -16,6 +16,7 @@ fn no_trust() -> DraftTrust<'static> {
         columns: &[],
         files: &[],
         request: "",
+        asks_email_account: true,
     }
 }
 
@@ -1328,12 +1329,20 @@ fn validate_draft_asks_to_trust_the_host_of_an_untrusted_lookup() {
         columns: &[],
         files: &[],
         request: "",
+        asks_email_account: true,
     };
     assert!(validate_draft(&lookup, &builder, &proposing).is_ok(), "a proposed host is the user's decision");
 
     let trusted = weather_trusted();
-    let trusting =
-        DraftTrust { trusted_hosts: &trusted, proposed_hosts: &[], agents: &[], columns: &[], files: &[], request: "" };
+    let trusting = DraftTrust {
+        trusted_hosts: &trusted,
+        proposed_hosts: &[],
+        agents: &[],
+        columns: &[],
+        files: &[],
+        request: "",
+        asks_email_account: true,
+    };
     assert!(validate_draft(&lookup, &builder, &trusting).is_ok());
 }
 
@@ -1350,6 +1359,7 @@ fn proposing_a_host_never_excuses_a_write_to_it() {
         columns: &[],
         files: &[],
         request: "",
+        asks_email_account: true,
     };
     let problem = validate_draft(&write, &builder, &proposing).unwrap_err();
     assert!(problem.contains("without asking"), "{problem}");

@@ -86,6 +86,9 @@ pub(super) const DELIVERY: &str = "delivery";
 /// An email sent with an `http-request` and a mail API's address and key ([`super::delivery`]).
 pub(super) const HTTP_EMAIL: &str = "http_email";
 
+/// An approve button that promises a send ("Kirim Email", "Approve and Send") with no step that sends after it ([`super::approval_send`]).
+pub(super) const APPROVAL_SEND: &str = "approval_send";
+
 /// A request to write into a sheet and no step that writes to one ([`super::sheet_write`]).
 pub(super) const SHEET_WRITE: &str = "sheet_write";
 
@@ -123,6 +126,7 @@ const WAIVERS: &[(&str, &str)] = &[
     (DATA_QC, "does not make them with the built-in steps"),
     (DELIVERY, "and no step of the document sends through"),
     (HTTP_EMAIL, "sends an email with an `http-request`"),
+    (APPROVAL_SEND, "promises a send, and no step after that button sends anything"),
     (SHEET_WRITE, "and no step of the document writes to one"),
     (CLAIM, "and no step of the document does it"),
 ];
@@ -145,6 +149,7 @@ pub(super) fn is_soft(key: &str) -> bool {
             | HANDMADE
             | DELIVERY
             | HTTP_EMAIL
+            | APPROVAL_SEND
             | SHEET_WRITE
             | CLAIM
     )
@@ -251,6 +256,10 @@ pub(super) fn note(key: &str, problem: &str, language: Language) -> String {
         HTTP_EMAIL => (
             "email dikirim lewat permintaan web dengan alamat dan kunci layanan email yang harus Anda cari sendiri, bukan lewat plugin email (minta saya memakai Gmail, Outlook atau SMTP kalau mau)",
             "an email is sent with a web request and the address and key of a mail service you would have to find, not with an email plugin (ask me to use Gmail, Outlook or SMTP instead if you want)",
+        ),
+        APPROVAL_SEND => (
+            "tombol persetujuan menjanjikan pengiriman (mis. \"Kirim Email\"), tetapi belum ada langkah yang mengirim sesudahnya, jadi tidak ada yang terkirim",
+            "an approval button promises a send (for example \"Send Email\"), but no step sends after it, so nothing goes out",
         ),
         SHEET_WRITE => (
             "Anda minta hasil ditulis ke sheet atau Excel, tetapi belum ada langkah yang menulis ke sana, jadi sheet itu tidak terisi",

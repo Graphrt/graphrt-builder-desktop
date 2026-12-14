@@ -71,13 +71,21 @@ const OUTREACH_WORDS: &[&str] = &[
 pub(super) fn available_channels() -> Vec<Channel> {
     let operations = crate::plugins::operations::offered_operations();
     let catalog = crate::plugins::active::current_catalog();
+    channels_of(&operations, catalog.as_deref())
+}
+
+/// The sending channels of `operations` (and the titles of the `catalog` entries): [`available_channels`] without the
+/// app's current plugins, so a recorded document can be checked against a catalog it is given.
+pub(super) fn channels_of(
+    operations: &[crate::plugins::operations::OfferedOperation],
+    catalog: Option<&crate::plugins::models::CatalogIndex>,
+) -> Vec<Channel> {
     let mut channels: Vec<Channel> = Vec::new();
     for operation in operations.iter().filter(|operation| operation.sends && is_messaging_operation(&operation.kind)) {
         if channels.iter().any(|channel| channel.name == operation.plugin) {
             continue;
         }
-        let entry =
-            catalog.as_ref().and_then(|catalog| catalog.plugins.iter().find(|entry| entry.name == operation.plugin));
+        let entry = catalog.and_then(|catalog| catalog.plugins.iter().find(|entry| entry.name == operation.plugin));
         channels.push(Channel {
             name: operation.plugin.clone(),
             title: entry.and_then(|entry| entry.display_name.clone()).unwrap_or_else(|| operation.plugin.clone()),
@@ -149,6 +157,7 @@ const SENDING_CUES: &[&str] = &[
     "kirim",
     "kirimkan",
     "dikirim",
+    "dikirimkan",
     "mengirim",
     "mengirimkan",
     "kirimi",
@@ -195,6 +204,55 @@ pub(super) fn sent_to(job: &str, channels: &[Channel]) -> Vec<Channel> {
                 let sends = before.iter().any(|word| SENDING_CUES.contains(&word.as_str()));
                 goes_to && sends
             })
+        })
+        .cloned()
+        .collect()
+}
+
+/// Words right before a channel's name that make it a kind of message and not the way it is sent ("a draft email to the
+/// supplier", "draf email ke pemasok"), and right after it ("email masuk", "the Slack inbox"): a channel read from.
+const NOT_A_ROUTE_BEFORE: &[&str] = &["draf", "draft", "drafts", "incoming", "masuk", "inbound"];
+const NOT_A_ROUTE_AFTER: &[&str] = &["masuk", "inbox", "incoming", "inbound", "baru", "unread"];
+
+/// Words that make a sentence not a plain statement that the agent sends: it is conditional or about what is to come.
+const NOT_A_STATEMENT: &[&str] = &[
+    "if", "once", "after", "when", "until", "unless", "later", "jika", "kalau", "bila", "setelah", "sesudah", "nanti",
+    "sampai", "apabila", "yet",
+];
+
+/// The channels a sentence of the model's reply says the agent sends through, read as strictly as [`sent_to`] reads a job
+/// and no more: a sentence with a negation, a question, a condition, or a channel that is a kind of message or a mailbox
+/// ("draf email", "email masuk") claims none.
+///
+/// @example "Saya menambahkan persetujuan sebelum dikirim ke peserta melalui email." claims email
+/// @example "Data tidak dikirim ke AI." claims none
+pub(super) fn claimed_sends(sentence: &str, negations: &[&str], channels: &[Channel]) -> Vec<Channel> {
+    if sentence.contains('?') {
+        return Vec::new();
+    }
+    let words = job_words(sentence);
+    if words.iter().any(|word| negations.contains(&word.as_str()) || NOT_A_STATEMENT.contains(&word.as_str())) {
+        return Vec::new();
+    }
+    channels
+        .iter()
+        .filter(|channel| {
+            let names = channel_words(channel);
+            // The sentence as the claim reads it: the mentions of the channel that are not a route are left out.
+            let kept: Vec<&str> = words
+                .iter()
+                .enumerate()
+                .filter(|(index, word)| {
+                    !names.contains(word)
+                        || !(index
+                            .checked_sub(1)
+                            .and_then(|before| words.get(before))
+                            .is_some_and(|before| NOT_A_ROUTE_BEFORE.contains(&before.as_str()))
+                            || words.get(index + 1).is_some_and(|after| NOT_A_ROUTE_AFTER.contains(&after.as_str())))
+                })
+                .map(|(_, word)| word.as_str())
+                .collect();
+            sent_to(&kept.join(" "), std::slice::from_ref(channel)).iter().any(|found| found.name == channel.name)
         })
         .cloned()
         .collect()
@@ -421,5 +479,35 @@ mod tests {
         let asked = vec!["Mau pakai WhatsApp Web atau WhatsApp Cloud API?".to_owned()];
         assert_eq!(fallback_question(&choices, &asked, Language::Indonesian), None);
         assert_eq!(fallback_question(&[], &[], Language::Indonesian), None);
+    }
+
+    fn named(name: &str, title: &str) -> Channel {
+        Channel { name: name.into(), title: title.into(), description: String::new(), warning: None }
+    }
+
+    const NOT_SAYING: &[&str] = &["no", "not", "none", "never", "without", "belum", "tidak", "tanpa", "bukan"];
+
+    #[test]
+    fn a_sentence_that_says_the_agent_sends_through_a_channel_claims_it() {
+        let channels = [named("email", "Email (SMTP & IMAP)"), named("slack", "Slack")];
+        let claimed = |text: &str| -> Vec<String> {
+            claimed_sends(text, NOT_SAYING, &channels).into_iter().map(|channel| channel.name).collect()
+        };
+        assert_eq!(claimed("Hasilnya dikirimkan ke peserta melalui email."), ["email"]);
+        assert_eq!(
+            claimed("The report posts to the #ops Slack channel and is sent to your email."),
+            ["email", "slack"]
+        );
+        for not_a_claim in [
+            "Data pribadi tidak dikirim ke AI.",
+            "Agent membaca email masuk.",
+            "Saya menyiapkan draf email ke pemasok.",
+            "A draft email to the supplier is written.",
+            "Jam kirim ada di file pengaturan.",
+            "Is the report sent to email?",
+            "Setelah Anda memilih akun, hasilnya dikirim ke email.",
+        ] {
+            assert_eq!(claimed(not_a_claim), Vec::<String>::new(), "{not_a_claim}");
+        }
     }
 }

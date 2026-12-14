@@ -144,10 +144,12 @@ fn not_ready_problems(db: &Database, agents: &[AgentContext], texts: ProblemText
                 kind: ProblemKind::BuildNotReady,
                 title: if mark.empty_settings {
                     texts.empty_settings_title(&context.agent.name)
+                } else if mark.send_nowhere {
+                    texts.send_nowhere_title(&context.agent.name)
                 } else {
                     texts.build_not_ready_title(&context.agent.name)
                 },
-                detail: if mark.empty_settings {
+                detail: if mark.empty_settings || mark.send_nowhere {
                     mark.reason.clone()
                 } else {
                     texts.build_not_ready_detail(&mark.reason)

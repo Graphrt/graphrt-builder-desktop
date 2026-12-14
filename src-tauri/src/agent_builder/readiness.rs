@@ -26,6 +26,10 @@ pub struct NotReady {
     /// again from the table each time, so it ends when the person fills the row).
     #[serde(default)]
     pub empty_settings: bool,
+    /// The agent was not tried: an approve button promises a send ("Kirim Email") and no step after it sends (found again
+    /// from the document each time, so it ends when the document has the step or the button stops promising).
+    #[serde(default)]
+    pub send_nowhere: bool,
 }
 
 /// Marks `agent_id` not ready for `version`.
@@ -33,7 +37,12 @@ pub struct NotReady {
 /// # Errors
 /// Storage errors.
 pub(crate) fn mark(db: &Database, agent_id: &str, version: i64, reason: &str) -> AppResult<()> {
-    let value = serde_json::to_value(NotReady { version, reason: reason.to_owned(), empty_settings: false })?;
+    let value = serde_json::to_value(NotReady {
+        version,
+        reason: reason.to_owned(),
+        empty_settings: false,
+        send_nowhere: false,
+    })?;
     db.set_agent_setting(agent_id, KEY, &value)
 }
 
@@ -57,8 +66,31 @@ pub fn current(db: &Database, agent_id: &str) -> Option<NotReady> {
     let agent = db.get_agent(agent_id).ok()?;
     match stored {
         Some(mark) if mark.version == agent.current_version => Some(mark),
-        _ => empty_settings(db, &agent),
+        _ => unfinished(db, &agent),
     }
+}
+
+/// What keeps an agent from being used although it was never tried: an empty row it cannot do without, or an approval
+/// whose button promises a send no step makes.
+pub(crate) fn unfinished(db: &Database, agent: &crate::storage::models::Agent) -> Option<NotReady> {
+    empty_settings(db, agent).or_else(|| send_nowhere(agent))
+}
+
+/// An approve button of `agent` that promises a send ("Kirim Email ke Peserta") with no step after it that sends
+/// ([`super::approval_send`]), as a not-ready mark.
+pub(crate) fn send_nowhere(agent: &crate::storage::models::Agent) -> Option<NotReady> {
+    let buttons =
+        super::approval_send::buttons_that_send_nothing(&agent.flow_yaml, &super::channels::available_channels());
+    if buttons.is_empty() {
+        return None;
+    }
+    let language = super::language::detect(&agent.description);
+    Some(NotReady {
+        version: agent.current_version,
+        reason: super::approval_send::words(&buttons, language),
+        empty_settings: false,
+        send_nowhere: true,
+    })
 }
 
 /// The empty rows of the settings table of `agent` that a required field of a step reads, as a not-ready mark; the table is
@@ -80,6 +112,7 @@ pub(crate) fn empty_settings(db: &Database, agent: &crate::storage::models::Agen
         version: agent.current_version,
         reason: settings_table::empty_required_words(&found, language),
         empty_settings: true,
+        send_nowhere: false,
     })
 }
 
@@ -141,6 +174,31 @@ mod tests {
         // An agent that reads no table has nothing to be found.
         let plain = agent_without_table(&db);
         assert_eq!(current(&db, &plain.id), None);
+    }
+
+    #[test]
+    fn a_send_button_with_nothing_after_it_makes_the_agent_not_ready_until_the_document_sends() {
+        // The catalog the app has for this test: the mail and chat plugins.
+        crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(
+            crate::plugins::tests::mail_and_chat_catalog(),
+        )));
+        let db = Database::open_in_memory().unwrap();
+        let agent = db
+            .create_agent(NewAgent {
+                name: "Notulen".into(),
+                kind: AgentKind::Task,
+                description: "Kirim notulen rapat ke peserta lewat email".into(),
+                flow_yaml: include_str!("brief_check/fixtures/item378-rerun10-uc08-flow.yaml").into(),
+            })
+            .unwrap();
+        let mark = current(&db, &agent.id).expect("the button says it sends and nothing does");
+        assert!(mark.send_nowhere && !mark.empty_settings);
+        assert!(
+            mark.reason.starts_with("Belum siap") && mark.reason.contains("Kirim Email ke Peserta"),
+            "{}",
+            mark.reason
+        );
+        crate::plugins::active::publish_catalog(None);
     }
 
     fn agent_without_table(db: &Database) -> crate::storage::models::Agent {

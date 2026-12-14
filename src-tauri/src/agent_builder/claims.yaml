@@ -5,6 +5,10 @@
 # plugin whose name, title or description has a word of `plugin_words`, or whose own name has one. A claim with no such
 # step is sent back once; the model fixes the document or the sentence. Edit this file to teach the check another claim,
 # no code needed.
+#
+# `channel_claim` is the claim every channel has: a sentence that says the agent sends through a channel of the catalog (a
+# plugin with a message-sending operation, so no list of channels is here) while no step of the document sends through it. The
+# reply is read by `reply_claims`, which takes the sentence out and says `note` instead; `{channels}` is the channel's name.
 claims:
   - id: reads_web_pages
     says: [fetch, fetches, fetching, scrape, scrapes, scraping, crawl, crawls, crawling, browse, browses, browsing, mengunjungi, menjelajahi]
@@ -16,3 +20,7 @@ claims:
     says_en: "fetches the pages of the web"
     says_id: "mengambil halaman web"
     needs_en: "a step that fetches a page (an `http-request` step with the page's address, or a step of a plugin that browses or scrapes the web)"
+
+channel_claim:
+  note_en: "No step of this agent sends through {channels} yet. Tell me which account or channel to use and I add the step that sends."
+  note_id: "Belum ada langkah di agent ini yang mengirim lewat {channels}. Sebutkan akun atau salurannya dan saya tambahkan langkah yang mengirim."

@@ -34,6 +34,7 @@ mod answered_questions;
 mod app_texts;
 mod approval_mend;
 mod approval_order;
+mod approval_send;
 pub mod ask_first;
 #[cfg(test)]
 mod ask_first_tests;
@@ -2072,7 +2073,19 @@ async fn draft_keeping_last(
         let flow_yaml = approval_mend::add_missing_approvals(flow_yaml, trusted_hosts, language);
         let explanation = with_trust_proposals(live::opening_text(&reply), &lookup_hosts);
         let proposed_hosts = extract::proposed_trusted_hosts(&explanation);
-        let trust = DraftTrust { trusted_hosts, proposed_hosts: &proposed_hosts, agents, columns, files, request: job };
+        // A build holds the email for the account question the app asks itself ([`provider_choice::sender_fallback_question`]);
+        // a change has no such question, so only a reply that asks holds it.
+        let asks_email_account =
+            !is_a_change || delivery::reply_asks_email_account(&reply, &channels::available_channels());
+        let trust = DraftTrust {
+            trusted_hosts,
+            proposed_hosts: &proposed_hosts,
+            agents,
+            columns,
+            files,
+            request: job,
+            asks_email_account,
+        };
         // A reply with no workflow document (a question, or a sentence about what was fixed) is
         // asked for again with the last document in front of the model, and does not use up a
         // repair attempt: it fixed nothing, and the repairs that follow still get their rounds.
@@ -2577,12 +2590,19 @@ pub(crate) struct DraftTrust<'a> {
     pub files: &'a [file_structure::ExampleFileInfo],
     /// What the person asked for (the job), for the checks that compare the draft with the request.
     pub request: &'a str,
+    /// Whether the email whose account is still to be chosen is held for a question: the app asks it itself for a build, and
+    /// for a change only a reply that asks it does ([`delivery::reply_asks_email_account`]).
+    pub asks_email_account: bool,
 }
 
 /// The problem to send back when the request sends to a channel no step sends through ([`delivery`]).
-fn delivery_problem(flow_yaml: &str, request: &str) -> Option<String> {
+///
+/// An email whose account is still to be chosen is left to the question only when the reply asks it
+/// (`trust.asks_email_account`): a reply that does not ask has no sending step to wait for.
+fn delivery_problem(flow_yaml: &str, request: &str, asks_email_account: bool) -> Option<String> {
     let channels = channels::available_channels();
-    let email_open = !provider_choice::email_senders_to_ask(request, &provider_choice::all_facts()).is_empty();
+    let email_open =
+        asks_email_account && !provider_choice::email_senders_to_ask(request, &provider_choice::all_facts()).is_empty();
     delivery::missing_delivery(flow_yaml, request, &channels, email_open)
 }
 
@@ -2748,7 +2768,8 @@ fn validate_draft_waiving(
         value_reads::wide_value_problem(flow_yaml),
         blocks_unnest::unnest_problem(flow_yaml),
         gate(waivers::APPROVAL, approval_order::approval_problem(flow_yaml, trust.request)),
-        gate(waivers::DELIVERY, delivery_problem(flow_yaml, trust.request)),
+        gate(waivers::DELIVERY, delivery_problem(flow_yaml, trust.request, trust.asks_email_account)),
+        gate(waivers::APPROVAL_SEND, approval_send::problem(flow_yaml, &channels::available_channels())),
         gate(waivers::HTTP_EMAIL, delivery::email_by_http_problem(flow_yaml, &channels::available_channels())),
         gate(waivers::SHEET_WRITE, sheet_write::missing_sheet_write(flow_yaml, trust.request)),
         gate(waivers::PARTS, report_parts::unread_problem(flow_yaml, trust.files, trust.request)),

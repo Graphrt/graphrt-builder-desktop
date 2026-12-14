@@ -652,6 +652,7 @@ impl Planning<'_> {
             columns: &[],
             files: &[],
             request: "",
+            asks_email_account: true,
         };
         let summary = validate_draft(&flow_yaml, self.builder, &trust)?;
         let mut explanation = plan.summary.clone();

@@ -23,7 +23,7 @@ fn words_of(text: &str) -> Vec<String> {
 
 /// Whether a plugin `step_plugin` of the document sends to `channel`: it is that plugin, or its title or description
 /// names it (Gmail and Outlook are channels of "email").
-fn covers(step_plugin: &str, channel: &Channel, channels: &[Channel]) -> bool {
+pub(super) fn covers(step_plugin: &str, channel: &Channel, channels: &[Channel]) -> bool {
     if step_plugin == channel.name {
         return true;
     }
@@ -34,6 +34,58 @@ fn covers(step_plugin: &str, channel: &Channel, channels: &[Channel]) -> bool {
         .iter()
         .filter(|word| word.len() >= 4 && !["smtp", "imap", "api", "cloud", "web", "bot"].contains(&word.as_str()))
         .any(|word| said.contains(word))
+}
+
+/// The plugins of the steps of a document that send (`email` of `email.send_email`).
+fn sending_plugins_of(nodes: &[Json]) -> Vec<&str> {
+    nodes
+        .iter()
+        .filter_map(|node| node.get("type").and_then(Json::as_str))
+        .filter(|kind| crate::plugins::operations::sends(kind))
+        .filter_map(|kind| kind.split_once('.').map(|(plugin, _)| plugin))
+        .collect()
+}
+
+/// The channels of `named` that no step of `flow_yaml` sends through: what a sentence says the agent sends through and
+/// the document does not do. Empty for a chatbot (it answers where the person writes) and for a document that cannot be
+/// read.
+pub(super) fn channels_without_step(flow_yaml: &str, named: &[Channel], channels: &[Channel]) -> Vec<Channel> {
+    let Ok(document) = serde_saphyr::from_str::<Json>(flow_yaml) else { return Vec::new() };
+    let Some(nodes) = document.pointer("/graph/nodes").and_then(Json::as_array) else { return Vec::new() };
+    if nodes.iter().any(|node| node.get("type").and_then(Json::as_str) == Some("answer")) {
+        return Vec::new();
+    }
+    let sending = sending_plugins_of(nodes);
+    named.iter().filter(|channel| !sending.iter().any(|plugin| covers(plugin, channel, channels))).cloned().collect()
+}
+
+/// Whether the reply asks which account sends the email: a question (a line the app reads back under `Questions:`) that
+/// names email or a provider of `channels` that sends it. The app holds an email back for the account only when the
+/// reply asks; a reply that does not ask has no sending step to wait for (item 378's uc08 turn 4: no step, no question).
+pub(super) fn reply_asks_email_account(reply: &str, channels: &[Channel]) -> bool {
+    let mail: Vec<&Channel> = channels
+        .iter()
+        .filter(|channel| words_of(&channel.title).iter().any(|word| word == "email" || word == "gmail"))
+        .collect();
+    let mut in_questions = false;
+    reply.lines().any(|line| {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("Questions:") {
+            in_questions = true;
+            return names_a_mail_channel(rest, &mail);
+        }
+        in_questions && names_a_mail_channel(trimmed, &mail)
+    })
+}
+
+fn names_a_mail_channel(text: &str, mail: &[&Channel]) -> bool {
+    let words = words_of(text);
+    words.iter().any(|word| ["email", "mail", "surel", "smtp", "imap"].contains(&word.as_str()))
+        || mail.iter().any(|channel| {
+            words_of(&format!("{} {}", channel.name.replace('-', " "), channel.title)).iter().any(|word| {
+                word.len() >= 4 && !["email", "smtp", "imap", "api"].contains(&word.as_str()) && words.contains(word)
+            })
+        })
 }
 
 /// The problem to send back when `request` sends to channels (of `channels`) that no step of `flow_yaml` sends
@@ -51,12 +103,7 @@ pub(super) fn missing_delivery(
     if nodes.iter().any(|node| node.get("type").and_then(Json::as_str) == Some("answer")) {
         return None;
     }
-    let sending_plugins: Vec<&str> = nodes
-        .iter()
-        .filter_map(|node| node.get("type").and_then(Json::as_str))
-        .filter(|kind| crate::plugins::operations::sends(kind))
-        .filter_map(|kind| kind.split_once('.').map(|(plugin, _)| plugin))
-        .collect();
+    let sending_plugins = sending_plugins_of(nodes);
     let missing: Vec<&Channel> = channels::sent_to(request, channels)
         .iter()
         .filter(|channel| {
@@ -294,5 +341,40 @@ mod tests {
         let other = "graph:\n  nodes:\n    - { id: a, type: http-request, method: post, url: \"https://api.example/items\", body: { type: json, data: \"{\\\"name\\\": 1}\" } }\n";
         assert_eq!(email_by_http_problem(get, &catalog()), None);
         assert_eq!(email_by_http_problem(other, &catalog()), None);
+    }
+
+    #[test]
+    fn a_reply_holds_the_email_for_the_account_only_when_it_asks_for_it() {
+        let reply = "Saya menambahkan persetujuan sebelum dikirim.\nQuestions:\n- Email-nya dikirim dari akun mana? Pilihan: Gmail, Outlook.";
+        assert!(reply_asks_email_account(reply, &catalog()));
+        // Item 378's uc08, turn 4: no `Questions:` at all.
+        let silent = "Saya menambahkan persetujuan sebelum dikirimkan ke peserta melalui email.";
+        assert!(!reply_asks_email_account(silent, &catalog()));
+        // A question about something else does not hold the email.
+        let other = "Selesai.\nQuestions:\n- Jam berapa agent berjalan setiap hari?";
+        assert!(!reply_asks_email_account(other, &catalog()));
+        let provider = "Selesai.\nQuestions:\n- Pakai Gmail atau yang lain?";
+        assert!(reply_asks_email_account(provider, &catalog()));
+    }
+
+    #[test]
+    fn an_email_the_job_names_is_missing_unless_the_reply_holds_it_for_the_account() {
+        let job = "Setelah disetujui, kirim notulen ke peserta lewat email.";
+        // The reply asks: the app holds the email (email_open). The reply stays silent: the step is missing.
+        assert_eq!(missing_delivery(UC10_FLOW, job, &catalog(), true), None);
+        let no_sender = "graph:\n  nodes:\n    - { id: start, type: start }\n    - { id: end, type: end }\n  edges:\n    - { source: start, target: end }\n";
+        assert_eq!(missing_delivery(no_sender, job, &catalog(), true), None);
+        let problem = missing_delivery(no_sender, job, &catalog(), false).expect("no step sends the email");
+        assert!(problem.contains("Email (SMTP & IMAP)") && problem.contains("ask it under Questions"), "{problem}");
+    }
+
+    #[test]
+    fn the_channels_a_sentence_names_are_without_a_step_when_the_document_does_not_send_through_them() {
+        let slack = catalog().into_iter().filter(|channel| channel.name == "slack").collect::<Vec<_>>();
+        let email = catalog().into_iter().filter(|channel| channel.name == "email").collect::<Vec<_>>();
+        assert_eq!(channels_without_step(UC10_FLOW, &slack, &catalog()).len(), 1, "uc10 only mailed the suppliers");
+        assert_eq!(channels_without_step(UC03_FLOW, &slack, &catalog()), []);
+        assert_eq!(channels_without_step(UC03_FLOW, &email, &catalog()), []);
+        assert_eq!(channels_without_step("not a document", &slack, &catalog()), []);
     }
 }

@@ -1,0 +1,3 @@
+# Words of a button title that promise the approval sends something ("Kirim Email ke Peserta", "Approve and Send"). A word
+# is a whole word, lower case, English and Indonesian. Edit this file to teach the check another word, no code needed.
+send_words: [kirim, kirimkan, mengirim, dikirim, send, sends, sending, email, emailing, post, publish]
