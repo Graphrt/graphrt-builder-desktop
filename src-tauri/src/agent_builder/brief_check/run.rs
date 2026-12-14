@@ -227,7 +227,7 @@ impl Attempt<'_> {
         let mut previewed: Vec<String> = Vec::new();
         let mut tried_install = false;
         loop {
-            let mut plan = rewrite::plan_previewing(flow_yaml, rewrite::Mode::Real, &trusted, None, &previewed)
+            let mut plan = rewrite::plan_for_check(flow_yaml, &trusted, &previewed)
                 .map_err(|reason| Box::new(RunOutcome::not_run(reason)))?;
             if cheap {
                 plan.yaml = on_cheap_model(&plan.yaml, model, drop_params)

@@ -195,11 +195,12 @@ async fn run(plan: &Plan, setup: &Setup<'_>) -> Execution {
         Err(error) => return Execution::not_run(format!("could not write the deck map ({error})")),
     };
     let plugins = crate::agent_files::abilities::local_file_plugins(&yaml);
-    let plugin_env = RunPluginEnv {
-        project: Default::default(),
-        defaults: crate::plugins::run_env::folder_defaults(&plugins, &root, &output),
-        ..Default::default()
-    };
+    // Where a plugin saves is the work folder's `reports/`, whatever the person stored for it: a run that writes files (the
+    // check against the request) never writes where the person keeps their own. (`project` wins over a stored setting and
+    // names only variables the plugin asks for; the folders it reads from stay the person's to set.)
+    let folders = crate::plugins::run_env::folder_defaults(&plugins, &root, &output);
+    let saving_here = output_folders_only(&folders, &output);
+    let plugin_env = RunPluginEnv { project: saving_here, defaults: folders, ..Default::default() };
     let scope = RunScope {
         agent_id: None,
         trusted_hosts: setup.trusted_hosts,
@@ -247,6 +248,26 @@ async fn run(plan: &Plan, setup: &Setup<'_>) -> Execution {
     let mut execution = collect(engine.run(run_input)).await;
     execution.files = output_files(&output);
     execution
+}
+
+/// Of the folder settings `folders` the run gives its plugins, the ones that are where the plugin saves (`output`): the
+/// folders it reads from are left out.
+pub(super) fn output_folders_only(
+    folders: &crate::plugins::run_env::PluginEnv,
+    output: &Path,
+) -> crate::plugins::run_env::PluginEnv {
+    let output = output.to_string_lossy();
+    folders
+        .iter()
+        .filter_map(|(plugin, values)| {
+            let saving: std::collections::BTreeMap<String, String> = values
+                .iter()
+                .filter(|(_, value)| value.as_str() == output)
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            (!saving.is_empty()).then(|| (plugin.clone(), saving))
+        })
+        .collect()
 }
 
 /// Writes the agent's `config/markets.csv` and `config/settings.csv` below `root` when its document reads them and the

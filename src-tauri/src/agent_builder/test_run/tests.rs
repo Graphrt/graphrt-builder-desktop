@@ -520,3 +520,54 @@ async fn a_run_of_the_check_has_the_file_tools_of_a_real_run() {
     let execution = execute(&plan, &setup).await;
     assert_eq!(execution.ended, Ended::Succeeded, "{execution:?}");
 }
+
+// Item 378's rerun 9, uc06 and uc09: the check against the request said "no .xlsx file was written (the run wrote no file)"
+// while the saved agent wrote its workbooks: the steps that write them were shown as what they would do.
+const RERUN9_UC09: &str = include_str!("../brief_check/fixtures/item378-rerun9-uc09-flow.yaml");
+
+#[test]
+fn the_check_lets_the_steps_of_local_file_plugins_write_and_a_trial_still_only_shows_them() {
+    let no_hosts = TrustedHosts::none();
+    for step in ["write_workbook", "write_checks_sheet", "write_exceptions_sheet"] {
+        let shown = plan(RERUN9_UC09, Mode::Real, &no_hosts, None).unwrap();
+        assert_eq!(role(&shown, step), Role::DryRun, "a trial on real data shows `{step}`");
+        let checked = rewrite::plan_for_check(RERUN9_UC09, &no_hosts, &[]).unwrap();
+        assert_eq!(role(&checked, step), Role::Real, "the check lets `{step}` write below its work folder");
+    }
+}
+
+#[test]
+fn the_check_never_lets_a_step_that_reaches_outside_write_for_real() {
+    let checked = rewrite::plan_for_check(REMINDERS, &no_hosts(), &[]).unwrap();
+    assert_eq!(role(&checked, "post"), Role::DryRun);
+}
+
+#[test]
+fn an_approval_that_starts_two_steps_starts_both() {
+    let checked = rewrite::plan_for_check(RERUN9_UC09, &no_hosts(), &[]).unwrap();
+    let edges = edges_of(&checked.yaml);
+    for target in ["write_workbook", "approve_write_checks_sheet"] {
+        assert!(
+            edges.iter().any(|(source, to, _)| source == "approve_workbook" && to == target),
+            "the approval leads to `{target}`: {edges:?}"
+        );
+    }
+}
+
+#[test]
+fn only_the_folders_a_plugin_saves_to_are_the_work_folders_whatever_the_person_stored() {
+    let output = Path::new("/work/agent/reports");
+    let mut folders = crate::plugins::run_env::PluginEnv::new();
+    folders.insert(
+        "excel-csv".into(),
+        [
+            ("EXCEL_CSV_INPUT_DIRS".to_owned(), "/work/agent".to_owned()),
+            ("EXCEL_CSV_OUTPUT_DIR".to_owned(), "/work/agent/reports".to_owned()),
+        ]
+        .into(),
+    );
+    folders.insert("duckdb".into(), [("DUCKDB_INPUT_DIRS".to_owned(), "/work/agent".to_owned())].into());
+    let saving = super::runner::output_folders_only(&folders, output);
+    assert_eq!(saving.len(), 1, "{saving:?}");
+    assert_eq!(saving["excel-csv"].keys().collect::<Vec<_>>(), ["EXCEL_CSV_OUTPUT_DIR"]);
+}
