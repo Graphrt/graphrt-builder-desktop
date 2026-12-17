@@ -547,7 +547,7 @@ async function deploy(agentId: string, options: DeployOptions): Promise<DeployOu
   if (image) state.images.set(agentId, image)
   else state.images.delete(agentId)
   // Like graphrt: the key only on the first deploy, null afterwards.
-  return { view, apiKey: previous ? null : 'grk_sample_preview_key', workflow: 'agent', memoryKept: null, memoryUnconfirmed: false }
+  return { view, apiKey: previous ? null : 'grk_sample_preview_key', workflow: 'agent', memoryKept: null, memoryUnconfirmed: false, telegramWebhookError: null }
 }
 
 async function rotateApiKey(agentId: string, environment?: DeployEnvironment): Promise<RotatedApiKey> {
@@ -638,7 +638,7 @@ async function promote(agentId: string): Promise<DeployOutcome> {
   state.deployments.set(agentId, view)
   const devEntry = (state.histories.get(slot(agentId, 'dev')) ?? []).find((entry) => entry.label === dev.deployment.deployedVersionLabel)
   state.histories.set(agentId, [...history, { label, agentVersion: dev.deployment.deployedAgentVersion ?? agent.currentVersion, changeSummary: devEntry?.changeSummary ?? 'Promoted from dev', deployedAt: new Date().toISOString(), isCurrent: true }])
-  return { view, apiKey: previous ? null : 'grk_sample_prod_key', workflow: 'agent', memoryKept: null, memoryUnconfirmed: false }
+  return { view, apiKey: previous ? null : 'grk_sample_prod_key', workflow: 'agent', memoryKept: null, memoryUnconfirmed: false, telegramWebhookError: null }
 }
 
 const sampleKeyName = 'OPENAI_API_KEY'

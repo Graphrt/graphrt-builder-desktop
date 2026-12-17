@@ -230,9 +230,11 @@ pub const LAMBDA_NEEDS_STORE: &str = "Following the agent from your phone, notif
 pub const WHATSAPP_NEEDS_NEWER_TOOLS: &str = "Answering customers on WhatsApp Business online needs newer graphrt \
      tools than this version of the app can download. It comes with an app update. Turn WhatsApp Business off to put \
      the agent online now.";
-/// Why Telegram cannot go to AWS Lambda: it needs a copy that keeps running (Slack answers there by the Events API).
-pub const CHAT_APPS_NEED_ALWAYS_ON: &str = "Telegram needs a copy that keeps running, and AWS Lambda only wakes up \
-     for a request and stops after 15 minutes. Put this agent online on Fly.io to answer on Telegram.";
+/// Why Telegram cannot go to AWS Lambda with the installed graphrt tools: only a newer one tells Telegram where the
+/// function is (Telegram by webhook; the long polling of the always-on copy cannot wait for a request).
+pub const LAMBDA_TELEGRAM_NEEDS_NEWER_TOOLS: &str = "Answering on Telegram from AWS needs newer graphrt tools than \
+     this version of the app can download. It comes with an app update. Turn Telegram off to publish the agent now, \
+     or put it online on Fly.io.";
 /// Settings key of the Fly.io organization agents are put online in (absent: the personal one).
 const FLY_ORG_SETTING_KEY: &str = "deploy_fly_org";
 /// Why an agent cannot be put on a schedule with this provider.
@@ -604,6 +606,10 @@ pub struct DeployOutcome {
     /// It remembers people and the tools say where memory is kept, but the result did not say
     /// whether this online copy keeps it.
     pub memory_unconfirmed: bool,
+    /// Telegram is on, but the deploy could not tell Telegram where the agent is (the reason): the agent is
+    /// online and the bot stays silent until a deploy succeeds in telling it. `None` when it was told, or
+    /// Telegram is off, or the tools do not say.
+    pub telegram_webhook_error: Option<String>,
 }
 
 /// "Make a new key": the new key, shown once. The old one stops working.
@@ -1902,8 +1908,8 @@ impl DeployService {
         if !has_store && features.needs_storage() {
             return Err(AppError::InvalidInput(LAMBDA_NEEDS_STORE.into()));
         }
-        if features.telegram && provider == DeployProvider::Aws {
-            return Err(AppError::InvalidInput(CHAT_APPS_NEED_ALWAYS_ON.into()));
+        if features.telegram && provider == DeployProvider::Aws && !self.cli_abilities().lambda_telegram {
+            return Err(AppError::InvalidInput(LAMBDA_TELEGRAM_NEEDS_NEWER_TOOLS.into()));
         }
         if (features.whatsapp || features.teams || features.telegram || features.slack) && !self.cli_knows_channels() {
             return Err(AppError::InvalidInput(WHATSAPP_NEEDS_NEWER_TOOLS.into()));
@@ -2145,9 +2151,10 @@ impl DeployService {
         // A server image too old for what the agent file carries is refused before anything
         // goes online (it would fail its start and be rolled back).
         self.refuse_image_too_old(&agent, options.provider, options.image.as_deref())?;
-        // Telegram needs a copy that keeps running (Slack answers on Lambda by the Events API): said before any token is looked for.
-        if options.features.telegram && options.provider == DeployProvider::Aws {
-            return Err(AppError::InvalidInput(CHAT_APPS_NEED_ALWAYS_ON.into()));
+        // Telegram answers on Lambda by webhook, which only newer tools set up: said before any token is looked for.
+        if options.features.telegram && options.provider == DeployProvider::Aws && !self.cli_abilities().lambda_telegram
+        {
+            return Err(AppError::InvalidInput(LAMBDA_TELEGRAM_NEEDS_NEWER_TOOLS.into()));
         }
         // Before AWS is asked anything: Lambda cannot take the key of an agent's Bedrock models.
         if options.provider == DeployProvider::Aws {
@@ -2241,6 +2248,19 @@ impl DeployService {
                 ));
                 environment_extra.push((secret.env_name.to_owned(), secret.value));
             }
+        }
+        if options.features.telegram && options.provider == DeployProvider::Aws {
+            // On Lambda Telegram posts to the function (a webhook, checked with this secret); the always-on
+            // copies poll instead, and a webhook secret there would switch them to the webhook.
+            let secret =
+                crate::conversations::channels::chat_apps_online::telegram_webhook_secret(&self.credentials, agent_id)?;
+            keys.push(KeyToCopy::named_channel_secret(
+                secret.env_name,
+                &secret.credential_name,
+                secret.friendly_name,
+                secret.purpose,
+            ));
+            environment_extra.push((secret.env_name.to_owned(), secret.value));
         }
         let environment = cli::compose_environment(|name| std::env::var(name).ok(), &environment_extra);
 
@@ -2399,7 +2419,8 @@ impl DeployService {
                 return Err(error);
             }
         };
-        let Some(CliEvent::Result { url, version, app, workflow, api_key, serve, image }) = output.result().cloned()
+        let Some(CliEvent::Result { url, version, app, workflow, api_key, serve, image, telegram_webhook }) =
+            output.result().cloned()
         else {
             let mut error = self
                 .cli_problem(options.provider, &output, options.cloud_place.as_ref(), record.region.as_deref())
@@ -2476,12 +2497,19 @@ impl DeployService {
             ),
             _ => {}
         }
+        let telegram_webhook_error = telegram_webhook
+            .filter(|webhook| !webhook.registered)
+            .map(|webhook| webhook.error.unwrap_or_else(|| "Telegram did not answer".to_owned()));
+        if let Some(reason) = &telegram_webhook_error {
+            log::warn!("the deploy of agent {} did not set Telegram's webhook: {reason}", agent.id);
+        }
         Ok(DeployOutcome {
             view: self.view_in(&agent.id, target)?.ok_or_else(|| AppError::Internal("deployment lost".into()))?,
             api_key,
             workflow,
             memory_kept,
             memory_unconfirmed,
+            telegram_webhook_error,
         })
     }
 

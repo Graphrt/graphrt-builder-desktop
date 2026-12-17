@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { noOnlineFeatures, type DeployOutcome } from '@/api/deployTypes'
 import { DeployDoneView } from './DeployProgress'
 
-function outcome(memoryKept: boolean | null, memoryUnconfirmed = false): DeployOutcome {
+function outcome(memoryKept: boolean | null, memoryUnconfirmed = false, telegramWebhookError: string | null = null): DeployOutcome {
   return {
     view: {
       deployment: {
@@ -35,13 +35,14 @@ function outcome(memoryKept: boolean | null, memoryUnconfirmed = false): DeployO
     workflow: 'agent',
     memoryKept,
     memoryUnconfirmed,
+    telegramWebhookError,
   }
 }
 
-function renderDone(memoryKept: boolean | null, memoryUnconfirmed = false) {
+function renderDone(memoryKept: boolean | null, memoryUnconfirmed = false, telegramWebhookError: string | null = null) {
   render(
     <MemoryRouter>
-      <DeployDoneView agentId="shop" agentName="Shop assistant" outcome={outcome(memoryKept, memoryUnconfirmed)} />
+      <DeployDoneView agentId="shop" agentName="Shop assistant" outcome={outcome(memoryKept, memoryUnconfirmed, telegramWebhookError)} />
     </MemoryRouter>,
   )
 }
@@ -65,5 +66,18 @@ describe('DeployDoneView memory', () => {
   it('says nothing about memory for an agent that does not remember', () => {
     renderDone(null)
     expect(screen.queryByText(/remember/i)).not.toBeInTheDocument()
+  })
+})
+
+describe('DeployDoneView Telegram', () => {
+  it('says when Telegram was not told where the agent is, and why', () => {
+    renderDone(null, false, 'Unauthorized')
+    expect(screen.getByRole('note')).toHaveTextContent('Telegram was not told where to send messages')
+    expect(screen.getByRole('note')).toHaveTextContent('Unauthorized')
+  })
+
+  it('says nothing about Telegram when it was told', () => {
+    renderDone(null)
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
   })
 })

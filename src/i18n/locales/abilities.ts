@@ -205,6 +205,7 @@ export const abilities = defineMessages(
       remembersOnline: 'It remembers customers online too. Its online memory starts fresh: what it remembers on this computer stays here.',
       forgetsOnline: 'This online copy does not keep what it remembers, so every conversation starts fresh there. Put it online in another place to keep it.',
       memoryUnconfirmed: 'It is online, but the online copy did not say whether it keeps what it remembers. Check its runs to see if it recalls customers.',
+      telegramNotConnected: (reason: string) => `It is online, but Telegram was not told where to send messages, so the bot stays silent (${reason}). Check the bot token, then put it online again.`,
     },
     narration: {
       helperAsked: (name: string) => `Asked ${name} for help…`,
@@ -420,6 +421,7 @@ export const abilities = defineMessages(
       remembersOnline: 'Versi online juga mengingat pelanggan. Ingatan online mulai dari nol, yang diingat di komputer ini tetap di sini.',
       forgetsOnline: 'Versi online ini tidak menyimpan yang diingat, jadi setiap percakapan di sana mulai dari nol. Jalankan online di tempat lain supaya tetap ingat.',
       memoryUnconfirmed: 'Sudah online, tapi versi online tidak memberi tahu apakah yang diingat disimpan. Cek run-nya untuk melihat apakah pelanggan masih diingat.',
+      telegramNotConnected: (reason: string) => `Sudah online, tapi Telegram belum diberi tahu ke mana mengirim pesan, jadi bot-nya diam (${reason}). Periksa token bot, lalu online-kan lagi.`,
     },
     narration: {
       helperAsked: (name: string) => `Minta bantuan ${name}…`,
