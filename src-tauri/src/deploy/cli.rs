@@ -275,6 +275,9 @@ pub struct DeclaredTargets {
     /// `targets[lambda].secret_refs`: `--secret NAME=arn:aws:secretsmanager:...` is read by the
     /// online copy when it starts, so its value is never kept in the function (graphrt 0.13.0).
     pub secret_refs: bool,
+    /// The `lambda` target lists `telegram` among its `channels`: Telegram by webhook runs on Lambda (the
+    /// deploy tells Telegram where the function is).
+    pub lambda_telegram: bool,
 }
 
 /// Whether each direct target keeps long term memory between instances (`targets[].memory.kept`).
@@ -385,6 +388,9 @@ pub fn declared_targets(capabilities: &serde_json::Value) -> DeclaredTargets {
         named_api_keys: entry("lambda")
             .is_some_and(|lambda| lambda.get("named_api_keys").is_some_and(|v| v.is_object())),
         secret_refs: entry("lambda").is_some_and(|lambda| lambda.get("secret_refs").is_some_and(|v| v.is_object())),
+        lambda_telegram: entry("lambda")
+            .and_then(|lambda| lambda.get("channels")?.as_array())
+            .is_some_and(|channels| channels.iter().any(|channel| channel.as_str() == Some("telegram"))),
     }
 }
 
@@ -435,6 +441,8 @@ pub struct CliAbilities {
     pub named_api_keys: bool,
     /// See [`DeclaredTargets::secret_refs`].
     pub secret_refs: bool,
+    /// See [`DeclaredTargets::lambda_telegram`].
+    pub lambda_telegram: bool,
     /// The tools list `deploy capabilities` but its answer could not be read: what it would
     /// say is unknown (not "older tools"), so it is asked again next time.
     pub capabilities_unread: bool,
@@ -502,6 +510,7 @@ pub fn abilities(executable: &Path) -> CliAbilities {
                 model_fallbacks: declared.model_fallbacks,
                 named_api_keys: declared.named_api_keys,
                 secret_refs: declared.secret_refs,
+                lambda_telegram: lambda && declared.lambda_telegram,
                 capabilities_unread,
                 not_installed: false,
                 capabilities_newer,
@@ -578,6 +587,15 @@ pub enum StepStatus {
     Failed,
 }
 
+/// What the Lambda deploy says about Telegram's webhook (`telegram_webhook` of the result).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TelegramWebhook {
+    pub registered: bool,
+    /// Why it was not registered (never holds the token).
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
 /// One stdout line of `graphrt deploy --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -607,6 +625,9 @@ pub enum CliEvent {
         /// graphrt#229); `None` from tools that do not say.
         #[serde(default)]
         image: Option<String>,
+        /// Lambda with Telegram: whether the deploy told Telegram where the function is (graphrt 1.0).
+        #[serde(default)]
+        telegram_webhook: Option<TelegramWebhook>,
     },
     /// A deploy stored a new API key, then failed: printed once, right before the `error` line.
     ApiKey { api_key: String },

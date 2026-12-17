@@ -3013,11 +3013,117 @@ async fn telegram_without_its_token_is_refused_and_lambda_never_takes_it() {
         .unwrap_err();
     assert!(matches!(missing, AppError::MissingCredentials(ref what) if what.contains("Telegram")), "{missing:?}");
 
+    // Tools that do not say Lambda takes Telegram (by webhook) do not put it there.
     let lambda = DeployOptions { provider: DeployProvider::Aws, features: telegram, ..fly_options() };
     let refused = harness.service.deploy(&harness.agent.id, lambda, &[], &ready_report()).await.unwrap_err();
-    assert!(refused.to_string().contains("keeps running"), "{refused}");
+    assert!(refused.to_string().contains("newer graphrt tools"), "{refused}");
     let calls = std::fs::read_to_string(&record).unwrap_or_default();
     assert!(!calls.contains("ARGS deploy --target"), "nothing went online: {calls}");
+}
+
+/// The fake graphrt of a Studio on AWS whose tools say Lambda takes Telegram by webhook.
+#[cfg(unix)]
+fn telegram_on_lambda_cli_script(record: &std::path::Path, registered: bool) -> String {
+    let webhook = if registered {
+        r#""telegram_webhook":{"registered":true,"url":"https://abc.lambda-url.ap-southeast-1.on.aws/v1/channels/telegram/webhook"}"#
+    } else {
+        r#""telegram_webhook":{"registered":false,"error":"Unauthorized"}"#
+    };
+    format!(
+        r#"echo "ARGS $*" >> "{record}"
+echo "ENV TELEGRAM=$TELEGRAM_BOT_TOKEN WEBHOOK=$TELEGRAM_WEBHOOK_SECRET" >> "{record}"
+case "$2" in
+  --help) echo "  --profile <PROFILE>  Direct, Lambda: AWS profile  --channel <CHANNEL>  Direct: answer customers on telegram, whatsapp, slack or teams --chat-access --monitor --push --expire-approvals --drop-store capabilities (the store on Lambda is an S3 bucket)" ;;
+  capabilities) echo '{{"type":"result","action":"capabilities","schema_version":1,"graphrt":"1.0.0","targets":[{{"target":"lambda","available":true,"channels":["telegram","whatsapp","slack","teams"],"store":{{"kind":"s3","available":true}}}}]}}' ;;
+  *) echo '{{"type":"result","action":"deploy","url":"https://abc.lambda-url.ap-southeast-1.on.aws/","version":"v1","app":"graphrt-team-menu","workflow":"agent","api_key":"grk_first","region":"ap-southeast-1",{webhook}}}' ;;
+esac"#,
+        record = record.display(),
+        webhook = webhook
+    )
+}
+
+#[cfg(unix)]
+fn studio_aws_telegram_service(
+    mut harness: Harness,
+    folder: &std::path::Path,
+    record: &std::path::Path,
+    registered: bool,
+) -> Harness {
+    let server = super::server::ServerDeploy::new(
+        "team",
+        None,
+        Some("arn:aws:iam::1:role/graphrt-team-lambda".into()),
+        fake_cli(folder, &telegram_on_lambda_cli_script(record, registered)),
+    )
+    .unwrap();
+    harness.service = harness.service.with_server_deploy(server.clone()).with_cli_executable(server.cli.clone());
+    harness.credentials.set_api_key(ModelProvider::Openai, "sk-openai-secret").unwrap();
+    harness
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn telegram_goes_to_lambda_by_webhook_with_a_secret_of_its_own() {
+    let folder = tempfile::tempdir().unwrap();
+    let record = folder.path().join("calls.txt");
+    let harness = studio_aws_telegram_service(harness(FLOW), folder.path(), &record, true);
+    let input = crate::conversations::channels::chat_apps_online::ChatAppsInput {
+        telegram_token: Some("123456:fakebottokenfakebottoken_1".into()),
+        ..Default::default()
+    };
+    crate::conversations::channels::chat_apps_online::save(&harness.credentials, &harness.agent.id, &input).unwrap();
+    let options = DeployOptions {
+        provider: DeployProvider::Aws,
+        features: OnlineFeatures { telegram: true, ..OnlineFeatures::default() },
+        ..fly_options()
+    };
+
+    let outcome = harness.service.deploy(&harness.agent.id, options.clone(), &[], &ready_report()).await.unwrap();
+    assert_eq!(outcome.telegram_webhook_error, None);
+    let calls = std::fs::read_to_string(&record).unwrap();
+    let deploy = calls.lines().find(|line| line.starts_with("ARGS deploy --target lambda")).unwrap();
+    assert!(deploy.contains("--channel telegram"), "{deploy}");
+    for name in ["TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET"] {
+        assert!(deploy.contains(&format!("--secret {name}")), "{name} is a secret of the function: {deploy}");
+    }
+    assert!(calls.contains("TELEGRAM=123456:fakebottoken"), "{calls}");
+    // The calls that do not deploy (help, capabilities) have no secrets in their environment.
+    let secret = calls
+        .lines()
+        .filter_map(|line| line.split("WEBHOOK=").nth(1))
+        .find(|value| !value.is_empty())
+        .unwrap()
+        .to_owned();
+    assert_eq!(secret.len(), 48, "a made secret of 48 letters and digits: {secret}");
+    assert!(!deploy.contains(&secret) && !deploy.contains("123456:fakebottoken"), "never an argument: {deploy}");
+
+    // The next version keeps the secret the webhook was set with.
+    harness.service.deploy(&harness.agent.id, options, &[], &ready_report()).await.unwrap();
+    let calls = std::fs::read_to_string(&record).unwrap();
+    let secrets: Vec<&str> =
+        calls.lines().filter_map(|line| line.split("WEBHOOK=").nth(1)).filter(|value| !value.is_empty()).collect();
+    assert_eq!(secrets.len(), 2);
+    assert_eq!(secrets[0], secrets[1]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_webhook_telegram_did_not_take_is_said_and_the_agent_stays_online() {
+    let folder = tempfile::tempdir().unwrap();
+    let record = folder.path().join("calls.txt");
+    let harness = studio_aws_telegram_service(harness(FLOW), folder.path(), &record, false);
+    let input = crate::conversations::channels::chat_apps_online::ChatAppsInput {
+        telegram_token: Some("123456:fakebottokenfakebottoken_1".into()),
+        ..Default::default()
+    };
+    crate::conversations::channels::chat_apps_online::save(&harness.credentials, &harness.agent.id, &input).unwrap();
+    let options = DeployOptions {
+        provider: DeployProvider::Aws,
+        features: OnlineFeatures { telegram: true, ..OnlineFeatures::default() },
+        ..fly_options()
+    };
+    let outcome = harness.service.deploy(&harness.agent.id, options, &[], &ready_report()).await.unwrap();
+    assert_eq!(outcome.telegram_webhook_error.as_deref(), Some("Unauthorized"));
 }
 
 #[test]

@@ -83,7 +83,7 @@ function useStudioServer({ info = {}, deployment = null, chatApps = { telegram: 
         const options = commandArguments.options as DeployOptions
         seedSampleDeployment(agentId, options.provider === 'fly' ? { provider: 'fly', url: 'https://insignia-maps-leads.fly.dev/', region: 'sin' } : { provider: 'aws', url: 'https://abc123.lambda-url.ap-southeast-1.on.aws/', region: 'ap-southeast-1' }, false, undefined, options.environment ?? 'prod')
         const view = await sampleDeployBackend.getAgentDeployment(agentId, options.environment)
-        return { view, apiKey: 'grk_once_1234', workflow: 'agent', memoryKept: null, memoryUnconfirmed: false }
+        return { view, apiKey: 'grk_once_1234', workflow: 'agent', memoryKept: null, memoryUnconfirmed: false, telegramWebhookError: null }
       }
       default:
         throw { code: 'not_found', message: `No ${command} in this test` }
@@ -149,6 +149,25 @@ describe('Publish as API in Studio', () => {
     expect(await screen.findByRole('heading', { name: 'Maps leads to WhatsApp is in dev' })).toBeInTheDocument()
     expect(screen.getByText('https://abc123.lambda-url.ap-southeast-1.on.aws/v1/workflows/agent/runs')).toBeInTheDocument()
     expect(screen.queryByText(/studio\.graphrt\.com\/api\//)).not.toBeInTheDocument()
+  })
+
+  it('lets the owner add the Telegram bot token on the Publish page and publishes with Telegram on', async () => {
+    const { deployCalls, invoke } = useStudioServer()
+    renderWizard(`${routePaths.putOnline}?screen=review`)
+    const channels = await screen.findByRole('region', { name: 'Answer in chat apps' })
+    // The token is typed by the person and never shown again.
+    const token = await within(channels).findByLabelText(/Telegram bot token/)
+    expect(token).toHaveAttribute('type', 'password')
+    await userEvent.type(token, '123456:fakebottokenfakebottoken_1')
+    await userEvent.click(within(channels).getByRole('button', { name: 'Save' }))
+    const checkbox = await within(channels).findByRole('checkbox', { name: 'Answer on Telegram' })
+    expect(checkbox).toBeChecked()
+    expect(within(channels).queryByDisplayValue('123456:fakebottokenfakebottoken_1')).not.toBeInTheDocument()
+    expect(invoke).toHaveBeenCalledWith('save_online_chat_apps', { agentId: sampleAgentId, input: { telegramToken: '123456:fakebottokenfakebottoken_1' } })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Publish to dev' }))
+    expect(await screen.findByRole('heading', { name: 'Maps leads to WhatsApp is in dev' })).toBeInTheDocument()
+    expect(deployCalls).toEqual([{ agentId: sampleAgentId, options: expect.objectContaining({ provider: 'aws', features: expect.objectContaining({ telegram: true }) }) }])
   })
 
   it('keeps the times the person added for the promotion to prod, and can remove them', async () => {
