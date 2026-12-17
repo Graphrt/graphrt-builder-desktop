@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+## [0.4.11] - 2026-12-17
+
+The app and Put it online run graphrt 1.0.0 (was 0.17.0).
+
 ### Added
 
 - **Record a browser task** (New agent): once the Browser automation plugin is installed, a fourth card opens a small wizard. You confirm the page and the sites it may use, optionally log in first (the login is saved encrypted by the plugin), and do the task once in a browser window while the steps appear in the app. **Pause** leaves what you do out, **Mark as sensitive** drops a typed value, and **Finish recording** opens a check screen where you remove steps, choose "Ask every time" for a value, name the agent and save it. Saving can add the sites to the plugin's own list so the agent can run. The recording runs on a plugin process of its own, so the settings you stored are not changed. Passwords, codes and card numbers are never read by the plugin, and a login form is not recorded. It works in the desktop app only (the window opens on your screen). The recorder needs Browser automation 0.1.0-experimental.4 or newer.
@@ -20,7 +24,19 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ### Changed
 
+- **Put it online uses the graphrt CLI 1.0.0** (was 0.17.0), and the app runs agents with graphrt 1.0.0, the first stable release of the runtime: from this version the agent file, the bundle and the plugin manifest formats change only in a backward compatible way. Agents made with earlier versions open and run as they are.
 - **Pause in the recorder is the plugin's own** (`record_pause`, `record_resume`): nothing done while paused becomes a step, a warning or a value the plugin reads. The old "click away from a field first" note, and the app's own bookkeeping of paused steps ("Done while paused", steps that started out removed), are gone. A resume on another page adds an "open" step, and the review explains it.
+- **The builder says less that is not so.** The trial of a new agent runs the steps it can run and says which ones it left out, and a build that does not run is marked not ready (#526, #531, #547). A reply or an approval that says the agent sends something is matched with the steps of the agent, channel by channel (#543, #546). A saved schedule is compared with the latest ask in the chat, days of the week included (#548).
+- **Settings of an agent live in `config/settings.csv`** (#515): addresses and channels move there, an empty row that a required field reads marks the agent not ready before it is saved (#537), and a settings file asked as a run input with no example file is sent back to the builder (#547).
+- **After a change in the chat, Best result only checks**: it tells you what is not right, item by item, and does not fix it by itself (#513).
+- **Browser automation installs in one click** from the recorder wizard, with its Chromium (#534).
+
+### Fixed
+
+- A run cut off because the team's memory was full says so, with the limit, instead of "the app closed" (#541).
+- The cost screen asks for the Graphrt sign in before it asks for prices, instead of showing a bare `invalid_token` error (#535).
+- A model provider that is not set up says so for the team in Graphrt Studio, not "on this computer" (#517).
+- The guards of personal data check the users' data, not the owner's own mailbox (#520, #529), and a file that a document step reads is kept in the saved agent (#530).
 
 ## [0.4.10] - 2026-12-12
 
