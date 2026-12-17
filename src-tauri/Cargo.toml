@@ -198,7 +198,7 @@ dbus-secret-service = { version = "4", optional = true }
 
 # "Keep the computer awake while an agent runs" on Windows (SetThreadExecutionState)
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Power"], optional = true }
+windows-sys = { version = "0.101", features = ["Win32_System_Power"], optional = true }
 
 [dev-dependencies]
 minisign = "0.10.0"
