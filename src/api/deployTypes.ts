@@ -416,6 +416,8 @@ export interface DeployOutcome {
   memoryKept: boolean | null
   /** It remembers people, the tools say where memory is kept, but the result did not say whether this copy keeps it. */
   memoryUnconfirmed: boolean
+  /** Telegram is on but the deploy could not tell Telegram where the agent is (why); null when it did, or Telegram is off. */
+  telegramWebhookError: string | null
 }
 
 /** "Make a new key": shown once; the old key stops working. */

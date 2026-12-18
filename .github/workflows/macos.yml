@@ -114,3 +114,45 @@ jobs:
           GRAPHRT_REQUIRE_NODE_SIGNATURE: "1"
         run: scripts/fetch-node.sh --verify-checksums
       - run: pnpm tauri build --no-bundle
+
+  # The graphrt CLI the app downloads for "Put it online" (scripts/graphrt-cli-version and
+  # scripts/graphrt-cli-checksums.txt) must start on this Mac: the archive of the runner's
+  # architecture is downloaded, checked against the pin and run. Pull requests cover Intel,
+  # main, nightly and manual runs cover arm64 (whose archive may be cross compiled).
+  cli:
+    name: macOS / pinned graphrt CLI runs
+    timeout-minutes: 15
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'macos')
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26-intel' || 'macos-latest' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download, check and run the pinned CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(cat scripts/graphrt-cli-version)"
+          case "$(uname -m)" in
+            arm64) asset="graphrt-aarch64-apple-darwin.tar.gz" ;;
+            x86_64) asset="graphrt-x86_64-apple-darwin.tar.gz" ;;
+            *) echo "::error::unknown architecture $(uname -m)"; exit 1 ;;
+          esac
+          line="$(awk -v asset="$asset" '$2 == asset' scripts/graphrt-cli-checksums.txt)"
+          expected_sha="$(echo "$line" | awk '{print $1}')"
+          expected_size="$(echo "$line" | awk '{print $3}')"
+          [[ "$expected_sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no pin for $asset"; exit 1; }
+          work="$(mktemp -d)"
+          curl --fail --silent --show-error --location --retry 3 --output "$work/$asset" \
+            "https://github.com/Graphrt/graphrt/releases/download/v$version/$asset"
+          actual_sha="$(shasum -a 256 "$work/$asset" | cut -d' ' -f1)"
+          actual_size="$(wc -c <"$work/$asset" | tr -d ' ')"
+          [[ "$actual_sha" == "$expected_sha" ]] || { echo "::error::$asset has SHA-256 $actual_sha, the pin says $expected_sha"; exit 1; }
+          [[ "$actual_size" == "$expected_size" ]] || { echo "::error::$asset has $actual_size bytes, the pin says $expected_size"; exit 1; }
+          tar -xzf "$work/$asset" -C "$work"
+          cli="$work/${asset%.tar.gz}/graphrt"
+          file "$cli"
+          said="$("$cli" --version)"
+          echo "$(uname -m): $said"
+          [[ "$said" == "graphrt $version"* ]] || { echo "::error::the CLI says \`$said\`, the pin is $version"; exit 1; }
+          "$cli" --help >/dev/null

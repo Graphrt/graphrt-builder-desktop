@@ -171,6 +171,11 @@ export function DeployDoneView({ agentId, agentName, outcome }: DeployDoneViewPr
             {messages().abilities.online.memoryUnconfirmed}
           </span>
         )}
+        {outcome.telegramWebhookError !== null && outcome.telegramWebhookError !== undefined && (
+          <span role="note" className="rounded-[10px] border border-amber-line-2 bg-amber-tint px-3 py-2 text-[13px] leading-normal text-amber-deep">
+            {messages().abilities.online.telegramNotConnected(outcome.telegramWebhookError)}
+          </span>
+        )}
         {outcome.memoryKept === false && (
           <span role="note" className="rounded-[10px] border border-amber-line-2 bg-amber-tint px-3 py-2 text-[13px] leading-normal text-amber-deep">
             {messages().abilities.online.forgetsOnline}

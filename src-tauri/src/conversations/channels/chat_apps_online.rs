@@ -1,12 +1,13 @@
-//! Telegram and Slack for a chatbot that runs online and stays running (Graphrt Studio's
-//! "Always on" place, and Fly.io from the desktop).
+//! Telegram and Slack for a chatbot that runs online (Graphrt Studio's "Always on" place,
+//! Fly.io from the desktop, and Telegram on AWS Lambda).
 //!
-//! Both apps need a copy that is awake when a message comes: Telegram is asked for new messages
-//! all the time (long polling) and Slack keeps a socket open (Socket Mode). AWS Lambda wakes
-//! only for a request and stops after 15 minutes, so it cannot serve them; graphrt refuses
-//! `--channel telegram` there. The online copy (`graphrt serve --channel telegram|slack`) reads
-//! the tokens from its environment, so the app's part is small, as for WhatsApp Business
-//! ([`super::whatsapp_online`]):
+//! On a copy that stays running, Telegram is asked for new messages all the time (long polling)
+//! and Slack keeps a socket open (Socket Mode). AWS Lambda wakes only for a request and stops
+//! after 15 minutes, so there Telegram works by webhook: Telegram posts to the function, with a
+//! secret ([`telegram_webhook_secret`], made here and kept like the token) that graphrt checks
+//! on every delivery, and the deploy tells Telegram the address (`setWebhook`). The online copy
+//! (`graphrt serve --channel telegram|slack`) reads the tokens from its environment, so the
+//! app's part is small, as for WhatsApp Business ([`super::whatsapp_online`]):
 //! - the wizard sends the tokens once ([`save`]); they go to the credential store under the
 //!   same names the local connectors use (`telegram:<agent id>`, `slack:<agent id>:bot|app`)
 //!   and never come back to the webview;
@@ -23,6 +24,9 @@ use crate::error::{AppError, AppResult};
 
 /// The variable `graphrt serve --channel telegram` reads the bot token from.
 pub const TELEGRAM_ENV: &str = "TELEGRAM_BOT_TOKEN";
+/// The variable that makes `graphrt serve --channel telegram` take a webhook instead of polling, and that every
+/// delivery is checked with.
+pub const TELEGRAM_WEBHOOK_ENV: &str = "TELEGRAM_WEBHOOK_SECRET";
 /// The variables of `--channel slack` (Socket Mode): the bot token, then the app level token.
 pub const SLACK_ENV_NAMES: [&str; 2] = ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"];
 
@@ -36,6 +40,10 @@ const SLACK_APP_SHAPE: &str =
 
 fn telegram_name(agent_id: &str) -> String {
     format!("telegram:{agent_id}")
+}
+
+fn telegram_webhook_name(agent_id: &str) -> String {
+    format!("telegram:{agent_id}:webhook")
 }
 
 fn slack_name(agent_id: &str, part: &str) -> String {
@@ -144,7 +152,11 @@ pub fn save(credentials: &CredentialStore, agent_id: &str, input: &ChatAppsInput
 /// `InvalidInput` for another name; credential store errors.
 pub fn forget(credentials: &CredentialStore, agent_id: &str, app: &str) -> AppResult<ChatAppsStatus> {
     match app {
-        "telegram" => credentials.delete_channel_secret(&telegram_name(agent_id))?,
+        "telegram" => {
+            credentials.delete_channel_secret(&telegram_name(agent_id))?;
+            // A new bot (or the same one again) gets a new webhook secret.
+            credentials.delete_channel_secret(&telegram_webhook_name(agent_id))?;
+        }
         "slack" => {
             credentials.delete_channel_secret(&slack_name(agent_id, "bot"))?;
             credentials.delete_channel_secret(&slack_name(agent_id, "app"))?;
@@ -196,6 +208,48 @@ pub fn deploy_secrets(
         read(SLACK_ENV_NAMES[1], slack_name(agent_id, "app"), "Slack", "So it can answer people in Slack", missing)?;
     }
     Ok(secrets)
+}
+
+/// The webhook secret of a chatbot's Telegram bot on Lambda: made once (48 random letters and digits, which
+/// Telegram accepts as a secret token) and kept in the credential store like the token, so a new version of
+/// the agent keeps the secret its webhook was set with.
+///
+/// # Errors
+/// Credential store errors, or no system randomness.
+pub fn telegram_webhook_secret(credentials: &CredentialStore, agent_id: &str) -> AppResult<ChatAppSecret> {
+    let credential_name = telegram_webhook_name(agent_id);
+    let value = match credentials.read_channel_secret(&credential_name)? {
+        Some(value) => value,
+        None => {
+            let value = random_secret()?;
+            credentials.set_channel_secret(&credential_name, &value)?;
+            value
+        }
+    };
+    Ok(ChatAppSecret {
+        env_name: TELEGRAM_WEBHOOK_ENV,
+        credential_name,
+        friendly_name: "Telegram",
+        purpose: "So Telegram can reach it, and only Telegram",
+        value,
+    })
+}
+
+fn random_secret() -> AppResult<String> {
+    const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    // 62 does not divide 256: bytes above the largest multiple of 62 are skipped, so no letter is likelier.
+    const LIMIT: u8 = 248;
+    let mut secret = String::with_capacity(48);
+    while secret.len() < 48 {
+        let mut bytes = [0u8; 64];
+        getrandom::fill(&mut bytes).map_err(|error| AppError::Internal(format!("no system randomness: {error}")))?;
+        for byte in bytes.into_iter().filter(|byte| *byte < LIMIT) {
+            if secret.len() < 48 {
+                secret.push(char::from(ALPHABET[usize::from(byte) % ALPHABET.len()]));
+            }
+        }
+    }
+    Ok(secret)
 }
 
 #[cfg(test)]
@@ -275,5 +329,22 @@ mod tests {
         assert_eq!(forget(&store, "bot-1", "telegram").unwrap(), ChatAppsStatus { telegram: false, slack: true });
         assert_eq!(forget(&store, "bot-1", "slack").unwrap(), ChatAppsStatus::default());
         assert!(forget(&store, "bot-1", "sms").is_err());
+    }
+
+    #[test]
+    fn the_webhook_secret_is_made_once_and_forgotten_with_the_token() {
+        let store = CredentialStore::in_memory();
+        save(&store, "bot-1", &input(Some(TELEGRAM_TOKEN), None, None)).unwrap();
+        let first = telegram_webhook_secret(&store, "bot-1").unwrap();
+        assert_eq!(first.env_name, TELEGRAM_WEBHOOK_ENV);
+        assert_eq!(first.value.len(), 48);
+        assert!(first.value.bytes().all(|byte| byte.is_ascii_alphanumeric()), "{}", first.value);
+        // The same secret on the next deploy: the webhook was set with it.
+        assert_eq!(telegram_webhook_secret(&store, "bot-1").unwrap().value, first.value);
+        assert_ne!(telegram_webhook_secret(&store, "bot-2").unwrap().value, first.value);
+        forget(&store, "bot-1", "telegram").unwrap();
+        assert_ne!(telegram_webhook_secret(&store, "bot-1").unwrap().value, first.value);
+        // The token alone is what the wizard shows as saved.
+        assert_eq!(status(&store, "bot-1").unwrap(), ChatAppsStatus::default());
     }
 }
