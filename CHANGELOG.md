@@ -9,6 +9,14 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+## [0.4.12] - 2026-12-18
+
+The app and Put it online run graphrt 1.1.0 (was 1.0.0).
+
+### Changed
+
+- **Put it online uses the graphrt CLI 1.1.0** (was 1.0.0), and the app runs agents with graphrt 1.1.0 (#563). These are the graphrt tools that list Telegram for AWS: "Answer on Telegram from AWS" on the Publish page of a chatbot (Graphrt Studio, added in 0.4.11) needs them, and with 1.0.0 the page said "needs newer graphrt tools" (graphrt#422).
+
 ## [0.4.11] - 2026-12-17
 
 The app and Put it online run graphrt 1.0.0 (was 0.17.0).
