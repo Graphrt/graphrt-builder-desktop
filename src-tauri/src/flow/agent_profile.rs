@@ -7,8 +7,9 @@
 //!
 //! - at most [`MAX_ITERATIONS`] rounds of the loop and [`MAX_TOOL_CALLS_PER_TURN`] tool calls per
 //!   round, so one step makes at most `MAX_ITERATIONS` model calls and
-//!   `MAX_ITERATIONS * MAX_TOOL_CALLS_PER_TURN` tool calls. graphrt's own `max_tool_calls` and `budget` per step
-//!   (graphrt#431) are not written by the builder yet: an online agent may run an older graphrt that refuses them;
+//!   `MAX_ITERATIONS * MAX_TOOL_CALLS_PER_TURN` tool calls; with graphrt 2.0.0 the step's own limits too
+//!   ([`MAX_TOOL_CALLS_PER_STEP`] tool calls over all its rounds, [`STEP_MAX_TOTAL_TOKENS`] tokens). An online agent
+//!   whose graphrt is older gets a copy without them ([`without_step_limits`]): it refuses fields it does not know;
 //! - graphrt's personal data check ([`PII_GUARD_DEFAULT`], before every round, tool results
 //!   included), except [`PII_GUARD_CUSTOMER_DATA`] for a step whose job is the customers' own data
 //!   ([`handles_customer_data`]): a tool that reads a CRM, an inbox or contacts, or a chatbot step
@@ -23,6 +24,15 @@ use serde_json::{Map, Value as Json};
 pub const MAX_ITERATIONS: u64 = 8;
 /// Most tool calls the model may make in one round of an `agent` step.
 pub const MAX_TOOL_CALLS_PER_TURN: u64 = 4;
+/// Most tool calls of one run of an `agent` step, over all its rounds (graphrt `max_tool_calls`, since 2.0.0).
+pub const MAX_TOOL_CALLS_PER_STEP: u64 = 24;
+/// Most billable tokens of one run of an `agent` step (graphrt `budget.max_total_tokens`, since 2.0.0).
+pub const STEP_MAX_TOTAL_TOKENS: u64 = 200_000;
+/// The first graphrt that knows an agent step's `max_tool_calls`, `budget` and `ask_before_effects`.
+pub const STEP_LIMITS_SINCE: &str = "2.0.0";
+/// The fields of an `agent` step that graphrt before [`STEP_LIMITS_SINCE`] refuses.
+const STEP_LIMIT_FIELDS: &[&str] = &["max_tool_calls", "budget", "ask_before_effects"];
+
 /// `pii_guard` of an `agent` step the builder makes: the step stops before personal data reaches the model.
 pub const PII_GUARD_DEFAULT: &str = "block";
 /// `pii_guard` of an `agent` step that works on the customers' own data: what was found is listed, the run goes on.
@@ -141,6 +151,35 @@ fn mentions(value: &Json, needle: &str) -> bool {
     }
 }
 
+/// Whether a graphrt of `version` knows the step's own limits (`None`: a graphrt too old to say its version).
+pub fn knows_step_limits(version: Option<&str>) -> bool {
+    version.and_then(|version| crate::plugins::version_is_at_least(version, STEP_LIMITS_SINCE)).unwrap_or(false)
+}
+
+/// `flow_yaml` without the fields of [`STEP_LIMIT_FIELDS`] on its `agent` steps, for a graphrt that refuses them.
+/// Unchanged when no step has one, or when the document cannot be read or written back.
+pub fn without_step_limits(flow_yaml: String) -> String {
+    let Ok(Json::Object(mut document)) = serde_saphyr::from_str::<Json>(&flow_yaml) else { return flow_yaml };
+    let Some(nodes) = document.get_mut("graph").and_then(|graph| graph.get_mut("nodes")).and_then(Json::as_array_mut)
+    else {
+        return flow_yaml;
+    };
+    let mut removed = 0;
+    for step in nodes
+        .iter_mut()
+        .filter(|node| node.get("type").and_then(Json::as_str) == Some("agent"))
+        .filter_map(Json::as_object_mut)
+    {
+        for field in STEP_LIMIT_FIELDS {
+            removed += usize::from(step.remove(*field).is_some());
+        }
+    }
+    if removed == 0 {
+        return flow_yaml;
+    }
+    serde_saphyr::to_string(&Json::Object(document)).unwrap_or(flow_yaml)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -185,6 +224,25 @@ mod tests {
         ] {
             assert_eq!(default_pii_guard(&config(step.clone())), PII_GUARD_DEFAULT, "{step}");
         }
+    }
+
+    #[test]
+    fn an_older_graphrt_gets_the_steps_without_their_own_limits() {
+        assert!(knows_step_limits(Some("2.0.0")) && knows_step_limits(Some("2.1.3")));
+        assert!(!knows_step_limits(Some("1.1.0")) && !knows_step_limits(None) && !knows_step_limits(Some("x")));
+        let flow = "version: \"1\"\nname: T\ngraph:\n  nodes:\n    - id: a\n      type: agent\n      max_iterations: 8\n      \
+                    max_tool_calls: 24\n      budget: { max_total_tokens: 200000 }\n      ask_before_effects: [write]\n  edges: []\n";
+        let older = without_step_limits(flow.to_owned());
+        let document: Json = serde_saphyr::from_str(&older).unwrap();
+        let step = &document["graph"]["nodes"][0];
+        assert!(
+            step.get("max_tool_calls").is_none()
+                && step.get("budget").is_none()
+                && step.get("ask_before_effects").is_none()
+        );
+        assert_eq!(step["max_iterations"], 8);
+        let plain = "version: \"1\"\nname: T\ngraph:\n  nodes: []\n  edges: []\n".to_owned();
+        assert_eq!(without_step_limits(plain.clone()), plain);
     }
 
     #[test]

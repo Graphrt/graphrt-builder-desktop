@@ -2058,8 +2058,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-bundle"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.4",
@@ -2075,8 +2075,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-channel"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
@@ -2094,8 +2094,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-cli"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2122,8 +2122,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-code"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2135,8 +2135,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-collab"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2168,8 +2168,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-connect"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2188,8 +2188,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-console"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2207,8 +2207,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-core"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "futures",
  "indexmap 2.15.0",
@@ -2224,8 +2224,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-doc"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "calamine",
  "encoding_rs",
@@ -2245,8 +2245,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-docgen"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "flate2",
  "futures",
@@ -2260,8 +2260,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-eval"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2275,8 +2275,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-files"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2293,8 +2293,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-heal"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2305,8 +2305,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-http"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "base64 0.23.1",
  "futures",
@@ -2323,8 +2323,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-image"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2338,8 +2338,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-learn"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2352,8 +2352,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-llm"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2369,8 +2369,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-mcp"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2388,8 +2388,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-memory"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2403,8 +2403,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-plugin"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "flate2",
  "futures",
@@ -2423,8 +2423,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-provider-api"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "futures",
  "graphrt-util",
@@ -2436,8 +2436,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-provider-aws"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "base64 0.23.1",
  "graphrt-provider-api",
@@ -2452,8 +2452,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-rag"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2470,8 +2470,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-record"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2486,8 +2486,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-skill"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2500,8 +2500,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-ui"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "fontdue",
  "graphrt-core",
@@ -2513,8 +2513,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-util"
-version = "1.1.0"
-source = "git+https://github.com/Graphrt/graphrt?rev=2c7478e8c27c2d5c095ff3e524d51536fcbde9f1#2c7478e8c27c2d5c095ff3e524d51536fcbde9f1"
+version = "2.0.0"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.0.0#bc315b6a9d00b1d0ed8b32c21251df212d51e32d"
 dependencies = [
  "reqwest",
  "rustls",

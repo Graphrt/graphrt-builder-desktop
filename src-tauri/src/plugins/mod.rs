@@ -76,7 +76,7 @@ use std::time::Duration;
 
 pub use active::{add_plugin_tools, register_catalog_placeholders, register_plugin_nodes};
 pub use catalog::DEFAULT_CATALOG_URL;
-pub(crate) use catalog::{is_newer_version, runs_on_this_graphrt};
+pub(crate) use catalog::{is_newer_version, runs_on_this_graphrt, version_is_at_least};
 use display_name::resolve_display_name;
 use download::{require_https, Downloader, ProgressCallback};
 use events::PluginEventSink;
