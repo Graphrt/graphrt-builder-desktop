@@ -20,6 +20,7 @@ pub mod abilities;
 pub mod auto_approve;
 pub mod change_approvals;
 mod document;
+pub mod effect_approvals;
 pub mod learning;
 pub mod library;
 pub mod model;
