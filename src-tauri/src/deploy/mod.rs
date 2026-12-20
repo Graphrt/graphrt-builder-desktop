@@ -3625,7 +3625,7 @@ impl DeployService {
                 compatibility::fallback_runs_online(&fallback.provider, support)
             })?
         };
-        // An online graphrt older than 1.2.0 refuses an agent step's own limits: its copy goes without them.
+        // An online graphrt older than 2.0.0 refuses an agent step's own limits: its copy goes without them.
         let flow_yaml =
             if crate::flow::agent_profile::knows_step_limits(self.cli_abilities().graphrt_version.as_deref()) {
                 flow_yaml

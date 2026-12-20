@@ -7,7 +7,7 @@
 //!
 //! - at most [`MAX_ITERATIONS`] rounds of the loop and [`MAX_TOOL_CALLS_PER_TURN`] tool calls per
 //!   round, so one step makes at most `MAX_ITERATIONS` model calls and
-//!   `MAX_ITERATIONS * MAX_TOOL_CALLS_PER_TURN` tool calls; with graphrt 1.2.0 the step's own limits too
+//!   `MAX_ITERATIONS * MAX_TOOL_CALLS_PER_TURN` tool calls; with graphrt 2.0.0 the step's own limits too
 //!   ([`MAX_TOOL_CALLS_PER_STEP`] tool calls over all its rounds, [`STEP_MAX_TOTAL_TOKENS`] tokens). An online agent
 //!   whose graphrt is older gets a copy without them ([`without_step_limits`]): it refuses fields it does not know;
 //! - graphrt's personal data check ([`PII_GUARD_DEFAULT`], before every round, tool results
@@ -24,12 +24,12 @@ use serde_json::{Map, Value as Json};
 pub const MAX_ITERATIONS: u64 = 8;
 /// Most tool calls the model may make in one round of an `agent` step.
 pub const MAX_TOOL_CALLS_PER_TURN: u64 = 4;
-/// Most tool calls of one run of an `agent` step, over all its rounds (graphrt `max_tool_calls`, since 1.2.0).
+/// Most tool calls of one run of an `agent` step, over all its rounds (graphrt `max_tool_calls`, since 2.0.0).
 pub const MAX_TOOL_CALLS_PER_STEP: u64 = 24;
-/// Most billable tokens of one run of an `agent` step (graphrt `budget.max_total_tokens`, since 1.2.0).
+/// Most billable tokens of one run of an `agent` step (graphrt `budget.max_total_tokens`, since 2.0.0).
 pub const STEP_MAX_TOTAL_TOKENS: u64 = 200_000;
 /// The first graphrt that knows an agent step's `max_tool_calls`, `budget` and `ask_before_effects`.
-pub const STEP_LIMITS_SINCE: &str = "1.2.0";
+pub const STEP_LIMITS_SINCE: &str = "2.0.0";
 /// The fields of an `agent` step that graphrt before [`STEP_LIMITS_SINCE`] refuses.
 const STEP_LIMIT_FIELDS: &[&str] = &["max_tool_calls", "budget", "ask_before_effects"];
 
@@ -228,7 +228,7 @@ mod tests {
 
     #[test]
     fn an_older_graphrt_gets_the_steps_without_their_own_limits() {
-        assert!(knows_step_limits(Some("1.2.0")) && knows_step_limits(Some("1.3.1")));
+        assert!(knows_step_limits(Some("2.0.0")) && knows_step_limits(Some("2.1.3")));
         assert!(!knows_step_limits(Some("1.1.0")) && !knows_step_limits(None) && !knows_step_limits(Some("x")));
         let flow = "version: \"1\"\nname: T\ngraph:\n  nodes:\n    - id: a\n      type: agent\n      max_iterations: 8\n      \
                     max_tool_calls: 24\n      budget: { max_total_tokens: 200000 }\n      ask_before_effects: [write]\n  edges: []\n";
