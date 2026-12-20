@@ -71,6 +71,8 @@ pub(super) fn build_engine_recorded(
     let RunScope { agent_id, trusted_hosts, files, plugin_env } = *scope;
     // Plugin tools the owner lets run without asking (the plugin page) do not pause the run.
     let flow_yaml = &crate::agent_graph::auto_approve::with_auto_approved(flow_yaml)?;
+    // On this computer graphrt knows `ask_before_effects`: tools that declare `write` wait like the ones that send.
+    let flow_yaml = &crate::agent_graph::effect_approvals::with_write_effects_asked(flow_yaml)?;
     // Before the missing plugins check: a plugin turned off as harmful is not one to install.
     crate::plugins::malware_yank::check_not_turned_off(flow_yaml)?;
     ensure_plugins_installed(flow_yaml)?;

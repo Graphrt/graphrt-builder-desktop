@@ -7,14 +7,15 @@
 //!
 //! - at most [`MAX_ITERATIONS`] rounds of the loop and [`MAX_TOOL_CALLS_PER_TURN`] tool calls per
 //!   round, so one step makes at most `MAX_ITERATIONS` model calls and
-//!   `MAX_ITERATIONS * MAX_TOOL_CALLS_PER_TURN` tool calls (graphrt v1.1.0 has no limit of tool
-//!   calls or money per step: those come with a runtime change);
+//!   `MAX_ITERATIONS * MAX_TOOL_CALLS_PER_TURN` tool calls. graphrt's own `max_tool_calls` and `budget` per step
+//!   (graphrt#431) are not written by the builder yet: an online agent may run an older graphrt that refuses them;
 //! - graphrt's personal data check ([`PII_GUARD_DEFAULT`], before every round, tool results
 //!   included), except [`PII_GUARD_CUSTOMER_DATA`] for a step whose job is the customers' own data
 //!   ([`handles_customer_data`]): a tool that reads a CRM, an inbox or contacts, or a chatbot step
 //!   that reads what a customer typed. `block` would stop those on the first email address;
 //! - a plugin tool that changes something without sending (`update_order`, `delete_row`) asks
-//!   before each call like one that sends (`crate::agent_graph::change_approvals`).
+//!   before each call like one that sends (`crate::agent_graph::change_approvals`, and on this computer
+//!   `ask_before_effects: [write]`, `crate::agent_graph::effect_approvals`).
 
 use serde_json::{Map, Value as Json};
 
