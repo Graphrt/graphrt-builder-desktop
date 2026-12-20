@@ -11,6 +11,12 @@
 //! - every path reaches the step through an "Ask me before continuing" step: the person approved there
 //!   (one question per decision, see [`super::auto_approve::asked_once`]).
 //!
+//! MCP servers' tools ask the same way: graphrt knows nothing of an MCP server's approval policy, so
+//! each tool the server's policy counts as sending or changing (`crate::mcp::tool_sends_in`: not one of
+//! its read-only patterns, and not relaxed by the user) gets `server/tool` in `require_approval`. A
+//! `server/*` entry stands for the tools the server listed at its last connection test; without such
+//! a list it is left to the builder's approval check (it counts as a tool that sends).
+//!
 //! The saved agent is never changed: only the copy that runs or goes online.
 
 use serde_json::{Map, Value as Json};
@@ -19,6 +25,7 @@ use super::auto_approve::entries_of;
 use super::document::EditableDocument;
 use crate::error::AppResult;
 use crate::flow::agent_profile::tool_references;
+use crate::mcp::McpServerDefinition;
 use crate::plugins::tool_approvals::ChangingTools;
 
 const AGENT_STEP_KIND: &str = "agent";
@@ -31,16 +38,21 @@ const ALL_TOOLS: &str = "*";
 /// # Errors
 /// `Workflow` / `InvalidInput` when a document that needs a change cannot be read or written.
 pub fn with_change_approvals(flow_yaml: &str) -> AppResult<String> {
-    with_change_approvals_from(flow_yaml, &crate::plugins::tool_approvals::changing_tools())
+    with_change_approvals_from(flow_yaml, &crate::plugins::tool_approvals::changing_tools(), &crate::mcp::current())
 }
 
-/// [`with_change_approvals`] with the changing tools `changing`. Unchanged when no step offers one
-/// it does not ask about, or when the document does not compile (the run reports that itself).
+/// [`with_change_approvals`] with the plugins' changing tools `changing` and the MCP servers
+/// `mcp_servers`. Unchanged when no step offers one it does not ask about, or when the document does
+/// not compile (the run reports that itself).
 ///
 /// # Errors
 /// As [`with_change_approvals`].
-pub fn with_change_approvals_from(flow_yaml: &str, changing: &ChangingTools) -> AppResult<String> {
-    if changing.is_empty() {
+pub fn with_change_approvals_from(
+    flow_yaml: &str,
+    changing: &ChangingTools,
+    mcp_servers: &[McpServerDefinition],
+) -> AppResult<String> {
+    if changing.is_empty() && mcp_servers.is_empty() {
         return Ok(flow_yaml.to_owned());
     }
     let Ok(graph) = crate::flow::compile_flow(flow_yaml) else { return Ok(flow_yaml.to_owned()) };
@@ -54,7 +66,7 @@ pub fn with_change_approvals_from(flow_yaml: &str, changing: &ChangingTools) -> 
         .iter_mut()
         .filter(|node| node.kind == AGENT_STEP_KIND && !approved.iter().any(|id| *id == *node.id))
     {
-        changed |= ask_in_step(&mut step.config, changing);
+        changed |= ask_in_step(&mut step.config, changing, mcp_servers);
     }
     match changed {
         true => base.to_yaml(&workflow),
@@ -63,7 +75,7 @@ pub fn with_change_approvals_from(flow_yaml: &str, changing: &ChangingTools) -> 
 }
 
 /// Adds the step's unasked changing tools to its `require_approval`; true when it changed.
-fn ask_in_step(config: &mut Map<String, Json>, changing: &ChangingTools) -> bool {
+fn ask_in_step(config: &mut Map<String, Json>, changing: &ChangingTools, mcp_servers: &[McpServerDefinition]) -> bool {
     let asked = entries_of(config, REQUIRE_APPROVAL_KEY);
     if asked.iter().any(|entry| entry == ALL_TOOLS) {
         return false;
@@ -71,10 +83,9 @@ fn ask_in_step(config: &mut Map<String, Json>, changing: &ChangingTools) -> bool
     let allowed = entries_of(config, AUTO_APPROVE_KEY);
     let mut added: Vec<String> = Vec::new();
     for (provider, name) in tool_references(config) {
-        let Some(tools) = changing.get(&provider) else { continue };
-        for tool in tools.iter().filter(|tool| name == ALL_TOOLS || **tool == name) {
+        for tool in tools_that_ask(&provider, &name, changing, mcp_servers) {
             let reference = format!("{provider}/{tool}");
-            let covered = names(&asked, &provider, tool) || names(&allowed, &provider, tool);
+            let covered = names(&asked, &provider, &tool) || names(&allowed, &provider, &tool);
             if !covered && !added.contains(&reference) {
                 added.push(reference);
             }
@@ -87,6 +98,27 @@ fn ask_in_step(config: &mut Map<String, Json>, changing: &ChangingTools) -> bool
     entries.extend(added.into_iter().map(Json::from));
     config.insert(REQUIRE_APPROVAL_KEY.to_owned(), Json::Array(entries));
     true
+}
+
+/// The tools of `provider` that the entry `name` (a tool or `*`) offers and that must ask: a plugin's changing
+/// tools, or an MCP server's tools its policy counts as sending or changing.
+fn tools_that_ask(
+    provider: &str,
+    name: &str,
+    changing: &ChangingTools,
+    mcp_servers: &[McpServerDefinition],
+) -> Vec<String> {
+    if let Some(tools) = changing.get(provider) {
+        return tools.iter().filter(|tool| name == ALL_TOOLS || *tool == name).cloned().collect();
+    }
+    let server_name = provider.strip_prefix(crate::mcp::PROVIDER_PREFIX).unwrap_or(provider);
+    let Some(server) = mcp_servers.iter().find(|server| server.name == server_name) else { return Vec::new() };
+    let offered: Vec<String> = if name == ALL_TOOLS {
+        server.known_tools.iter().map(|tool| tool.name.clone()).collect()
+    } else {
+        vec![name.to_owned()]
+    };
+    offered.into_iter().filter(|tool| crate::mcp::tool_sends_in(mcp_servers, provider, tool) == Some(true)).collect()
 }
 
 /// Whether `entries` name `provider/tool` the way graphrt's agent node reads them: `*`, `provider/tool`,
@@ -147,14 +179,14 @@ graph:
     #[test]
     fn a_changing_tool_the_step_offers_asks_before_each_call() {
         let yaml = flow("      tools: [crm/update_contact, crm/search_contacts]\n", "");
-        assert_eq!(asked(&with_change_approvals_from(&yaml, &changing()).unwrap()), ["crm/update_contact"]);
+        assert_eq!(asked(&with_change_approvals_from(&yaml, &changing(), &[]).unwrap()), ["crm/update_contact"]);
     }
 
     #[test]
     fn a_whole_plugin_stands_for_each_of_its_changing_tools() {
         let yaml = flow("      tools: [\"crm/*\", { provider: sheets, name: append_row }]\n      require_approval: [delete_contact]\n", "");
         assert_eq!(
-            asked(&with_change_approvals_from(&yaml, &changing()).unwrap()),
+            asked(&with_change_approvals_from(&yaml, &changing(), &[]).unwrap()),
             ["delete_contact", "crm/update_contact", "sheets/append_row"]
         );
     }
@@ -168,7 +200,7 @@ graph:
             "      tools: [crm/search_contacts, files/*]\n",
         ] {
             let yaml = flow(step, "");
-            assert_eq!(with_change_approvals_from(&yaml, &changing()).unwrap(), yaml, "{step}");
+            assert_eq!(with_change_approvals_from(&yaml, &changing(), &[]).unwrap(), yaml, "{step}");
         }
     }
 
@@ -177,13 +209,52 @@ graph:
         let ask = "    - id: ask\n      type: human-input\n      prompt: Go?\n      \
                    actions: [{ id: approve, title: Approve }]\n";
         let yaml = flow("      tools: [crm/update_contact]\n", ask);
-        assert_eq!(with_change_approvals_from(&yaml, &changing()).unwrap(), yaml);
+        assert_eq!(with_change_approvals_from(&yaml, &changing(), &[]).unwrap(), yaml);
     }
 
     #[test]
     fn nothing_changes_without_changing_tools_or_a_document_that_compiles() {
         let yaml = flow("      tools: [crm/update_contact]\n", "");
-        assert_eq!(with_change_approvals_from(&yaml, &ChangingTools::new()).unwrap(), yaml);
-        assert_eq!(with_change_approvals_from("name: [broken", &changing()).unwrap(), "name: [broken");
+        assert_eq!(with_change_approvals_from(&yaml, &ChangingTools::new(), &[]).unwrap(), yaml);
+        assert_eq!(with_change_approvals_from("name: [broken", &changing(), &[]).unwrap(), "name: [broken");
+    }
+
+    fn upwork(known_tools: &[&str]) -> McpServerDefinition {
+        let server = crate::plugins::host::PluginMcpServer {
+            spec: serde_json::from_value(serde_json::json!({
+                "url": "https://mcp.upwork.com/mcp", "auth": "oauth",
+                "approval": {"default": "ask", "read_only": ["find_*", "get_*", "list_*"]}
+            }))
+            .unwrap(),
+            guide: None,
+        };
+        let mut definition = crate::mcp::plugin_servers::definition_for("upwork", &server).unwrap();
+        definition.known_tools = known_tools
+            .iter()
+            .map(|name| crate::mcp::McpToolInfo {
+                name: (*name).into(),
+                description: String::new(),
+                input_schema: None,
+            })
+            .collect();
+        definition
+    }
+
+    #[test]
+    fn an_mcp_server_s_tools_that_are_not_read_only_ask_before_each_call() {
+        let servers = [upwork(&["find_jobs", "list_accounts", "send_proposal", "withdraw_proposal"])];
+        let wildcard = flow("      tools: [\"upwork/*\"]\n", "");
+        assert_eq!(
+            asked(&with_change_approvals_from(&wildcard, &ChangingTools::new(), &servers).unwrap()),
+            ["upwork/send_proposal", "upwork/withdraw_proposal"]
+        );
+        let named = flow("      tools: [mcp:upwork/send_proposal, mcp:upwork/find_jobs]\n", "");
+        assert_eq!(
+            asked(&with_change_approvals_from(&named, &ChangingTools::new(), &servers).unwrap()),
+            ["mcp:upwork/send_proposal"]
+        );
+        // Without the list of its tools a whole server is left to the builder's approval check.
+        let unknown = flow("      tools: [\"upwork/*\"]\n", "");
+        assert_eq!(with_change_approvals_from(&unknown, &ChangingTools::new(), &[upwork(&[])]).unwrap(), unknown);
     }
 }
