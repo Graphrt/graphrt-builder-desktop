@@ -69,14 +69,16 @@ grounding:                               # every number must be one of the facts
 revise: { max_rounds: 2, checks: { forbid: [{ text: ";", message: "use a full stop" }] } }  # ask again
 ```
 
-`agent` - model with tool loop. Outputs `text`:
+`agent` - model with tool loop, only when the order of the work is not known in advance (see the rules). Outputs `text`:
 ```yaml
 model: { provider: anthropic, name: claude-sonnet-4-5 }
 instruction: "You are ..."
 query: "{{#start.request#}}"
-max_iterations: 10
-require_approval: ["*"]                  # optional: ask the user before each tool call
-tools: [agents/<agent id>]               # optional: the user's agents it may call (a team)
+max_iterations: 6                        # at most 8
+max_tool_calls_per_turn: 4               # at most 4
+tools: [crm/search_contacts, crm/update_contact]  # each tool by name; or agents/<agent id> (a team)
+require_approval: [crm/update_contact]   # every tool that sends, pays or changes; ["*"] asks before each call
+pii_guard: block                         # warn for customer records or a chatbot customer
 ```
 
 `tool` - run another of the user's agents (tool = agent id); outputs `text`, `json` (its outputs):

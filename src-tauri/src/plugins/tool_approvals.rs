@@ -37,7 +37,8 @@ pub enum ToolApprovalKind {
     Pays,
     /// It sends something to people or the public (`effects: send`).
     Sends,
-    /// Its name says it changes something (create, update, delete, ...).
+    /// It changes something without sending: its manifest declares `effects: write`, or its
+    /// name says so (create, update, delete, ...).
     Changes,
 }
 
@@ -67,7 +68,7 @@ pub(super) fn tool_approvals(
                 ToolApprovalKind::Pays
             } else if spec.effects.contains(&ToolEffect::Send) {
                 ToolApprovalKind::Sends
-            } else if super::is_sending_operation(&spec.name) {
+            } else if spec.effects.contains(&ToolEffect::Write) || super::is_sending_operation(&spec.name) {
                 ToolApprovalKind::Changes
             } else {
                 return None;
@@ -147,6 +148,43 @@ pub fn runs_without_asking(provider: &str, tool: &str) -> bool {
     current().get(provider.trim()).is_some_and(|tools| tools.contains(tool.trim()))
 }
 
+/// Tool names, by plugin name, that change something without sending or paying.
+pub type ChangingTools = BTreeMap<String, BTreeSet<String>>;
+
+/// The tools of the loaded plugins that change something without sending or paying
+/// ([`ToolApprovalKind::Changes`]) and that the owner has not let run without asking. graphrt pauses
+/// before a `send` or `pay` tool by itself; these ask only when an agent step lists them under
+/// `require_approval` (`crate::agent_graph::change_approvals`).
+pub fn changing_tools() -> ChangingTools {
+    let Some(snapshot) = super::active::current() else { return ChangingTools::new() };
+    let allowed = current();
+    let plugins = snapshot
+        .plugins
+        .iter()
+        .filter(|plugin| plugin.is_loaded())
+        .map(|plugin| (plugin.name.as_str(), changing_of(&plugin.tool_specs, allowed.get(&plugin.name))));
+    plugins.filter(|(_, tools)| !tools.is_empty()).map(|(name, tools)| (name.to_owned(), tools)).collect()
+}
+
+/// Whether the loaded plugin `provider`'s manifest declares that `tool` writes (`effects: write`),
+/// whatever its name says (`check_in_guest`).
+pub fn declares_write(provider: &str, tool: &str) -> bool {
+    use graphrt_core::tool::ToolEffect;
+    let Some(snapshot) = super::active::current() else { return false };
+    snapshot.plugins.iter().filter(|plugin| plugin.is_loaded() && plugin.name == provider.trim()).any(|plugin| {
+        plugin.tool_specs.iter().any(|spec| spec.name == tool.trim() && spec.effects.contains(&ToolEffect::Write))
+    })
+}
+
+/// The [`ToolApprovalKind::Changes`] tools of `specs` that `allowed` does not let run without asking.
+fn changing_of(specs: &[graphrt_core::tool::ToolSpec], allowed: Option<&BTreeSet<String>>) -> BTreeSet<String> {
+    tool_approvals(specs, allowed)
+        .into_iter()
+        .filter(|approval| approval.kind == ToolApprovalKind::Changes && !approval.runs_without_asking)
+        .map(|approval| approval.tool)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use graphrt_core::tool::{ToolEffect, ToolSpec};
@@ -183,6 +221,25 @@ mod tests {
                 ("get_and_notify", ToolApprovalKind::Sends, false),
             ]
         );
+    }
+
+    #[test]
+    fn a_tool_that_declares_write_changes_whatever_its_name() {
+        let specs = [
+            spec("check_in_guest", &[ToolEffect::Write]),
+            spec("get_rooms", &[ToolEffect::Read]),
+            spec("delete_booking", &[]),
+            spec("send_invoice", &[ToolEffect::Write, ToolEffect::Send]),
+        ];
+        let approvals = tool_approvals(&specs, None);
+        assert_eq!(approvals[0].kind, ToolApprovalKind::Changes);
+        // Only the ones graphrt does not stop for by itself, and not those the owner lets run.
+        let allowed = BTreeSet::from(["delete_booking".to_owned()]);
+        assert_eq!(
+            changing_of(&specs, None),
+            BTreeSet::from(["check_in_guest".to_owned(), "delete_booking".to_owned()])
+        );
+        assert_eq!(changing_of(&specs, Some(&allowed)), BTreeSet::from(["check_in_guest".to_owned()]));
     }
 
     #[test]

@@ -300,7 +300,9 @@ fn tool_sends_with(provider: &str, tool_name: &str, mcp_servers: &[crate::mcp::M
     if let Some(sends) = crate::mcp::tool_sends_in(mcp_servers, provider, tool_name) {
         return sends;
     }
-    tool_name.trim() == ALL_TOOLS || crate::plugins::is_sending_operation(tool_name)
+    tool_name.trim() == ALL_TOOLS
+        || crate::plugins::is_sending_operation(tool_name)
+        || crate::plugins::tool_approvals::declares_write(provider, tool_name)
 }
 
 /// `<server>/*` of an MCP server with known tools becomes one reference per tool.

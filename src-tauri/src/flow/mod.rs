@@ -2,6 +2,7 @@
 //! the node registry the desktop enables, validation, and a step summary
 //! for the builder (screen 04) and run views (06, 07, 20).
 
+pub mod agent_profile;
 mod approval;
 pub mod guide_sections;
 pub mod internal_recipients;

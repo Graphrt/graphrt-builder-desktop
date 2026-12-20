@@ -3,8 +3,9 @@
 //! When an attached example file holds personal data (a column of emails or phone numbers, or a
 //! column named like one), the model steps of the draft get graphrt's `pii_guard: block`: the step
 //! fails before the call, naming the type and place but never a value, when personal data is still
-//! in what it is about to send. graphrt checks the `llm` node (the `agent`, `question-classifier` and
-//! `parameter-extractor` nodes are not covered by it), and the SQL and `text-check` rules the builder
+//! in what it is about to send. graphrt checks the `llm`, `agent` (before every round, tool results
+//! included), `question-classifier` and `parameter-extractor` nodes; `agent` steps get theirs from
+//! `super::agent_step` (the safe profile), and the SQL and `text-check` rules the builder
 //! already adds keep the cells themselves out. A step that sets its own `pii_guard` keeps it.
 //!
 //! When the `pii-mask` plugin is in the catalog and an `llm` step reads text a person types (a

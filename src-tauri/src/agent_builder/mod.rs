@@ -30,6 +30,7 @@
 //! `*_with_model` functions hold the logic and take any [`ChatModel`], so tests
 //! drive them with `graphrt_llm::mock::MockModel`.
 
+mod agent_step;
 mod answered_questions;
 mod app_texts;
 mod approval_mend;
@@ -1963,6 +1964,8 @@ async fn draft_keeping_last(
         let flow_yaml = block_checks::add_item_personal_data_checks(block_checks::add_personal_data_checks(flow_yaml));
         // Files that hold personal data: the model steps get graphrt's `pii_guard`, and `pii-mask` where it fits.
         let flow_yaml = pii_guard::add_pii_protection(flow_yaml, files, pii_guard::pii_mask_available(), job);
+        // Agent steps (a model that picks its own tools) get the safe limits and graphrt's personal data check.
+        let flow_yaml = agent_step::apply_safe_profile(flow_yaml);
         // An address or number the model wrote into the text of a guarded step (the team's own mailbox) stops every run.
         let flow_yaml = literal_contacts::leave_literals_out(flow_yaml);
         // The same for the address the settings table holds, read by a guarded step: the sending step reads it, not the model.
