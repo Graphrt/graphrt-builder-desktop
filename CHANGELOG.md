@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Added
+
+- **Graphrt Studio: an agent that writes with Graphrt Credit can be published as an API** (once the graphrt tools build the `graphrt` provider, graphrt#442). The online copy gets the team's router token as a secret and the router, the team and the member who publishes as settings; the router records that member for every call and charges the team's wallet. The spending limit per run counts Graphrt Credit models with the router's own prices, and the check blocks the publish while a price is missing. The desktop app keeps Graphrt Credit on this computer, as before.
+
 ### Fixed
 
 - **Graphrt Studio: a Test run on the team's Graphrt Credit no longer stops at every model step with `actor_required`.** The member who pressed Test, Run now or answered an approval, or who tested a chain, is now named in each model request the run makes in the background, as the router asks. The desktop app works as before.

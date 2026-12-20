@@ -26,6 +26,9 @@ pub enum KeySource {
     /// A setting that is not secret but that the online copy reads from its environment all the
     /// same (Azure OpenAI's endpoint and API version), with its value.
     Setting(String),
+    /// The team's service token of the Graphrt router (Graphrt Credit online). A person's own account token is
+    /// never copied: it reads as missing.
+    RouterServiceToken,
 }
 
 /// One key to copy.
@@ -239,12 +242,63 @@ pub fn read_key_value(credentials: &CredentialStore, key: &KeyToCopy) -> AppResu
         KeySource::PluginConfig { plugin, variable } => credentials.read_plugin_config(plugin, variable),
         KeySource::ChannelSecret(name) => credentials.read_channel_secret(name),
         KeySource::Setting(value) => Ok(Some(value.clone()).filter(|value| !value.is_empty())),
+        KeySource::RouterServiceToken => Ok(credentials
+            .read_api_key(ModelProvider::Graphrt)?
+            .filter(|token| !token.trim().is_empty() && !crate::graphrt_credit::is_account_token(token))),
     }
+}
+
+/// What an online copy of an agent that writes with Graphrt Credit is given: the team's router token (a secret)
+/// and the router, the team and the member who published it (settings, not secret). The online copy's `graphrt`
+/// provider reads them; the deploy names none of them for the agent, so its steps cannot read the token.
+pub fn credit_keys_to_copy(credit: &crate::graphrt_credit::OnlineCredit) -> Vec<KeyToCopy> {
+    use crate::graphrt_credit::online_env;
+    let purpose = "So it can write answers with the team's Graphrt Credit";
+    let setting = |env_name: &str, friendly_name: &str, value: &str| KeyToCopy {
+        env_name: env_name.to_owned(),
+        friendly_name: friendly_name.to_owned(),
+        purpose: purpose.into(),
+        source: KeySource::Setting(value.to_owned()),
+        is_saved: !value.is_empty(),
+    };
+    vec![
+        KeyToCopy {
+            env_name: online_env::TOKEN.to_owned(),
+            friendly_name: "Your team's Graphrt Credit token".into(),
+            purpose: purpose.into(),
+            source: KeySource::RouterServiceToken,
+            is_saved: true,
+        },
+        setting(online_env::URL, "The Graphrt router address", &credit.url),
+        setting(online_env::TEAM, "The team whose credit pays", &credit.team_id),
+        setting(online_env::ACTOR, "The member who put it online", &credit.actor),
+    ]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graphrt_credit_goes_online_as_the_team_token_and_three_settings_and_never_as_an_account_token() {
+        let credit = crate::graphrt_credit::OnlineCredit {
+            url: "https://api.graphrt.com/v1".into(),
+            team_id: "ws_core".into(),
+            actor: "acct_publisher".into(),
+        };
+        let keys = credit_keys_to_copy(&credit);
+        let names: Vec<&str> = keys.iter().map(|key| key.env_name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["GRAPHRT_ROUTER_TOKEN", "GRAPHRT_ROUTER_URL", "GRAPHRT_ROUTER_TEAM", "GRAPHRT_ROUTER_ACTOR"]
+        );
+        let credentials = CredentialStore::in_memory();
+        credentials.set_api_key(ModelProvider::Graphrt, "grt_team_token").unwrap();
+        assert_eq!(read_key_value(&credentials, &keys[0]).unwrap().as_deref(), Some("grt_team_token"));
+        assert_eq!(read_key_value(&credentials, &keys[3]).unwrap().as_deref(), Some("acct_publisher"));
+        credentials.set_api_key(ModelProvider::Graphrt, "gca1.account.mac").unwrap();
+        assert_eq!(read_key_value(&credentials, &keys[0]).unwrap(), None, "an account token stays here");
+    }
 
     fn env(name: &str, has_default: bool) -> FlowEnvVar {
         FlowEnvVar { name: name.into(), description: None, is_secret: true, has_default }

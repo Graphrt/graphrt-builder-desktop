@@ -6,8 +6,30 @@
 //! `price_missing` and only the token limit applies, which the run view says. Models on
 //! this computer (Ollama, local CLIs) cost nothing.
 
+use std::sync::{PoisonError, RwLock};
+
 use graphrt_llm::registry::Price;
 use graphrt_llm::ModelRegistry;
+
+/// The provider of Graphrt Credit, whose prices are the router's own (its price book), not this list.
+pub const ROUTER_PROVIDER: &str = "graphrt";
+
+/// The prices of Graphrt Credit models, as the router's price book gave them
+/// (`crate::graphrt_credit::prices`): `(model, USD per million input tokens, per million output tokens)`.
+static ROUTER_PRICES: RwLock<Vec<(String, f64, f64)>> = RwLock::new(Vec::new());
+
+/// Keeps the router's prices of `prices` (a model given again replaces its earlier price).
+pub fn remember_router_prices(prices: &[(String, f64, f64)]) {
+    let mut known = ROUTER_PRICES.write().unwrap_or_else(PoisonError::into_inner);
+    for (model, input, output) in prices {
+        known.retain(|(known_model, _, _)| known_model != model);
+        known.push((model.clone(), *input, *output));
+    }
+}
+
+fn router_prices() -> Vec<(String, f64, f64)> {
+    ROUTER_PRICES.read().unwrap_or_else(PoisonError::into_inner).clone()
+}
 
 /// `(provider, model, USD per million input tokens, USD per million output tokens)`,
 /// list prices as of 2026-11.
@@ -53,10 +75,15 @@ pub fn is_paid_provider(provider: &str) -> bool {
 
 /// Gives `registry` the list prices of the known models.
 pub(crate) fn add_list_prices(registry: &mut ModelRegistry) {
-    for (provider, model, input, output) in LIST_PRICES {
-        match Price::new(*input, *output) {
+    let listed = LIST_PRICES
+        .iter()
+        .map(|(provider, model, input, output)| ((*provider).to_owned(), (*model).to_owned(), *input, *output));
+    let router =
+        router_prices().into_iter().map(|(model, input, output)| (ROUTER_PROVIDER.to_owned(), model, input, output));
+    for (provider, model, input, output) in listed.chain(router) {
+        match Price::new(input, output) {
             Ok(price) => {
-                registry.set_price(*provider, *model, price);
+                registry.set_price(provider.clone(), model.clone(), price);
             }
             Err(error) => log::warn!("ignoring the price of {provider}/{model}: {error}"),
         }
@@ -64,17 +91,23 @@ pub(crate) fn add_list_prices(registry: &mut ModelRegistry) {
 }
 
 /// The list prices of `provider`'s models: `(model, input per million, output per million)`.
-pub fn list_prices_of(provider: &str) -> Vec<(&'static str, f64, f64)> {
+pub fn list_prices_of(provider: &str) -> Vec<(String, f64, f64)> {
+    if provider == ROUTER_PROVIDER {
+        return router_prices();
+    }
     LIST_PRICES
         .iter()
         .filter(|(known_provider, _, _, _)| *known_provider == provider)
-        .map(|(_, model, input, output)| (*model, *input, *output))
+        .map(|(_, model, input, output)| ((*model).to_owned(), *input, *output))
         .collect()
 }
 
 /// Whether the app knows the price of `provider/model` (the run view and the spending card
 /// say when a cost limit cannot count a model).
 pub fn has_list_price(provider: &str, model: &str) -> bool {
+    if provider == ROUTER_PROVIDER {
+        return router_prices().iter().any(|(known_model, _, _)| known_model == model);
+    }
     LIST_PRICES.iter().any(|(known_provider, known_model, _, _)| *known_provider == provider && *known_model == model)
 }
 
@@ -103,5 +136,19 @@ mod tests {
         assert!(has_list_price("bedrock", crate::bedrock::DEFAULT_MODELS[1]));
         assert!(is_paid_provider("bedrock"));
         assert!(!has_list_price("ollama", "llama3.2"));
+    }
+
+    #[test]
+    fn graphrt_credit_models_are_priced_by_the_router_once_its_prices_are_known() {
+        let model = "test-only-flash-lite";
+        assert!(!has_list_price(ROUTER_PROVIDER, model), "no price before the router gave one");
+        remember_router_prices(&[(model.to_owned(), 0.30, 2.50)]);
+        assert!(has_list_price(ROUTER_PROVIDER, model));
+        assert!(list_prices_of(ROUTER_PROVIDER).contains(&(model.to_owned(), 0.30, 2.50)));
+        remember_router_prices(&[(model.to_owned(), 0.40, 3.00)]);
+        assert_eq!(list_prices_of(ROUTER_PROVIDER).iter().filter(|(known, _, _)| known == model).count(), 1);
+        let mut registry = ModelRegistry::new();
+        add_list_prices(&mut registry);
+        assert!(registry.price(ROUTER_PROVIDER, model).is_some());
     }
 }

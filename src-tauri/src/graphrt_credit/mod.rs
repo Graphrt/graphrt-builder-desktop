@@ -261,6 +261,47 @@ pub(crate) fn current_actor() -> String {
     ACTOR.try_with(Clone::clone).unwrap_or_default()
 }
 
+/// What an online copy of an agent needs to write with Graphrt Credit (graphrt's `graphrt` provider, from
+/// `GRAPHRT_ROUTER_URL`, `GRAPHRT_ROUTER_TOKEN`, `GRAPHRT_ROUTER_TEAM` and `GRAPHRT_ROUTER_ACTOR`): the router, the
+/// team whose wallet pays, and the member who put it online, whom the router records for every call. The token is
+/// read when the deploy copies it (`deploy::plan::KeySource::RouterServiceToken`), never kept here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OnlineCredit {
+    pub url: String,
+    pub team_id: String,
+    pub actor: String,
+}
+
+/// The environment variables of an online copy's `graphrt` provider.
+pub mod online_env {
+    pub const URL: &str = "GRAPHRT_ROUTER_URL";
+    pub const TOKEN: &str = "GRAPHRT_ROUTER_TOKEN";
+    pub const TEAM: &str = "GRAPHRT_ROUTER_TEAM";
+    pub const ACTOR: &str = "GRAPHRT_ROUTER_ACTOR";
+}
+
+/// Graphrt Credit for an online copy, or `None` when this host cannot give it: only a team server (Graphrt
+/// Studio) can, with a team in settings, a service token (a person's own account token lives ten minutes and stays
+/// on this computer) and a member in scope ([`with_actor`]: who presses Publish). The desktop app has no member.
+///
+/// # Errors
+/// Settings or credential store failures.
+pub fn online_credit(
+    db: &Database,
+    credentials: &crate::credentials::CredentialStore,
+) -> AppResult<Option<OnlineCredit>> {
+    let Ok(config) = RouterConfig::load(db) else { return Ok(None) };
+    let Some(team_id) = config.team_id else { return Ok(None) };
+    let service = credentials
+        .read_api_key(crate::credentials::ModelProvider::Graphrt)?
+        .is_some_and(|token| !token.trim().is_empty() && !is_account_token(&token));
+    let actor = current_actor();
+    if !service || actor.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(OnlineCredit { url: config.base_url, team_id, actor }))
+}
+
 /// The person agreed to the step the router asked to confirm: the next request made with `token`
 /// (by the member of the current [`with_actor`] scope) says so in `x-graphrt-confirm`, once, with
 /// `confirm_token` when the router gave one (it is bound to the member and the request) and

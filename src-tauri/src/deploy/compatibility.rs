@@ -84,6 +84,9 @@ pub struct CompatibilityFacts {
     /// Backup models (`provider/model`) of the agent and its helpers that the online copy
     /// leaves out ([`fallback_runs_online`]).
     pub fallbacks_left_here: Vec<String>,
+    /// Graphrt Credit can go online: the tools build the `graphrt` provider (`OnlineSupport::graphrt_credit`) and
+    /// this host can give it (a Graphrt Studio team with its router token and the member who publishes).
+    pub graphrt_credit_online: bool,
 }
 
 /// What the online copy of an agent can do, as the installed graphrt tools declare it.
@@ -120,6 +123,9 @@ pub struct OnlineSupport {
     /// The online copy asks a model step's backup models when its provider is down
     /// (`model_fallbacks`, graphrt#223).
     pub model_fallbacks: bool,
+    /// The online copy builds Graphrt Credit's `graphrt` provider from the router settings it is given
+    /// (`model_providers` lists `graphrt`, graphrt#442).
+    pub graphrt_credit: bool,
 }
 
 /// Whether the online copy keeps a backup model on `provider`: the tools read backups, the
@@ -329,12 +335,60 @@ fn key_item(key: &KeyFacts) -> CompatibilityItem {
     }
 }
 
+/// Whether models of `provider` stay on this computer for this deploy: [`is_local_model_provider`], except Graphrt
+/// Credit when it can go online (`graphrt_credit_online`).
+pub fn model_stays_here(provider: &str, graphrt_credit_online: bool) -> bool {
+    is_local_model_provider(provider) && !(graphrt_credit_online && provider == ModelProvider::Graphrt.registry_name())
+}
+
+/// Graphrt Credit online: the team's credit pays and the member who publishes is named for every call.
+fn graphrt_credit_item(facts: &CompatibilityFacts) -> Option<CompatibilityItem> {
+    let graphrt = ModelProvider::Graphrt.registry_name();
+    let uses = facts.model_providers.iter().any(|provider| provider == graphrt)
+        || facts.helper_local_models.iter().any(|(_, provider)| provider == graphrt);
+    if !uses || !facts.graphrt_credit_online {
+        return None;
+    }
+    let unpriced: Vec<&str> = facts
+        .unpriced_models
+        .iter()
+        .filter(|model| model.starts_with(&format!("{graphrt}/")))
+        .map(String::as_str)
+        .collect();
+    if !unpriced.is_empty() {
+        // The money limit would not count these models online: graphrt refuses a model without a price under a
+        // money limit, so the app would drop the limit. A team's limit must hold, so this blocks.
+        return Some(CompatibilityItem {
+            id: "model:graphrt-prices".into(),
+            level: CompatibilityLevel::Blocker,
+            title: "The Graphrt router did not give the price of every model".into(),
+            detail: format!(
+                "The spending limit per run can't count {} online without its price. Check again in a moment, or                  choose a model the router prices.",
+                unpriced.join(", ")
+            ),
+            fix: None,
+            fix_label: None,
+        });
+    }
+    Some(CompatibilityItem {
+        id: "model:graphrt-online".into(),
+        level: CompatibilityLevel::Info,
+        title: "Graphrt Credit works online".into(),
+        detail: "The online copy pays from your team's Graphrt Credit, and every call is recorded under the member                  who puts it online."
+            .into(),
+        fix: None,
+        fix_label: None,
+    })
+}
+
 /// The checklist for one agent. Each model provider and plugin is listed once.
 pub fn check_compatibility(facts: &CompatibilityFacts) -> CompatibilityReport {
     let mut items = Vec::new();
     let mut seen_models: Vec<&str> = Vec::new();
     for provider_name in &facts.model_providers {
-        if is_local_model_provider(provider_name) && !seen_models.contains(&provider_name.as_str()) {
+        if model_stays_here(provider_name, facts.graphrt_credit_online)
+            && !seen_models.contains(&provider_name.as_str())
+        {
             seen_models.push(provider_name);
             items.push(model_item(provider_name, &facts.connected_api_providers));
         }
@@ -359,6 +413,7 @@ pub fn check_compatibility(facts: &CompatibilityFacts) -> CompatibilityReport {
     items.extend(bedrock_item(facts));
     items.extend(azure_openai_embeddings_item(facts));
     items.extend(fallbacks_item(facts));
+    items.extend(graphrt_credit_item(facts));
     items.extend(ability_items(facts));
     if let (true, Some(problem)) = (facts.abilities.helpers, &facts.helpers_problem) {
         items.push(CompatibilityItem {
@@ -764,6 +819,29 @@ fn places_without_memory(memory: crate::deploy::cli::TargetMemory) -> Vec<&'stat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Graphrt Credit: here only, unless the tools build it online and this host gives it (Graphrt Studio); then it
+    /// goes, says who is recorded, and blocks while the router has not priced a model under a money limit.
+    #[test]
+    fn graphrt_credit_goes_online_only_where_it_can_and_never_without_its_prices() {
+        let uses = |online: bool, unpriced: &[&str]| CompatibilityFacts {
+            model_providers: vec!["graphrt".into()],
+            graphrt_credit_online: online,
+            unpriced_models: unpriced.iter().map(|model| (*model).to_owned()).collect(),
+            ..CompatibilityFacts::default()
+        };
+        let ids = |facts: &CompatibilityFacts| -> Vec<(String, CompatibilityLevel)> {
+            check_compatibility(facts).items.into_iter().map(|item| (item.id, item.level)).collect()
+        };
+        assert!(ids(&uses(false, &[])).contains(&("model:graphrt".to_owned(), CompatibilityLevel::Blocker)));
+        let online = ids(&uses(true, &[]));
+        assert!(!online.iter().any(|(id, _)| id == "model:graphrt"), "{online:?}");
+        assert!(online.contains(&("model:graphrt-online".to_owned(), CompatibilityLevel::Info)), "{online:?}");
+        let unpriced = ids(&uses(true, &["graphrt/gemini-3.5-flash-lite"]));
+        assert!(unpriced.contains(&("model:graphrt-prices".to_owned(), CompatibilityLevel::Blocker)), "{unpriced:?}");
+        assert!(model_stays_here("graphrt", false) && !model_stays_here("graphrt", true));
+        assert!(model_stays_here("ollama", true), "only Graphrt Credit goes");
+    }
 
     #[test]
     fn abilities_the_online_version_lacks_are_named_and_helpers_block() {

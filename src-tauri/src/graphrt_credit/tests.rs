@@ -992,3 +992,25 @@ async fn the_routers_models_are_listed_by_id() {
     assert_eq!(sent[0].header("x-graphrt-team"), Some("ws_core"));
     assert!(matches!(served_models(&config, "wrong").await, Err(AppError::Credentials(_))));
 }
+
+/// Graphrt Credit online comes only from a team server: a team in settings, a service token (never a person's own
+/// account token) and the member who publishes. The desktop app has no member, so it never gives it.
+#[tokio::test]
+async fn online_credit_needs_a_team_a_service_token_and_the_member_who_publishes() {
+    let server = FakeServer::start(|_| sse("ok")).await;
+    let (db, store) = connect(&server, Some("ws_core"));
+    assert_eq!(online_credit(&db, &store).unwrap(), None, "no member: the desktop app");
+    let credit = with_actor("acct-42", async { online_credit(&db, &store).unwrap() }).await;
+    assert_eq!(
+        credit,
+        Some(OnlineCredit {
+            url: format!("{}/v1", server.base_url),
+            team_id: "ws_core".into(),
+            actor: "acct-42".into()
+        })
+    );
+    let (account_db, account_store) = connect_with(&server, Some("ws_core"), ACCOUNT_TOKEN);
+    assert_eq!(with_actor("acct-42", async { online_credit(&account_db, &account_store).unwrap() }).await, None);
+    let (no_team_db, no_team_store) = connect(&server, None);
+    assert_eq!(with_actor("acct-42", async { online_credit(&no_team_db, &no_team_store).unwrap() }).await, None);
+}
