@@ -1,7 +1,9 @@
 //! The builder's `agent` steps get the safe profile ([`crate::flow::agent_profile`]) without a repair round.
 //!
 //! - `max_iterations` at most [`MAX_ITERATIONS`] (a missing one is graphrt's 10, so it is written too);
-//! - with tools, `max_tool_calls_per_turn` at most [`MAX_TOOL_CALLS_PER_TURN`];
+//! - with tools, `max_tool_calls_per_turn` at most [`MAX_TOOL_CALLS_PER_TURN`] and `max_tool_calls` (over all rounds)
+//!   at most [`MAX_TOOL_CALLS_PER_STEP`];
+//! - a `budget` of the step's own when it has none: [`STEP_MAX_TOTAL_TOKENS`] tokens;
 //! - a `pii_guard` when neither the step nor the document sets one: `block`, or `warn` for a step that works on
 //!   the customers' own data ([`crate::flow::agent_profile::default_pii_guard`]).
 //!
@@ -9,12 +11,16 @@
 
 use serde_json::{json, Map, Value as Json};
 
-use crate::flow::agent_profile::{default_pii_guard, MAX_ITERATIONS, MAX_TOOL_CALLS_PER_TURN};
+use crate::flow::agent_profile::{
+    default_pii_guard, MAX_ITERATIONS, MAX_TOOL_CALLS_PER_STEP, MAX_TOOL_CALLS_PER_TURN, STEP_MAX_TOTAL_TOKENS,
+};
 
 const AGENT_KIND: &str = "agent";
 const ITERATIONS_KEY: &str = "max_iterations";
 const TOOL_CALLS_KEY: &str = "max_tool_calls_per_turn";
 const GUARD_KEY: &str = "pii_guard";
+const STEP_TOOL_CALLS_KEY: &str = "max_tool_calls";
+const BUDGET_KEY: &str = "budget";
 
 /// `flow_yaml` with the safe profile on its `agent` steps. Unchanged when nothing changes, or when the document
 /// cannot be read or written back.
@@ -53,6 +59,11 @@ fn apply_to_step(step: &mut Map<String, Json>, document_guard: bool) -> bool {
     let has_tools = step.get("tools").and_then(Json::as_array).is_some_and(|tools| !tools.is_empty());
     if has_tools {
         changed |= cap(step, TOOL_CALLS_KEY, MAX_TOOL_CALLS_PER_TURN);
+        changed |= cap(step, STEP_TOOL_CALLS_KEY, MAX_TOOL_CALLS_PER_STEP);
+    }
+    if !step.contains_key(BUDGET_KEY) {
+        step.insert(BUDGET_KEY.to_owned(), json!({ "max_total_tokens": STEP_MAX_TOTAL_TOKENS }));
+        changed = true;
     }
     if !document_guard && !step.contains_key(GUARD_KEY) {
         let guard = default_pii_guard(step);
@@ -104,7 +115,20 @@ mod tests {
         )));
         assert_eq!(step[ITERATIONS_KEY], json!(MAX_ITERATIONS));
         assert_eq!(step[TOOL_CALLS_KEY], json!(MAX_TOOL_CALLS_PER_TURN));
+        assert_eq!(step[STEP_TOOL_CALLS_KEY], json!(MAX_TOOL_CALLS_PER_STEP));
+        assert_eq!(step[BUDGET_KEY], json!({ "max_total_tokens": STEP_MAX_TOTAL_TOKENS }));
         assert_eq!(step[GUARD_KEY], json!(PII_GUARD_DEFAULT));
+    }
+
+    #[test]
+    fn the_step_s_own_budget_and_a_smaller_tool_call_limit_stay() {
+        let own = step_of(&apply_safe_profile(flow(
+            "      tools: [files/*]\n      max_tool_calls: 10\n      budget: { max_cost_micros: 50000 }\n",
+        )));
+        assert_eq!(own[STEP_TOOL_CALLS_KEY], json!(10));
+        assert_eq!(own[BUDGET_KEY], json!({ "max_cost_micros": 50000 }));
+        let big = step_of(&apply_safe_profile(flow("      tools: [files/*]\n      max_tool_calls: 99\n")));
+        assert_eq!(big[STEP_TOOL_CALLS_KEY], json!(MAX_TOOL_CALLS_PER_STEP));
     }
 
     #[test]
@@ -126,7 +150,7 @@ mod tests {
     #[test]
     fn a_step_without_tools_gets_no_tool_call_limit() {
         let step = step_of(&apply_safe_profile(flow("      query: \"{{#start.topic#}}\"\n")));
-        assert!(!step.contains_key(TOOL_CALLS_KEY));
+        assert!(!step.contains_key(TOOL_CALLS_KEY) && !step.contains_key(STEP_TOOL_CALLS_KEY));
     }
 
     #[test]
@@ -148,7 +172,10 @@ mod tests {
 
     #[test]
     fn a_document_in_profile_is_returned_as_it_was() {
-        let fine = flow("      max_iterations: 6\n      max_tool_calls_per_turn: 3\n      tools: [files/*]\n      pii_guard: block\n");
+        let fine = flow(
+            "      max_iterations: 6\n      max_tool_calls_per_turn: 3\n      max_tool_calls: 12\n      tools: [files/*]\n      \
+             pii_guard: block\n      budget: { max_total_tokens: 1000 }\n",
+        );
         assert_eq!(apply_safe_profile(fine.clone()), fine);
         assert_eq!(apply_safe_profile("not: [yaml".to_owned()), "not: [yaml");
     }
