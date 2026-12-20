@@ -8,35 +8,17 @@ use crate::error::{AppError, AppResult};
 use crate::heal::case::{failure_of_run, Case};
 use crate::heal::{self, FailedStep, HealReport, Healing, Mended, ProvedAgainst};
 use crate::state::AppState;
-use crate::storage::models::{Agent, RunFilter, RunStatus};
-
-/// Earlier runs looked at for good recordings.
-const EARLIER_SEARCHED: i64 = 40;
+use crate::storage::models::Agent;
 
 fn earlier_cases(state: &AppState, agent_id: &str, failed_run_id: &str) -> AppResult<Vec<Case>> {
-    let runs = state.db.list_runs(&RunFilter {
-        agent_id: Some(agent_id.to_owned()),
-        status: None,
-        limit: Some(EARLIER_SEARCHED),
-    })?;
-    let mut cases = Vec::new();
-    for run in runs {
-        let usable = run.status == RunStatus::Succeeded
-            && run.id != failed_run_id
-            && state.recordings.has(&run.id)
-            && state.recordings.replay_of(&run.id).is_none();
-        if usable {
-            let inputs = state.db.get_run_inputs(&run.id)?.unwrap_or_else(|| serde_json::json!({}));
-            let flow_yaml =
-                crate::engine::flow_for_version(&state.db, &state.db.get_agent(agent_id)?, run.agent_version)?;
-            let files_chosen = crate::engine::files_were_chosen(&state.db, &run.id, &flow_yaml)?;
-            cases.push(Case { run_id: run.id, inputs, files_chosen, role: Role::Previous });
-        }
-        if cases.len() >= heal::MAX_EARLIER_RUNS {
-            break;
-        }
-    }
-    Ok(cases)
+    crate::heal::case::recorded_good_cases(
+        &state.db,
+        &state.recordings,
+        agent_id,
+        Some(failed_run_id),
+        Role::Previous,
+        heal::MAX_EARLIER_RUNS,
+    )
 }
 
 /// Looks for a fix of a failed run and proves it against the recordings. It needs the run's

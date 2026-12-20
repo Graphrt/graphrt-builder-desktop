@@ -171,3 +171,35 @@ async fn a_replay_attaches_the_files_the_user_chose_and_never_paths_from_other_c
     // A flow without a file input has nothing to attach.
     assert!(!crate::engine::files_were_chosen(&harness.db, &chosen.id, PRICE_FLOW).unwrap());
 }
+
+/// Phase 4 of the agent harness audit: a change of an agent is checked against the runs it already made. The recording of
+/// a good run is played again with the changed document, without calling anything.
+#[tokio::test]
+async fn a_change_is_checked_against_the_recorded_runs_of_the_agent() {
+    use crate::agent_builder::brief_check::recorded_runs::{check_recorded_runs, ReplayOutcome};
+    let home = tempfile::tempdir().unwrap();
+    let harness = recording_harness(&[], &home);
+    let working = PRICE_FLOW.replace("amount.value.toFixed(2)", "amount.toFixed(2)");
+    let agent = create_agent(&harness.db, &working);
+    // No recorded run yet: nothing to check.
+    assert!(check_recorded_runs(&harness.runs, &harness.db, &agent).await.unwrap().is_empty());
+    let run = harness
+        .runs
+        .start_run_recorded(&agent.id, RunTrigger::Manual, json!({"amount": 5}), RecordingRequest::Record)
+        .await
+        .unwrap();
+    wait_for_status(&harness.sink, &run.id, RunStatus::Succeeded).await;
+
+    // A change that keeps the step right: the recorded run still finishes.
+    let renamed =
+        harness.db.update_agent_flow(&agent.id, &working.replace("name: price", "name: price-2"), "rename").unwrap();
+    let checks = check_recorded_runs(&harness.runs, &harness.db, &renamed).await.unwrap();
+    assert_eq!(checks.len(), 1);
+    assert_eq!(checks[0].run_id, run.id);
+    assert_eq!(checks[0].outcome, ReplayOutcome::Finished);
+
+    // A change that breaks the code step: the same recorded run now fails there.
+    let broken = harness.db.update_agent_flow(&agent.id, PRICE_FLOW, "read the value field").unwrap();
+    let checks = check_recorded_runs(&harness.runs, &harness.db, &broken).await.unwrap();
+    assert!(matches!(&checks[0].outcome, ReplayOutcome::Failed { step, .. } if step == "format"), "{checks:?}");
+}

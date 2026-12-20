@@ -253,7 +253,6 @@ impl RunManager {
     }
 
     /// The recordings folder, when runs can be recorded.
-    #[cfg(test)]
     pub(crate) fn recordings(&self) -> Option<&Arc<RecordingStore>> {
         self.recordings.as_ref()
     }
