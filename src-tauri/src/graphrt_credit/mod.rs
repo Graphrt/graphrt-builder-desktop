@@ -220,9 +220,23 @@ impl ChatModel for SessionModel {
 
 /// Runs `future` so every Graphrt Credit request made inside it names `actor` (the member who
 /// pressed the button), for the team wallet's usage list. Graphrt Studio wraps each member's
-/// request in it; the desktop app has no use for it. A task spawned inside does not inherit it.
+/// request in it; the desktop app has no use for it. A task started inside with
+/// [`crate::host::spawn`] (the run a Test starts, a chain, a check) keeps naming the member
+/// ([`carry_actor`]); a plain `tokio::spawn` does not.
 pub async fn with_actor<F: Future>(actor: &str, future: F) -> F::Output {
     ACTOR.scope(clean_header_value(actor, MAX_ACTOR_LEN), future).await
+}
+
+/// `future` inside the [`with_actor`] scope it is created in, so background work a member's request
+/// starts names that member when it reaches the router; outside a scope it is `future` as it is (no
+/// one is named: work nobody asked for, such as a schedule tick, is never given a member).
+pub(crate) fn carry_actor<F: Future>(
+    future: F,
+) -> futures::future::Either<tokio::task::futures::TaskLocalFuture<String, F>, F> {
+    match ACTOR.try_with(Clone::clone) {
+        Ok(actor) => futures::future::Either::Left(ACTOR.scope(actor, future)),
+        Err(_) => futures::future::Either::Right(future),
+    }
 }
 
 /// `value` as a header can carry it: printable ASCII only, cut to `max` characters.

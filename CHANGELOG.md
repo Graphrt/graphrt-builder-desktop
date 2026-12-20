@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Graphrt Studio: a Test run on the team's Graphrt Credit no longer stops at every model step with `actor_required`.** The member who pressed Test, Run now or answered an approval, or who tested a chain, is now named in each model request the run makes in the background, as the router asks. The desktop app works as before.
+
 ## [0.4.12] - 2026-12-18
 
 The app and Put it online run graphrt 1.1.0 (was 1.0.0).

@@ -181,6 +181,42 @@ async fn requests_carry_the_token_the_team_the_actor_and_the_task_hint() {
     assert_eq!(plain.header("x-graphrt-task"), None);
 }
 
+/// Work a member's request leaves running in the background (a run, a chain, a check) names that member, and
+/// background work nobody asked for (a schedule tick) names no one: it is never given another member.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_spawned_for_a_members_request_names_that_member_and_a_background_task_no_one() {
+    let server = FakeServer::start(|_| sse("ok")).await;
+    let (db, store) = connect(&server, Some("ws_core"));
+    let (db, store) = (Arc::new(db), Arc::new(store));
+    let spawn_ask = || {
+        let (db, store) = (db.clone(), store.clone());
+        crate::host::spawn(async move { ask(&db, &store, user_request()).await })
+    };
+    // Each task is awaited after its scope has ended: it runs on its own, like the run of a Test.
+    let mut tasks = with_actor("acct-42", async { vec![spawn_ask()] }).await;
+    tasks.extend(with_actor("acct-7", async { vec![spawn_ask()] }).await);
+    tasks.push(spawn_ask());
+    // A task spawned inside the spawned task keeps the member too (a chain started when a run ends).
+    let nested = with_actor("acct-42", async {
+        let (db, store) = (db.clone(), store.clone());
+        vec![crate::host::spawn(async move {
+            crate::host::spawn(async move { ask(&db, &store, user_request()).await })
+                .await
+                .unwrap_or_else(|error| Err(LlmError::Network(error.to_string())))
+        })]
+    })
+    .await;
+    tasks.extend(nested);
+    for task in tasks {
+        assert_eq!(task.await.unwrap().unwrap(), "ok");
+    }
+
+    let mut actors: Vec<Option<String>> =
+        chat_requests(&server).iter().map(|request| request.header("x-graphrt-actor").map(str::to_owned)).collect();
+    actors.sort();
+    assert_eq!(actors, vec![None, Some("acct-42".to_owned()), Some("acct-42".to_owned()), Some("acct-7".to_owned())]);
+}
+
 #[tokio::test]
 async fn a_structured_answer_is_an_extract_task() {
     let server = FakeServer::start(|_| sse("{}")).await;
