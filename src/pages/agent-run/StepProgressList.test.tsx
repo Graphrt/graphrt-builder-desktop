@@ -45,6 +45,7 @@ function buildMapsStep(state: RunStepView['state']): RunStepView {
     learnedNoteCount: 0,
     unavailableSkillTools: [],
     abilityNotes: [],
+    warnings: [],
   }
 }
 

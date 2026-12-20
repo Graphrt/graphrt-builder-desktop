@@ -64,6 +64,8 @@ export interface RunStepView {
   unavailableSkillTools: UnavailableSkillTool[]
   /** What the agent's abilities did in the shown execution (context, memory, budget, checkpoint). */
   abilityNotes: AbilityNote[]
+  /** The step's own warnings in the shown execution (what the personal data check found). */
+  warnings: string[]
 }
 
 /** A tool a skill may use that this computer does not have (its plugin was removed, say). */
@@ -209,6 +211,7 @@ function buildEmptyView(step: RunStepTemplate, nodeType: string | null): RunStep
     learnedNoteCount: 0,
     unavailableSkillTools: [],
     abilityNotes: [],
+    warnings: [],
   }
 }
 
@@ -231,6 +234,7 @@ function applyExecution(view: RunStepView, execution: NodeExecution): RunStepVie
     learnedNoteCount: countLearnedNotes(execution),
     unavailableSkillTools: collectUnavailableSkillTools(execution),
     abilityNotes: readAbilityNotes(execution),
+    warnings: execution.warnings,
   }
 }
 

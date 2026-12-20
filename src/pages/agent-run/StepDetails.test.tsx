@@ -104,3 +104,41 @@ describe('a failed plugin step', () => {
     expect(screen.getByText('Technical details')).toBeInTheDocument()
   })
 })
+
+describe('what an agent step did', () => {
+  const outputs = {
+    text: 'Updated the contact',
+    iterations: 2,
+    stopped_reason: 'max_tool_calls',
+    tool_calls: [
+      { name: 'search_contacts', provider: 'hubspot', tool: 'search_contacts', is_error: false, arguments: {}, result: 'ok' },
+      { name: 'update_contact', provider: 'hubspot', tool: 'update_contact', is_error: true, arguments: {}, result: 'no' },
+    ],
+  }
+
+  it('lists the tools it used in order, why it stopped and what the personal data check found', () => {
+    const step = helperStep([event(2, 'node_succeeded', { outputs, metadata: { warnings: ['1 email (message 3 (tool))'] } })])
+    expect(step.warnings).toEqual(['1 email (message 3 (tool))'])
+    renderDetails(step)
+    const summary = screen.getByRole('region', { name: 'What the agent did' })
+    expect(summary).toHaveTextContent('2 tool calls in 2 rounds')
+    expect(summary).toHaveTextContent('HubSpot · Search contacts')
+    expect(summary).toHaveTextContent('HubSpot · Update contact (did not work)')
+    expect(summary).toHaveTextContent('It reached its limit of tool calls and answered from what it had')
+    expect(screen.getByRole('note')).toHaveTextContent('The model saw personal data in this step')
+    expect(screen.getByRole('note')).toHaveTextContent('1 email (message 3 (tool))')
+    // The raw tool log is not repeated under Outputs.
+    expect(screen.queryByText('tool_calls')).not.toBeInTheDocument()
+  })
+
+  it('says it finished without a note when it did, and in Indonesian', () => {
+    setLocale('id')
+    try {
+      renderDetails(helperStep([event(2, 'node_succeeded', { outputs: { text: 'Selesai', iterations: 1, stopped_reason: 'completed', tool_calls: [] } })]))
+      expect(screen.getByRole('region', { name: 'Yang dilakukan agen' })).toHaveTextContent('Tidak memakai alat dalam 1 putaran')
+      expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    } finally {
+      setLocale('en')
+    }
+  })
+})

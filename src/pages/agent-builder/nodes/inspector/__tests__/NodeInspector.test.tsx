@@ -177,6 +177,18 @@ describe('NodeInspector', () => {
     expect(currentNode('lead_agent').config.require_approval).toEqual(['whatsapp-web/send_message'])
   })
 
+  it('shows what a Run an agent step may do in one card, and how it changes with Ask me first', async () => {
+    await renderInspector('lead_agent')
+    const card = screen.getByRole('region', { name: 'What this agent step may do' })
+    expect(card).toHaveTextContent('WhatsApp Web · Send message')
+    expect(card).toHaveTextContent('At most 10 rounds, no limit of tool calls per round')
+    expect(card).toHaveTextContent('Above the safe limits (8 rounds, 4 tool calls per round)')
+    expect(card).toHaveTextContent('Tools that send, pay or change data')
+    expect(card).toHaveTextContent('Not checked')
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Ask me first before whatsapp-web/send_message' }))
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'What this agent step may do' })).getAllByText('WhatsApp Web · Send message')).toHaveLength(2))
+  })
+
   it('duplicates and deletes the step', async () => {
     await renderInspector('write_message')
     fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }))

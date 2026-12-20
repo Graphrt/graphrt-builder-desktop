@@ -52,6 +52,8 @@ export interface NodeExecution {
   pauseActionTitles: ReadonlyMap<string, string> | null
   /** The button the question was answered with (`outputs.action`), once it was. */
   chosenActionId: string | null
+  /** The step's own warnings (`metadata.warnings` of its success), e.g. what the personal data check found. */
+  warnings: string[]
 }
 
 export interface NodeTrack {
@@ -84,7 +86,14 @@ function createExecution(frame: string, startedAt: string | null): NodeExecution
     isWaitingWithRun: false,
     pauseActionTitles: null,
     chosenActionId: null,
+    warnings: [],
   }
+}
+
+/** `metadata.warnings` of a step's success: the texts it lists. */
+function readWarnings(metadata: unknown): string[] {
+  if (!isRecord(metadata) || !Array.isArray(metadata.warnings)) return []
+  return metadata.warnings.filter((warning): warning is string => typeof warning === 'string')
 }
 
 function readUsage(usage: unknown): StepTokenUsage | null {
@@ -136,6 +145,7 @@ function applyNodeEvent(execution: NodeExecution, record: RunEventRecord): void 
     case 'node_succeeded':
       finishExecution(execution, record, 'done')
       execution.usage = readUsage(event.usage)
+      execution.warnings = readWarnings(event.metadata)
       if (execution.pauseActionTitles) execution.chosenActionId = readChosenActionId(event)
       return
     case 'node_failed':

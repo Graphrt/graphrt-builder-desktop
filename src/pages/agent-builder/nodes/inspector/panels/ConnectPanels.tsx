@@ -13,6 +13,7 @@ import { TemplateField } from '../TemplateField'
 import { describeSchemaInputs, looksLikeSendingTool, useToolSources, type ToolChoice, type ToolSources } from '../toolSources'
 import { messages } from '@/i18n'
 import { localizedRecord, withLocalizedLabels } from '@/i18n/localized'
+import { AgentSafetyCard } from '../AgentSafetyCard'
 
 /**
  * HTTP request (`http-request`, B9), Run an agent (`agent`, B10) and Use a tool
@@ -294,6 +295,7 @@ export function AgentPanel() {
   const config = node.config
   return (
     <>
+      <AgentSafetyCard />
       <InspectorSection title={messages().nodes.modelAndTask}>
         <ModelField />
         <TemplateField label={messages().nodes.instructions} multiline value={readConfigText(config, ['instruction'])} onCommit={(instruction) => setConfigValue(['instruction'], instruction || undefined, messages().nodes.changedTheInstructions)} />

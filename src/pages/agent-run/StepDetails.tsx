@@ -5,6 +5,7 @@ import { buildFixStepPath } from './fixStepRequest'
 import { humanizeRunError } from './runErrorText'
 import type { RunStepView } from './runSteps'
 import { readFinalText, summarizeValues } from './stepValueSummary'
+import { AgentStepRunSummary } from './AgentStepRunSummary'
 import { humanizePluginName } from '@/lib/pluginDisplayName'
 import { agentPath, routePaths } from '@/routes'
 import { messages } from '@/i18n'
@@ -176,6 +177,9 @@ function SkillAndLearningNotes({ step, agentId }: { step: RunStepView; agentId?:
   )
 }
 
+/** Outputs of an agent step its summary already says in words. */
+const agentSummaryKeys = ['tool_calls', 'stopped_reason', 'iterations']
+
 interface StepDetailsProps {
   step: RunStepView
   id: string
@@ -200,6 +204,7 @@ export function StepDetails({ step, id, fixAgentId, agentId }: StepDetailsProps)
       )}
       <SkillAndLearningNotes step={step} agentId={agentId} />
       {step.isModelStep && <ModelText step={step} />}
+      {step.nodeType === 'agent' && <AgentStepRunSummary step={step} />}
       {step.errorMessage && step.iteration === null && <ErrorExplanation rawError={step.errorMessage} stepDetail={step.stepDetail} errorType={step.errorType} nodeType={step.nodeType} fixStepPath={fixAgentId ? buildFixStepPath(fixAgentId, step) : null} />}
       {step.retryCount > 0 && (
         <span className="text-[13px] text-body">
@@ -214,7 +219,7 @@ export function StepDetails({ step, id, fixAgentId, agentId }: StepDetailsProps)
           <span className="font-medium text-ink">{step.chosenAction}</span>
         </div>
       )}
-      <ValueList title={messages().agentRun.outputs} values={step.outputs} skippedKeys={[...(step.isModelStep ? ['text'] : []), ...(step.chosenAction ? ['action'] : [])]} />
+      <ValueList title={messages().agentRun.outputs} values={step.outputs} skippedKeys={[...(step.isModelStep ? ['text'] : []), ...(step.nodeType === 'agent' ? agentSummaryKeys : []), ...(step.chosenAction ? ['action'] : [])]} />
       {usageText && <span className="text-[12px] text-muted">{usageText}</span>}
       {emptyState && !hasValues &&<span className="text-[13px] text-muted">{emptyState}</span>}
     </div>

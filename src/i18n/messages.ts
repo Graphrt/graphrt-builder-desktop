@@ -12,6 +12,7 @@ import { deploy } from './locales/deploy'
 import { connections } from './locales/connections'
 import { schedule } from './locales/schedule'
 import { agentRun } from './locales/agentRun'
+import { agentSteps } from './locales/agentSteps'
 import { runs } from './locales/runs'
 import { inbox } from './locales/inbox'
 import { plugins } from './locales/plugins'
@@ -61,6 +62,7 @@ const english = {
   connections: connections.en,
   schedule: schedule.en,
   agentRun: agentRun.en,
+  agentSteps: agentSteps.en,
   runs: runs.en,
   inbox: inbox.en,
   plugins: plugins.en,
@@ -109,6 +111,7 @@ const indonesian: Messages = {
   connections: connections.id,
   schedule: schedule.id,
   agentRun: agentRun.id,
+  agentSteps: agentSteps.id,
   runs: runs.id,
   inbox: inbox.id,
   plugins: plugins.id,
