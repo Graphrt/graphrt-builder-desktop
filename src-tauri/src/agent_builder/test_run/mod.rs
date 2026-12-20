@@ -230,6 +230,17 @@ fn report_of(
                 preview: text_of(given.get("output").unwrap_or(given)),
             })
         })
+        .chain(execution.denied_calls.iter().map(|(step_id, call)| {
+            WouldSend {
+                step_id: step_id.clone(),
+                title: plan
+                    .steps
+                    .iter()
+                    .find(|step| &step.id == step_id)
+                    .map_or_else(|| step_id.clone(), |step| step.title.clone()),
+                preview: denied_preview(call, language),
+            }
+        }))
         .collect();
     let mut output: Vec<OutputField> = plan
         .end_ids
@@ -273,6 +284,16 @@ fn report_of(
         fixes: Vec::new(),
         model_calls: ModelCalls { agent: execution.model_calls, builder: 0 },
         agent_version: 0,
+    }
+}
+
+/// What the card says of a tool call an agent step asked for and the test run said no to.
+fn denied_preview(call: &str, language: Language) -> String {
+    match language {
+        Language::Indonesian => {
+            format!("Akan memakai {call} (di uji coba dijawab tidak, jadi tidak ada yang dikirim atau diubah)")
+        }
+        _ => format!("Would use {call} (the test said no, so nothing was sent or changed)"),
     }
 }
 

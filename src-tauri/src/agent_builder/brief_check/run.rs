@@ -273,12 +273,42 @@ impl Attempt<'_> {
     }
 }
 
+/// How an `agent` step ends when it did not finish on its own (`stopped_reason`): the last round was forced to answer.
+const AGENT_LIMIT_STOPS: &[&str] = &["max_iterations", "max_tool_calls", "budget"];
+
+/// One sentence for the agent steps of `plan` that the check run stopped at a limit, `None` when every one ended on its own.
+/// The check of an agent step is what it makes, not the path it took; a step forced to answer at its limit did not finish
+/// its work, so the run is not "ran without an error" and the builder is asked for a narrower job.
+pub(in crate::agent_builder) fn agent_steps_at_their_limit(
+    plan: &rewrite::Plan,
+    execution: &runner::Execution,
+) -> Option<String> {
+    let stopped: Vec<String> = plan
+        .steps
+        .iter()
+        .filter(|step| step.kind == "agent")
+        .filter_map(|step| {
+            let reason = execution.outputs.get(&step.id)?.get("stopped_reason")?.as_str()?;
+            AGENT_LIMIT_STOPS.contains(&reason).then(|| format!("`{}` ({reason})", step.id))
+        })
+        .collect();
+    (!stopped.is_empty()).then(|| {
+        format!(
+            "the agent step {} stopped at its limit before it finished its work: give it a narrower job, or do the \
+             parts whose order is known as fixed steps",
+            stopped.join(", ")
+        )
+    })
+}
+
 /// What a run gave, for the checks.
 async fn outcome_of(plan: &rewrite::Plan, execution: runner::Execution) -> RunOutcome {
+    let at_limit = agent_steps_at_their_limit(plan, &execution);
     let end = match &execution.ended {
         runner::Ended::Succeeded if !execution.partial.is_empty() => RunEnd::Partial {
             reason: crate::agent_builder::partial_run::sentences(&execution.partial, Language::English),
         },
+        runner::Ended::Succeeded if at_limit.is_some() => RunEnd::Partial { reason: at_limit.unwrap_or_default() },
         runner::Ended::Succeeded => RunEnd::Succeeded,
         runner::Ended::Failed { id, error } => RunEnd::Failed { step: id.clone(), error: error.clone() },
         runner::Ended::Paused(reason) | runner::Ended::NotRun(reason) => {

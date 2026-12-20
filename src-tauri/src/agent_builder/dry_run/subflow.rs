@@ -3,7 +3,8 @@
 //! A model step costs money and a step that sends or saves acts in the world, so a trial run
 //! keeps only the deterministic steps (`excel-csv.*`, `duckdb.query`, `text-check`,
 //! `rule-check`, `template-transform`, `ui-render.*`) and every step whose inputs come from only such steps.
-//! Whatever reads a model step's answer is left out with it.
+//! Whatever reads a model step's answer is left out with it. The full trial also keeps the model steps on a made-up
+//! model; an `agent` step there loses its tools, so it calls nothing and the checks after its answer are tried.
 
 use std::collections::BTreeSet;
 
@@ -13,6 +14,39 @@ use crate::agent_builder::draft_audit::selectors_read;
 
 /// Step kinds that run on the computer with no model and no side effect outside the run.
 const KEPT_KINDS: &[&str] = &["duckdb.query", "text-check", "rule-check", "template-transform"];
+
+/// An `agent` step: in the full trial it gives one made-up answer with its tools taken away (see [`as_trial_agent`]).
+const AGENT_KIND: &str = "agent";
+
+/// The fields of an `agent` step about its tools and what it keeps between runs: the trial step has none of them, so it
+/// calls nothing, asks nobody and remembers nothing.
+const AGENT_TOOL_FIELDS: &[&str] = &[
+    "tools",
+    "require_approval",
+    "auto_approve",
+    "ask_before_effects",
+    "tool_context",
+    "subagents",
+    "skills",
+    "learning",
+    "long_term_memory",
+    "memory",
+    "retry_safe_tools",
+    "max_tool_calls",
+    "max_tool_calls_per_turn",
+    "fallbacks",
+];
+
+/// An `agent` step as the full trial runs it: on the made-up model, without its tools, so it answers once and the steps
+/// after it (a check of its answer, a step that writes it down) are tried on that answer.
+fn as_trial_agent(node: &mut Json) {
+    node["model"] = json!({ "provider": "openai", "name": "trial" });
+    if let Some(fields) = node.as_object_mut() {
+        for field in AGENT_TOOL_FIELDS {
+            fields.remove(*field);
+        }
+    }
+}
 
 /// Id of the end step the trial adds, so the run has somewhere to finish.
 const END_ID: &str = "dry_run_end";
@@ -54,7 +88,11 @@ impl Mode<'_> {
         match self {
             Mode::ModelFree => is_kept_kind(kind),
             Mode::Full(config) => {
-                is_kept_kind(kind) || kind == "llm" || kind == "human-input" || runs_in_the_trial(kind, config)
+                is_kept_kind(kind)
+                    || kind == "llm"
+                    || kind == AGENT_KIND
+                    || kind == "human-input"
+                    || runs_in_the_trial(kind, config)
             }
         }
     }
@@ -234,6 +272,9 @@ pub(super) fn select(
                     if let Some(fields) = node.as_object_mut() {
                         fields.remove("fallbacks");
                     }
+                }
+                if kind_of(&node) == AGENT_KIND {
+                    as_trial_agent(&mut node);
                 }
                 if kind_of(&node) == "human-input" {
                     // The person approves: a step that gives its text and goes on.

@@ -29,6 +29,17 @@ const CHECK_FILES_ID: &str = "agent-check";
 /// Most characters of an error the person is shown.
 const MAX_ERROR_CHARS: usize = 400;
 
+/// Most times one test run answers an agent step's request to use a tool that asks first: each answer is "no", so the
+/// agent goes on from what it has, and a loop of requests cannot keep the run going.
+const MAX_DENIED_PAUSES: usize = 5;
+
+/// What an agent step is told when a test run says no to a tool that asks first.
+const DENIAL_REASON: &str =
+    "This is a test run: nothing is sent or changed. Do not call this tool again; answer from what you have.";
+
+/// The kind of pause an agent step makes before a tool that asks first.
+const TOOL_APPROVAL_KIND: &str = "tool_approval";
+
 /// How the run ended.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::agent_builder) enum Ended {
@@ -64,6 +75,55 @@ pub(in crate::agent_builder) struct Execution {
     /// What a run that ended well did not finish: items that failed and went on, a step that sends whose failure was
     /// handled ([`crate::run_summary::partial_failures`]).
     pub partial: Vec<crate::run_summary::PartialFailure>,
+    /// Tool calls agent steps asked to make and the test run said no to: `(step id, "provider/tool {arguments}")`.
+    pub denied_calls: Vec<(String, String)>,
+}
+
+/// A run that stopped only because agent steps asked to use tools that ask first.
+struct ToolApprovalPause {
+    snapshot: Box<graphrt_core::Snapshot>,
+    /// The "no" for each step that asked, by node id.
+    answers: IndexMap<String, Value>,
+    /// The calls asked for, as [`Execution::denied_calls`].
+    calls: Vec<(String, String)>,
+}
+
+/// The pause as a [`ToolApprovalPause`] when every reason is an agent step's tool approval.
+fn tool_approval_pause(
+    reasons: &[graphrt_core::event::PauseReason],
+    snapshot: Box<graphrt_core::Snapshot>,
+) -> Option<ToolApprovalPause> {
+    if reasons.is_empty() || reasons.iter().any(|reason| reason.kind != TOOL_APPROVAL_KIND || reason.node_id.is_none())
+    {
+        return None;
+    }
+    let mut answers = IndexMap::new();
+    let mut calls = Vec::new();
+    for reason in reasons {
+        let node_id = reason.node_id.clone().unwrap_or_default();
+        answers
+            .insert(node_id.clone(), Value::from_json(serde_json::json!({"approved": false, "reason": DENIAL_REASON})));
+        calls.extend(asked_calls(&reason.data.to_json()).into_iter().map(|call| (node_id.clone(), call)));
+    }
+    Some(ToolApprovalPause { snapshot, answers, calls })
+}
+
+/// `provider/tool {arguments}` of each call a tool approval pause lists (`calls: [{name, provider, tool, arguments}]`).
+fn asked_calls(data: &Json) -> Vec<String> {
+    let Some(calls) = data.get("calls").and_then(Json::as_array) else { return Vec::new() };
+    calls
+        .iter()
+        .map(|call| {
+            let name = match (call.get("provider").and_then(Json::as_str), call.get("tool").and_then(Json::as_str)) {
+                (Some(provider), Some(tool)) => format!("{provider}/{tool}"),
+                _ => call.get("name").and_then(Json::as_str).unwrap_or("a tool").to_owned(),
+            };
+            match call.get("arguments") {
+                Some(arguments) if !arguments.is_null() => format!("{name} {}", short(&arguments.to_string())),
+                _ => name,
+            }
+        })
+        .collect()
 }
 
 /// Most files, and most bytes of each, kept from the output folder of a run.
@@ -100,7 +160,20 @@ impl Execution {
             tokens: Vec::new(),
             files: Vec::new(),
             partial: Vec::new(),
+            denied_calls: Vec::new(),
         }
+    }
+
+    /// This run (the first part) followed by `rest`, the part after a resume.
+    fn followed_by(mut self, rest: Execution) -> Self {
+        self.ended = rest.ended;
+        self.succeeded.extend(rest.succeeded);
+        self.outputs.extend(rest.outputs);
+        self.model_calls += rest.model_calls;
+        self.tokens.extend(rest.tokens);
+        self.partial = rest.partial;
+        self.denied_calls.extend(rest.denied_calls);
+        self
     }
 }
 
@@ -249,7 +322,21 @@ async fn run(plan: &Plan, setup: &Setup<'_>) -> Execution {
         .sys(crate::engine::PROJECT_RUN_DIR, root.to_string_lossy().as_ref());
     run_input.inputs = inputs;
     run_input.env = env;
-    let mut execution = collect(engine.run(run_input)).await;
+    let env = run_input.env.clone();
+    let (mut execution, mut pause) = collect(engine.run(run_input)).await;
+    // An agent step that asks before a tool is told no: nothing is sent or changed, and the run goes on.
+    for _ in 0..MAX_DENIED_PAUSES {
+        let Some(asked) = pause.take() else { break };
+        execution.denied_calls.extend(asked.calls);
+        let mut resumed = RunInput::new()
+            .sys(crate::engine::PROJECT_WORKFLOW_DIR, root.to_string_lossy().as_ref())
+            .sys(crate::engine::PROJECT_RUN_DIR, root.to_string_lossy().as_ref())
+            .resume(*asked.snapshot, asked.answers);
+        resumed.env = env.clone();
+        let (rest, next) = collect(engine.run(resumed)).await;
+        execution = execution.followed_by(rest);
+        pause = next;
+    }
     execution.files = output_files(&output);
     execution
 }
@@ -315,7 +402,9 @@ fn not_run_reason(error: crate::error::AppError) -> String {
     }
 }
 
-async fn collect(mut stream: impl futures::Stream<Item = Event> + Unpin) -> Execution {
+/// What the run gave, and the pause when it stopped only for agent steps' tool approvals.
+async fn collect(mut stream: impl futures::Stream<Item = Event> + Unpin) -> (Execution, Option<ToolApprovalPause>) {
+    let mut pause = None;
     let mut so_far = Execution::not_run(String::new());
     so_far.ended = Ended::Succeeded;
     let mut failed: Option<(String, String)> = None;
@@ -348,12 +437,15 @@ async fn collect(mut stream: impl futures::Stream<Item = Event> + Unpin) -> Exec
                 };
             }
             Event::RunAborted { reason, .. } => break Ended::NotRun(short(&reason.to_string())),
-            Event::RunPaused { .. } => break Ended::Paused("a step asked for approval".to_owned()),
+            Event::RunPaused { reasons, snapshot } => {
+                pause = tool_approval_pause(&reasons, snapshot);
+                break Ended::Paused("a step asked for approval".to_owned());
+            }
             _ => {}
         }
     };
     let partial = if ended == Ended::Succeeded { crate::run_summary::partial_failures(&seen) } else { Vec::new() };
-    Execution { ended, partial, ..so_far }
+    (Execution { ended, partial, ..so_far }, pause)
 }
 
 /// The event as JSON when it is one `partial_failures` reads (a step started, a step failed, a step that finished with

@@ -943,3 +943,50 @@ fn the_error_of_a_plugin_goes_back_with_the_step_in_the_words_of_the_plugin() {
     assert!(problem.contains("step `mask_subject`") && problem.contains("not: credit_card"), "{problem}");
     assert!(problem.contains("`detect` knows email, phone, nik, npwp, card"), "{problem}");
 }
+
+const AGENT_THEN_CHECK: &str = r#"
+version: "1"
+name: triage
+graph:
+  nodes:
+    - { id: start, type: start, variables: [ { variable: request, type: paragraph, required: true } ] }
+    - id: triage
+      type: agent
+      title: Sort the request
+      model: { provider: anthropic, name: claude-sonnet-4-5 }
+      instruction: "Sort the request"
+      query: "{{#start.request#}}"
+      tools: [crm/search_contacts, crm/update_contact]
+      require_approval: [crm/update_contact]
+      max_iterations: 6
+      pii_guard: block
+    - id: check
+      type: text-check
+      text: "{{#triage.text#}}"
+      rules: [ { kind: not_empty } ]
+    - { id: end, type: end, outputs: [ { variable: answer, value_selector: [triage, text] } ] }
+  edges:
+    - { source: start, target: triage }
+    - { source: triage, target: check }
+    - { source: check, target: end }
+"#;
+
+/// Phase 4 of the agent harness audit: the full trial keeps an `agent` step, on the made-up model and without its tools,
+/// so the check after its answer is tried instead of being left out with it.
+#[test]
+fn the_full_trial_runs_an_agent_step_without_its_tools_and_the_check_after_it() {
+    let config = trial_config();
+    let subflow = subflow::select(AGENT_THEN_CHECK, subflow::Mode::Full(config), &[], &[]).unwrap();
+    let ids: Vec<&str> = subflow.steps.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["triage", "check"]);
+    let document: serde_json::Value = serde_saphyr::from_str(&subflow.yaml).unwrap();
+    let nodes = document.pointer("/graph/nodes").and_then(|nodes| nodes.as_array()).unwrap();
+    let triage = nodes.iter().find(|node| node["id"] == "triage").unwrap();
+    assert_eq!(triage["model"]["provider"], "openai", "the made-up model answers");
+    for field in ["tools", "require_approval"] {
+        assert!(triage.get(field).is_none(), "`{field}` is taken away: {triage}");
+    }
+    assert_eq!(triage["max_iterations"], 6, "the rest of the step stays");
+    // The old trial (no model) still leaves the agent and what reads it out.
+    assert!(subflow::deterministic(AGENT_THEN_CHECK).is_none());
+}

@@ -446,6 +446,7 @@ fn a_real_run_does_not_ask_the_builder_to_fix_a_read_that_failed() {
         tokens: Vec::new(),
         files: Vec::new(),
         partial: Vec::new(),
+        denied_calls: Vec::new(),
     };
     assert!(
         !is_fixable(&plan, &failed("fetch"), Mode::Real),
@@ -479,6 +480,7 @@ fn a_run_that_ended_well_with_items_that_failed_is_a_failed_test_the_builder_fix
         tokens: Vec::new(),
         files: Vec::new(),
         partial: vec![partial(step)],
+        denied_calls: Vec::new(),
     };
     // The test is not passed, and says how many of how many.
     let report = report_of(&plan, &ended_well("write"), Mode::Real, None, Language::English);
@@ -636,4 +638,58 @@ fn steps_taken_out_one_after_the_other_still_lead_the_way_on() {
             "`{id}` is taken out of the test run: {edges:?}"
         );
     }
+}
+
+/// Phase 4 of the agent harness audit: an agent step that asks before a tool no longer ends the test run "paused" with
+/// nothing to check. The test says no (nothing is sent or changed), the agent answers from what it has, and the card shows
+/// the call it wanted to make as something that would have been done.
+#[tokio::test]
+async fn a_test_run_says_no_to_an_agent_s_tool_that_asks_first_and_goes_on() {
+    let db = database();
+    let trusted = no_hosts();
+    let credentials = CredentialStore::in_memory();
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, "fixture-key").unwrap();
+    let examples = tempfile::tempdir().unwrap();
+    let invoice = examples.path().join("faktur-1.pdf");
+    std::fs::write(&invoice, b"%PDF-1.4 not really").unwrap();
+    let model = std::sync::Arc::new(graphrt_llm::mock::MockModel::new(vec![
+        graphrt_llm::mock::MockModel::tool_calls(&[("c1", "list", "{}")]),
+        graphrt_llm::mock::MockModel::text("Nothing listed: the test said no"),
+    ]));
+    let models = Scripted(std::sync::Arc::clone(&model));
+    let asking = READS_FILES
+        .replace("      tools: [ \"files/*\" ]\n", "      tools: [ \"files/*\" ]\n      require_approval: [\"*\"]\n");
+    let plan = plan(&asking, Mode::Real, &trusted, None).unwrap();
+    let example_paths = vec![invoice.display().to_string()];
+    let setup = Setup {
+        db: &db,
+        credentials: &credentials,
+        mode: Mode::Real,
+        trusted_hosts: &trusted,
+        example_paths: &example_paths,
+        agent_id: None,
+        models: Some(&models),
+        language: Language::English,
+    };
+    let execution = execute(&plan, &setup).await;
+    assert_eq!(execution.ended, Ended::Succeeded, "{execution:?}");
+    assert_eq!(execution.denied_calls.len(), 1, "{execution:?}");
+    assert_eq!(execution.denied_calls[0].0, "read");
+    assert!(execution.denied_calls[0].1.starts_with("list"), "{:?}", execution.denied_calls);
+    // The model was told no, with the reason, before it answered.
+    let requests = model.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[1].messages.iter().any(|message| message.text().contains("test run")),
+        "{:?}",
+        requests[1].messages
+    );
+    let report = report_of(&plan, &execution, Mode::Real, None, Language::English);
+    assert_eq!(report.status, Status::Passed);
+    let wanted: Vec<&str> = report.would_send.iter().map(|sent| sent.preview.as_str()).collect();
+    assert!(wanted.iter().any(|preview| preview.starts_with("Would use list")), "{wanted:?}");
+    assert_eq!(
+        report.would_send.iter().find(|sent| sent.step_id == "read").map(|sent| sent.title.as_str()),
+        Some("Read the invoices")
+    );
 }
