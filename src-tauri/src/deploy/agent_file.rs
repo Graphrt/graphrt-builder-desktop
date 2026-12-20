@@ -207,9 +207,7 @@ pub fn prices_file(flows: &[&str]) -> AppResult<Option<String>> {
     for provider in &providers {
         let models: serde_json::Map<String, Json> = crate::engine::prices::list_prices_of(provider)
             .into_iter()
-            .map(|(model, input, output)| {
-                (model.to_owned(), json!({"input_per_million": input, "output_per_million": output}))
-            })
+            .map(|(model, input, output)| (model, json!({"input_per_million": input, "output_per_million": output})))
             .collect();
         if !models.is_empty() {
             prices.insert(provider.clone(), Json::Object(models));
@@ -383,6 +381,17 @@ graph:
             .unwrap()
             .providers(&text)
             .unwrap();
+    }
+
+    #[test]
+    fn graphrt_credit_models_go_with_the_routers_prices_once_they_are_known() {
+        const CREDIT: &str = "version: \"1\"\nname: credit\ngraph:\n  nodes:\n    - { id: start, type: start }\n    - id: write\n      type: llm\n      model: { provider: graphrt, name: test-only-router-model }\n      prompt_template: [{ role: user, text: hi }]\n    - { id: end, type: end }\n  edges:\n    - { source: start, target: write }\n    - { source: write, target: end }\n";
+        assert_eq!(unpriced_models(&[CREDIT]).unwrap(), ["graphrt/test-only-router-model"]);
+        crate::engine::prices::remember_router_prices(&[("test-only-router-model".to_owned(), 0.30, 2.50)]);
+        assert!(unpriced_models(&[CREDIT]).unwrap().is_empty());
+        let file: Json = serde_json::from_str(&prices_file(&[CREDIT]).unwrap().unwrap()).unwrap();
+        assert_eq!(file["providers"], json!([]), "prices only: the server keeps its own graphrt provider");
+        assert_eq!(file["prices"]["graphrt"]["test-only-router-model"]["output_per_million"], json!(2.5));
     }
 
     #[test]

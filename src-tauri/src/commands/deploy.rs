@@ -154,8 +154,13 @@ pub fn read_kubeconfig_contexts(path: String) -> AppResult<Vec<String>> {
 }
 
 #[crate::host::command]
-pub fn check_deploy_compatibility(state: State<'_, AppState>, agent_id: String) -> AppResult<CompatibilityReport> {
+pub async fn check_deploy_compatibility(
+    state: State<'_, AppState>,
+    agent_id: String,
+) -> AppResult<CompatibilityReport> {
     let agent = state.db.released_agent(agent_id.trim())?;
+    // Graphrt Credit models are priced by the router: asked first, so the money limit check counts them.
+    state.deploy.refresh_graphrt_credit_prices(&agent).await?;
     Ok(compatibility_for(&state, &agent)?.0)
 }
 
@@ -166,13 +171,14 @@ pub fn apply_deploy_fix(state: State<'_, AppState>, agent_id: String, fix: Compa
 }
 
 #[crate::host::command]
-pub fn get_deploy_review(
+pub async fn get_deploy_review(
     state: State<'_, AppState>,
     agent_id: String,
     provider: DeployProvider,
     environment: Option<DeployEnvironment>,
 ) -> AppResult<DeployReview> {
     let agent = state.db.released_agent(agent_id.trim())?;
+    state.deploy.refresh_graphrt_credit_prices(&agent).await?;
     let requirements = plugin_requirements(&state, &agent)?;
     state.deploy.review_in(&agent, &requirements, provider, environment.unwrap_or_default())
 }
@@ -185,6 +191,7 @@ pub async fn deploy_agent(
     options: DeployOptions,
 ) -> AppResult<DeployOutcome> {
     let agent = state.db.released_agent(agent_id.trim())?;
+    state.deploy.refresh_graphrt_credit_prices(&agent).await?;
     let (report, requirements) = compatibility_for(&state, &agent)?;
     state.deploy.deploy(&agent.id, options, &requirements, &report).await
 }

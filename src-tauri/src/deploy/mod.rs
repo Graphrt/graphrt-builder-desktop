@@ -156,6 +156,7 @@ fn online_support(abilities: &cli::CliAbilities) -> OnlineSupport {
         bedrock: builds(crate::credentials::ModelProvider::Bedrock),
         azure_openai_embedder: abilities.host_azure_openai_embedder,
         model_fallbacks: abilities.model_fallbacks,
+        graphrt_credit: builds(crate::credentials::ModelProvider::Graphrt),
         helpers: abilities.helpers_in_bundle,
         limits: abilities.limits_in_bundle,
         prices: abilities.prices_only,
@@ -1467,14 +1468,60 @@ impl DeployService {
                 }
             }
         }
-        plan::keys_to_copy(
+        let mut keys = plan::keys_to_copy(
             &self.credentials,
             &summary.model_providers,
             &summary.env,
             &Self::plugin_settings(requirements),
             crate::azure_openai::load(&self.db).as_ref(),
             crate::bedrock::load(&self.db).as_ref(),
-        )
+        )?;
+        // Graphrt Credit goes with the team's router token and the member who publishes, when it can go online.
+        let graphrt = crate::credentials::ModelProvider::Graphrt.registry_name();
+        if summary.model_providers.iter().any(|provider| provider == graphrt) {
+            if let Some(credit) = self.graphrt_credit_online(online_support(&self.cli_abilities()))? {
+                keys.extend(plan::credit_keys_to_copy(&credit));
+            }
+        }
+        Ok(keys)
+    }
+
+    /// Graphrt Credit for the online copy when the tools build its provider and this host can give it.
+    fn graphrt_credit_online(&self, online: OnlineSupport) -> AppResult<Option<crate::graphrt_credit::OnlineCredit>> {
+        if !online.graphrt_credit {
+            return Ok(None);
+        }
+        crate::graphrt_credit::online_credit(&self.db, &self.credentials)
+    }
+
+    /// Asks the Graphrt router for the prices of the Graphrt Credit models the online copy of `agent` (and its
+    /// helpers) use, so a spending limit per run counts them online. Nothing to ask when Graphrt Credit cannot go
+    /// online. A router that does not answer leaves them unpriced: the check then says so and blocks the deploy.
+    pub async fn refresh_graphrt_credit_prices(&self, agent: &Agent) -> AppResult<()> {
+        if self.graphrt_credit_online(online_support(&self.cli_abilities()))?.is_none() {
+            return Ok(());
+        }
+        let online = self.online_agent(agent)?;
+        let (helpers, _) = self.helpers_or_problem(&online)?;
+        let mut models: Vec<String> = Vec::new();
+        for flow in std::iter::once(&online).chain(&helpers) {
+            for model in crate::agent_graph::abilities::models_without_price_in(&flow.flow_yaml)? {
+                if let Some(name) = model.strip_prefix("graphrt/") {
+                    if !models.iter().any(|known| known == name) {
+                        models.push(name.to_owned());
+                    }
+                }
+            }
+        }
+        if models.is_empty() {
+            return Ok(());
+        }
+        let router = crate::cost::router::RouterPrices::connect(&self.db, &self.credentials).await?;
+        match crate::cost::router::model_prices(&router, &models).await {
+            Ok(prices) => crate::engine::prices::remember_router_prices(&prices),
+            Err(error) => log::warn!("Graphrt Credit prices for the online copy: {error}"),
+        }
+        Ok(())
     }
 
     /// The checklist for the agent. `whatsapp_cloud_available`: the WhatsApp Business plugin is known.
@@ -1487,19 +1534,20 @@ impl DeployService {
         let (online_copy, fallbacks_left_here) = self.online_agent_and_fallbacks_left(agent)?;
         let summary = crate::flow::summarize_flow(&online_copy.flow_yaml)?;
         let (helpers, helpers_problem) = self.helpers_or_problem(&online_copy)?;
+        // Asked once: an unread answer is asked again later, and one check tells one answer.
+        let cli_abilities = self.cli_abilities();
+        let online = online_support(&cli_abilities);
+        let graphrt_credit_online = self.graphrt_credit_online(online)?.is_some();
         // Helpers run in the same online copy: their models must run there too.
         let mut helper_local_models = Vec::new();
         for helper in &helpers {
             for provider in crate::flow::summarize_flow(&helper.flow_yaml)?.model_providers {
-                if compatibility::is_local_model_provider(&provider) {
+                if compatibility::model_stays_here(&provider, graphrt_credit_online) {
                     helper_local_models.push((helper.name.clone(), provider));
                 }
             }
         }
         let keys = self.keys_for(agent, requirements)?;
-        // Asked once: an unread answer is asked again later, and one check tells one answer.
-        let cli_abilities = self.cli_abilities();
-        let online = online_support(&cli_abilities);
         let mut connected_api_providers = Vec::new();
         if let Ok(choice) = crate::credentials::default_model(&self.credentials, &self.db) {
             // Graphrt Credit stays here: its token cannot go online (see `is_local_model_provider`).
@@ -1581,6 +1629,7 @@ impl DeployService {
                 &online_copy,
             )?,
             fallbacks_left_here: fallbacks_left_here.iter().map(crate::model_fallbacks::Fallback::label).collect(),
+            graphrt_credit_online,
         };
         Ok(compatibility::check_compatibility(&facts))
     }

@@ -80,11 +80,13 @@ impl PriceSource for RouterPrices {
                 .timeout(TIMEOUT)
                 .body(body.to_string())
                 .bearer_auth(token);
+            // A team-bound service token (Graphrt Studio) names the team and the member, as for a model call.
+            let actor = crate::graphrt_credit::current_actor();
             let headers = crate::graphrt_credit::owner_headers(
                 token,
                 self.config.team_id.as_deref(),
                 self.config.user_id.as_deref(),
-                None,
+                Some(&actor),
             );
             for (name, value) in headers {
                 request = request.header(name, value);
@@ -111,9 +113,76 @@ impl PriceSource for RouterPrices {
     }
 }
 
+/// One million tokens: the router's estimate of a million input tokens (and none out), or of a million output
+/// tokens at most, is the price per million of its price book.
+const MILLION: u64 = 1_000_000;
+
+/// The router's prices of Graphrt Credit `models`, as `(model, USD per million input tokens, per million output
+/// tokens)`: the money of its price book, the same the wallet is charged. One `estimate` per model, which holds no
+/// credit and calls no model. The `high` end is the one priced at the given tokens: input tokens given as such are
+/// exact, and output tokens are the most a call may write.
+///
+/// # Errors
+/// What [`PriceSource::post`] says (no sign in, no router); `Model` for a model the router has no price for or an
+/// answer without the money.
+pub async fn model_prices(source: &dyn PriceSource, models: &[String]) -> AppResult<Vec<(String, f64, f64)>> {
+    let mut prices = Vec::with_capacity(models.len());
+    for model in models {
+        let body = serde_json::json!({ "calls": [
+            { "model": model, "input_tokens": MILLION, "max_output_tokens": 0 },
+            { "model": model, "input_tokens": 0, "max_output_tokens": MILLION },
+        ]});
+        let answer = source.post("estimate", &body).await?;
+        let per_million = |index: usize| {
+            answer
+                .pointer(&format!("/calls/{index}/cost/high/usd_micro"))
+                .and_then(Value::as_u64)
+                // Micro dollars of a million tokens are dollars per million.
+                .map(|micro| micro as f64 / 1_000_000.0)
+                .ok_or_else(|| AppError::Model(format!("the Graphrt router gave no price for {model}")))
+        };
+        prices.push((model.clone(), per_million(0)?, per_million(1)?));
+    }
+    Ok(prices)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A router whose price book has one model: 0.30 dollars per million input tokens, 2.50 per million output.
+    struct PriceBook(std::sync::Mutex<Vec<Value>>);
+
+    impl PriceSource for PriceBook {
+        fn post<'a>(&'a self, path: &'a str, body: &'a Value) -> BoxFuture<'a, AppResult<Value>> {
+            Box::pin(async move {
+                assert_eq!(path, "estimate");
+                self.0.lock().unwrap().push(body.clone());
+                if body["calls"][0]["model"] != "gemini-3.5-flash-lite" {
+                    return Err(AppError::Model("the Graphrt router said no (422): model_not_priced".into()));
+                }
+                let cost = |call: &Value| {
+                    let micro = call["input_tokens"].as_u64().unwrap() * 3 / 10
+                        + call["max_output_tokens"].as_u64().unwrap() * 25 / 10;
+                    serde_json::json!({ "cost": { "low": { "usd_micro": 0 }, "expected": { "usd_micro": micro / 2 }, "high": { "usd_micro": micro } } })
+                };
+                let calls: Vec<Value> = body["calls"].as_array().unwrap().iter().map(cost).collect();
+                Ok(serde_json::json!({ "calls": calls }))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_prices_per_million_come_from_the_routers_estimate_and_an_unpriced_model_is_an_error() {
+        let book = PriceBook(std::sync::Mutex::new(Vec::new()));
+        let prices = model_prices(&book, &["gemini-3.5-flash-lite".to_owned()]).await.unwrap();
+        assert_eq!(prices, [("gemini-3.5-flash-lite".to_owned(), 0.30, 2.50)]);
+        let asked = book.0.lock().unwrap().clone();
+        assert_eq!(asked[0]["calls"][0]["input_tokens"], MILLION);
+        assert_eq!(asked[0]["calls"][1]["max_output_tokens"], MILLION);
+        let error = model_prices(&book, &["unknown-model".to_owned()]).await.unwrap_err();
+        assert!(error.to_string().contains("model_not_priced"), "{error}");
+    }
 
     fn prices(token: Option<&str>) -> RouterPrices {
         RouterPrices {
