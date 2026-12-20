@@ -194,7 +194,33 @@ pub async fn revise_agent(
         Ok(None) => {}
         Err(error) => log::warn!("could not check agent {agent_id} after the change: {error}"),
     }
+    // The runs it already made, played again from their recordings with the changed agent (no model call).
+    if revision.agent.flow_yaml != flow_before {
+        tell_recorded_runs(&state, &revision.agent, &instruction).await;
+    }
     Ok(revision)
+}
+
+/// Plays the agent's last good recorded runs again with its changed document and says in the chat how they went. A
+/// failure to check is logged: the change itself is saved.
+async fn tell_recorded_runs(state: &AppState, agent: &crate::storage::models::Agent, instruction: &str) {
+    use agent_builder::brief_check::recorded_runs;
+    let checks = match recorded_runs::check_recorded_runs(&state.runs, &state.db, agent).await {
+        Ok(checks) => checks,
+        Err(error) => {
+            log::warn!("could not play the recorded runs of agent {} again: {error}", agent.id);
+            return;
+        }
+    };
+    let Some(note) = recorded_runs::chat_note_for_change(&checks, instruction, &agent.description) else { return };
+    let message = crate::storage::models::NewBuilderMessage::builder_reply(
+        &note,
+        None,
+        (Some(agent.current_version), agent.current_version),
+    );
+    if let Err(error) = state.db.add_builder_messages(&agent.id, &[message]) {
+        log::warn!("could not say in the chat how the recorded runs of agent {} went: {error}", agent.id);
+    }
 }
 
 /// Checks files as they are attached to a builder chat message, so a refusal shows at once: one

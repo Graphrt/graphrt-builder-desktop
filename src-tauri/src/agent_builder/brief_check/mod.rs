@@ -25,6 +25,7 @@ mod item374_tests;
 pub(crate) mod judge;
 pub(crate) mod money_scale;
 pub(crate) mod program;
+pub(crate) mod recorded_runs;
 pub(crate) mod rounds;
 pub(crate) mod run;
 pub(crate) mod scope;

@@ -4,8 +4,50 @@ use graphrt_heal::{Failure, Role};
 use serde_json::Value;
 
 use crate::error::{AppError, AppResult};
-use crate::storage::models::{Run, RunStatus};
+use crate::recordings::RecordingStore;
+use crate::storage::models::{Run, RunFilter, RunStatus};
 use crate::storage::Database;
+
+/// Runs looked at for good recordings, newest first.
+const RECORDED_RUNS_SEARCHED: i64 = 40;
+
+/// Up to `max` runs of `agent_id` that succeeded and have a recording of their own (not a replay), newest first, as
+/// cases of `role`; `except` (a failed run being mended) is left out.
+///
+/// # Errors
+/// Storage errors.
+pub fn recorded_good_cases(
+    db: &Database,
+    store: &RecordingStore,
+    agent_id: &str,
+    except: Option<&str>,
+    role: Role,
+    max: usize,
+) -> AppResult<Vec<Case>> {
+    let runs = db.list_runs(&RunFilter {
+        agent_id: Some(agent_id.to_owned()),
+        status: None,
+        limit: Some(RECORDED_RUNS_SEARCHED),
+    })?;
+    let agent = db.get_agent(agent_id)?;
+    let mut cases = Vec::new();
+    for run in runs {
+        let usable = run.status == RunStatus::Succeeded
+            && Some(run.id.as_str()) != except
+            && store.has(&run.id)
+            && store.replay_of(&run.id).is_none();
+        if usable {
+            let inputs = db.get_run_inputs(&run.id)?.unwrap_or_else(|| serde_json::json!({}));
+            let flow_yaml = crate::engine::flow_for_version(db, &agent, run.agent_version)?;
+            let files_chosen = crate::engine::files_were_chosen(db, &run.id, &flow_yaml)?;
+            cases.push(Case { run_id: run.id, inputs, files_chosen, role });
+        }
+        if cases.len() >= max {
+            break;
+        }
+    }
+    Ok(cases)
+}
 
 /// A recorded run to replay with the edited agent.
 #[derive(Debug, Clone)]
