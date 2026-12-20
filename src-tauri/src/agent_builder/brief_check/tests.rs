@@ -1080,6 +1080,7 @@ fn a_model_step_the_cheap_model_could_not_answer_is_told_apart_from_a_failed_wor
         tokens: Vec::new(),
         files: Vec::new(),
         partial: Vec::new(),
+        denied_calls: Vec::new(),
     };
     let patterns = &config::config().cheap_model_failures;
     let note = run::cheap_model_failure(
@@ -1695,4 +1696,46 @@ fn a_run_that_ended_well_with_items_that_failed_does_not_pass_the_run_item_and_t
     assert!(other.as_ref().is_none_or(|verdict| verdict.pass), "{other:?}");
     // The same run ended without items that failed passes the run item as before (it made nothing here: the other rule).
     assert!(program::check(&item("run", Check::RunOk), &RunEnd::Succeeded, &evidence, &known, config).is_some());
+}
+
+/// Phase 4 of the agent harness audit: an agent step is checked by what it makes, and one that the check run stopped at
+/// its limit (forced to answer) did not finish its work.
+#[test]
+fn an_agent_step_stopped_at_its_limit_is_not_a_run_without_an_error() {
+    use crate::agent_builder::test_run::{rewrite, runner};
+    let flow = r#"
+version: "1"
+name: triage
+graph:
+  nodes:
+    - { id: start, type: start, variables: [ { variable: request, type: paragraph, required: true } ] }
+    - id: triage
+      type: agent
+      model: { provider: openai, name: gpt-4o-mini }
+      query: "{{#start.request#}}"
+      tools: [files/*]
+    - { id: end, type: end, outputs: [ { variable: answer, value_selector: [triage, text] } ] }
+  edges:
+    - { source: start, target: triage }
+    - { source: triage, target: end }
+"#;
+    let plan = rewrite::plan(flow, rewrite::Mode::Real, &crate::flow::TrustedHosts::none(), None).unwrap();
+    let ended_with = |reason: &str| runner::Execution {
+        ended: runner::Ended::Succeeded,
+        succeeded: vec!["triage".into(), "end".into()],
+        outputs: [("triage".to_owned(), serde_json::json!({ "text": "done", "stopped_reason": reason }))]
+            .into_iter()
+            .collect(),
+        model_calls: 1,
+        missing_plugins: Vec::new(),
+        tokens: Vec::new(),
+        files: Vec::new(),
+        partial: Vec::new(),
+        denied_calls: Vec::new(),
+    };
+    for reason in ["max_iterations", "max_tool_calls", "budget"] {
+        let said = run::agent_steps_at_their_limit(&plan, &ended_with(reason)).expect(reason);
+        assert!(said.contains("`triage`") && said.contains(reason), "{said}");
+    }
+    assert_eq!(run::agent_steps_at_their_limit(&plan, &ended_with("completed")), None);
 }
