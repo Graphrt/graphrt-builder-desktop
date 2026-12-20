@@ -56,12 +56,16 @@ pub fn runtime() -> tokio::runtime::Handle {
 }
 
 /// Runs `future` in the background on the host runtime (also from threads outside it).
+///
+/// The task keeps the Graphrt Credit member of the request that started it
+/// ([`crate::graphrt_credit::carry_actor`]): in Graphrt Studio a run started by Test goes on in
+/// its own task, and its model steps must still name the member who pressed the button.
 pub fn spawn<F>(future: F) -> tokio::task::JoinHandle<F::Output>
 where
     F: std::future::Future + Send + 'static,
     F::Output: Send + 'static,
 {
-    runtime().spawn(future)
+    runtime().spawn(crate::graphrt_credit::carry_actor(future))
 }
 
 /// Runs blocking `work` on the host runtime's blocking pool.
