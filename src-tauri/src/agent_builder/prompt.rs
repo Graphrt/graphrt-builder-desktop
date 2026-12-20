@@ -67,6 +67,7 @@ const DOMAIN_GUIDES: &[&str] = &[
     include_str!("guides/asking.md"),       // values the job gives, secrets vs settings, asking instead of guessing
     include_str!("guides/chatbot.md"),      // chatbot conversations
     include_str!("guides/agents_as_tools.md"), // other agents as tool steps and team members
+    include_str!("guides/agent_step.md"),   // when to use an `agent` step, its safe limits, approvals and personal data
     include_str!("guides/knowledge.md"),    // knowledge-retrieval over the user's knowledge bases
     include_str!("guides/trusted_lookups.md"), // read-only lookups on trusted hosts, "Trust <host>" proposals
     include_str!("guides/plugin_triggers.md"), // agents started by plugin events (start inputs = event fields)

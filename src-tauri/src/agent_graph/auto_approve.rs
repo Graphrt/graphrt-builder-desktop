@@ -28,12 +28,15 @@ const ALL_TOOLS: &str = "*";
 /// "Ask me before continuing".
 const HUMAN_INPUT_KIND: &str = "human-input";
 
-/// `flow_yaml` with the published choices applied (unchanged when none apply).
+/// `flow_yaml` with the published choices applied (unchanged when none apply), after the changing plugin tools ask
+/// first ([`super::change_approvals`]).
 ///
 /// # Errors
 /// `Workflow` / `InvalidInput` when a document that needs a change cannot be read or written.
 pub fn with_auto_approved(flow_yaml: &str) -> AppResult<String> {
-    asked_once(&with_auto_approved_from(flow_yaml, &crate::plugins::tool_approvals::current())?)
+    // First the plugin tools that change something without sending are asked about (unless the owner lets them run).
+    let flow_yaml = super::change_approvals::with_change_approvals(flow_yaml)?;
+    asked_once(&with_auto_approved_from(&flow_yaml, &crate::plugins::tool_approvals::current())?)
 }
 
 /// `flow_yaml` with `*` in the `auto_approve` of every `agent` step with tools that only an
@@ -209,7 +212,7 @@ pub fn can_stop_for_a_person(flow_yaml: &str) -> bool {
 }
 
 /// The entries of a list field (`auto_approve`, `require_approval`); a single string is one.
-fn entries_of(config: &Map<String, Json>, key: &str) -> Vec<String> {
+pub(super) fn entries_of(config: &Map<String, Json>, key: &str) -> Vec<String> {
     match config.get(key) {
         Some(Json::Array(items)) => {
             items.iter().filter_map(Json::as_str).map(|entry| entry.trim().to_owned()).collect()
