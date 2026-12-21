@@ -146,6 +146,62 @@ pub async fn model_prices(source: &dyn PriceSource, models: &[String]) -> AppRes
     Ok(prices)
 }
 
+/// The Graphrt Credit models (`graphrt/<model>`) the workflows `flows` use and `engine::prices` has no price for yet:
+/// the model names without the `graphrt/` prefix.
+///
+/// # Errors
+/// `Workflow` when a document cannot be read.
+pub fn unpriced_router_models(flows: &[String]) -> AppResult<Vec<String>> {
+    let mut models: Vec<String> = Vec::new();
+    for flow in flows {
+        for model in crate::agent_graph::abilities::models_without_price_in(flow)? {
+            if let Some(name) = model.strip_prefix(&format!("{}/", crate::engine::prices::ROUTER_PROVIDER)) {
+                if !models.iter().any(|known| known == name) {
+                    models.push(name.to_owned());
+                }
+            }
+        }
+    }
+    Ok(models)
+}
+
+/// Asks `source` for the price of every Graphrt Credit model of `flows` that has none yet and keeps the answers
+/// (`engine::prices`), so a spending limit per run counts them. Nothing is asked when every model is priced.
+///
+/// # Errors
+/// `Workflow` when a document cannot be read; what [`model_prices`] says when the router cannot price a model
+/// (nothing is kept then: the run or the check says the model is unpriced).
+pub async fn remember_router_prices_of(source: &dyn PriceSource, flows: &[String]) -> AppResult<()> {
+    let models = unpriced_router_models(flows)?;
+    if models.is_empty() {
+        return Ok(());
+    }
+    let prices = model_prices(source, &models).await?;
+    crate::engine::prices::remember_router_prices(&prices);
+    Ok(())
+}
+
+/// [`remember_router_prices_of`] with the router named in settings and the stored Graphrt sign in. Nothing is
+/// connected when every model of `flows` is priced. A router that cannot price a model is only logged: the model
+/// stays unpriced, and the run or the check says so.
+///
+/// # Errors
+/// `Workflow` when a document cannot be read; as [`RouterPrices::connect`] (no sign in, no usable router address).
+pub async fn remember_router_prices_for(
+    db: &Database,
+    credentials: &CredentialStore,
+    flows: &[String],
+) -> AppResult<()> {
+    if unpriced_router_models(flows)?.is_empty() {
+        return Ok(());
+    }
+    let router = RouterPrices::connect(db, credentials).await?;
+    if let Err(error) = remember_router_prices_of(&router, flows).await {
+        log::warn!("Graphrt Credit prices: {error}");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,6 +238,48 @@ mod tests {
         assert_eq!(asked[0]["calls"][1]["max_output_tokens"], MILLION);
         let error = model_prices(&book, &["unknown-model".to_owned()]).await.unwrap_err();
         assert!(error.to_string().contains("model_not_priced"), "{error}");
+    }
+
+    const CREDIT_AGENT: &str = "version: \"1\"\nname: faq\ngraph:\n  nodes:\n    - { id: start, type: start }\n    - id: write\n      type: llm\n      model: { provider: graphrt, name: gemini-3.5-flash-lite }\n      prompt_template: [{ role: user, text: hi }]\n    - id: other\n      type: llm\n      model: { provider: openai, name: some-unlisted-model }\n      prompt_template: [{ role: user, text: hi }]\n    - { id: end, type: end }\n  edges:\n    - { source: start, target: write }\n    - { source: write, target: other }\n    - { source: other, target: end }\n";
+
+    #[test]
+    fn only_graphrt_credit_models_without_a_price_are_asked_for() {
+        // Another name than the router test below: the kept prices are shared by the tests of a process.
+        let agent = CREDIT_AGENT.replace("gemini-3.5-flash-lite", "listing-only-model");
+        let flows = [agent.clone(), agent];
+        assert_eq!(unpriced_router_models(&flows).unwrap(), ["listing-only-model"]);
+    }
+
+    /// The failure of a Test run on Graphrt Studio: the router's price was only known after a deploy asked for it,
+    /// so a run with a cost budget stopped with `price_missing` before any model call.
+    #[tokio::test]
+    async fn a_run_asks_the_router_for_the_price_of_a_graphrt_credit_model_it_does_not_know() {
+        let flows = [CREDIT_AGENT.to_owned()];
+        let book = PriceBook(std::sync::Mutex::new(Vec::new()));
+        let mut registry = graphrt_llm::ModelRegistry::new();
+        crate::engine::prices::add_list_prices(&mut registry);
+        assert!(registry.price("graphrt", "gemini-3.5-flash-lite").is_none(), "unpriced before the router is asked");
+
+        remember_router_prices_of(&book, &flows).await.unwrap();
+
+        let mut registry = graphrt_llm::ModelRegistry::new();
+        crate::engine::prices::add_list_prices(&mut registry);
+        let price = registry.price("graphrt", "gemini-3.5-flash-lite").expect("priced from the router's answer");
+        let usage = graphrt_core::Usage { prompt_tokens: 1_000_000, total_tokens: 1_000_000, ..Default::default() };
+        assert_eq!(price.cost_micros(&usage), 300_000, "0.30 dollars per million input tokens");
+        // One estimate per model and no model call: the router is not asked again for a priced model.
+        let asked = book.0.lock().unwrap().len();
+        remember_router_prices_of(&book, &flows).await.unwrap();
+        assert_eq!(book.0.lock().unwrap().len(), asked);
+    }
+
+    #[tokio::test]
+    async fn a_router_that_cannot_price_the_model_keeps_it_unpriced_and_says_why() {
+        let flows = [CREDIT_AGENT.replace("gemini-3.5-flash-lite", "model-the-router-lacks")];
+        let book = PriceBook(std::sync::Mutex::new(Vec::new()));
+        let error = remember_router_prices_of(&book, &flows).await.unwrap_err();
+        assert!(error.to_string().contains("model_not_priced"), "{error}");
+        assert!(!crate::engine::prices::has_list_price("graphrt", "model-the-router-lacks"));
     }
 
     fn prices(token: Option<&str>) -> RouterPrices {
