@@ -605,6 +605,7 @@ impl RunManager {
             _ => None,
         };
         let plan = replay_plan.as_ref().or(record_plan.as_ref());
+        self.remember_router_prices(&flow_to_run).await;
         let engine =
             self.engine_for(&agent, &flow_to_run, &trusted_hosts, tools, project.as_ref(), &folders.plugin_env, plan)?;
         let mut run_input = RunInput::new();
@@ -659,6 +660,36 @@ impl RunManager {
         let pause_context = PauseContext::new(&agent_flow, &trusted_hosts, HashMap::new());
         self.spawn_driver(&run, engine.run(run_input), pause_context)?;
         Ok(run)
+    }
+
+    /// Gives the Graphrt Credit models of `flow_yaml` and of its helper agents their price from the router
+    /// (`/estimate`, the way a deploy does), so a spending limit per run counts them: without a price graphrt
+    /// stops the step with `price_missing`. The prices are kept for the process, so the router is asked once per
+    /// model. A router that cannot be asked leaves the model unpriced, and the run says so.
+    async fn remember_router_prices(&self, flow_yaml: &str) {
+        let flows = self.flows_with_helpers(flow_yaml);
+        if let Err(error) = crate::cost::router::remember_router_prices_for(&self.db, &self.credentials, &flows).await {
+            log::warn!("Graphrt Credit prices for a run: {error}");
+        }
+    }
+
+    /// `flow_yaml` and the workflows of the helper agents it lists, and they list in turn (at most
+    /// [`helpers::MAX_LINKED_AGENTS`]). A helper that cannot be read is left out: linking it reports why.
+    fn flows_with_helpers(&self, flow_yaml: &str) -> Vec<String> {
+        let mut flows = vec![flow_yaml.to_owned()];
+        let mut seen: Vec<String> = Vec::new();
+        let mut queue: Vec<String> = crate::agent_graph::abilities::listed_helpers(flow_yaml).unwrap_or_default();
+        while let Some(helper_id) = queue.pop() {
+            if seen.contains(&helper_id) || seen.len() >= helpers::MAX_LINKED_AGENTS {
+                continue;
+            }
+            seen.push(helper_id.clone());
+            if let Ok(helper) = self.db.get_agent(&helper_id) {
+                queue.extend(crate::agent_graph::abilities::listed_helpers(&helper.flow_yaml).unwrap_or_default());
+                flows.push(helper.flow_yaml);
+            }
+        }
+        flows
     }
 
     /// The recording a resumed run goes on with: a replay is served from its source again, a
@@ -717,6 +748,8 @@ impl RunManager {
         };
         // The rest of a recorded run goes into its recording; a replay goes on from its source.
         let resume_plan = self.plan_for_resume(run_id, &flow_yaml)?;
+        // After a restart the prices of Graphrt Credit models are gone: asked again.
+        self.remember_router_prices(&flow_to_run).await;
         let engine = self.engine_for(
             &agent,
             &flow_to_run,

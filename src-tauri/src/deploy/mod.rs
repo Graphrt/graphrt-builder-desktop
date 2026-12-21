@@ -1503,25 +1503,9 @@ impl DeployService {
         }
         let online = self.online_agent(agent)?;
         let (helpers, _) = self.helpers_or_problem(&online)?;
-        let mut models: Vec<String> = Vec::new();
-        for flow in std::iter::once(&online).chain(&helpers) {
-            for model in crate::agent_graph::abilities::models_without_price_in(&flow.flow_yaml)? {
-                if let Some(name) = model.strip_prefix("graphrt/") {
-                    if !models.iter().any(|known| known == name) {
-                        models.push(name.to_owned());
-                    }
-                }
-            }
-        }
-        if models.is_empty() {
-            return Ok(());
-        }
-        let router = crate::cost::router::RouterPrices::connect(&self.db, &self.credentials).await?;
-        match crate::cost::router::model_prices(&router, &models).await {
-            Ok(prices) => crate::engine::prices::remember_router_prices(&prices),
-            Err(error) => log::warn!("Graphrt Credit prices for the online copy: {error}"),
-        }
-        Ok(())
+        let flows: Vec<String> =
+            std::iter::once(online.flow_yaml).chain(helpers.into_iter().map(|helper| helper.flow_yaml)).collect();
+        crate::cost::router::remember_router_prices_for(&self.db, &self.credentials, &flows).await
     }
 
     /// The checklist for the agent. `whatsapp_cloud_available`: the WhatsApp Business plugin is known.
