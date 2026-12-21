@@ -15,6 +15,7 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ### Fixed
 
+- **Graphrt Studio: a Test run (or any run) with a money limit on Graphrt Credit no longer stops with `price_missing` before the model is called.** The price of a Graphrt Credit model was only asked from the router when an agent was checked for putting it online, so a run on a freshly started Studio had none. A run (and a resumed run) now asks the router's `/estimate` for the models of the agent and its helpers that have no price yet, once per model per process.
 - **Graphrt Studio: a Test run on the team's Graphrt Credit no longer stops at every model step with `actor_required`.** The member who pressed Test, Run now or answered an approval, or who tested a chain, is now named in each model request the run makes in the background, as the router asks. The desktop app works as before.
 
 ## [0.4.12] - 2026-12-18
