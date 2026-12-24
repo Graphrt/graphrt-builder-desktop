@@ -1,0 +1,28 @@
+{
+  "name": "document-templates",
+  "version": "0.0.1",
+  "description": "Stands in for the catalog's document-templates in tests: renders a template's text into a file of the output folder",
+  "protocol_version": 1,
+  "runtime": "process",
+  "command": "python3",
+  "args": ["-u", "plugin.py"],
+  "permissions": {
+    "network": false,
+    "secrets": false,
+    "env": ["DOCUMENT_TEMPLATES_OUTPUT_DIR", "DOCUMENT_TEMPLATES_INPUT_DIRS", "DOCUMENT_TEMPLATES_MAX_PAGES"]
+  },
+  "nodes": [
+    {
+      "kind": "document-templates.render_pdf",
+      "title": "Create a PDF from a template",
+      "description": "Writes the template's text, upper-cased, to a file of the output folder.",
+      "category": "integration",
+      "config_schema": {
+        "type": "object",
+        "properties": { "template": { "type": "string" }, "output_name": { "type": "string" } },
+        "required": ["template"]
+      },
+      "outputs": [{ "name": "data", "type": "object" }]
+    }
+  ]
+}

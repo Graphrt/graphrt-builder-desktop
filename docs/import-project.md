@@ -88,6 +88,14 @@ and the agent reads that copy before every run. Only people who may build (opera
   `plugin_env` is dropped (listed with the settings the app does not apply); `plugins:` and
   `workflows:` of graphrt.yaml must name folders inside the project. Workflow files and prompt files
   already had to stay inside the project folder. The project's steps run like those of any agent.
+- **Plugins that work on files get the project folder.** A step of a plugin that reads files only
+  from folders its settings list (`duckdb`, `pptx-template`, `excel-csv`, `local-files`, and others
+  such as `document-templates` or `whatsapp-web`), in the main workflow or a workflow it runs, gets
+  the project folder for reading and its `reports/` folder for saving, as an agent made in the app
+  gets its own folder. A folder the team saved in the plugin's settings wins, but saved settings reach
+  only a plugin the team trusts (as for every agent). Only a copy the app unpacked (a
+  zip or a GitHub link) is used this way, so the folders never reach outside the project; a folder
+  a person pointed at in the Desktop app gets none (its `plugin_env` and the plugin's settings apply).
 - **The server rewrites the paths** the page sends: the zip must be in the person's own upload
   folder, and the folder handed back to Check, Import and Discard must be inside `<data>/projects`.
 - **Cleanup**: a copy that never became an agent is given back when the page is left, and copies
