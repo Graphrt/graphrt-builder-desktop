@@ -173,6 +173,12 @@ describe('Sidebar', () => {
     expect(names).toEqual(['Newest', 'Middle', 'Oldest'])
     expect(screen.getByRole('link', { name: /Newest, Active/ })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Middle, Draft/ })).toBeInTheDocument()
+    // Running is a filled dot, ready but not running a hollow ring: not told apart by colour alone.
+    const dotOf = (name: string) => screen.getByRole('link', { name: new RegExp(name) }).querySelector('[data-tone]')
+    expect(dotOf('Newest')).toHaveAttribute('data-tone', 'ok')
+    expect(dotOf('Newest')).toHaveClass('bg-ok')
+    expect(dotOf('Middle')).toHaveAttribute('data-tone', 'brand')
+    expect(dotOf('Middle')).toHaveClass('bg-transparent', 'border-teal')
     expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
   })
 
@@ -188,7 +194,7 @@ describe('Sidebar', () => {
     const copy = screen.getByRole('link', { name: /blog-writer-v8-old/ })
     expect(copy).toHaveTextContent('v8-old')
     expect(copy).toHaveAttribute('title', 'blog-writer-v8-old')
-    expect(screen.getByRole('link', { name: /^blog-writer,/ })).toHaveTextContent('Without suffix')
+    expect(screen.getByRole('link', { name: /^blog-writer,/ })).toHaveTextContent('Main')
     // Agents that only start alike stay apart.
     expect(screen.getByText('Support bot')).toBeInTheDocument()
   })

@@ -1,7 +1,7 @@
 import { useId, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { Agent } from '@/api/types'
-import { Icon, Skeleton, StatusDot, VisuallyHidden, joinClassNames } from '@/components/ui'
+import { Icon, Skeleton, VisuallyHidden, joinClassNames, type StatusDotTone } from '@/components/ui'
 import { useAgents } from '@/hooks/useAgents'
 import { dateLocaleTag } from '@/i18n/format'
 import { useT } from '@/i18n'
@@ -62,12 +62,26 @@ function ChangedAge({ isoTime }: { isoTime: string }) {
   )
 }
 
+/**
+ * Agent dots differ by shape as well as colour, as two greens are hard to tell apart (dark theme
+ * most of all), by the meaning of {@link getStatusDotTone}: running (`ok`) a filled dot, ready but
+ * not running (`brand`, draft or tested) a hollow ring, off (`paused`) grey, a problem (`danger`) red.
+ */
+const agentDotClassNames: Record<StatusDotTone, string> = {
+  ok: 'bg-ok',
+  brand: 'border-[1.5px] border-solid border-teal bg-transparent',
+  paused: 'bg-faint',
+  amber: 'bg-amber',
+  danger: 'bg-danger',
+}
+
 /** The status dot with its word next to it for screen readers and in its tooltip. */
 function AgentStatusDot({ agent }: { agent: Agent }) {
   const label = useT().shell.nav.agentStatus[agent.status]
+  const tone = getStatusDotTone(agent.status)
   return (
     <span title={label} className="flex shrink-0 items-center">
-      <StatusDot tone={getStatusDotTone(agent.status)} />
+      <span aria-hidden="true" data-tone={tone} className={joinClassNames('box-border inline-block size-2 shrink-0 rounded-full', agentDotClassNames[tone])} />
     </span>
   )
 }
@@ -143,7 +157,7 @@ function AgentGroup({ label, members, activeAgentId, isOpen, onToggle }: AgentGr
                 agent={member.agent}
                 isActive={member.agent.id === activeAgentId}
                 compact
-                shownName={<span className="min-w-0 flex-1 truncate" aria-hidden="true">{member.part ?? t.withoutSuffix}</span>}
+                shownName={<span className="min-w-0 flex-1 truncate" aria-hidden="true">{member.part ?? t.mainCopy}</span>}
               />
             </li>
           ))}
