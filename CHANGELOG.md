@@ -9,14 +9,36 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+## [0.4.13] - 2026-12-25
+
+The app and Put it online run graphrt 2.1.1 (was 1.1.0). It fixes a security problem in the JavaScript engine of code steps, so everybody should update. Agents you already put online keep the old graphrt until you publish them again.
+
+### Security
+
+- **JavaScript code steps run on a fixed engine.** The JavaScript engine in graphrt before 2.1.1 had memory bugs that a code step could reach with ordinary JavaScript, and that could let it break out of its sandbox (RUSTSEC-2026-0709). The app now runs code steps with graphrt 2.1.1. **An agent that is already online still runs the old engine: open it and publish it again** (Put it online downloads the graphrt 2.1.1 tools for that).
+
 ### Added
 
-- **Graphrt Studio: an agent that writes with Graphrt Credit can be published as an API** (once the graphrt tools build the `graphrt` provider, graphrt#442). The online copy gets the team's router token as a secret and the router, the team and the member who publishes as settings; the router records that member for every call and charges the team's wallet. The spending limit per run counts Graphrt Credit models with the router's own prices, and the check blocks the publish while a price is missing. The desktop app keeps Graphrt Credit on this computer, as before.
+- **An agent step asks before a tool changes data.** Until now an agent step only stopped for a person before a tool that sends something (an email, a message) or pays. Now a tool that changes a record, a file or a setting waits for your yes as well: plugin tools that say they write, and the tools of an MCP server that are not read-only (by the server's approval policy, for each call). This holds for test runs, saved agents, scheduled runs, and copies you put online again. A tool you allowed yourself, a step that decides on its own, or an approval step before it keeps working as before (#565, #566, #569).
+- **Limits for each agent step.** The builder gives every agent step it makes a safe set of limits: at most 8 rounds, 4 tool calls per round, 24 tool calls in total and 200,000 tokens. When a limit is reached the step gives one last answer without tools and ends; it does not fail. The step's card shows the limits, with a note when you set them above the safe ones (#565, #571).
+- **Personal data guard on agent steps.** An agent step that works with customer data, or the agent of a chatbot, warns when the model sees personal data; other agent steps block it (#565).
+- **Agent step card.** Clicking an agent step in the builder opens one card that says in plain words which tools it may use, its limits, what it asks you first and how it treats personal data. A run shows which tools the step used, in order, which did not work, why it stopped, and a note when the model saw personal data (#568).
+- **Tests understand agent steps.** A test run says no to a tool that would ask first (so nothing is sent or changed), goes on, and shows the call as something the agent would have done, instead of stopping paused. The full trial and the check against your request count a step that stopped at its limit as not finished (#567).
+- **A change in the chat is checked against earlier runs.** After you change the steps in the chat, the last two good runs of the agent that were kept as recordings are played again with the new steps, without calling a model or a tool. The chat says which step now fails, how many runs still finish, and which could not be followed to the end (#572).
+- **Graphrt Studio: an agent that writes with Graphrt Credit can be published as an API**, paid from the team's wallet, with the money limit per run counted in Graphrt Credit prices. The check blocks the publish while the router has no price for a model. The desktop app keeps Graphrt Credit on this computer, as before (#573).
+
+### Changed
+
+- **A tidier sidebar** (desktop app and Graphrt Studio) (#584). The top (New agent, the bell, the main menu) and the bottom (runner status, Settings, the team) always stay in view; only the list of agents scrolls, so a long list no longer pushes New agent or Settings away. Agents are listed newest change first, with a short age (12m, 5h, 3d). Copies of one agent that you kept under names like `-old`, `-v9-old`, `copy` or a date are folded into one row with a count once there are 3 of them; open it to see each copy, the original is called "Main". From 9 agents on there is a search box (Escape clears it). Long names are shortened in the middle so the start and the end both show, and past 30 agents a link leads to Home, which lists them all. Status dots differ by shape as well as colour: a filled dot is running, a ring is ready but not running. The bell shows a red dot instead of a number. "No model connected" gets a line of its own with Add one. In Graphrt Studio, switching team and signing out are one menu on the team row.
+- **graphrt 2.1.1 in the app and in Put it online** (was 1.1.0) (#571, #574, #582).
+- **Web request steps name their errors more precisely.** A request that connects but gets no answer now fails as `timeout_no_response`, with a message that says the site may be blocking the server, instead of a long technical error. Other network failures are `dns`, `connection_refused`, `connect_timeout` (these three were `connection`) and `timeout` (the answer stopped arriving). Each message ends with the original technical error. **An agent with an "on error" branch that checks for `connection`, or for the text of such an error, must be changed to the new names.**
+- **JavaScript code steps: engine errors can no longer be caught.** When a code step runs out of memory, makes a string too long (for example by doubling it again and again), or throws an `InternalError`, its own `try`/`catch` no longer gets the error: the step fails (as "out of memory", or with the error message without the `InternalError:` in front). A code step that relied on catching these must be changed. A too long `"x".repeat(...)` now says "string too long" (was "invalid string length"); it can still be caught.
+- **JavaScript code steps: the time limit is strict.** A code step that hits its time limit fails with a time-out, also when its code caught the stop inside a promise and tried to return something afterwards.
 
 ### Fixed
 
-- **Graphrt Studio: a Test run (or any run) with a money limit on Graphrt Credit no longer stops with `price_missing` before the model is called.** The price of a Graphrt Credit model was only asked from the router when an agent was checked for putting it online, so a run on a freshly started Studio had none. A run (and a resumed run) now asks the router's `/estimate` for the models of the agent and its helpers that have no price yet, once per model per process.
-- **Graphrt Studio: a Test run on the team's Graphrt Credit no longer stops at every model step with `actor_required`.** The member who pressed Test, Run now or answered an approval, or who tested a chain, is now named in each model request the run makes in the background, as the router asks. The desktop app works as before.
+- **Graphrt Studio: a Test run with a money limit on Graphrt Credit no longer stops with `price_missing`** before the model is called: a run asks the router for prices it does not have yet (#575).
+- **Graphrt Studio: a Test run on the team's Graphrt Credit no longer stops at every model step with `actor_required`**: the member who pressed Test, Run now or answered an approval is named in the model requests the run makes in the background (#570).
 
 ## [0.4.12] - 2026-12-18
 
@@ -747,7 +769,22 @@ The first release of Graphrt Desktop, for Apple silicon Macs, signed with Develo
 - **Local crash reports, no telemetry**: scrubbed reports stay on this computer until you choose to share one. (#35)
 - **Windows and Linux support in the app** (wording, keychain, tray, keeping the computer awake). This release ships for Apple silicon Macs only; Linux builds start with 0.1.5. (#32)
 
-[Unreleased]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.13...HEAD
+[0.4.13]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.12...v0.4.13
+[0.4.12]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.11...v0.4.12
+[0.4.11]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.10...v0.4.11
+[0.4.10]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.9...v0.4.10
+[0.4.9]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.8...v0.4.9
+[0.4.8]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.7...v0.4.8
+[0.4.7]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.6...v0.4.7
+[0.4.6]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.5...v0.4.6
+[0.4.5]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.4...v0.4.5
+[0.4.4]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.3...v0.4.4
+[0.4.3]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.2...v0.4.3
+[0.4.2]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.1...v0.4.2
+[0.4.1]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.4...v0.4.0
+[0.3.4]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.3.0...v0.3.1
