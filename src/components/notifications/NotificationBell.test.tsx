@@ -25,7 +25,19 @@ describe('NotificationBell', () => {
 
   it('shows how many notifications are unread', async () => {
     renderBell()
-    expect(await screen.findByRole('button', { name: 'Notifications, 2 unread' })).toBeInTheDocument()
+    const bell = await screen.findByRole('button', { name: 'Notifications, 2 unread' })
+    expect(bell).toHaveAttribute('title', 'Notifications, 2 unread')
+    // A dot, not a number that would cover the bell; the number is in the label and the panel.
+    expect(screen.getByTestId('unread-dot')).toBeEmptyDOMElement()
+    fireEvent.click(bell)
+    expect(await screen.findByRole('dialog', { name: 'Notifications' })).toHaveTextContent('2 unread')
+  })
+
+  it('shows no dot when everything is read', async () => {
+    await sampleNotificationsBackend.markAllNotificationsRead()
+    renderBell()
+    await screen.findByRole('button', { name: 'Notifications' })
+    expect(screen.queryByTestId('unread-dot')).not.toBeInTheDocument()
   })
 
   it('lists them newest first with the unread ones marked', async () => {

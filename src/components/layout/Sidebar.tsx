@@ -1,20 +1,18 @@
 import { Link, useLocation } from 'react-router-dom'
 import { NotificationBell } from '@/components/notifications/NotificationBell'
-import { Icon, LogoLockup, Skeleton, StatusDot, VisuallyHidden, joinClassNames, type IconName } from '@/components/ui'
+import { Icon, LogoLockup, StatusDot, VisuallyHidden, joinClassNames, type IconName } from '@/components/ui'
 import { hasRealBackend } from '@/api/client'
 import { hostCan } from '@/host'
-import type { Agent } from '@/api/types'
-import { useAgents } from '@/hooks/useAgents'
 import { useConversationCounts } from '@/hooks/useConversations'
 import { useWaitingRuns } from '@/hooks/useWaitingApprovals'
 import { usePluginUpdateData } from '@/hooks/usePluginUpdates'
 import { useRunnerStatus, type RunnerStatusFacts } from '@/hooks/useRunnerStatus'
-import { getKindLabel, getProviderName, getStatusDotTone } from '@/lib/agentDisplay'
+import { getProviderName } from '@/lib/agentDisplay'
 import { isCapabilityKey } from '@/lib/capabilities'
-import { adminTabPath, agentOpenPath, agentPath, capabilitiesPath, connectionsTabPath, routePaths } from '@/routes'
+import { adminTabPath, agentPath, capabilitiesPath, connectionsTabPath, routePaths } from '@/routes'
 import { useAdminAccess } from '@/hooks/useAdminAccess'
 import { useCanChange } from '@/hooks/useCanChange'
-import { SidebarSignOut } from './SidebarSignOut'
+import { Section, SidebarAgentList, SidebarAgentsHeading, SidebarAgentsNote } from './SidebarAgentList'
 import { SidebarTeams } from './SidebarTeams'
 import { messages, useT } from '@/i18n'
 
@@ -59,7 +57,14 @@ function isPrimaryNavItemShown(key: PrimaryNavKey): boolean {
   return true
 }
 
-const navLinkBase = 'group flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 no-underline'
+/** New agent: 36 px (40 px on touch and narrow screens), never squeezed by a long agent list. */
+const newAgentClassNames = 'box-border flex h-9 shrink-0 items-center justify-center gap-2 rounded-[10px] bg-ink text-[14px] font-medium max-md:h-10 pointer-coarse:h-10'
+
+const navLinkBase = joinClassNames(
+  'group box-border flex items-center justify-between gap-2 rounded-lg px-2.5 no-underline outline-offset-[-2px] focus-visible:outline-2 focus-visible:outline-brand',
+  // 32 px rows; 40 px under 768 px wide and on touch screens.
+  'h-8 max-md:h-10 pointer-coarse:h-10',
+)
 
 function navLinkClassNames(isActive: boolean) {
   return joinClassNames(navLinkBase, isActive ? 'bg-selected font-semibold !text-ink' : 'font-medium !text-ink-2 hover:bg-selected/60')
@@ -72,55 +77,9 @@ function navLinkClassNames(isActive: boolean) {
 function NavLabel({ icon, label, isActive }: { icon: IconName; label: string; isActive: boolean }) {
   return (
     <span className="flex min-w-0 items-center gap-2.5">
-      <Icon name={icon} size={18} strokeWidth={1.75} className={joinClassNames('shrink-0', isActive ? 'text-ink' : 'text-muted group-hover:text-ink-2')} />
+      <Icon name={icon} size={17} strokeWidth={1.75} className={joinClassNames('shrink-0', isActive ? 'text-ink' : 'text-muted group-hover:text-ink-2')} />
       <span className="truncate">{label}</span>
     </span>
-  )
-}
-
-function SidebarAgentLink({ agent, isActive }: { agent: Agent; isActive: boolean }) {
-  const kindLabel = getKindLabel(agent.kind)
-  return (
-    <Link
-      to={agentOpenPath(agent.id, agent.kind)}
-      aria-current={isActive ? 'page' : undefined}
-      className={joinClassNames('flex items-center gap-2 rounded-lg px-2.5 py-2 no-underline !text-ink', isActive ? 'bg-selected font-semibold' : 'hover:bg-selected/60')}
-    >
-      <StatusDot tone={getStatusDotTone(agent.status)} />
-      <span className="min-w-0 truncate">{agent.name}</span>
-      {kindLabel && <span className="ml-auto text-[11px] font-normal text-muted">{kindLabel}</span>}
-    </Link>
-  )
-}
-
-/** Three grey rows in the shape of agent links while the list loads. */
-function SidebarAgentsSkeleton({ label }: { label: string }) {
-  return (
-    <div className="flex flex-col gap-3 px-2.5 py-2">
-      {[0, 1, 2].map((row) => (
-        <div key={row} className="flex items-center gap-2">
-          <Skeleton tone="accent" className="size-2 rounded-full" />
-          <Skeleton className="h-4 w-3/4" />
-        </div>
-      ))}
-      <VisuallyHidden>{label}</VisuallyHidden>
-    </div>
-  )
-}
-
-/** Every agent from the backend; quiet text while loading or when the list cannot be read. */
-function SidebarAgentList({ activeAgentId }: { activeAgentId?: string }) {
-  const t = useT().shell.nav
-  const { data: agents, error } = useAgents()
-  if (error) return <span className="px-2.5 py-2 leading-normal text-muted">{t.couldNotLoadAgents}</span>
-  if (!agents) return <SidebarAgentsSkeleton label={t.loadingAgents} />
-  if (agents.length === 0) return <span className="px-2.5 py-2 leading-normal text-muted">{t.noAgentsYet}</span>
-  return (
-    <>
-      {agents.map((agent) => (
-        <SidebarAgentLink key={agent.id} agent={agent} isActive={agent.id === activeAgentId} />
-      ))}
-    </>
   )
 }
 
@@ -133,14 +92,25 @@ const sidebarStatusToneClassNames: Record<'brand' | 'amber' | 'danger', string> 
 function SidebarAgentsSection({ agents }: { agents: SidebarAgentsState }) {
   const t = useT().shell.nav
   if (agents.kind === 'empty') {
-    return <span className="px-2.5 py-2 leading-normal text-muted">{t.noAgentsYet}</span>
+    return (
+      <Section>
+        <SidebarAgentsHeading count={0} />
+        <SidebarAgentsNote>{t.noAgentsYet}</SidebarAgentsNote>
+      </Section>
+    )
   }
   if (agents.kind === 'draft') {
     return (
-      <Link to={agents.agentId ? agentPath('builder', agents.agentId) : routePaths.home} className="flex flex-col gap-0.5 rounded-[10px] bg-brand-soft px-3 py-2.5 no-underline !text-ink">
-        <span className="font-semibold">{agents.name}</span>
-        <span className={joinClassNames('text-[12px]', sidebarStatusToneClassNames[agents.statusTone ?? 'brand'])}>{agents.status}</span>
-      </Link>
+      <Section>
+        <SidebarAgentsHeading />
+        <Link
+          to={agents.agentId ? agentPath('builder', agents.agentId) : routePaths.home}
+          className="mx-0.5 flex shrink-0 flex-col gap-0.5 rounded-[10px] bg-brand-soft px-3 py-2.5 no-underline !text-ink outline-offset-[-2px] focus-visible:outline-2 focus-visible:outline-brand"
+        >
+          <span className="break-words font-semibold">{agents.name}</span>
+          <span className={joinClassNames('text-[12px]', sidebarStatusToneClassNames[agents.statusTone ?? 'brand'])}>{agents.status}</span>
+        </Link>
+      </Section>
     )
   }
   return <SidebarAgentList activeAgentId={agents.activeAgentId} />
@@ -160,22 +130,61 @@ export function describeConnectedRunner(facts: RunnerStatusFacts): string | null
   return `${providerLine} · ${t.agentsScheduled(facts.scheduledAgentCount)}`
 }
 
-/** Runner card line in the desktop app, from the real default model and enabled schedules. */
-function DesktopRunnerStatusLine() {
+type RunnerLine = { kind: 'text'; text: string } | { kind: 'noModel' }
+
+/** What the runner row says in the desktop app and Studio: the real default model and schedules. */
+function useRealRunnerLine(): RunnerLine {
   const t = useT().shell.nav
   const location = useLocation()
   const { data: facts, error } = useRunnerStatus(location.pathname)
-  if (!facts) return <span className="text-[12px] text-muted">{error ? t.couldNotCheckRunner : t.checking}</span>
+  if (!facts) return { kind: 'text', text: error ? t.couldNotCheckRunner : t.checking }
   const connectedLine = describeConnectedRunner(facts)
-  if (connectedLine) return <span className="text-[12px] text-muted">{connectedLine}</span>
+  return connectedLine ? { kind: 'text', text: connectedLine } : { kind: 'noModel' }
+}
+
+/**
+ * One line for where agents run and what it is connected to: "● Team server · OpenAI connected".
+ * With no model connected the warning gets its own amber line with the link to add one.
+ */
+function RunnerStatusRow({ line }: { line: RunnerLine }) {
+  const t = useT().shell.nav
+  const onComputer = hostCan('backgroundRunner')
+  const place = onComputer ? t.runnerShortComputer : t.runnerShortTeamServer
+  const placeInFull = onComputer ? t.runnerOnThisComputer : t.runnerOnTeamServer
   return (
-    <span className="text-[12px] text-muted">
-      {t.noModelConnected}{' '}
-      <Link to={connectionsTabPath('models')} className="font-medium">
-        {t.addOne}
-      </Link>
-    </span>
+    <div className="flex flex-col gap-1">
+      <div title={line.kind === 'text' ? `${placeInFull} · ${line.text}` : placeInFull} className="flex min-w-0 items-center gap-2 px-2.5 py-1 text-[12px] text-muted">
+        <StatusDot tone="ok" />
+        <span className="shrink-0 font-medium text-ink-2">
+          <span aria-hidden="true">{place}</span>
+          <VisuallyHidden>{placeInFull}</VisuallyHidden>
+        </span>
+        {line.kind === 'text' && (
+          <>
+            <span aria-hidden="true" className="shrink-0">
+              ·
+            </span>
+            <span className="min-w-0 truncate">{line.text}</span>
+          </>
+        )}
+      </div>
+      {line.kind === 'noModel' && (
+        <p className="m-0 flex items-start gap-1.5 rounded-lg bg-amber-soft px-2.5 py-1.5 text-[12px] leading-snug text-amber-strong">
+          <Icon name="alert" size={14} className="mt-px shrink-0" />
+          <span>
+            {t.noModelConnected}{' '}
+            <Link to={connectionsTabPath('models')} className="font-semibold !text-amber-strong underline underline-offset-2">
+              {t.addOne}
+            </Link>
+          </span>
+        </p>
+      )}
+    </div>
   )
+}
+
+function RealRunnerStatusRow() {
+  return <RunnerStatusRow line={useRealRunnerLine()} />
 }
 
 /**
@@ -221,59 +230,57 @@ export function Sidebar({ activeNav, agents = { kind: 'list' }, runnerStatus, in
   const waitingCount = (conversationCounts?.waitingForYou ?? inboxCount) + (waitingRuns?.length ?? 0)
   const { canChange, reason: cannotChangeReason } = useCanChange()
   return (
-    <nav aria-label={t.main} className="box-border flex max-w-full flex-[1_1_232px] flex-col gap-[18px] px-3.5 py-5 md:sticky md:top-0 md:max-h-screen md:max-w-[232px] md:overflow-y-auto">
-      <div className="flex items-center justify-between gap-2">
-        <Link to={routePaths.home} className="px-1.5 no-underline" aria-label={t.logoHome}>
-          <LogoLockup />
-        </Link>
-        <NotificationBell />
-      </div>
-      {canChange ? (
-        <Link to={routePaths.newAgent} className="flex h-10 items-center justify-center gap-2 rounded-[10px] bg-ink font-medium no-underline !text-inverse hover:bg-ink-2">
-          <Icon name="plus" size={16} />
-          {t.newAgent}
-        </Link>
-      ) : (
-        <span role="link" aria-disabled="true" title={cannotChangeReason ?? undefined} className="flex h-10 cursor-not-allowed items-center justify-center gap-2 rounded-[10px] bg-ink font-medium !text-inverse opacity-50">
-          <Icon name="plus" size={16} />
-          {t.newAgent}
-        </span>
-      )}
-      <div className="flex flex-col gap-0.5">
-        {primaryNavItems.filter((item) => isPrimaryNavItemShown(item.key)).map((item) => {
-          // Connections, Plugins, Skills and Knowledge are the tabs of Capabilities.
-          const isActive = item.key === 'capabilities' ? isCapabilityKey(activeNav) : activeNav === item.key
-          return (
-          <Link key={item.key} to={item.path} aria-current={isActive ? 'page' : undefined} className={navLinkClassNames(isActive)}>
-            <NavLabel icon={item.icon} label={t[item.key]} isActive={isActive} />
-            {item.key === 'capabilities' && <PluginUpdateBadge />}
-            {item.key === 'inbox' && waitingCount > 0 && (
-              <span className="box-border flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-soft px-1.5 text-[11px] font-semibold text-amber-strong">
-                {waitingCount}
-              </span>
-            )}
+    <nav
+      aria-label={t.main}
+      className="box-border flex max-w-full flex-[1_1_232px] flex-col md:sticky md:top-0 md:h-screen md:max-w-[232px]"
+    >
+      <div className="flex shrink-0 flex-col gap-3 px-3 pb-1 pt-4">
+        <div className="flex items-center justify-between gap-2">
+          <Link to={routePaths.home} className="rounded-lg px-1.5 no-underline outline-offset-2 focus-visible:outline-2 focus-visible:outline-brand" aria-label={t.logoHome}>
+            <LogoLockup />
           </Link>
-          )
-        })}
-      </div>
-      <div className="flex flex-col gap-0.5">
-        <span className="px-2.5 pb-1 text-[12px] font-medium text-muted">{t.agents}</span>
-        <SidebarAgentsSection agents={agents} />
-      </div>
-      <div className="mt-auto flex flex-col gap-2.5">
-        <div className="flex flex-col gap-1 rounded-[10px] border border-line bg-surface p-3">
-          <span className="flex items-center gap-2 font-medium">
-            <StatusDot tone="ok" />
-            {hostCan('backgroundRunner') ? t.runnerOnThisComputer : t.runnerOnTeamServer}
-          </span>
-          {hasRealBackend() ? <DesktopRunnerStatusLine /> : <span className="text-[12px] text-muted">{runnerStatus ?? t.previewRunnerStatus}</span>}
+          <NotificationBell />
         </div>
+        {canChange ? (
+          <Link
+            to={routePaths.newAgent}
+            className={joinClassNames(newAgentClassNames, 'no-underline !text-inverse hover:bg-ink-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand')}
+          >
+            <Icon name="plus" size={16} />
+            {t.newAgent}
+          </Link>
+        ) : (
+          <span role="link" aria-disabled="true" title={cannotChangeReason ?? undefined} className={joinClassNames(newAgentClassNames, 'cursor-not-allowed !text-inverse opacity-50')}>
+            <Icon name="plus" size={16} />
+            {t.newAgent}
+          </span>
+        )}
+        <div className="flex flex-col gap-px">
+          {primaryNavItems.filter((item) => isPrimaryNavItemShown(item.key)).map((item) => {
+            // Connections, Plugins, Skills and Knowledge are the tabs of Capabilities.
+            const isActive = item.key === 'capabilities' ? isCapabilityKey(activeNav) : activeNav === item.key
+            return (
+              <Link key={item.key} to={item.path} aria-current={isActive ? 'page' : undefined} className={navLinkClassNames(isActive)}>
+                <NavLabel icon={item.icon} label={t[item.key]} isActive={isActive} />
+                {item.key === 'capabilities' && <PluginUpdateBadge />}
+                {item.key === 'inbox' && waitingCount > 0 && (
+                  <span className="box-border flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-soft px-1.5 text-[11px] font-semibold text-amber-strong">
+                    {waitingCount}
+                  </span>
+                )}
+              </Link>
+            )
+          })}
+        </div>
+      </div>
+      <SidebarAgentsSection agents={agents} />
+      <div className="flex shrink-0 flex-col gap-px border-0 border-t border-solid border-line px-2 pb-3 pt-2">
+        {hasRealBackend() ? <RealRunnerStatusRow /> : <RunnerStatusRow line={{ kind: 'text', text: runnerStatus ?? t.previewRunnerStatus }} />}
         <AdminNavLink isActive={activeNav === 'admin'} />
         <Link to={routePaths.settings} aria-current={activeNav === 'settings' ? 'page' : undefined} className={navLinkClassNames(activeNav === 'settings')}>
           <NavLabel icon="settings" label={t.settings} isActive={activeNav === 'settings'} />
         </Link>
         <SidebarTeams />
-        <SidebarSignOut />
       </div>
     </nav>
   )

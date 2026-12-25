@@ -5,6 +5,7 @@ export const notifications = defineMessages(
   {
     bellLabel: (unreadCount: number) => (unreadCount === 0 ? 'Notifications' : `Notifications, ${unreadCount} unread`),
     panelTitle: 'Notifications',
+    unreadCount: (count: number) => `${count} unread`,
     markAllRead: 'Mark all as read',
     clearRead: 'Clear read',
     settingsLink: 'Notification settings',
@@ -55,6 +56,7 @@ export const notifications = defineMessages(
   {
     bellLabel: (unreadCount: number) => (unreadCount === 0 ? 'Notifikasi' : `Notifikasi, ${unreadCount} belum dibaca`),
     panelTitle: 'Notifikasi',
+    unreadCount: (count: number) => `${count} belum dibaca`,
     markAllRead: 'Tandai semua sudah dibaca',
     clearRead: 'Hapus yang sudah dibaca',
     settingsLink: 'Pengaturan notifikasi',

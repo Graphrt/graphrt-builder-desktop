@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setHostKindForTests } from '@/host'
@@ -72,11 +72,59 @@ describe('SidebarTeams', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load your teams')
   })
 
-  it('disappears when the server has no team list (a Studio that is not in a cell)', async () => {
+  it('keeps only Sign out when the server has no team list (a Studio that is not in a cell)', async () => {
     setHostKindForTests('web')
     stubServer(() => respond({}, 404))
-    const { container } = render(<SidebarTeams />)
+    render(<SidebarTeams />)
     await userEvent.click(await screen.findByRole('button', { name: /Team: acme/ }))
-    await vi.waitFor(() => expect(container).toBeEmptyDOMElement())
+    expect(await screen.findByRole('menuitem', { name: 'Sign out' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Create a new team' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('names the person in the menu and signs out from it', async () => {
+    setHostKindForTests('web')
+    const fetchMock = stubServer(() => respond(teams))
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+    render(<SidebarTeams />)
+    const button = await screen.findByRole('button', { name: 'Team: acme, signed in as Ada' })
+    await userEvent.click(button)
+    expect(await screen.findByText('Signed in as Ada')).toBeInTheDocument()
+    fetchMock.mockImplementation(async (url: string) => (url === '/session' ? respond(signedIn) : respond({ signedIn: false, loginUrl: '/auth/login?return_to=/' })))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }))
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/'))
+    expect(fetchMock.mock.calls.some(([url]) => url === '/auth/logout')).toBe(true)
+  })
+
+  it('tells the person when the server refuses the sign out and keeps the item', async () => {
+    setHostKindForTests('web')
+    stubServer(() => respond({}, 500))
+    render(<SidebarTeams />)
+    await userEvent.click(await screen.findByRole('button', { name: /Team: acme/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
+    expect(await screen.findByText(/Could not sign out/)).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Sign out' })).toBeEnabled()
+  })
+
+  it('closes on Escape and gives the focus back to the button', async () => {
+    setHostKindForTests('web')
+    stubServer(() => respond(teams))
+    render(<SidebarTeams />)
+    const button = await screen.findByRole('button', { name: /Team: acme/ })
+    await userEvent.click(button)
+    await screen.findByRole('menuitem', { name: /Acme/ })
+    await userEvent.keyboard('{ArrowDown}')
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(button).toHaveFocus()
+  })
+
+  it('shows nothing when nobody is signed in', async () => {
+    setHostKindForTests('web')
+    vi.stubGlobal('fetch', vi.fn(async () => respond({ signedIn: false, loginUrl: '/auth/login?return_to=/' })))
+    const { container } = render(<SidebarTeams />)
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+    expect(container).toBeEmptyDOMElement()
   })
 })
