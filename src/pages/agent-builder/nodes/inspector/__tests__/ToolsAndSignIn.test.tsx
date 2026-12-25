@@ -62,7 +62,8 @@ describe('Use a tool inputs from tool schemas', () => {
 
   it('falls back to inputs typed by name when the schema is unknown', async () => {
     await renderInspector('read_notes')
-    fireEvent.click(within(await screen.findByRole('group', { name: 'MCP servers' })).getByRole('radio', { name: /list_directory/ }))
+    // The group shows before its tools have loaded: wait for the tool itself.
+    fireEvent.click(await within(await screen.findByRole('group', { name: 'MCP servers' })).findByRole('radio', { name: /list_directory/ }))
     expect(await screen.findByText(/does not know this tool’s inputs yet/)).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'Add an input' })).toBeInTheDocument()
   })
