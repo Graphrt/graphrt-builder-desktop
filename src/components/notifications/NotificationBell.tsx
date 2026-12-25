@@ -16,9 +16,6 @@ const severityDotClassNames: Record<NotificationSeverity, string> = {
   error: 'bg-danger',
 }
 
-/** The badge shows "99+" from here on. */
-const BADGE_LIMIT = 99
-
 interface PanelPosition {
   top: number
   left: number
@@ -67,7 +64,8 @@ function NotificationRow({ notification, onOpen }: NotificationRowProps) {
 }
 
 /**
- * The bell: a badge with the unread number, and a panel with the notifications. Clicking one
+ * The bell: a red dot while something is unread (the number is in its label, its tooltip and the
+ * panel, so a large count never covers the bell), and a panel with the notifications. Clicking one
  * marks it read and opens what it is about. Rendered in the sidebar of every screen.
  */
 export function NotificationBell() {
@@ -114,24 +112,20 @@ export function NotificationBell() {
   }
 
   const hasRead = notifications?.some((notification) => notification.isRead) ?? false
-  const badge = unreadCount > BADGE_LIMIT ? `${BADGE_LIMIT}+` : String(unreadCount)
   return (
     <>
       <button
         ref={buttonRef}
         type="button"
         aria-label={t.bellLabel(unreadCount)}
+        title={t.bellLabel(unreadCount)}
         aria-expanded={isOpen}
         aria-controls={isOpen ? panelId : undefined}
         onClick={() => setIsOpen((wasOpen) => !wasOpen)}
-        className="relative flex size-9 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-body hover:bg-line"
+        className="relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-body outline-offset-[-2px] hover:bg-selected focus-visible:outline-2 focus-visible:outline-brand max-md:size-10 pointer-coarse:size-10"
       >
         <Icon name="bell" size={18} />
-        {unreadCount > 0 && (
-          <span aria-hidden="true" className="absolute right-0.5 top-0.5 box-border flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-semibold leading-none text-inverse">
-            {badge}
-          </span>
-        )}
+        {unreadCount > 0 && <span aria-hidden="true" data-testid="unread-dot" className="absolute right-[9px] top-[8px] size-2 rounded-full bg-danger ring-2 ring-canvas" />}
       </button>
       {isOpen &&
         position &&
@@ -146,7 +140,10 @@ export function NotificationBell() {
             className="fixed z-50 box-border flex max-h-[min(560px,calc(100vh-96px))] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-line bg-surface text-[14px] text-ink shadow-[0_12px_32px_rgba(0,0,0,0.18)]"
           >
             <div className="flex items-center justify-between gap-2 border-0 border-b border-solid border-line px-4 py-3">
-              <b className="text-[14px] font-semibold">{t.panelTitle}</b>
+              <span className="flex min-w-0 items-baseline gap-2">
+                <b className="text-[14px] font-semibold">{t.panelTitle}</b>
+                {unreadCount > 0 && <span className="text-[12px] tabular-nums text-muted">{t.unreadCount(unreadCount)}</span>}
+              </span>
               <button
                 type="button"
                 disabled={unreadCount === 0}
