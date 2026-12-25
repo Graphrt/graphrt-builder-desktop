@@ -1432,7 +1432,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -1900,7 +1900,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps 9.0.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -2058,8 +2058,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-bundle"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.4",
@@ -2075,8 +2075,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-channel"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
@@ -2094,8 +2094,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-cli"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2122,8 +2122,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-code"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2135,8 +2135,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-collab"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2168,8 +2168,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-connect"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2188,8 +2188,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-console"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2207,8 +2207,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-core"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "futures",
  "indexmap 2.15.0",
@@ -2224,8 +2224,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-doc"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "calamine",
  "encoding_rs",
@@ -2245,8 +2245,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-docgen"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "flate2",
  "futures",
@@ -2260,8 +2260,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-eval"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2275,8 +2275,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-files"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2293,8 +2293,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-heal"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2305,8 +2305,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-http"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "base64 0.23.1",
  "futures",
@@ -2323,8 +2323,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-image"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2338,8 +2338,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-learn"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2352,8 +2352,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-llm"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2369,8 +2369,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-mcp"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2388,8 +2388,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-memory"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2403,8 +2403,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-plugin"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "flate2",
  "futures",
@@ -2423,8 +2423,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-provider-api"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "futures",
  "graphrt-util",
@@ -2436,8 +2436,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-provider-aws"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "base64 0.23.1",
  "graphrt-provider-api",
@@ -2452,8 +2452,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-rag"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2470,8 +2470,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-record"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2486,8 +2486,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-skill"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "futures",
  "graphrt-core",
@@ -2500,8 +2500,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-ui"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "fontdue",
  "graphrt-core",
@@ -2513,8 +2513,8 @@ dependencies = [
 
 [[package]]
 name = "graphrt-util"
-version = "2.1.0"
-source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.0#5c329a4c26fa040d3945651351e8befe22bc2c75"
+version = "2.1.1"
+source = "git+https://github.com/Graphrt/graphrt?tag=v2.1.1#d2592a71e3b610747a909a8bcf5e921f23df7135"
 dependencies = [
  "reqwest",
  "rustls",
@@ -3468,7 +3468,7 @@ dependencies = [
  "png",
  "serde",
  "thiserror 2.0.21",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -4569,18 +4569,18 @@ dependencies = [
 
 [[package]]
 name = "rquickjs"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0a22bf72f515cc4189dd7c63d016f6de92a11eee98ddf7dd64794198f6eb34e"
+checksum = "7a4dcc7db1e888829a16605ecec1c3a9a77aced8f768f2edd8206aabfeeef5eb"
 dependencies = [
  "rquickjs-core",
 ]
 
 [[package]]
 name = "rquickjs-core"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6657979a24d543e5fc66f32cef2f47ca82ce8eb55cec5f7d59a12b7b570bbf24"
+checksum = "4e1d41096cc0f517c0549e590c4aeca7ddde905b5e8db4a30b184210378f5bc5"
 dependencies = [
  "hashbrown 0.17.1",
  "relative-path",
@@ -4589,9 +4589,9 @@ dependencies = [
 
 [[package]]
 name = "rquickjs-sys"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cee271d0eeba64f0915b846cb7ae02e16faf3dfdffdca91731101d9d30fe3423"
+checksum = "a0204d8d85764c3e52c58764a91cfcd962d4f3eeb7cba6f37f570e86d4c3a940"
 dependencies = [
  "cc",
 ]
@@ -4655,7 +4655,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -4711,7 +4711,7 @@ dependencies = [
  "security-framework 3.7.0",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -4894,7 +4894,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "969cde0349344dbbf58b5f9badbfb8f806db13969364eb8007c057ef687007d9"
 dependencies = [
  "annotate-snippets",
- "base64 0.23.1",
+ "base64 0.21.7",
  "encoding_rs_io",
  "granit-parser",
  "nohash-hasher",
@@ -5181,7 +5181,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -5271,7 +5271,7 @@ dependencies = [
  "cfg-if",
  "libc",
  "psm",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -5883,7 +5883,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -6231,7 +6231,7 @@ dependencies = [
  "png",
  "serde",
  "thiserror 2.0.21",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -6302,7 +6302,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -6689,7 +6689,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -6710,7 +6710,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "raw-window-handle",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
  "windows-version",
 ]
 
@@ -7106,7 +7106,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
 dependencies = [
  "cfg-if",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -7467,7 +7467,7 @@ dependencies = [
  "memchr",
  "nix",
  "typed-path",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
  "zeroize",
  "zopfli",
 ]
