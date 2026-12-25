@@ -201,7 +201,7 @@ dbus-secret-service = { version = "4", optional = true }
 windows-sys = { version = "0.101", features = ["Win32_System_Power"], optional = true }
 
 [dev-dependencies]
-minisign = "0.10.0"
+minisign = "0.11.0"
 # Teams tests run a real team server in the test process (the same rev as the client).
 graphrt-collab = { git = "https://github.com/Graphrt/graphrt", tag = "v2.1.1", features = ["client", "server"] }
 graphrt-console = { git = "https://github.com/Graphrt/graphrt", tag = "v2.1.1" }
