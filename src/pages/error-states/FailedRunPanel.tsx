@@ -110,7 +110,7 @@ function FailedRunReportView({ report }: { report: FailedRunReport }) {
         <summary className="cursor-pointer font-medium">{messages().agentRun.technicalDetails}</summary>
         <pre className="m-0 mt-3 whitespace-pre-wrap font-mono text-[12px] leading-[1.6] text-ink-2">{report.technicalDetails}</pre>
       </details>
-      <ReportProblem appearance="button" />
+      <ReportProblem appearance="button" menuPlacement="above" />
     </>
   )
 }
