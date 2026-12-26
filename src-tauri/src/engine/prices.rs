@@ -65,8 +65,11 @@ const LIST_PRICES: &[(&str, &str, f64, f64)] = &[
     ("bedrock", "anthropic.claude-sonnet-4-6", 3.00, 15.00),
 ];
 
-/// Providers that bill per token (the others run on this computer and cost nothing).
-const PAID_PROVIDERS: [&str; 4] = ["openai", "anthropic", "gemini", "bedrock"];
+/// Providers that bill per token (the others run on this computer and cost nothing). Graphrt Credit
+/// ([`ROUTER_PROVIDER`]) bills the team's wallet at the router's prices, which this process knows only
+/// for models it asked the router about (a run asks before it starts): a step on one it never asked
+/// about has an unknown cost, never a free one.
+const PAID_PROVIDERS: [&str; 5] = ["openai", "anthropic", "gemini", "bedrock", ROUTER_PROVIDER];
 
 /// Whether models of `provider` cost money (an API provider, not a model on this computer).
 pub fn is_paid_provider(provider: &str) -> bool {
@@ -135,6 +138,8 @@ mod tests {
         assert!(has_list_price("bedrock", crate::bedrock::DEFAULT_MODELS[0]));
         assert!(has_list_price("bedrock", crate::bedrock::DEFAULT_MODELS[1]));
         assert!(is_paid_provider("bedrock"));
+        assert!(is_paid_provider(ROUTER_PROVIDER), "Graphrt Credit is paid from the team's wallet");
+        assert!(!is_paid_provider("ollama"));
         assert!(!has_list_price("ollama", "llama3.2"));
     }
 

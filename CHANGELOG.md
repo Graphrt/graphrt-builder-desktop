@@ -11,6 +11,7 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ### Fixed
 
+- **The run result of an agent on Graphrt Credit shows its cost and when the money limit stopped it.** The spending part of a run's result said $0.00 for every Graphrt Credit step; it now counts the router's price, and says the cost is unknown when the app has no price for the model (for example an older run after the app restarted), never $0.00. A run that the money limit stopped before a model call ("the run's budget does not afford another call to ..."), at a cut answer, an image or an embedding now shows the limit as reached. The limit itself already stopped such runs; only what the result showed was wrong.
 - **An imported project can make PDFs with `document-templates` (Graphrt Desktop and Studio).** A project from a zip or a GitHub link (the main workflow or a workflow it runs) now gets the same folders as an agent made in the app for every plugin that reads files only from folders its settings list, not only `duckdb`, `pptx-template`, `excel-csv` and `local-files`: the project folder for reading and its `reports/` for saving. `render_pdf` no longer stops with "Set DOCUMENT_TEMPLATES_INPUT_DIRS". The folders stay inside the project, Studio still drops a project's `plugin_env`, and a folder a person pointed at gets none, as before.
 
 ## [0.4.13] - 2026-12-25

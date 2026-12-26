@@ -814,7 +814,11 @@ pub fn models_without_price_in(flow_yaml: &str) -> AppResult<Vec<String>> {
     Ok(found)
 }
 
-/// Paid models the steps use that `engine::prices` has no price for.
+/// Paid models the steps use that `engine::prices` has no price for. Graphrt Credit models are not
+/// listed: their price is the router's, which this process knows only once a run asked for it (each
+/// run asks before it starts), so after a restart every one of them would be named although the next
+/// run prices it. A model the router cannot price (or a router that cannot be reached) is told by the
+/// run itself: graphrt stops it with `price_missing` before the model is called.
 fn unpriced_models(model_steps: &[&Map<String, Json>]) -> Vec<String> {
     let mut unpriced: Vec<String> = Vec::new();
     for config in model_steps {
@@ -826,6 +830,7 @@ fn unpriced_models(model_steps: &[&Map<String, Json>]) -> Vec<String> {
         };
         let key = format!("{provider}/{name}");
         if crate::engine::prices::is_paid_provider(provider)
+            && provider != crate::engine::prices::ROUTER_PROVIDER
             && !crate::engine::prices::has_list_price(provider, name)
             && !unpriced.contains(&key)
         {
@@ -1220,5 +1225,29 @@ graph:
             serde_json::from_value(serde_json::json!({"kind": "context", "mode": "summarize", "maxTokens": null}))
                 .unwrap();
         assert_eq!(context, AbilityChange::Context { mode: ContextMode::Summarize, max_tokens: None });
+    }
+
+    /// The spending card names a paid model without a price, but never a Graphrt Credit model: the
+    /// router prices it when a run starts, also when this process never asked (after a restart, or with
+    /// the router not reachable now), and a run the router cannot price stops with `price_missing`.
+    #[test]
+    fn the_spending_card_names_unpriced_paid_models_but_not_graphrt_credit_ones() {
+        let db = Database::open_in_memory().unwrap();
+        let flow = |provider: &str, name: &str| {
+            STEPS.replace("provider: openai, name: gpt-4o-mini", &format!("provider: {provider}, name: {name}"))
+        };
+        let never_asked = create(&db, "Never asked", "", &flow("graphrt", "test-only-card-never-asked"));
+        assert!(agent_abilities(&db, &never_asked).unwrap().unpriced_models.is_empty());
+        assert!(unpriced_models_in(&flow("graphrt", "test-only-card-never-asked")).unwrap().is_empty());
+        crate::engine::prices::remember_router_prices(&[("test-only-card-priced".to_owned(), 0.30, 2.50)]);
+        let priced = create(&db, "Priced", "", &flow("graphrt", "test-only-card-priced"));
+        assert!(agent_abilities(&db, &priced).unwrap().unpriced_models.is_empty());
+        let unknown = create(&db, "Unknown", "", &flow("openai", "gpt-9-imaginary"));
+        assert_eq!(agent_abilities(&db, &unknown).unwrap().unpriced_models, ["openai/gpt-9-imaginary"]);
+        // What the router is asked for and an agent file cannot price still names the Graphrt Credit model.
+        assert_eq!(
+            models_without_price_in(&flow("graphrt", "test-only-card-never-asked")).unwrap(),
+            ["graphrt/test-only-card-never-asked", "ollama/llama3.2"]
+        );
     }
 }
