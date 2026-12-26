@@ -1,7 +1,7 @@
 # Security policy
 
 graphrt desktop stores model provider keys, connects to apps such as Gmail and
-WhatsApp, and will run agents on your computer. We take security reports seriously.
+WhatsApp, and runs agents on your computer. We take security reports seriously.
 
 ## Reporting a vulnerability
 
@@ -24,7 +24,14 @@ Until 1.0, only the latest minor release receives security fixes.
 
 | Version | Supported |
 | --- | --- |
-| 0.1.x | yes |
+| 0.4.x | yes |
+| < 0.4 | no, update to the latest release |
+
+Update to 0.4.13 or newer. It fixes RUSTSEC-2026-0709 in the JavaScript engine of code
+steps. An agent that is already online keeps the old engine until you update it: open the
+agent and click **Update** in its online panel. **Resume** a paused agent first. An agent that
+runs your own server image has no **Update** button: choose an image with graphrt 2.1.1 or
+newer under **Advanced** when you put it online.
 
 ## Scope
 
