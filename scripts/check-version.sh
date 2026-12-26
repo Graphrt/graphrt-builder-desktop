@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Check that package.json, src-tauri/Cargo.toml and src-tauri/tauri.conf.json
-# carry the same version, and that it matches the release tag when one is given.
+# carry the same version, that it matches the release tag when one is given, and that
+# the "Supported versions" table of SECURITY.md lists its minor line (`| 0.4.x | yes |`).
 #
 # Usage: scripts/check-version.sh [vX.Y.Z | X.Y.Z]
 # Exits 1 on any mismatch. Requires node (already needed to build the app).
@@ -56,4 +57,12 @@ if [ "$mismatch_found" -ne 0 ]; then
   exit 1
 fi
 
-echo "ok: all versions are $reference_version"
+# The minor line of this version (0.4.13 -> 0.4.x) must be supported in SECURITY.md.
+supported_line="$(printf '%s' "$reference_version" | awk -F. '{ print $1 "." $2 ".x" }')"
+if ! grep -Fq "| $supported_line | yes |" "$repo_root/SECURITY.md"; then
+  echo "error: SECURITY.md does not list $supported_line as a supported version" >&2
+  echo "hint: update the Supported versions table of SECURITY.md" >&2
+  exit 1
+fi
+
+echo "ok: all versions are $reference_version, and SECURITY.md supports $supported_line"

@@ -27,13 +27,14 @@ Download the app for your system from the
 
 | System | File |
 | --- | --- |
-| macOS (Apple silicon) | `.dmg` |
+| macOS (Apple silicon and Intel) | `.dmg` |
 | Windows 10 and 11 (x64) | `.exe` installer or `.msi` |
 | Linux (x64, arm64) | `.AppImage`, `.deb` or `.rpm` |
 
-Not every release has a macOS build yet; macOS is attached only once it is signed and
-notarized. Windows installers are not code signed yet, so SmartScreen may ask first
-(**More info** -> **Run anyway**). The app updates itself.
+One `.dmg` for every Mac, Apple silicon and Intel. It is signed and notarized by Apple. On
+release day it can arrive an hour or two after the other files. Windows installers are not
+code signed yet, so SmartScreen may ask first (**More info** -> **Run anyway**). The app
+updates itself.
 
 Checksums, supported versions, the plugin runtime and Linux notes:
 [docs/install.md](docs/install.md).
@@ -71,14 +72,15 @@ on Windows run it in Git Bash).
   your own inputs, approve, then schedule it or start it on a plugin event.
 - **AI models of your choice**: Ollama and other AI tools on your computer, or cloud
   providers with your own keys. Keys stay in the system's credential store.
-- **Approvals**: an agent asks before a tool sends a message or pays, and you can take
-  over a conversation from the Inbox.
+- **Approvals**: an agent asks before a tool sends a message, pays or changes data, and
+  you can take over a conversation from the Inbox.
 - **Chatbots and knowledge bases**: answer customers from your documents, with sources
   under each answer.
 - **Plugins, MCP servers and skills**: add tools from the catalog or your own, and
   choose which ones ask first.
 - **Runs**: see what each step did, its outputs, charts and files.
-- **Put it online**: deploy an agent to Fly.io with the graphrt CLI the app downloads.
+- **Put it online**: deploy an agent to Fly.io, Google Cloud Run or AWS Lambda in your own
+  account, with the graphrt CLI the app downloads.
 - **English and Bahasa Indonesia**: the app starts in your system language.
 
 [CHANGELOG.md](CHANGELOG.md) lists what each release adds; the **Unreleased** section
