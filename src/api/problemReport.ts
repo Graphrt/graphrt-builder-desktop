@@ -31,14 +31,26 @@ export function canOpenGithubIssue(): boolean {
   return reportProduct() === 'desktop'
 }
 
-function openInNewTab(url: string): void {
+/**
+ * Hands a link to the browser without leaving this page: a link click, the form in a new tab
+ * (`rel="noopener noreferrer"`), a mail to the mail app. The answer of `window.open` is not used: with
+ * `noopener` it is null even when the tab opened. A blocked tab just does not open; Copy details is there.
+ */
+function openWithoutLeaving(url: string): void {
   if (!isReportLink(url)) throw new Error('only the report form or the support email can be opened')
-  if (url.startsWith('mailto:')) {
-    window.location.href = url
-    return
+  const link = document.createElement('a')
+  link.href = url
+  if (!url.startsWith('mailto:')) {
+    link.target = '_blank'
+    link.rel = 'noopener noreferrer'
   }
-  const opened = window.open(url, '_blank', 'noopener,noreferrer')
-  if (opened === null) window.location.assign(url)
+  link.hidden = true
+  document.body.appendChild(link)
+  try {
+    link.click()
+  } finally {
+    link.remove()
+  }
 }
 
 /**
@@ -51,8 +63,8 @@ export async function openProblemReport(context: ProblemReportContext, channel: 
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleProblemReportBackend.openProblemReport(context, channel)
   if (reportProduct() === 'studio') {
     const fields = studioReportFields(context)
-    if (channel === 'form') return openInNewTab(reportFormUrl(fields))
-    if (channel === 'email') return openInNewTab(reportEmailUrl(fields, messages().reportProblem))
+    if (channel === 'form') return openWithoutLeaving(reportFormUrl(fields))
+    if (channel === 'email') return openWithoutLeaving(reportEmailUrl(fields, messages().reportProblem))
     throw new Error('Graphrt Studio has no GitHub issue to open')
   }
   return callBackend('open_problem_report', { context, channel, language: getLocale() })

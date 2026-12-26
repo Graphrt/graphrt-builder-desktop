@@ -246,16 +246,59 @@ describe('Report a problem', () => {
   describe('in Graphrt Studio', () => {
     beforeEach(() => setHostKindForTests('web'))
 
-    it('opens the form as Studio, with only the screen', async () => {
-      const open = vi.spyOn(window, 'open').mockReturnValue({} as Window)
+    /** What the page asks the browser for: links it clicks, and whether it leaves the page itself. */
+    function watchTheBrowser() {
+      const clicked: Array<{ href: string; target: string; rel: string }> = []
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+        clicked.push({ href: this.href, target: this.target, rel: this.rel })
+      })
+      // With `noopener` the standard has window.open answer null even when the tab opened.
+      const open = vi.spyOn(window, 'open').mockReturnValue(null)
+      return { clicked, open }
+    }
+
+    it('opens the form as Studio in a new tab, with only the screen, and stays on the page', async () => {
+      const browser = watchTheBrowser()
+      const pageBefore = window.location.href
       render(
         <MemoryRouter initialEntries={['/agents/invoice-for-pt-maju-jaya/steps']}>
           <ReportProblem appearance="button" />
         </MemoryRouter>,
       )
       await chooseFrom(screen.getByRole('button', { name: 'Report a problem' }), /Open the report form/)
-      expect(open).toHaveBeenCalledWith('https://console.graphrt.com/report#produk=studio&layar=%2Fagents%2F%3AagentId%2Fsteps', '_blank', 'noopener,noreferrer')
+      expect(browser.clicked).toEqual([
+        { href: 'https://console.graphrt.com/report#produk=studio&layar=%2Fagents%2F%3AagentId%2Fsteps', target: '_blank', rel: 'noopener noreferrer' },
+      ])
+      expect(browser.open).not.toHaveBeenCalled()
+      expect(window.location.href).toBe(pageBefore)
       expect(sampleOpenedReportLinks()).toEqual([])
+    })
+
+    it('hands the email to the mail app without leaving the page', async () => {
+      const browser = watchTheBrowser()
+      const pageBefore = window.location.href
+      render(
+        <MemoryRouter initialEntries={[routePaths.runs]}>
+          <ReportProblem appearance="button" />
+        </MemoryRouter>,
+      )
+      await chooseFrom(screen.getByRole('button', { name: 'Report a problem' }), /Send by email/)
+      expect(browser.clicked).toHaveLength(1)
+      expect(browser.clicked[0].href.startsWith('mailto:hello@graphrt.com?subject=Problem%20report&body=')).toBe(true)
+      expect(browser.clicked[0].target).toBe('')
+      expect(window.location.href).toBe(pageBefore)
+    })
+
+    it('says only the page is filled in', async () => {
+      render(
+        <MemoryRouter initialEntries={[routePaths.home]}>
+          <ReportProblem appearance="button" />
+        </MemoryRouter>,
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Report a problem' }))
+      const menu = await screen.findByRole('menu')
+      expect(within(menu).getByText('In your browser, with your Graphrt account. The page is filled in.')).toBeInTheDocument()
+      expect(within(menu).queryByText(/Version/)).not.toBeInTheDocument()
     })
 
     it('has no GitHub issue of the desktop repository', async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useInRouterContext, useLocation } from 'react-router-dom'
-import { canOpenGithubIssue, getProblemReportDetails, openProblemReport } from '@/api/problemReport'
+import { canOpenGithubIssue, getProblemReportDetails, openProblemReport, reportProduct } from '@/api/problemReport'
 import { Icon, joinClassNames, type IconName } from '@/components/ui'
 import { describeError } from '@/lib/agentDisplay'
 import { SUPPORT_EMAIL, currentScreen, reportLines, screenPattern, type ProblemReportContext, type ReportChannel } from '@/lib/reportProblem'
@@ -160,7 +160,7 @@ function ReportProblemMenu({
   }
 
   const choices: MenuChoice[] = [
-    { key: 'form', icon: 'link', title: t.openForm, hint: t.openFormHint },
+    { key: 'form', icon: 'link', title: t.openForm, hint: reportProduct() === 'studio' ? t.openFormHintStudio : t.openFormHint },
     { key: 'email', icon: 'send', title: t.sendEmail, hint: t.sendEmailHint(SUPPORT_EMAIL) },
     { key: 'copy', icon: 'file', title: t.copyDetails, hint: t.copyDetailsHint },
   ]
