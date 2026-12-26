@@ -194,6 +194,8 @@ A release starts by itself when a version bump reaches `main`; nobody pushes a t
    ```bash
    scripts/bump-version.sh 0.2.1
    ```
+   For a new minor version, also update the "Supported versions" table in
+   `SECURITY.md`: `scripts/check-version.sh` fails until it lists the new line.
 2. In `CHANGELOG.md`, move the `Unreleased` notes under `## [0.2.1] - YYYY-MM-DD`
    and update the compare links at the bottom. Check the release notes render:
    ```bash

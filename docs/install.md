@@ -4,7 +4,7 @@
 
 | System | Versions | Notes |
 | --- | --- | --- |
-| macOS | Apple silicon | Keys and secrets go to the macOS Keychain |
+| macOS | Apple silicon and Intel | Keys and secrets go to the macOS Keychain |
 | Windows | 10 (1803+) and 11, x64 | Uses WebView2 (preinstalled on Windows 11; the installer adds it on Windows 10). Keys go to Windows Credential Manager |
 | Linux | x64 and arm64, glibc 2.35+ (Ubuntu 22.04, Debian 12, Fedora 36 or newer) | Needs WebKitGTK 4.1, a Secret Service keyring (GNOME Keyring or KWallet) and AppIndicator for the tray icon |
 
@@ -24,22 +24,21 @@ Get-FileHash <file>                             # Windows (PowerShell)
 
 | System | File | Install |
 | --- | --- | --- |
-| macOS | `graphrt_<version>_aarch64.dmg` | Open the `.dmg` and drag graphrt to Applications |
+| macOS | `graphrt_<version>_universal.dmg` | Open the `.dmg` and drag graphrt to Applications |
 | Windows x64 | `graphrt_<version>_x64-setup.exe` or `graphrt_<version>_x64_en-US.msi` | Run the installer. The `.exe` installs for your user only, without admin rights |
 | Linux x64 / arm64 | `.AppImage`, `.deb` or `.rpm` | `.deb`: `sudo apt install ./graphrt_<version>_amd64.deb`. `.rpm`: `sudo dnf install ./graphrt-<version>-1.x86_64.rpm`. `.AppImage`: `chmod +x` it and run it (needs FUSE 2, `libfuse2` on Ubuntu) |
 
 Linux files use `amd64` / `x86_64` or `arm64` / `aarch64` in their names.
 
-**macOS** is attached to a release only once it is signed and notarized, so some
-releases have no macOS download yet. The release notes say so; use the latest release
-that has a `.dmg`, and the app updates itself from there.
+**macOS**: one `.dmg` for every Mac, Apple silicon and Intel. It is signed and notarized
+by Apple. On release day it can arrive an hour or two after the other files.
 
 **Windows** installers are not signed with a code signing certificate yet. If
 SmartScreen says "Windows protected your PC", click **More info**, then **Run anyway**.
 
 ## Updates
 
-Graphrt checks for a new version on launch and every six hours, downloads it in the
+Graphrt checks for a new version on launch and every four hours, downloads it in the
 background and asks you to restart when it is ready. Nothing restarts on its own: if
 agents are running, you can restart when they are idle. **Settings > Updates** has
 **Check for updates**, the release notes and an **Automatically download updates**
