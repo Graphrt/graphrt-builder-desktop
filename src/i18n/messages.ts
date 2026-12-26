@@ -39,6 +39,7 @@ import { errorHelp } from './locales/errorHelp'
 import { githubPush } from './locales/githubPush'
 import { projects } from './locales/projects'
 import { studio } from './locales/studio'
+import { reportProblem } from './locales/reportProblem'
 import { admin } from './locales/admin'
 import { graphrtCredit } from './locales/graphrtCredit'
 import { buildSpend } from './locales/buildSpend'
@@ -89,6 +90,7 @@ const english = {
   projects: projects.en,
   githubPush: githubPush.en,
   studio: studio.en,
+  reportProblem: reportProblem.en,
   admin: admin.en,
   graphrtCredit: graphrtCredit.en,
   buildSpend: buildSpend.en,
@@ -138,6 +140,7 @@ const indonesian: Messages = {
   projects: projects.id,
   githubPush: githubPush.id,
   studio: studio.id,
+  reportProblem: reportProblem.id,
   admin: admin.id,
   graphrtCredit: graphrtCredit.id,
   buildSpend: buildSpend.id,
