@@ -221,7 +221,7 @@ A release starts by itself when a version bump reaches `main`; nobody pushes a t
    waited more than two hours for a runner (the run is then cancelled) or has no Apple
    secrets, the release is published with Windows and Linux only and its notes say macOS
    is not in this release. Nobody publishes by hand. Installed apps pick the update up from
-   `releases/latest/download/latest.json` within six hours (or right away with
+   `releases/latest/download/latest.json` within four hours (or right away with
    Settings > Updates > Check for updates). So the notes are final when the release PR
    merges: keep "What's new" in `CHANGELOG.md` to short bullets in plain language, since
    the readers are mostly not engineers.

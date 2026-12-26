@@ -29,7 +29,9 @@ Until 1.0, only the latest minor release receives security fixes.
 
 Update to 0.4.13 or newer. It fixes RUSTSEC-2026-0709 in the JavaScript engine of code
 steps. An agent that is already online keeps the old engine until you update it: open the
-agent and click **Update** in its online panel.
+agent and click **Update** in its online panel. **Resume** a paused agent first. An agent that
+runs your own server image has no **Update** button: choose an image with graphrt 2.1.1 or
+newer under **Advanced** when you put it online.
 
 ## Scope
 
