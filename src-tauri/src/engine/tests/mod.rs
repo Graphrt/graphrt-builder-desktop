@@ -4,6 +4,9 @@ mod chosen_file_inputs;
 mod editable_drafts;
 mod event_storage;
 mod heal;
+// Runs a stand-in document plugin with `python3` (Linux and macOS runners have it).
+#[cfg(unix)]
+mod imported_project_documents;
 mod live_azure_openai;
 mod live_bedrock;
 // Runs a stand-in local-file plugin with `python3` (Linux and macOS runners have it).

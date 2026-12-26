@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Fixed
+
+- **An imported project can make PDFs with `document-templates` (Graphrt Desktop and Studio).** A project from a zip or a GitHub link (the main workflow or a workflow it runs) now gets the same folders as an agent made in the app for every plugin that reads files only from folders its settings list, not only `duckdb`, `pptx-template`, `excel-csv` and `local-files`: the project folder for reading and its `reports/` for saving. `render_pdf` no longer stops with "Set DOCUMENT_TEMPLATES_INPUT_DIRS". The folders stay inside the project, Studio still drops a project's `plugin_env`, and a folder a person pointed at gets none, as before.
+
 ## [0.4.13] - 2026-12-25
 
 The app and Put it online run graphrt 2.1.1 (was 1.1.0). It fixes a security problem in the JavaScript engine of code steps, so everybody should update. Agents you already put online keep the old graphrt until you publish them again.

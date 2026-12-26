@@ -345,7 +345,9 @@ impl RunManager {
         }
     }
 
-    /// The folder settings of the local-file plugins of an imported project that its `plugin_env`
+    /// The folder settings of the plugins of an imported project that work on files of its folder
+    /// (`agent_files::abilities::file_reading_plugins` of the main workflow and the workflows it
+    /// runs, as for an agent made in the app: `document-templates` too) that its `plugin_env`
     /// and the person's plugin settings leave empty (Graphrt Studio drops `plugin_env`): the
     /// project folder for reading, its `reports/` for saving. Only for a project the app
     /// unpacked from a zip or a GitHub link: its workspace is then the project folder
@@ -360,9 +362,9 @@ impl RunManager {
         flow_yaml: &str,
         project: &crate::projects::ProjectRun,
     ) -> AppResult<crate::plugins::run_env::PluginEnv> {
-        let mut plugins = crate::agent_files::abilities::local_file_plugins(flow_yaml);
+        let mut plugins = crate::agent_files::abilities::file_reading_plugins(flow_yaml);
         for (_, linked) in &project.linked {
-            for plugin in crate::agent_files::abilities::local_file_plugins(linked) {
+            for plugin in crate::agent_files::abilities::file_reading_plugins(linked) {
                 if !plugins.contains(&plugin) {
                     plugins.push(plugin);
                 }
@@ -371,6 +373,7 @@ impl RunManager {
         let Some(files) = self.agent_files.as_ref().filter(|_| !plugins.is_empty()) else {
             return Ok(Default::default());
         };
+        let plugins: Vec<&str> = plugins.iter().map(String::as_str).collect();
         if !files.use_project_folder(agent_id, &project.run_dir)? {
             return Ok(Default::default());
         }
