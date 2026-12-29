@@ -71,7 +71,7 @@ on Windows run it in Git Bash).
 - **Agent builder**: describe the job, review and edit the drafted steps, test with
   your own inputs, approve, then schedule it or start it on a plugin event.
 - **AI models of your choice**: Ollama and other AI tools on your computer, or cloud
-  providers with your own keys. Keys stay in the system's credential store.
+  providers with your own keys. Keys are saved in the system's credential store, and copied only when you put an agent online.
 - **Approvals**: an agent asks before a tool sends a message, pays or changes data, and
   you can take over a conversation from the Inbox.
 - **Chatbots and knowledge bases**: answer customers from your documents, with sources

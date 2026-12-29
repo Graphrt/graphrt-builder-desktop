@@ -6,19 +6,18 @@
 //! its author; an address written by hand is none of those.
 //!
 //! Which plugin a step stands in for is found by retrieval, not by a table of words kept here: the words of the
-//! step (its title and the service its address names) are asked of the marketplace search, as the job itself is
-//! ([`crate::plugins::plugin_prompt::fitting`]), and a plugin counts only when both answers hold it. The job's
-//! answer says the plugin belongs to this job (the model was shown it), the step's answer says it is what this
-//! step does. The job's answer is the one the prompt was made from, so only the step is asked. Without the
-//! search (offline, switched off) the local word matcher answers both, and the same rule holds: a plugin the prompt
-//! did not list is never named.
+//! step (its title and the service its address names) are matched by the local word matcher on this computer
+//! ([`crate::plugins::plugin_prompt::fitting`] with [`PluginQuery::Local`]), and a plugin counts only when both the
+//! job's answer and the step's hold it. The job's answer says the plugin belongs to this job (the model was shown
+//! it), the step's answer says it is what this step does. The step's words are never sent to the marketplace
+//! search: the model wrote the title, and the address can name a host inside a company.
 //!
 //! The check is new and can be wrong (a plugin that lacks the one operation the step needs), so it is waivable and
 //! soft ([`super::waivers::HANDMADE`]): sent back once, then given up with a sentence to the person.
 
 use serde_json::Value as Json;
 
-use crate::plugins::plugin_prompt::{fitting, PluginPrompt};
+use crate::plugins::plugin_prompt::{fitting, PluginPrompt, PluginQuery};
 
 /// How many plugins of a step's answer count as "what this step does".
 const STEP_HITS: usize = 3;
@@ -99,7 +98,7 @@ pub(super) async fn problem(
     let mut problems = Vec::new();
     for step in &steps {
         let words = format!("{} {}", step.title, service_words(&step.host).join(" "));
-        let for_the_step = fitting(&words, &words, STEP_HITS).await;
+        let for_the_step = fitting(PluginQuery::Local, &words, STEP_HITS).await;
         let covering = for_the_step
             .hits
             .iter()
@@ -155,7 +154,12 @@ mod tests {
     async fn checked_listing(flow_yaml: &str, job: &str, unchanged: Option<&str>, listed: &[&str]) -> Option<String> {
         let _guard = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
         crate::plugins::active::publish_catalog(Some(std::sync::Arc::new(crate::plugins::tests::rates_catalog())));
-        let shown = crate::plugins::plugin_prompt::for_builder(job, job, &[]).await;
+        let shown = crate::plugins::plugin_prompt::for_builder(
+            crate::plugins::plugin_prompt::PluginQuery::Typed(job),
+            job,
+            &[],
+        )
+        .await;
         let shown = PluginPrompt { found: listed.iter().map(|name| (*name).to_owned()).collect(), ..shown };
         let found = problem(flow_yaml, job, unchanged, Some(&shown)).await;
         crate::plugins::active::publish_catalog(None);

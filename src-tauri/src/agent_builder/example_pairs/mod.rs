@@ -237,9 +237,13 @@ pub async fn match_examples(
             },
         );
         let before = db.get_agent(agent_id).ok()?.current_version;
-        let revision = super::revise_agent_from_chat(db, credentials, agent_id, &request, on_progress, Some(data_dir))
-            .await
-            .ok()?;
+        // The app writes this request from the example result (file names, columns, figures): it is matched on this
+        // computer, never sent to the plugin search.
+        let origin = super::RequestOrigin::Generated;
+        let revision =
+            super::revise_agent_from_chat(db, credentials, agent_id, &request, origin, on_progress, Some(data_dir))
+                .await
+                .ok()?;
         // An answer or a question back saves no version: nothing was fixed.
         (revision.agent.current_version != before)
             .then_some(Fixed { summary: revision.summary, previous_version: before })

@@ -519,7 +519,7 @@ async fn missing_credentials_are_reported() {
     assert!(matches!(build_result, Err(AppError::MissingCredentials(_))), "{build_result:?}");
 
     let agent = create_cafe_agent(&db);
-    let revise_result = revise_agent(&db, &credentials, &agent.id, "Change it", &|_| {}).await;
+    let revise_result = revise_agent(&db, &credentials, &agent.id, "Change it", RequestOrigin::Typed, &|_| {}).await;
     assert!(matches!(revise_result, Err(AppError::MissingCredentials(_))), "{revise_result:?}");
 }
 

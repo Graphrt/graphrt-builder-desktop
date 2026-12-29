@@ -105,7 +105,7 @@ describe('BuilderPage', () => {
     await sendChange('Skip places with fewer than 50 reviews')
     expect(screen.getByText('Skip places with fewer than 50 reviews', { selector: 'div' })).toBeInTheDocument()
     expect(screen.getByLabelText('Describe a change')).toHaveValue('')
-    expect(reviseAgentSpy).toHaveBeenCalledWith('maps-leads', 'Skip places with fewer than 50 reviews', expect.any(Function))
+    expect(reviseAgentSpy).toHaveBeenCalledWith('maps-leads', 'Skip places with fewer than 50 reviews', 'typed', expect.any(Function))
     expect(await screen.findByText('Changed just now')).toBeInTheDocument()
     expect(within(getStepsList()).getAllByRole('listitem')).toHaveLength(7)
 
@@ -124,10 +124,10 @@ describe('BuilderPage', () => {
     const reviseAgent = sampleBuilderBackend.reviseAgent
     let reportProgress: (progress: BuildProgress) => void = () => {}
     let finishRevision: () => void = () => {}
-    vi.spyOn(sampleBuilderBackend, 'reviseAgent').mockImplementation((agentId, instruction, onProgress) => {
+    vi.spyOn(sampleBuilderBackend, 'reviseAgent').mockImplementation((agentId, instruction, origin, onProgress) => {
       reportProgress = onProgress
       const revisionDone = new Promise<void>((resolve) => (finishRevision = resolve))
-      return revisionDone.then(() => reviseAgent(agentId, instruction, () => {}))
+      return revisionDone.then(() => reviseAgent(agentId, instruction, origin, () => {}))
     })
     renderBuilderPage()
     await screen.findByText('Write a short message')
@@ -170,8 +170,8 @@ describe('BuilderPage', () => {
 
   it('leaves out an empty explanation in the final reply', async () => {
     const reviseAgent = sampleBuilderBackend.reviseAgent
-    vi.spyOn(sampleBuilderBackend, 'reviseAgent').mockImplementation(async (agentId, instruction, onProgress) => ({
-      ...(await reviseAgent(agentId, instruction, onProgress)),
+    vi.spyOn(sampleBuilderBackend, 'reviseAgent').mockImplementation(async (agentId, instruction, origin, onProgress) => ({
+      ...(await reviseAgent(agentId, instruction, origin, onProgress)),
       explanation: '  ',
     }))
     renderBuilderPage()
@@ -426,8 +426,60 @@ describe('BuilderPage', () => {
     expect(screen.queryByText(fixRequest, { selector: 'div' })).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(reviseAgentSpy).toHaveBeenCalledWith('maps-leads', fixRequest, expect.any(Function))
+    expect(reviseAgentSpy).toHaveBeenCalledWith('maps-leads', fixRequest, 'generated', expect.any(Function))
     // Let the change finish so no state update lands after the test environment is gone.
+    await act(async () => {
+      await reviseAgentSpy.mock.results[0].value
+    })
+  })
+
+  it('keeps a prefilled request the app\'s after an edit, and a box emptied and typed again is the person\'s', async () => {
+    const reviseAgentSpy = vi.spyOn(sampleBuilderBackend, 'reviseAgent')
+    const fixRequest = 'The step "Read laporan_gaji.xlsx" failed: column Gaji Pokok not found. Please fix this step.'
+    renderBuilderPage('maps-leads', { [builderAskParam]: fixRequest })
+    await screen.findByText('Write a short message')
+    const prompt = screen.getByLabelText('Describe a change')
+
+    fireEvent.change(prompt, { target: { value: `${fixRequest} Keep the rest.` } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(reviseAgentSpy).toHaveBeenLastCalledWith('maps-leads', `${fixRequest} Keep the rest.`, 'generated', expect.any(Function))
+    await act(async () => {
+      await reviseAgentSpy.mock.results[0].value
+    })
+
+    // After sending, the next words are typed by the person.
+    fireEvent.change(prompt, { target: { value: 'Skip places with fewer than 50 reviews' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(reviseAgentSpy).toHaveBeenLastCalledWith('maps-leads', 'Skip places with fewer than 50 reviews', 'typed', expect.any(Function))
+    await act(async () => {
+      await reviseAgentSpy.mock.results[1].value
+    })
+  })
+
+  it('keeps a prefilled request the app\'s when the box is emptied and the text is pasted back', async () => {
+    const reviseAgentSpy = vi.spyOn(sampleBuilderBackend, 'reviseAgent')
+    const fixRequest = 'The step "Read laporan_gaji.xlsx" failed: column Gaji Pokok not found. Please fix this step.'
+    renderBuilderPage('maps-leads', { [builderAskParam]: fixRequest })
+    await screen.findByText('Write a short message')
+    const prompt = screen.getByLabelText('Describe a change')
+    fireEvent.change(prompt, { target: { value: '' } })
+    fireEvent.change(prompt, { target: { value: fixRequest } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(reviseAgentSpy).toHaveBeenCalledWith('maps-leads', fixRequest, 'generated', expect.any(Function))
+    await act(async () => {
+      await reviseAgentSpy.mock.results[0].value
+    })
+  })
+
+  it('counts a prefilled box the person empties and types again as typed', async () => {
+    const reviseAgentSpy = vi.spyOn(sampleBuilderBackend, 'reviseAgent')
+    renderBuilderPage('maps-leads', { [builderAskParam]: 'The step "Search Google Maps" failed. Please fix this step.' })
+    await screen.findByText('Write a short message')
+    const prompt = screen.getByLabelText('Describe a change')
+    fireEvent.change(prompt, { target: { value: '' } })
+    fireEvent.change(prompt, { target: { value: 'Skip places with fewer than 50 reviews' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(reviseAgentSpy).toHaveBeenCalledWith('maps-leads', 'Skip places with fewer than 50 reviews', 'typed', expect.any(Function))
     await act(async () => {
       await reviseAgentSpy.mock.results[0].value
     })
@@ -447,7 +499,7 @@ describe('BuilderPage', () => {
     expect(reviseAgentSpy).not.toHaveBeenCalled()
 
     fireEvent.keyDown(prompt, { key: 'Enter' })
-    expect(reviseAgentSpy).toHaveBeenCalledWith('maps-leads', 'Skip places with fewer than 50 reviews', expect.any(Function))
+    expect(reviseAgentSpy).toHaveBeenCalledWith('maps-leads', 'Skip places with fewer than 50 reviews', 'typed', expect.any(Function))
     expect(prompt).toHaveValue('')
     await act(async () => {
       await reviseAgentSpy.mock.results[0].value

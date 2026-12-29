@@ -40,7 +40,7 @@
     ],
     "category": "DeveloperTool",
     "shortDescription": "Build and run automation agents on your computer",
-    "longDescription": "graphrt desktop: build, test and run automation agents on your own computer. Agents, runs and documents stay on the machine; keys and secrets go to the system credential store.",
+    "longDescription": "graphrt desktop: build, test and run automation agents on your own computer. Agents, runs and documents are saved on your computer, keys and secrets in the system credential store.",
     "macOS": {
       "entitlements": "Entitlements.plist"
     },

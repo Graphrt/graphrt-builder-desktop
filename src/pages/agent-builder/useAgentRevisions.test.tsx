@@ -28,7 +28,7 @@ describe('useAgentRevisions', () => {
 
     let sendPromise: Promise<void> = Promise.resolve()
     act(() => {
-      sendPromise = result.current.sendChangeRequest('add a step')
+      sendPromise = result.current.sendChangeRequest('add a step', 'typed')
     })
     expect(result.current.isBusy).toBe(true)
     unmount()
@@ -46,7 +46,7 @@ describe('useAgentRevisions', () => {
     const { result } = renderHook(() => useAgentRevisions({ agentId: 'maps-leads', currentVersion: 1, onAgentChanged }))
 
     await act(async () => {
-      await result.current.sendChangeRequest('what is this file for?')
+      await result.current.sendChangeRequest('what is this file for?', 'typed')
     })
 
     expect(result.current.exchanges[0]?.status).toBe('done')

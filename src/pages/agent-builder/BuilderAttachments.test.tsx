@@ -60,7 +60,7 @@ describe('files and pictures in the builder chat', () => {
     fireEvent.change(box, { target: { value: 'Answer from this price list' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
-    expect(reviseSpy).toHaveBeenCalledWith('maps-leads', 'Answer from this price list', expect.any(Function), { paths: ['price list.pdf'], pastedPictures: [] })
+    expect(reviseSpy).toHaveBeenCalledWith('maps-leads', 'Answer from this price list', 'typed', expect.any(Function), { paths: ['price list.pdf'], pastedPictures: [] })
     // The chip leaves the composer and shows under the sent message, without a remove button.
     expect(screen.queryByRole('button', { name: 'Remove price list.pdf' })).not.toBeInTheDocument()
     const sent = within(screen.getByRole('list', { name: 'Sent with this message' }))
@@ -121,7 +121,7 @@ describe('files and pictures in the builder chat', () => {
     fireEvent.change(box, { target: { value: 'Make the message look like this' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
-    const attachments = reviseSpy.mock.calls[0][3]
+    const attachments = reviseSpy.mock.calls[0][4]
     expect(attachments?.paths).toEqual([])
     expect(attachments?.pastedPictures).toEqual([{ name: 'Pasted picture.png', dataBase64: btoa('\x89PNG') }])
     await act(async () => {
@@ -183,7 +183,7 @@ describe('files and pictures in the builder chat', () => {
     expect(screen.queryByRole('button', { name: 'Remove a.pdf' })).not.toBeInTheDocument()
     fireEvent.change(box, { target: { value: 'Use this' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(reviseSpy.mock.calls[0][3]).toEqual({ paths: ['b.pdf'], pastedPictures: [] })
+    expect(reviseSpy.mock.calls[0][4]).toEqual({ paths: ['b.pdf'], pastedPictures: [] })
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50))
     })
@@ -205,7 +205,7 @@ describe('files and pictures in the builder chat', () => {
     const box = await openBuilder()
     fireEvent.change(box, { target: { value: 'Skip places with fewer than 50 reviews' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(reviseSpy).toHaveBeenCalledWith('maps-leads', 'Skip places with fewer than 50 reviews', expect.any(Function))
+    expect(reviseSpy).toHaveBeenCalledWith('maps-leads', 'Skip places with fewer than 50 reviews', 'typed', expect.any(Function))
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50))
     })

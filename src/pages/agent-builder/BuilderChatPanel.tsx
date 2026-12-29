@@ -3,7 +3,7 @@ import { ModelPickerChip } from '@/pages/new-agent/ModelPickerChip'
 import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { splitPaneColumnClassName, splitPaneScrollClassName } from '@/components/layout'
 import { useFollowNewContent } from '@/hooks/useFollowNewContent'
-import type { Agent, BuilderMessage, FlowStep } from '@/api/types'
+import type { Agent, BuilderMessage, FlowStep, RequestOrigin } from '@/api/types'
 import { joinClassNames, StrokeIcon, VisuallyHidden } from '@/components/ui'
 import { FileDropTarget } from '@/components/fileDrop'
 import { AttachButton, ComposerAttachments } from './BuilderAttachmentViews'
@@ -13,6 +13,7 @@ import { ChatResizeHandle } from './ChatResizeHandle'
 import { assistantBlockClassNames, PanelHeader, UserChatBubble } from './ChatBubbles'
 import { describeDraftActivity } from './draftActivity'
 import type { BuilderAskDraft } from './useBuilderAskDraft'
+import { originOf } from './requestOrigin'
 import { CompactDraftStepList } from './DraftPreviewParts'
 import { NodesEditNotice } from './nodes/sync/NodesEditNotice'
 import { SavedChatMessages } from './SavedChatMessages'
@@ -158,7 +159,7 @@ function ChangeReply({ agentId, exchange, steps, undoableRevision, isBusy, onTog
 
 interface ChangeRequestFormProps {
   isBusy: boolean
-  onSubmitRequest: (request: string, sentFiles?: SentFiles) => void
+  onSubmitRequest: (request: string, origin: RequestOrigin, sentFiles?: SentFiles) => void
   /** The files and pictures waiting to go with the next request. */
   attachments: BuilderAttachments
   /** Request to put in the box for the user to review and send (never sent by itself). */
@@ -171,11 +172,17 @@ interface ChangeRequestFormProps {
 /** Prompt box at the bottom of the chat column. */
 function ChangeRequestForm({ isBusy, onSubmitRequest, attachments, askDraft, canChange = true, cannotChangeReason = null }: ChangeRequestFormProps) {
   const [draftRequest, setDraftRequest] = useState('')
+  // Every text the app put in the box ("Fix it in chat") while the chat is open. It can quote the error of a run,
+  // so a message that still holds one is the app's and never reaches the plugin search on the server, also after an
+  // edit, an undo, a paste or a send that failed and is pasted again. The origin is decided from the text when it is
+  // sent ([`originOf`]).
+  const prefillsRef = useRef<string[]>([])
   const promptRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
     if (!askDraft) return
     setDraftRequest(askDraft.text)
+    prefillsRef.current = [...prefillsRef.current, askDraft.text]
     promptRef.current?.focus()
   }, [askDraft])
 
@@ -183,7 +190,7 @@ function ChangeRequestForm({ isBusy, onSubmitRequest, attachments, askDraft, can
     const trimmedRequest = draftRequest.trim()
     if (!trimmedRequest || isBusy || !canChange || attachments.isChecking) return
     const files = attachments.takeForSending()
-    onSubmitRequest(trimmedRequest, files.length > 0 ? { attachments: attachmentsRequest(files), chips: chipsOf(files) } : undefined)
+    onSubmitRequest(trimmedRequest, originOf(trimmedRequest, prefillsRef.current), files.length > 0 ? { attachments: attachmentsRequest(files), chips: chipsOf(files) } : undefined)
     setDraftRequest('')
   }
 
@@ -248,7 +255,7 @@ interface BuilderChatPanelProps {
   latestRevision: LatestRevision | null
   isBusy: boolean
   undoErrorMessage: string | null
-  onSubmitRequest: (request: string, sentFiles?: SentFiles) => void
+  onSubmitRequest: (request: string, origin: RequestOrigin, sentFiles?: SentFiles) => void
   onToggleUndo: () => void
   /** "Stop" next to "Working on it…": cancels the change in progress. */
   onStopRequest?: () => void

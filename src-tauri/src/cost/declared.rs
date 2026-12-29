@@ -22,10 +22,10 @@ pub struct DeclaredCall {
 }
 
 impl DeclaredCall {
-    /// The call as the router's `POST /estimate` takes it.
+    /// The call as the router's `POST /estimate` takes it. The step name stays on this side: the
+    /// router answers in the order the calls were sent, and the estimate names them by position.
     pub fn to_json(&self) -> Value {
         let mut call = json!({
-            "node": self.node,
             "model": self.model,
             "prompt_chars": self.prompt_chars,
             "count": self.count,

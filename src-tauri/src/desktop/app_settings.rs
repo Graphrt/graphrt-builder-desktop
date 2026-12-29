@@ -72,8 +72,9 @@ pub struct AppSettings {
     /// UI language (`en` / `id`). `None` until the frontend stores the system language on
     /// first launch; saving `None` keeps the stored value, so an older frontend cannot clear it.
     pub language: Option<UiLanguage>,
-    /// Let the builder find plugins through the marketplace service (a shortened version of the
-    /// request is sent, see `plugins::plugin_search`). Off: it matches words on this computer.
+    /// Let the builder find plugins through the marketplace service (a shortened version of what
+    /// the person typed is sent, never text the app writes itself, see `plugins::plugin_prompt`).
+    /// Off: it matches words on this computer and sends none of the person's words.
     pub plugin_search_enabled: bool,
     /// Keep a recording of every run (what it asked models and tools, and what came back), so a
     /// run can be played again without calling a model and a failed run can be mended. Off by

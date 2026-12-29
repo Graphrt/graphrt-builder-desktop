@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { restoreAgentVersion } from '@/api/agents'
 import { reviseAgent, stopAgentRevision } from '@/api/builder'
 import { isBackendErrorWithCode } from '@/api/client'
-import { type BuildProgress, type BuildStage, type ChatAttachments, type DraftPreview } from '@/api/types'
+import { type BuildProgress, type BuildStage, type ChatAttachments, type DraftPreview, type RequestOrigin } from '@/api/types'
 import { useIsMountedRef } from '@/hooks/useIsMountedRef'
 import { describeError } from '@/lib/agentDisplay'
 import type { FileChipData } from './builderAttachments'
@@ -97,14 +97,14 @@ export function useAgentRevisions({ agentId, currentVersion, onAgentChanged }: U
     updateExchange(exchangeId, { reply, draft: progress.draft, explanation: progress.draft.explanation, writingStage: progress.stage })
   }
 
-  async function sendChangeRequest(request: string, sentFiles?: SentFiles) {
+  async function sendChangeRequest(request: string, origin: RequestOrigin, sentFiles?: SentFiles) {
     if (isBusy || currentVersion === null) return
     const exchangeId = exchanges.length + 1
     const pendingExchange: ChatExchange = { id: exchangeId, request, files: sentFiles?.chips, status: 'pending', reply: messages().builder.workingOnIt, changedStepIds: [], explanation: '', draft: null, writingStage: null }
     setExchanges((previousExchanges) => [...previousExchanges, pendingExchange])
     setIsBusy(true)
     try {
-      const revision = await reviseAgent(agentId, request, (progress) => applyRevisionProgress(exchangeId, progress), ...(sentFiles ? [sentFiles.attachments] : []))
+      const revision = await reviseAgent(agentId, request, origin, (progress) => applyRevisionProgress(exchangeId, progress), ...(sentFiles ? [sentFiles.attachments] : []))
       await onAgentChanged(exchangeId)
       if (!isMountedRef.current) return
       updateExchange(exchangeId, {

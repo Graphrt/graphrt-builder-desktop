@@ -31,6 +31,12 @@ const REPLAY_MARKER_EXTENSION: &str = "replay-of";
 /// Values shorter than this are not treated as secrets to scrub from a recording.
 const MIN_SECRET_LEN: usize = 8;
 
+/// The saved secret values that are taken out of a recording: values shorter than
+/// [`MIN_SECRET_LEN`] would hide ordinary words.
+pub(crate) fn secrets_worth_scrubbing(secrets: Vec<String>) -> Vec<String> {
+    secrets.into_iter().filter(|value| value.len() >= MIN_SECRET_LEN).collect()
+}
+
 /// What a started run does with a recording.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordingRequest {
@@ -176,8 +182,7 @@ impl RecordingStore {
     }
 
     fn rules(secrets: Vec<String>) -> Rules {
-        let secrets = secrets.into_iter().filter(|value| value.len() >= MIN_SECRET_LEN);
-        Rules::new(&[], &[]).with_secrets(secrets)
+        Rules::new(&[], &[]).with_secrets(secrets_worth_scrubbing(secrets))
     }
 
     /// A new recording of `run_id`: every call the run makes is kept.

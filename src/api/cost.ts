@@ -22,10 +22,16 @@ export function getSavingsPlan(runId: string): Promise<SavingsPlan> {
   return callBackend('get_savings_plan', { runId })
 }
 
-/** Tries the recorded run on the chosen models and says which steps to move. This spends what the plan said. */
-export function tryCheaperModels(runId: string, models: string[]): Promise<SavingsAdvice> {
-  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCostBackend.tryCheaperModels(runId, models)
-  return callBackend('try_cheaper_models', { runId, models })
+/**
+ * Tries the recorded run on the chosen models and says which steps to move. This spends about what the plan said
+ * and sends the answers of the run to Graphrt, so the screen says what is sent and asks every time first.
+ *
+ * @param consent - The person agreed in that question; the backend refuses the call without it (boolean)
+ * @throws BackendError - `invalid_input` without consent
+ */
+export function tryCheaperModels(runId: string, models: string[], consent: boolean): Promise<SavingsAdvice> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCostBackend.tryCheaperModels(runId, models, consent)
+  return callBackend('try_cheaper_models', { runId, models, consent })
 }
 
 /** Moves steps of the agent to the models the advice named, as a new version of the agent. */

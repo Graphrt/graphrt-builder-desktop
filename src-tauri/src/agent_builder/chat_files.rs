@@ -365,12 +365,19 @@ pub(crate) struct ChatExtras {
     /// is a change, and the questions the app asks of a person's message (where the data comes from, which account) are
     /// not asked of it.
     pub from_the_app: bool,
+    /// Who wrote the request: only a typed one may reach the plugin search on the server.
+    pub origin: super::RequestOrigin,
 }
 
 impl ChatExtras {
     /// The extras of a request the app writes itself ([`ChatExtras::from_the_app`]).
     pub(crate) fn from_the_app() -> Self {
         Self { from_the_app: true, ..Self::default() }
+    }
+
+    /// The extras of a message without files, written by `origin`.
+    pub(crate) fn with_origin(origin: super::RequestOrigin) -> Self {
+        Self { origin, ..Self::default() }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -538,12 +545,14 @@ pub async fn revise_from_chat(
     services: &ChatServices<'_>,
     agent_id: &str,
     instruction: &str,
+    origin: super::RequestOrigin,
     attachments: &ChatAttachments,
     on_progress: &(dyn Fn(BuildProgress) + Send + Sync),
 ) -> AppResult<RevisionResult> {
     let ChatServices { db, credentials, knowledge, data_dir } = *services;
     if attachments.is_empty() {
-        return super::revise_agent_from_chat(db, credentials, agent_id, instruction, on_progress, data_dir).await;
+        return super::revise_agent_from_chat(db, credentials, agent_id, instruction, origin, on_progress, data_dir)
+            .await;
     }
     let instruction = instruction.trim();
     if instruction.is_empty() {
@@ -553,7 +562,8 @@ pub async fn revise_from_chat(
     let builder = super::resolve_builder_model(db, credentials)?;
     let prepared = prepare(attachments, &format!("{}\n{instruction}", agent.description), &builder.choice).await?;
     let base = knowledge_files::create_for_build(knowledge, &agent.description, &prepared.knowledge_paths)?;
-    let extras = ChatExtras { knowledge_base: base.clone(), ..prepared.extras.clone() };
+    // The names of the files never reach the plugin search: only the typed message does, when it was typed.
+    let extras = ChatExtras { knowledge_base: base.clone(), origin, ..prepared.extras.clone() };
     let language = super::language::of_change(instruction, &agent.description);
     let revision = async {
         let done = super::revise_agent_with_extras(db, &builder, agent_id, instruction, &extras, on_progress)

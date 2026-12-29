@@ -26,7 +26,7 @@ Get-FileHash <file>                             # Windows (PowerShell)
 | --- | --- | --- |
 | macOS | `graphrt_<version>_universal.dmg` | Open the `.dmg` and drag graphrt to Applications |
 | Windows x64 | `graphrt_<version>_x64-setup.exe` or `graphrt_<version>_x64_en-US.msi` | Run the installer. The `.exe` installs for your user only, without admin rights |
-| Linux x64 / arm64 | `.AppImage`, `.deb` or `.rpm` | `.deb`: `sudo apt install ./graphrt_<version>_amd64.deb`. `.rpm`: `sudo dnf install ./graphrt-<version>-1.x86_64.rpm`. `.AppImage`: `chmod +x` it and run it (needs FUSE 2, `libfuse2` on Ubuntu) |
+| Linux x64 / arm64 | `.AppImage`, `.deb` or `.rpm` | `.deb`: `sudo apt install ./graphrt_<version>_amd64.deb`. `.rpm`: `sudo dnf install ./graphrt-<version>-1.x86_64.rpm`. `.AppImage`: `chmod +x` it and run it (needs FUSE 3, the package `fuse3` on Ubuntu and Debian) |
 
 Linux files use `amd64` / `x86_64` or `arm64` / `aarch64` in their names.
 

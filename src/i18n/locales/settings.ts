@@ -81,7 +81,7 @@ export const settings = defineMessages(
     crashReportCount: (count: number) => `${count} crash ${count === 1 ? 'report' : 'reports'}`,
     pluginSearch: 'Find plugins with the Graphrt marketplace',
     pluginSearchHint:
-      'To suggest plugins, the builder sends a shortened version of your request (up to 300 characters, without emails, links, long numbers or file paths, never file contents) to the Graphrt marketplace, which does not store it; when this is off, the builder matches words on this computer instead',
+      'To suggest plugins, the builder sends a short part (up to 300 characters) of the description on New agent and of the chat messages you type to the Graphrt marketplace, which does not store it. The description can also be the text of a template you picked. Graphrt first takes out the email addresses, links, file paths, long numbers and keys it recognizes. Files you attach are never sent there. Neither are repairs, steps and members added with a button, or messages the app put in the chat box. When this is off, the builder sends none of your words and matches them on this computer',
     shareCrashReports: 'Help improve graphrt: offer to share crash reports',
     shareCrashReportsHint: 'After a crash, offer to open a GitHub issue you can read before you submit it. Nothing is ever sent by itself',
     noCrashReports: 'No crash reports on this computer',
@@ -255,7 +255,7 @@ export const settings = defineMessages(
     crashReportCount: (count) => `${count} laporan crash`,
     pluginSearch: 'Cari plugin lewat marketplace Graphrt',
     pluginSearchHint:
-      'Untuk menyarankan plugin, builder mengirim versi ringkas permintaanmu (maksimal 300 karakter, tanpa email, tautan, nomor panjang atau lokasi file, tidak pernah isi file) ke marketplace Graphrt, yang tidak menyimpannya. Kalau dimatikan, builder mencocokkan kata di komputer ini',
+      'Untuk menyarankan plugin, builder mengirim potongan singkat (maksimal 300 karakter) dari deskripsi di Agent baru dan pesan chat yang kamu ketik ke marketplace Graphrt, yang tidak menyimpannya. Deskripsi itu juga bisa berupa teks template yang kamu pilih. Graphrt lebih dulu membuang alamat email, tautan, lokasi file, nomor panjang, dan key yang dikenali. File yang kamu lampirkan tidak pernah dikirim ke sana. Begitu juga perbaikan, langkah dan anggota yang ditambah lewat tombol, serta pesan yang diisi aplikasi di kotak chat. Kalau dimatikan, builder tidak mengirim kata yang kamu ketik dan mencocokkannya di komputer ini',
     shareCrashReports: 'Bantu kembangkan Graphrt dengan menawarkan berbagi laporan crash',
     shareCrashReportsHint: 'Setelah crash, kamu ditawari membuka issue GitHub yang bisa kamu baca dulu sebelum dikirim. Tidak ada yang terkirim dengan sendirinya',
     noCrashReports: 'Tidak ada laporan crash di komputer ini',

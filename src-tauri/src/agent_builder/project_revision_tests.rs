@@ -360,7 +360,17 @@ use crate::credentials::CredentialStore;
 
 async fn say(db: &Database, data: &Path, agent_id: &str, message: &str) -> RevisionResult {
     // No model is set up: these requests never need one.
-    revise_agent_from_chat(db, &CredentialStore::in_memory(), agent_id, message, &|_| {}, Some(data)).await.unwrap()
+    revise_agent_from_chat(
+        db,
+        &CredentialStore::in_memory(),
+        agent_id,
+        message,
+        RequestOrigin::Typed,
+        &|_| {},
+        Some(data),
+    )
+    .await
+    .unwrap()
 }
 
 #[tokio::test]
