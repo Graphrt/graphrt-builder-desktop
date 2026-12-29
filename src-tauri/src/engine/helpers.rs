@@ -20,6 +20,7 @@ use super::preparation::{self, RunScope};
 use crate::agent_files::{FileAccess, FileScope};
 use crate::agent_graph::abilities::listed_helpers;
 use crate::error::{AppError, AppResult};
+use crate::recordings::instrument::RecordingPlan;
 
 /// Most agents linked to one run, helpers of helpers included.
 pub const MAX_LINKED_AGENTS: usize = 32;
@@ -93,13 +94,16 @@ pub(crate) fn link_helper_agents_with(
             plugin_env: None,
         };
         let tools = agent_tool_registry(dependencies, vec![helper.id.clone()]);
-        let (helper_engine, env) = preparation::prepare_engine_and_env(
+        // In the test of a cheaper model a helper stops the test before its first step.
+        let helper_plan = dependencies.trial.as_ref().and_then(RecordingPlan::for_helper);
+        let (helper_engine, env) = preparation::prepare_engine_and_env_recorded(
             &helper_flow,
             &scope,
             &dependencies.credentials,
             &dependencies.db,
             &*dependencies.model_source,
             tools,
+            helper_plan.as_ref(),
         )
         .map_err(|error| describe_helper_error(&helper.name, error))?;
         let link = LinkedWorkflow::new(helper_engine.graph().clone())

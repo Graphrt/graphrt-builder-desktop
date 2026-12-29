@@ -205,6 +205,50 @@ impl AgentFiles {
         })
     }
 
+    /// The copies of the file at `real_path` that a run already stored for `scope` (see
+    /// [`Self::store_run_input_file`]): `uploads/<name>`, `uploads/<name>-2` and so on with the
+    /// same bytes, in that order. Reads only: nothing is stored (the test of a cheaper model).
+    ///
+    /// # Errors
+    /// The problem of the file itself, as [`Self::store_run_input_file`] says it.
+    pub async fn stored_run_input_copies(
+        &self,
+        scope: &FileScope,
+        abilities: FileAbilities,
+        real_path: PathBuf,
+    ) -> Result<Vec<AttachedFile>, AttachProblem> {
+        let view = self.view(scope).map_err(|_| AttachProblem::NotStored)?;
+        let checked = graphrt_files::blocking(move || {
+            let host_file = read_host_file(&real_path)?;
+            check_content(host_file, abilities)
+        })
+        .await
+        .map_err(|_| AttachProblem::NotStored)??;
+        let size = u64::try_from(checked.bytes.len()).unwrap_or(u64::MAX);
+        let (stem, extension) = safe_name_parts(&checked.name);
+        let mut copies = Vec::new();
+        for attempt in 1..=MAX_NAME_ATTEMPTS {
+            let numbered = if attempt == 1 { stem.clone() } else { format!("{stem}-{attempt}") };
+            let file_name = match &extension {
+                Some(extension) => format!("{numbered}.{extension}"),
+                None => numbered,
+            };
+            let Ok(path) = WorkspacePath::parse(&format!("{UPLOADS_DIR}/{file_name}")) else { continue };
+            let Ok(stored) = view.inspect(&path).await else { continue };
+            if stored.entry.size != size {
+                continue;
+            }
+            if view.read(&path, 0, size.saturating_add(1)).await.is_ok_and(|bytes| bytes == checked.bytes) {
+                copies.push(AttachedFile {
+                    value: view.file_value(&stored),
+                    card: card_of(&view, &stored),
+                    path: stored.entry.path.to_string(),
+                });
+            }
+        }
+        Ok(copies)
+    }
+
     /// Removes an attached file that was not sent (the person took it off the message).
     /// Only files below `uploads/` of `scope` can be removed this way.
     ///

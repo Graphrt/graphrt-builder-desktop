@@ -49,3 +49,23 @@ fn a_recording_opened_before_its_run_has_an_id_is_found_by_the_runs_id() {
     assert!(!store.has("run-9"));
     assert!(!store.has("early-id"));
 }
+
+/// Every built-in step kind is either plain (it runs in the test of a cheaper model) or played from
+/// the recording there. A kind graphrt adds is played (so a new kind never goes out by accident);
+/// this list says which ones are, so a new one is looked at.
+#[test]
+fn the_test_of_a_cheaper_model_plays_every_built_in_step_that_reaches_out() {
+    use super::trial::{recorded_kinds, APPROVAL_KINDS, PLAIN_KINDS};
+    let registry = crate::flow::builtin_node_registry();
+    let recorded = recorded_kinds(&registry);
+    let expected: std::collections::BTreeSet<String> =
+        ["code", "http-request", "knowledge-index", "knowledge-list", "knowledge-retrieval", "workflow"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+    assert_eq!(recorded, expected, "built-in kinds played from the recording in the test");
+    // `document-extractor` is a plugin step on this app's graphrt: played like every plugin step.
+    for kind in instrument::WHOLE_KINDS {
+        assert!(!PLAIN_KINDS.contains(&kind) && !APPROVAL_KINDS.contains(&kind), "{kind}");
+    }
+}

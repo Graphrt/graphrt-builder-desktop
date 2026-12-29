@@ -4,6 +4,7 @@
 
 use graphrt_core::RunInput;
 
+use super::chosen_files::{put_file_inputs_in_workspace, InputCopies};
 use super::{preparation, RunManager};
 use crate::error::{AppError, AppResult};
 use crate::recordings::instrument::RecordingPlan;
@@ -30,7 +31,11 @@ impl RunManager {
     ) -> AppResult<Observation> {
         let tools = self.agent_tools(&agent.id);
         let trusted_hosts = self.db.trusted_lookup_hosts(&agent.id)?;
-        let folders = self.run_folders(&agent.id, flow_yaml, None)?;
+        // The test of a cheaper model writes nothing in the agent's folder.
+        let folders = match plan.trial {
+            Some(_) => self.run_folders_read_only(&agent.id, flow_yaml)?,
+            None => self.run_folders(&agent.id, flow_yaml, None)?,
+        };
         let engine = self.engine_for(agent, flow_yaml, &trusted_hosts, tools, None, &folders.plugin_env, Some(plan))?;
         let mut run_input = RunInput::new()
             .sys("user_id", crate::memory::APP_USER)
@@ -44,11 +49,27 @@ impl RunManager {
         if files_chosen {
             super::chosen_files::attach_chosen_files(flow_yaml, &mut run_input.inputs)?;
             if let Some(access) = self.file_access(&agent.id) {
-                super::chosen_files::copy_file_inputs_to_workspace(&access, flow_yaml, &mut run_input.inputs).await?;
+                // A test reuses the copy the recorded run stored instead of storing one more.
+                let recording = match plan.trial {
+                    Some(_) => Some(std::fs::read_to_string(plan.session.path()).map_err(|error| {
+                        AppError::Internal(format!("could not read the recording of the test: {error}"))
+                    })?),
+                    None => None,
+                };
+                let copies = match &recording {
+                    Some(recording) => InputCopies::Reuse { recording },
+                    None => InputCopies::Store,
+                };
+                put_file_inputs_in_workspace(&access, flow_yaml, &mut run_input.inputs, copies).await?;
             }
         }
         run_input.env = preparation::workflow_env(flow_yaml, &self.credentials)?;
-        let mut observation = follow(engine.run(run_input)).await;
+        let stream = engine.run(run_input);
+        // The guard of a test aborts the run where it stops (see `recordings::trial`).
+        if let Some(guard) = &plan.trial {
+            guard.attach(stream.handle());
+        }
+        let mut observation = follow(stream).await;
         let summary = plan.session.finish();
         observation.misses = summary.misses;
         // A step that swallowed the missing call (an agent hands a failed tool call to its

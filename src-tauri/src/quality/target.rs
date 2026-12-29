@@ -54,6 +54,7 @@ impl CheckDependencies {
             model_source: self.model_source.clone(),
             agent_files: self.agent_files.clone(),
             read_only_memory: true,
+            trial: None,
         };
         let flow_yaml = crate::agent_graph::abilities::without_memory_writes(flow_yaml)?;
         let flow_yaml = flow_yaml.as_str();

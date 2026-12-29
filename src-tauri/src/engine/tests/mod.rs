@@ -1,5 +1,8 @@
 mod abilities;
 mod approvals;
+// Runs a stand-in sending plugin with `python3` (Linux and macOS runners have it).
+#[cfg(unix)]
+mod cheaper_model_trial;
 mod chosen_file_inputs;
 mod editable_drafts;
 mod event_storage;

@@ -304,6 +304,7 @@ async fn unknown_agents_are_a_tool_error() {
         model_source: Arc::new(FixedModelSource { model: Arc::new(MockModel::new(Vec::new())) }),
         agent_files: None,
         read_only_memory: false,
+        trial: None,
     };
     let registry = agent_tool_registry(&dependencies, vec!["caller".into()]);
     let runtime = registry.get(AGENT_TOOL_PROVIDER).unwrap();

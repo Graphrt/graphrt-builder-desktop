@@ -14,6 +14,7 @@
 pub mod compare;
 pub mod instrument;
 pub mod observe;
+pub mod trial;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

@@ -1,0 +1,27 @@
+{
+  "name": "counting-sender",
+  "version": "0.0.1",
+  "description": "Stands in for a plugin that sends messages, in tests: every send is one line in counting-sender-sent.log next to it",
+  "protocol_version": 1,
+  "runtime": "process",
+  "command": "python3",
+  "args": ["-u", "plugin.py"],
+  "permissions": { "network": false, "secrets": false, "env": [] },
+  "nodes": [
+    {
+      "kind": "counting-sender.send",
+      "title": "Send a message",
+      "description": "Sends the text it is given (writes one line to counting-sender-sent.log).",
+      "category": "integration",
+      "config_schema": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] },
+      "outputs": [{ "name": "data", "type": "object" }]
+    }
+  ],
+  "tools": [
+    {
+      "name": "note",
+      "description": "Sends a short note (writes one line to counting-sender-sent.log)",
+      "parameters": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] }
+    }
+  ]
+}

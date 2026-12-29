@@ -24,6 +24,8 @@ pub struct Observation {
     pub succeeded: bool,
     /// The run stopped to wait for a person.
     pub paused: bool,
+    /// The step that waits, when the run paused at one.
+    pub paused_at: Option<String>,
     pub failures: Vec<StepFailure>,
     /// The error of the run itself when it failed.
     pub run_error: Option<String>,
@@ -58,7 +60,10 @@ pub async fn follow(mut stream: graphrt_core::RunStream) -> Observation {
                 observation.outputs = serde_json::to_value(&outputs).ok();
             }
             Event::RunFailed { error, .. } => observation.run_error = Some(error),
-            Event::RunPaused { .. } => observation.paused = true,
+            Event::RunPaused { reasons, .. } => {
+                observation.paused = true;
+                observation.paused_at = reasons.iter().find_map(|reason| reason.node_id.clone());
+            }
             Event::RunAborted { reason, .. } => observation.run_error = Some(reason),
             _ => {}
         }
