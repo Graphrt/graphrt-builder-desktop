@@ -8,7 +8,9 @@
 //!   (none written: the provider's recommended model). Only the vendors' own APIs: Azure OpenAI and Amazon
 //!   Bedrock keep their own dates, and Graphrt Credit's router picks its models itself, so neither is listed.
 //!   `answeredBy`: the vendor still answers the old name, with this model and at its price (Gemini).
-//! - `toolsOnlyWithoutReasoning`: models whose Chat Completions take tools only with `reasoning_effort: none`.
+//! - `modelRules`: what a model refuses in a request (sampling settings, thinking settings, a forced tool, a
+//!   prefill, a reasoning effort, tools with reasoning), each with the vendor page it was read from. They are
+//!   applied by [`crate::model_rules`].
 //!
 //! A date is a calendar day: a model counts as closed from that day on (UTC). The day is always passed in
 //! ([`today`] in the app), so tests never depend on the real date.
@@ -44,6 +46,12 @@ pub struct ModelRule {
     pub refuses_thinking_budget: bool,
     /// The model answers a forced tool call (`tool_choice` `tool` or `any`) with a 400.
     pub refuses_forced_tool: bool,
+    /// The model answers `thinking: {type: disabled}` with a 400.
+    pub refuses_thinking_off: bool,
+    /// The model answers a prefill (messages that end with an assistant message) with a 400.
+    pub refuses_prefill: bool,
+    /// The model thinks without a `thinking` field, and its thinking counts in `max_tokens`.
+    pub thinks_by_default: bool,
     /// The `reasoning_effort` values the model takes; empty when the rule says nothing about it.
     pub reasoning_efforts: Vec<String>,
     /// The effort the model uses when a request sets none.
@@ -202,9 +210,9 @@ fn without_date(name: &str) -> &str {
             return head;
         }
     }
-    if name.len() > 11 {
-        let (head, tail) = name.split_at(name.len() - 11);
-        if tail.starts_with('-') && is_date(&tail[1..]) {
+    // Cut by characters, not bytes: a name may hold a non-breaking hyphen or another letter outside ASCII.
+    if let Some((head, tail)) = name.len().checked_sub(11).and_then(|cut| name.split_at_checked(cut)) {
+        if tail.strip_prefix('-').is_some_and(is_date) {
             return head;
         }
     }

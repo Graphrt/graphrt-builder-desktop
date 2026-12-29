@@ -268,7 +268,8 @@ fn harness_with_both(openai: &FakeServer, anthropic: &FakeServer, today: fn() ->
     Harness { runs, ..harness }
 }
 
-/// An agent on claude-opus-4-5 (served until 22 January 2027) with the settings the app's builder writes.
+/// An agent on claude-opus-4-5 (served until 22 January 2027) with the settings the app's builder writes, thinking
+/// turned off, and a step whose prompt ends with an assistant message (a prefill, which Opus 4.5 takes).
 const OPUS_4_5: &str = r#"version: "1"
 name: opus
 graph:
@@ -276,9 +277,16 @@ graph:
     - { id: start, type: start, variables: [ { variable: q, type: paragraph, required: true } ] }
     - id: write
       type: llm
-      model: { provider: anthropic, name: claude-opus-4-5, completion_params: { temperature: 0.2, max_tokens: 200 } }
+      model: { provider: anthropic, name: claude-opus-4-5, completion_params: { temperature: 0.2, max_tokens: 200, thinking: { type: disabled } } }
       prompt_template:
         - { role: user, text: "{{#start.q#}}" }
+    - id: lead
+      type: llm
+      title: Start the answer
+      model: { provider: anthropic, name: claude-opus-4-5 }
+      prompt_template:
+        - { role: user, text: "{{#start.q#}}" }
+        - { role: assistant, text: "Answer:" }
     - id: pick
       type: parameter-extractor
       model: { provider: anthropic, name: claude-opus-4-5 }
@@ -288,7 +296,8 @@ graph:
     - { id: end, type: end, outputs: [ { variable: city, value_selector: [pick, city] } ] }
   edges:
     - { source: start, target: write }
-    - { source: write, target: pick }
+    - { source: write, target: lead }
+    - { source: lead, target: pick }
     - { source: pick, target: end }
 "#;
 
@@ -304,11 +313,17 @@ async fn a_claude_agent_that_works_today_still_works_after_the_one_click_switch_
 
     let switched = crate::commands::cost::replace_closing_models_on(&harness.db, &agent.id, before_the_day()).unwrap();
     assert!(
-        switched.flow_yaml.contains("claude-opus-5-5") && !switched.flow_yaml.contains("temperature"),
+        switched.flow_yaml.contains("claude-opus-5-5")
+            && !switched.flow_yaml.contains("temperature")
+            && !switched.flow_yaml.contains("disabled"),
         "{}",
         switched.flow_yaml
     );
     assert!(switched.flow_yaml.contains("reasoning_mode: prompt"), "{}", switched.flow_yaml);
+    // The step with a prefill stays on Opus 4.5, which takes it; the dialog names it.
+    let document: Json = serde_saphyr::from_str(&switched.flow_yaml).unwrap();
+    let lead = document["graph"]["nodes"].as_array().unwrap().iter().find(|node| node["id"] == "lead").unwrap();
+    assert_eq!(lead["model"]["name"], "claude-opus-4-5");
     let run = harness.runs.start_run(&agent.id, RunTrigger::Manual, json!({"q": "Ship it to Bandung"})).await.unwrap();
     wait_for_status(&harness.sink, &run.id, RunStatus::Succeeded).await;
     // The fake refuses what Anthropic refuses: the request before the fit would have failed.
@@ -316,6 +331,14 @@ async fn a_claude_agent_that_works_today_still_works_after_the_one_click_switch_
     assert!(raw.is_some());
     let forced = json!({"model": "claude-opus-5-5", "tool_choice": {"type": "tool", "name": "x"}});
     assert!(crate::model_rules::fake_anthropic_refusal(&forced).is_some());
+    let off = json!({"model": "claude-opus-5-5", "thinking": {"type": "disabled"}});
+    assert!(crate::model_rules::fake_anthropic_refusal(&off).is_some());
+    let prefill = json!({"model": "claude-opus-5-5", "messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "Answer:"}]});
+    assert!(crate::model_rules::fake_anthropic_refusal(&prefill).is_some());
+    assert!(crate::model_rules::fake_anthropic_refusal(
+        &json!({"model": "claude-opus-4-5", "messages": prefill["messages"]})
+    )
+    .is_none());
     let bodies: Vec<Json> = anthropic.requests_to("/v1/messages").iter().map(FakeRequest::json).collect();
     assert!(bodies
         .iter()
@@ -366,6 +389,22 @@ async fn a_closed_backup_that_failed_is_named_and_a_closed_model_without_price_t
     assert_eq!(failed.last().unwrap()["closed_model"]["replacement"], "claude-haiku-5-5");
 }
 
+#[tokio::test]
+async fn a_dated_model_name_with_a_money_limit_runs_on_this_computer() {
+    let openai = fake_openai(before_the_day()).await;
+    let anthropic = FakeServer::start(|r| anthropic_on(day("2027-01-13"), None, r)).await;
+    let harness = harness_with_both(&openai, &anthropic, before_the_day, true);
+    let flow = answer_flow("gpt-4o-mini").replace(
+        "{ provider: openai, name: gpt-4o-mini, completion_params: { max_tokens: 100 } }",
+        "{ provider: anthropic, name: claude-haiku-4-5-20251001 }",
+    );
+    let agent = create_agent(&harness.db, &flow);
+    let limit = crate::engine::spending::SpendingLimit { max_total_tokens: None, max_cost_micros: Some(100_000) };
+    crate::engine::spending::save(&harness.db, &agent.id, limit).unwrap();
+    let run = harness.runs.start_run(&agent.id, RunTrigger::Manual, json!({"question": "Hi?"})).await.unwrap();
+    wait_for_status(&harness.sink, &run.id, RunStatus::Succeeded).await;
+}
+
 fn extractor_flow(params: &str) -> String {
     format!(
         r#"version: "1"
@@ -390,17 +429,26 @@ graph:
 #[tokio::test]
 async fn a_tool_step_on_gpt_6_luna_picked_by_hand_runs_on_this_computer_and_online() {
     let server = fake_openai(on_the_day()).await;
-    // Not fitted: requests go as the saved document says, as an online copy sends them.
-    let harness = harness_on(&server, on_the_day);
-    // As the Nodes view or the Source tab writes it: saving fits it.
-    let agent = create_agent(&harness.db, &extractor_flow(""));
-    assert!(agent.flow_yaml.contains("reasoning_effort: none"), "{}", agent.flow_yaml);
+    // On this computer each request is fitted as it is sent (`RuleFittedModel`); the saved step stays as written.
+    let fitted = harness_with_model(crate::model_rules::RuleFittedModel::around("openai", openai_model(&server)));
+    let here = Harness { runs: fitted.runs.with_today(on_the_day), ..fitted };
+    let agent = create_agent(&here.db, &extractor_flow(""));
+    assert_eq!(agent.flow_yaml, extractor_flow(""), "saving keeps what was written");
     let run =
-        harness.runs.start_run(&agent.id, RunTrigger::Manual, json!({"message": "Ship it to Bandung"})).await.unwrap();
-    wait_for_status(&harness.sink, &run.id, RunStatus::Succeeded).await;
+        here.runs.start_run(&agent.id, RunTrigger::Manual, json!({"message": "Ship it to Bandung"})).await.unwrap();
+    wait_for_status(&here.sink, &run.id, RunStatus::Succeeded).await;
+    assert_eq!(server.requests_to("/chat/completions").last().unwrap().json()["reasoning_effort"], "none");
+    // Online nothing fits a request: the copy that goes online is fitted, and runs as it is sent.
+    let online = harness_on(&server, on_the_day);
+    let (copy, changes) = crate::agent_graph::model_fit::fit_document(&extractor_flow(""));
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    let agent = create_agent(&online.db, &copy);
+    let run =
+        online.runs.start_run(&agent.id, RunTrigger::Manual, json!({"message": "Ship it to Bandung"})).await.unwrap();
+    wait_for_status(&online.sink, &run.id, RunStatus::Succeeded).await;
     let last = server.requests_to("/chat/completions").last().unwrap().json();
     assert_eq!(last["reasoning_effort"], "none");
-    assert_eq!(harness.db.get_run(&run.id).unwrap().outputs.unwrap()["city"], "Bandung");
+    assert_eq!(online.db.get_run(&run.id).unwrap().outputs.unwrap()["city"], "Bandung");
     // The fake refuses the request without it, as OpenAI does.
     let raw = json!({"model": "gpt-6-luna", "tools": [{"type": "function"}]});
     assert!(crate::model_rules::fake_openai_refusal(&raw).is_some());

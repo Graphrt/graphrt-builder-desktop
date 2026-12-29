@@ -53,12 +53,21 @@ export const modelClosing = defineMessages(
     changesTitle: 'Settings the new models do not take',
     changeSampling: (step: string, model: string, setting: string) => `${step}: ${model} does not take the ${setting} setting, so it is left out.`,
     changeThinking: (step: string, model: string) => `${step}: ${model} does not take a fixed thinking budget, so it is left out.`,
+    changeThinkingOff: (step: string, model: string) => `${step}: ${model} does not let thinking be turned off, so that setting is left out.`,
     changeForcedTool: (step: string, model: string) => `${step}: ${model} cannot be made to call a tool, so this step reads the details from its text answer.`,
     changeEffortNone: (step: string, model: string) => `${step}: ${model} uses tools only without extra reasoning, so reasoning is set to none.`,
+    changeEffortNoneSampling: (step: string, model: string) =>
+      `${step}: ${model} takes a temperature only without extra reasoning, so reasoning is set to none and the temperature stays.`,
     changeEffort: (step: string, model: string, from: string, to: string) => `${step}: ${model} does not know the reasoning level ${from}, so it is set to ${to}.`,
     changeEffortRemoved: (step: string, model: string, from: string) => `${step}: ${model} does not know the reasoning level ${from}, so it is left out.`,
     backupChange: (step: string, model: string) =>
       `${step}: the backup ${model} does not take all of this step’s settings. On this computer the app adjusts them when it steps in. An online copy sends them as they are, so there the backup may refuse the call.`,
+    backupChangeWeb: (step: string, model: string) =>
+      `${step}: the backup ${model} does not take all of this step’s settings, so it may refuse the call when it steps in.`,
+    keptForPrefill: (step: string, model: string) =>
+      `${step} stays on its model. Its prompt ends with an Assistant message, which ${model} refuses. End the prompt with a User message, then switch again.`,
+    thinkingInLimit: (step: string, model: string, limit: number) =>
+      `${step}: ${model} may think before it answers, and that thinking counts in the step’s limit of ${limit} tokens. The limit stays as it is. Raise it if answers come back cut off.`,
     askOwner: 'An owner of your team can switch it in Connections.',
     switchAll: 'Switch to the suggested models',
     confirmTitle: 'Switch the models of this agent?',
@@ -116,12 +125,21 @@ export const modelClosing = defineMessages(
     changesTitle: 'Pengaturan yang tidak diterima model baru',
     changeSampling: (step, model, setting) => `Di langkah ${step}, ${model} tidak menerima pengaturan ${setting}, jadi pengaturan itu dihapus.`,
     changeThinking: (step, model) => `Di langkah ${step}, ${model} tidak menerima batas berpikir yang tetap, jadi batas itu dihapus.`,
+    changeThinkingOff: (step, model) => `Di langkah ${step}, ${model} tidak bisa diatur untuk tidak berpikir, jadi pengaturan itu dihapus.`,
     changeForcedTool: (step, model) => `Di langkah ${step}, ${model} tidak bisa dipaksa memanggil tool, jadi langkah ini membaca isiannya dari jawaban teks.`,
     changeEffortNone: (step, model) => `Di langkah ${step}, ${model} hanya memakai tool tanpa penalaran tambahan, jadi penalaran diatur ke none.`,
+    changeEffortNoneSampling: (step, model) =>
+      `Di langkah ${step}, ${model} hanya menerima temperature tanpa penalaran tambahan, jadi penalaran diatur ke none dan temperature tetap dipakai.`,
     changeEffort: (step, model, from, to) => `Di langkah ${step}, ${model} tidak mengenal tingkat penalaran ${from}, jadi diganti ${to}.`,
     changeEffortRemoved: (step, model, from) => `Di langkah ${step}, ${model} tidak mengenal tingkat penalaran ${from}, jadi pengaturan itu dihapus.`,
     backupChange: (step, model) =>
       `Di langkah ${step}, cadangan ${model} tidak menerima semua pengaturan langkah ini. Di komputer ini aplikasi menyesuaikannya saat cadangan dipakai. Salinan online mengirimnya apa adanya, jadi di sana cadangan bisa menolak permintaan itu.`,
+    backupChangeWeb: (step, model) =>
+      `Di langkah ${step}, cadangan ${model} tidak menerima semua pengaturan langkah ini, jadi cadangan itu bisa menolak permintaannya saat dipakai.`,
+    keptForPrefill: (step, model) =>
+      `Langkah ${step} tetap memakai model lamanya. Prompt-nya diakhiri pesan Assistant, dan ${model} menolak itu. Akhiri prompt dengan pesan User, lalu ganti lagi.`,
+    thinkingInLimit: (step, model, limit) =>
+      `Di langkah ${step}, ${model} bisa berpikir dulu sebelum menjawab, dan proses berpikir itu ikut dihitung dalam batas ${limit} token langkah ini. Batasnya tidak diubah. Naikkan kalau jawabannya terpotong.`,
     askOwner: 'Owner tim kamu bisa menggantinya di Koneksi.',
     switchAll: 'Ganti ke model yang disarankan',
     confirmTitle: 'Ganti model agent ini?',

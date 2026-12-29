@@ -1515,7 +1515,8 @@ impl DeployService {
         requirements: &[PluginRequirement],
         whatsapp_cloud_available: bool,
     ) -> AppResult<CompatibilityReport> {
-        let (online_copy, fallbacks_left_here) = self.online_agent_and_fallbacks_left(agent)?;
+        let (online_copy, fallbacks_left_here, fitted) = self.online_agent_fitted(agent)?;
+        let settings_fitted_online = self.settings_fitted_online(&online_copy, fitted);
         let summary = crate::flow::summarize_flow(&online_copy.flow_yaml)?;
         let (helpers, helpers_problem) = self.helpers_or_problem(&online_copy)?;
         // Asked once: an unread answer is asked again later, and one check tells one answer.
@@ -1613,6 +1614,7 @@ impl DeployService {
                 &online_copy,
             )?,
             fallbacks_left_here: fallbacks_left_here.iter().map(crate::model_fallbacks::Fallback::label).collect(),
+            settings_fitted_online,
             graphrt_credit_online,
         };
         Ok(compatibility::check_compatibility(&facts))
@@ -3638,15 +3640,16 @@ impl DeployService {
     /// workflow ([`crate::chatbot_setup::flow_for_online`]), so the online copy and agent files
     /// answer as the checked and released version did here.
     fn online_agent(&self, agent: &Agent) -> AppResult<Agent> {
-        Ok(self.online_agent_and_fallbacks_left(agent)?.0)
+        Ok(self.online_agent_fitted(agent)?.0)
     }
 
-    /// [`Self::online_agent`] and the backup models it leaves on this computer: only those the
-    /// installed tools can ask online go (see [`compatibility::fallback_runs_online`]).
-    fn online_agent_and_fallbacks_left(
+    /// [`Self::online_agent`], the backup models it leaves on this computer (only those the installed tools can ask
+    /// online go, see [`compatibility::fallback_runs_online`]), and the settings fitted to the models online or that
+    /// a model online refuses and nothing could fit (a backup, a prompt that ends with an assistant message).
+    fn online_agent_fitted(
         &self,
         agent: &Agent,
-    ) -> AppResult<(Agent, Vec<crate::model_fallbacks::Fallback>)> {
+    ) -> AppResult<(Agent, Vec<crate::model_fallbacks::Fallback>, Vec<crate::agent_graph::model_fit::FitChange>)> {
         let mut online = agent.clone();
         let flow_yaml = crate::chatbot_setup::flow_for_online(&self.db, agent)?;
         // Asked only when the agent has backups: most agents have none.
@@ -3665,10 +3668,29 @@ impl DeployService {
             } else {
                 crate::flow::agent_profile::without_step_limits(flow_yaml)
             };
-        // Online there is no `model_rules::RuleFittedModel`: each step goes with only the settings its model takes,
-        // also for an agent saved before this app fitted documents on save.
-        online.flow_yaml = crate::agent_graph::model_fit::fit_document(&flow_yaml).0;
-        Ok((online, left))
+        // Online there is no `model_rules::RuleFittedModel`: each step goes with only the settings its model takes.
+        let (flow_yaml, changes) = crate::agent_graph::model_fit::fit_document(&flow_yaml);
+        online.flow_yaml = flow_yaml;
+        Ok((online, left, changes))
+    }
+
+    /// What [`Self::online_agent_fitted`] changes or cannot fit, for the agent and the helpers its copy carries,
+    /// one line each.
+    fn settings_fitted_online(&self, agent: &Agent, own: Vec<crate::agent_graph::model_fit::FitChange>) -> Vec<String> {
+        let mut lines: Vec<String> =
+            own.iter().map(|change| compatibility::describe_fit_change(None, change)).collect();
+        let helpers = std::cell::RefCell::new(Vec::new());
+        // The helpers' problems are told by their own item of the check.
+        let _ = agent_file::bundled_helpers(&self.db, agent, &|helper| {
+            let (online, _, changes) = self.online_agent_fitted(helper)?;
+            helpers
+                .borrow_mut()
+                .extend(changes.iter().map(|change| compatibility::describe_fit_change(Some(&helper.name), change)));
+            Ok(online)
+        });
+        lines.extend(helpers.into_inner());
+        lines.dedup();
+        lines
     }
 
     /// The agent as a `.grt` bundle: its workflow plus, when it uses knowledge, the knowledge

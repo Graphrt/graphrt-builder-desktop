@@ -38,25 +38,115 @@
       ]
     },
     {
+      "provider": "openai",
+      "names": ["gpt-5.4-nano"],
+      "reasoningEfforts": ["none", "low", "medium", "high", "xhigh"],
+      "defaultEffort": "none",
+      "toolsNeedNoReasoning": true,
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-5.4-nano: Reasoning.effort supports none (default), low, medium, high and xhigh",
+        "https://developers.openai.com/api/docs/guides/migrate-to-responses: Starting with GPT-5.4, Chat Completions does not support tool calling with reasoning_effort values other than none"
+      ]
+    },
+    {
+      "provider": "openai",
+      "names": ["gpt-5.5"],
+      "reasoningEfforts": ["none", "low", "medium", "high", "xhigh"],
+      "defaultEffort": "medium",
+      "toolsNeedNoReasoning": true,
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-5.5: Reasoning.effort supports none, low, medium (default), high and xhigh",
+        "https://developers.openai.com/api/docs/guides/migrate-to-responses: Starting with GPT-5.4, Chat Completions does not support tool calling with reasoning_effort values other than none"
+      ]
+    },
+    {
+      "provider": "openai",
+      "names": ["gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"],
+      "reasoningEfforts": ["none", "low", "medium", "high", "xhigh", "max"],
+      "defaultEffort": "medium",
+      "toolsNeedNoReasoning": true,
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-5.6-sol: Reasoning.effort supports none, low, medium (default), high, xhigh and max. The gpt-5.6 alias routes requests to GPT-5.6 Sol (the same on the gpt-5.6-terra and gpt-5.6-luna pages)",
+        "https://developers.openai.com/api/docs/guides/migrate-to-responses: Starting with GPT-5.4, Chat Completions does not support tool calling with reasoning_effort values other than none"
+      ]
+    },
+    {
+      "provider": "openai",
+      "names": ["gpt-6-sol"],
+      "reasoningEfforts": ["none", "low", "medium", "high", "xhigh", "max"],
+      "defaultEffort": "medium",
+      "toolsNeedNoReasoning": true,
+      "samplingOnlyWithoutReasoning": true,
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-6-sol: reasoning.effort supports none, low, medium (default), high, xhigh and max. Chat Completions supports function calling only with reasoning_effort set to none",
+        "https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra: GPT-6 Sol and GPT-6 Luna support function calling in Chat Completions only with reasoning_effort none. When reasoning effort is not none, remove temperature, top_p and top_logprobs"
+      ]
+    },
+    {
       "provider": "anthropic",
       "names": ["claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-mythos-5-2", "claude-mythos-5-1"],
       "refusesSampling": ["temperature", "top_p", "top_k"],
       "refusesThinkingBudget": true,
       "refusesForcedTool": true,
+      "refusesThinkingOff": true,
+      "refusesPrefill": true,
+      "thinksByDefault": true,
       "sources": [
         "https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration: API version 2023-06-01, Claude 4.7 and later models: temperature only 1, top_p only 0.99, top_k none, any other value returns a 400 error. Thinking type enabled returns a 400 error on these models",
-        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools: Fable 5.2 and 5.1, Mythos 5.2 and 5.1, Opus 5.6 and 5.5, Sonnet 5.6 and 5.5 return a 400 error for tool_choice tool and any"
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools: Fable 5.2 and 5.1, Mythos 5.2 and 5.1, Opus 5.6 and 5.5, Sonnet 5.6 and 5.5 return a 400 error for tool_choice tool and any",
+        "https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration: Thinking types by model, \"disabled\" returns a 400 error on Fable 5.2 and 5.1, Mythos 5.2 and 5.1, Opus 5.6 and 5.5, Sonnet 5.6 and 5.5, Fable 5 and Mythos 5",
+        "https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration: without a thinking field these models use adaptive thinking (Claude 4.8 and earlier: off). Output limit: max_tokens covers thinking and text together",
+        "https://platform.claude.com/docs/en/build-with-claude/working-with-messages: Prefilling, Claude 4.5 and earlier models accept a prefill. All other models: the API returns a 400 error"
       ]
     },
     {
       "provider": "anthropic",
-      "names": ["claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5", "claude-fable-5", "claude-mythos-5"],
+      "names": ["claude-fable-5", "claude-mythos-5"],
       "refusesSampling": ["temperature", "top_p", "top_k"],
       "refusesThinkingBudget": true,
-      "refusesForcedTool": false,
+      "refusesThinkingOff": true,
+      "refusesPrefill": true,
+      "thinksByDefault": true,
       "sources": [
         "https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration: API version 2023-06-01, Claude 4.7 and later models: temperature only 1, top_p only 0.99, top_k none, any other value returns a 400 error. Thinking type enabled returns a 400 error on these models",
-        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools: models not in the forced tool list accept forced tool use"
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools: models not in the forced tool list accept forced tool use",
+        "https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration: Thinking types by model, \"disabled\" returns a 400 error on Fable 5.2 and 5.1, Mythos 5.2 and 5.1, Opus 5.6 and 5.5, Sonnet 5.6 and 5.5, Fable 5 and Mythos 5",
+        "https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration: without a thinking field these models use adaptive thinking (Claude 4.8 and earlier: off). Output limit: max_tokens covers thinking and text together",
+        "https://platform.claude.com/docs/en/build-with-claude/working-with-messages: Prefilling, Claude 4.5 and earlier models accept a prefill. All other models: the API returns a 400 error"
+      ]
+    },
+    {
+      "provider": "anthropic",
+      "names": ["claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5"],
+      "refusesSampling": ["temperature", "top_p", "top_k"],
+      "refusesThinkingBudget": true,
+      "refusesPrefill": true,
+      "thinksByDefault": true,
+      "sources": [
+        "https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration: API version 2023-06-01, Claude 4.7 and later models: temperature only 1, top_p only 0.99, top_k none, any other value returns a 400 error. Thinking type enabled returns a 400 error on these models",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools: models not in the forced tool list accept forced tool use",
+        "https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration: without a thinking field these models use adaptive thinking (Claude 4.8 and earlier: off). Output limit: max_tokens covers thinking and text together",
+        "https://platform.claude.com/docs/en/build-with-claude/working-with-messages: Prefilling, Claude 4.5 and earlier models accept a prefill. All other models: the API returns a 400 error"
+      ]
+    },
+    {
+      "provider": "anthropic",
+      "names": ["claude-opus-4-8", "claude-opus-4-7"],
+      "refusesSampling": ["temperature", "top_p", "top_k"],
+      "refusesThinkingBudget": true,
+      "refusesPrefill": true,
+      "sources": [
+        "https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration: API version 2023-06-01, Claude 4.7 and later models: temperature only 1, top_p only 0.99, top_k none, any other value returns a 400 error. Thinking type enabled returns a 400 error on these models",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools: models not in the forced tool list accept forced tool use",
+        "https://platform.claude.com/docs/en/build-with-claude/working-with-messages: Prefilling, Claude 4.5 and earlier models accept a prefill. All other models: the API returns a 400 error"
+      ]
+    },
+    {
+      "provider": "anthropic",
+      "names": ["claude-opus-4-6", "claude-sonnet-4-6"],
+      "refusesPrefill": true,
+      "sources": [
+        "https://platform.claude.com/docs/en/build-with-claude/working-with-messages: Prefilling, Claude 4.5 and earlier models accept a prefill. All other models: the API returns a 400 error"
       ]
     }
   ],

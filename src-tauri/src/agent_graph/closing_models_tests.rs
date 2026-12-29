@@ -120,9 +120,16 @@ graph:
     - id: write
       type: llm
       title: Write the answer
-      model: { provider: anthropic, name: claude-opus-4-5-20251101, completion_params: { temperature: 0.2 } }
+      model: { provider: anthropic, name: claude-opus-4-5-20251101, completion_params: { temperature: 0.2, max_tokens: 300, thinking: { type: disabled } } }
       prompt_template:
         - { role: user, text: "{{#start.q#}}" }
+    - id: lead
+      type: llm
+      title: Start the answer
+      model: { provider: anthropic, name: claude-opus-4-5, completion_params: { temperature: 0.2 } }
+      prompt_template:
+        - { role: user, text: "{{#start.q#}}" }
+        - { role: assistant, text: "Answer:" }
     - id: pick
       type: parameter-extractor
       title: Pull out the city
@@ -133,7 +140,8 @@ graph:
     - { id: end, type: end, outputs: [ { variable: answer, value_selector: [write, text] } ] }
   edges:
     - { source: start, target: write }
-    - { source: write, target: pick }
+    - { source: write, target: lead }
+    - { source: lead, target: pick }
     - { source: pick, target: end }
 "#;
 
@@ -144,19 +152,38 @@ fn switching_claude_drops_what_the_new_model_refuses_and_says_so() {
     let document: Json = serde_saphyr::from_str(&changed).unwrap();
     let node =
         |id: &str| document["graph"]["nodes"].as_array().unwrap().iter().find(|node| node["id"] == id).unwrap().clone();
-    assert_eq!(node("write")["model"], serde_json::json!({"provider": "anthropic", "name": "claude-opus-5-5"}));
+    // No temperature, no "thinking off"; the output limit stays as it is, and the dialog says thinking counts in it.
+    assert_eq!(
+        node("write")["model"],
+        serde_json::json!({"provider": "anthropic", "name": "claude-opus-5-5", "completion_params": {"max_tokens": 300}})
+    );
     assert_eq!(node("pick")["reasoning_mode"], "prompt");
-    let fixes: Vec<(&str, &crate::model_rules::Fix)> =
-        changes.iter().map(|change| (change.step_id.as_str(), &change.fix)).collect();
+    // A prompt that ends with an assistant message stays on its model, untouched: only the person can rewrite it.
+    assert_eq!(
+        node("lead")["model"],
+        serde_json::json!({"provider": "anthropic", "name": "claude-opus-4-5", "completion_params": {"temperature": 0.2}})
+    );
+    let fixes: Vec<(&str, &str, &Fix)> =
+        changes.iter().map(|change| (change.step_id.as_str(), change.model.as_str(), &change.fix)).collect();
     assert_eq!(
         fixes,
         [
-            ("write", &crate::model_rules::Fix::RemoveSampling { setting: "temperature".into() }),
-            ("pick", &crate::model_rules::Fix::NoForcedTool)
+            ("write", "claude-opus-5-5", &Fix::RemoveSampling { setting: "temperature".into() }),
+            ("write", "claude-opus-5-5", &Fix::RemoveThinkingOff),
+            ("write", "claude-opus-5-5", &Fix::ThinkingCountsInMaxTokens { max_tokens: 300 }),
+            ("lead", "claude-opus-5-5", &Fix::EndsWithAssistant),
+            ("pick", "claude-opus-5-5", &Fix::NoForcedTool),
         ]
+    );
+    // The step left on its model is still on the list.
+    let left = closing_models(&changed, day("2027-01-13")).unwrap();
+    assert_eq!(
+        left[0].steps,
+        [ClosingStep { id: "lead".into(), title: Some("Start the answer".into()), place: ModelPlace::Step }]
     );
     // The dated name's price is the price of its model.
     let found = closing_models(OPUS_4_5, day("2027-01-13")).unwrap();
+    assert_eq!(found[0].model, "claude-opus-4-5-20251101");
     assert_eq!(found[0].price, Some(Price { input: 5.0, output: 25.0 }));
 }
 

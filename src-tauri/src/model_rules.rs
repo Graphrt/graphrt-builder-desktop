@@ -3,20 +3,24 @@
 //! The rules come from the vendors' own pages and live in `src/lib/modelLifecycle.json` (`modelRules`, each with
 //! the page it was read from; see [`crate::model_lifecycle::rule_for`]). One function, [`decide`], says what has to
 //! change for a model: sampling settings it refuses, a thinking budget it refuses, a forced tool call it refuses,
-//! a reasoning effort it does not know, tools that need `reasoning_effort: none`. It is applied in two places:
+//! thinking turned off where it cannot be, a reasoning effort it does not know, tools that need
+//! `reasoning_effort: none`. A prompt that ends with an assistant message (a prefill) is refused by some models
+//! and cannot be fitted: it is only named. It is applied in three places:
 //!
-//! - every request to OpenAI, Anthropic or Gemini on this computer ([`RuleFittedModel`], wrapped around each of
-//!   them in the model registry), so the builder, its plan, the quality judges, a run and a backup model all get it,
-//!   whatever wrote the request;
-//! - every document the app saves (`storage::agents`, through `agent_graph::model_fit`) and every copy it puts
-//!   online, so the saved steps say what is really sent and an online copy works without this computer.
+//! - every request to OpenAI, Anthropic, Gemini or DeepSeek with the person's own key on this computer
+//!   ([`RuleFittedModel`], wrapped around each of them in the model registry), so the builder, its plan, the
+//!   quality judges, a run and a backup model all get it, whatever wrote the request;
+//! - the one-click switch off a closing model, whose dialog lists every change (`agent_graph::closing_models`);
+//! - the copy of an agent that goes online, whose check lists every change (`agent_graph::model_fit`).
+//!
+//! A saved document is never fitted: it stays as the person or the builder wrote it.
 //!
 //! Nothing here changes which model is used: only settings the model would answer with a 400.
 
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
-use graphrt_llm::{ChatModel, ChatRequest, ChatStream, LlmError, ToolChoice};
+use graphrt_llm::{ChatModel, ChatRequest, ChatStream, LlmError, Role, ToolChoice};
 use serde::Serialize;
 use serde_json::{json, Value as Json};
 
@@ -47,12 +51,16 @@ pub struct Settings {
     pub top_k: bool,
     /// `thinking: {type: enabled, budget_tokens}`.
     pub thinking_budget: bool,
+    /// `thinking: {type: disabled}`.
+    pub thinking_off: bool,
     /// The call forces a tool (`tool_choice` `tool` or `any`; an extractor step in its default mode).
     pub forced_tool: bool,
     pub reasoning_effort: Option<String>,
     pub effort: Option<String>,
     /// The call offers tools.
     pub sends_tools: bool,
+    /// The messages end with an assistant message (a prefill).
+    pub ends_with_assistant: bool,
 }
 
 /// One change a rule asks for.
@@ -63,12 +71,28 @@ pub enum Fix {
     RemoveSampling { setting: String },
     /// Leave out the thinking budget.
     RemoveThinkingBudget,
+    /// Leave out `thinking: {type: disabled}`: the model always may think.
+    RemoveThinkingOff,
     /// Do not force a tool call (an extractor step reads the answer from text instead).
     NoForcedTool,
-    /// Set an effort the model takes.
-    SetEffort { key: EffortKey, from: Option<String>, to: String },
+    /// Set an effort the model takes. `tools`: set to `none` because the call sends tools, which the model takes only
+    /// without reasoning (else for a level it does not know, or to keep a temperature).
+    SetEffort { key: EffortKey, from: Option<String>, to: String, tools: bool },
     /// Leave out an effort the model does not know.
     RemoveEffort { key: EffortKey, from: String },
+    /// The model refuses a prompt that ends with an assistant message. Nothing here can change the prompt: the
+    /// one-click switch leaves such a step on its model, and an online copy is told.
+    EndsWithAssistant,
+    /// Only said, by the one-click switch: the new model thinks by default, and its thinking counts in the step's
+    /// output limit, which stays as it is.
+    ThinkingCountsInMaxTokens { max_tokens: u64 },
+}
+
+impl Fix {
+    /// Whether applying it changes a setting (the last two are only said).
+    pub fn changes_a_setting(&self) -> bool {
+        !matches!(self, Self::EndsWithAssistant | Self::ThinkingCountsInMaxTokens { .. })
+    }
 }
 
 fn accepts(rule: &ModelRule, effort: &str) -> bool {
@@ -89,6 +113,12 @@ pub fn decide(rule: &ModelRule, settings: &Settings) -> Vec<Fix> {
     if settings.thinking_budget && rule.refuses_thinking_budget {
         fixes.push(Fix::RemoveThinkingBudget);
     }
+    if settings.thinking_off && rule.refuses_thinking_off {
+        fixes.push(Fix::RemoveThinkingOff);
+    }
+    if settings.ends_with_assistant && rule.refuses_prefill {
+        fixes.push(Fix::EndsWithAssistant);
+    }
     let mut sends_tools = settings.sends_tools;
     if settings.forced_tool && rule.refuses_forced_tool {
         fixes.push(Fix::NoForcedTool);
@@ -106,7 +136,7 @@ pub fn decide(rule: &ModelRule, settings: &Settings) -> Vec<Fix> {
         if accepts(rule, &value) {
             set.push((key, Some(value)));
         } else if value == "minimal" && accepts(rule, "low") {
-            fixes.push(Fix::SetEffort { key, from: Some(value), to: "low".into() });
+            fixes.push(Fix::SetEffort { key, from: Some(value), to: "low".into(), tools: false });
             set.push((key, Some("low".into())));
         } else {
             fixes.push(Fix::RemoveEffort { key, from: value });
@@ -119,7 +149,7 @@ pub fn decide(rule: &ModelRule, settings: &Settings) -> Vec<Fix> {
         .or_else(|| set.first())
         .and_then(|(_, v)| v.clone());
     let effective = explicit.clone().or_else(|| rule.default_effort.clone()).unwrap_or_else(|| "none".into());
-    let set_none = |fixes: &mut Vec<Fix>| {
+    let set_none = |fixes: &mut Vec<Fix>, tools: bool| {
         let from = settings.reasoning_effort.clone();
         fixes.retain(|fix| {
             !matches!(
@@ -128,7 +158,7 @@ pub fn decide(rule: &ModelRule, settings: &Settings) -> Vec<Fix> {
                     | Fix::RemoveEffort { key: EffortKey::ReasoningEffort, .. }
             )
         });
-        fixes.push(Fix::SetEffort { key: EffortKey::ReasoningEffort, from, to: "none".into() });
+        fixes.push(Fix::SetEffort { key: EffortKey::ReasoningEffort, from, to: "none".into(), tools });
         if set.iter().any(|(key, value)| *key == EffortKey::Effort && value.is_some()) {
             fixes.retain(|fix| !matches!(fix, Fix::SetEffort { key: EffortKey::Effort, .. }));
             fixes.push(Fix::RemoveEffort { key: EffortKey::Effort, from: settings.effort.clone().unwrap_or_default() });
@@ -139,7 +169,7 @@ pub fn decide(rule: &ModelRule, settings: &Settings) -> Vec<Fix> {
         sends_tools = false;
     }
     if sends_tools && rule.tools_need_no_reasoning && effective != "none" {
-        set_none(&mut fixes);
+        set_none(&mut fixes, true);
         return fixes;
     }
     let sampling_left: Vec<&str> =
@@ -152,7 +182,7 @@ pub fn decide(rule: &ModelRule, settings: &Settings) -> Vec<Fix> {
             }
         } else {
             // The model reasons only by its default: asking for none keeps the person's sampling settings.
-            set_none(&mut fixes);
+            set_none(&mut fixes, false);
         }
     }
     fixes
@@ -169,16 +199,23 @@ pub fn request_settings(request: &ChatRequest) -> Settings {
         top_p: request.top_p.is_some(),
         top_k: request.extra.contains_key("top_k"),
         thinking_budget: request.extra.get("thinking").is_some_and(is_thinking_budget),
+        thinking_off: request.extra.get("thinking").is_some_and(is_thinking_off),
         forced_tool: matches!(request.tool_choice, Some(ToolChoice::Tool(_) | ToolChoice::Required)),
         reasoning_effort: text_of(request.extra.get("reasoning_effort")),
         effort: request.effort.clone(),
         sends_tools: !request.tools.is_empty(),
+        ends_with_assistant: request.messages.last().is_some_and(|message| message.role == Role::Assistant),
     }
 }
 
 /// `thinking: {type: enabled, ...}` or one with a `budget_tokens`.
 pub fn is_thinking_budget(value: &Json) -> bool {
     value.get("type").and_then(Json::as_str) == Some("enabled") || value.get("budget_tokens").is_some()
+}
+
+/// `thinking: {type: disabled}`.
+pub fn is_thinking_off(value: &Json) -> bool {
+    value.get("type").and_then(Json::as_str) == Some("disabled")
 }
 
 /// `request` as `provider` takes it on its model (see the module documentation).
@@ -193,10 +230,12 @@ pub fn fit_request(provider: &str, mut request: ChatRequest) -> ChatRequest {
                     request.extra.remove(other);
                 }
             },
-            Fix::RemoveThinkingBudget => {
+            Fix::RemoveThinkingBudget | Fix::RemoveThinkingOff => {
                 request.extra.remove("thinking");
             }
             Fix::NoForcedTool => request.tool_choice = Some(ToolChoice::Auto),
+            // The vendor answers it: nothing here may rewrite what the person asked the model.
+            Fix::EndsWithAssistant | Fix::ThinkingCountsInMaxTokens { .. } => {}
             Fix::SetEffort { key: EffortKey::ReasoningEffort, to, .. } => {
                 request.extra.insert("reasoning_effort".into(), json!(to));
             }
@@ -244,10 +283,14 @@ pub(crate) fn fake_openai_refusal(body: &Json) -> Option<String> {
     let model = body["model"].as_str().unwrap_or_default();
     let base = crate::model_lifecycle::base_model(model);
     let default_effort = match base.as_str() {
-        "gpt-5.4" | "gpt-5.4-mini" => "none",
-        "gpt-6-luna" => "medium",
+        "gpt-5.4" | "gpt-5.4-mini" | "gpt-5.4-nano" => "none",
+        "gpt-5.5" | "gpt-5.6" | "gpt-5.6-sol" | "gpt-5.6-terra" | "gpt-5.6-luna" | "gpt-6-luna" | "gpt-6-sol" => {
+            "medium"
+        }
         _ => return None,
     };
+    // The reasoning guide names sampling with reasoning for gpt-5.4, the GPT-6 guide for GPT-6.
+    let sampling_refused = base.starts_with("gpt-5.4") || base.starts_with("gpt-6");
     let effort = body["reasoning_effort"].as_str().unwrap_or(default_effort);
     if effort == "minimal" {
         return Some(format!(
@@ -260,7 +303,7 @@ pub(crate) fn fake_openai_refusal(body: &Json) -> Option<String> {
             "Function tools with reasoning_effort are not supported for {model} in /v1/chat/completions."
         ));
     }
-    if (body.get("temperature").is_some() || body.get("top_p").is_some()) && effort != "none" {
+    if sampling_refused && (body.get("temperature").is_some() || body.get("top_p").is_some()) && effort != "none" {
         return Some(format!("Unsupported parameter: 'temperature' is not supported with reasoning on {model}."));
     }
     None
@@ -311,6 +354,29 @@ pub(crate) fn fake_anthropic_refusal(body: &Json) -> Option<String> {
         if body["thinking"]["type"] == "enabled" {
             return Some("thinking.type.enabled is not supported for this model. Use thinking.type.adaptive.".into());
         }
+    }
+    // Thinking types by model: "disabled" is a 400 on these.
+    let always_think = [
+        "claude-opus-5-5",
+        "claude-opus-5-6",
+        "claude-sonnet-5-5",
+        "claude-sonnet-5-6",
+        "claude-fable-5",
+        "claude-fable-5-1",
+        "claude-fable-5-2",
+        "claude-mythos-5",
+        "claude-mythos-5-1",
+        "claude-mythos-5-2",
+    ];
+    if always_think.contains(&model.as_str()) && body["thinking"]["type"] == "disabled" {
+        return Some("thinking.type.disabled is not supported for this model.".into());
+    }
+    // Prefilling: Claude 4.5 and earlier accept it, every later model answers 400.
+    let refuses_prefill =
+        later.contains(&model.as_str()) || ["claude-opus-4-6", "claude-sonnet-4-6"].contains(&model.as_str());
+    let last_role = body["messages"].as_array().and_then(|messages| messages.last()).map(|message| &message["role"]);
+    if refuses_prefill && last_role.is_some_and(|role| role == "assistant") {
+        return Some("Prefilling assistant messages is not supported for this model.".into());
     }
     if no_forced_tool.contains(&model.as_str()) && matches!(body["tool_choice"]["type"].as_str(), Some("tool" | "any"))
     {

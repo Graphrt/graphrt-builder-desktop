@@ -221,3 +221,28 @@ async fn check_explains_what_is_wrong() {
     assert_eq!(server_of_link("gci1.ws_x.y"), None);
     assert_eq!(collab.server(), DEFAULT_SERVER);
 }
+
+/// A teammate's document with a setting the step's model refuses (written by an older app) is saved as it is: the
+/// same shared document again makes no second version, and nothing is "Edited by the team" without an edit.
+#[test]
+fn the_same_shared_document_twice_makes_one_version() {
+    let db = Database::open_in_memory().unwrap();
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Shared".into(),
+            kind: AgentKind::Task,
+            description: String::new(),
+            flow_yaml: "version: \"1\"\nname: shared\ngraph:\n  nodes:\n    - { id: start, type: start }\n    - { id: end, type: end, outputs: [] }\n  edges:\n    - { source: start, target: end }\n".into(),
+        })
+        .unwrap();
+    let mut remote = local_project(&db, &agent.id).unwrap();
+    remote["flow"]["graph"]["nodes"].as_array_mut().unwrap().insert(
+        1,
+        json!({"id": "write", "type": "llm", "model": {"provider": "anthropic", "name": "claude-opus-5-5", "completion_params": {"temperature": 0.2}}, "prompt_template": [{"role": "user", "text": "hi"}]}),
+    );
+    assert!(super::session::apply_remote(&db, &agent.id, &remote, "Ani").unwrap());
+    assert_eq!(flow_of(&db, &agent.id), remote["flow"], "saved as the team wrote it");
+    let versions = db.list_agent_versions(&agent.id).unwrap().len();
+    assert!(!super::session::apply_remote(&db, &agent.id, &remote, "Ani").unwrap());
+    assert_eq!(db.list_agent_versions(&agent.id).unwrap().len(), versions);
+}

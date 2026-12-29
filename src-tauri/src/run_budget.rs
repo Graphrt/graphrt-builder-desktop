@@ -204,9 +204,9 @@ fn price_of(provider: &str, name: &str, usage: &graphrt_core::Usage, day: chrono
     if !crate::engine::prices::is_paid_provider(provider) {
         return Some(0);
     }
-    let mut registry = graphrt_llm::ModelRegistry::new();
-    crate::engine::prices::add_list_prices_on(&mut registry, day);
-    registry.price(provider, name).map(|price| price.cost_micros(usage))
+    // The same price a run's registry and an online copy's price file give this exact name.
+    let (input, output) = crate::engine::prices::list_price_on(provider, name, day)?;
+    graphrt_llm::registry::Price::new(input, output).ok().map(|price| price.cost_micros(usage))
 }
 
 /// The model of each step, per workflow (the run's own, and each helper agent's).

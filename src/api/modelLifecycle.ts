@@ -40,23 +40,29 @@ export interface ClosingModel {
   steps: ClosingStep[]
 }
 
-/** One change of a step's settings (mirrors `model_rules::Fix`). */
+/** One change of a step's settings, or one only said (mirrors `model_rules::Fix`). */
 export type SettingFix =
   | { fix: 'removeSampling'; setting: string }
   | { fix: 'removeThinkingBudget' }
+  | { fix: 'removeThinkingOff' }
   | { fix: 'noForcedTool' }
-  | { fix: 'setEffort'; key: 'reasoning_effort' | 'effort'; from: string | null; to: string }
+  /** `tools`: set to none because the step sends tools. */
+  | { fix: 'setEffort'; key: 'reasoning_effort' | 'effort'; from: string | null; to: string; tools: boolean }
   | { fix: 'removeEffort'; key: 'reasoning_effort' | 'effort'; from: string }
+  /** The new model refuses a prompt that ends with an Assistant message: the step stays on its model. */
+  | { fix: 'endsWithAssistant' }
+  /** The new model thinks by default, and its thinking counts in the step's output limit, which stays. */
+  | { fix: 'thinkingCountsInMaxTokens'; max_tokens: number }
 
-/** A setting the switch changes because the new model refuses it, or one a backup model refuses (`backup`). */
+/** A setting the switch changes because the new model refuses it, one a backup model refuses, or one it only says. */
 export interface SettingChange {
   stepId: string
   stepTitle: string | null
+  /** Where in the step the model is named: a backup is only told, this computer adjusts it as it is sent. */
+  place: ClosingModelPlace
   provider: string
   model: string
   fix: SettingFix
-  /** The model is a backup of the step: this computer adjusts the request as it is sent, an online copy cannot. */
-  backup: boolean
 }
 
 /** A workflow of an imported project that names listed models (the switch cannot change project files). */

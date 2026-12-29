@@ -98,11 +98,15 @@ const LIST_PRICES: &[(&str, &str, f64, f64)] = &[
 const PRICE_HISTORY: &[(&str, &str, f64, f64, &str)] = &[("gemini", "gemini-2.5-pro", 1.25, 10.00, "2026-12-01")];
 
 /// The name `provider/model` is priced under: the name itself, else the undated model of its closing list entry
-/// (`claude-opus-4-5` for `claude-opus-4-5-20251101`), else the name without a date.
+/// (`claude-opus-4-5` for `claude-opus-4-5-20251101`), else the name without a date. A fine-tuned OpenAI model
+/// (`ft:...`) has none: OpenAI bills it at its own rate, not its base model's.
 fn priced_name(provider: &str, model: &str) -> Option<String> {
     let listed = |name: &str| LIST_PRICES.iter().any(|(p, m, _, _)| *p == provider && *m == name);
     if listed(model) {
         return Some(model.to_owned());
+    }
+    if model.trim().starts_with("ft:") {
+        return None;
     }
     if let Some(base) = crate::model_lifecycle::listed_base_name(provider, model) {
         if listed(base) {
@@ -124,28 +128,18 @@ pub fn is_paid_provider(provider: &str) -> bool {
     PAID_PROVIDERS.contains(&provider)
 }
 
-/// Gives `registry` the list prices of the known models, as of today.
+/// Gives `registry` the list prices of the known models.
 pub(crate) fn add_list_prices(registry: &mut ModelRegistry) {
-    add_list_prices_on(registry, crate::model_lifecycle::today());
-}
-
-/// Gives `registry` the list prices of the known models on `day` (a past run's day), the dated names of the
-/// closing list included.
-pub(crate) fn add_list_prices_on(registry: &mut ModelRegistry, day: chrono::NaiveDate) {
-    let dated = crate::model_lifecycle::listed_names().filter_map(|(provider, name)| {
-        let (input, output) = list_price_on(provider, name, day)?;
-        Some((provider.to_owned(), name.to_owned(), input, output))
-    });
     let listed = LIST_PRICES
         .iter()
-        .map(|(provider, model, input, output)| {
-            let (input, output) = list_price_on(provider, model, day).unwrap_or((*input, *output));
-            ((*provider).to_owned(), (*model).to_owned(), input, output)
-        })
-        .chain(dated);
+        .map(|(provider, model, input, output)| ((*provider).to_owned(), (*model).to_owned(), *input, *output));
     let router =
         router_prices().into_iter().map(|(model, input, output)| (ROUTER_PROVIDER.to_owned(), model, input, output));
-    for (provider, model, input, output) in listed.chain(router) {
+    set_prices(registry, listed.chain(router));
+}
+
+fn set_prices(registry: &mut ModelRegistry, prices: impl Iterator<Item = (String, String, f64, f64)>) {
+    for (provider, model, input, output) in prices {
         match Price::new(input, output) {
             Ok(price) => {
                 registry.set_price(provider.clone(), model.clone(), price);
@@ -155,16 +149,28 @@ pub(crate) fn add_list_prices_on(registry: &mut ModelRegistry, day: chrono::Naiv
     }
 }
 
-/// The list prices of `provider`'s models: `(model, input per million, output per million)`.
-pub fn list_prices_of(provider: &str) -> Vec<(String, f64, f64)> {
-    if provider == ROUTER_PROVIDER {
-        return router_prices();
+/// The price on `day` of every model `flows` name (each step's model, its backups, its memory and summary models),
+/// under the exact name the document uses: `(provider, model, input, output)`. graphrt looks prices up by exact
+/// name, so a dated name (`claude-haiku-4-5-20251001`) needs its own entry. This is the one answer for a run's
+/// registry and an online copy's price file, and it says yes for exactly the names [`has_list_price`] does.
+pub fn prices_of_flows(flows: &[&str], day: chrono::NaiveDate) -> Vec<(String, String, f64, f64)> {
+    let mut prices: Vec<(String, String, f64, f64)> = Vec::new();
+    for flow_yaml in flows {
+        for (provider, model) in crate::agent_graph::closing_models::named_models(flow_yaml) {
+            if prices.iter().any(|(p, m, _, _)| *p == provider && *m == model) {
+                continue;
+            }
+            if let Some((input, output)) = list_price_on(&provider, &model, day) {
+                prices.push((provider, model, input, output));
+            }
+        }
     }
-    LIST_PRICES
-        .iter()
-        .filter(|(known_provider, _, _, _)| *known_provider == provider)
-        .map(|(_, model, input, output)| ((*model).to_owned(), *input, *output))
-        .collect()
+    prices
+}
+
+/// Gives `registry` [`prices_of_flows`], for a run of those workflows on `day`.
+pub(crate) fn add_prices_of_flows(registry: &mut ModelRegistry, flows: &[&str], day: chrono::NaiveDate) {
+    set_prices(registry, prices_of_flows(flows, day).into_iter());
 }
 
 /// The list price of `provider/model`: `(USD per million input tokens, per million output tokens)`.
@@ -235,9 +241,6 @@ mod tests {
         assert_eq!(list_price("openai", "gpt-4o-mini-2024-07-18"), list_price("openai", "gpt-4o-mini"));
         assert_eq!(list_price("anthropic", "claude-opus-4-5-20251101"), Some((5.0, 25.0)));
         assert_eq!(list_price("openai", "gpt-5.4-mini-2026-03-17"), list_price("openai", "gpt-5.4-mini"));
-        let mut registry = ModelRegistry::new();
-        add_list_prices(&mut registry);
-        assert!(registry.price("anthropic", "claude-opus-4-5-20251101").is_some(), "a money limit counts dated names");
         // A run from before 1 December 2026 on gemini-2.5-pro cost the old rate.
         let day = |text: &str| chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap();
         assert_eq!(list_price_on("gemini", "gemini-2.5-pro", day("2026-11-20")), Some((1.25, 10.0)));
@@ -257,11 +260,49 @@ mod tests {
         assert!(!has_list_price(ROUTER_PROVIDER, model), "no price before the router gave one");
         remember_router_prices(&[(model.to_owned(), 0.30, 2.50)]);
         assert!(has_list_price(ROUTER_PROVIDER, model));
-        assert!(list_prices_of(ROUTER_PROVIDER).contains(&(model.to_owned(), 0.30, 2.50)));
+        assert_eq!(list_price(ROUTER_PROVIDER, model), Some((0.30, 2.50)));
         remember_router_prices(&[(model.to_owned(), 0.40, 3.00)]);
-        assert_eq!(list_prices_of(ROUTER_PROVIDER).iter().filter(|(known, _, _)| known == model).count(), 1);
+        assert_eq!(router_prices().iter().filter(|(known, _, _)| known == model).count(), 1);
         let mut registry = ModelRegistry::new();
         add_list_prices(&mut registry);
         assert!(registry.price(ROUTER_PROVIDER, model).is_some());
+    }
+
+    /// One rule for the three: a name `has_list_price` says yes for has its price, under that exact name, in the
+    /// registry of a run and in the price file of an online copy. A name it says no for has neither.
+    #[test]
+    fn every_name_with_a_price_is_priced_in_a_run_and_online() {
+        let names = [
+            ("anthropic", "claude-haiku-4-5-20251001"),
+            ("anthropic", "claude-opus-4-5-20251101"),
+            ("openai", "gpt-4o-mini-2024-07-18"),
+            ("openai", "gpt-5.4-mini-2026-03-17"),
+            ("openai", "gpt-5.4\u{2011}mini"),
+            ("openai", "ft:gpt-4o-mini-2024-07-18:acme::abc"),
+            ("openai", "gpt-9"),
+        ];
+        let steps: String = names
+            .iter()
+            .enumerate()
+            .map(|(index, (provider, name))| {
+                format!(
+                    "    - {{ id: s{index}, type: llm, model: {{ provider: {provider}, name: \"{name}\" }}, prompt_template: [ {{ role: user, text: hi }} ] }}\n"
+                )
+            })
+            .collect();
+        let flow = format!("version: \"1\"\nname: prices\ngraph:\n  nodes:\n{steps}  edges: []\n");
+        let day = crate::model_lifecycle::today();
+        let mut registry = ModelRegistry::new();
+        add_prices_of_flows(&mut registry, &[flow.as_str()], day);
+        let file: serde_json::Value =
+            serde_json::from_str(&crate::deploy::agent_file::prices_file(&[flow.as_str()]).unwrap().unwrap()).unwrap();
+        for (provider, name) in names {
+            let priced = has_list_price(provider, name);
+            assert_eq!(registry.price(provider, name).is_some(), priced, "{provider}/{name} in a run");
+            assert_eq!(file["prices"][provider][name].is_object(), priced, "{provider}/{name} online");
+        }
+        assert!(has_list_price("anthropic", "claude-haiku-4-5-20251001"));
+        assert!(!has_list_price("openai", "ft:gpt-4o-mini-2024-07-18:acme::abc"), "billed at its own rate");
+        assert!(!has_list_price("openai", "gpt-5.4\u{2011}mini"), "not a name OpenAI knows, and no panic");
     }
 }

@@ -43,21 +43,41 @@ export function describeClosingLine(model: ClosingModel): string {
 /** A setting change of the switch in plain words. */
 export function describeSettingChange(change: SettingChange): string {
   const t = messages().modelClosing
-  const step = change.stepTitle ?? change.stepId
-  if (change.backup) return t.backupChange(step, change.model)
+  const name = change.stepTitle ?? change.stepId
+  const place = t.places[change.place]
+  const step = place && change.place !== 'backup' ? t.stepWithPlace(name, place) : name
+  if (change.place === 'backup') return getHost().kind === 'web' ? t.backupChangeWeb(step, change.model) : t.backupChange(step, change.model)
   const fix = change.fix
   switch (fix.fix) {
     case 'removeSampling':
       return t.changeSampling(step, change.model, fix.setting)
     case 'removeThinkingBudget':
       return t.changeThinking(step, change.model)
+    case 'removeThinkingOff':
+      return t.changeThinkingOff(step, change.model)
     case 'noForcedTool':
       return t.changeForcedTool(step, change.model)
     case 'setEffort':
-      return fix.to === 'none' ? t.changeEffortNone(step, change.model) : t.changeEffort(step, change.model, fix.from ?? '', fix.to)
+      if (fix.to !== 'none') return t.changeEffort(step, change.model, fix.from ?? '', fix.to)
+      return fix.tools ? t.changeEffortNone(step, change.model) : t.changeEffortNoneSampling(step, change.model)
     case 'removeEffort':
       return t.changeEffortRemoved(step, change.model, fix.from)
+    case 'endsWithAssistant':
+      return t.keptForPrefill(step, change.model)
+    case 'thinkingCountsInMaxTokens':
+      return t.thinkingInLimit(step, change.model, fix.max_tokens)
   }
+}
+
+/**
+ * The switch's changes, one line each: a backup is named once per step, and a level left out because reasoning is
+ * set to none for the same model is said by that line alone.
+ */
+export function describeSettingChanges(changes: SettingChange[]): string[] {
+  const noneFor = (change: SettingChange) =>
+    changes.some((other) => other.stepId === change.stepId && other.model === change.model && other.place === change.place && other.fix.fix === 'setEffort' && other.fix.to === 'none')
+  const kept = changes.filter((change) => !(change.fix.fix === 'removeEffort' && noneFor(change)))
+  return [...new Set(kept.map(describeSettingChange))]
 }
 
 interface AgentClosingModelsNoticeProps {
@@ -158,7 +178,7 @@ export function AgentClosingModelsNotice({ agent, isOnline, onlineHasChanges = f
   }
 
   const anyClosed = models.some((model) => model.closed)
-  const changes = settingChanges.map(describeSettingChange)
+  const changes = describeSettingChanges(settingChanges)
   return (
     <ClosingNoticeBox title={anyClosed ? t.agentTitleAfter : t.agentTitleBefore}>
       <ul className="m-0 flex list-none flex-col gap-3 p-0">
@@ -173,7 +193,7 @@ export function AgentClosingModelsNotice({ agent, isOnline, onlineHasChanges = f
       </ul>
       {projectLines}
       {isOnline && <OnlineNext agent={agent} onlineHasChanges={onlineHasChanges} isSwitched={false} />}
-      <Button size="sm" variant="primary" onClick={() => setIsAsking(true)} disabled={!canChange || isSwitching} title={canChange ? undefined : (reason ?? undefined)}>
+      <Button size="sm" variant="primary" onClick={() => { setSwitchError(null); setIsAsking(true) }} disabled={!canChange || isSwitching} title={canChange ? undefined : (reason ?? undefined)}>
         {t.switchAll}
       </Button>
       {switchError && !isAsking && (

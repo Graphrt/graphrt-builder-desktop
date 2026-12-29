@@ -186,31 +186,20 @@ pub fn unpriced_models(flows: &[&str]) -> AppResult<Vec<String>> {
     Ok(unpriced)
 }
 
-/// A providers file with only the list prices of the paid models' providers `flows` use, for
-/// a money limit online: `{"providers": [], "prices": {"openai": {"gpt-4o-mini": {..}}}}`. It
-/// names no provider, so the server keeps its own (endpoints and keys). `None` when no flow
-/// uses a provider the app has prices for.
+/// A providers file with only the prices of the models `flows` name, under the exact names they use
+/// ([`crate::engine::prices::prices_of_flows`]), for a money limit online:
+/// `{"providers": [], "prices": {"openai": {"gpt-4o-mini": {..}}}}`. It names no provider, so the server keeps its
+/// own (endpoints and keys). `None` when no flow names a model the app has a price for.
 ///
 /// # Errors
 /// `Workflow` when a flow cannot be read.
 pub fn prices_file(flows: &[&str]) -> AppResult<Option<String>> {
-    let mut providers: Vec<String> = Vec::new();
-    for flow_yaml in flows {
-        let backups = crate::model_fallbacks::fallback_providers(flow_yaml)?;
-        for provider in crate::flow::summarize_flow(flow_yaml)?.model_providers.into_iter().chain(backups) {
-            if !providers.contains(&provider) {
-                providers.push(provider);
-            }
-        }
-    }
     let mut prices = serde_json::Map::new();
-    for provider in &providers {
-        let models: serde_json::Map<String, Json> = crate::engine::prices::list_prices_of(provider)
-            .into_iter()
-            .map(|(model, input, output)| (model, json!({"input_per_million": input, "output_per_million": output})))
-            .collect();
-        if !models.is_empty() {
-            prices.insert(provider.clone(), Json::Object(models));
+    for (provider, model, input, output) in
+        crate::engine::prices::prices_of_flows(flows, crate::model_lifecycle::today())
+    {
+        if let Json::Object(models) = prices.entry(provider).or_insert_with(|| Json::Object(serde_json::Map::new())) {
+            models.insert(model, json!({"input_per_million": input, "output_per_million": output}));
         }
     }
     if prices.is_empty() {

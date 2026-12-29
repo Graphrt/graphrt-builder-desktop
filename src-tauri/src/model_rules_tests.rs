@@ -87,6 +87,35 @@ fn gpt_6_luna_with_a_temperature_or_tools_asks_for_no_reasoning() {
 }
 
 #[test]
+fn the_later_openai_models_take_tools_only_without_reasoning() {
+    for model in ["gpt-5.4-nano", "gpt-5.5", "gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-sol"] {
+        let asked = request(model).with_tools(vec![tool()]).with_extra("reasoning_effort", json!("high"));
+        assert_eq!(fit_request("openai", asked).extra["reasoning_effort"], "none", "{model}");
+        let raw = json!({"model": model, "tools": [{"type": "function"}], "reasoning_effort": "high"});
+        assert!(fake_openai_refusal(&raw).is_some(), "{model}");
+    }
+    // Models that take no tools in Chat Completions at all get no rule: nothing here could make them work.
+    assert!(model_lifecycle::rule_for("openai", "gpt-6.1-terra").is_none());
+}
+
+#[test]
+fn claude_thinking_off_goes_where_it_is_refused_and_a_prefill_is_never_rewritten() {
+    let off = |model: &str| request(model).with_extra("thinking", json!({"type": "disabled"}));
+    assert!(fit_request("anthropic", off("claude-opus-5-5")).extra.get("thinking").is_none());
+    assert!(fit_request("anthropic", off("claude-fable-5")).extra.get("thinking").is_none());
+    // Haiku 5.5 and Opus 4.5 take it.
+    assert!(fit_request("anthropic", off("claude-haiku-5-5")).extra.get("thinking").is_some());
+    assert!(fit_request("anthropic", off("claude-opus-4-5")).extra.get("thinking").is_some());
+    let prefill = ChatRequest::new("claude-opus-5-5", vec![Message::user("q"), Message::assistant("Answer:")]);
+    assert_eq!(fit_request("anthropic", prefill.clone()).messages, prefill.messages);
+    let rule = model_lifecycle::rule_for("anthropic", "claude-opus-5-5").expect("a rule");
+    assert_eq!(decide(rule, &request_settings(&prefill)), [Fix::EndsWithAssistant]);
+    // A name with a non-breaking hyphen is cut by characters: no rule, and no panic.
+    assert!(model_lifecycle::rule_for("anthropic", "claude\u{2011}opus\u{2011}5\u{2011}5").is_none());
+    assert_eq!(model_lifecycle::base_model("gpt\u{2011}4o\u{2011}mini"), "gpt\u{2011}4o\u{2011}mini");
+}
+
+#[test]
 fn decide_explains_each_change() {
     let rule = model_lifecycle::rule_for("anthropic", "claude-opus-5-5").expect("a rule");
     let settings = Settings { temperature: true, forced_tool: true, sends_tools: true, ..Settings::default() };
@@ -96,7 +125,7 @@ fn decide_explains_each_change() {
     assert_eq!(
         decide(luna, &effort),
         [
-            Fix::SetEffort { key: EffortKey::ReasoningEffort, from: None, to: "none".into() },
+            Fix::SetEffort { key: EffortKey::ReasoningEffort, from: None, to: "none".into(), tools: true },
             Fix::RemoveEffort { key: EffortKey::Effort, from: "minimal".into() }
         ]
     );
