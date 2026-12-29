@@ -240,7 +240,12 @@ export function AgentClosingModelsNotice({ agent, isOnline, onlineHasChanges = f
   }
 
   const changes = describeSettingChanges(closing.settingChanges)
-  const samePrice = models.every((model) => model.answeredBy === model.replacement)
+  // No model costs more after the switch: the dialog does not say it can.
+  const samePrice = models.every(
+    (model) =>
+      model.answeredBy === model.replacement ||
+      (model.price !== null && model.replacementPrice !== null && model.replacementPrice.input <= model.price.input && model.replacementPrice.output <= model.price.output),
+  )
   return (
     <ClosingNoticeBox title={title}>
       <ul className="m-0 flex list-none flex-col gap-3 p-0">
