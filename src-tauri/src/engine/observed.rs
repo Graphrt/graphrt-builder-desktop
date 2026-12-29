@@ -36,6 +36,18 @@ impl RunManager {
             Some(_) => self.run_folders_read_only(&agent.id, flow_yaml)?,
             None => self.run_folders(&agent.id, flow_yaml, None)?,
         };
+        // The test plays a run that had the deck maps at their paths in the agent's folder (the
+        // files stay as they are) and, for a run the person watched, a visible browser window: the
+        // same step input, so the recording has it.
+        let test_flow = match (&plan.trial, &folders.agent_folder) {
+            (Some(_), Some(_)) => crate::deck_map::with_run_paths(flow_yaml),
+            _ => flow_yaml.to_owned(),
+        };
+        let test_flow = match plan.trial.is_some() && recorded_watched(plan) {
+            true => crate::browser_recorder::watch::watch_copy(&test_flow)?,
+            false => test_flow,
+        };
+        let flow_yaml = test_flow.as_str();
         let engine = self.engine_for(agent, flow_yaml, &trusted_hosts, tools, None, &folders.plugin_env, Some(plan))?;
         let mut run_input = RunInput::new()
             .sys("user_id", crate::memory::APP_USER)
@@ -79,6 +91,12 @@ impl RunManager {
         }
         Ok(observation)
     }
+}
+
+/// Whether the recording of `plan` is of a run the person watched (its browser steps were opened
+/// `headed`, see `browser_recorder::watch`).
+fn recorded_watched(plan: &RecordingPlan) -> bool {
+    std::fs::read_to_string(plan.session.path()).is_ok_and(|text| text.contains("\"headed\":true"))
 }
 
 /// Whether the stored inputs of run `run_id` hold files the user chose in the app, so that a

@@ -81,21 +81,25 @@ function AdviceRow({ step, onUse }: { step: StepAdvice; onUse: (step: StepAdvice
 
 type CostTexts = ReturnType<typeof useT>['runTools']['cost']
 
-/** How far the test of one model came, in one or two plain sentences. */
+/** How far the test of one model came, in plain sentences: where it stopped, that no step sent or saved anything, and whether its answers are compared. */
 export function trialLine(trial: ModelTrial, t: CostTexts): string {
   const at = t.atStep(trial.step)
-  const message = trial.message ?? ''
+  const theStep = t.theStep(trial.step)
+  // A message often ends with its own full stop: it goes in brackets without one.
+  const message = (trial.message ?? '').trim().replace(/\.+$/, '')
   const first = {
     finished: () => t.modelFinished(trial.model),
-    wroteSomethingElse: () => t.modelDifferent(trial.model, at),
+    wroteSomethingElse: () => t.modelDifferent(trial.model, theStep),
+    notInRecording: () => t.modelNotInRecording(trial.model, theStep),
     approval: () => t.modelApproval(trial.model, at),
     helperAgent: () => t.modelHelper(trial.model, at),
     otherModel: () => t.modelOtherModel(trial.model, at),
     memoryWrite: () => t.modelMemory(trial.model, at),
     failed: () => (trial.step ? t.modelFailed(trial.model, at, message) : t.modelCouldNotStart(trial.model, message)),
   }[trial.outcome]()
-  if (trial.outcome === 'finished') return first
-  return `${first} ${trial.compared ? t.partlyCompared : t.notCompared}`
+  const compared =
+    trial.outcome === 'failed' ? t.failedNotCompared : trial.compared ? (trial.outcome === 'finished' ? null : t.partlyCompared) : t.notCompared
+  return [first, t.nothingOut, compared].filter(Boolean).join(' ')
 }
 
 function AdviceView({ advice, agentId }: { advice: SavingsAdvice; agentId: string }) {
@@ -133,7 +137,7 @@ function AdviceView({ advice, agentId }: { advice: SavingsAdvice; agentId: strin
         ))}
       </ul>
       {advice.savesPerRun > 0 && <p className="m-0 font-medium">{t.totalSaves(formatRupiah(advice.savesPerRun))}</p>}
-      <p className="m-0 text-[13px] text-muted">{t.caveat}</p>
+      {advice.steps.length > 0 && <p className="m-0 text-[13px] text-muted">{t.caveat}</p>}
       {message && (
         <p role={message.ok ? 'status' : 'alert'} className={`m-0 text-[13px] ${message.ok ? 'text-ok-deep' : 'text-danger'}`}>
           {message.text}
@@ -204,7 +208,8 @@ export function CheaperModelsCard({ runId, agentId, recording }: CheaperModelsCa
           </div>
         </>
       )}
-      {plan && !advice && <PlanView plan={plan} onTry={() => setState('confirming')} isTrying={state === 'trying'} />}
+      {/* With nothing compared (every model stopped or failed) the plan stays, to try again. */}
+      {plan && (!advice || advice.tried.length === 0) && <PlanView plan={plan} onTry={() => setState('confirming')} isTrying={state === 'trying'} />}
       {state === 'trying' && <span role="status" className="text-[13px] text-body">{t.trying}</span>}
       {advice && <AdviceView advice={advice} agentId={agentId} />}
       {error && (

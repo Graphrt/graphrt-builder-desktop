@@ -275,14 +275,16 @@ async fn copy_one(
         return Err(AppError::InvalidInput(format!("{label}: only files chosen in graphrt can be read")));
     }
     if let InputCopies::Reuse { recording } = copies {
-        let stored = access
-            .files
-            .stored_run_input_copies(&access.scope, abilities, real_path)
-            .await
-            .map_err(|problem| AppError::InvalidInput(format!("{label}: {} ({problem})", file.name)))?;
+        let stored =
+            access.files.stored_run_input_copies(&access.scope, abilities, real_path).await.map_err(|problem| {
+                AppError::InvalidInput(format!("{label}: {} changed or moved since the run ({problem})", file.name))
+            })?;
         let named = stored.iter().position(|copy| recording.contains(&copy.path)).unwrap_or(0);
         return stored.into_iter().nth(named).map(|copy| copy.value).ok_or_else(|| {
-            AppError::InvalidInput(format!("{label}: {} is no longer in the agent's files", file.name))
+            AppError::InvalidInput(format!(
+                "{label}: {} changed or moved since the run, or its copy is no longer in the agent's files",
+                file.name
+            ))
         });
     }
     access

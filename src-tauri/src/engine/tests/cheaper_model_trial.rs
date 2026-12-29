@@ -163,11 +163,16 @@ impl Rig {
 
     /// Runs `agent` with the original model answering `answers`, and keeps the recording.
     async fn record(&self, agent: &Agent, inputs: Value, answers: Vec<Vec<graphrt_llm::ChatDelta>>) {
+        self.record_flow(agent, &agent.flow_yaml, inputs, answers).await;
+    }
+
+    /// [`Self::record`] of the document `flow` (the agent as it was when the run was recorded).
+    async fn record_flow(&self, agent: &Agent, flow: &str, inputs: Value, answers: Vec<Vec<graphrt_llm::ChatDelta>>) {
         for answer in answers {
             self.model.push(answer);
         }
         let plan = RecordingPlan::new(self.store.begin_record(RUN, Vec::new()).unwrap());
-        let observation = self.harness.runs.observe_flow(agent, &agent.flow_yaml, inputs, false, &plan).await.unwrap();
+        let observation = self.harness.runs.observe_flow(agent, flow, inputs, false, &plan).await.unwrap();
         assert!(observation.succeeded || observation.paused, "the recorded run worked: {observation:?}");
     }
 
@@ -671,7 +676,8 @@ async fn memory_notes_are_read_but_never_saved() {
         }
     }
     let notes = Arc::new(Notes::default());
-    let guard = crate::recordings::trial::TrialGuard::new(CANDIDATE);
+    let recording = graphrt_record::Recording::parse(r#"{"graphrt_recording":1}"#).unwrap();
+    let guard = crate::recordings::trial::TrialGuard::new("openai", CANDIDATE, &recording);
     let memories =
         crate::recordings::trial::TrialMemories::wrap(graphrt_core::memory::Memories::new(notes.clone()), &guard);
     let scope = MemoryScope::agent(None, "agent");
@@ -689,4 +695,107 @@ async fn memory_notes_are_read_but_never_saved() {
     assert!(waited.is_err(), "a note is never saved, the call waits for the abort");
     assert_eq!(notes.saved.load(Ordering::SeqCst), 0);
     assert_eq!(guard.stopped().map(|stop| stop.why), Some(crate::recordings::trial::StopWhy::MemoryWrite));
+}
+
+/// A router that would move the step `write` to the tried model.
+fn router_moving_write() -> Router {
+    let money = |idr: u64| json!({"idr": idr, "usd_micro": idr * 60});
+    Router {
+        answer: json!({
+            "nodes": [{"node": "write", "original_model": "gpt-5.4", "action": "switch", "summary": "move",
+                       "saving_per_run": money(40), "apply": {"node_model": CANDIDATE}}],
+            "saving_per_run": money(40),
+        }),
+        asked: Default::default(),
+    }
+}
+
+#[tokio::test]
+async fn a_model_whose_answer_made_the_agent_fail_is_never_advised() {
+    let rig = Rig::new(false).await;
+    let check = "    - id: check\n      type: text-check\n      title: Check offer\n      text: [write, text]\n      forbid: [{ text: \"Bad\", message: \"no bad offers\" }]\n      on_fail: error\n";
+    let agent =
+        rig.agent(&offer_flow(check, "    - { source: write, target: check }\n    - { source: check, target: end }"));
+    rig.record(&agent, inputs(), vec![text("OfferA")]).await;
+    let router = router_moving_write();
+
+    let advice = rig.try_cheaper(&agent, inputs(), vec![text("OfferA Bad")], &router).await.unwrap();
+
+    assert!(advice.steps.iter().all(|step| !step.switch), "{:?}", advice.steps);
+    assert!(router.asked.lock().unwrap().is_empty(), "a failed model is not compared");
+    let line = model_line(&advice);
+    assert_eq!(line.outcome, crate::cost::savings::TrialOutcome::Failed);
+    assert!(!line.compared);
+}
+
+#[tokio::test]
+async fn a_step_the_recording_does_not_hold_is_not_blamed_on_the_model() {
+    if python_is_missing() {
+        return;
+    }
+    let rig = Rig::new(true).await;
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    rig.plugins.as_ref().unwrap().service.activate();
+    // The run was recorded before the send step was added.
+    let recorded = offer_flow("", "    - { source: write, target: end }");
+    let send = "    - id: send\n      type: counting-sender.send\n      title: Send offer\n      text: \"Hello\"\n";
+    let agent =
+        rig.agent(&offer_flow(send, "    - { source: write, target: send }\n    - { source: send, target: end }"));
+    rig.record_flow(&agent, &recorded, inputs(), vec![text("OfferA")]).await;
+
+    let advice = rig.try_cheaper(&agent, inputs(), vec![text("OfferA")], &router()).await;
+    crate::plugins::active::publish(None);
+
+    assert!(rig.sent().is_empty());
+    let advice = advice.unwrap();
+    let line = model_line(&advice);
+    assert_eq!(line.outcome, crate::cost::savings::TrialOutcome::NotInRecording);
+    assert_eq!(line.step.as_deref(), Some("Send offer"));
+}
+
+#[tokio::test]
+async fn a_failed_call_the_agent_handled_itself_is_reported_as_a_failure() {
+    let rig = Rig::new(false).await;
+    let flow = offer_flow("", "    - { source: write, target: end }").replace(
+        "      title: Write offer\n",
+        "      title: Write offer\n      on_error: { strategy: default-value, values: { text: \"none\" } }\n",
+    );
+    let agent = rig.agent(&flow);
+    rig.record(&agent, inputs(), vec![text("OfferA")]).await;
+    rig.model.push_error(graphrt_llm::LlmError::Config("the model gpt-4o-mini does not exist".into()));
+    let router = router_moving_write();
+
+    let advice = rig.try_cheaper(&agent, inputs(), Vec::new(), &router).await.unwrap();
+
+    let line = model_line(&advice);
+    assert_eq!(line.outcome, crate::cost::savings::TrialOutcome::Failed, "{line:?}");
+    assert_eq!(line.step.as_deref(), Some("Write offer"));
+    assert!(line.message.as_deref().is_some_and(|message| message.contains("does not exist")), "{line:?}");
+    assert!(advice.steps.iter().all(|step| !step.switch));
+}
+
+#[tokio::test]
+async fn a_failed_call_that_takes_an_error_path_names_the_failure_not_the_path() {
+    if python_is_missing() {
+        return;
+    }
+    let rig = Rig::new(true).await;
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    rig.plugins.as_ref().unwrap().service.activate();
+    let notify = "    - id: notify\n      type: counting-sender.send\n      title: Notify me\n      text: \"the offer failed\"\n";
+    let edges = "    - { source: write, target: end }\n    - { source: write, target: notify, handle: fail-branch }\n    - { source: notify, target: end }";
+    let flow = offer_flow(notify, edges)
+        .replace("      title: Write offer\n", "      title: Write offer\n      on_error: { strategy: fail-branch }\n");
+    let agent = rig.agent(&flow);
+    rig.record(&agent, inputs(), vec![text("OfferA")]).await;
+    rig.model.push_error(graphrt_llm::LlmError::Config("rate limit".into()));
+
+    let advice = rig.try_cheaper(&agent, inputs(), Vec::new(), &router()).await;
+    crate::plugins::active::publish(None);
+
+    assert!(rig.sent().is_empty());
+    let advice = advice.unwrap();
+    let line = model_line(&advice);
+    assert_eq!(line.outcome, crate::cost::savings::TrialOutcome::Failed, "{line:?}");
+    assert_eq!(line.step.as_deref(), Some("Write offer"));
 }

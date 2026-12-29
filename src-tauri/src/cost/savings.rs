@@ -94,8 +94,11 @@ pub struct StepAdvice {
 pub enum TrialOutcome {
     /// The whole run, to its end.
     Finished,
-    /// The model wrote something else, so a step got an input the recording does not have.
+    /// The model wrote something else, so a step the recording has got another input.
     WroteSomethingElse,
+    /// The recording has no call of a step at all (a step a recording does not keep, or a step
+    /// added or changed since the run), so the test cannot go past it.
+    NotInRecording,
     /// A step waits for a person.
     Approval,
     /// A step asked a helper agent, which is not part of a recording.
@@ -104,7 +107,8 @@ pub enum TrialOutcome {
     OtherModel,
     /// A step wanted to save to the agent's memory.
     MemoryWrite,
-    /// The run failed (the model answered with an error, or the run could not start).
+    /// A step of the tried model failed (also one the agent handled itself), the run failed, or it
+    /// could not start. Its answers are not compared.
     Failed,
 }
 
@@ -118,7 +122,8 @@ pub struct ModelTrial {
     pub step: Option<String>,
     /// What went wrong, for [`TrialOutcome::Failed`].
     pub message: Option<String>,
-    /// The model answered at least one model step, so its answers went to the comparison.
+    /// The model answered at least one model step and did not fail, so its answers went to the
+    /// comparison.
     pub compared: bool,
 }
 
@@ -246,9 +251,10 @@ fn calls_per_step(recording: &Recording, model: Option<&str>) -> BTreeMap<String
     counts
 }
 
-/// A switch is only kept for a step the model tried answered as often as the recorded run did. The
-/// router already keeps such a step as it is (`only N of M calls were tried`); this holds on this
-/// side too, for a test that stopped half way.
+/// A switch is only kept for a step the model tried answered exactly as often as the recorded run
+/// did. The router already keeps a step with fewer calls as it is (`only N of M calls were tried`);
+/// this holds on this side too, for a test that stopped half way, and also for more calls than
+/// recorded (another round of a check, for example), which the router does not see as a difference.
 pub fn keep_steps_not_fully_tried(advice: &mut SavingsAdvice, original: &Recording, tried: &[(String, Recording)]) {
     let recorded = calls_per_step(original, None);
     let answered: BTreeMap<&str, BTreeMap<String, usize>> =
@@ -261,7 +267,7 @@ pub fn keep_steps_not_fully_tried(advice: &mut SavingsAdvice, original: &Recordi
             .and_then(|model| answered.iter().find(|(tried, _)| same_model(tried, model)))
             .and_then(|(_, counts)| counts.get(&step.step).copied())
             .unwrap_or(0);
-        if needed == 0 || given < needed {
+        if needed == 0 || given != needed {
             advice.saves_per_run = advice.saves_per_run.saturating_sub(step.saves_per_run);
             step.switch = false;
             step.to_model = None;
@@ -347,16 +353,28 @@ pub fn without_consent() -> AppError {
     )
 }
 
-/// How far the test of `model` came: from where its guard stopped it, else from how the run ended.
+/// How far the test of `model` came: a failed model step first (also one the agent handled itself:
+/// it came before any stop, as the stop aborts the run), then where the guard stopped it, else how
+/// the run ended.
 fn trial_of(
     model: &str,
+    model_steps: &[String],
     guard: &TrialGuard,
     outcome: &AppResult<Observation>,
     title: &dyn Fn(&str) -> String,
 ) -> (TrialOutcome, Option<String>, Option<String>) {
+    let model_failure = outcome
+        .as_ref()
+        .ok()
+        .and_then(|observation| observation.failures.iter().find(|failure| model_steps.contains(&failure.node_id)));
+    if let Some(failure) = model_failure {
+        log::info!("the test of {model} failed at a model step: {}", failure.message);
+        return (TrialOutcome::Failed, Some(title(&failure.node_id)), Some(failure.message.clone()));
+    }
     if let Some(stop) = guard.stopped() {
         let outcome = match stop.why {
-            StopWhy::NotRecorded => TrialOutcome::WroteSomethingElse,
+            StopWhy::Changed => TrialOutcome::WroteSomethingElse,
+            StopWhy::Missing => TrialOutcome::NotInRecording,
             StopWhy::Approval => TrialOutcome::Approval,
             StopWhy::Helper => TrialOutcome::HelperAgent,
             StopWhy::OtherModel => TrialOutcome::OtherModel,
@@ -428,7 +446,7 @@ pub async fn try_models(trial: Trial<'_>, models: &[String], consent: bool) -> A
             .collect();
         let flow = trial_flow(trial.flow_yaml, &switches)?;
         let copy = scratch.file(index);
-        let guard = TrialGuard::new(model);
+        let guard = TrialGuard::new(&provider, model, &recording);
         let outcome = match trial.store.begin_trial(trial.run_id, &copy, trial.secrets.clone()) {
             Ok(session) => {
                 let plan = RecordingPlan::for_trial(session, Arc::clone(&guard));
@@ -436,15 +454,17 @@ pub async fn try_models(trial: Trial<'_>, models: &[String], consent: bool) -> A
             }
             Err(error) => Err(error),
         };
-        let (how, step, message) = trial_of(model, &guard, &outcome, &title);
-        // The calls the model finished are compared, also when the test stopped half way.
+        let (how, step, message) = trial_of(model, &steps, &guard, &outcome, &title);
+        // The calls the model finished are compared, also when the test stopped half way, but not
+        // when the run failed: an answer that made the agent fail is never advised.
         let candidate = match copy.is_file() {
             true => Some(Recording::parse(&read_file(&copy)?).map_err(|error| AppError::Internal(error.to_string()))?),
             false => None,
         };
         let calls_on =
             |recording: &Recording| model_calls(recording).iter().filter(|call| same_model(&call.model, model)).count();
-        let compared = candidate.as_ref().is_some_and(|candidate| calls_on(candidate) > calls_on(&recording));
+        let compared = how != TrialOutcome::Failed
+            && candidate.as_ref().is_some_and(|candidate| calls_on(candidate) > calls_on(&recording));
         if let (true, Some(candidate)) = (compared, candidate) {
             tried.push((model.clone(), candidate));
         }

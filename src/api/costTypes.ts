@@ -59,7 +59,7 @@ export interface StepAdvice {
 }
 
 /** How far the test of one model came. */
-export type TrialOutcome = 'finished' | 'wroteSomethingElse' | 'approval' | 'helperAgent' | 'otherModel' | 'memoryWrite' | 'failed'
+export type TrialOutcome = 'finished' | 'wroteSomethingElse' | 'notInRecording' | 'approval' | 'helperAgent' | 'otherModel' | 'memoryWrite' | 'failed'
 
 /** The test of one model: where it stopped and whether its answers were compared. */
 export interface ModelTrial {
@@ -69,7 +69,7 @@ export interface ModelTrial {
   step: string | null
   /** What went wrong, for `failed`. */
   message: string | null
-  /** The model answered at least one model step, so its answers went to the comparison. */
+  /** The model answered at least one model step and did not fail, so its answers went to the comparison. */
   compared: boolean
 }
 

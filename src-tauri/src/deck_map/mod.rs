@@ -96,6 +96,18 @@ pub fn with_placeholder_paths(flow_yaml: &str) -> std::borrow::Cow<'_, str> {
 /// # Errors
 /// `Internal` when a map cannot be written, `InvalidInput` when the document cannot be read.
 pub fn materialize(flow_yaml: &str, folder: &Path) -> AppResult<String> {
+    with_map_files(flow_yaml, Some(folder))
+}
+
+/// `flow_yaml` with each map object of a deck step replaced by the path [`materialize`] gives it,
+/// without writing anything: the test of a cheaper model plays the deck step from the recording of
+/// a run that had that path.
+pub fn with_run_paths(flow_yaml: &str) -> String {
+    with_map_files(flow_yaml, None).unwrap_or_else(|_| flow_yaml.to_owned())
+}
+
+/// [`materialize`], writing the maps below `folder` when one is given.
+fn with_map_files(flow_yaml: &str, folder: Option<&Path>) -> AppResult<String> {
     if !flow_yaml.contains("pptx-template") {
         return Ok(flow_yaml.to_owned());
     }
@@ -111,11 +123,16 @@ pub fn materialize(flow_yaml: &str, folder: &Path) -> AppResult<String> {
         };
         let id = node.get("id").and_then(Json::as_str).unwrap_or("deck").to_owned();
         let file_name = format!("{}.yaml", safe_name(&id));
-        let text = serde_saphyr::to_string(&map)
-            .map_err(|error| AppError::Internal(format!("could not write the template map of step {id}: {error}")))?;
-        std::fs::create_dir_all(folder.join(MAPS_DIR))
-            .and_then(|()| std::fs::write(folder.join(MAPS_DIR).join(&file_name), text))
-            .map_err(|error| AppError::Internal(format!("could not save the template map of step {id}: {error}")))?;
+        if let Some(folder) = folder {
+            let text = serde_saphyr::to_string(&map).map_err(|error| {
+                AppError::Internal(format!("could not write the template map of step {id}: {error}"))
+            })?;
+            std::fs::create_dir_all(folder.join(MAPS_DIR))
+                .and_then(|()| std::fs::write(folder.join(MAPS_DIR).join(&file_name), text))
+                .map_err(|error| {
+                    AppError::Internal(format!("could not save the template map of step {id}: {error}"))
+                })?;
+        }
         // Forward slashes: the plugin reads the path against the input folder on every system.
         node["map"] = Json::String(format!("{MAPS_DIR}/{file_name}"));
         written += 1;
@@ -143,6 +160,16 @@ mod tests {
     use super::*;
 
     const FLOW: &str = "version: \"1\"\nname: deck\ngraph:\n  nodes:\n    - id: start\n      type: start\n    - id: fill deck\n      type: pptx-template.fill\n      template: uploads/last.pptx\n      map:\n        version: 1\n        slides:\n          - match: { index: 1 }\n            shapes:\n              - { find: { contains: September }, text: \"{{month}}\" }\n      values: { month: \"{{#start.month#}}\" }\n    - id: end\n      type: end\n      outputs: []\n  edges: []\n";
+
+    #[test]
+    fn the_test_of_a_cheaper_model_gets_the_same_map_path_and_no_file_is_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let run = materialize(FLOW, folder.path()).unwrap();
+        std::fs::remove_dir_all(folder.path().join(MAPS_DIR)).unwrap();
+
+        assert_eq!(with_run_paths(FLOW), run);
+        assert!(!folder.path().join(MAPS_DIR).exists());
+    }
 
     #[test]
     fn a_map_object_becomes_a_file_in_the_agent_folder_and_its_path() {

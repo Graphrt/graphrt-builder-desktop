@@ -129,15 +129,23 @@ Graphrt Studio the team and the member go along too.
     recorded run got, or does not run at all: plugin steps, web requests, code, reading
     documents, Knowledge search and its embedding, tools and MCP tools, other agents used
     as tools, helper agents (**Ask other agents for help**), chat and notification
-    output, files in the agent's folder and memory. So the test sends nothing, saves
-    nothing and changes nothing, also not through helper agents. A file you gave the run
-    is read from the copy the recorded run already put in the agent's folder.
-  - When the model writes something else and a step then needs something the recording
-    does not have, the test of that model stops at that step. It is not tried again, no
-    error path of the agent runs and the model does not get to try another tool. A step
-    that waits for your approval, a helper agent, another AI model and a note to memory
-    end the test in the same way. The result says for each model where it stopped. The
-    AI answers it gave up to that point are still compared.
+    output and files in the agent's folder. So no step sends, saves or changes anything,
+    also not a helper agent. What does leave is the call to that AI provider above and the
+    comparison below.
+  - Notes in the agent's memory are read as they are now, not as the recorded run found
+    them, and go to that provider with the instructions. No note is saved, changed or
+    counted as used, and the model is not offered to save notes.
+  - A file you gave the recorded run is read again where you chose it, and the test uses
+    the copy of it the recorded run put in the agent's folder. When the file changed or
+    moved since, the test of that model cannot start.
+  - When a step needs something the recording does not have, the test of that model stops
+    at that step. It is not tried again, no error path of the agent runs and the model
+    does not get to try another tool. Usually the model wrote something else before it.
+    Some steps are never in a recording (a sub workflow, adding to or listing a Knowledge
+    base), and a step added or changed since the run is not either: the result says so. A
+    step that waits for your approval, a helper agent and another AI model end the test
+    in the same way. The result says for each model where it stopped. The AI answers it
+    gave up to that point are still compared, unless the agent failed with that model.
   - Its cost is an estimate.
   - Afterwards the router compares the answers. For that it gets the AI answers of the
     recorded run and of the models tried, the tools the AI asked for and what it filled
