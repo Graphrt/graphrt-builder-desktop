@@ -293,10 +293,8 @@ fn a_candidate_sends_only_its_own_model_calls_also_a_step_that_already_used_it()
 #[test]
 fn a_saved_secret_split_over_two_streamed_pieces_is_not_sent() {
     let secret = "sk-live-0123456789abcdef";
-    let line = format!(
-        r#"{{"seq":1,"kind":"model","node":"a","target":"openai","input":{{"model":"gpt-5.4"}},"output":{{"deltas":[{{"text":"the key is sk-live-01234"}},{{"text":"56789abcdef, keep it"}},{{"tool_call":{{"index":0,"name":"send","arguments":"{{\"key\":\"sk-live-0123"}}}},{{"tool_call":{{"index":0,"arguments":"456789abcdef\"}}"}}}}]}}}}"#
-    );
-    let original = recording_of(&[&line]);
+    let line = r#"{"seq":1,"kind":"model","node":"a","target":"openai","input":{"model":"gpt-5.4"},"output":{"deltas":[{"text":"the key is sk-live-01234"},{"text":"56789abcdef, keep it"},{"tool_call":{"index":0,"name":"send","arguments":"{\"key\":\"sk-live-0123"}},{"tool_call":{"index":0,"arguments":"456789abcdef\"}"}}]}}"#;
+    let original = recording_of(&[line]);
     let body = recommend_body(&original, &[], &[secret.to_owned()]).to_string();
     assert!(!body.contains(secret), "{body}");
     assert!(body.contains("keep it"));
@@ -347,7 +345,8 @@ async fn trying_cheaper_models_without_consent_posts_nothing_and_runs_nothing() 
 #[cfg(all(feature = "studio", not(feature = "desktop")))]
 #[tokio::test]
 async fn studio_refuses_a_test_without_the_consent_argument() {
-    use crate::host::rpc::{ChannelHub, ChannelSink, RpcContext, StateRegistry};
+    use crate::host::rpc::{ChannelHub, RpcContext, StateRegistry};
+    use crate::host::ChannelSink;
     use std::sync::Arc;
     struct NoChannels;
     impl ChannelHub for NoChannels {
