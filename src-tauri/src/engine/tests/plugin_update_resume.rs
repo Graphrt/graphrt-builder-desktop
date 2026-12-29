@@ -32,6 +32,33 @@ graph:
     - { source: say, target: end }
 "#;
 
+/// How long a resumed run may take to end. Unlike the other engine tests, the step after the
+/// question starts a real Node process for the plugin, on the runtime every test's runs share.
+/// That takes well under a second, also on Windows, but a busy Windows CI runner once took
+/// longer than `WAIT_TIMEOUT` before the step answered. graphrt gives a plugin process 15 seconds to
+/// start before it fails the step, so a start that really hangs still ends the run (as
+/// failed) well within this limit, and the test then shows the step's error.
+const PLUGIN_RUN_WAIT: Duration = Duration::from_secs(60);
+
+/// Waits until the resumed run ends and checks that it succeeded.
+async fn wait_for_success(sink: &CollectingSink, run_id: &str) {
+    let deadline = tokio::time::Instant::now() + PLUGIN_RUN_WAIT;
+    loop {
+        let payloads = sink.payloads_for(run_id);
+        let ended = payloads.iter().rev().find(|payload| {
+            payload.event["type"] == "status_changed"
+                && matches!(payload.status, RunStatus::Succeeded | RunStatus::Failed | RunStatus::Aborted)
+        });
+        let events = || payloads.iter().map(|payload| (payload.status, payload.event.clone())).collect::<Vec<_>>();
+        if let Some(ended) = ended {
+            assert_eq!(ended.status, RunStatus::Succeeded, "run {run_id} did not succeed: {:?}", events());
+            return;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "run {run_id} did not end: {:?}", events());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 const APPROVE: &str = r#"{"approve": {"action": "approve"}}"#;
 
 /// The stand-in plugin at 1.0.0, a run of `APPROVE_THEN_ECHO` paused at its question.
@@ -62,7 +89,7 @@ async fn a_run_paused_before_a_plugin_update_resumes_on_the_new_version() {
     update_to_1_1_0(&plugins, |_| {}).await;
 
     harness.runs.resume_run(&run.id, serde_json::from_str(APPROVE).unwrap()).await.unwrap();
-    wait_for_status(&harness.sink, &run.id, RunStatus::Succeeded).await;
+    wait_for_success(&harness.sink, &run.id).await;
     crate::plugins::active::publish(None);
 
     let outputs = harness.db.get_run(&run.id).unwrap().outputs.unwrap();
@@ -82,7 +109,7 @@ async fn after_a_restart_too() {
         .with_model_registry_source(Arc::new(FixedModelSource { model: Arc::new(MockModel::new(Vec::new())) }));
 
     restarted.resume_run(&run.id, serde_json::from_str(APPROVE).unwrap()).await.unwrap();
-    wait_for_status(&sink, &run.id, RunStatus::Succeeded).await;
+    wait_for_success(&sink, &run.id).await;
     crate::plugins::active::publish(None);
 
     let outputs = harness.db.get_run(&run.id).unwrap().outputs.unwrap();
