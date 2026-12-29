@@ -945,9 +945,9 @@ impl PluginService {
     ///
     /// # Errors
     /// `NotFound` when the catalog has no such plugin; `InvalidInput` for a
-    /// checksum mismatch, an unsafe archive, a plugin graphrt rejects or one asking
-    /// for more than `approved`; `Internal` for download / I/O errors. Nothing is
-    /// installed on error.
+    /// checksum mismatch, an unsafe archive or a plugin graphrt rejects; `PluginAsksForMore`
+    /// (with everything the package asks for) for one asking for more than `approved`;
+    /// `Internal` for download / I/O errors. Nothing is installed on error.
     pub async fn install(&self, name: &str, approved: &PluginPermissions) -> AppResult<InstalledPlugin> {
         self.install_with(name, &InstallMode::approved(approved.clone())).await
     }
@@ -973,7 +973,10 @@ impl PluginService {
 
     /// Installs (or switches an installed plugin to) one version the marketplace pins: an
     /// earlier one or a beta. A yanked version is refused. Auto-update later only moves it to a
-    /// newer stable version.
+    /// newer stable version. `approved` is the limit as for [`PluginService::install`]: the
+    /// Versions list first sends the installed version's permissions (none for a first install),
+    /// so a version asking for nothing new switches at once and one asking for more is refused
+    /// with everything its package asks for, which the person then sees and approves.
     ///
     /// # Errors
     /// `NotFound` when the marketplace is not in use or does not pin it, `InvalidInput` when it
@@ -995,8 +998,8 @@ impl PluginService {
     /// installed version is refused too, with the reason, so permissions never widen unseen.
     ///
     /// # Errors
-    /// `NotFound` when it is not installed; `InvalidInput` for an update that asks for more than
-    /// was approved; otherwise as [`PluginService::install`].
+    /// `NotFound` when it is not installed; `PluginAsksForMore` for an update that asks for more
+    /// than was approved; otherwise as [`PluginService::install`].
     pub async fn update(&self, name: &str, approved: Option<&PluginPermissions>) -> AppResult<InstalledPlugin> {
         let installed = self.snapshot().plugin(name).map(|plugin| plugin.permissions.clone());
         let Some(installed) = installed else {

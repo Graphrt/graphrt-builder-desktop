@@ -3,9 +3,10 @@ import type { PluginPermissions } from '@/api/pluginTypes'
 import { ConfirmChangeDialog } from '@/components/ConfirmChangeDialog'
 import { ErrorHelpNotice } from '@/components/errors/ErrorHelpNotice'
 import { Button, type ButtonSize } from '@/components/ui'
-import type { PluginsState } from '@/hooks/usePlugins'
+import { findInventoryDisplayName, type PendingPermissionApproval, type PluginsState } from '@/hooks/usePlugins'
 import { describeError } from '@/lib/agentDisplay'
 import { explainBackendError } from '@/lib/errorHelp'
+import { hasPermissions, permissionChanges } from '@/lib/pluginPermissions'
 import { describeDeclaredAccess, describeInstallProgress, type PluginListItem } from './pluginDisplay'
 import { useT } from '@/i18n'
 
@@ -70,17 +71,37 @@ function PermissionLines({ permissions }: { permissions: PluginPermissions }) {
   )
 }
 
+interface PermissionApprovalDialogProps {
+  title: string
+  intro: string
+  /** What is new compared to the installed version (null for a plugin that is not installed). */
+  added: PluginPermissions | null
+  /** What the installed version asked for and this one no longer does. */
+  removed: PluginPermissions | null
+  /** Everything it asks for, for a plugin that is not installed yet. */
+  everything: PluginPermissions | null
+  trustNote: string | null
+  confirmLabel: string
+  onApprove: () => void
+  onCancel: () => void
+  isBusy: boolean
+}
+
 /**
- * The question before an update that asks for more: what is new (and what is dropped) in plain
- * words, and a button that approves exactly that (graphrt's `--approve-permissions`).
+ * The question before a plugin gets more than it has: what is new (and what is dropped), or everything a plugin
+ * that is not installed asks for, in plain words, and a button that approves exactly that.
  */
-function ApproveUpdateDialog({ item, onApprove, onCancel, isBusy: busy }: { item: PluginListItem; onApprove: () => void; onCancel: () => void; isBusy: boolean }) {
+function PermissionApprovalDialog({ title, intro, added, removed, everything, trustNote, confirmLabel, onApprove, onCancel, isBusy: busy }: PermissionApprovalDialogProps) {
   const t = useT().plugins
-  const added = item.permissionChanges?.added
-  const removed = item.permissionChanges?.removed
   return (
-    <ConfirmChangeDialog title={t.approveUpdateTitle(item.displayName)} confirmLabel={t.approveUpdateButton} cancelLabel={t.approveUpdateCancel} onConfirm={onApprove} onCancel={onCancel} isBusy={busy}>
-      <p className="m-0">{t.approveUpdateIntro(item.displayName, item.version)}</p>
+    <ConfirmChangeDialog title={title} confirmLabel={confirmLabel} cancelLabel={t.approveUpdateCancel} onConfirm={onApprove} onCancel={onCancel} isBusy={busy}>
+      <p className="m-0">{intro}</p>
+      {everything && (
+        <div className="flex flex-col gap-1">
+          <span className="font-medium text-ink">{t.approveEverything}</span>
+          <PermissionLines permissions={everything} />
+        </div>
+      )}
       {added && (
         <div className="flex flex-col gap-1">
           <span className="font-medium text-ink">{t.approveUpdateNew}</span>
@@ -93,8 +114,57 @@ function ApproveUpdateDialog({ item, onApprove, onCancel, isBusy: busy }: { item
           <PermissionLines permissions={removed} />
         </div>
       )}
-      <p className="m-0 text-[13px] text-muted">{t.approveUpdateTrust}</p>
+      {trustNote && <p className="m-0 text-[13px] text-muted">{trustNote}</p>}
     </ConfirmChangeDialog>
+  )
+}
+
+/**
+ * The question before an update that asks for more: what is new (and what is dropped) in plain
+ * words, and a button that approves exactly that (graphrt's `--approve-permissions`).
+ */
+function ApproveUpdateDialog({ item, onApprove, onCancel, isBusy: busy }: { item: PluginListItem; onApprove: () => void; onCancel: () => void; isBusy: boolean }) {
+  const t = useT().plugins
+  return (
+    <PermissionApprovalDialog
+      title={t.approveUpdateTitle(item.displayName)}
+      intro={t.approveUpdateIntro(item.displayName, item.version)}
+      added={item.permissionChanges?.added ?? null}
+      removed={item.permissionChanges?.removed ?? null}
+      everything={null}
+      trustNote={t.approveUpdateTrust}
+      confirmLabel={t.approveUpdateButton}
+      onApprove={onApprove}
+      onCancel={onCancel}
+      isBusy={busy}
+    />
+  )
+}
+
+/**
+ * The question after the backend refused an install because the verified package asks for more than was approved
+ * (a version from the Versions list, or a catalog entry that listed less than its package): everything the package
+ * asks for, with what is new marked. Nothing is installed unless the person says yes, and then exactly this list.
+ */
+function PendingApprovalDialog({ name, pending, plugins }: { name: string; pending: PendingPermissionApproval; plugins: PluginsState }) {
+  const t = useT().plugins
+  const displayName = findInventoryDisplayName(plugins.data, name)
+  const { kind, version, requested, installed } = pending
+  const changes = installed ? permissionChanges(requested, installed) : null
+  const intro = kind !== 'version' ? t.approvePackageIntro(displayName, version) : installed ? t.approveVersionIntro(displayName, version) : t.approveFirstInstallIntro(displayName, version)
+  return (
+    <PermissionApprovalDialog
+      title={t.approveUpdateTitle(displayName)}
+      intro={intro}
+      added={changes && hasPermissions(changes.added) ? changes.added : null}
+      removed={changes?.removed ?? null}
+      everything={installed ? null : requested}
+      trustNote={installed ? (kind === 'update' ? t.approveUpdateTrust : t.approveVersionTrust) : null}
+      confirmLabel={kind === 'update' ? t.approveUpdateButton : t.approveInstallButton}
+      onApprove={() => void plugins.approvePermissions(name)}
+      onCancel={() => plugins.cancelApproval(name)}
+      isBusy={plugins.operationByName[name] !== undefined}
+    />
   )
 }
 
@@ -146,10 +216,12 @@ export function PluginOperationFeedback({ pluginName, plugins }: { pluginName: s
   const browserProgress = plugins.browserProgressByName[pluginName]
   const errorMessage = plugins.errorByName[pluginName]
   const failure = plugins.failureByName[pluginName]
+  const pending = plugins.approvalByName[pluginName]
   const help = failure ? explainBackendError(failure.error) : null
-  if (!progress && !browserProgress && !errorMessage) return null
+  if (!progress && !browserProgress && !errorMessage && !pending) return null
   return (
     <div className="flex flex-col gap-1">
+      {pending && <PendingApprovalDialog name={pluginName} pending={pending} plugins={plugins} />}
       {browserProgress ? (
         <span role="status" className="text-[13px] text-ink-2">
           {browserProgress}

@@ -246,18 +246,22 @@ function emitInstallProgress(seed: SamplePluginSeed): void {
   }
 }
 
+/** Like the backend's refusal: nothing was installed, and the details hold everything the plugin asks for. */
+function asksForMoreError(name: string, seed: { version: string; permissions: PluginPermissions }): BackendError<'plugin_asks_for_more'> {
+  const message = `plugin ${name} ${seed.version} asks for more than you approved; nothing was installed`
+  return new BackendError('plugin_asks_for_more', message, { plugin: name, version: seed.version, requested: copyPermissions(seed.permissions) })
+}
+
 /**
  * Like `install_plugin`: refuses a plugin asking for more than `approvedPermissions` (what the
  * screen showed). Tests that only set up state may leave it out; the app always passes it.
  *
- * @throws BackendError - `invalid_input` when already installed or asking for more than approved, `not_found` for an unknown plugin
+ * @throws BackendError - `invalid_input` when already installed, `plugin_asks_for_more` when asking for more than approved, `not_found` for an unknown plugin
  */
 function installSamplePlugin(name: string, approvedPermissions?: PluginPermissions): InstalledPlugin {
   const seed = findSeed(name)
   if (pluginsState.installedByName.has(name)) throw new BackendError('invalid_input', `${name} is already installed`)
-  if (approvedPermissions && asksForMoreThan(seed.permissions, approvedPermissions)) {
-    throw new BackendError('invalid_input', `plugin ${name} ${seed.version} asks for more than you approved; nothing was installed`)
-  }
+  if (approvedPermissions && asksForMoreThan(seed.permissions, approvedPermissions)) throw asksForMoreError(name, seed)
   emitInstallProgress(seed)
   const installedRecord: SampleInstalledRecord = {
     name,
@@ -277,9 +281,7 @@ function updateSamplePlugin(name: string, approvedPermissions: PluginPermissions
   const seed = findSeed(name)
   if (installedRecord.version === seed.version) throw new BackendError('invalid_input', `${name} is already up to date`)
   // Like the backend: an update that asks for more than the installed version, or than was approved, is refused.
-  if (asksForMoreThan(seed.permissions, approvedPermissions ?? installedRecord.permissions)) {
-    throw new BackendError('invalid_input', `plugin ${name} ${seed.version} asks for more than you approved; nothing was installed`)
-  }
+  if (asksForMoreThan(seed.permissions, approvedPermissions ?? installedRecord.permissions)) throw asksForMoreError(name, seed)
   emitInstallProgress(seed)
   if (asksForMoreThan(seed.permissions, installedRecord.permissions)) installedRecord.trusted = false
   installedRecord.version = seed.version

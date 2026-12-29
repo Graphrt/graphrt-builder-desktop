@@ -78,6 +78,39 @@ pub struct PermissionChanges {
     pub removed: PluginPermissions,
 }
 
+/// Why an install was refused: the verified package asks for more than was approved, so nothing
+/// was installed. It carries everything the package asks for, so the screen can show the full list
+/// and ask again: a catalog entry that leaves part of its manifest out never blocks an install the
+/// person agreed to, and nothing beyond what they saw is ever installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionRefusal {
+    pub plugin: String,
+    pub version: String,
+    /// Everything the package's manifest asks for, not only the part beyond the approval.
+    pub requested: PluginPermissions,
+    /// What was approved before (the screen's list, or the installed version's permissions).
+    pub approved: PluginPermissions,
+    /// The limit was the installed version's permissions (an update nobody approved one by one).
+    pub over_installed: bool,
+}
+
+impl PermissionRefusal {
+    /// The English message (the screens show their own words from the details).
+    pub fn message(&self) -> String {
+        let Self { plugin, version, .. } = self;
+        let extra = self.requested.requests_beyond(&self.approved).join(", ");
+        if self.over_installed {
+            format!(
+                "plugin {plugin} {version} asks for more permissions than the installed version ({extra}); update it yourself to approve them"
+            )
+        } else {
+            format!(
+                "plugin {plugin} {version} asks for more than you approved ({extra}); nothing was installed. Look at what it asks for again and approve it"
+            )
+        }
+    }
+}
+
 fn missing(wanted: &[String], covered: &[String]) -> Vec<String> {
     wanted.iter().filter(|item| !covered.contains(item)).cloned().collect()
 }

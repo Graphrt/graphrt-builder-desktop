@@ -12,7 +12,7 @@ use graphrt_plugin::LoadedManifest;
 
 use super::archive::extract_plugin_tarball;
 use super::host::read_plugin;
-use super::models::PluginPermissions;
+use super::models::{PermissionRefusal, PluginPermissions};
 use crate::error::{AppError, AppResult};
 
 /// A staging folder that is removed when dropped (also on early returns).
@@ -167,24 +167,21 @@ fn check_release(dir: &Path, name: &str, expected_version: Option<&str>) -> AppR
 }
 
 /// Refuses a plugin whose manifest asks for more than `limit`. The catalog said it
-/// would not, so this guards against a catalog that is out of step with its tarball.
+/// would not, so this guards against a catalog that is out of step with its tarball. The
+/// refusal carries everything the manifest asks for, so the person can see it all and agree.
 fn check_permission_limit(dir: &Path, name: &str, limit: &PermissionLimit) -> AppResult<()> {
     let manifest = read_plugin(dir).map_err(AppError::InvalidInput)?;
     let requested = PluginPermissions::from(&manifest.manifest.permissions);
-    let beyond = requested.requests_beyond(&limit.permissions);
-    if beyond.is_empty() {
+    if !requested.asks_for_more_than(&limit.permissions) {
         return Ok(());
     }
-    let version = &manifest.manifest.version;
-    let extra = beyond.join(", ");
-    Err(AppError::InvalidInput(match limit.origin {
-        PermissionLimitOrigin::InstalledVersion => format!(
-            "plugin {name} {version} asks for more permissions than the installed version ({extra}); update it yourself to approve them"
-        ),
-        PermissionLimitOrigin::UserApproval => format!(
-            "plugin {name} {version} asks for more than you approved ({extra}); nothing was installed. Look at what it asks for again and approve it"
-        ),
-    }))
+    Err(AppError::PluginAsksForMore(Box::new(PermissionRefusal {
+        plugin: name.to_owned(),
+        version: manifest.manifest.version.clone(),
+        requested,
+        approved: limit.permissions.clone(),
+        over_installed: limit.origin == PermissionLimitOrigin::InstalledVersion,
+    })))
 }
 
 /// Moves `extracted` to `target`, keeping the previous install until the new

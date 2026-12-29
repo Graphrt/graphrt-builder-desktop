@@ -4,6 +4,7 @@ import {
   installPlugin,
   installPluginBrowser,
   installPluginRuntime,
+  installPluginVersion,
   listInstalledPlugins,
   listPluginCatalog,
   listenToBrowserRuntimeEvents,
@@ -14,6 +15,7 @@ import {
   updatePlugin,
 } from '@/api/plugins'
 import type { BrowserRuntimeEvent, InstalledPlugin, PluginCatalog, PluginEvent, PluginInstallStage, PluginPermissions } from '@/api/pluginTypes'
+import { isBackendErrorWithCode } from '@/api/client'
 import { describeError } from '@/lib/agentDisplay'
 import { findPluginDisplayName } from '@/lib/pluginDisplayName'
 import { describeBrowserRuntimeEvent } from './useBrowserRuntime'
@@ -92,6 +94,43 @@ async function installPluginWithRuntime(
 }
 
 /** A failed install / update / remove / trust: "Could not install X" and the error behind it. */
+/** What an approval brings in: a plugin installed with Install, an update, or a version picked from the Versions list. */
+export type PluginApprovalKind = 'install' | 'update' | 'version'
+
+/**
+ * An install the backend refused because the verified package asks for more than was approved.
+ * Nothing was installed: the screen shows everything the package asks for and asks again.
+ */
+export interface PendingPermissionApproval {
+  kind: PluginApprovalKind
+  /** The version the package is. */
+  version: string
+  /** Everything the package asks for; approving installs it with exactly this. */
+  requested: PluginPermissions
+  /** What the installed version asks for, to mark what is new; null when it is not installed. */
+  installed: PluginPermissions | null
+}
+
+/** How a version from the Versions list went: installed, waiting for the person's yes, or failed. */
+export type PluginVersionInstallOutcome = { status: 'installed' } | { status: 'asking' } | { status: 'failed'; error: unknown }
+
+/** What a plugin that asks for nothing is approved with (the start of a first install from the Versions list). */
+const NO_PERMISSIONS: PluginPermissions = { network: false, secrets: false, env: [] }
+
+/** How to try again with the full list, when the package asks for more than was approved. */
+interface ApprovalRetry {
+  kind: PluginApprovalKind
+  retry: (approved: PluginPermissions) => Promise<unknown>
+}
+
+interface PendingApprovalWithRetry extends PendingPermissionApproval {
+  retry: (approved: PluginPermissions) => Promise<unknown>
+}
+
+type OperationOutcome = { status: 'done' } | { status: 'asking'; message: string } | { status: 'failed'; error: unknown; message: string }
+
+const operationForApproval: Readonly<Record<PluginApprovalKind, PluginOperation>> = { install: 'installing', update: 'updating', version: 'installing' }
+
 export interface PluginOperationFailure {
   title: string
   error: unknown
@@ -114,6 +153,18 @@ export interface PluginsState extends AsyncDataState<PluginInventory> {
   install: (name: string, approvedPermissions: PluginPermissions, options?: PluginInstallOptions) => Promise<string | null>
   /** Updates; an update that asks for more needs the permissions the person approved. */
   update: (name: string, approvedPermissions?: PluginPermissions) => Promise<void>
+  /**
+   * Installs one version from the Versions list, first with what the installed version asks for (nothing for a
+   * first install): a version asking for nothing new is installed at once, one asking for more waits in
+   * `approvalByName` with everything its package asks for. Errors are returned, not put in `errorByName`.
+   */
+  installVersion: (name: string, version: string) => Promise<PluginVersionInstallOutcome>
+  /** Refused installs waiting for the person's yes, per plugin (see {@link PendingPermissionApproval}). */
+  approvalByName: Record<string, PendingPermissionApproval>
+  /** Installs a waiting one with everything its package asks for (what the dialog showed). */
+  approvePermissions: (name: string) => Promise<void>
+  /** Drops a waiting one: nothing is installed. */
+  cancelApproval: (name: string) => void
   remove: (name: string) => Promise<void>
   /** Trusting needs the permissions shown next to the toggle; the backend refuses a plugin asking for more. */
   setTrusted: (name: string, trusted: boolean, approvedPermissions: PluginPermissions | null) => Promise<void>
@@ -226,22 +277,33 @@ export function usePlugins(): PluginsState {
   const [operationByName, setOperationByName] = useState<Record<string, PluginOperation>>({})
   const [errorByName, setErrorByName] = useState<Record<string, string>>({})
   const [failureByName, setFailureByName] = useState<Record<string, PluginOperationFailure>>({})
+  const [approvalByName, setApprovalByName] = useState<Record<string, PendingApprovalWithRetry>>({})
 
   const runOperation = useCallback(
-    async (name: string, operation: PluginOperation, work: () => Promise<unknown>): Promise<string | null> => {
+    async (name: string, operation: PluginOperation, work: () => Promise<unknown>, approval?: ApprovalRetry, showsError = true): Promise<OperationOutcome> => {
       setOperationByName((previous) => ({ ...previous, [name]: operation }))
       setErrorByName((previous) => withoutKey(previous, name))
       setFailureByName((previous) => withoutKey(previous, name))
+      setApprovalByName((previous) => withoutKey(previous, name))
       try {
         await work()
         await reload()
-        return null
+        return { status: 'done' }
       } catch (operationError) {
         const pluginLabel = findInventoryDisplayName(inventory, name)
         const message = messages().plugins.couldNotOperate(operationVerbs[operation], pluginLabel, describeError(operationError))
-        setErrorByName((previous) => ({ ...previous, [name]: message }))
-        setFailureByName((previous) => ({ ...previous, [name]: { title: messages().errorHelp.operationFailed(operationVerbs[operation], pluginLabel), error: operationError } }))
-        return message
+        // The package asks for more than was approved: nothing was installed, so show all it asks for and ask again.
+        if (approval && isBackendErrorWithCode(operationError, 'plugin_asks_for_more') && operationError.details) {
+          const { version, requested } = operationError.details
+          const installed = findInstalledPlugin(inventory, name)?.permissions ?? null
+          setApprovalByName((previous) => ({ ...previous, [name]: { kind: approval.kind, version, requested, installed, retry: approval.retry } }))
+          return { status: 'asking', message }
+        }
+        if (showsError) {
+          setErrorByName((previous) => ({ ...previous, [name]: message }))
+          setFailureByName((previous) => ({ ...previous, [name]: { title: messages().errorHelp.operationFailed(operationVerbs[operation], pluginLabel), error: operationError } }))
+        }
+        return { status: 'failed', error: operationError, message }
       } finally {
         setOperationByName((previous) => withoutKey(previous, name))
         clearProgress(name)
@@ -257,10 +319,36 @@ export function usePlugins(): PluginsState {
     operationByName,
     errorByName,
     failureByName,
-    install: (name, approvedPermissions, options) => runOperation(name, 'installing', () => installPluginWithRuntime(name, approvedPermissions, options, browserWatch)),
-    update: (name, approvedPermissions) => runOperation(name, 'updating', () => updatePlugin(name, approvedPermissions ?? null)).then(() => undefined),
-    remove: (name) => runOperation(name, 'removing', () => removePlugin(name)).then(() => undefined),
-    setTrusted: (name, trusted, approvedPermissions) => runOperation(name, 'trusting', () => setPluginTrusted(name, trusted, approvedPermissions)).then(() => undefined),
+    approvalByName,
+    install: async (name, approvedPermissions, options) => {
+      const retry = (approved: PluginPermissions) => installPluginWithRuntime(name, approved, options, browserWatch)
+      const outcome = await runOperation(name, 'installing', () => retry(approvedPermissions), { kind: 'install', retry })
+      return outcome.status === 'done' ? null : outcome.message
+    },
+    update: async (name, approvedPermissions) => {
+      const retry = (approved: PluginPermissions) => updatePlugin(name, approved)
+      await runOperation(name, 'updating', () => updatePlugin(name, approvedPermissions ?? null), { kind: 'update', retry })
+    },
+    installVersion: async (name, version) => {
+      const retry = (approved: PluginPermissions) => installPluginVersion(name, version, approved)
+      const startsWith = findInstalledPlugin(inventory, name)?.permissions ?? NO_PERMISSIONS
+      const outcome = await runOperation(name, 'installing', () => retry(startsWith), { kind: 'version', retry }, false)
+      if (outcome.status === 'done') return { status: 'installed' }
+      return outcome.status === 'asking' ? { status: 'asking' } : { status: 'failed', error: outcome.error }
+    },
+    approvePermissions: async (name) => {
+      const pending = approvalByName[name]
+      if (!pending) return
+      // Exactly what the dialog showed; a package asking for more than that is refused again and asks again.
+      await runOperation(name, operationForApproval[pending.kind], () => pending.retry(pending.requested), { kind: pending.kind, retry: pending.retry })
+    },
+    cancelApproval: (name) => setApprovalByName((previous) => withoutKey(previous, name)),
+    remove: async (name) => {
+      await runOperation(name, 'removing', () => removePlugin(name))
+    },
+    setTrusted: async (name, trusted, approvedPermissions) => {
+      await runOperation(name, 'trusting', () => setPluginTrusted(name, trusted, approvedPermissions))
+    },
     saveConfig,
     clearConfig,
   }

@@ -306,12 +306,13 @@ async fn an_update_says_what_it_adds_and_is_refused_when_less_is_approved() {
     let still_the_old = super::echo_catalog_permissions();
     let refused = fixture.service.update(PLUGIN, Some(&still_the_old)).await.unwrap_err();
     assert!(
-        matches!(&refused, AppError::InvalidInput(message) if message.contains("more than you approved")),
+        matches!(&refused, AppError::PluginAsksForMore(_)) && refused.to_string().contains("more than you approved"),
         "{refused}"
     );
     let without_approval = fixture.service.update(PLUGIN, None).await.unwrap_err();
     assert!(
-        matches!(&without_approval, AppError::InvalidInput(message) if message.contains(EXTRA_SETTING)),
+        matches!(&without_approval, AppError::PluginAsksForMore(_))
+            && without_approval.to_string().contains(EXTRA_SETTING),
         "{without_approval}"
     );
     assert_eq!(fixture.service.installed(PLUGIN).unwrap().version, "1.0.0");

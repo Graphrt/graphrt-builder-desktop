@@ -80,7 +80,8 @@ pub async fn list_plugin_versions(state: State<'_, AppState>, name: String) -> A
 }
 
 /// Installs one version from the marketplace (an earlier one or a beta); a withdrawn one is
-/// refused. `permissions` is what the page showed and the user approved.
+/// refused. `permissions` is what the person approved; a package asking for more is refused
+/// with `plugin_asks_for_more` and everything it asks for, so the page can ask again.
 #[crate::host::command]
 pub async fn install_plugin_version(
     state: State<'_, AppState>,

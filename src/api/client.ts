@@ -3,6 +3,7 @@ import { messages } from '@/i18n'
 import { genericErrorMessage } from '@/lib/errors'
 import type { GraphProblem } from './agentGraphTypes'
 import type { DeployFix, DeployProblem, DeployProvider } from './deployTypes'
+import type { PluginPermissions } from './pluginTypes'
 import type { BackendErrorCode } from './types'
 
 /**
@@ -71,6 +72,14 @@ export interface NeedsNewerAppDetails {
   appVersion: string | null
 }
 
+/** `plugin_asks_for_more`: the verified package asks for more than was approved; nothing was installed. */
+export interface PluginAsksForMoreDetails {
+  plugin: string
+  version: string
+  /** Everything the package asks for (not only the new part): approving exactly this installs it. */
+  requested: PluginPermissions
+}
+
 /** `draft_not_valid`: the last technical problem of the draft, for a "details" line. */
 export interface DraftNotValidDetails {
   problem: string
@@ -105,6 +114,7 @@ export interface BackendErrorDetailsByCode {
   invalid_graph: InvalidGraphDetails
   builder_busy: null
   needs_newer_app: NeedsNewerAppDetails
+  plugin_asks_for_more: PluginAsksForMoreDetails
   draft_not_valid: DraftNotValidDetails
   plugin_step_failed: PluginStepFailedDetails
   online_switch_failed: OnlineSwitchFailedDetails
@@ -179,6 +189,7 @@ export function parseBackendErrorDetails(code: BackendErrorCode, rawDetails: unk
     const { minVersion, appVersion } = rawDetails
     return { minVersion: typeof minVersion === 'string' ? minVersion : null, appVersion: typeof appVersion === 'string' ? appVersion : null }
   }
+  if (code === 'plugin_asks_for_more') return parsePluginAsksForMore(rawDetails)
   if (code === 'credit_required') {
     const { reason, detail } = rawDetails
     if (reason !== 'insufficient_credit' && reason !== 'confirm_required') return null
@@ -186,6 +197,26 @@ export function parseBackendErrorDetails(code: BackendErrorCode, rawDetails: unk
   }
   if (code === 'deploy_failed') return parseDeployProblem(rawDetails)
   return null
+}
+
+function isTextList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string')
+}
+
+/** `plugin_asks_for_more` details, when every permission has the shape the app sends back. */
+function parsePluginAsksForMore(rawDetails: Record<string, unknown>): PluginAsksForMoreDetails | null {
+  const { plugin, version, requested } = rawDetails
+  if (typeof plugin !== 'string' || typeof version !== 'string' || !isRecord(requested)) return null
+  const { network, secrets, env, secretNames = [], domains = [], readFolders = [], writeFolders = [], programs = [], anyProgram = false } = requested
+  if (typeof network !== 'boolean' || typeof secrets !== 'boolean' || typeof anyProgram !== 'boolean') return null
+  const lists = [env, secretNames, domains, readFolders, writeFolders, programs]
+  if (!lists.every(isTextList)) return null
+  const [envList, secretNameList, domainList, readList, writeList, programList] = lists as string[][]
+  return {
+    plugin,
+    version,
+    requested: { network, secrets, env: envList, secretNames: secretNameList, domains: domainList, readFolders: readList, writeFolders: writeList, programs: programList, anyProgram },
+  }
 }
 
 const deployProviders: readonly string[] = ['fly', 'google_cloud', 'aws', 'azure', 'kubernetes'] satisfies DeployProvider[]
@@ -245,6 +276,10 @@ function localizedBackendMessage(code: BackendErrorCode, backendMessage: string,
   if (code === 'online_switch_failed') {
     const switchDetails = details as OnlineSwitchFailedDetails | null
     return switchDetails ? messages().quality.release.onlineSwitchFailed(switchDetails.releaseNumber, switchDetails.inUseNumber) : backendMessage
+  }
+  if (code === 'plugin_asks_for_more') {
+    const version = (details as PluginAsksForMoreDetails | null)?.version
+    return version ? messages().plugins.errorAsksForMore(version) : backendMessage
   }
   if (code !== 'needs_newer_app') return backendMessage
   const { minVersion = null, appVersion = null } = (details as NeedsNewerAppDetails | null) ?? {}
