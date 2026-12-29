@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { applyModelChanges, getSavingsPlan, tryCheaperModels } from '@/api/cost'
-import type { SavingsAdvice, SavingsPlan, StepAdvice } from '@/api/costTypes'
+import type { ModelTrial, SavingsAdvice, SavingsPlan, StepAdvice } from '@/api/costTypes'
 import type { RunRecording } from '@/api/recordingTypes'
 import { ConfirmChangeDialog } from '@/components/ConfirmChangeDialog'
 import { Button } from '@/components/ui'
@@ -79,6 +79,31 @@ function AdviceRow({ step, onUse }: { step: StepAdvice; onUse: (step: StepAdvice
   )
 }
 
+type CostTexts = ReturnType<typeof useT>['runTools']['cost']
+
+/** How far the test of one model came, in plain sentences: where it stopped, that no step sent or saved anything, and whether its answers are compared. */
+export function trialLine(trial: ModelTrial, t: CostTexts): string {
+  const at = t.atStep(trial.step)
+  // A message often ends with its own full stop: it goes in brackets without one.
+  const message = (trial.message ?? '').trim().replace(/\.+$/, '')
+  if (trial.outcome === 'couldNotStart') return `${t.couldNotStart(trial.model, message)} ${t.nothingOut}`
+  if (trial.outcome === 'stoppedBeforeEnd') return `${t.stoppedBeforeEnd(trial.model, message)} ${t.nothingOut}`
+  if (trial.outcome === 'failed') {
+    const failed = t.modelFailed(trial.model, trial.step ?? '', message)
+    return [failed, trial.unlikeRecordedRun ? t.failedUnlikeRecorded : t.failedNotCompared, t.nothingOut].join(' ')
+  }
+  const first = {
+    finished: () => t.modelFinished(trial.model),
+    stoppedAtStep: () => (trial.answered ? `${t.modelStopped(trial.model, at)} ${t.modelStoppedAfterAnswers}` : t.modelStopped(trial.model, at)),
+    approval: () => t.modelApproval(trial.model, at),
+    helperAgent: () => t.modelHelper(trial.model, at),
+    otherModel: () => t.modelOtherModel(trial.model, at),
+    memoryWrite: () => t.modelMemory(trial.model, at),
+  }[trial.outcome]()
+  const compared = trial.compared ? (trial.outcome === 'finished' ? null : t.partlyCompared) : t.notCompared
+  return [first, t.nothingOut, compared].filter(Boolean).join(' ')
+}
+
 function AdviceView({ advice, agentId }: { advice: SavingsAdvice; agentId: string }) {
   const t = useT().runTools.cost
   const [chosen, setChosen] = useState<StepAdvice | null>(null)
@@ -103,14 +128,18 @@ function AdviceView({ advice, agentId }: { advice: SavingsAdvice; agentId: strin
   return (
     <div className="flex flex-col gap-2">
       <h4 className="m-0 text-[14px] font-semibold">{t.adviceHeading}</h4>
+      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[13px] text-body">
+        {advice.models.map((trial) => (
+          <li key={trial.model}>{trialLine(trial, t)}</li>
+        ))}
+      </ul>
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
         {advice.steps.map((step) => (
           <AdviceRow key={step.step} step={step} onUse={setChosen} />
         ))}
       </ul>
       {advice.savesPerRun > 0 && <p className="m-0 font-medium">{t.totalSaves(formatRupiah(advice.savesPerRun))}</p>}
-      {advice.leftOut.length > 0 && <p className="m-0 text-[13px] text-muted">{t.leftOut(advice.leftOut.join('; '))}</p>}
-      <p className="m-0 text-[13px] text-muted">{t.caveat}</p>
+      {advice.steps.length > 0 && <p className="m-0 text-[13px] text-muted">{t.caveat}</p>}
       {message && (
         <p role={message.ok ? 'status' : 'alert'} className={`m-0 text-[13px] ${message.ok ? 'text-ok-deep' : 'text-danger'}`}>
           {message.text}
@@ -137,7 +166,7 @@ export function CheaperModelsCard({ runId, agentId, recording }: CheaperModelsCa
   const [plan, setPlan] = useState<SavingsPlan | null>(null)
   const [advice, setAdvice] = useState<SavingsAdvice | null>(null)
   const [state, setState] = useState<'idle' | 'planning' | 'confirming' | 'trying'>('idle')
-  const [error, setError] = useState<Error | null>(null)
+  const [error, setError] = useState<{ during: 'plan' | 'try'; error: Error } | null>(null)
 
   if (recording.modelCalls === 0) return null
 
@@ -147,7 +176,7 @@ export function CheaperModelsCard({ runId, agentId, recording }: CheaperModelsCa
     try {
       setPlan(await getSavingsPlan(runId))
     } catch (planError) {
-      setError(toError(planError))
+      setError({ during: 'plan', error: toError(planError) })
     } finally {
       setState('idle')
     }
@@ -160,7 +189,7 @@ export function CheaperModelsCard({ runId, agentId, recording }: CheaperModelsCa
     try {
       setAdvice(await tryCheaperModels(runId, selectedModels(plan), true))
     } catch (tryError) {
-      setError(toError(tryError))
+      setError({ during: 'try', error: toError(tryError) })
     } finally {
       setState('idle')
     }
@@ -181,12 +210,13 @@ export function CheaperModelsCard({ runId, agentId, recording }: CheaperModelsCa
           </div>
         </>
       )}
-      {plan && !advice && <PlanView plan={plan} onTry={() => setState('confirming')} isTrying={state === 'trying'} />}
+      {/* With nothing compared (every model stopped or failed) the plan stays, to try again. */}
+      {plan && (!advice || advice.tried.length === 0) && <PlanView plan={plan} onTry={() => setState('confirming')} isTrying={state === 'trying'} />}
       {state === 'trying' && <span role="status" className="text-[13px] text-body">{t.trying}</span>}
       {advice && <AdviceView advice={advice} agentId={agentId} />}
       {error && (
         <p role="alert" className="m-0 text-[13px] text-danger">
-          {t.couldNot(error.message)}
+          {error.during === 'plan' ? t.couldNotPlan(error.error.message) : t.couldNotTry(error.error.message)}
         </p>
       )}
       {state === 'confirming' && plan && (
@@ -198,7 +228,7 @@ export function CheaperModelsCard({ runId, agentId, recording }: CheaperModelsCa
           onCancel={() => setState('idle')}
         >
           <p className="m-0">{t.confirmBody(selectedModels(plan).join(', '), receiverName(plan.provider, t.cliReceiver), formatRupiah(plan.testCost.high))}</p>
-          <p className="m-0">{t.confirmRealSends}</p>
+          <p className="m-0">{t.confirmOnlyModels}</p>
           <p className="m-0">{t.confirmSends}</p>
           <p className="m-0">{t.confirmNotSent}</p>
         </ConfirmChangeDialog>

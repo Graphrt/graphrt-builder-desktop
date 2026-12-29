@@ -763,6 +763,7 @@ impl ConversationManager {
             model_source: self.model_source.clone(),
             agent_files: self.agent_files.clone(),
             read_only_memory: false,
+            trial: None,
         }
     }
 

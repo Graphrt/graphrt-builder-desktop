@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { resetSampleAgents } from '@/api/sampleBackend/agents'
@@ -6,7 +6,7 @@ import { resetSampleRecordings } from '@/api/sampleBackend/recordings'
 import { resetSampleRuns } from '@/api/sampleBackend/runs'
 import { sampleCostBackend } from '@/api/sampleBackend/cost'
 import { sampleHealBackend } from '@/api/sampleBackend/heal'
-import type { SavingsPlan } from '@/api/costTypes'
+import type { SavingsAdvice, SavingsPlan } from '@/api/costTypes'
 import { setLocale } from '@/i18n'
 import { CostEstimateCard, CostEstimateView } from './CostEstimateCard'
 import { RunToolsCards } from './RunToolsCards'
@@ -66,11 +66,12 @@ describe('RunToolsCards', () => {
     const spend = await screen.findByRole('dialog', { name: 'Try cheaper models?' })
     expect(within(spend).getByText(/run this recorded run again on gpt-4o-mini, gpt-5.4-mini, once for each model/)).toBeInTheDocument()
     expect(within(spend).getByText(/The instructions and the data of the run go to OpenAI for this/)).toBeInTheDocument()
-    expect(within(spend).getByText(/Steps that send or save can run for real again, for example an email or a message\. Helper agents always run for real, with their own AI provider/)).toBeInTheDocument()
-    expect(within(spend).getByText(/It uses your AI credit, key or account\. By our estimate it costs about Rp 40 at most, not counting other agents it uses/)).toBeInTheDocument()
+    expect(within(spend).getByText(/Only the AI model is really called\. All other steps use what the recorded run got, so no step sends or saves anything, also not a helper agent\. Notes in the agent’s memory are read as they are now/)).toBeInTheDocument()
+    expect(within(spend).getByText(/It uses your AI credit, key or account\. By our estimate it costs about Rp 40 at most\. The agent itself is not changed\./)).toBeInTheDocument()
     expect(within(spend).getByText(/the token counts or the size of the call when there are none/)).toBeInTheDocument()
-    expect(within(spend).getByText(/When the agent stops to ask you, the test of that model ends/)).toBeInTheDocument()
-    expect(screen.getByText(/By our estimate, trying them costs about .* not counting other agents this agent uses/)).toBeInTheDocument()
+    expect(within(spend).getByText(/or waits for your approval, the test of that model stops there\./)).toBeInTheDocument()
+    expect(within(spend).queryByText(/for real|Helper agents always|not counting other agents/)).not.toBeInTheDocument()
+    expect(screen.getByText(/^By our estimate, trying them costs about .* and at most .*\.$/)).toBeInTheDocument()
     expect(within(spend).getByText(/these parts are sent to Graphrt to compare them\. The AI answers of this run and the new ones/)).toBeInTheDocument()
     expect(within(spend).getByText('The instructions, your files and what the tools answered are not sent for this comparison.')).toBeInTheDocument()
     expect(tryModels).not.toHaveBeenCalled()
@@ -108,12 +109,104 @@ describe('RunToolsCards', () => {
       await userEvent.click(await screen.findByRole('button', { name: 'Coba pada run ini' }))
       const spend = await screen.findByRole('dialog', { name: 'Coba model yang lebih murah?' })
       expect(within(spend).getByText(/Untuk itu petunjuk dan data run ini dikirim ke Graphrt Credit/)).toBeInTheDocument()
-      expect(within(spend).getByText(/Agent pembantu selalu berjalan sungguhan/)).toBeInTheDocument()
+      expect(within(spend).getByText(/Yang benar-benar dipanggil hanya model AI\. .* tidak ada langkah yang mengirim atau menyimpan apa pun, termasuk agent pembantu\./)).toBeInTheDocument()
+      expect(within(spend).queryByText(/sungguhan|belum termasuk agent lain/)).not.toBeInTheDocument()
       expect(within(spend).getByText('Petunjuk, file kamu, dan jawaban dari alat tidak dikirim untuk perbandingan ini.')).toBeInTheDocument()
       expect(within(spend).getByRole('button', { name: 'Saya setuju, coba' })).toBeInTheDocument()
     } finally {
       setLocale('en')
     }
+  })
+
+  it('says for each model how far its test came, and that no step sent or saved anything, also in Indonesian', async () => {
+    const stopped: SavingsAdvice = {
+      runId: 'maps-leads-0900',
+      provider: 'openai',
+      tried: ['gpt-4o-mini'],
+      models: [
+        { model: 'gpt-4o-mini', outcome: 'stoppedAtStep', step: 'Send offer', message: null, unlikeRecordedRun: false, answered: true, compared: true },
+        { model: 'gpt-5.4-mini', outcome: 'approval', step: 'Ask the owner', message: null, unlikeRecordedRun: false, answered: false, compared: false },
+        { model: 'gpt-5.4-nano', outcome: 'helperAgent', step: 'Research', message: null, unlikeRecordedRun: false, answered: true, compared: true },
+        { model: 'gpt-5-nano', outcome: 'failed', step: 'Check', message: 'no bad offers.', unlikeRecordedRun: true, answered: true, compared: false },
+        { model: 'gpt-4.1-nano', outcome: 'stoppedAtStep', step: 'Prepare', message: null, unlikeRecordedRun: false, answered: false, compared: false },
+        { model: 'gpt-4.1-mini', outcome: 'finished', step: null, message: null, unlikeRecordedRun: false, answered: false, compared: false },
+        { model: 'o4-mini', outcome: 'failed', step: 'Check', message: 'no bad offers', unlikeRecordedRun: false, answered: true, compared: false },
+        { model: 'gpt-4.1', outcome: 'stoppedBeforeEnd', step: null, message: 'the token budget of the run is used up.', unlikeRecordedRun: false, answered: true, compared: false },
+      ],
+      steps: [{ step: 'write_message', fromModel: 'gpt-5.4', toModel: null, switch: false, summary: '', savesPerRun: 0 }],
+      savesPerRun: 0,
+    }
+    vi.spyOn(sampleCostBackend, 'tryCheaperModels').mockResolvedValue(stopped)
+    const run = async (see: string, tryIt: string, agree: string) => {
+      renderTools('maps-leads-0900', 'maps-leads', 'done')
+      await userEvent.click(await screen.findByRole('button', { name: see }))
+      await userEvent.click(await screen.findByRole('button', { name: tryIt }))
+      await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: agree }))
+    }
+    await run('See which cheaper models to try', 'Try them on this run', 'I agree, try them')
+    expect(
+      await screen.findByText(
+        'The test of gpt-4o-mini stopped at the step “Send offer”, because the recording does not have what that step needed. This usually means that the model wrote something else or went another way than in the recorded run. No step sent or saved anything. The AI answers it gave up to that point are still compared.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText('gpt-5.4-mini stopped at the step “Ask the owner”, because that step waits for your approval. No step sent or saved anything. It finished no AI step, so there is nothing to compare for it.')).toBeInTheDocument()
+    expect(
+      screen.getByText('With gpt-5-nano the step “Check” failed (no bad offers). It did not fail like that in the recorded run, so the answers of this model are not compared. No step sent or saved anything.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('With o4-mini the step “Check” failed (no bad offers). The answers of this model are not compared. No step sent or saved anything.')).toBeInTheDocument()
+    expect(
+      screen.getByText('The test of gpt-4.1-nano stopped at the step “Prepare”, because the recording does not have what that step needed. No step sent or saved anything. It finished no AI step, so there is nothing to compare for it.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('The test of gpt-4.1 stopped before the end (the token budget of the run is used up). The answers of this model are not compared. No step sent or saved anything.')).toBeInTheDocument()
+    expect(screen.getByText('gpt-4.1-mini went through the whole run. No step sent or saved anything. It finished no AI step, so there is nothing to compare for it.')).toBeInTheDocument()
+    expect(screen.queryByText(/Nothing was sent|wrote something else at|\.\./)).not.toBeInTheDocument()
+    expect(screen.getByText(/gpt-5\.4-nano asked a helper agent at the step “Research”\. Helper agents are not in the recording/)).toBeInTheDocument()
+    expect(screen.queryByText(/estimate the cost/i)).not.toBeInTheDocument()
+    cleanup()
+    setLocale('id')
+    try {
+      await run('Lihat model murah yang bisa dicoba', 'Coba pada run ini', 'Saya setuju, coba')
+      expect(
+        await screen.findByText(
+          'Percobaan gpt-4o-mini berhenti di langkah “Send offer”, karena yang dibutuhkan langkah itu tidak ada di rekaman. Biasanya ini berarti modelnya menulis hal lain atau mengambil jalan lain daripada di run yang direkam. Tidak ada langkah yang mengirim atau menyimpan apa pun. Jawaban AI yang sudah diberikan sampai di situ tetap dibandingkan.',
+        ),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByText('Dengan gpt-5-nano, langkah “Check” gagal (no bad offers). Di run yang direkam langkah itu tidak gagal seperti itu, jadi jawaban model ini tidak dibandingkan. Tidak ada langkah yang mengirim atau menyimpan apa pun.'),
+      ).toBeInTheDocument()
+      expect(screen.getByText(/gpt-5\.4-mini berhenti di langkah “Ask the owner”, karena langkah itu menunggu persetujuan kamu\./)).toBeInTheDocument()
+    } finally {
+      setLocale('en')
+    }
+  })
+
+  it('keeps the plan to try again when no model answered, and shows no caveat without advice rows', async () => {
+    const nothing: SavingsAdvice = {
+      runId: 'maps-leads-0900',
+      provider: 'openai',
+      tried: [],
+      models: [{ model: 'gpt-4o-mini', outcome: 'couldNotStart', step: null, message: 'the provider is offline', unlikeRecordedRun: false, answered: false, compared: false }],
+      steps: [],
+      savesPerRun: 0,
+    }
+    vi.spyOn(sampleCostBackend, 'tryCheaperModels').mockResolvedValue(nothing)
+    renderTools('maps-leads-0900', 'maps-leads', 'done')
+    await userEvent.click(await screen.findByRole('button', { name: 'See which cheaper models to try' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Try them on this run' }))
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'I agree, try them' }))
+    expect(await screen.findByText('The test of gpt-4o-mini could not start (the provider is offline). No step sent or saved anything.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try them on this run' })).toBeEnabled()
+    expect(screen.queryByText(/This is true for the recorded run/)).not.toBeInTheDocument()
+  })
+
+  it('says a failed test could not try the models, not that the cost could not be estimated', async () => {
+    vi.spyOn(sampleCostBackend, 'tryCheaperModels').mockRejectedValue(new Error('the router is down'))
+    renderTools('maps-leads-0900', 'maps-leads', 'done')
+    await userEvent.click(await screen.findByRole('button', { name: 'See which cheaper models to try' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Try them on this run' }))
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'I agree, try them' }))
+    expect(await screen.findByText('Could not try the cheaper models: the router is down')).toBeInTheDocument()
+    expect(screen.queryByText(/Could not estimate the cost/)).not.toBeInTheDocument()
   })
 
   it('keeps the button off while a test runs, so a second question or test cannot start', async () => {
@@ -128,7 +221,7 @@ describe('RunToolsCards', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Try them on this run' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(tryModels).toHaveBeenCalledTimes(1)
-    finish({ runId: 'maps-leads-0900', provider: 'openai', tried: [], leftOut: [], steps: [], savesPerRun: 0 })
+    finish({ runId: 'maps-leads-0900', provider: 'openai', tried: [], models: [], steps: [], savesPerRun: 0 })
     await waitFor(() => expect(screen.queryByText('Trying the cheaper models…')).not.toBeInTheDocument())
   })
 

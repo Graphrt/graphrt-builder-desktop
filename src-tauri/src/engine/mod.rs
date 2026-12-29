@@ -117,8 +117,14 @@ pub(crate) fn agent_tools_for(
     agent_files: Option<Arc<AgentFiles>>,
     agent_id: &str,
 ) -> graphrt_core::tool::ToolRegistry {
-    let dependencies =
-        agent_tools::EngineDependencies { db, credentials, model_source, agent_files, read_only_memory: false };
+    let dependencies = agent_tools::EngineDependencies {
+        db,
+        credentials,
+        model_source,
+        agent_files,
+        read_only_memory: false,
+        trial: None,
+    };
     agent_tools::agent_tool_registry(&dependencies, vec![agent_id.to_owned()])
 }
 use crate::agent_files::{AgentFiles, FileAccess, FileScope};
@@ -291,6 +297,26 @@ impl RunManager {
         project: Option<&crate::projects::ProjectRun>,
     ) -> AppResult<RunFolders> {
         self.put_rates_in_workspace(agent_id, flow_yaml);
+        self.run_folders_as_they_are(agent_id, flow_yaml, project, true)
+    }
+
+    /// [`Self::run_folders`] that writes nothing in the agent's folder (the test of a cheaper model,
+    /// which plays the steps that read and save files from the recording): no file is put there
+    /// and no `reports/` folder is made.
+    ///
+    /// # Errors
+    /// `Internal` when the agent's folder cannot be found.
+    fn run_folders_read_only(&self, agent_id: &str, flow_yaml: &str) -> AppResult<RunFolders> {
+        self.run_folders_as_they_are(agent_id, flow_yaml, None, false)
+    }
+
+    fn run_folders_as_they_are(
+        &self,
+        agent_id: &str,
+        flow_yaml: &str,
+        project: Option<&crate::projects::ProjectRun>,
+        may_write: bool,
+    ) -> AppResult<RunFolders> {
         if let Some(project) = project {
             let mut plugin_env = RunPluginEnv { project: project.plugin_env.clone(), ..Default::default() };
             plugin_env.defaults = self.project_folder_defaults(agent_id, flow_yaml, project)?;
@@ -305,7 +331,7 @@ impl RunManager {
         let output = root.join(crate::agent_files::REPORTS_DIR);
         let defaults = crate::plugins::run_env::folder_defaults(&plugins, &root, &output);
         let output_text = output.to_string_lossy();
-        if defaults.values().flat_map(|values| values.values()).any(|value| *value == output_text) {
+        if may_write && defaults.values().flat_map(|values| values.values()).any(|value| *value == output_text) {
             std::fs::create_dir_all(&output)
                 .map_err(|error| AppError::Internal(format!("could not create the agent's reports folder: {error}")))?;
         }
@@ -421,8 +447,13 @@ impl RunManager {
             tools,
             recording,
         )?;
+        // In the test of a cheaper model the helper agents stop the test before their first step.
+        let dependencies = agent_tools::EngineDependencies {
+            trial: recording.filter(|plan| plan.trial.is_some()).cloned(),
+            ..self.engine_dependencies()
+        };
         let Some(project) = project else {
-            return helpers::link_helper_agents(engine, flow_yaml, &self.engine_dependencies());
+            return helpers::link_helper_agents(engine, flow_yaml, &dependencies);
         };
         let mut linked = IndexMap::new();
         for (name, workflow_yaml) in &project.linked {
@@ -443,7 +474,7 @@ impl RunManager {
         }
         let limits = project_limits(engine.limits().clone(), &project.budgets);
         let engine = engine.with_limits(limits);
-        helpers::link_helper_agents_with(engine, flow_yaml, &self.engine_dependencies(), linked)
+        helpers::link_helper_agents_with(engine, flow_yaml, &dependencies, linked)
     }
 
     fn engine_dependencies(&self) -> agent_tools::EngineDependencies {
@@ -453,6 +484,7 @@ impl RunManager {
             model_source: self.model_source.clone(),
             agent_files: self.agent_files.clone(),
             read_only_memory: false,
+            trial: None,
         }
     }
 

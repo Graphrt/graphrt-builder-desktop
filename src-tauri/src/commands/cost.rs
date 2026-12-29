@@ -49,8 +49,9 @@ pub async fn get_savings_plan(state: State<'_, AppState>, run_id: String) -> App
 }
 
 /// Tries the recorded run on the chosen cheaper models and says which steps to move. This calls
-/// the models for real, costs about what the plan said and sends the answers to the Graphrt
-/// router: the screen says so and asks every time, and `consent` is that answer. It is required,
+/// those models for real (nothing else: every other step is played from the recording or not
+/// run, see `recordings::trial`), costs about what the plan said and sends the answers to the
+/// Graphrt router: the screen says so and asks every time, and `consent` is that answer. It is required,
 /// so a caller that does not send it is refused before anything runs.
 #[crate::host::command]
 pub async fn try_cheaper_models(
@@ -78,6 +79,11 @@ pub async fn try_cheaper_models(
         inputs,
         files_chosen: crate::engine::files_were_chosen(&state.db, &run_id, &flow_yaml)?,
         secrets,
+        as_person: matches!(
+            run.trigger,
+            crate::storage::models::RunTrigger::Test | crate::storage::models::RunTrigger::Manual
+        ),
+        recorded_failures: savings::recorded_failures(&state.db, &run_id),
     };
     savings::try_models(trial, &models, consent).await
 }

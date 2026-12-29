@@ -4,6 +4,7 @@
 
 use graphrt_core::RunInput;
 
+use super::chosen_files::{put_file_inputs_in_workspace, InputCopies};
 use super::{preparation, RunManager};
 use crate::error::{AppError, AppResult};
 use crate::recordings::instrument::RecordingPlan;
@@ -30,11 +31,36 @@ impl RunManager {
     ) -> AppResult<Observation> {
         let tools = self.agent_tools(&agent.id);
         let trusted_hosts = self.db.trusted_lookup_hosts(&agent.id)?;
-        let folders = self.run_folders(&agent.id, flow_yaml, None)?;
+        // The test of a cheaper model writes nothing in the agent's folder.
+        let folders = match plan.trial {
+            Some(_) => self.run_folders_read_only(&agent.id, flow_yaml)?,
+            None => self.run_folders(&agent.id, flow_yaml, None)?,
+        };
+        // The test plays a run that had the deck maps at their paths in the agent's folder (the
+        // files stay as they are) and, for a run the person watched, a visible browser window: the
+        // same step input, so the recording has it.
+        let test_flow = match (&plan.trial, &folders.agent_folder) {
+            (Some(_), Some(_)) => crate::deck_map::with_run_paths(flow_yaml),
+            _ => flow_yaml.to_owned(),
+        };
+        let test_flow = match plan.trial.is_some() && recorded_watched(plan) {
+            true => crate::browser_recorder::watch::watch_copy(&test_flow)?,
+            false => test_flow,
+        };
+        let flow_yaml = test_flow.as_str();
+        // An agent on Graphrt Credit with a money limit needs the price of the tried model, as any run.
+        if plan.trial.is_some() {
+            self.remember_router_prices(flow_yaml).await;
+        }
         let engine = self.engine_for(agent, flow_yaml, &trusted_hosts, tools, None, &folders.plugin_env, Some(plan))?;
-        let mut run_input = RunInput::new()
-            .sys("user_id", crate::memory::APP_USER)
-            .sys(graphrt_core::memory::USER_SOURCE_VAR, crate::memory::USER_SOURCE);
+        // A test plays the run for whom it was made: the owner for a run started in the app, nobody
+        // in particular for a schedule or a chain (as `start_run_with` does).
+        let mut run_input = RunInput::new();
+        if plan.as_person {
+            run_input = run_input
+                .sys("user_id", crate::memory::APP_USER)
+                .sys(graphrt_core::memory::USER_SOURCE_VAR, crate::memory::USER_SOURCE);
+        }
         if let Some(folder) = &folders.agent_folder {
             run_input = run_input
                 .sys(super::PROJECT_WORKFLOW_DIR, folder.to_string_lossy().as_ref())
@@ -44,11 +70,27 @@ impl RunManager {
         if files_chosen {
             super::chosen_files::attach_chosen_files(flow_yaml, &mut run_input.inputs)?;
             if let Some(access) = self.file_access(&agent.id) {
-                super::chosen_files::copy_file_inputs_to_workspace(&access, flow_yaml, &mut run_input.inputs).await?;
+                // A test reuses the copy the recorded run stored instead of storing one more.
+                let recording = match plan.trial {
+                    Some(_) => Some(std::fs::read_to_string(plan.session.path()).map_err(|error| {
+                        AppError::Internal(format!("could not read the recording of the test: {error}"))
+                    })?),
+                    None => None,
+                };
+                let copies = match &recording {
+                    Some(recording) => InputCopies::Reuse { recording },
+                    None => InputCopies::Store,
+                };
+                put_file_inputs_in_workspace(&access, flow_yaml, &mut run_input.inputs, copies).await?;
             }
         }
         run_input.env = preparation::workflow_env(flow_yaml, &self.credentials)?;
-        let mut observation = follow(engine.run(run_input)).await;
+        let stream = engine.run(run_input);
+        // The guard of a test aborts the run where it stops (see `recordings::trial`).
+        if let Some(guard) = &plan.trial {
+            guard.attach(stream.handle());
+        }
+        let mut observation = follow(stream).await;
         let summary = plan.session.finish();
         observation.misses = summary.misses;
         // A step that swallowed the missing call (an agent hands a failed tool call to its
@@ -58,6 +100,22 @@ impl RunManager {
         }
         Ok(observation)
     }
+}
+
+/// Whether the recording of `plan` is of a run the person watched: a recorded
+/// `browser-automation.open` step has both `headed` and `highlight` on, as
+/// `browser_recorder::watch` sets them (an agent's own step may be `headed` alone).
+pub(super) fn recorded_watched(plan: &RecordingPlan) -> bool {
+    let Ok(recording) = graphrt_record::Recording::load(plan.session.path()) else { return false };
+    recording.entries.iter().any(|entry| {
+        let on = |key: &str| {
+            entry.input.pointer(&format!("/config/{key}")).and_then(serde_json::Value::as_bool) == Some(true)
+        };
+        entry.kind == graphrt_record::Kind::Node
+            && entry.target == crate::browser_recorder::watch::OPEN_KIND
+            && on("headed")
+            && on("highlight")
+    })
 }
 
 /// Whether the stored inputs of run `run_id` hold files the user chose in the app, so that a

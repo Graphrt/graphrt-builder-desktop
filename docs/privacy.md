@@ -125,14 +125,34 @@ Graphrt Studio the team and the member go along too.
     That provider gets the instructions and data of the run. With Graphrt Credit that goes
     through the router. For an AI command line tool such as Claude Code it is the AI
     service behind the tool.
-  - Calls the recording has with the same input are played from it. Steps that send or
-    save can run for real again, for example an email or a message. When the agent stops
-    to ask you, the test of that model ends.
-  - Helper agents (**Ask other agents for help**) are not part of the recording. They
-    always run for real, with their own AI provider, and can save notes to their own
-    memory. Other agents and services the agent uses can get data too, as in any run.
-  - The test saves no notes to the memory of the agent itself. Its cost is an estimate
-    and does not count other agents it uses.
+  - Only the AI model that is tried is really called. Every other step uses what the
+    recorded run got, or does not run at all: plugin steps, web requests, code, reading
+    documents, Knowledge search and its embedding, tools and MCP tools, other agents used
+    as tools, helper agents (**Ask other agents for help**), chat and notification
+    output and files in the agent's folder. So no step sends, saves or changes anything,
+    also not a helper agent. What does leave is the call to that AI provider above and the
+    comparison below.
+  - Notes in the agent's memory are read as they are now, not as the recorded run found
+    them, and go to that provider with the instructions. No note is saved, changed or
+    counted as used, and the model is not offered to save notes.
+  - A file you gave the recorded run: when the steps of the agent work on files in its
+    folder, the test uses the copy the recorded run put there, and it cannot start when
+    the file changed or moved since. Otherwise the file is read as it is now where you
+    chose it, and it goes to that provider when an AI step reads it.
+  - When a step needs something the recording does not have, the test of that model stops
+    at that step. It is not tried again, no error path of the agent runs and the model
+    does not get to try another tool. The result says where it stopped, and, when the
+    model had answered before, that it usually wrote something else or went another way,
+    so the step got other data or the agent took a path the recorded run did not reach.
+    Some steps are never in a recording (a sub workflow, adding to or listing a Knowledge
+    base). The test plays the version of the agent that made the run. A step that waits
+    for your approval, a helper agent and another AI model end the test in the same way.
+  - When a step of any kind fails in the test, also when the agent goes on after it, and
+    the same step did not fail for the same loop item in the recorded run, the answers of
+    that model are not compared and it is never advised. The same happens when the test is
+    stopped before its end by a limit of tokens, money, time or steps. Otherwise the AI
+    answers it gave up to the stop are still compared.
+  - Its cost is an estimate.
   - Afterwards the router compares the answers. For that it gets the AI answers of the
     recorded run and of the models tried, the tools the AI asked for and what it filled
     in, the step names, the model names, and the token counts or the size of the call when
@@ -147,7 +167,9 @@ Graphrt Studio the team and the member go along too.
 Versions 0.4.6 to 0.4.13 sent the whole recording of the run (instructions, answers, tool
 results and text from documents, with known secrets removed) with **Estimate the cost**,
 **See which cheaper models to try** and **Try them on this run**, without saying so. The
-test also sent the recordings of the models it tried.
+test also sent the recordings of the models it tried. Up to version 0.4.14 the test ran a
+step for real when the recording did not have it, so it could send a message or save a
+file with the text of the cheaper model, and helper agents always ran for real.
 
 ## Recordings of runs
 

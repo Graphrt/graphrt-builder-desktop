@@ -198,6 +198,31 @@ pub(super) async fn copy_file_inputs_to_workspace(
     flow_yaml: &str,
     inputs: &mut IndexMap<String, Value>,
 ) -> AppResult<()> {
+    put_file_inputs_in_workspace(access, flow_yaml, inputs, InputCopies::Store).await
+}
+
+/// Where the workspace file of a chosen file comes from.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum InputCopies<'a> {
+    /// Stored now, as for any run.
+    Store,
+    /// The copy an earlier run stored, and nothing is written (the test of a cheaper model plays
+    /// the run that stored it). Of several copies with the same bytes, the one the text of that
+    /// run's `recording` names wins.
+    Reuse { recording: &'a str },
+}
+
+/// [`copy_file_inputs_to_workspace`] with the files coming from `copies`.
+///
+/// # Errors
+/// As [`copy_file_inputs_to_workspace`], and with [`InputCopies::Reuse`] `InvalidInput` naming the
+/// input whose file is no longer in the agent's files.
+pub(super) async fn put_file_inputs_in_workspace(
+    access: &FileAccess,
+    flow_yaml: &str,
+    inputs: &mut IndexMap<String, Value>,
+    copies: InputCopies<'_>,
+) -> AppResult<()> {
     let file_use = FlowFileUse::of(flow_yaml);
     let plugin_files = !file_reading_plugins(flow_yaml).is_empty();
     if !(file_use.file_tools || file_use.image_tools || plugin_files) {
@@ -214,12 +239,14 @@ pub(super) async fn copy_file_inputs_to_workspace(
         }
         let Some(value) = inputs.get(&flow_input.name) else { continue };
         let copied = match value {
-            Value::File(file) => Value::from(copy_one(access, abilities, &flow_input.label, file).await?),
+            Value::File(file) => Value::from(copy_one(access, abilities, &flow_input.label, file, copies).await?),
             Value::Array(items) => {
                 let mut copied_items = Vec::with_capacity(items.len());
                 for item in items.iter() {
                     copied_items.push(match item {
-                        Value::File(file) => Value::from(copy_one(access, abilities, &flow_input.label, file).await?),
+                        Value::File(file) => {
+                            Value::from(copy_one(access, abilities, &flow_input.label, file, copies).await?)
+                        }
                         other => other.clone(),
                     });
                 }
@@ -233,13 +260,32 @@ pub(super) async fn copy_file_inputs_to_workspace(
 }
 
 /// The workspace copy of one chosen file; a file that is not a chosen local file is kept.
-async fn copy_one(access: &FileAccess, abilities: FileAbilities, label: &str, file: &File) -> AppResult<File> {
+async fn copy_one(
+    access: &FileAccess,
+    abilities: FileAbilities,
+    label: &str,
+    file: &File,
+    copies: InputCopies<'_>,
+) -> AppResult<File> {
     let (FileTransfer::LocalFile, Some(reference)) = (file.transfer, file.reference.as_deref()) else {
         return Ok(file.clone());
     };
     let real_path = PathBuf::from(reference);
     if !was_chosen(&real_path) {
         return Err(AppError::InvalidInput(format!("{label}: only files chosen in graphrt can be read")));
+    }
+    if let InputCopies::Reuse { recording } = copies {
+        let stored =
+            access.files.stored_run_input_copies(&access.scope, abilities, real_path).await.map_err(|problem| {
+                AppError::InvalidInput(format!("{label}: {} changed or moved since the run ({problem})", file.name))
+            })?;
+        let named = stored.iter().position(|copy| recording.contains(&copy.path)).unwrap_or(0);
+        return stored.into_iter().nth(named).map(|copy| copy.value).ok_or_else(|| {
+            AppError::InvalidInput(format!(
+                "{label}: {} changed or moved since the run, or its copy is no longer in the agent's files",
+                file.name
+            ))
+        });
     }
     access
         .files

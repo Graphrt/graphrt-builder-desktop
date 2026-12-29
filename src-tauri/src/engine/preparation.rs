@@ -150,8 +150,14 @@ pub(super) fn build_engine_recorded(
     };
     // Long term memory for `agent` steps with `long_term_memory`, kept under the agent's id
     // (a step that names no memory agent uses it too).
+    // The test of a cheaper model reads notes and saves none (see `recordings::trial`).
+    let trial_guard = recording.and_then(|plan| plan.trial.as_ref());
     let services = match crate::memory::memories_service() {
         Some(memories) => {
+            let memories = match trial_guard {
+                Some(guard) => crate::recordings::trial::TrialMemories::wrap(memories, guard),
+                None => memories,
+            };
             services.with(memories).with(MemoryDefaults { tenant: None, agent: agent_id.map(str::to_owned) })
         }
         None => services,
@@ -333,7 +339,23 @@ pub(crate) fn prepare_engine_and_env(
     model_source: &dyn ModelRegistrySource,
     tools: ToolRegistry,
 ) -> AppResult<(Engine, IndexMap<String, Value>)> {
-    let engine = build_engine(flow_yaml, scope, credentials, db, model_source, tools)?;
+    prepare_engine_and_env_recorded(flow_yaml, scope, credentials, db, model_source, tools, None)
+}
+
+/// [`prepare_engine_and_env`] under `recording` (a helper agent in the test of a cheaper model).
+///
+/// # Errors
+/// As [`prepare_engine_and_env`].
+pub(crate) fn prepare_engine_and_env_recorded(
+    flow_yaml: &str,
+    scope: &RunScope<'_>,
+    credentials: &CredentialStore,
+    db: &Database,
+    model_source: &dyn ModelRegistrySource,
+    tools: ToolRegistry,
+    recording: Option<&RecordingPlan>,
+) -> AppResult<(Engine, IndexMap<String, Value>)> {
+    let engine = build_engine_recorded(flow_yaml, scope, credentials, db, model_source, tools, recording)?;
     let env = workflow_env(flow_yaml, credentials)?;
     Ok((engine, env))
 }

@@ -7,7 +7,8 @@
 //! built in [`outgoing`] only: model names and the size of each call for the estimate and the
 //! plan, and for the comparison also the step names, the AI answers and the tool calls the AI asked
 //! for. The one thing that spends money is the test of a cheaper model ([`savings::try_models`]):
-//! the person sees its cost, what is sent and to whom first, and agrees.
+//! the person sees its cost, what is sent and to whom first, and agrees. That test calls only the
+//! model being tried, and sends or saves nothing else.
 
 pub mod declared;
 pub mod estimate;

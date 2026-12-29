@@ -60,6 +60,9 @@ pub(crate) struct EngineDependencies {
     pub(crate) agent_files: Option<Arc<crate::agent_files::AgentFiles>>,
     /// Long term memory only reads (tests and release checks): no run saves a note.
     pub(crate) read_only_memory: bool,
+    /// The test of a cheaper model this run is (see `recordings::trial`): its helper agents stop
+    /// the test before their first step. `None` for every other run.
+    pub(crate) trial: Option<crate::recordings::instrument::RecordingPlan>,
 }
 
 /// The tool registry for a run of `agent_ids_above.last()`: holds the `agents`

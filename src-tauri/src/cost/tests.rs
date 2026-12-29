@@ -334,6 +334,8 @@ async fn trying_cheaper_models_without_consent_posts_nothing_and_runs_nothing() 
         inputs: json!({"q": "where is my order"}),
         files_chosen: false,
         secrets: Vec::new(),
+        as_person: true,
+        recorded_failures: None,
     };
     let refused = try_models(trial, &["gpt-4o-mini".to_owned()], false).await;
     assert!(matches!(refused, Err(crate::error::AppError::InvalidInput(_))), "{refused:?}");
@@ -453,6 +455,8 @@ async fn tried(consent: bool) -> (AppResult<super::savings::SavingsAdvice>, Vec<
         inputs: json!({"question": "Where is order 7?"}),
         files_chosen: false,
         secrets: vec![SECRET.to_owned()],
+        as_person: true,
+        recorded_failures: None,
     };
     let result = try_models(trial, &["gpt-4o-mini".to_owned()], consent).await;
     let asked = stub.asked.lock().unwrap().clone();
@@ -617,4 +621,37 @@ fn only_a_step_the_advice_says_to_switch_can_be_applied_and_it_keeps_the_tested_
     assert_eq!((switches[0].provider.as_str(), switches[0].model.as_str()), ("openai", "cheap-model"));
     assert!(switches_for(&advice, &["agent".to_owned()]).is_err());
     assert!(switches_for(&advice, &["ghost".to_owned()]).is_err());
+}
+
+/// The failed steps of a recorded run are read from its stored events, with the frame of the loop
+/// item they failed in.
+#[test]
+fn the_failures_of_a_recorded_run_are_read_with_their_frame_from_its_events() {
+    let db = crate::storage::Database::open_in_memory().unwrap();
+    let agent = db
+        .create_agent(crate::storage::models::NewAgent {
+            name: "offers".into(),
+            kind: crate::storage::models::AgentKind::Task,
+            description: "test".into(),
+            flow_yaml: FLOW.into(),
+        })
+        .unwrap();
+    let run = db.insert_run(&agent.id, 1, crate::storage::models::RunTrigger::Manual).unwrap();
+    db.append_run_event(&run.id, &json!({"type": "run_started", "run_id": run.id, "resumed": false})).unwrap();
+    let failed = graphrt_core::event::Event::NodeFailed {
+        frame: std::sync::Arc::from("each[1]"),
+        node_id: std::sync::Arc::from("check"),
+        exec_id: std::sync::Arc::from("x1"),
+        error: "text check failed with 1 issue(s): no bad offers".into(),
+        error_type: "text_check".into(),
+        handled: true,
+        outputs: Default::default(),
+        elapsed_ms: 3,
+    };
+    db.append_run_event(&run.id, &serde_json::to_value(&failed).unwrap()).unwrap();
+
+    let read = super::savings::recorded_failures(&db, &run.id);
+
+    assert_eq!(read, Some(vec![("each[1]".to_owned(), "check".to_owned())]));
+    assert_eq!(super::savings::recorded_failures(&db, "no-such-run"), None);
 }
