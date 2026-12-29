@@ -57,6 +57,42 @@ pub fn add_plugin_tools(tools: &mut ToolRegistry) {
     }
 }
 
+/// The steps of `flow_yaml` whose plugin is installed and loaded, at a version without their kind
+/// (it was updated to a version that dropped them), per plugin in name order. A plugin that is not
+/// installed, turned off or failed to load is not listed: that is `AppError::MissingPlugins`.
+pub(crate) fn gone_steps(flow_yaml: &str) -> Vec<crate::error::GoneSteps> {
+    let (Ok(workflow), Some(snapshot)) = (graphrt_core::Workflow::parse(flow_yaml), current()) else {
+        return Vec::new();
+    };
+    let registry = crate::flow::node_registry();
+    let mut gone: Vec<(String, crate::error::GoneSteps)> = Vec::new();
+    for node in workflow.graph.nodes.iter().filter(|node| !registry.contains(&node.kind)) {
+        let Some((plugin, step)) = node.kind.split_once('.') else { continue };
+        let Some(installed) = snapshot
+            .plugins
+            .iter()
+            .find(|state| state.name == plugin && state.load_error.is_none() && !state.turned_off)
+        else {
+            continue;
+        };
+        let title = node.title.clone().filter(|title| !title.trim().is_empty()).unwrap_or_else(|| step.to_owned());
+        match gone.iter_mut().find(|(name, _)| name == plugin) {
+            Some((_, entry)) if !entry.steps.contains(&title) => entry.steps.push(title),
+            Some(_) => {}
+            None => gone.push((
+                plugin.to_owned(),
+                crate::error::GoneSteps {
+                    plugin: super::display_name::humanize_plugin_name(plugin),
+                    version: installed.version.clone(),
+                    steps: vec![title],
+                },
+            )),
+        }
+    }
+    gone.sort_by(|left, right| left.0.cmp(&right.0));
+    gone.into_iter().map(|(_, entry)| entry).collect()
+}
+
 /// Replaces the published catalog (`None` clears it).
 ///
 /// On Graphrt Studio the published catalog leaves out the plugins that only run in the desktop app

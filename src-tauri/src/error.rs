@@ -45,6 +45,11 @@ pub enum AppError {
     /// message shows them humanized).
     #[error("this agent needs plugins that are not installed: {}", humanized_plugin_names(.0))]
     MissingPlugins(Vec<String>),
+    /// A paused run cannot resume: the installed version of a plugin no longer has steps the
+    /// run uses (see `plugins::gone_steps`). Unlike [`Self::MissingPlugins`] the plugin is
+    /// installed; the screens say it in the UI language from `details.plugins`.
+    #[error("{}", plugin_steps_gone_message(.0))]
+    PluginStepsGone(Vec<GoneSteps>),
     /// An edit was made on `base_version`, but the agent moved on to `latest_version`
     /// (the builder or another window saved meanwhile).
     #[error("this agent changed while you were editing (you edited version {base_version}, the latest is version {latest_version})")]
@@ -194,6 +199,55 @@ fn humanized_plugin_names(names: &[String]) -> String {
     labels.join(", ")
 }
 
+/// The steps a paused run uses that the installed version of one plugin no longer has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoneSteps {
+    /// The plugin's name as people see it.
+    pub plugin: String,
+    /// The installed version.
+    pub version: String,
+    /// The titles of the steps (the step kind when a step has no title).
+    pub steps: Vec<String>,
+}
+
+/// `"Echo"`, `"Echo" and "Send"`, `"A", "B" and "C"`.
+fn quoted_list(items: &[String]) -> String {
+    let quoted: Vec<String> = items.iter().map(|item| format!("\"{item}\"")).collect();
+    match quoted.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        Some((last, _)) => last.clone(),
+        None => String::new(),
+    }
+}
+
+/// The message of [`AppError::PluginStepsGone`]: "Fixture Echo 1.1.0 no longer has the step
+/// "Echo" this run uses. The run stays paused: stop it, or install a version of Fixture Echo
+/// that has this step."
+fn plugin_steps_gone_message(gone: &[GoneSteps]) -> String {
+    let what: Vec<String> = gone
+        .iter()
+        .map(|plugin| {
+            let noun = if plugin.steps.len() == 1 { "the step" } else { "the steps" };
+            format!(
+                "{} {} no longer has {noun} {} this run uses",
+                plugin.plugin,
+                plugin.version,
+                quoted_list(&plugin.steps)
+            )
+        })
+        .collect();
+    let plugins: Vec<String> = gone.iter().map(|plugin| plugin.plugin.clone()).collect();
+    let one_step = gone.iter().map(|plugin| plugin.steps.len()).sum::<usize>() == 1;
+    let steps = if one_step { "this step" } else { "these steps" };
+    let (version, has) = if plugins.len() == 1 { ("a version", "has") } else { ("versions", "have") };
+    format!(
+        "{}. The run stays paused: stop it, or install {version} of {} that {has} {steps}.",
+        what.join(". "),
+        plugins.join(" and ")
+    )
+}
+
 /// The message of [`AppError::DraftNotValid`]: the builder's explanation, else what to try.
 fn draft_not_valid_message(explanation: Option<&str>) -> String {
     match explanation.map(str::trim).filter(|explanation| !explanation.is_empty()) {
@@ -222,6 +276,7 @@ impl AppError {
             Self::Internal(_) => "internal",
             Self::Conflict(_) => "conflict",
             Self::MissingPlugins(_) => "missing_plugins",
+            Self::PluginStepsGone(_) => "plugin_steps_gone",
             Self::VersionConflict { .. } => "version_conflict",
             Self::BuilderBusy => "builder_busy",
             Self::InvalidGraph(_) => "invalid_graph",
@@ -258,6 +313,7 @@ impl AppError {
                 "version": refusal.version,
                 "requested": refusal.requested,
             })),
+            Self::PluginStepsGone(gone) => Some(serde_json::json!({ "plugins": gone })),
             Self::OnlineSwitchFailed { release_number, in_use_number } => {
                 Some(serde_json::json!({ "releaseNumber": release_number, "inUseNumber": in_use_number }))
             }
@@ -295,6 +351,32 @@ pub type AppResult<T> = Result<T, AppError>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gone_steps_name_every_plugin_version_and_step() {
+        let gone = |plugin: &str, version: &str, steps: &[&str]| GoneSteps {
+            plugin: plugin.into(),
+            version: version.into(),
+            steps: steps.iter().map(|step| (*step).to_owned()).collect(),
+        };
+        let two = AppError::PluginStepsGone(vec![gone("Sheets", "2.0.0", &["Read rows", "Write rows"])]);
+        assert_eq!(
+            two.to_string(),
+            "Sheets 2.0.0 no longer has the steps \"Read rows\" and \"Write rows\" this run uses. The run stays paused: \
+             stop it, or install a version of Sheets that has these steps."
+        );
+        let plugins = AppError::PluginStepsGone(vec![
+            gone("Mail", "1.2.0", &["Send"]),
+            gone("Sheets", "2.0.0", &["A", "B", "C"]),
+        ]);
+        assert_eq!(
+            plugins.to_string(),
+            "Mail 1.2.0 no longer has the step \"Send\" this run uses. Sheets 2.0.0 no longer has the steps \"A\", \
+             \"B\" and \"C\" this run uses. The run stays paused: stop it, or install versions of Mail and Sheets that \
+             have these steps."
+        );
+        assert_eq!(plugins.code(), "plugin_steps_gone");
+    }
 
     #[test]
     fn a_draft_that_stays_invalid_says_what_to_do_and_keeps_the_technical_problem_apart() {

@@ -736,6 +736,9 @@ impl RunManager {
     /// - `NotFound` for an unknown run, or when its agent version no longer exists.
     /// - `InvalidInput` when the run is not paused or `node_inputs` is not an object.
     /// - `MissingCredentials` when a model provider used by the flow has no key.
+    /// - `PluginStepsGone` when an installed plugin's version no longer has a step the run uses
+    ///   (it was updated while the run waited); `MissingPlugins` when a plugin is not installed.
+    ///   The run stays paused.
     pub async fn resume_run(&self, run_id: &str, node_inputs: serde_json::Value) -> AppResult<Run> {
         let run = self.db.get_run(run_id)?;
         if run.status != RunStatus::Paused {
@@ -743,6 +746,12 @@ impl RunManager {
         }
         let agent = self.db.get_agent(&run.agent_id)?;
         let flow_yaml = preparation::flow_for_version(&self.db, &agent, run.agent_version)?;
+        // A plugin updated while the run waited may have dropped a step the run uses: say so, not
+        // "not installed" (a plugin that really is not installed is told by the build below).
+        let gone = crate::plugins::active::gone_steps(&flow_yaml);
+        if !gone.is_empty() {
+            return Err(AppError::PluginStepsGone(gone));
+        }
         let tools = self.agent_tools(&agent.id);
         let trusted_hosts = self.db.trusted_lookup_hosts(&agent.id)?;
         let project = crate::projects::run_for_version(&self.db, &agent.id, run.agent_version)?;

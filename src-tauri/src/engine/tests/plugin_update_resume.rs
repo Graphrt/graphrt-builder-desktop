@@ -89,14 +89,11 @@ async fn after_a_restart_too() {
     assert_eq!(outputs["said"]["version"], "1.1.0", "{outputs}");
 }
 
-/// A new version without the kind of a step still to run: the resume is refused and the run stays
-/// paused (it can be answered again once a version has the step, or stopped). Today the message
-/// says the plugin is not installed, which is wrong here: it is installed, at a version without
-/// the step. A message the person can act on would be: "Fixture Echo 1.1.0 no longer has the
-/// step `Echo` this run still has to do. The run stays paused: stop it, or install a version of
-/// Fixture Echo that has this step."
+/// A new version without the kind of a step the run uses: the resume is refused with what is
+/// wrong and what to do, never "not installed" (the plugin is installed), and the run stays
+/// paused.
 #[tokio::test]
-async fn an_update_that_drops_a_step_kind_refuses_the_resume() {
+async fn an_update_that_drops_a_step_kind_refuses_the_resume_and_says_why() {
     let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
     let harness = harness_with_answers(&[]);
     let (plugins, run) = paused_run(&harness).await;
@@ -109,8 +106,33 @@ async fn an_update_that_drops_a_step_kind_refuses_the_resume() {
     let refused = harness.runs.resume_run(&run.id, serde_json::from_str(APPROVE).unwrap()).await;
     crate::plugins::active::publish(None);
 
-    let error = refused.unwrap_err().to_string();
-    eprintln!("resume refused with: {error}");
-    assert!(error.contains("needs plugins that are not installed: Fixture Echo"), "{error}");
+    let error = refused.unwrap_err();
+    assert_eq!(error.code(), "plugin_steps_gone");
+    assert_eq!(
+        error.to_string(),
+        "Fixture Echo 1.1.0 no longer has the step \"Echo\" this run uses. The run stays paused: stop it, or \
+         install a version of Fixture Echo that has this step."
+    );
+    assert_eq!(
+        error.details(),
+        Some(json!({"plugins": [{"plugin": "Fixture Echo", "version": "1.1.0", "steps": ["Echo"]}]}))
+    );
+    assert_eq!(harness.db.get_run(&run.id).unwrap().status, RunStatus::Paused);
+}
+
+/// A plugin that really is not installed any more keeps today's message, at a resume too.
+#[tokio::test]
+async fn a_removed_plugin_still_says_it_is_not_installed() {
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let harness = harness_with_answers(&[]);
+    let (plugins, run) = paused_run(&harness).await;
+    plugins.service.remove("fixture-echo").await.unwrap();
+
+    let refused = harness.runs.resume_run(&run.id, serde_json::from_str(APPROVE).unwrap()).await;
+    crate::plugins::active::publish(None);
+
+    let error = refused.unwrap_err();
+    assert_eq!(error.code(), "missing_plugins");
+    assert_eq!(error.to_string(), "this agent needs plugins that are not installed: Fixture Echo");
     assert_eq!(harness.db.get_run(&run.id).unwrap().status, RunStatus::Paused);
 }

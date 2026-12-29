@@ -501,6 +501,8 @@ export type BackendErrorCode =
   | 'missing_credentials'
   /** start_run: the workflow uses plugins that are not installed, trusted or set up yet. */
   | 'missing_plugins'
+  /** resume_run: an installed plugin's version no longer has steps the paused run uses (`details.plugins`). */
+  | 'plugin_steps_gone'
   | 'workflow'
   /** build_agent / revise_agent: the model did not write a working agent after every repair (`details.problem`). */
   | 'draft_not_valid'

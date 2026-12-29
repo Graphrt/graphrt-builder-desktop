@@ -11,6 +11,7 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ### Fixed
 
+- **Resuming a run after its plugin dropped a step says what happened.** When the installed version of a plugin no longer has a step a paused run uses (it was updated while the run waited), answering the run said "this agent needs plugins that are not installed", although the plugin is installed. It now names the plugin, its version and the step, in the app's language, and says the run stays paused: stop it, or install a version that has the step. A plugin that really is not installed keeps the old message.
 - **A run left waiting for more than 7 days no longer stops automatic plugin updates.** A paused run (for example one waiting at an approval step without a time limit) held every automatic plugin update, security fixes included, for as long as it waited. A paused run keeps nothing of its plugins: when it resumes, in the same app session or after a restart, its steps still to run use the plugins installed then. So now only a run that is working, or that paused less than 7 days ago, holds the updates; a run paused longer, or whose pause time cannot be read, does not.
 
 ## [0.4.14] - 2026-12-29

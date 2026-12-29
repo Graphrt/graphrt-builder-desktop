@@ -7,6 +7,12 @@ type Source = 'official' | 'community' | 'local'
 type Maturity = 'stable' | 'beta' | 'experimental'
 type InstallStage = 'downloading' | 'verifying' | 'extracting' | 'loading' | 'done' | 'failed'
 
+/** `“A”`, `“A” and “B”`, `“A”, “B” and “C”` with the language's `and`. */
+function quotedList(items: readonly string[], and: string): string {
+  const quoted = items.map((item) => `“${item}”`)
+  return quoted.length > 1 ? `${quoted.slice(0, -1).join(', ')} ${and} ${quoted[quoted.length - 1]}` : (quoted[0] ?? '')
+}
+
 /** Plugins page (26), plugin page, runtimes and plugin hooks. */
 export const plugins = defineMessages(
   {
@@ -130,6 +136,10 @@ export const plugins = defineMessages(
       `This plugin needs Graphrt Desktop ${minVersion} or newer. You have ${appVersion}. Update the app, then try again.`,
     errorNeedsNewerApp: (appVersion: string) =>
       `This plugin was made for a newer version of Graphrt Desktop. You have ${appVersion}. Update the app, then try again.`,
+    errorStepsGone: (plugin: string, version: string, steps: readonly string[]) =>
+      `${plugin} ${version} no longer has ${steps.length === 1 ? 'the step' : 'the steps'} ${quotedList(steps, 'and')} this run uses.`,
+    errorStepsGoneWhatToDo: (plugins: readonly string[], stepCount: number) =>
+      `The run stays paused: stop it, or install ${plugins.length === 1 ? 'a version' : 'versions'} of ${plugins.join(' and ')} that ${plugins.length === 1 ? 'has' : 'have'} ${stepCount === 1 ? 'this step' : 'these steps'}.`,
     details: 'Details',
     reviewUpdate: 'Review update',
     approveUpdateTitle: (plugin: string) => `${plugin} asks for more`,
@@ -482,6 +492,9 @@ export const plugins = defineMessages(
       `Plugin ini butuh Graphrt Desktop ${minVersion} atau lebih baru. Versi kamu ${appVersion}. Perbarui aplikasi, lalu coba lagi.`,
     errorNeedsNewerApp: (appVersion) =>
       `Plugin ini dibuat untuk Graphrt Desktop versi yang lebih baru. Versi kamu ${appVersion}. Perbarui aplikasi, lalu coba lagi.`,
+    errorStepsGone: (plugin, version, steps) => `${plugin} ${version} tidak lagi punya langkah ${quotedList(steps, 'dan')} yang dipakai run ini.`,
+    errorStepsGoneWhatToDo: (plugins, stepCount) =>
+      `Run tetap dijeda: hentikan run ini, atau pasang versi ${plugins.join(' dan ')} yang punya ${stepCount === 1 ? 'langkah ini' : 'langkah-langkah ini'}.`,
     details: 'Detail',
     reviewUpdate: 'Periksa pembaruan',
     approveUpdateTitle: (plugin) => `${plugin} meminta lebih banyak`,
