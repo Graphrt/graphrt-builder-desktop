@@ -8,7 +8,7 @@ use serde_json::{Map, Value as Json};
 
 use crate::error::{AppError, AppResult};
 
-const OPEN_KIND: &str = "browser-automation.open";
+pub(crate) const OPEN_KIND: &str = "browser-automation.open";
 
 fn nodes_mut(document: &mut Json) -> Option<&mut Vec<Json>> {
     document.get_mut("graph")?.get_mut("nodes")?.as_array_mut()

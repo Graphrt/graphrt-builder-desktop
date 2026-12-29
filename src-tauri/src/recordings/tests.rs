@@ -101,17 +101,22 @@ async fn the_same_model_name_at_another_provider_is_never_called() {
         .with("azure-openai", azure.clone() as Arc<dyn ChatModel>);
     let (home, _store) = store();
     let session = Session::open(&home.path().join("trial.jsonl"), Mode::Record, Rules::new(&[], &[]), None).unwrap();
-    let recording = Recording::parse(r#"{"graphrt_recording":1}"#).unwrap();
-    let guard = super::trial::TrialGuard::new("openai", "gpt-4o-mini", &recording);
+    let guard = super::trial::TrialGuard::new("openai", "gpt-4o-mini");
     super::trial::guard_models(&mut models, &session, &guard);
 
-    let call = |provider: &str| {
+    let call = |provider: &str, name: &str| {
         let model = models.get(provider).unwrap();
-        async move { model.chat(ChatRequest::new("gpt-4o-mini", Vec::new())).await.map(|_| ()) }
+        let request = ChatRequest::new(name, Vec::new());
+        async move { model.chat(request).await.map(|_| ()) }
     };
-    assert!(call("openai").await.is_ok(), "the tried model at the provider of the test goes out");
-    let elsewhere = tokio::time::timeout(std::time::Duration::from_millis(50), call("azure-openai")).await;
+    assert!(call("openai", "gpt-4o-mini").await.is_ok(), "the tried model at the provider of the test goes out");
+    let elsewhere =
+        tokio::time::timeout(std::time::Duration::from_millis(50), call("azure-openai", "gpt-4o-mini")).await;
     assert!(elsewhere.is_err(), "the call waits for the abort");
+    // On Graphrt Credit the part before the slash names another provider behind the router.
+    let prefixed =
+        tokio::time::timeout(std::time::Duration::from_millis(50), call("openai", "azure/gpt-4o-mini")).await;
+    assert!(prefixed.is_err(), "another model with the same last name waits for the abort");
     assert_eq!(azure.requests().len(), 0, "the other provider gets nothing");
     assert_eq!(openai.requests().len(), 1);
     assert_eq!(guard.stopped().map(|stop| stop.why), Some(super::trial::StopWhy::OtherModel));

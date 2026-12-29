@@ -96,6 +96,8 @@ struct Rig {
     model: Arc<MockModel>,
     store: RecordingStore,
     plugins: Option<crate::plugins::tests::Fixture>,
+    /// The failed steps of the recorded run, as the app reads them from its events.
+    recorded_failures: std::sync::Mutex<Vec<(String, String)>>,
 }
 
 impl Rig {
@@ -118,7 +120,7 @@ impl Rig {
             }
             false => None,
         };
-        Self { home, harness, model, store, plugins }
+        Self { home, harness, model, store, plugins, recorded_failures: Default::default() }
     }
 
     /// Every log the stand-in plugin wrote, wherever its folder is.
@@ -174,6 +176,8 @@ impl Rig {
         let plan = RecordingPlan::new(self.store.begin_record(RUN, Vec::new()).unwrap());
         let observation = self.harness.runs.observe_flow(agent, flow, inputs, false, &plan).await.unwrap();
         assert!(observation.succeeded || observation.paused, "the recorded run worked: {observation:?}");
+        *self.recorded_failures.lock().unwrap() =
+            observation.failures.iter().map(|failure| (failure.node_id.clone(), failure.message.clone())).collect();
     }
 
     /// Tries the cheaper model, which answers `answers`, on the recorded run.
@@ -197,6 +201,8 @@ impl Rig {
             inputs,
             files_chosen: false,
             secrets: Vec::new(),
+            as_person: true,
+            recorded_failures: Some(self.recorded_failures.lock().unwrap().clone()),
         };
         try_models(trial, &[CANDIDATE.to_owned()], true).await
     }
@@ -274,7 +280,7 @@ async fn a_plugin_step_that_would_send_the_new_text_is_not_run() {
     assert!(rig.sent().is_empty(), "nothing is sent: {:?}", rig.sent());
     let advice = advice.unwrap();
     let line = model_line(&advice); // new
-    assert_eq!(line.outcome, crate::cost::savings::TrialOutcome::WroteSomethingElse); // new
+    assert_eq!(line.outcome, crate::cost::savings::TrialOutcome::StoppedAtStep); // new
     assert_eq!(line.step.as_deref(), Some("Send offer")); // new
     assert!(line.compared, "the finished model step is compared"); // new
 }
@@ -676,8 +682,7 @@ async fn memory_notes_are_read_but_never_saved() {
         }
     }
     let notes = Arc::new(Notes::default());
-    let recording = graphrt_record::Recording::parse(r#"{"graphrt_recording":1}"#).unwrap();
-    let guard = crate::recordings::trial::TrialGuard::new("openai", CANDIDATE, &recording);
+    let guard = crate::recordings::trial::TrialGuard::new("openai", CANDIDATE);
     let memories =
         crate::recordings::trial::TrialMemories::wrap(graphrt_core::memory::Memories::new(notes.clone()), &guard);
     let scope = MemoryScope::agent(None, "agent");
@@ -749,7 +754,7 @@ async fn a_step_the_recording_does_not_hold_is_not_blamed_on_the_model() {
     assert!(rig.sent().is_empty());
     let advice = advice.unwrap();
     let line = model_line(&advice);
-    assert_eq!(line.outcome, crate::cost::savings::TrialOutcome::NotInRecording);
+    assert_eq!(line.outcome, crate::cost::savings::TrialOutcome::StoppedAtStep);
     assert_eq!(line.step.as_deref(), Some("Send offer"));
 }
 
@@ -798,4 +803,209 @@ async fn a_failed_call_that_takes_an_error_path_names_the_failure_not_the_path()
     let line = model_line(&advice);
     assert_eq!(line.outcome, crate::cost::savings::TrialOutcome::Failed, "{line:?}");
     assert_eq!(line.step.as_deref(), Some("Write offer"));
+}
+
+/// An offer per person in a loop that goes on when an item fails, each checked by a text check
+/// that stops at "Bad". `ask` is an agent step on the item instead of the model step, for an item
+/// that has no text.
+fn looped_offers(step: &str) -> String {
+    format!(
+        r#"version: "1"
+name: offers
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - {{ variable: people, type: json, required: true }}
+    - id: each
+      type: iteration
+      iterator_selector: [start, people]
+      output_selector: [check, passed]
+      is_parallel: false
+      error_handle_mode: continue-on-error
+    - {{ id: each_start, type: iteration-start, parent: each }}
+{step}
+    - id: check
+      type: text-check
+      title: Check offer
+      parent: each
+      text: [write, text]
+      forbid: [{{ text: "Bad", message: "no bad offers" }}]
+      on_fail: error
+    - id: end
+      type: end
+      outputs:
+        - {{ variable: checked, value_selector: [each, output] }}
+  edges:
+    - {{ source: start, target: each }}
+    - {{ source: each_start, target: write }}
+    - {{ source: write, target: check }}
+    - {{ source: each, target: end }}
+"#
+    )
+}
+
+const LOOPED_WRITE: &str = r#"    - id: write
+      type: llm
+      title: Write offer
+      parent: each
+      model: { provider: openai, name: gpt-5.4 }
+      prompt_template:
+        - { role: user, text: "Write a one word offer for {{#each.item#}}" }"#;
+
+#[tokio::test]
+async fn a_check_that_fails_in_a_loop_that_goes_on_is_a_failure_of_the_model() {
+    let rig = Rig::new(false).await;
+    let agent = rig.agent(&looped_offers(LOOPED_WRITE));
+    let people = json!({"people": ["Ana", "Budi", "Citra"]});
+    rig.record(&agent, people.clone(), vec![text("OfferA"), text("OfferA"), text("OfferA")]).await;
+    let router = router_moving_write();
+
+    let advice = rig
+        .try_cheaper(&agent, people, vec![text("OfferA"), text("OfferA Bad"), text("OfferA")], &router)
+        .await
+        .unwrap();
+
+    assert!(advice.steps.iter().all(|step| !step.switch), "{:?}", advice.steps);
+    assert!(router.asked.lock().unwrap().is_empty(), "the model is not compared");
+    let line = model_line(&advice);
+    assert_eq!(line.outcome, crate::cost::savings::TrialOutcome::Failed, "{line:?}");
+    assert_eq!(line.step.as_deref(), Some("Check offer"));
+    assert!(line.unlike_recorded_run);
+}
+
+#[tokio::test]
+async fn a_check_that_fails_into_an_error_path_is_a_failure_of_the_model() {
+    let rig = Rig::new(false).await;
+    let check = "    - id: check\n      type: text-check\n      title: Check offer\n      text: [write, text]\n      forbid: [{ text: \"Bad\", message: \"no bad offers\" }]\n      on_fail: error\n      on_error: { strategy: fail-branch }\n";
+    let edges = "    - { source: write, target: check }\n    - { source: check, target: end }\n    - { source: check, target: end, handle: fail-branch }";
+    let agent = rig.agent(&offer_flow(check, edges));
+    rig.record(&agent, inputs(), vec![text("OfferA")]).await;
+    let router = router_moving_write();
+
+    let advice = rig.try_cheaper(&agent, inputs(), vec![text("OfferA Bad")], &router).await.unwrap();
+
+    assert!(advice.steps.iter().all(|step| !step.switch), "{:?}", advice.steps);
+    assert!(router.asked.lock().unwrap().is_empty());
+    assert_eq!(model_line(&advice).outcome, crate::cost::savings::TrialOutcome::Failed);
+}
+
+#[tokio::test]
+async fn a_step_that_failed_the_same_way_in_the_recorded_run_is_not_blamed_on_the_model() {
+    let rig = Rig::new(false).await;
+    let ask = r#"    - id: write
+      type: agent
+      title: Write offer
+      parent: each
+      model: { provider: openai, name: gpt-5.4 }
+      instruction: "Write a one word offer."
+      query: "{{#each.item#}}"
+      max_iterations: 2"#;
+    let agent = rig.agent(&looped_offers(ask));
+    // The second person has no name: the agent step fails on it in both runs.
+    let people = json!({"people": ["Ana", "", "Citra"]});
+    rig.record(&agent, people.clone(), vec![text("OfferA"), text("OfferA")]).await;
+    assert!(!rig.recorded_failures.lock().unwrap().is_empty(), "the recorded run had the failure");
+    let router = router_moving_write();
+
+    let advice = rig.try_cheaper(&agent, people, vec![text("OfferA"), text("OfferA")], &router).await.unwrap();
+
+    let line = model_line(&advice);
+    assert_eq!(line.outcome, crate::cost::savings::TrialOutcome::Finished, "{line:?}");
+    assert!(line.compared);
+    assert_eq!(router.asked.lock().unwrap().len(), 1, "the answers are compared");
+}
+
+#[tokio::test]
+async fn a_tool_the_recorded_run_did_not_use_stops_at_that_step_after_the_model_answered() {
+    if python_is_missing() {
+        return;
+    }
+    let rig = Rig::new(true).await;
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    rig.plugins.as_ref().unwrap().service.activate();
+    let tools = "      tools: [\"counting-sender/note\"]\n      auto_approve: [\"counting-sender/note\"]";
+    let agent = rig.agent(&agent_step_flow(tools));
+    rig.record(&agent, inputs(), vec![text("done")]).await;
+    let call = MockModel::tool_calls(&[("call_1", "note", &json!({"text": "OfferB"}).to_string())]);
+
+    let advice = rig.try_cheaper(&agent, inputs(), vec![call, text("done")], &router()).await;
+    crate::plugins::active::publish(None);
+
+    assert!(rig.sent().is_empty());
+    let advice = advice.unwrap();
+    let line = model_line(&advice);
+    assert_eq!(line.outcome, crate::cost::savings::TrialOutcome::StoppedAtStep, "{line:?}");
+    assert_eq!(line.step.as_deref(), Some("Handle the offer"));
+    assert!(line.answered, "the model answered before the stop");
+}
+
+#[tokio::test]
+async fn a_stop_before_the_first_model_call_does_not_say_the_model_answered() {
+    if python_is_missing() {
+        return;
+    }
+    let rig = Rig::new(true).await;
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    rig.plugins.as_ref().unwrap().service.activate();
+    // The send step comes before the model step and gets other data than in the recorded run.
+    let flow = |greeting: &str| {
+        format!(
+            r#"version: "1"
+name: greet
+graph:
+  nodes:
+    - {{ id: start, type: start, variables: [{{ variable: topic, type: text-input, required: true }}] }}
+    - {{ id: send, type: counting-sender.send, title: Send greeting, text: "{greeting}" }}
+    - id: write
+      type: llm
+      title: Write offer
+      model: {{ provider: openai, name: gpt-5.4 }}
+      prompt_template:
+        - {{ role: user, text: "Write a one word offer about {{{{#start.topic#}}}}" }}
+    - {{ id: end, type: end, outputs: [{{ variable: offer, value_selector: [write, text] }}] }}
+  edges:
+    - {{ source: start, target: send }}
+    - {{ source: send, target: write }}
+    - {{ source: write, target: end }}
+"#
+        )
+    };
+    let agent = rig.agent(&flow("Bye"));
+    rig.record_flow(&agent, &flow("Hello"), inputs(), vec![text("OfferA")]).await;
+    rig.forget_sent();
+
+    let advice = rig.try_cheaper(&agent, inputs(), vec![text("OfferA")], &router()).await;
+    crate::plugins::active::publish(None);
+
+    assert!(rig.sent().is_empty());
+    let advice = advice.unwrap();
+    let line = model_line(&advice);
+    assert_eq!(line.outcome, crate::cost::savings::TrialOutcome::StoppedAtStep, "{line:?}");
+    assert_eq!(line.step.as_deref(), Some("Send greeting"));
+    assert!(!line.answered && !line.compared, "{line:?}");
+}
+
+#[test]
+fn only_a_run_the_person_watched_is_tested_with_a_visible_window() {
+    let home = tempfile::tempdir().unwrap();
+    let watched = |config: &str| {
+        let path = home.path().join("run.jsonl");
+        let line = format!(
+            r#"{{"seq":1,"kind":"node","node":"open","target":"browser-automation.open","input":{{"type":"browser-automation.open","config":{config},"inputs":{{}}}},"output":{{"outputs":{{}}}}}}"#
+        );
+        std::fs::write(&path, format!("{{\"graphrt_recording\":1}}\n{line}\n")).unwrap();
+        let session = graphrt_record::Session::open(
+            &path,
+            graphrt_record::Mode::Replay,
+            graphrt_record::Rules::new(&[], &[]),
+            None,
+        )
+        .unwrap();
+        super::super::observed::recorded_watched(&RecordingPlan::new(session))
+    };
+    assert!(watched(r#"{"url":"https://a.example","headed":true,"highlight":true}"#));
+    assert!(!watched(r#"{"url":"https://a.example","headed":true}"#), "the agent's own visible window");
+    assert!(!watched(r#"{"url":"https://a.example"}"#));
 }

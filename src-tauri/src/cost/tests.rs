@@ -334,6 +334,8 @@ async fn trying_cheaper_models_without_consent_posts_nothing_and_runs_nothing() 
         inputs: json!({"q": "where is my order"}),
         files_chosen: false,
         secrets: Vec::new(),
+        as_person: true,
+        recorded_failures: None,
     };
     let refused = try_models(trial, &["gpt-4o-mini".to_owned()], false).await;
     assert!(matches!(refused, Err(crate::error::AppError::InvalidInput(_))), "{refused:?}");
@@ -453,6 +455,8 @@ async fn tried(consent: bool) -> (AppResult<super::savings::SavingsAdvice>, Vec<
         inputs: json!({"question": "Where is order 7?"}),
         files_chosen: false,
         secrets: vec![SECRET.to_owned()],
+        as_person: true,
+        recorded_failures: None,
     };
     let result = try_models(trial, &["gpt-4o-mini".to_owned()], consent).await;
     let asked = stub.asked.lock().unwrap().clone();

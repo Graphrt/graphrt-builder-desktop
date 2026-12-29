@@ -48,10 +48,19 @@ impl RunManager {
             false => test_flow,
         };
         let flow_yaml = test_flow.as_str();
+        // An agent on Graphrt Credit with a money limit needs the price of the tried model, as any run.
+        if plan.trial.is_some() {
+            self.remember_router_prices(flow_yaml).await;
+        }
         let engine = self.engine_for(agent, flow_yaml, &trusted_hosts, tools, None, &folders.plugin_env, Some(plan))?;
-        let mut run_input = RunInput::new()
-            .sys("user_id", crate::memory::APP_USER)
-            .sys(graphrt_core::memory::USER_SOURCE_VAR, crate::memory::USER_SOURCE);
+        // A test plays the run for whom it was made: the owner for a run started in the app, nobody
+        // in particular for a schedule or a chain (as `start_run_with` does).
+        let mut run_input = RunInput::new();
+        if plan.as_person {
+            run_input = run_input
+                .sys("user_id", crate::memory::APP_USER)
+                .sys(graphrt_core::memory::USER_SOURCE_VAR, crate::memory::USER_SOURCE);
+        }
         if let Some(folder) = &folders.agent_folder {
             run_input = run_input
                 .sys(super::PROJECT_WORKFLOW_DIR, folder.to_string_lossy().as_ref())
@@ -93,10 +102,20 @@ impl RunManager {
     }
 }
 
-/// Whether the recording of `plan` is of a run the person watched (its browser steps were opened
-/// `headed`, see `browser_recorder::watch`).
-fn recorded_watched(plan: &RecordingPlan) -> bool {
-    std::fs::read_to_string(plan.session.path()).is_ok_and(|text| text.contains("\"headed\":true"))
+/// Whether the recording of `plan` is of a run the person watched: a recorded
+/// `browser-automation.open` step has both `headed` and `highlight` on, as
+/// `browser_recorder::watch` sets them (an agent's own step may be `headed` alone).
+pub(super) fn recorded_watched(plan: &RecordingPlan) -> bool {
+    let Ok(recording) = graphrt_record::Recording::load(plan.session.path()) else { return false };
+    recording.entries.iter().any(|entry| {
+        let on = |key: &str| {
+            entry.input.pointer(&format!("/config/{key}")).and_then(serde_json::Value::as_bool) == Some(true)
+        };
+        entry.kind == graphrt_record::Kind::Node
+            && entry.target == crate::browser_recorder::watch::OPEN_KIND
+            && on("headed")
+            && on("highlight")
+    })
 }
 
 /// Whether the stored inputs of run `run_id` hold files the user chose in the app, so that a

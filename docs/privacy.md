@@ -135,17 +135,22 @@ Graphrt Studio the team and the member go along too.
   - Notes in the agent's memory are read as they are now, not as the recorded run found
     them, and go to that provider with the instructions. No note is saved, changed or
     counted as used, and the model is not offered to save notes.
-  - A file you gave the recorded run is read again where you chose it, and the test uses
-    the copy of it the recorded run put in the agent's folder. When the file changed or
-    moved since, the test of that model cannot start.
+  - A file you gave the recorded run: when the steps of the agent work on files in its
+    folder, the test uses the copy the recorded run put there, and it cannot start when
+    the file changed or moved since. Otherwise the file is read as it is now where you
+    chose it, and it goes to that provider when an AI step reads it.
   - When a step needs something the recording does not have, the test of that model stops
     at that step. It is not tried again, no error path of the agent runs and the model
-    does not get to try another tool. Usually the model wrote something else before it.
+    does not get to try another tool. The result says where it stopped, and, when the
+    model had answered before, that it usually wrote something else or went another way,
+    so the step got other data or the agent took a path the recorded run did not reach.
     Some steps are never in a recording (a sub workflow, adding to or listing a Knowledge
-    base), and a step added or changed since the run is not either: the result says so. A
-    step that waits for your approval, a helper agent and another AI model end the test
-    in the same way. The result says for each model where it stopped. The AI answers it
-    gave up to that point are still compared, unless the agent failed with that model.
+    base). The test plays the version of the agent that made the run. A step that waits
+    for your approval, a helper agent and another AI model end the test in the same way.
+  - When a step of any kind fails in the test and did not fail like that in the recorded
+    run, also when the agent goes on after it, the answers of that model are not compared
+    and it is never advised. Otherwise the AI answers it gave up to the stop are still
+    compared.
   - Its cost is an estimate.
   - Afterwards the router compares the answers. For that it gets the AI answers of the
     recorded run and of the models tried, the tools the AI asked for and what it filled

@@ -84,21 +84,22 @@ type CostTexts = ReturnType<typeof useT>['runTools']['cost']
 /** How far the test of one model came, in plain sentences: where it stopped, that no step sent or saved anything, and whether its answers are compared. */
 export function trialLine(trial: ModelTrial, t: CostTexts): string {
   const at = t.atStep(trial.step)
-  const theStep = t.theStep(trial.step)
   // A message often ends with its own full stop: it goes in brackets without one.
   const message = (trial.message ?? '').trim().replace(/\.+$/, '')
+  if (trial.outcome === 'couldNotStart') return `${t.couldNotStart(trial.model, message)} ${t.nothingOut}`
+  if (trial.outcome === 'failed') {
+    const failed = t.modelFailed(trial.model, trial.step ?? '', message)
+    return [failed, trial.unlikeRecordedRun ? t.failedUnlikeRecorded : t.failedNotCompared, t.nothingOut].join(' ')
+  }
   const first = {
     finished: () => t.modelFinished(trial.model),
-    wroteSomethingElse: () => t.modelDifferent(trial.model, theStep),
-    notInRecording: () => t.modelNotInRecording(trial.model, theStep),
+    stoppedAtStep: () => (trial.answered ? `${t.modelStopped(trial.model, at)} ${t.modelStoppedAfterAnswers}` : t.modelStopped(trial.model, at)),
     approval: () => t.modelApproval(trial.model, at),
     helperAgent: () => t.modelHelper(trial.model, at),
     otherModel: () => t.modelOtherModel(trial.model, at),
     memoryWrite: () => t.modelMemory(trial.model, at),
-    failed: () => (trial.step ? t.modelFailed(trial.model, at, message) : t.modelCouldNotStart(trial.model, message)),
   }[trial.outcome]()
-  const compared =
-    trial.outcome === 'failed' ? t.failedNotCompared : trial.compared ? (trial.outcome === 'finished' ? null : t.partlyCompared) : t.notCompared
+  const compared = trial.compared ? (trial.outcome === 'finished' ? null : t.partlyCompared) : t.notCompared
   return [first, t.nothingOut, compared].filter(Boolean).join(' ')
 }
 

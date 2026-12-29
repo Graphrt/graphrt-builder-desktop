@@ -36,7 +36,7 @@ use graphrt_core::tool::{ToolCallContext, ToolError, ToolOutput, ToolRegistry, T
 use graphrt_core::{RunHandle, Selector};
 use graphrt_llm::types::{ChatModel, ChatRequest, ChatStream};
 use graphrt_llm::{LlmError, ModelRegistry};
-use graphrt_record::{Kind, Recording, Session};
+use graphrt_record::{Kind, Session};
 
 /// Built-in step kinds that run as they are in a test: they work only on the values of the run
 /// (or wait, or call a model or a tool through the guarded services). Every other kind is played
@@ -77,11 +77,10 @@ pub const APPROVAL_KINDS: [&str; 1] = ["human-input"];
 /// Why a test stopped before the end of the run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StopWhy {
-    /// The recording has this step or this call, with another input: what came before it was
-    /// different (the model wrote something else).
-    Changed,
-    /// The recording has no call of this step at all.
-    Missing,
+    /// The recording does not have what the step needed: the call with this input, or the step
+    /// at all. The guard cannot tell why (the model wrote something else, went another way, or
+    /// the step got other data), so the result does not say.
+    NotRecorded,
     /// The step waits for a person.
     Approval,
     /// The step asked a helper agent: helper agents are not part of a recording.
@@ -106,54 +105,19 @@ pub struct TrialGuard {
     /// The provider of the model being tried, as the model registry of the run names it.
     provider: String,
     candidate: String,
-    /// The steps the recording has a whole call of, and its tool calls as (step, `provider/tool`),
-    /// to tell a changed call from a missing one.
-    recorded_steps: BTreeSet<String>,
-    recorded_tools: BTreeSet<(Option<String>, String)>,
     handle: OnceLock<RunHandle>,
     stop: Mutex<Option<TrialStop>>,
 }
 
-/// `provider/name` and `name` are the same model.
-fn bare(model: &str) -> &str {
-    model.rsplit_once('/').map_or(model, |(_, name)| name)
-}
-
 impl TrialGuard {
-    /// A guard that lets calls to the model `candidate` at `provider` out, for a run played from
-    /// `recording`.
-    pub fn new(provider: &str, candidate: &str, recording: &Recording) -> Arc<Self> {
-        let recorded_steps = recording
-            .entries
-            .iter()
-            .filter(|entry| entry.kind == Kind::Node)
-            .filter_map(|entry| entry.node.clone())
-            .collect();
-        let recorded_tools = recording
-            .entries
-            .iter()
-            .filter(|entry| matches!(entry.kind, Kind::Tool | Kind::Tools))
-            .map(|entry| (entry.node.clone(), entry.target.clone()))
-            .collect();
+    /// A guard that lets calls to the model `candidate` at `provider` out.
+    pub fn new(provider: &str, candidate: &str) -> Arc<Self> {
         Arc::new(Self {
             provider: provider.to_owned(),
             candidate: candidate.to_owned(),
-            recorded_steps,
-            recorded_tools,
             handle: OnceLock::new(),
             stop: Mutex::new(None),
         })
-    }
-
-    /// Whether the recording has a whole call of `step`.
-    fn has_step(&self, step: &str) -> bool {
-        self.recorded_steps.contains(step)
-    }
-
-    /// Whether the recording has a call of `target` (`provider/tool`, or a provider for its
-    /// tool list) made by `step`.
-    fn has_tool(&self, step: Option<&str>, target: &str) -> bool {
-        self.recorded_tools.iter().any(|(at, recorded)| recorded == target && at.as_deref() == step)
     }
 
     /// The run to abort when the test stops. Given before the run starts; a stop that came
@@ -199,7 +163,8 @@ impl TrialGuard {
 
     /// Whether a call of `model` through the provider `provider` is the model being tried.
     fn is_candidate(&self, provider: &str, model: &str) -> bool {
-        provider == self.provider && bare(model) == bare(&self.candidate)
+        // The whole name: on Graphrt Credit `azure/gpt-4o-mini` and `gpt-4o-mini` are two models.
+        provider == self.provider && model == self.candidate
     }
 }
 
@@ -223,16 +188,11 @@ impl Node for StoppingNode {
 
     fn run(&self, ctx: NodeContext) -> BoxFuture<'_, NodeResult> {
         // A helper agent's step: the step of the agent that asked it (still the current scope).
-        let (step, why) = match self.why {
-            StopWhy::Helper => (current_step(), StopWhy::Helper),
-            StopWhy::Changed | StopWhy::Missing => {
-                let step = ctx.node_id.to_string();
-                let why = if self.guard.has_step(&step) { StopWhy::Changed } else { StopWhy::Missing };
-                (Some(step), why)
-            }
-            ref other => (Some(ctx.node_id.to_string()), other.clone()),
+        let step = match self.why {
+            StopWhy::Helper => current_step(),
+            _ => Some(ctx.node_id.to_string()),
         };
-        Box::pin(self.guard.halt(step, why))
+        Box::pin(self.guard.halt(step, self.why.clone()))
     }
 
     fn inputs(&self) -> Vec<Selector> {
@@ -268,7 +228,7 @@ pub fn recorded_kinds(registry: &Registry) -> BTreeSet<String> {
 /// person stop it at once.
 pub fn guard_registry(registry: &mut Registry, recorded: &BTreeSet<String>, guard: &Arc<TrialGuard>) {
     for kind in recorded {
-        stop_kind(registry, kind, guard, StopWhy::Missing);
+        stop_kind(registry, kind, guard, StopWhy::NotRecorded);
     }
     for kind in APPROVAL_KINDS {
         stop_kind(registry, kind, guard, StopWhy::Approval);
@@ -286,33 +246,22 @@ pub fn block_every_step(registry: &mut Registry, guard: &Arc<TrialGuard>) {
 /// A tool provider that may not run for real in a test.
 #[derive(Debug)]
 struct StoppingTools {
-    provider: String,
     inner: Option<Arc<dyn ToolRuntime>>,
     guard: Arc<TrialGuard>,
 }
 
-impl StoppingTools {
-    /// Stops at the call of `target` by the current step: changed when the recording has such a
-    /// call of that step, missing when it has none.
-    fn halt<T: Send + 'static>(&self, target: &str) -> impl Future<Output = T> + Send + 'static {
-        let step = current_step();
-        let why = if self.guard.has_tool(step.as_deref(), target) { StopWhy::Changed } else { StopWhy::Missing };
-        self.guard.halt(step, why)
-    }
-}
-
 impl ToolRuntime for StoppingTools {
     fn list(&self) -> BoxFuture<'_, Result<Vec<ToolSpec>, ToolError>> {
-        Box::pin(self.halt(&self.provider))
+        Box::pin(self.guard.halt(current_step(), StopWhy::NotRecorded))
     }
 
     fn call<'a>(
         &'a self,
-        name: &'a str,
+        _name: &'a str,
         _arguments: serde_json::Value,
         _context: &'a ToolCallContext,
     ) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
-        Box::pin(self.halt(&format!("{}/{name}", self.provider)))
+        Box::pin(self.guard.halt(current_step(), StopWhy::NotRecorded))
     }
 
     fn accepts_secrets(&self) -> bool {
@@ -326,8 +275,7 @@ impl ToolRuntime for StoppingTools {
 pub fn guard_tools(tools: &ToolRegistry, session: &Session, guard: &Arc<TrialGuard>) -> ToolRegistry {
     let mut guarded = ToolRegistry::new();
     for (name, runtime) in tools.providers() {
-        let stopping =
-            StoppingTools { provider: name.to_string(), inner: Some(Arc::clone(runtime)), guard: Arc::clone(guard) };
+        let stopping = StoppingTools { inner: Some(Arc::clone(runtime)), guard: Arc::clone(guard) };
         guarded.add(name, Arc::new(stopping));
     }
     let mut recorded = session.targets(Kind::Tools);
@@ -339,7 +287,7 @@ pub fn guard_tools(tools: &ToolRegistry, session: &Session, guard: &Arc<TrialGua
     );
     for provider in recorded {
         if guarded.get(&provider).is_none() {
-            let stopping = StoppingTools { provider: provider.clone(), inner: None, guard: Arc::clone(guard) };
+            let stopping = StoppingTools { inner: None, guard: Arc::clone(guard) };
             guarded.add(provider, Arc::new(stopping));
         }
     }

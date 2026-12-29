@@ -94,11 +94,10 @@ pub struct StepAdvice {
 pub enum TrialOutcome {
     /// The whole run, to its end.
     Finished,
-    /// The model wrote something else, so a step the recording has got another input.
-    WroteSomethingElse,
-    /// The recording has no call of a step at all (a step a recording does not keep, or a step
-    /// added or changed since the run), so the test cannot go past it.
-    NotInRecording,
+    /// A step needed what the recording does not have: the model wrote something else or went
+    /// another way, a step the recorded run did not reach, or a step a recording does not keep.
+    /// The guard cannot tell which, so the result does not say.
+    StoppedAtStep,
     /// A step waits for a person.
     Approval,
     /// A step asked a helper agent, which is not part of a recording.
@@ -107,9 +106,11 @@ pub enum TrialOutcome {
     OtherModel,
     /// A step wanted to save to the agent's memory.
     MemoryWrite,
-    /// A step of the tried model failed (also one the agent handled itself), the run failed, or it
-    /// could not start. Its answers are not compared.
+    /// A step of any kind failed in the test (also one the agent handled itself) and did not fail
+    /// like that in the recorded run. Its answers are not compared.
     Failed,
+    /// The test could not start. There are no answers.
+    CouldNotStart,
 }
 
 /// The test of one model: where it stopped and whether its answers were compared.
@@ -120,8 +121,13 @@ pub struct ModelTrial {
     pub outcome: TrialOutcome,
     /// The title of the step where the test stopped, when it stopped at one.
     pub step: Option<String>,
-    /// What went wrong, for [`TrialOutcome::Failed`].
+    /// What went wrong, for [`TrialOutcome::Failed`] and [`TrialOutcome::CouldNotStart`].
     pub message: Option<String>,
+    /// For [`TrialOutcome::Failed`]: the failures of the recorded run were known, so the failure
+    /// is one that run did not have. `false` when its events are gone.
+    pub unlike_recorded_run: bool,
+    /// The tried model answered at least one call before the test ended.
+    pub answered: bool,
     /// The model answered at least one model step and did not fail, so its answers went to the
     /// comparison.
     pub compared: bool,
@@ -312,6 +318,11 @@ pub struct Trial<'a> {
     /// The paths of its file inputs are files the user chose (see `engine::files_were_chosen`).
     pub files_chosen: bool,
     pub secrets: Vec<String>,
+    /// The recorded run was started in the app, so it was the owner's (`sys.user_id`).
+    pub as_person: bool,
+    /// The failed steps of the recorded run, as (step, error), handled ones too; `None` when its
+    /// events are gone.
+    pub recorded_failures: Option<Vec<(String, String)>>,
 }
 
 fn read_file(path: &Path) -> AppResult<String> {
@@ -353,50 +364,117 @@ pub fn without_consent() -> AppError {
     )
 }
 
-/// How far the test of `model` came: a failed model step first (also one the agent handled itself:
-/// it came before any stop, as the stop aborts the run), then where the guard stopped it, else how
-/// the run ended.
+/// The failed steps of run `run_id` as (step, error), from its stored events; `None` when the
+/// run has no events any more.
+pub fn recorded_failures(db: &crate::storage::Database, run_id: &str) -> Option<Vec<(String, String)>> {
+    let events = db.list_run_events(run_id).ok().filter(|events| !events.is_empty())?;
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    Some(
+        events
+            .iter()
+            .filter(|record| record.event["type"] == "node_failed")
+            .map(|record| (text(&record.event["node_id"]), text(&record.event["error"])))
+            .collect(),
+    )
+}
+
+/// How far the test of one model came.
+struct HowFar {
+    outcome: TrialOutcome,
+    step: Option<String>,
+    message: Option<String>,
+    unlike_recorded_run: bool,
+}
+
+/// The first step that failed in the test and not like that in the recorded run: the same step
+/// with the same error, as often or less, is a failure of the run itself and not of the model.
+fn new_failure<'a>(
+    observation: &'a Observation,
+    recorded: Option<&[(String, String)]>,
+) -> Option<&'a crate::recordings::observe::StepFailure> {
+    let mut left: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    for (step, error) in recorded.unwrap_or_default() {
+        *left.entry((step.as_str(), error.as_str())).or_insert(0) += 1;
+    }
+    observation.failures.iter().find(|failure| {
+        match left.get_mut(&(failure.node_id.as_str(), failure.message.as_str())) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                false
+            }
+            _ => true,
+        }
+    })
+}
+
+/// How far the test of `model` came: a step that failed in the test and not in the recorded run
+/// first (also one the agent handled itself: it came before any stop, as the stop aborts the run),
+/// then where the guard stopped it, else how the run ended.
 fn trial_of(
     model: &str,
-    model_steps: &[String],
+    recorded_failures: Option<&[(String, String)]>,
     guard: &TrialGuard,
     outcome: &AppResult<Observation>,
     title: &dyn Fn(&str) -> String,
-) -> (TrialOutcome, Option<String>, Option<String>) {
-    let model_failure = outcome
-        .as_ref()
-        .ok()
-        .and_then(|observation| observation.failures.iter().find(|failure| model_steps.contains(&failure.node_id)));
-    if let Some(failure) = model_failure {
-        log::info!("the test of {model} failed at a model step: {}", failure.message);
-        return (TrialOutcome::Failed, Some(title(&failure.node_id)), Some(failure.message.clone()));
+) -> HowFar {
+    let known = recorded_failures.is_some();
+    let observation = match outcome {
+        Ok(observation) => observation,
+        Err(error) => {
+            return HowFar {
+                outcome: TrialOutcome::CouldNotStart,
+                step: None,
+                message: Some(error.to_string()),
+                unlike_recorded_run: false,
+            };
+        }
+    };
+    if let Some(failure) = new_failure(observation, recorded_failures) {
+        log::info!("the test of {model} failed at {}: {}", failure.node_id, failure.message);
+        return HowFar {
+            outcome: TrialOutcome::Failed,
+            step: Some(title(&failure.node_id)),
+            message: Some(failure.message.clone()),
+            unlike_recorded_run: known,
+        };
     }
     if let Some(stop) = guard.stopped() {
         let outcome = match stop.why {
-            StopWhy::Changed => TrialOutcome::WroteSomethingElse,
-            StopWhy::Missing => TrialOutcome::NotInRecording,
+            StopWhy::NotRecorded => TrialOutcome::StoppedAtStep,
             StopWhy::Approval => TrialOutcome::Approval,
             StopWhy::Helper => TrialOutcome::HelperAgent,
             StopWhy::OtherModel => TrialOutcome::OtherModel,
             StopWhy::MemoryWrite => TrialOutcome::MemoryWrite,
         };
-        return (outcome, stop.step.as_deref().map(title), None);
+        return HowFar { outcome, step: stop.step.as_deref().map(title), message: None, unlike_recorded_run: false };
     }
-    match outcome {
-        Ok(observation) if observation.succeeded => (TrialOutcome::Finished, None, None),
-        Ok(observation) if observation.paused => {
-            (TrialOutcome::Approval, observation.paused_at.as_deref().map(title), None)
-        }
-        Ok(observation) => {
-            let failure = observation.first_unhandled();
-            let message = failure
-                .map(|failure| failure.message.clone())
-                .or_else(|| observation.run_error.clone())
-                .unwrap_or_else(|| "the run did not finish".to_owned());
-            log::info!("the test of {model} did not finish: {message}");
-            (TrialOutcome::Failed, failure.map(|failure| title(&failure.node_id)), Some(message))
-        }
-        Err(error) => (TrialOutcome::Failed, None, Some(error.to_string())),
+    let plain = |outcome, step| HowFar { outcome, step, message: None, unlike_recorded_run: false };
+    if observation.succeeded {
+        return plain(TrialOutcome::Finished, None);
+    }
+    if observation.paused {
+        return plain(TrialOutcome::Approval, observation.paused_at.as_deref().map(title));
+    }
+    // The run failed as the recorded run did, or before any step.
+    let failure = observation.first_unhandled();
+    let message = failure
+        .map(|failure| failure.message.clone())
+        .or_else(|| observation.run_error.clone())
+        .unwrap_or_else(|| "the run did not finish".to_owned());
+    log::info!("the test of {model} did not finish: {message}");
+    match failure {
+        Some(failure) => HowFar {
+            outcome: TrialOutcome::Failed,
+            step: Some(title(&failure.node_id)),
+            message: Some(message),
+            unlike_recorded_run: false,
+        },
+        None => HowFar {
+            outcome: TrialOutcome::CouldNotStart,
+            step: None,
+            message: Some(message),
+            unlike_recorded_run: false,
+        },
     }
 }
 
@@ -446,15 +524,15 @@ pub async fn try_models(trial: Trial<'_>, models: &[String], consent: bool) -> A
             .collect();
         let flow = trial_flow(trial.flow_yaml, &switches)?;
         let copy = scratch.file(index);
-        let guard = TrialGuard::new(&provider, model, &recording);
+        let guard = TrialGuard::new(&provider, model);
         let outcome = match trial.store.begin_trial(trial.run_id, &copy, trial.secrets.clone()) {
             Ok(session) => {
-                let plan = RecordingPlan::for_trial(session, Arc::clone(&guard));
+                let plan = RecordingPlan::for_trial(session, Arc::clone(&guard)).as_person(trial.as_person);
                 trial.runs.observe_flow(trial.agent, &flow, trial.inputs.clone(), trial.files_chosen, &plan).await
             }
             Err(error) => Err(error),
         };
-        let (how, step, message) = trial_of(model, &steps, &guard, &outcome, &title);
+        let how = trial_of(model, trial.recorded_failures.as_deref(), &guard, &outcome, &title);
         // The calls the model finished are compared, also when the test stopped half way, but not
         // when the run failed: an answer that made the agent fail is never advised.
         let candidate = match copy.is_file() {
@@ -463,12 +541,20 @@ pub async fn try_models(trial: Trial<'_>, models: &[String], consent: bool) -> A
         };
         let calls_on =
             |recording: &Recording| model_calls(recording).iter().filter(|call| same_model(&call.model, model)).count();
-        let compared = how != TrialOutcome::Failed
-            && candidate.as_ref().is_some_and(|candidate| calls_on(candidate) > calls_on(&recording));
+        let answered = candidate.as_ref().is_some_and(|candidate| calls_on(candidate) > calls_on(&recording));
+        let compared = answered && !matches!(how.outcome, TrialOutcome::Failed | TrialOutcome::CouldNotStart);
         if let (true, Some(candidate)) = (compared, candidate) {
             tried.push((model.clone(), candidate));
         }
-        reports.push(ModelTrial { model: model.clone(), outcome: how, step, message, compared });
+        reports.push(ModelTrial {
+            model: model.clone(),
+            outcome: how.outcome,
+            step: how.step,
+            message: how.message,
+            unlike_recorded_run: how.unlike_recorded_run,
+            answered,
+            compared,
+        });
     }
     let names: Vec<String> = tried.iter().map(|(model, _)| model.clone()).collect();
     if tried.is_empty() {

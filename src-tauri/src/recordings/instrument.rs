@@ -26,17 +26,26 @@ pub struct RecordingPlan {
     pub trial: Option<Arc<TrialGuard>>,
     /// The engine of a helper agent in such a test: none of its steps may run.
     pub helper: bool,
+    /// The run is the owner's (`sys.user_id`): a run started in the app. A test of a run from a
+    /// schedule or a chain is for nobody in particular, as that run was.
+    pub as_person: bool,
 }
 
 impl RecordingPlan {
     pub fn new(session: Arc<Session>) -> Self {
-        Self { session, run_for_real: Vec::new(), trial: None, helper: false }
+        Self { session, run_for_real: Vec::new(), trial: None, helper: false, as_person: true }
     }
 
     /// The test of a cheaper model under `guard`: the recording plays every step and tool it has,
     /// the model being tried is called for real, and anything else stops the test.
     pub fn for_trial(session: Arc<Session>, guard: Arc<TrialGuard>) -> Self {
-        Self { session, run_for_real: Vec::new(), trial: Some(guard), helper: false }
+        Self { session, run_for_real: Vec::new(), trial: Some(guard), helper: false, as_person: true }
+    }
+
+    /// The run is the owner's (`true`, a run started in the app) or nobody's in particular.
+    pub fn as_person(mut self, as_person: bool) -> Self {
+        self.as_person = as_person;
+        self
     }
 
     /// The plan of a helper agent of this run, or `None` when the helper runs as in any run: in a

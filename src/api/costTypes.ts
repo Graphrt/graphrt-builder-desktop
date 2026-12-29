@@ -59,7 +59,7 @@ export interface StepAdvice {
 }
 
 /** How far the test of one model came. */
-export type TrialOutcome = 'finished' | 'wroteSomethingElse' | 'notInRecording' | 'approval' | 'helperAgent' | 'otherModel' | 'memoryWrite' | 'failed'
+export type TrialOutcome = 'finished' | 'stoppedAtStep' | 'approval' | 'helperAgent' | 'otherModel' | 'memoryWrite' | 'failed' | 'couldNotStart'
 
 /** The test of one model: where it stopped and whether its answers were compared. */
 export interface ModelTrial {
@@ -67,8 +67,12 @@ export interface ModelTrial {
   outcome: TrialOutcome
   /** The title of the step where the test stopped, when it stopped at one. */
   step: string | null
-  /** What went wrong, for `failed`. */
+  /** What went wrong, for `failed` and `couldNotStart`. */
   message: string | null
+  /** For `failed`: the recorded run did not fail like that (false when its events are gone). */
+  unlikeRecordedRun: boolean
+  /** The tried model answered at least one call before the test ended. */
+  answered: boolean
   /** The model answered at least one model step and did not fail, so its answers went to the comparison. */
   compared: boolean
 }
