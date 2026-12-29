@@ -68,9 +68,10 @@ async fn an_entry_that_leaves_part_of_the_manifest_out_is_refused_with_the_whole
     service.catalog(true).await.unwrap();
     service.install_version(PLUGIN, "1.0.0", &echo_catalog_permissions()).await.unwrap();
     let entry = service.marketplace_entry(PLUGIN, BETA).await.unwrap();
-    assert_eq!(entry.permissions, echo_catalog_permissions(), "the entry hides the new setting and web site");
+    let listed = PluginPermissions::from(&entry.permissions);
+    assert_eq!(listed, echo_catalog_permissions(), "the entry hides the new setting and web site");
 
-    let refused = refusal(service.install_version(PLUGIN, BETA, &entry.permissions).await.unwrap_err());
+    let refused = refusal(service.install_version(PLUGIN, BETA, &listed).await.unwrap_err());
 
     assert_eq!(refused.requested, wider_permissions());
     let message = refused.message();
