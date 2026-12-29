@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A run left waiting for more than 7 days no longer stops automatic plugin updates.** A paused run (for example one waiting at an approval step without a time limit) held every automatic plugin update, security fixes included, for as long as it waited. A paused run keeps nothing of its plugins: when it resumes, in the same app session or after a restart, its steps still to run use the plugins installed then. So now only a run that is working, or that paused less than 7 days ago, holds the updates; a run paused longer, or whose pause time cannot be read, does not.
+
 ## [0.4.14] - 2026-12-29
 
 Estimating the cost of a run no longer sends its recording, and trying cheaper models asks you first.
